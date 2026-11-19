@@ -24,6 +24,8 @@ pub fn cloud_sync_error_code(error: &str) -> Option<&str> {
     }
     match code {
         "operation_in_progress"
+        | "sync_remote_empty"
+        | "sync_download_conflicts"
         | "missing_endpoint"
         | "missing_namespace"
         | "missing_backend_token"
@@ -35,6 +37,12 @@ pub fn cloud_sync_error_code(error: &str) -> Option<&str> {
         | "network_request_failed"
         | "missing_git_repository"
         | "missing_gist_id"
+        | "sync_cleanup_pending"
+        | "sync_protocol_upgrade_required"
+        | "password_change_separate_settings"
+        | "password_too_short"
+        | "password_change_pending"
+        | "sync_password_mismatch"
         | "github_gist_bad_credentials"
         | "github_gist_missing_scope"
         | "github_gist_rate_limited"

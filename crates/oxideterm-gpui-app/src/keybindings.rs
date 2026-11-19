@@ -1,5 +1,4 @@
 use gpui::{KeyBinding, Keystroke, NoAction};
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{borrow::Cow, sync::LazyLock};
 
@@ -15,215 +14,17 @@ use crate::{
 
 const CONTEXT: &str = "Workspace";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ActionScope {
-    Global,
-    Terminal,
-    Split,
-    Palette,
-    Editor,
-    Sftp,
-    FileManager,
-    Preview,
-    RemoteDesktop,
-    Plugin,
-    AiPanel,
-}
+// Window commands stay available in text fields, but must not fire while recording a shortcut.
+#[cfg(target_os = "macos")]
+const WINDOW_ACTION_CONTEXT: &str = "!KeybindingRecording";
 
-impl ActionScope {
-    fn local(self) -> bool {
-        matches!(
-            self,
-            Self::Editor
-                | Self::Sftp
-                | Self::FileManager
-                | Self::Preview
-                | Self::RemoteDesktop
-                | Self::Plugin
-                | Self::AiPanel
-        )
-    }
-
-    fn overlaps(self, other: Self) -> bool {
-        self == other
-            || matches!(self, Self::Global | Self::Palette | Self::Plugin)
-            || matches!(other, Self::Global | Self::Palette | Self::Plugin)
-            || matches!(
-                (self, other),
-                (Self::Terminal, Self::Split)
-                    | (Self::Split, Self::Terminal)
-                    | (Self::FileManager, Self::Preview)
-                    | (Self::Preview, Self::FileManager)
-                    | (Self::AiPanel, Self::Terminal | Self::Split | Self::Editor)
-                    | (Self::Terminal | Self::Split | Self::Editor, Self::AiPanel)
-            )
-    }
-
-    pub(crate) fn label_key(self) -> &'static str {
-        match self {
-            Self::Global => "settings_view.keybindings.scope_global",
-            Self::Terminal => "settings_view.keybindings.scope_terminal",
-            Self::Split => "settings_view.keybindings.scope_split",
-            Self::Palette => "settings_view.keybindings.scope_palette",
-            Self::Editor => "settings_view.keybindings.scope_editor",
-            Self::Sftp => "settings_view.keybindings.scope_sftp",
-            Self::FileManager => "settings_view.keybindings.scope_files",
-            Self::Preview => "settings_view.keybindings.scope_preview",
-            Self::RemoteDesktop => "settings_view.keybindings.scope_remote_desktop",
-            Self::Plugin => "settings_view.keybindings.scope_plugins",
-            Self::AiPanel => "settings_view.keybindings.scope_ai_panel",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TerminalBehavior {
-    Always,
-    Never,
-    WhenPanelOpen,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum KeybindingSide {
-    Mac,
-    Other,
-}
-
-impl KeybindingSide {
-    pub(crate) fn current() -> Self {
-        if cfg!(target_os = "macos") {
-            Self::Mac
-        } else {
-            Self::Other
-        }
-    }
-
-    fn json_key(self) -> &'static str {
-        match self {
-            Self::Mac => "mac",
-            Self::Other => "other",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct KeyCombo {
-    pub(crate) key: String,
-    #[serde(default)]
-    pub(crate) ctrl: bool,
-    #[serde(default)]
-    pub(crate) shift: bool,
-    #[serde(default)]
-    pub(crate) alt: bool,
-    #[serde(default)]
-    pub(crate) meta: bool,
-}
-
-impl KeyCombo {
-    fn plain(key: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            ctrl: false,
-            shift: false,
-            alt: false,
-            meta: false,
-        }
-    }
-
-    fn cmd(key: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            ctrl: false,
-            shift: false,
-            alt: false,
-            meta: true,
-        }
-    }
-
-    fn cmd_shift(key: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            ctrl: false,
-            shift: true,
-            alt: false,
-            meta: true,
-        }
-    }
-
-    fn cmd_alt(key: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            ctrl: false,
-            shift: false,
-            alt: true,
-            meta: true,
-        }
-    }
-
-    fn cmd_ctrl(key: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            ctrl: true,
-            shift: false,
-            alt: false,
-            meta: true,
-        }
-    }
-
-    fn ctrl(key: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            ctrl: true,
-            shift: false,
-            alt: false,
-            meta: false,
-        }
-    }
-
-    fn ctrl_shift(key: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            ctrl: true,
-            shift: true,
-            alt: false,
-            meta: false,
-        }
-    }
-
-    fn ctrl_alt(key: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            ctrl: true,
-            shift: false,
-            alt: true,
-            meta: false,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ActionDefinition {
-    pub(crate) id: Cow<'static, str>,
-    pub(crate) label: Option<String>,
-    pub(crate) scope: ActionScope,
-    pub(crate) terminal_behavior: TerminalBehavior,
-    pub(crate) mac: KeyCombo,
-    pub(crate) other: KeyCombo,
-}
-
-impl ActionDefinition {
-    pub(crate) fn default_combo(&self, side: KeybindingSide) -> &KeyCombo {
-        match side {
-            KeybindingSide::Mac => &self.mac,
-            KeybindingSide::Other => &self.other,
-        }
-    }
-
-    pub(crate) fn label_key(&self) -> String {
-        format!("settings_view.keybindings.actions.{}", self.id)
-    }
-}
+#[cfg(test)]
+use oxideterm_gpui_settings_view::keybindings::conflicts_in_definitions;
+pub(crate) use oxideterm_gpui_settings_view::keybindings::{
+    ActionDefinition, ActionScope, KeyCombo, KeybindingSide, TerminalBehavior,
+    combo_from_keystroke, effective_combo, effective_combos, format_combo,
+};
+use oxideterm_gpui_settings_view::keybindings::{normalize_combo, override_binding};
 
 pub(crate) static ACTION_DEFINITIONS: LazyLock<Vec<ActionDefinition>> = LazyLock::new(|| {
     let mut actions = vec![
@@ -331,6 +132,16 @@ pub(crate) static ACTION_DEFINITIONS: LazyLock<Vec<ActionDefinition>> = LazyLock
             },
         ),
     ];
+
+    #[cfg(target_os = "macos")]
+    for (id, combo) in [
+        ("app.hide", KeyCombo::cmd("h")),
+        ("app.hideOthers", KeyCombo::cmd_alt("h")),
+        ("app.minimize", KeyCombo::cmd("m")),
+        ("app.minimizeAll", KeyCombo::cmd_alt("m")),
+    ] {
+        actions.push(def(id, ActionScope::Global, combo.clone(), combo));
+    }
 
     for index in 1..=9 {
         actions.push(def(
@@ -542,6 +353,12 @@ pub(crate) static ACTION_DEFINITIONS: LazyLock<Vec<ActionDefinition>> = LazyLock
             KeyCombo::ctrl("l"),
         ),
         def(
+            "sftp.revealTerminalDirectory",
+            ActionScope::Sftp,
+            KeyCombo::cmd_shift("g"),
+            KeyCombo::ctrl_shift("g"),
+        ),
+        def(
             "sftp.open",
             ActionScope::Sftp,
             KeyCombo::plain("enter"),
@@ -708,6 +525,16 @@ pub(crate) static ACTION_DEFINITIONS: LazyLock<Vec<ActionDefinition>> = LazyLock
             KeyCombo::ctrl("v"),
         ),
     ]);
+    for (id, key) in [
+        ("terminal.suggestPrevious", "arrowup"),
+        ("terminal.suggestNext", "arrowdown"),
+    ] {
+        let combo = KeyCombo {
+            alt: true,
+            ..KeyCombo::plain(key)
+        };
+        actions.push(def(id, ActionScope::Terminal, combo.clone(), combo));
+    }
     actions.extend([
         def(
             "terminal.wordBackward",
@@ -889,95 +716,6 @@ pub(crate) fn action_definition(id: &str) -> Option<&'static ActionDefinition> {
     ACTION_DEFINITIONS.iter().find(|action| action.id == id)
 }
 
-pub(crate) fn effective_combo(
-    definition: &ActionDefinition,
-    overrides: &Map<String, Value>,
-    side: KeybindingSide,
-) -> Option<KeyCombo> {
-    override_binding(&definition.id, overrides, side)
-        .unwrap_or_else(|| Some(definition.default_combo(side).clone()))
-}
-
-fn effective_combos(
-    definition: &ActionDefinition,
-    overrides: &Map<String, Value>,
-    side: KeybindingSide,
-) -> Vec<KeyCombo> {
-    let mut combos: Vec<_> = effective_combo(definition, overrides, side)
-        .into_iter()
-        .collect();
-    if override_binding(&definition.id, overrides, side).is_none() {
-        if definition.id == "terminal.scrollPageUp" {
-            combos.push(KeyCombo::cmd("arrowup"));
-        }
-        if definition.id == "terminal.scrollPageDown" {
-            combos.push(KeyCombo::cmd("arrowdown"));
-        }
-        if definition.scope == ActionScope::RemoteDesktop {
-            for (ctrl, meta) in [(true, false), (false, true), (true, true)] {
-                for shift in [false, true] {
-                    let mut alias = definition.other.clone();
-                    alias.ctrl = ctrl;
-                    alias.meta = meta;
-                    alias.shift = shift;
-                    if !combos.contains(&alias) {
-                        combos.push(alias);
-                    }
-                }
-            }
-        }
-        if definition.id == "preview.zoomIn" {
-            combos.push(KeyCombo::plain("+"));
-        }
-        if side == KeybindingSide::Mac
-            && definition.scope == ActionScope::Plugin
-            && definition.other.ctrl
-        {
-            combos.push(definition.other.clone());
-        }
-        if side == KeybindingSide::Mac
-            && definition.scope == ActionScope::FileManager
-            && definition.mac.meta
-        {
-            combos.push(definition.other.clone());
-        }
-        if definition.id == "sftp.delete" {
-            combos.push(KeyCombo::plain("backspace"));
-        }
-        if side == KeybindingSide::Mac
-            && ((definition.scope == ActionScope::Editor && definition.id != "editor.find")
-                || matches!(definition.id.as_ref(), "sftp.selectAll" | "sftp.editPath"))
-        {
-            let mut control = definition.mac.clone();
-            control.meta = false;
-            control.ctrl = true;
-            combos.push(control);
-        }
-        if definition.id == "editor.redo" {
-            combos.push(KeyCombo::ctrl("y"));
-            if side == KeybindingSide::Mac {
-                combos.push(KeyCombo::cmd("y"));
-            }
-        }
-    }
-    combos
-}
-
-fn override_binding(
-    action_id: &str,
-    overrides: &Map<String, Value>,
-    side: KeybindingSide,
-) -> Option<Option<KeyCombo>> {
-    let side_value = overrides.get(action_id)?.get(side.json_key())?;
-    if side_value.is_null() {
-        return Some(None);
-    }
-    serde_json::from_value::<KeyCombo>(side_value.clone())
-        .ok()
-        .map(normalize_combo)
-        .map(Some)
-}
-
 pub(crate) fn set_unbound_override(
     overrides: &mut Map<String, Value>,
     action_id: &str,
@@ -1085,6 +823,7 @@ pub(crate) fn sanitize_imported_overrides(value: Value) -> Result<Map<String, Va
     Ok(sanitized)
 }
 
+#[cfg(test)]
 pub(crate) fn modified_count(overrides: &Map<String, Value>) -> usize {
     overrides.len()
 }
@@ -1097,26 +836,6 @@ pub(crate) fn conflicts_for_combo(
     side: KeybindingSide,
 ) -> Vec<&'static ActionDefinition> {
     conflicts_in_definitions(action_id, combo, overrides, side, &ACTION_DEFINITIONS)
-}
-
-pub(crate) fn conflicts_in_definitions<'a>(
-    action_id: &str,
-    combo: &KeyCombo,
-    overrides: &Map<String, Value>,
-    side: KeybindingSide,
-    definitions: &'a [ActionDefinition],
-) -> Vec<&'a ActionDefinition> {
-    let Some(action) = definitions
-        .iter()
-        .find(|definition| definition.id == action_id)
-    else {
-        return Vec::new();
-    };
-    definitions
-        .iter()
-        .filter(|definition| definition.id != action_id && action.scope.overlaps(definition.scope))
-        .filter(|definition| effective_combos(definition, overrides, side).contains(combo))
-        .collect()
 }
 
 pub(crate) fn keystroke_matches_action(
@@ -1214,148 +933,6 @@ pub(crate) fn action_allowed_by_terminal_behavior(
     }
 }
 
-pub(crate) fn format_combo(combo: &KeyCombo) -> String {
-    let mut parts = Vec::new();
-    if cfg!(target_os = "macos") {
-        if combo.ctrl {
-            parts.push("⌃".to_string());
-        }
-        if combo.alt {
-            parts.push("⌥".to_string());
-        }
-        if combo.shift {
-            parts.push("⇧".to_string());
-        }
-        if combo.meta {
-            parts.push("⌘".to_string());
-        }
-        parts.push(display_key(&combo.key).to_string());
-        parts.join("")
-    } else {
-        if combo.ctrl {
-            parts.push("Ctrl".to_string());
-        }
-        if combo.alt {
-            parts.push("Alt".to_string());
-        }
-        if combo.shift {
-            parts.push("Shift".to_string());
-        }
-        if combo.meta {
-            parts.push("Meta".to_string());
-        }
-        parts.push(display_key(&combo.key).to_string());
-        parts.join("+")
-    }
-}
-
-fn display_key(key: &str) -> &str {
-    match key {
-        "arrowleft" => "←",
-        "arrowright" => "→",
-        "arrowup" => "↑",
-        "arrowdown" => "↓",
-        "escape" => "Esc",
-        "tab" => "Tab",
-        "enter" => "Enter",
-        "backspace" => "Backspace",
-        " " | "space" => "Space",
-        key => key,
-    }
-}
-
-pub(crate) fn combo_from_keystroke(keystroke: &Keystroke) -> Option<KeyCombo> {
-    let key = normalize_key_from_keystroke(keystroke)?;
-    if matches!(
-        key.as_str(),
-        "shift" | "control" | "ctrl" | "alt" | "meta" | "cmd" | "super"
-    ) {
-        return None;
-    }
-
-    Some(normalize_combo(KeyCombo {
-        key,
-        ctrl: keystroke.modifiers.control,
-        shift: keystroke.modifiers.shift,
-        alt: keystroke.modifiers.alt,
-        meta: keystroke.modifiers.platform,
-    }))
-}
-
-fn normalize_key_from_keystroke(keystroke: &Keystroke) -> Option<String> {
-    if let Some(key_char) = keystroke.key_char.as_deref()
-        && !key_char.trim().is_empty()
-        && key_char.chars().count() == 1
-        && !keystroke.modifiers.control
-        && !keystroke.modifiers.platform
-    {
-        return Some(key_char.to_lowercase());
-    }
-
-    let key = keystroke.key.as_str();
-    if key.is_empty() {
-        return None;
-    }
-    Some(match key {
-        "left" => "arrowleft".to_string(),
-        "right" => "arrowright".to_string(),
-        "up" => "arrowup".to_string(),
-        "down" => "arrowdown".to_string(),
-        "esc" => "escape".to_string(),
-        key => key.to_lowercase(),
-    })
-}
-
-fn normalize_combo(mut combo: KeyCombo) -> KeyCombo {
-    combo.key = match combo.key.as_str() {
-        "left" => "arrowleft".to_string(),
-        "right" => "arrowright".to_string(),
-        "up" => "arrowup".to_string(),
-        "down" => "arrowdown".to_string(),
-        "esc" => "escape".to_string(),
-        "space" => "space".to_string(),
-        key => key.to_lowercase(),
-    };
-
-    if printable_symbol_encodes_shift(&combo.key) {
-        combo.shift = false;
-    }
-    if (combo.ctrl || combo.meta) && layout_symbol_may_include_alt(&combo.key) {
-        combo.alt = false;
-    }
-    combo
-}
-
-fn printable_symbol_encodes_shift(key: &str) -> bool {
-    matches!(
-        key,
-        "~" | "!"
-            | "@"
-            | "#"
-            | "$"
-            | "%"
-            | "^"
-            | "&"
-            | "*"
-            | "("
-            | ")"
-            | "_"
-            | "+"
-            | "{"
-            | "}"
-            | "|"
-            | ":"
-            | "\""
-            | "<"
-            | ">"
-            | "?"
-    )
-}
-
-fn layout_symbol_may_include_alt(key: &str) -> bool {
-    matches!(key, "[" | "]" | "{" | "}" | "\\" | "|" | "@" | "#" | "~")
-}
-
 fn combo_to_gpui(combo: &KeyCombo) -> String {
     let mut parts = Vec::new();
     if combo.meta {
@@ -1396,7 +973,13 @@ pub(crate) fn startup_key_bindings(overrides: &Map<String, Value>) -> Vec<KeyBin
                 NoAction {},
                 Some(CONTEXT),
             ));
-            if matches!(definition.id.as_ref(), "app.commandPalette" | "app.quit") {
+            if let Some(context) = window_action_context(&definition.id) {
+                bindings.push(KeyBinding::new(
+                    &default_keystroke,
+                    NoAction {},
+                    Some(context),
+                ));
+            } else if matches!(definition.id.as_ref(), "app.commandPalette" | "app.quit") {
                 bindings.push(KeyBinding::new(&default_keystroke, NoAction {}, None));
             }
         }
@@ -1434,7 +1017,13 @@ pub(crate) fn runtime_rebind_key_bindings(
                 NoAction {},
                 Some(CONTEXT),
             ));
-            if matches!(action_id, "app.commandPalette" | "app.quit") {
+            if let Some(context) = window_action_context(action_id) {
+                bindings.push(KeyBinding::new(
+                    &previous_keystroke,
+                    NoAction {},
+                    Some(context),
+                ));
+            } else if matches!(action_id, "app.commandPalette" | "app.quit") {
                 bindings.push(KeyBinding::new(&previous_keystroke, NoAction {}, None));
             }
         }
@@ -1457,6 +1046,17 @@ pub(crate) fn runtime_rebind_key_bindings(
     bindings
 }
 
+fn window_action_context(_action_id: &str) -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    if matches!(
+        _action_id,
+        "app.hide" | "app.hideOthers" | "app.minimize" | "app.minimizeAll"
+    ) {
+        return Some(WINDOW_ACTION_CONTEXT);
+    }
+    None
+}
+
 fn push_action_binding(bindings: &mut Vec<KeyBinding>, action_id: &str, combo: &KeyCombo) {
     let keystroke = combo_to_gpui(combo);
     macro_rules! push_binding {
@@ -1470,6 +1070,13 @@ fn push_action_binding(bindings: &mut Vec<KeyBinding>, action_id: &str, combo: &
             bindings.push(KeyBinding::new(&keystroke, $action.clone(), Some(CONTEXT)));
             bindings.push(KeyBinding::new(&keystroke, $action, None));
         }};
+        ($action:expr, window) => {
+            bindings.push(KeyBinding::new(
+                &keystroke,
+                $action,
+                window_action_context(action_id),
+            ))
+        };
     }
     match action_id {
         "app.newTerminal" => push_binding!(NewTerminal),
@@ -1479,6 +1086,14 @@ fn push_action_binding(bindings: &mut Vec<KeyBinding>, action_id: &str, combo: &
         "app.newConnection" => push_binding!(NewConnection),
         "app.settings" => push_binding!(OpenSettings),
         "app.quit" => push_binding!(Quit, workspace_and_global),
+        #[cfg(target_os = "macos")]
+        "app.hide" => push_binding!(crate::platform::Hide, window),
+        #[cfg(target_os = "macos")]
+        "app.hideOthers" => push_binding!(crate::platform::HideOthers, window),
+        #[cfg(target_os = "macos")]
+        "app.minimize" => push_binding!(crate::platform::Minimize, window),
+        #[cfg(target_os = "macos")]
+        "app.minimizeAll" => push_binding!(crate::platform::MinimizeAll, window),
         "app.toggleSidebar" => push_binding!(ToggleSidebar),
         "app.commandPalette" => push_binding!(CommandPalette, workspace_and_global),
         "app.zenMode" => push_binding!(ZenMode),
@@ -1524,6 +1139,153 @@ fn push_action_binding(bindings: &mut Vec<KeyBinding>, action_id: &str, combo: &
 mod tests {
     use super::*;
     use gpui::{Keystroke, Modifiers};
+
+    #[test]
+    fn macos_window_shortcuts_are_registered_only_on_macos() {
+        for (id, chord) in [
+            ("app.hide", "cmd-h"),
+            ("app.hideOthers", "cmd-alt-h"),
+            ("app.minimize", "cmd-m"),
+            ("app.minimizeAll", "cmd-alt-m"),
+        ] {
+            if cfg!(target_os = "macos") {
+                let definition = action_definition(id).expect("missing macOS window action");
+                assert_eq!(definition.scope, ActionScope::Global);
+                assert!(keystroke_matches_action(
+                    &Keystroke::parse(chord).unwrap(),
+                    id,
+                    &Map::new(),
+                ));
+            } else {
+                assert!(action_definition(id).is_none(), "{id}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn window_shortcuts_follow_focus_overrides_and_recording() {
+        use crate::platform::{Hide, HideOthers, Minimize, MinimizeAll};
+        use gpui::{Action, KeyContext, Keymap};
+
+        let cases: [(&str, &str, Box<dyn Action>); 4] = [
+            ("app.hide", "cmd-h", Box::new(Hide)),
+            ("app.hideOthers", "cmd-alt-h", Box::new(HideOthers)),
+            ("app.minimize", "cmd-m", Box::new(Minimize)),
+            ("app.minimizeAll", "cmd-alt-m", Box::new(MinimizeAll)),
+        ];
+        for (id, chord, action) in cases {
+            let definition = action_definition(id).unwrap();
+            let original = definition.mac.clone();
+            let mut keymap = Keymap::default();
+            keymap.add_bindings(startup_key_bindings(&Map::new()));
+            let input = [Keystroke::parse(chord).unwrap()];
+            for leaf in ["Terminal", "Editor", "Input", "Modal", "Workspace"] {
+                let contexts = [
+                    KeyContext::parse("Workspace").unwrap(),
+                    KeyContext::parse(leaf).unwrap(),
+                ];
+                let (bindings, _) = keymap.bindings_for_input(&input, &contexts);
+                assert_eq!(
+                    bindings
+                        .iter()
+                        .map(|b| b.action().name())
+                        .collect::<Vec<_>>(),
+                    vec![action.name()],
+                    "{id}: {leaf}",
+                );
+            }
+            let recording = [
+                KeyContext::parse("Workspace KeybindingRecording").unwrap(),
+                KeyContext::parse("Input").unwrap(),
+            ];
+            assert!(
+                keymap.bindings_for_input(&input, &recording).0.is_empty(),
+                "{id}"
+            );
+
+            let mut custom = KeyCombo::cmd_alt("m");
+            custom.shift = true;
+            let custom_input = [Keystroke::parse("cmd-alt-shift-m").unwrap()];
+            let contexts = [KeyContext::parse("Workspace").unwrap()];
+            for (previous, next, expected) in [
+                (Some(&original), Some(&custom), Some(&custom_input)),
+                (Some(&custom), None, None),
+                (None, Some(&original), Some(&input)),
+            ] {
+                keymap.add_bindings(runtime_rebind_key_bindings(id, previous, next));
+                for keys in [&input, &custom_input] {
+                    let bindings = keymap.bindings_for_input(keys, &contexts).0;
+                    let expected_names = if expected == Some(keys) {
+                        vec![action.name()]
+                    } else {
+                        Vec::new()
+                    };
+                    assert_eq!(
+                        bindings
+                            .iter()
+                            .map(|b| b.action().name())
+                            .collect::<Vec<_>>(),
+                        expected_names,
+                        "{id}",
+                    );
+                }
+                // Native menus obtain their displayed shortcut from this same lookup.
+                let menu_bindings = keymap
+                    .bindings_for_action(action.as_ref())
+                    .collect::<Vec<_>>();
+                match expected {
+                    Some(keys) => {
+                        assert_eq!(menu_bindings.len(), 1, "{id}");
+                        assert_eq!(menu_bindings[0].match_keystrokes(keys), Some(false), "{id}");
+                    }
+                    None => assert!(menu_bindings.is_empty(), "{id}"),
+                }
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn suggestion_navigation_uses_existing_overrides_and_unbinding(cx: &mut gpui::TestAppContext) {
+        use oxideterm_gpui_terminal::{TerminalKeybindings, TerminalShortcut};
+        let mut overrides = Map::new();
+        cx.update(|cx| install_context_keybindings(&overrides, cx));
+        cx.read(|cx| {
+            let bindings = cx.global::<TerminalKeybindings>();
+            assert_eq!(
+                bindings.resolve(&Keystroke::parse("alt-up").unwrap()),
+                Some(TerminalShortcut::SuggestPrevious)
+            );
+            assert_eq!(
+                bindings.resolve(&Keystroke::parse("alt-down").unwrap()),
+                Some(TerminalShortcut::SuggestNext)
+            );
+        });
+        set_override(
+            &mut overrides,
+            "terminal.suggestPrevious",
+            KeybindingSide::current(),
+            KeyCombo::plain("arrowup"),
+        );
+        set_unbound_override(
+            &mut overrides,
+            "terminal.suggestNext",
+            KeybindingSide::current(),
+        );
+        cx.update(|cx| install_context_keybindings(&overrides, cx));
+        cx.read(|cx| {
+            let bindings = cx.global::<TerminalKeybindings>();
+            assert_eq!(
+                bindings.resolve(&Keystroke::parse("up").unwrap()),
+                Some(TerminalShortcut::SuggestPrevious)
+            );
+            assert_eq!(bindings.resolve(&Keystroke::parse("alt-up").unwrap()), None);
+            assert_eq!(
+                bindings.resolve(&Keystroke::parse("alt-down").unwrap()),
+                None
+            );
+        });
+    }
 
     #[gpui::test]
     fn terminal_word_shortcuts_can_be_rebound_and_disabled(cx: &mut gpui::TestAppContext) {
@@ -1878,6 +1640,55 @@ mod tests {
     fn sftp_keybindings_customization_releases_defaults_and_imports_tombstones() {
         let side = KeybindingSide::current();
         let mut overrides = Map::new();
+        let locate = action_definition("sftp.revealTerminalDirectory").unwrap();
+        // This action is used beside terminals, so its default must be distinct across scopes.
+        for side in [KeybindingSide::Mac, KeybindingSide::Other] {
+            let duplicates = ACTION_DEFINITIONS
+                .iter()
+                .filter(|definition| definition.id != locate.id)
+                .filter(|definition| {
+                    effective_combos(definition, &overrides, side)
+                        .contains(locate.default_combo(side))
+                })
+                .map(|definition| definition.id.as_ref())
+                .collect::<Vec<_>>();
+            assert_eq!(duplicates, Vec::<&str>::new(), "{side:?}");
+        }
+        let locate_default = if cfg!(target_os = "macos") {
+            "cmd-shift-g"
+        } else {
+            "ctrl-shift-g"
+        };
+        assert_eq!(
+            matched_scoped_action(
+                &Keystroke::parse(locate_default).unwrap(),
+                ActionScope::Sftp,
+                &overrides,
+            ),
+            Some("sftp.revealTerminalDirectory")
+        );
+        set_override(
+            &mut overrides,
+            "sftp.revealTerminalDirectory",
+            side,
+            KeyCombo::ctrl("f10"),
+        );
+        assert_eq!(
+            matched_scoped_action(
+                &Keystroke::parse(locate_default).unwrap(),
+                ActionScope::Sftp,
+                &overrides,
+            ),
+            None
+        );
+        assert_eq!(
+            matched_scoped_action(
+                &Keystroke::parse("ctrl-f10").unwrap(),
+                ActionScope::Sftp,
+                &overrides,
+            ),
+            Some("sftp.revealTerminalDirectory")
+        );
         assert!(keystroke_matches_action(
             &Keystroke::parse("backspace").unwrap(),
             "sftp.delete",
@@ -2038,6 +1849,19 @@ mod tests {
 }
 
 pub(crate) fn install_context_keybindings(overrides: &Map<String, Value>, cx: &mut gpui::App) {
+    // Native bindings dispatch before text key handlers. Modal controls must
+    // receive the chord themselves instead of invoking a background action.
+    cx.bind_keys(ACTION_DEFINITIONS.iter().flat_map(|definition| {
+        effective_combos(definition, overrides, KeybindingSide::current())
+            .into_iter()
+            .map(|combo| {
+                KeyBinding::new(
+                    &combo_to_gpui(&combo),
+                    NoAction {},
+                    Some(oxideterm_gpui_ui::modal::MODAL_KEY_CONTEXT),
+                )
+            })
+    }));
     use oxideterm_gpui_editor::{EditorKeybindings, EditorShortcut};
     let mut bindings = Vec::new();
     let mut editor_context = Vec::new();
@@ -2080,6 +1904,11 @@ pub(crate) fn install_context_keybindings(overrides: &Map<String, Value>, cx: &m
         ("terminal.killTask", TerminalShortcut::Kill),
         ("terminal.wordBackward", TerminalShortcut::WordBackward),
         ("terminal.wordForward", TerminalShortcut::WordForward),
+        (
+            "terminal.suggestPrevious",
+            TerminalShortcut::SuggestPrevious,
+        ),
+        ("terminal.suggestNext", TerminalShortcut::SuggestNext),
         ("terminal.scrollPageUp", TerminalShortcut::PageUp),
         ("terminal.scrollPageDown", TerminalShortcut::PageDown),
         ("terminal.scrollLineUp", TerminalShortcut::LineUp),
@@ -2191,6 +2020,8 @@ fn terminal_leaf_action(id: &str) -> bool {
                 | "terminal.pasteAlternate"
                 | "terminal.wordBackward"
                 | "terminal.wordForward"
+                | "terminal.suggestPrevious"
+                | "terminal.suggestNext"
                 | "terminal.terminateTask"
                 | "terminal.killTask"
         )

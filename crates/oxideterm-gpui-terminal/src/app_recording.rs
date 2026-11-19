@@ -17,13 +17,20 @@ impl TerminalPane {
     }
 
     pub fn start_recording(&mut self, title: Option<String>, cx: &mut Context<Self>) {
+        let context = self.terminal.lock().audit_context();
+        let audit = oxideterm_audit::AuditOperation::in_request(
+            context.as_ref(),
+            oxideterm_audit::AuditCategory::Automation,
+            "terminal_recording_start",
+            None,
+        );
         let options = TerminalRecordingOptions {
             title,
             capture_input: false,
             theme: Some(TerminalRecordingTheme {
-                fg: hex_color(self.theme.foreground),
-                bg: hex_color(self.theme.background),
-                palette: asciicast_palette(self.theme.tokens.terminal),
+                fg: hex_color(self.preferences.theme.foreground),
+                bg: hex_color(self.preferences.theme.background),
+                palette: asciicast_palette(self.preferences.theme.tokens.terminal),
             }),
         };
         self.recorder = Some(TerminalRecorder::start(
@@ -32,13 +39,38 @@ impl TerminalPane {
             options,
         ));
         self.sync_terminal_output_events_enabled();
+        audit.finish(
+            oxideterm_audit::AuditOutcome::Succeeded,
+            oxideterm_audit::AuditEvidence::Lifecycle,
+            None,
+            None,
+        );
         cx.emit(TerminalPaneEvent::RecordingStatusChanged);
         cx.notify();
     }
 
     pub fn pause_recording(&mut self, cx: &mut Context<Self>) {
         if let Some(recorder) = self.recorder.as_mut() {
+            let before = recorder.status().state;
             recorder.pause();
+            let changed = recorder.status().state != before;
+            let context = self.terminal.lock().audit_context();
+            let audit = oxideterm_audit::AuditOperation::in_request(
+                context.as_ref(),
+                oxideterm_audit::AuditCategory::Automation,
+                "terminal_recording_pause",
+                None,
+            );
+            audit.finish(
+                if changed {
+                    oxideterm_audit::AuditOutcome::Succeeded
+                } else {
+                    oxideterm_audit::AuditOutcome::Unchanged
+                },
+                oxideterm_audit::AuditEvidence::Lifecycle,
+                None,
+                None,
+            );
             self.sync_terminal_output_events_enabled();
             cx.emit(TerminalPaneEvent::RecordingStatusChanged);
             cx.notify();
@@ -47,7 +79,26 @@ impl TerminalPane {
 
     pub fn resume_recording(&mut self, cx: &mut Context<Self>) {
         if let Some(recorder) = self.recorder.as_mut() {
+            let before = recorder.status().state;
             recorder.resume();
+            let changed = recorder.status().state != before;
+            let context = self.terminal.lock().audit_context();
+            let audit = oxideterm_audit::AuditOperation::in_request(
+                context.as_ref(),
+                oxideterm_audit::AuditCategory::Automation,
+                "terminal_recording_resume",
+                None,
+            );
+            audit.finish(
+                if changed {
+                    oxideterm_audit::AuditOutcome::Succeeded
+                } else {
+                    oxideterm_audit::AuditOutcome::Unchanged
+                },
+                oxideterm_audit::AuditEvidence::Lifecycle,
+                None,
+                None,
+            );
             self.sync_terminal_output_events_enabled();
             cx.emit(TerminalPaneEvent::RecordingStatusChanged);
             cx.notify();
@@ -56,6 +107,19 @@ impl TerminalPane {
 
     pub fn discard_recording(&mut self, cx: &mut Context<Self>) {
         if self.recorder.take().is_some() {
+            let context = self.terminal.lock().audit_context();
+            oxideterm_audit::AuditOperation::in_request(
+                context.as_ref(),
+                oxideterm_audit::AuditCategory::Automation,
+                "terminal_recording_discard",
+                None,
+            )
+            .finish(
+                oxideterm_audit::AuditOutcome::Succeeded,
+                oxideterm_audit::AuditEvidence::Lifecycle,
+                None,
+                None,
+            );
             self.sync_terminal_output_events_enabled();
             cx.emit(TerminalPaneEvent::RecordingStatusChanged);
             cx.notify();
@@ -64,10 +128,24 @@ impl TerminalPane {
 
     pub fn stop_recording(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let recorder = self.recorder.take()?;
+        let context = self.terminal.lock().audit_context();
+        let audit = oxideterm_audit::AuditOperation::in_request(
+            context.as_ref(),
+            oxideterm_audit::AuditCategory::Automation,
+            "terminal_recording_stop",
+            None,
+        );
         self.sync_terminal_output_events_enabled();
         cx.emit(TerminalPaneEvent::RecordingStatusChanged);
         cx.notify();
-        Some(recorder.stop())
+        let content = recorder.stop();
+        audit.finish(
+            oxideterm_audit::AuditOutcome::Succeeded,
+            oxideterm_audit::AuditEvidence::Lifecycle,
+            None,
+            Some(content.len() as u64),
+        );
+        Some(content)
     }
 
     pub fn reset_recording_playback(&mut self, cols: usize, rows: usize, cx: &mut Context<Self>) {
@@ -79,9 +157,7 @@ impl TerminalPane {
         self.snapshot = self.stamp_snapshot(snapshot);
         self.mark_terminal_content_changed(cx);
         self.set_selection(None);
-        self.search_query = None;
-        self.search_cache = None;
-        self.selected_search_match = None;
+        self.set_search_query(None, None, cx);
         cx.notify();
     }
 
@@ -126,6 +202,39 @@ impl TerminalPane {
 
     #[cfg(feature = "bench")]
     #[doc(hidden)]
+    pub fn benchmark_select_cells(&mut self, row: usize, col: usize, cx: &mut Context<Self>) {
+        use crate::terminal_view::{TerminalGridPoint, TerminalSelectionMode};
+        // Synthetic fixtures stay at the live viewport; use the same selection
+        // update as pointer dragging without clipboard or autoscroll side effects.
+        assert_eq!(self.snapshot.display_offset, 0);
+        self.set_selection(Some(TerminalSelection {
+            anchor: TerminalGridPoint { line: 0, col: 0 },
+            head: TerminalGridPoint {
+                line: row as i32,
+                col,
+            },
+            mode: TerminalSelectionMode::Simple,
+        }));
+        cx.notify();
+    }
+
+    #[cfg(feature = "bench")]
+    #[doc(hidden)]
+    pub fn benchmark_scroll_pixels(&mut self, delta: f32, cx: &mut Context<Self>) -> usize {
+        self.handle_scroll(
+            &gpui::ScrollEvent {
+                position: gpui::point(gpui::px(32.), gpui::px(32.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(delta))),
+                touch_phase: gpui::TouchPhase::Moved,
+                ..Default::default()
+            },
+            cx,
+        );
+        self.visible_scroll_offset()
+    }
+
+    #[cfg(feature = "bench")]
+    #[doc(hidden)]
     pub fn benchmark_render_stage_micros(&self) -> (u64, u64, u64, u64, u64) {
         let performance = self.layout_cache.lock().performance();
         (
@@ -135,6 +244,12 @@ impl TerminalPane {
             performance.layout_micros,
             performance.paint_micros,
         )
+    }
+
+    #[cfg(feature = "bench")]
+    #[doc(hidden)]
+    pub fn benchmark_link_stage_micros(&self) -> u64 {
+        self.layout_cache.lock().performance().links_micros
     }
 
     #[cfg(feature = "bench")]
@@ -201,7 +316,6 @@ impl TerminalPane {
         self.mark_terminal_content_changed(cx);
         cx.notify();
     }
-
 }
 
 fn asciicast_palette(theme: oxideterm_theme::TerminalTheme) -> String {

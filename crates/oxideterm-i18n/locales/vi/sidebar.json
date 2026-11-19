@@ -1,5 +1,27 @@
 {
   "sidebar": {
+    "background_tasks": {
+      "summary": "Tác vụ nền: {{count}}",
+      "search": "Tìm tác vụ nền…",
+      "transferring": "Đang truyền",
+      "reconnecting": "Đang kết nối lại"
+    },
+    "tab_scope": {
+      "show_all": "Hiện tất cả",
+      "count_all": "· {{total}}",
+      "count_filtered": "· {{visible}}/{{total}}",
+      "all_tooltip": "Hiển thị tất cả {{total}} thẻ trong cửa sổ này.",
+      "filtered_tooltip": "Chỉ hiển thị các thẻ trong “{{scope}}” ({{visible}}/{{total}}). Các thẻ khác vẫn đang mở.",
+      "all": "Tất cả thẻ",
+      "global": "Trang chung",
+      "local": "Thiết bị đầu cuối cục bộ",
+      "connection": "Kết nối",
+      "empty": "Không có thẻ trong phạm vi này",
+      "search": "Tìm phạm vi thẻ…",
+      "categories": "Danh mục",
+      "connections": "Kết nối",
+      "hint": "↑↓ Chọn · Enter Chuyển · Esc Hủy"
+    },
     "search": {
       "title": "Tìm phiên",
       "placeholder": "Tìm phiên…",
@@ -13,6 +35,7 @@
       "connected_first": "Ưu tiên đã kết nối"
     },
     "actions": {
+      "enter_zen": "Bật chế độ tập trung",
       "expand": "Mở rộng thanh bên",
       "collapse": "Thu gọn thanh bên",
       "new_local_terminal": "Terminal cục bộ mới",
@@ -41,22 +64,23 @@
       "import_tooltip": "Nhập từ file .oxide",
       "export_tooltip": "Xuất sang file .oxide",
       "host_tools": "Công cụ máy chủ",
+      "more_tools": "Công cụ khác",
       "knowledge": "Cơ sở tri thức",
       "host_monitor": "Giám sát",
       "gpu": "GPU / NPU",
       "processes": "Tiến trình",
       "services": "Dịch vụ",
       "logs": "Nhật ký",
-      "tmux": "tmux",
+      "tmux": "Bộ ghép kênh terminal",
       "docker": "Docker",
-      "tmux_management": "Quản lý tmux",
+      "tmux_management": "Bộ ghép kênh terminal",
       "docker_management": "Quản lý Docker",
       "session_manager": "Quản lý phiên",
       "open_session_manager": "Mở quản lý phiên",
       "plugins": "Plugin",
       "activity": "Hoạt động",
-      "event_log": "Nhật ký sự kiện",
-      "notifications": "Thông báo",
+      "event_log": "Kiểm toán",
+      "notifications": "Thông báo và kiểm toán",
       "saved_connections": "Kết nối đã lưu",
       "forwarding": "Chuyển tiếp cổng",
       "ports": "Cổng",
@@ -65,18 +89,30 @@
       "packages": "Gói"
     },
     "tooltips": {
+      "select_sessions": "Chọn nút phiên",
+      "switch_to_light": "Chuyển sang giao diện sáng",
+      "switch_to_dark": "Chuyển sang giao diện tối",
       "settings": "Cài đặt",
       "ai_hint": "OxideSens",
+      "ai_disabled": "OxideSens (Đã tắt — nhấp để xem hướng dẫn bật)",
+      "host_tool_local_target": "{{tool}} ({{target}})",
       "switch_tree": "Chế độ cây",
-      "switch_focus": "Chế độ tập trung",
+      "switch_host": "Chế độ máy chủ",
       "new_connection": "Kết nối mới",
+      "open_in_tab": "Mở trong tab",
+      "sort": "Sắp xếp",
       "lock_app": "Khóa OxideTerm",
       "setup_app_lock": "Thiết lập khóa ứng dụng",
-      "collapse": "Thu gọn"
+      "collapse": "Thu gọn",
+      "select_connections": "Chọn kết nối"
     },
     "active_sessions": "Phiên hoạt động",
+    "active_session_count": "Phiên đang hoạt động: {{count}}",
     "no_sessions": "Không có phiên",
     "add_new_connection": "Nhấn + để thêm kết nối",
+    "host_connection": {
+      "local_machine": "Máy này"
+    },
     "host_gpu": {
       "count_suffix": "bộ tăng tốc",
       "refresh_interval": "Cập nhật mỗi 2 giây",
@@ -85,11 +121,35 @@
       "unsupported": "Hệ điều hành này chưa hỗ trợ giám sát GPU / NPU.",
       "no_devices": "Không tìm thấy thiết bị GPU / NPU được hỗ trợ.",
       "error": "Truy vấn GPU / NPU thất bại: {{error}}",
-      "actions": { "refresh": "Làm mới dữ liệu GPU / NPU" },
-      "summary": { "utilization": "Mức sử dụng trung bình", "memory": "Bộ nhớ thiết bị", "temperature": "Nhiệt độ cao nhất", "power": "Tổng công suất" },
-      "columns": { "device": "Thiết bị", "utilization": "Mức dùng", "memory": "Bộ nhớ" },
-      "details": { "uuid": "UUID", "driver": "Trình điều khiển", "performance_state": "Hiệu năng", "health": "Tình trạng", "temperature": "Nhiệt độ", "power": "Công suất", "fan": "Quạt" },
-      "processes": { "title": "Tiến trình tính toán", "empty": "Không có tiến trình tính toán nào đang dùng thiết bị này." }
+      "actions": {
+        "refresh": "Làm mới dữ liệu GPU / NPU"
+      },
+      "summary": {
+        "utilization": "Mức sử dụng trung bình",
+        "memory": "Bộ nhớ thiết bị",
+        "shared_memory": "Bộ nhớ dùng chung đang sử dụng",
+        "temperature": "Nhiệt độ cao nhất",
+        "power": "Tổng công suất"
+      },
+      "columns": {
+        "device": "Thiết bị",
+        "utilization": "Mức dùng",
+        "memory": "Bộ nhớ"
+      },
+      "details": {
+        "uuid": "UUID",
+        "driver": "Trình điều khiển",
+        "performance_state": "Hiệu năng",
+        "health": "Tình trạng",
+        "temperature": "Nhiệt độ",
+        "power": "Công suất",
+        "fan": "Quạt"
+      },
+      "processes": {
+        "unavailable": "Không có dữ liệu tiến trình cho thiết bị này.",
+        "title": "Tiến trình tính toán",
+        "empty": "Không có tiến trình tính toán nào đang dùng thiết bị này."
+      }
     },
     "host_processes": {
       "search_placeholder": "Tìm tiến trình...",
@@ -149,12 +209,15 @@
       }
     },
     "host_docker": {
+      "daemon_unavailable": "Docker chưa chạy hoặc không thể kết nối. Hãy kiểm tra trạng thái dịch vụ Docker rồi thử lại.",
       "search_placeholder": "Tìm container...",
       "count_suffix": "container",
       "sampling": "Đang lấy mẫu container Docker...",
       "empty": "Không có container phù hợp",
       "unavailable": "Docker không khả dụng trên máy chủ này.",
       "error": "Lệnh Docker thất bại: {{error}}",
+      "incomplete": "Không thể lấy danh sách container đầy đủ. Hãy làm mới để thử lại.",
+      "output_limit": "Dữ liệu thu thập từ máy chủ vượt quá giới hạn đầu ra. Không thể tải danh sách container.",
       "columns": {
         "container": "Container / Image",
         "image": "Image",
@@ -334,8 +397,99 @@
         "unknown_error": "Lỗi không rõ"
       }
     },
+    "multiplexer": {
+      "refresh": "Làm mới phiên",
+      "open": "Mở terminal",
+      "focus": "Chuyển tiêu điểm",
+      "new_workspace": "Không gian làm việc mới",
+      "new_tab": "Thẻ mới",
+      "split": "Chia ngăn",
+      "loading": "Đang tải…",
+      "empty": "Không có phiên phù hợp",
+      "unavailable": "Máy đã chọn chưa cài bộ ghép kênh này.",
+      "failed": "Lệnh thất bại. Hãy kiểm tra phiên bản đã cài và trạng thái phiên.",
+      "server_not_running": "Máy chủ của bộ ghép kênh chưa chạy. Dùng nút kết nối để khởi động.",
+      "sampling": "Đang tải các phiên của bộ ghép kênh…",
+      "error": "Lệnh của bộ ghép kênh thất bại: {{error}}",
+      "sessions_title": "Phiên",
+      "search_empty": "Không có kết quả",
+      "search_child_empty": "Không có đối tượng phù hợp nào trong phiên này",
+      "workspace_empty": "Không có không gian làm việc nào trong phiên này",
+      "last_refreshed": "Cập nhật",
+      "attach_title": "Bộ ghép kênh",
+      "focused": "đang chọn",
+      "restore_error": "lỗi khôi phục",
+      "orphan_agent": "tác tử chưa liên kết",
+      "row_space": "không gian làm việc",
+      "row_tab": "thẻ",
+      "row_pane": "ngăn",
+      "tabs_suffix": "thẻ",
+      "tabs_suffix_one": "thẻ",
+      "panes_suffix": "ngăn",
+      "panes_suffix_one": "ngăn",
+      "status": {
+        "working": "đang chạy",
+        "blocked": "bị chặn",
+        "idle": "rảnh",
+        "done": "xong",
+        "unknown": "không rõ"
+      },
+      "actions": {
+        "refresh": "Làm mới",
+        "agent_attach": "Kết nối tới tác tử",
+        "session_attach": "Kết nối tới phiên",
+        "session_stop": "Dừng phiên",
+        "session_delete": "Xóa phiên",
+        "new_session": "Phiên mới",
+        "new_workspace": "Không gian làm việc mới",
+        "rename": "Đổi tên",
+        "close": "Đóng",
+        "send": "Chạy lệnh",
+        "read": "Đọc đầu ra"
+      },
+      "confirm": {
+        "title": "Xác nhận hành động của bộ ghép kênh",
+        "cancel": "Hủy",
+        "run": "Xác nhận",
+        "close_workspace": "Đóng không gian làm việc {{name}} ({{target}}) trong phiên {{session}}? Mọi thẻ và ngăn bên trong sẽ dừng.",
+        "close_tab": "Đóng thẻ {{name}} ({{target}}) trong phiên {{session}}? Mọi ngăn bên trong sẽ dừng.",
+        "close_pane": "Đóng ngăn {{name}} ({{target}}) trong phiên {{session}}? Công việc bên trong sẽ dừng.",
+        "stop_session": "Dừng phiên {{name}}? Mọi không gian làm việc và tác tử trong phiên sẽ dừng.",
+        "delete_session": "Xóa phiên đã dừng {{name}}? Trạng thái đã lưu sẽ bị xóa."
+      },
+      "inputs": {
+        "new_session": "Phiên mới",
+        "new_session_hint": "Tên phiên",
+        "new_workspace": "Không gian làm việc mới",
+        "new_workspace_hint": "tên [/đường/dẫn/xa]",
+        "rename_workspace": "Đổi tên không gian làm việc",
+        "rename_tab": "Đổi tên thẻ",
+        "rename_pane": "Đổi tên ngăn",
+        "rename_hint": "Tên mới",
+        "run_pane": "Chạy lệnh trong ngăn",
+        "run_pane_hint": "Lệnh sẽ nhập vào ngăn",
+        "error_required": "Hãy nhập giá trị trước.",
+        "error_rejected": "Bộ ghép kênh đã từ chối giá trị này."
+      },
+      "read": {
+        "title": "Đầu ra: {{pane}}",
+        "loading": "Đang tải đầu ra…",
+        "empty": "Không có đầu ra.",
+        "close": "Đóng"
+      },
+      "toast": {
+        "snapshot_already_running": "Một ảnh chụp của bộ ghép kênh đang được tải.",
+        "connection_missing": "Kết nối đã chọn không còn khả dụng.",
+        "action_already_running": "Một hành động của bộ ghép kênh đang chạy.",
+        "action_failed": "Hành động của bộ ghép kênh thất bại.",
+        "action_succeeded": "Hành động của bộ ghép kênh hoàn tất cho {{target}}.",
+        "read_already_running": "Đầu ra của ngăn đang được tải.",
+        "read_failed": "Không thể đọc đầu ra của ngăn.",
+        "attach_opened": "Đã mở bộ ghép kênh trong cửa sổ terminal."
+      }
+    },
     "host_tmux": {
-      "search_placeholder": "Tìm tmux...",
+      "search_placeholder": "Tìm phiên…",
       "count_suffix": "phiên",
       "loading": "Đang tải phiên tmux...",
       "empty": "Không có phiên tmux phù hợp",
@@ -554,6 +708,8 @@
       "actions": {
         "refresh": "Làm mới cổng",
         "diagnostic": "Mở terminal chẩn đoán",
+        "kill_process": "Dừng tiến trình",
+        "copy_kill_command": "Sao chép lệnh dừng",
         "copy_endpoint": "Sao chép địa chỉ",
         "jump_process": "Tìm tiến trình"
       },
@@ -567,6 +723,7 @@
         "exec_terminal_missing": "Không có tuyến terminal SSH đang hoạt động để chẩn đoán.",
         "diagnostic_opened": "Đã mở chẩn đoán cổng.",
         "copied_endpoint": "Đã sao chép {{endpoint}}.",
+        "kill_command_copied": "Đã sao chép: {{command}}",
         "partial_support": "Kiểm tra cổng chỉ được hỗ trợ một phần trên {{os}}.",
         "unknown_error": "Lỗi quét cổng không xác định."
       }
@@ -677,7 +834,8 @@
         "dnf": "dnf",
         "yum": "yum",
         "pacman": "pacman",
-        "brew": "Homebrew"
+        "brew": "Homebrew",
+        "winget": "winget"
       },
       "columns": {
         "package": "Gói",
@@ -699,8 +857,16 @@
       },
       "actions": {
         "refresh": "Làm mới gói",
+        "uninstall": "Gỡ cài đặt gói",
+        "upgrade": "Cập nhật gói",
         "inspect": "Mở chi tiết gói",
+        "copy_id": "Sao chép ID gói",
         "copy_name": "Sao chép tên gói"
+      },
+      "confirm": {
+        "uninstall_title": "Gỡ cài đặt gói",
+        "uninstall_description": "Gỡ cài đặt {{name}}? winget sẽ xóa gói này khỏi máy chủ.",
+        "uninstall": "Gỡ cài đặt"
       },
       "inspect_title": "Chi tiết gói",
       "toast": {
@@ -713,16 +879,39 @@
         "inspect_unsupported": "Chưa hỗ trợ chi tiết gói cho {{manager}}.",
         "inspect_opened": "Đã mở chi tiết cho {{name}}.",
         "copied_name": "Đã sao chép {{name}}.",
+        "copied_id": "Đã sao chép {{id}}.",
+        "uninstall_opened": "Đang gỡ cài đặt {{name}} trong terminal.",
+        "uninstall_unsupported": "Gỡ cài đặt qua {{manager}} không được hỗ trợ.",
+        "upgrade_opened": "Đang cập nhật {{name}}.",
+        "upgrade_unsupported": "Chưa hỗ trợ cập nhật gói {{manager}}.",
         "partial_support": "Kiểm tra gói trên {{os}} chỉ hỗ trợ đọc.",
         "unknown_error": "Lỗi quét gói không xác định."
       }
     }
   },
   "sessions": {
+    "selection": {
+      "count": "Đã chọn {{count}} / {{total}}",
+      "select_all": "Chọn tất cả",
+      "remove": "Xóa",
+      "exit": "Thoát"
+    },
+    "remove": {
+      "title": "Xóa nút phiên",
+      "body": "Thao tác này sẽ đóng {{count}} phiên đang hoạt động.",
+      "warning": "Không thể hoàn tác. Lịch sử cuộn của các phiên này sẽ bị xóa."
+    },
+    "menu": {
+      "remove_selected": "Xóa mục đã chọn ({{count}})",
+      "remove_others": "Xóa mục khác ({{count}})",
+      "remove_inactive": "Xóa mục không hoạt động ({{count}})"
+    },
     "tree": {
+      "terminal": "Terminal #{{number}}",
       "no_sessions": "Không có phiên",
       "click_to_add": "Nhấn + để thêm kết nối",
       "actions": {
+        "open_session": "Mở phiên",
         "new_terminal": "Terminal mới",
         "sftp": "SFTP",
         "disconnect": "Ngắt kết nối",
@@ -736,17 +925,6 @@
         "connect": "Kết nối",
         "save_as_connection": "Lưu thành kết nối..."
       }
-    },
-    "focused_list": {
-      "all_servers": "Tất cả máy chủ",
-      "child": "con",
-      "children": "con",
-      "no_child_nodes": "Nút này không có nút con",
-      "no_servers": "Chưa có máy chủ",
-      "add_by_drilling": "Bạn có thể thêm nút con bằng cách drill down",
-      "click_to_add": "Nhấn + để thêm kết nối mới",
-      "terminal": "Terminal #{{number}}",
-      "close_terminal": "Đóng terminal"
     },
     "actions": {
       "connect": "Kết nối",
@@ -769,10 +947,6 @@
       "not_found": "Không tìm thấy kết nối đã lưu.",
       "missing_credentials": "Kết nối đã lưu này thiếu thông tin xác thực cần thiết để kết nối.",
       "materialize_failed": "Không thể thêm kết nối đã lưu vào cây phiên."
-    },
-    "breadcrumb": {
-      "back_to_root": "Quay lại chế độ xem gốc",
-      "all_servers": "Tất cả máy chủ"
     }
   }
 }

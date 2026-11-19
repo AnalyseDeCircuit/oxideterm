@@ -339,7 +339,7 @@ pub(super) struct GraphicsWorkspaceEntity {
     vnc_session_id: Option<String>,
     vnc_input: Option<tokio::sync::mpsc::UnboundedSender<GraphicsVncInput>>,
     vnc_stop: Option<tokio::sync::oneshot::Sender<()>>,
-    vnc_frame: Option<GraphicsVncFrame>,
+    vnc_size: Option<(u32, u32)>,
     vnc_render_image: Option<Arc<RenderImage>>,
     vnc_retired_images: Vec<Arc<RenderImage>>,
     vnc_geometry: SharedGraphicsVncGeometry,
@@ -379,7 +379,7 @@ impl GraphicsWorkspaceEntity {
             vnc_session_id: None,
             vnc_input: None,
             vnc_stop: None,
-            vnc_frame: None,
+            vnc_size: None,
             vnc_render_image: None,
             vnc_retired_images: Vec::new(),
             vnc_geometry: SharedGraphicsVncGeometry::default(),
@@ -661,19 +661,8 @@ impl WorkspaceApp {
         cx.notify();
     }
 
-    pub(super) fn render_graphics_surface(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.graphics.update(cx, |graphics, cx| {
-            graphics.set_surface_visible(true, cx);
-        });
-        let graphics = self.graphics.read(cx);
-        if graphics.session.is_some() || graphics.status != GraphicsStatus::Idle {
-            return self.render_graphics_active_surface(window, cx);
-        }
-        self.render_graphics_distro_selector(cx)
+    pub(super) fn render_graphics_surface(&self) -> AnyElement {
+        self.graphics_surface.clone().into_any_element()
     }
 
     pub(in crate::workspace) fn sync_graphics_surface_visibility(&self, cx: &mut App) {
@@ -1250,8 +1239,8 @@ impl WorkspaceApp {
             .child(
                 self.text_input_with_workspace_ime(
                     target,
-                    oxideterm_gpui_ui::text_input(
-                        &self.tokens,
+                    self.workspace_text_input(
+                        target,
                         TextInputView {
                             value: &graphics.app_command,
                             placeholder: self.i18n.t("graphics.app_command_placeholder"),
@@ -1308,149 +1297,6 @@ impl WorkspaceApp {
             }),
         )
         .into_any_element()
-    }
-
-    fn render_graphics_active_surface(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        self.graphics
-            .update(cx, |graphics, _cx| graphics.ensure_vnc_worker());
-        let (frame_size, render_image, geometry, show_status_overlay) = {
-            let graphics = self.graphics.read(cx);
-            (
-                graphics
-                    .vnc_frame
-                    .as_ref()
-                    .map(|frame| (frame.width, frame.height)),
-                graphics.vnc_render_image.clone(),
-                graphics.vnc_geometry.clone(),
-                graphics.status != GraphicsStatus::Active
-                    || graphics.error.is_some()
-                    || graphics.session.is_none(),
-            )
-        };
-        div()
-            .size_full()
-            .relative()
-            .overflow_hidden()
-            .bg(rgb(0x000000))
-            .child(
-                div()
-                    .size_full()
-                    .child(graphics_vnc_canvas(
-                        frame_size,
-                        render_image,
-                        geometry,
-                        0x000000,
-                    ))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                            this.graphics.update(cx, |graphics, _cx| {
-                                graphics.send_vnc_pointer(
-                                    event.position,
-                                    Some((MouseButton::Left, true)),
-                                );
-                            });
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                            this.graphics.update(cx, |graphics, _cx| {
-                                graphics.send_vnc_pointer(
-                                    event.position,
-                                    Some((MouseButton::Right, true)),
-                                );
-                            });
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                            this.graphics.update(cx, |graphics, _cx| {
-                                graphics.send_vnc_pointer(
-                                    event.position,
-                                    Some((MouseButton::Middle, true)),
-                                );
-                            });
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                            this.graphics.update(cx, |graphics, _cx| {
-                                graphics.send_vnc_pointer(
-                                    event.position,
-                                    Some((MouseButton::Left, false)),
-                                );
-                            });
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                            this.graphics.update(cx, |graphics, _cx| {
-                                graphics.send_vnc_pointer(
-                                    event.position,
-                                    Some((MouseButton::Right, false)),
-                                );
-                            });
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Middle,
-                        cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                            this.graphics.update(cx, |graphics, _cx| {
-                                graphics.send_vnc_pointer(
-                                    event.position,
-                                    Some((MouseButton::Middle, false)),
-                                );
-                            });
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                        this.graphics.update(cx, |graphics, _cx| {
-                            graphics.send_vnc_pointer(event.position, None);
-                        });
-                        cx.stop_propagation();
-                    }))
-                    .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
-                        this.graphics.update(cx, |graphics, _cx| {
-                            graphics.send_vnc_scroll(event.position, &event.delta);
-                        });
-                        cx.stop_propagation();
-                    })),
-            )
-            .child(self.render_graphics_toolbar(window, cx))
-            .when(show_status_overlay, |surface| {
-                surface.child(self.render_graphics_status_overlay(cx))
-            })
-            .child(
-                div()
-                    .absolute()
-                    .right(px(16.0))
-                    .bottom(px(16.0))
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded(px(self.tokens.radii.sm))
-                    .bg(rgba((theme.bg_panel << 8) | GRAPHICS_ALPHA_90))
-                    .border_1()
-                    .border_color(rgba((theme.border << 8) | GRAPHICS_ALPHA_50))
-                    .text_size(px(11.0))
-                    .text_color(rgb(theme.text_muted))
-                    .child(self.graphics_canvas_diagnostics_text()),
-            )
-            .into_any_element()
     }
 
     fn render_graphics_toolbar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2136,7 +1982,7 @@ impl GraphicsWorkspaceEntity {
                 self.vnc_input = None;
                 self.vnc_stop = None;
                 self.vnc_button_mask = 0;
-                self.vnc_frame = None;
+                self.vnc_size = None;
                 self.worker_delivery.frame_slot.clear();
                 let old_image = self.vnc_render_image.take();
                 self.retire_vnc_image(old_image);
@@ -2155,11 +2001,11 @@ impl GraphicsWorkspaceEntity {
         if !self.session_matches(&session_id) {
             return false;
         }
+        self.vnc_size = Some((frame.width, frame.height));
         if let Some(render_image) = frame.render_image() {
             let old_image = self.vnc_render_image.replace(render_image);
             self.retire_vnc_image(old_image);
         }
-        self.vnc_frame = Some(frame);
         self.status = GraphicsStatus::Active;
         self.error = None;
         true
@@ -2192,7 +2038,7 @@ impl GraphicsWorkspaceEntity {
         self.vnc_geometry.clear();
         if clear_frame {
             self.worker_delivery.frame_slot.clear();
-            self.vnc_frame = None;
+            self.vnc_size = None;
             let image = self.vnc_render_image.take();
             self.retire_vnc_image(image);
         }
@@ -2203,6 +2049,13 @@ impl GraphicsWorkspaceEntity {
             self.reset_vnc_viewer(true);
             return;
         };
+        // A failed or closed viewer stays disconnected until an explicit reconnect.
+        if !matches!(
+            self.status,
+            GraphicsStatus::Starting | GraphicsStatus::Active
+        ) {
+            return;
+        }
         if self.vnc_session_id.as_deref() == Some(session.id.as_str()) && self.vnc_input.is_some() {
             return;
         }
@@ -2283,6 +2136,130 @@ impl WorkspaceApp {
     }
 }
 
+pub(super) struct GraphicsSurfaceView {
+    graphics: Entity<GraphicsWorkspaceEntity>,
+    workspace: gpui::WeakEntity<WorkspaceApp>,
+    _observation: Subscription,
+}
+
+impl GraphicsSurfaceView {
+    pub(super) fn new(
+        graphics: Entity<GraphicsWorkspaceEntity>,
+        workspace: gpui::WeakEntity<WorkspaceApp>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let observation = cx.observe(&graphics, |_, _, cx| cx.notify());
+        Self {
+            graphics,
+            workspace,
+            _observation: observation,
+        }
+    }
+}
+
+impl Render for GraphicsSurfaceView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.graphics
+            .update(cx, |graphics, cx| graphics.set_surface_visible(true, cx));
+        let graphics = self.graphics.read(cx);
+        if graphics.session.is_none() && graphics.status == GraphicsStatus::Idle {
+            return self
+                .workspace
+                .update(cx, |workspace, cx| {
+                    workspace.render_graphics_distro_selector(cx)
+                })
+                .unwrap_or_else(|_| div().into_any_element());
+        }
+
+        self.graphics
+            .update(cx, |graphics, _| graphics.ensure_vnc_worker());
+        let graphics = self.graphics.read(cx);
+        let canvas = graphics_vnc_canvas(
+            graphics.vnc_size,
+            graphics.vnc_render_image.clone(),
+            graphics.vnc_geometry.clone(),
+            0x000000,
+        );
+        let show_status = graphics.status != GraphicsStatus::Active
+            || graphics.error.is_some()
+            || graphics.session.is_none();
+        let Ok((tokens, toolbar, status, diagnostics)) =
+            self.workspace.update(cx, |workspace, cx| {
+                (
+                    workspace.tokens,
+                    workspace.render_graphics_toolbar(window, cx),
+                    show_status.then(|| workspace.render_graphics_status_overlay(cx)),
+                    workspace.graphics_canvas_diagnostics_text(),
+                )
+            })
+        else {
+            return div().into_any_element();
+        };
+        let mut viewer = div().size_full().child(canvas);
+        for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+            viewer = viewer
+                .on_mouse_down(
+                    button,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.graphics.update(cx, |graphics, _| {
+                            graphics.send_vnc_pointer(event.position, Some((button, true)));
+                        });
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_mouse_up(
+                    button,
+                    cx.listener(move |this, event: &MouseUpEvent, _, cx| {
+                        this.graphics.update(cx, |graphics, _| {
+                            graphics.send_vnc_pointer(event.position, Some((button, false)));
+                        });
+                        cx.stop_propagation();
+                    }),
+                );
+        }
+
+        let theme = tokens.ui;
+        div()
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .bg(rgb(0x000000))
+            .child(
+                viewer
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                        this.graphics.update(cx, |graphics, _| {
+                            graphics.send_vnc_pointer(event.position, None)
+                        });
+                        cx.stop_propagation();
+                    }))
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                        this.graphics.update(cx, |graphics, _| {
+                            graphics.send_vnc_scroll(event.position, &event.delta)
+                        });
+                        cx.stop_propagation();
+                    })),
+            )
+            .child(toolbar)
+            .children(status)
+            .child(
+                div()
+                    .absolute()
+                    .right(px(16.0))
+                    .bottom(px(16.0))
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(tokens.radii.sm))
+                    .bg(rgba((theme.bg_panel << 8) | GRAPHICS_ALPHA_90))
+                    .border_1()
+                    .border_color(rgba((theme.border << 8) | GRAPHICS_ALPHA_50))
+                    .text_size(px(11.0))
+                    .text_color(rgb(theme.text_muted))
+                    .child(diagnostics),
+            )
+            .into_any_element()
+    }
+}
+
 #[derive(Clone, Copy)]
 enum GraphicsToolbarAction {
     Reconnect,
@@ -2340,22 +2317,6 @@ mod delivery_tests {
             height: 1,
             bgra: vec![marker, 0, 0, u8::MAX],
         }
-    }
-
-    #[test]
-    fn worker_delivery_marks_wake_after_enqueue() {
-        let (sender, receiver) = mpsc::channel();
-        let delivery = GraphicsWorkerDelivery::new(sender);
-
-        delivery.send(GraphicsWorkerResult::ListSessions {
-            result: Ok(Vec::new()),
-        });
-
-        assert!(delivery.wake.take());
-        assert!(matches!(
-            receiver.try_recv(),
-            Ok(GraphicsWorkerResult::ListSessions { result: Ok(sessions) }) if sessions.is_empty()
-        ));
     }
 
     #[test]
@@ -2439,7 +2400,10 @@ mod delivery_tests {
         });
         let visible_image = graphics.read_with(cx, |graphics, _cx| {
             assert_eq!(
-                graphics.vnc_frame.as_ref().map(|frame| frame.bgra[0]),
+                graphics
+                    .vnc_render_image
+                    .as_ref()
+                    .map(|image| image.as_bytes(0).unwrap()[0]),
                 Some(1)
             );
             graphics
@@ -2463,7 +2427,10 @@ mod delivery_tests {
             assert!(!graphics.worker_delivery.wake.take());
             assert!(graphics.worker_delivery.frame_slot.has_pending_frame());
             assert_eq!(
-                graphics.vnc_frame.as_ref().map(|frame| frame.bgra[0]),
+                graphics
+                    .vnc_render_image
+                    .as_ref()
+                    .map(|image| image.as_bytes(0).unwrap()[0]),
                 Some(1)
             );
             assert!(Arc::ptr_eq(
@@ -2477,7 +2444,10 @@ mod delivery_tests {
             assert!(graphics.set_surface_visible(true, cx));
             assert!(!graphics.worker_delivery.frame_slot.has_pending_frame());
             assert_eq!(
-                graphics.vnc_frame.as_ref().map(|frame| frame.bgra[0]),
+                graphics
+                    .vnc_render_image
+                    .as_ref()
+                    .map(|image| image.as_bytes(0).unwrap()[0]),
                 Some(3)
             );
             assert!(!Arc::ptr_eq(
@@ -2577,10 +2547,13 @@ mod delivery_tests {
             })
         ));
         cx.run_until_parked();
-        graphics.read_with(cx, |graphics, _cx| {
+        graphics.update(cx, |graphics, _cx| {
+            // Rendering the surface again must not launch another localhost connection.
+            graphics.ensure_vnc_worker();
             assert_eq!(graphics.status, GraphicsStatus::Error);
             assert_eq!(graphics.error.as_deref(), Some("test disconnect"));
             assert!(graphics.session.is_some());
+            assert!(graphics.vnc_input.is_none());
             assert!(graphics.vnc_render_image.is_none());
             assert!(!graphics.worker_delivery.frame_slot.has_pending_frame());
             assert!(!wake.is_stopped());

@@ -17,28 +17,32 @@ use crate::{
 pub struct SyntaxSession {
     pub(crate) language_id: LanguageId,
     language: Language,
-    parser: Parser,
+    pub(crate) parser: Parser,
     pub(crate) queries: Arc<LanguageQueries>,
     pub(crate) tree: Tree,
     pub(crate) cache_owner: Arc<()>,
     pub(crate) revision: u64,
+    pub(crate) injections: Vec<crate::injections::InjectionSyntax>,
 }
 
 impl SyntaxSession {
-    pub fn parse(language_id: LanguageId, source: &str) -> Result<Self, SyntaxError> {
+    pub fn parse(
+        language_id: LanguageId,
+        source: &(impl crate::TextSource + ?Sized),
+    ) -> Result<Self, SyntaxError> {
         Self::parse_controlled(language_id, source, None)
     }
 
     pub fn parse_controlled(
         language_id: LanguageId,
-        source: &str,
+        source: &(impl crate::TextSource + ?Sized),
         work: Option<&crate::SyntaxWork>,
     ) -> Result<Self, SyntaxError> {
         crate::work::checkpoint(work)?;
-        let language = language_id.tree_sitter_language();
+        let language = language_id.tree_sitter_language()?;
         let mut parser = Parser::new();
         parser.set_language(&language)?;
-        let queries = LanguageQueries::shared(language_id, &language)?;
+        let queries = LanguageQueries::shared(&language_id, &language)?;
         let tree = crate::work::parse(&mut parser, source, None, work)?;
 
         Ok(Self {
@@ -49,11 +53,47 @@ impl SyntaxSession {
             tree,
             cache_owner: Arc::new(()),
             revision: 0,
+            injections: Vec::new(),
         })
     }
 
     pub fn language_id(&self) -> LanguageId {
-        self.language_id
+        self.language_id.clone()
+    }
+
+    pub fn parse_plugin(
+        grammar: &crate::PluginGrammar,
+        source: &(impl crate::TextSource + ?Sized),
+        work: Option<&crate::SyntaxWork>,
+    ) -> Result<Self, SyntaxError> {
+        Self::parse_plugin_in_ranges(grammar, source, &[], work)
+    }
+
+    pub(crate) fn parse_plugin_in_ranges(
+        grammar: &crate::PluginGrammar,
+        source: &(impl crate::TextSource + ?Sized),
+        ranges: &[tree_sitter::Range],
+        work: Option<&crate::SyntaxWork>,
+    ) -> Result<Self, SyntaxError> {
+        crate::work::checkpoint(work)?;
+        let (mut parser, language, queries) = grammar.parser()?;
+        parser
+            .set_included_ranges(ranges)
+            .map_err(|error| SyntaxError::Plugin(error.to_string()))?;
+        crate::work::checkpoint(work)?;
+        let tree = crate::work::parse(&mut parser, source, None, work)?;
+        let mut session = Self {
+            language_id: grammar.source.language.clone(),
+            language,
+            parser,
+            queries,
+            tree,
+            cache_owner: Arc::new(()),
+            revision: 0,
+            injections: Vec::new(),
+        };
+        session.refresh_injections(source, None, work)?;
+        Ok(session)
     }
 
     pub fn root_has_error(&self) -> bool {
@@ -62,7 +102,7 @@ impl SyntaxSession {
 
     pub fn apply_edit(
         &mut self,
-        source_after: &str,
+        source_after: &(impl crate::TextSource + ?Sized),
         edit: SyntaxEdit,
     ) -> Result<SyntaxChange, SyntaxError> {
         self.apply_edit_controlled(source_after, edit, None)
@@ -71,7 +111,7 @@ impl SyntaxSession {
     /// On cancellation, discard the session or fully reparse before reuse.
     pub fn apply_edit_controlled(
         &mut self,
-        source_after: &str,
+        source_after: &(impl crate::TextSource + ?Sized),
         edit: SyntaxEdit,
         work: Option<&crate::SyntaxWork>,
     ) -> Result<SyntaxChange, SyntaxError> {
@@ -82,6 +122,7 @@ impl SyntaxSession {
         let tree = crate::work::parse(&mut self.parser, source_after, Some(&self.tree), work)?;
         let old_tree = std::mem::replace(&mut self.tree, tree);
         self.revision += 1;
+        self.refresh_injections(source_after, Some(edit), work)?;
         Ok(SyntaxChange {
             edit,
             owner: self.cache_owner.clone(),
@@ -92,18 +133,30 @@ impl SyntaxSession {
         })
     }
 
-    pub fn reparse(&mut self, source: &str) -> Result<(), SyntaxError> {
+    pub fn reparse(
+        &mut self,
+        source: &(impl crate::TextSource + ?Sized),
+    ) -> Result<(), SyntaxError> {
+        self.reparse_controlled(source, None)
+    }
+
+    pub(crate) fn reparse_controlled(
+        &mut self,
+        source: &(impl crate::TextSource + ?Sized),
+        work: Option<&crate::SyntaxWork>,
+    ) -> Result<(), SyntaxError> {
         self.cache_owner = Arc::new(());
         self.revision = 0;
         self.parser.set_language(&self.language)?;
-        self.tree = self
-            .parser
-            .parse(source, None)
-            .ok_or(SyntaxError::ParseCancelled)?;
+        self.tree = crate::work::parse(&mut self.parser, source, None, work)?;
+        self.refresh_injections(source, None, work)?;
         Ok(())
     }
 
-    pub fn highlight_spans(&self, source: &str) -> Vec<HighlightSpan> {
+    pub fn highlight_spans(
+        &self,
+        source: &(impl crate::TextSource + ?Sized),
+    ) -> Vec<HighlightSpan> {
         self.highlight_spans_in_range(
             source,
             TextRange::new(BufferOffset(0), BufferOffset(source.len())),
@@ -112,35 +165,43 @@ impl SyntaxSession {
 
     /// Return full, absolute spans intersecting a half-open byte range, without
     /// clipping captures that cross its edges. Source must match this session's tree.
-    pub fn highlight_spans_in_range(&self, source: &str, range: TextRange) -> Vec<HighlightSpan> {
+    pub fn highlight_spans_in_range(
+        &self,
+        source: &(impl crate::TextSource + ?Sized),
+        range: TextRange,
+    ) -> Vec<HighlightSpan> {
         self.highlights_controlled(source, range, None)
             .expect("uncontrolled highlight queries cannot be cancelled")
     }
 
     pub fn highlights_controlled(
         &self,
-        source: &str,
+        source: &(impl crate::TextSource + ?Sized),
         range: TextRange,
         work: Option<&crate::SyntaxWork>,
     ) -> Result<Vec<HighlightSpan>, SyntaxError> {
-        highlight::highlight_spans(
-            self.language_id,
+        let mut spans = highlight::highlight_spans(
+            &self.language_id,
             &self.tree,
             &self.queries.highlight,
             self.queries.markdown_inline.as_ref(),
             source,
             range.start.0..range.end.0,
             work,
-        )
+        )?;
+        for injection in &self.injections {
+            spans = injection.overlay_highlights(source, range, spans, work)?;
+        }
+        Ok(highlight::normalize_highlight_spans(spans))
     }
 
-    pub fn bracket_pairs(&self, source: &str) -> Vec<BracketPair> {
+    pub fn bracket_pairs(&self, source: &(impl crate::TextSource + ?Sized)) -> Vec<BracketPair> {
         brackets::bracket_pairs(source)
     }
 
     pub fn bracket_index_controlled(
         &self,
-        source: &str,
+        source: &(impl crate::TextSource + ?Sized),
         work: Option<&crate::SyntaxWork>,
     ) -> Result<crate::BracketIndex, SyntaxError> {
         crate::BracketIndex::new(self.brackets_controlled(source, work)?, work)
@@ -148,7 +209,7 @@ impl SyntaxSession {
 
     pub fn brackets_controlled(
         &self,
-        source: &str,
+        source: &(impl crate::TextSource + ?Sized),
         work: Option<&crate::SyntaxWork>,
     ) -> Result<Vec<BracketPair>, SyntaxError> {
         brackets::bracket_pairs_controlled(source, work)
@@ -158,7 +219,11 @@ impl SyntaxSession {
         folding::fold_ranges(self.tree.root_node())
     }
 
-    pub fn indent_guides(&self, source: &str, tab_size: usize) -> Vec<crate::IndentGuide> {
+    pub fn indent_guides(
+        &self,
+        source: &(impl crate::TextSource + ?Sized),
+        tab_size: usize,
+    ) -> Vec<crate::IndentGuide> {
         indent::indent_guides(self.tree.root_node(), source, tab_size)
     }
 }
@@ -167,21 +232,29 @@ impl SyntaxSession {
 pub(crate) struct LanguageQueries {
     pub(crate) highlight: Query,
     markdown_inline: Option<Query>,
+    pub(crate) injections: Vec<crate::injections::PluginInjection>,
 }
 
 impl LanguageQueries {
-    fn shared(language_id: LanguageId, language: &Language) -> Result<Arc<Self>, SyntaxError> {
+    pub(crate) fn for_plugin(language: &Language, highlights: &str) -> Result<Self, SyntaxError> {
+        Ok(Self {
+            highlight: Query::new(language, highlights)?,
+            markdown_inline: None,
+            injections: Vec::new(),
+        })
+    }
+    fn shared(language_id: &LanguageId, language: &Language) -> Result<Arc<Self>, SyntaxError> {
         static QUERIES: OnceLock<Mutex<HashMap<LanguageId, Weak<LanguageQueries>>>> =
             OnceLock::new();
         let mut queries = QUERIES
             .get_or_init(Mutex::default)
             .lock()
             .expect("language query cache poisoned");
-        if let Some(existing) = queries.get(&language_id).and_then(Weak::upgrade) {
+        if let Some(existing) = queries.get(language_id).and_then(Weak::upgrade) {
             return Ok(existing);
         }
         let highlight = Query::new(language, language_id.highlight_query())?;
-        let markdown_inline = if language_id == LanguageId::Markdown {
+        let markdown_inline = if language_id == &LanguageId::Markdown {
             let language: Language = tree_sitter_md::INLINE_LANGUAGE.into();
             Some(Query::new(
                 &language,
@@ -193,10 +266,11 @@ impl LanguageQueries {
         let compiled = Arc::new(Self {
             highlight,
             markdown_inline,
+            injections: Vec::new(),
         });
         // Idle languages retain only a weak entry; closing the last document
         // releases the compiled queries along with its syntax state.
-        queries.insert(language_id, Arc::downgrade(&compiled));
+        queries.insert(language_id.clone(), Arc::downgrade(&compiled));
         Ok(compiled)
     }
 }

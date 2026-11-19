@@ -5,7 +5,7 @@ fn is_terminal_tab_kind(kind: &TabKind) -> bool {
     // Terminal focus and display behavior is transport-neutral.
     matches!(
         kind,
-        TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal
+        TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal | TabKind::Workspace
     )
 }
 
@@ -27,6 +27,20 @@ fn tab_drag_is_horizontal_reorder(delta_x: f32, delta_y: f32) -> bool {
     horizontal > TAB_DRAG_THRESHOLD_PX && horizontal >= vertical
 }
 
+impl TabDragState {
+    fn edge_scroll_step(&self, viewport: Bounds<Pixels>) -> Option<f32> {
+        let pointer = gpui::point(px(self.current_x), px(self.current_y));
+        if self.mode != TabDragMode::Reorder || !viewport.contains(&pointer) {
+            return None;
+        }
+        crate::workspace::virtual_list::browser_drag_edge_scroll_step(
+            viewport.left(),
+            viewport.right(),
+            pointer.x,
+        )
+    }
+}
+
 fn tab_drag_is_detach(delta_x: f32, delta_y: f32, tabbar_height: f32) -> bool {
     let threshold = (tabbar_height * 0.72).max(24.0);
     delta_y > threshold && delta_y.abs() >= delta_x.abs() * 0.85
@@ -41,8 +55,13 @@ pub(super) fn tab_reorder_target_visible_index(
     insertion_slot.saturating_sub(usize::from(source_visible_index < insertion_slot))
 }
 
-fn tabbar_tauri_wheel_scroll_delta(delta_x: f32, delta_y: f32) -> f32 {
-    if delta_y != 0.0 { delta_y } else { delta_x }
+fn tabbar_wheel_scroll_delta(delta_x: f32, delta_y: f32) -> f32 {
+    // Minor cross-axis trackpad movement must not override the intended direction.
+    if delta_x.abs() > delta_y.abs() {
+        delta_x
+    } else {
+        delta_y
+    }
 }
 
 // GPUI wheel deltas are applied to negative scroll offsets. The tab bar keeps a
@@ -101,7 +120,7 @@ impl WorkspaceApp {
                     *pane_id,
                     *session_id,
                     *window_handle,
-                    *event,
+                    event.clone(),
                     cx,
                 );
             }
@@ -114,12 +133,9 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let outside_main_tabs = self.tab_host.read(cx).outside_main_tab_ids();
         let existing_tab_ids = self
-            .tabs(cx)
-            .iter()
-            .filter(|tab| !outside_main_tabs.contains(&tab.id))
-            .map(|tab| tab.id)
+            .main_tabs(cx)
+            .map(|(_, tab)| tab.id)
             .collect::<HashSet<_>>();
         let Some(tab_id) = self.tab_host.update(cx, |tab_host, _| {
             tab_host.navigate_history(forward, &existing_tab_ids)
@@ -143,14 +159,21 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        self.audit
+            .update(cx, |audit, cx| audit.dismiss_transients(cx));
         if self.focus_detached_tab_window(tab_id, cx) {
             return;
         }
-        if self
-            .tabs(cx)
-            .iter()
-            .any(|tab| tab.id == tab_id && !self.tab_host.read(cx).is_outside_main_window(tab.id))
-        {
+        if self.tabs(cx).iter().any(|tab| {
+            tab.id == tab_id
+                && !self
+                    .tab_host
+                    .read(cx)
+                    .is_outside_main_window(self.tab_host.read(cx).container_tab_id(tab.id))
+        }) {
             if self.active_tab_id(cx) != Some(tab_id)
                 && let Some(previous_tab_id) = self.active_tab_id(cx)
             {
@@ -172,17 +195,27 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn sync_active_tab_surface(&mut self, cx: &mut Context<Self>) {
+        if !self.tabs(cx).iter().any(|tab| {
+            tab.kind == TabKind::NotificationCenter
+                && self.tab_host.read(cx).surface_is_visible(tab.id)
+        }) {
+            self.audit.update(cx, |audit, cx| audit.hide_audit_page(cx));
+        }
         // Tauri keeps the SSH session tree independent from terminal tab focus,
         // but app-level utility tabs still light up their owning activity icon.
         // Keep terminal/SFTP/IDE ownership separate while syncing these sidebar
         // entry tabs so the selected icon frame follows the visible surface.
-        match self.active_tab(cx).map(|tab| &tab.kind) {
+        match self.active_content_tab(cx).map(|tab| &tab.kind) {
             Some(TabKind::Settings) => {
                 self.active_surface = ActiveSurface::Settings;
             }
             Some(TabKind::Forwards) => {
+                if let Some(id) = self.active_content_tab_id(cx) {
+                    self.forwarding
+                        .update(cx, |state, cx| state.select_page(id, cx));
+                }
                 self.active_surface = ActiveSurface::Terminal;
-                if let Some(active_tab_id) = self.active_tab_id(cx)
+                if let Some(active_tab_id) = self.active_content_tab_id(cx)
                     && let Some(node_id) = self.forwarding.read(cx).node_for_tab(active_tab_id)
                 {
                     self.active_ssh_node_id = Some(node_id.clone());
@@ -191,18 +224,35 @@ impl WorkspaceApp {
                 }
             }
             Some(TabKind::Sftp) => {
+                if let Some(id) = self.active_content_tab_id(cx) {
+                    self.sftp_focused_surface = SftpSurfaceId::Tab(id);
+                }
                 self.active_surface = ActiveSurface::Terminal;
-                if let Some(active_tab_id) = self.active_tab_id(cx) {
+                if let Some(active_tab_id) = self.active_content_tab_id(cx) {
                     if let Some(node_id) = self.sftp_tab_nodes.get(&active_tab_id).cloned() {
                         self.active_ssh_node_id = Some(node_id.clone());
                         self.expanded_ssh_nodes.insert(node_id.clone());
-                        self.activate_sftp_view_for_node(active_tab_id, &node_id, cx);
+                        let _scope = self.enter_sftp_surface(SftpSurfaceId::Tab(active_tab_id));
+                        if self.sftp_view().read(cx).current_surface_id
+                            != Some(SftpSurfaceId::Tab(active_tab_id))
+                        {
+                            self.activate_sftp_view_for_node(active_tab_id, &node_id, cx);
+                        } else {
+                            self.maybe_start_sftp_remote_load(cx);
+                        }
                     } else if let Some(binding) =
                         self.standalone_sftp_tabs.get(&active_tab_id).cloned()
                     {
                         self.active_ssh_node_id = None;
+                        let _scope = self.enter_sftp_surface(SftpSurfaceId::Tab(active_tab_id));
+                        if self.sftp_view().read(cx).current_surface_id
+                            == Some(SftpSurfaceId::Tab(active_tab_id))
+                        {
+                            self.maybe_start_sftp_remote_load(cx);
+                            return;
+                        }
                         let pair_mode = binding.secondary_endpoint_id.is_some();
-                        self.sftp_view.update(cx, |sftp, cx| {
+                        self.sftp_view().update(cx, |sftp, cx| {
                             if let Some(secondary_endpoint_id) = binding.secondary_endpoint_id {
                                 sftp.activate_pair_view(
                                     SftpSurfaceId::Tab(active_tab_id),
@@ -226,7 +276,7 @@ impl WorkspaceApp {
             }
             Some(TabKind::Ide) => {
                 self.active_surface = ActiveSurface::Terminal;
-                if let Some(active_tab_id) = self.active_tab_id(cx)
+                if let Some(active_tab_id) = self.active_content_tab_id(cx)
                     && let Some(node_id) = self.ide_workspace.read(cx).node_for_tab(active_tab_id)
                 {
                     self.active_ssh_node_id = Some(node_id.clone());
@@ -235,7 +285,6 @@ impl WorkspaceApp {
             }
             Some(TabKind::SessionManager) => {
                 self.active_surface = ActiveSurface::Terminal;
-                self.active_sidebar_section = SidebarSection::Connections;
             }
             Some(TabKind::Runtime) => {
                 self.active_surface = ActiveSurface::Terminal;
@@ -267,19 +316,21 @@ impl WorkspaceApp {
                 self.active_surface = ActiveSurface::Terminal;
             }
         }
-        if let Some(session_id) = self.active_terminal_session_id(cx)
-            && let Some(node_id) = self
+        if let Some(session_id) = self.active_terminal_session_id(cx) {
+            self.active_ssh_node_id = self
                 .workspace_runtime
                 .read(cx)
-                .ssh_terminal_node_id(session_id)
-        {
-            self.active_ssh_node_id = Some(node_id.clone());
-            self.expanded_ssh_nodes.insert(node_id);
+                .ssh_terminal_node_id(session_id);
+            if let Some(node_id) = self.active_ssh_node_id.as_ref() {
+                self.expanded_ssh_nodes.insert(node_id.clone());
+            }
         }
         self.activate_embedded_sftp_sidebar_if_visible(cx);
     }
 
     pub(in crate::workspace) fn focus_active_pane(&mut self, window: &mut Window, cx: &mut App) {
+        self.blur_terminal_quick_commands_input(cx);
+        self.blur_host_tools_input(cx);
         if self.search.blur() {
             self.ime_marked_text = None;
             self.clear_ime_selection();
@@ -288,7 +339,9 @@ impl WorkspaceApp {
         self.terminal_command_sender.update(cx, |sender, cx| {
             sender.set_compact_focused(false, cx);
         });
-        if let Some(pane) = self.active_pane(cx) {
+        if let Some(surface) = self.active_ide_surface(cx) {
+            window.focus(&surface.read(cx).focus_handle(cx), cx);
+        } else if let Some(pane) = self.active_pane(cx) {
             // A hidden terminal can retain paint operations that reference atlas slots later
             // reused by another surface. Force one fresh frame when the pane becomes active so
             // its unchanged snapshot is reshaped without reconnecting or rebuilding the session.
@@ -302,15 +355,16 @@ impl WorkspaceApp {
         self.sync_active_privilege_prompt_inline_hint(cx);
     }
 
-    fn focus_active_tab_keyboard_owner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .active_tab(cx)
-            .is_some_and(|tab| tab.kind == TabKind::RemoteDesktop)
-        {
+    pub(super) fn focus_active_tab_keyboard_owner(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tab_id) = self.active_remote_desktop_tab_id(cx) {
             // Remote desktop tabs are keyboard owners. Activating the tab must
             // release stale Workspace input fields even before the user clicks
             // inside the remote framebuffer.
-            self.focus_remote_desktop_keyboard(window, cx);
+            self.focus_remote_desktop_keyboard(tab_id, window, cx);
         } else {
             self.focus_active_pane(window, cx);
         }
@@ -357,7 +411,7 @@ impl WorkspaceApp {
     ) {
         // This method is also the shared terminal-session close path for local
         // panes. Revoke only this session; NodeRouter remains the SSH owner.
-        self.ai_runtime_context.update(cx, |runtime, _cx| {
+        self.ai.authority.update(cx, |runtime, _cx| {
             runtime.revoke_terminal_session(session_id);
         });
         let forwarding_registry = self.forwarding_service.registry().clone();
@@ -411,6 +465,9 @@ impl WorkspaceApp {
         let Some(location) = self.tab_host.read(cx).terminal_location(session_id) else {
             return false;
         };
+        self.tab_host.update(cx, |host, _| {
+            host.set_active_pane(Some(location.tab_id), location.pane_id);
+        });
         if self
             .tab_host
             .read(cx)
@@ -419,12 +476,12 @@ impl WorkspaceApp {
             // A detached terminal already has a native window owner. Do not
             // mount the same terminal entity into the main window as well;
             // focus its existing owner so session-tree activation still works.
+            self.focus_tab_terminal(location.tab_id, window, cx);
+            cx.notify();
             return self.focus_detached_tab_window(location.tab_id, cx);
         }
         self.set_main_window_active_tab(Some(location.tab_id), cx);
-        self.tab_host.update(cx, |tab_host, _| {
-            tab_host.set_active_pane(Some(location.tab_id), location.pane_id);
-        });
+
         if let Some(node_id) = self
             .workspace_runtime
             .read(cx)
@@ -450,18 +507,10 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.focus_terminal_session(session_id, window, cx) {
+        let Some(location) = self.tab_host.read(cx).terminal_location(session_id) else {
             return;
-        }
-        let single_pane_tab = self
-            .active_tab(cx)
-            .and_then(|tab| tab.root_pane.as_ref())
-            .is_none_or(|root| root.pane_count() <= 1);
-        if single_pane_tab {
-            self.close_active_tab(window, cx);
-        } else {
-            self.close_active_pane(window, cx);
-        }
+        };
+        self.close_terminal_pane_in_tab(location.tab_id, location.pane_id, window, cx);
     }
 
     pub(in crate::workspace) fn request_disconnect_ssh_node(
@@ -550,8 +599,8 @@ impl WorkspaceApp {
             self.close_embedded_sftp_for_node(affected_node_id, cx);
         }
         for affected_node_id in &nodes_to_disconnect {
-            self.forwarding.update(cx, |forwarding, _cx| {
-                forwarding.untrack_port_profiler(affected_node_id);
+            self.forwarding.update(cx, |forwarding, cx| {
+                forwarding.untrack_port_profiler(affected_node_id, cx);
             });
             let forwarding_registry = self.forwarding_service.registry().clone();
             let forwarding_runtime = self.forwarding_runtime.clone();
@@ -584,17 +633,6 @@ impl WorkspaceApp {
         cx.notify();
     }
 
-    pub(in crate::workspace) fn close_active_tab(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(index) = self.active_tab_index(cx) else {
-            return;
-        };
-        self.close_tab_at_index(index, window, cx);
-    }
-
     pub(in crate::workspace) fn request_close_active_tab(
         &mut self,
         window: &mut Window,
@@ -613,12 +651,23 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
         let Some(index) = self.tabs(cx).iter().position(|tab| tab.id == tab_id) else {
             return;
         };
-        if self.tabs(cx)[index].kind == TabKind::SshTerminal {
+        if self.tabs(cx)[index].kind == TabKind::Onboarding {
+            self.complete_onboarding(cx);
+            return;
+        }
+        if self.terminal_tab_has_kind(tab_id, oxideterm_terminal::TerminalSessionKind::SshPty, cx) {
             if !self.ssh_close_confirmation_enabled() {
-                self.close_tab_at_index(index, window, cx);
+                self.request_local_terminal_close_check(
+                    LocalTerminalCloseCheck::Single { tab_id },
+                    window,
+                    cx,
+                );
                 return;
             }
             // Keep the transient choice scoped to the confirmation that owns it.
@@ -629,7 +678,11 @@ impl WorkspaceApp {
             cx.notify();
             return;
         }
-        if self.tabs(cx)[index].kind == TabKind::LocalTerminal {
+        if self.terminal_tab_has_kind(
+            tab_id,
+            oxideterm_terminal::TerminalSessionKind::LocalPty,
+            cx,
+        ) {
             self.request_local_terminal_close_check(
                 LocalTerminalCloseCheck::Single { tab_id },
                 window,
@@ -637,9 +690,7 @@ impl WorkspaceApp {
             );
             return;
         }
-        if self.tabs(cx)[index].kind == TabKind::Knowledge
-            && self.guard_dirty_knowledge_tab_close(tab_id, window, cx)
-        {
+        if self.guard_dirty_knowledge_tab_close(tab_id, window, cx) {
             return;
         }
         self.close_tab_at_index(index, window, cx);
@@ -662,6 +713,9 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
         let Some(active_tab_id) = self.active_tab_id(cx) else {
             return;
         };
@@ -679,12 +733,7 @@ impl WorkspaceApp {
             return;
         }
 
-        let tab_ids = self
-            .tabs(cx)
-            .iter()
-            .filter(|tab| tab.id != active_tab_id)
-            .map(|tab| tab.id)
-            .collect::<Vec<_>>();
+        let tab_ids = self.tab_host.read(cx).other_main_tab_ids(active_tab_id);
         if tab_ids.is_empty() {
             return;
         }
@@ -714,9 +763,7 @@ impl WorkspaceApp {
 
     fn tab_close_ids_include_ssh_terminal(&self, tab_ids: &[TabId], cx: &App) -> bool {
         tab_ids.iter().any(|tab_id| {
-            self.tabs(cx)
-                .iter()
-                .any(|tab| tab.id == *tab_id && tab.kind == TabKind::SshTerminal)
+            self.terminal_tab_has_kind(*tab_id, oxideterm_terminal::TerminalSessionKind::SshPty, cx)
         })
     }
 
@@ -732,11 +779,7 @@ impl WorkspaceApp {
             let tab_host = self.tab_host.read(cx);
             tab_ids
                 .iter()
-                .filter_map(|tab_id| {
-                    self.tabs(cx)
-                        .iter()
-                        .find(|tab| tab.id == *tab_id && tab.kind == TabKind::LocalTerminal)
-                })
+                .filter_map(|tab_id| self.tabs(cx).iter().find(|tab| tab.id == *tab_id))
                 .filter_map(|tab| tab.root_pane.as_ref())
                 .flat_map(|root_pane| {
                     let mut pane_ids = Vec::new();
@@ -746,6 +789,9 @@ impl WorkspaceApp {
                 .filter(|pane_id| seen_panes.insert(*pane_id))
                 .filter_map(|pane_id| {
                     let pane = tab_host.panes().get(&pane_id)?.read(cx);
+                    if pane.session_kind() != oxideterm_terminal::TerminalSessionKind::LocalPty {
+                        return None;
+                    }
                     Some(TabCloseProcessProbe {
                         pane_id,
                         probe: pane.process_info_probe(),
@@ -889,8 +935,15 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         match confirm {
+            TabCloseConfirm::ApplicationQuit => {
+                self.quit_after_confirmation(cx);
+            }
             TabCloseConfirm::Single { tab_id } => {
-                self.close_tab_by_id(tab_id, window, cx);
+                self.request_local_terminal_close_check(
+                    LocalTerminalCloseCheck::Single { tab_id },
+                    window,
+                    cx,
+                );
             }
             TabCloseConfirm::LocalChildProcess { tab_id } => {
                 self.close_tab_by_id(tab_id, window, cx);
@@ -940,10 +993,11 @@ impl WorkspaceApp {
             index - 1
         };
         let next_pane_id = pane_ids[next_index];
+        self.blur_text_inputs(cx);
         self.tab_host.update(cx, |tab_host, _| {
             tab_host.set_active_pane(None, next_pane_id);
         });
-        self.activate_embedded_sftp_sidebar_if_visible(cx);
+        self.sync_active_tab_surface(cx);
         self.needs_active_pane_focus = true;
         self.focus_active_pane(window, cx);
         cx.notify();
@@ -951,12 +1005,27 @@ impl WorkspaceApp {
 
     fn close_tab_at_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs(cx).get(index)
-            && tab.kind == TabKind::Knowledge
+            && tab.kind == TabKind::Onboarding
+        {
+            if self.onboarding_disclaimer_locked() {
+                return;
+            }
+            if self.onboarding.open {
+                self.complete_onboarding(cx);
+                return;
+            }
+        }
+        if let Some(tab_id) = self.tabs(cx).get(index).map(|tab| tab.id)
+            && self.guard_shell_ide_close(tab_id, cx)
+        {
+            return;
+        }
+        if let Some(tab) = self.tabs(cx).get(index)
             && self.guard_dirty_knowledge_tab_close(tab.id, window, cx)
         {
             return;
         }
-        let exiting_visual = self.tab_exit_visual(index, cx);
+        let exiting_visual = self.tab_exit_visual(index, window, cx);
         let Some(transition) = self
             .tab_host
             .update(cx, |tab_host, _cx| tab_host.remove_tab_at(index))
@@ -966,7 +1035,7 @@ impl WorkspaceApp {
         self.finish_tab_removal(transition, exiting_visual, Some(window), cx);
     }
 
-    pub(super) fn finish_tab_removal(
+    pub(in crate::workspace) fn finish_tab_removal(
         &mut self,
         transition: TabRemovalTransition,
         exiting_visual: Option<ExitingTabVisual>,
@@ -979,9 +1048,41 @@ impl WorkspaceApp {
             previous_active_tab_id,
             next_active_tab_id,
         } = transition;
+        self.close_plugin_connection_tab(tab.id, cx);
+        if tab.kind == TabKind::NotificationCenter {
+            self.audit.update(cx, |audit, cx| audit.hide_audit_page(cx));
+        }
+        if tab.kind == TabKind::SessionManager
+            && self.active_sidebar_section == SidebarSection::Connections
+        {
+            if self.session_manager_handoff_to_sidebar {
+                // The tabbar's "show in sidebar" handoff closes this tab while
+                // the sidebar form takes over, so keep the panel in place.
+                self.session_manager_handoff_to_sidebar = false;
+            } else {
+                // Closing the tab form ends the Session Manager entirely; hand the
+                // sidebar back to its previous panel instead of revealing the
+                // sidebar form.
+                self.set_sidebar_section(SidebarSection::Sessions, cx);
+            }
+        }
+        let mut pages = Vec::new();
+        if let Some(root) = &tab.root_pane {
+            root.collect_page_ids(&mut pages);
+        }
+        for page in pages {
+            let transition = self.tab_host.update(cx, |host, _| {
+                host.tab_index_by_id(page)
+                    .and_then(|index| host.remove_tab_at(index))
+            });
+            if let Some(transition) = transition {
+                self.finish_tab_removal(transition, None, window.as_deref_mut(), cx);
+            }
+        }
         // Final tab removal revokes focus authority before any deferred UI work
         // can observe a replacement tab with the same presentation kind.
-        self.ai_runtime_context
+        self.ai
+            .authority
             .update(cx, |runtime, _cx| runtime.revoke_app_surface(tab.id));
         self.apply_tab_mount_cleanup(mount_cleanup, window.as_deref_mut(), cx);
         self.sync_host_tools_lifecycle(false, cx);
@@ -1013,6 +1114,7 @@ impl WorkspaceApp {
         }
         // Tauri keeps node SFTP alive when the SFTP tab is closed; the tab is
         // only a view over the node-owned ConnectionEntry session.
+        self.close_sftp_page(tab.id);
         self.sftp_tab_nodes.remove(&tab.id);
         if let Some(binding) = self.standalone_sftp_tabs.remove(&tab.id) {
             let endpoint_ids =
@@ -1038,10 +1140,10 @@ impl WorkspaceApp {
             // surface's node consumer; shared node users remain registered.
             workspace.close_surface(tab.id, ide::IdeSurfaceCloseReason::UserProjectClose, cx);
         });
-        self.knowledge_workspace
+        self.knowledge_state()
             .update(cx, |workspace, _cx| workspace.close_tab(tab.id));
         self.forwarding
-            .update(cx, |forwarding, _cx| forwarding.unmap_tab(tab.id));
+            .update(cx, |forwarding, cx| forwarding.unmap_tab(tab.id, cx));
         let mut pane_ids = Vec::new();
         let mut session_ids = Vec::new();
         if let Some(root_pane) = &tab.root_pane {
@@ -1072,26 +1174,41 @@ impl WorkspaceApp {
             .is_some_and(|tab| is_terminal_tab_kind(&tab.kind));
         // A closed shell has no window to focus. The surviving main window
         // observes the session change and consumes needs_active_pane_focus.
-        if let Some(window) = window {
+        if let Some(window) = window.as_deref_mut() {
             self.focus_active_pane(window, cx);
             self.reveal_active_tab(window, cx);
         }
         if let Some(exiting_visual) = exiting_visual {
             self.begin_tab_visual_exit(exiting_visual, cx);
         }
+        let empty = self
+            .tabs(cx)
+            .iter()
+            .filter(|tab| tab.kind == TabKind::Workspace && tab.root_pane.is_none())
+            .map(|tab| tab.id)
+            .collect::<Vec<_>>();
+        for id in empty {
+            let transition = self.tab_host.update(cx, |host, _| {
+                host.tab_index_by_id(id)
+                    .and_then(|index| host.remove_tab_at(index))
+            });
+            if let Some(transition) = transition {
+                self.finish_tab_removal(transition, None, window.as_deref_mut(), cx);
+            }
+        }
         cx.notify();
     }
 
-    pub(super) fn tab_exit_visual(&self, index: usize, cx: &App) -> Option<ExitingTabVisual> {
+    pub(super) fn tab_exit_visual(
+        &self,
+        index: usize,
+        window: &Window,
+        cx: &App,
+    ) -> Option<ExitingTabVisual> {
         let tab = self.tabs(cx).get(index)?;
-        let outside_main_tabs = self.tab_host.read(cx).outside_main_tab_ids();
-        if outside_main_tabs.contains(&tab.id) {
-            return None;
-        }
-        let live_visual_index = self.tabs(cx)[..index]
-            .iter()
-            .filter(|candidate| !outside_main_tabs.contains(&candidate.id))
-            .count();
+        let live_visual_index = self
+            .main_tabs(cx)
+            .position(|(_, candidate)| candidate.id == tab.id)?;
         let mut occupied_indices = self
             .main_window_tabs
             .exiting_tabs
@@ -1100,32 +1217,37 @@ impl WorkspaceApp {
             .collect::<Vec<_>>();
         occupied_indices.sort_unstable();
         let visual_index = tab_exit_visual_index(live_visual_index, &occupied_indices);
+        let bounds = self.tab_strip_layout(window, cx).bounds(tab.id)?;
         Some(ExitingTabVisual {
             tab_id: tab.id,
             kind: tab.kind.clone(),
             title: self.tab_display_title(tab),
-            width: self.tab_visual_width(tab),
+            width: bounds.end - bounds.start,
             visual_index,
             was_active: Some(tab.id) == self.active_tab_id(cx),
+            started_at: cx.background_executor().now(),
+            duration: oxideterm_gpui_ui::motion::exit_duration(
+                &self.tokens,
+                oxideterm_gpui_ui::motion::MotionDuration::Control,
+            ),
         })
     }
 
     pub(super) fn begin_tab_visual_exit(
         &mut self,
-        exiting_visual: ExitingTabVisual,
+        mut exiting_visual: ExitingTabVisual,
         cx: &mut Context<Self>,
     ) {
-        let delay = oxideterm_gpui_ui::motion::duration(
-            &self.tokens,
-            oxideterm_gpui_ui::motion::MotionDuration::Control,
-        );
-        if delay.is_zero() {
+        let delay = exiting_visual.duration;
+        if !self.tokens.motion.enabled || delay.is_zero() {
             return;
         }
         let tab_id = exiting_visual.tab_id;
+        exiting_visual.started_at = cx.background_executor().now();
+        let timer = cx.background_executor().timer(delay);
         self.main_window_tabs.exiting_tabs.push(exiting_visual);
         cx.spawn(async move |weak, cx| {
-            Timer::after(delay).await;
+            timer.await;
             let _ = weak.update(cx, |this, cx| {
                 let Some(position) = this
                     .main_window_tabs
@@ -1154,36 +1276,41 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tab_ids = self
+        let targets = self
             .tabs(cx)
             .iter()
             .filter(|tab| self.tab_belongs_to_node(tab, node_id, cx))
-            .map(|tab| tab.id)
+            .map(|tab| {
+                let panes = tab.root_pane.as_ref().map(|root| {
+                    let mut ids = Vec::new();
+                    root.collect_pane_ids(&mut ids);
+                    ids.into_iter()
+                        .filter(|pane| {
+                            root.session_id_for_pane(*pane).is_some_and(|session| {
+                                self.workspace_runtime
+                                    .read(cx)
+                                    .ssh_terminal_session_belongs_to_node(session, node_id)
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                });
+                (tab.id, panes)
+            })
             .collect::<Vec<_>>();
-        for tab_id in tab_ids {
-            self.close_tab_by_id(tab_id, window, cx);
+        for (tab_id, panes) in targets {
+            if let Some(panes) = panes {
+                for pane in panes {
+                    self.close_terminal_pane_in_tab(tab_id, pane, window, cx);
+                }
+            } else {
+                self.close_tab_by_id(tab_id, window, cx);
+            }
         }
     }
 
     fn tab_belongs_to_node(&self, tab: &Tab, node_id: &NodeId, cx: &App) -> bool {
-        if self.sftp_tab_nodes.get(&tab.id) == Some(node_id) {
-            return true;
-        }
-        if self.ide_workspace.read(cx).node_for_tab(tab.id) == Some(node_id) {
-            return true;
-        }
-        if self.forwarding.read(cx).tab_matches_node(tab.id, node_id) {
-            return true;
-        }
-        let mut session_ids = Vec::new();
-        if let Some(root_pane) = &tab.root_pane {
-            root_pane.collect_session_ids(&mut session_ids);
-        }
-        session_ids.into_iter().any(|session_id| {
-            self.workspace_runtime
-                .read(cx)
-                .ssh_terminal_session_belongs_to_node(session_id, node_id)
-        })
+        self.tab_affinities(tab.id, cx)
+            .contains(&TabAffinity::Ssh(node_id.clone()))
     }
 
     pub(in crate::workspace) fn next_tab(
@@ -1192,12 +1319,12 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let outside_main_tabs = self.tab_host.read(cx).outside_main_tab_ids();
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
         let visible_tabs = self
-            .tabs(cx)
-            .iter()
-            .filter(|tab| !outside_main_tabs.contains(&tab.id))
-            .map(|tab| tab.id)
+            .main_tabs(cx)
+            .map(|(_, tab)| tab.id)
             .collect::<Vec<_>>();
         if visible_tabs.is_empty() {
             return;
@@ -1229,14 +1356,11 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let outside_main_tabs = self.tab_host.read(cx).outside_main_tab_ids();
-        if let Some(tab_id) = self
-            .tabs(cx)
-            .iter()
-            .filter(|tab| !outside_main_tabs.contains(&tab.id))
-            .nth(index)
-            .map(|tab| tab.id)
-        {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        let tab_id = self.main_tabs(cx).nth(index).map(|(_, tab)| tab.id);
+        if let Some(tab_id) = tab_id {
             self.set_main_window_active_tab(Some(tab_id), cx);
             self.sync_active_tab_surface(cx);
             self.needs_active_pane_focus = self
@@ -1255,11 +1379,7 @@ impl WorkspaceApp {
         } else {
             self.sidebar_width
         };
-        let context_sidebar_width = if self.context_sidebar_visible() {
-            self.ai_entity.read(cx).chat_ui().sidebar_width
-        } else {
-            0.0
-        };
+        let context_sidebar_width = self.context_sidebar_occupied_width(cx);
         (window_width - sidebar_width - context_sidebar_width).max(0.0)
     }
 
@@ -1283,23 +1403,10 @@ impl WorkspaceApp {
         }
     }
 
-    fn tabbar_content_width(&self, cx: &App) -> f32 {
-        let outside_main_tabs = self.tab_host.read(cx).outside_main_tab_ids();
-        self.tokens.metrics.tabbar_leading_offset
-            + self
-                .tabs(cx)
-                .iter()
-                .filter(|tab| !outside_main_tabs.contains(&tab.id))
-                .map(|tab| self.tab_visual_width(tab))
-                .sum::<f32>()
-    }
-
     pub(in crate::workspace) fn tabbar_max_scroll(&self, window: &Window, cx: &App) -> f32 {
-        let measured_width = f32::from(self.main_window_tabs.scroll_handle.bounds().size.width);
-        if measured_width > 1.0 {
-            return f32::from(self.main_window_tabs.scroll_handle.max_offset().x);
-        }
-        (self.tabbar_content_width(cx) - self.tabbar_scroll_viewport_width(window, cx)).max(0.0)
+        (self.tab_strip_layout(window, cx).content_width()
+            - self.tabbar_scroll_viewport_width(window, cx))
+        .max(0.0)
     }
 
     fn clamp_tab_scroll(&mut self, window: &Window, cx: &App) {
@@ -1334,7 +1441,7 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn handle_tabbar_scroll(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1352,10 +1459,10 @@ impl WorkspaceApp {
         let delta = event
             .delta
             .pixel_delta(px(self.tokens.metrics.tabbar_height));
-        // Tauri TabBar intercepts vertical wheel movement and applies it to
-        // scrollLeft. Keep ScrollHandle as the measured clamp, but make this
+        // Keep vertical wheels usable while respecting the dominant trackpad axis.
+        // Keep ScrollHandle as the measured clamp, but make this
         // the only wheel adapter so GPUI's default listener cannot double-scroll.
-        let scroll_delta = tabbar_tauri_wheel_scroll_delta(f32::from(delta.x), f32::from(delta.y));
+        let scroll_delta = tabbar_wheel_scroll_delta(f32::from(delta.x), f32::from(delta.y));
         if scroll_delta == 0.0 {
             return;
         }
@@ -1383,21 +1490,19 @@ impl WorkspaceApp {
             self.clamp_tab_scroll(window, cx);
             return;
         };
-        let outside_main_tabs = self.tab_host.read(cx).outside_main_tab_ids();
-        let tab_left = self.tokens.metrics.tabbar_leading_offset
-            + self
-                .tabs(cx)
-                .iter()
-                .take(index)
-                .filter(|tab| !outside_main_tabs.contains(&tab.id))
-                .map(|tab| self.tab_visual_width(tab))
-                .sum::<f32>();
-        let tab_right = tab_left + self.tab_visual_width(&self.tabs(cx)[index]);
+        let Some(bounds) = self
+            .tab_strip_layout(window, cx)
+            .bounds(self.tabs(cx)[index].id)
+        else {
+            return;
+        };
+        let tab_left = bounds.start;
+        let tab_right = bounds.end;
         let viewport_width = self.tabbar_scroll_viewport_width(window, cx);
 
         let current_scroll_x = self.tabbar_effective_scroll_x(window, cx);
         let mut next_scroll_x = current_scroll_x;
-        if tab_left < current_scroll_x {
+        if tab_left < current_scroll_x || tab_right - tab_left > viewport_width {
             next_scroll_x = tab_left;
         } else if tab_right > current_scroll_x + viewport_width {
             next_scroll_x = tab_right - viewport_width;
@@ -1409,7 +1514,8 @@ impl WorkspaceApp {
         let title = match tab.title_source {
             TabTitleSource::Static => tab.title.clone(),
             TabTitleSource::I18nKey(key) => self.i18n.t(key),
-        };
+        }
+        .replace(['\r', '\n'], " ");
         if is_terminal_tab_kind(&tab.kind) {
             let pane_count = tab.root_pane.as_ref().map_or(1, PaneNode::pane_count);
             if pane_count > 1 {
@@ -1419,48 +1525,45 @@ impl WorkspaceApp {
         title
     }
 
-    pub(super) fn tab_visual_width(&self, tab: &Tab) -> f32 {
-        let metrics = self.tokens.metrics;
-        let title = self.tab_display_title(tab);
-        let title_width = title
-            .chars()
-            .map(|ch| {
-                if ch.is_ascii() {
-                    metrics.tab_font_size * metrics.tab_title_width_ratio
-                } else {
-                    metrics.tab_font_size
-                }
-            })
-            .sum::<f32>();
-        let fixed_width = metrics.tab_padding_x * 2.0
-            + metrics.tab_icon_size
-            + metrics.tab_gap * 2.0
-            + metrics.tab_close_button_size;
-
-        (title_width + fixed_width).clamp(metrics.tab_min_width, metrics.tab_max_width)
-    }
-
-    fn tab_drop_target_index_for_x(
-        &self,
-        client_x: f32,
+    pub(super) fn scroll_reordering_tab(
+        &mut self,
+        layout: &super::layout::TabStripLayout,
         window: &Window,
-        tab_widths: &[f32],
-        cx: &mut App,
-    ) -> usize {
-        if tab_widths.is_empty() {
-            return 0;
+        cx: &App,
+    ) {
+        let tabs = &mut self.main_window_tabs;
+        let Some(drag) = tabs.drag.as_mut() else {
+            return;
+        };
+        let viewport = tabs.scroll_handle.bounds();
+        let limit = (layout.content_width() - f32::from(viewport.size.width)).max(0.0);
+        let offset = f32::from(-tabs.scroll_handle.offset().x).clamp(0.0, limit);
+        let Some(step) = drag
+            .edge_scroll_step(viewport)
+            .filter(|step| (*step < 0.0 && offset > 0.0) || (*step > 0.0 && offset < limit))
+        else {
+            drag.last_edge_scroll_frame = None;
+            return;
+        };
+
+        // Scroll on display frames, not mouse events. Use elapsed time so a high
+        // refresh rate or an unrelated redraw doesn't make the strip move faster.
+        let now = cx.background_executor().now();
+        let elapsed = drag
+            .last_edge_scroll_frame
+            .replace(now)
+            .map_or(0.0, |last| {
+                now.saturating_duration_since(last).as_secs_f32().min(0.05)
+            });
+        let next = (offset + step * elapsed * 60.0).clamp(0.0, limit);
+        tabs.scroll_handle
+            .set_offset(gpui::point(px(-next), px(0.0)));
+        drag.drop_target_index = layout.insertion_at_pointer(drag.current_x, &tabs.scroll_handle);
+        if (step < 0.0 && next > 0.0) || (step > 0.0 && next < limit) {
+            window.request_animation_frame();
+        } else {
+            drag.last_edge_scroll_frame = None;
         }
-        let tabbar_x = client_x - self.tabbar_left_x() + self.tabbar_effective_scroll_x(window, cx)
-            - self.tokens.metrics.tabbar_leading_offset;
-        let mut left = 0.0;
-        for (index, width) in tab_widths.iter().copied().enumerate() {
-            let midpoint = left + width / 2.0;
-            if tabbar_x < midpoint {
-                return index;
-            }
-            left += width;
-        }
-        tab_widths.len()
     }
 
     pub(in crate::workspace) fn start_tab_drag_candidate(
@@ -1471,40 +1574,41 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
         if index >= self.tabs(cx).len()
             || self.tabs(cx).get(index).is_none_or(|tab| tab.id != tab_id)
         {
             return;
         }
+        if self.tabs(cx)[index].kind == TabKind::Onboarding {
+            self.set_active_tab(tab_id, window, cx);
+            return;
+        }
         let start_x = f32::from(event.position.x);
         let start_y = f32::from(event.position.y);
-        let outside_main_tabs = self.tab_host.read(cx).outside_main_tab_ids();
-        let tab_widths = self
-            .tabs(cx)
-            .iter()
-            .filter(|tab| !outside_main_tabs.contains(&tab.id))
-            .map(|tab| self.tab_visual_width(tab))
-            .collect::<Vec<_>>();
-        let Some(visible_index) = self
-            .tabs(cx)
-            .iter()
-            .filter(|tab| !outside_main_tabs.contains(&tab.id))
-            .position(|tab| tab.id == tab_id)
-        else {
+        let Some(visible_index) = self.main_tabs(cx).position(|(_, tab)| tab.id == tab_id) else {
             return;
         };
         // Select on press: native chrome can consume release or cancel capture with a
         // buttonless move. Those events should cancel dragging, not tab navigation.
+        let destination_tab = self.active_tab_id(cx).filter(|id| *id != tab_id);
+        self.split_drop_target = None;
         self.set_active_tab(tab_id, window, cx);
-        let drop_target_index = self.tab_drop_target_index_for_x(start_x, window, &tab_widths, cx);
+        let layout = self.tab_strip_layout(window, cx);
+        let drop_target_index =
+            layout.insertion_at_pointer(start_x, &self.main_window_tabs.scroll_handle);
         self.main_window_tabs.drag = Some(TabDragState {
             tab_id,
             from_index: visible_index,
+            destination_tab,
             start_x,
             start_y,
             current_x: start_x,
             current_y: start_y,
-            tab_widths,
+            tab_widths: layout.live_widths(),
+            last_edge_scroll_frame: None,
             active: false,
             mode: TabDragMode::Pending,
             drop_target_index,
@@ -1515,7 +1619,7 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn update_tab_drag(
         &mut self,
         event: &MouseMoveEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(mut drag) = self.main_window_tabs.drag.clone() else {
@@ -1524,23 +1628,32 @@ impl WorkspaceApp {
         if event.pressed_button != Some(MouseButton::Left) {
             // Win32 can lose the matching mouse-up during a re-entrant native callback.
             // A buttonless move is authoritative and must release the logical tab capture.
-            self.main_window_tabs.drag = None;
-            cx.notify();
+            self.cancel_tab_merge_drag(cx);
             return;
         }
         let was_active = drag.active;
         let previous_mode = drag.mode.clone();
+        let previous_split_target = self.split_drop_target;
         let previous_drop_target_index = drag.drop_target_index;
+        let viewport = self.main_window_tabs.scroll_handle.bounds();
+        let previous_edge = drag.edge_scroll_step(viewport).map(f32::signum);
         // Browser tab drags keep pointer capture after leaving the tab label;
         // the root mouse-up is responsible for finishing or cancelling.
         drag.current_x = f32::from(event.position.x);
         drag.current_y = f32::from(event.position.y);
+        let layout = self.tab_strip_layout(window, cx);
+        drag.tab_widths = layout.live_widths();
         let delta_x = drag.current_x - drag.start_x;
         let delta_y = drag.current_y - drag.start_y;
         // Tauri uses a 10px pointer threshold for reorder. GPUI also needs the
         // browser strip axis check here so vertical drags do not become tab
         // reorders just because the root view is acting as pointer capture.
-        if tab_drag_is_detach(delta_x, delta_y, self.tokens.metrics.tabbar_height) {
+        let over_content = delta_x.hypot(delta_y) > TAB_DRAG_THRESHOLD_PX
+            && self.update_tab_split_destination(&mut drag, event, window, cx);
+        if over_content {
+            drag.active = true;
+            drag.mode = TabDragMode::Content;
+        } else if tab_drag_is_detach(delta_x, delta_y, self.tokens.metrics.tabbar_height) {
             drag.active = true;
             drag.mode = TabDragMode::Detach;
             drag.drop_target_index = drag.from_index;
@@ -1548,15 +1661,21 @@ impl WorkspaceApp {
             drag.active = true;
             drag.mode = TabDragMode::Reorder;
             drag.drop_target_index =
-                self.tab_drop_target_index_for_x(drag.current_x, window, &drag.tab_widths, cx);
+                layout.insertion_at_pointer(drag.current_x, &self.main_window_tabs.scroll_handle);
         } else {
             drag.active = false;
             drag.mode = TabDragMode::Pending;
             drag.drop_target_index = drag.from_index;
         }
-        let changed = drag.active != was_active
+        let edge_changed = previous_edge != drag.edge_scroll_step(viewport).map(f32::signum);
+        if edge_changed {
+            drag.last_edge_scroll_frame = None;
+        }
+        let changed = edge_changed
+            || drag.active != was_active
             || drag.mode != previous_mode
-            || drag.drop_target_index != previous_drop_target_index;
+            || drag.drop_target_index != previous_drop_target_index
+            || self.split_drop_target != previous_split_target;
         self.main_window_tabs.drag = Some(drag);
         if changed {
             // The tab strip renders activation and drop-target changes, not raw
@@ -1577,12 +1696,24 @@ impl WorkspaceApp {
         let Some(drag) = self.main_window_tabs.drag.take() else {
             return;
         };
+        if drag.active
+            && self.finish_tab_split_drop(
+                drag.tab_id,
+                event.position + window.bounds().origin,
+                window,
+                cx,
+            )
+        {
+            return;
+        }
+        self.split_drop_target = None;
         match drag.mode {
             TabDragMode::Detach => {
                 let handoff_origin = self.tab_detach_handoff_origin(&drag, window);
                 self.detach_tab_to_window(drag.tab_id, handoff_origin, window, cx);
             }
             TabDragMode::Reorder if drag.active => {
+                self.set_active_tab(drag.tab_id, window, cx);
                 let target_visible_index =
                     tab_reorder_target_visible_index(drag.from_index, drag.drop_target_index);
                 if self.move_tab_to_visible_index(drag.tab_id, target_visible_index, cx) {
@@ -1592,7 +1723,7 @@ impl WorkspaceApp {
                 }
             }
             // Selection already happened on press; release owns only drag completion.
-            TabDragMode::Pending | TabDragMode::Reorder => {}
+            TabDragMode::Pending | TabDragMode::Reorder | TabDragMode::Content => {}
         }
         cx.notify();
     }
@@ -1612,6 +1743,36 @@ impl WorkspaceApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tabbar_wheel_scroll_ignores_minor_cross_axis_movement() {
+        for (direction, expected) in [
+            (-1.0, [112.0, 124.0, 136.0, 148.0]),
+            (1.0, [88.0, 76.0, 64.0, 52.0]),
+        ] {
+            let mut scroll_x = 100.0;
+            for (minor_delta, expected_scroll) in [0.0, 0.4, -0.3, 0.0].into_iter().zip(expected) {
+                let delta = tabbar_wheel_scroll_delta(direction * 12.0, minor_delta);
+                scroll_x = tabbar_scroll_x_after_wheel(scroll_x, delta, 500.0);
+                assert_eq!(scroll_x, expected_scroll);
+            }
+        }
+    }
+
+    #[test]
+    fn tabbar_vertical_wheel_scroll_preserves_direction_and_bounds() {
+        for (delta_x, delta_y, current, expected) in [
+            (0.0, -12.0, 100.0, 112.0),
+            (0.4, -12.0, 100.0, 112.0),
+            (-0.3, 12.0, 100.0, 88.0),
+            (0.0, -12.0, 495.0, 500.0),
+            (0.0, 12.0, 5.0, 0.0),
+            (0.0, 0.0, 100.0, 100.0),
+        ] {
+            let delta = tabbar_wheel_scroll_delta(delta_x, delta_y);
+            assert_eq!(tabbar_scroll_x_after_wheel(current, delta, 500.0), expected);
+        }
+    }
 
     #[test]
     fn tab_drag_axes_distinguish_reorder_and_detach() {
@@ -1636,21 +1797,13 @@ mod tests {
     }
 
     #[test]
-    fn focusing_terminal_does_not_mark_node_ready() {
+    fn focusing_terminal_selects_and_expands_its_node() {
         let node_id = NodeId("focus-only".to_string());
-        let node = WorkspaceSshNode::new(
-            None,
-            &SshConfig::default(),
-            "Focus only".to_string(),
-            vec![TerminalSessionId(1)],
-            NodeReadiness::Disconnected,
-        );
         let mut active_node_id = None;
         let mut expanded_node_ids = HashSet::new();
 
         focus_terminal_node_projection(&node_id, &mut active_node_id, &mut expanded_node_ids);
 
-        assert_eq!(node.readiness, NodeReadiness::Disconnected);
         assert_eq!(active_node_id, Some(node_id.clone()));
         assert!(expanded_node_ids.contains(&node_id));
     }

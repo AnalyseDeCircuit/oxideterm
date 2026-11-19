@@ -1,5 +1,36 @@
 {
   "ssh": {
+    "x11": {
+      "accepted": "X11 轉送已獲伺服器接受",
+      "accepted_description": "SSH 伺服器已接受目前終端的 X11 轉送請求。遠端 DISPLAY 由伺服器分配。",
+      "unavailable": "X11 轉送無法使用",
+      "local_display_unavailable": "找不到有效的本機顯示位址。請先啟動本機 X 伺服器並設定 DISPLAY，再啟動 OxideTerm。",
+      "local_authorization_unavailable": "無法準備本機 X11 授權。請檢查 XAUTHORITY、授權檔案及 xauth 是否可用。",
+      "server_rejected": "SSH 伺服器拒絕了 X11 轉送。請檢查伺服器轉送原則及是否已安裝 xauth。",
+      "request_timed_out": "SSH 伺服器未在期限內回應 X11 轉送請求。",
+      "channel_unavailable": "SSH 通道未能完成 X11 轉送協商。",
+      "windows_requirement": "Windows 需要執行本機 X 伺服器。請先將 DISPLAY 設為其位址，再啟動 OxideTerm。遠端 DISPLAY 由 SSH 伺服器另外分配。"
+    },
+    "fido": {
+      "touch_title": "安全金鑰",
+      "touch_instructions": "請觸碰安全金鑰，或在裝置上完成驗證。",
+      "pin_title": "安全金鑰 PIN",
+      "pin_instructions": "請輸入安全金鑰的 PIN，不會儲存此內容。",
+      "pin_retry": "PIN 錯誤，請核對後再試。",
+      "pin_label": "PIN",
+      "errors": {
+        "unavailable": "請安裝並啟用 FIDO Security Key 外掛以使用此 SSH 金鑰。",
+        "cancelled": "已取消安全金鑰驗證。",
+        "timeout": "安全金鑰驗證逾時。",
+        "invalid_request": "安全金鑰簽章請求無效。",
+        "incompatible": "安全金鑰外掛的協定不相容。",
+        "no_device": "找不到 FIDO 安全金鑰，請連接裝置後重試。",
+        "credential_not_found": "連接的安全金鑰中找不到此 SSH 憑證。",
+        "pin_blocked": "安全金鑰的 PIN 已鎖定，請依裝置廠商的說明復原。",
+        "device_failure": "安全金鑰操作失敗。",
+        "invalid_signature": "無法驗證安全金鑰的簽章。"
+      }
+    },
     "form": {
       "title": "新增連線",
       "subtitle": "設定一台 SSH 主機，用於終端機、SFTP、連接埠轉送與遠端檔案編輯。",
@@ -33,6 +64,9 @@
       "password": "密碼",
       "use_empty_password": "使用空密碼",
       "save_password": "將密碼儲存至鑰匙圈",
+      "save_credentials_after_login": "連線成功後儲存驗證資訊",
+      "credentials_saved": "驗證資訊已儲存",
+      "save_credentials_failed": "儲存驗證資訊失敗",
       "group": "群組",
       "notes": "備註",
       "notes_placeholder": "新增此連線的選填說明",
@@ -75,6 +109,9 @@
       "post_connect_command": "連線後執行",
       "post_connect_command_placeholder": "cd /srv/app",
       "post_connect_command_hint": "選填。互動式 Shell 開啟後自動執行一次。",
+      "pre_connect_command": "連線前執行（僅限此裝置）",
+      "pre_connect_command_placeholder": "~/.config/vpn/up.sh",
+      "pre_connect_command_hint": "選填。在連線開始前於本機預設 Shell 中執行；結束碼非零將中止連線。",
       "proxy_command_enable": "使用 ProxyCommand",
       "proxy_command": "ProxyCommand",
       "proxy_command_placeholder": "ssh -W %h:%p bastion",
@@ -170,7 +207,9 @@
       "ssh_algorithms_negotiation_order_hint": "清單順序就是用戶端在 SSH 協商時使用的優先順序。",
       "save": "儲存",
       "save_and_connect": "儲存並連線",
-      "runtime_node_missing": "執行中的 SSH 節點已不可用"
+      "runtime_node_missing": "執行中的 SSH 節點已不可用",
+      "open_sftp_on_connect": "連線時一併開啟 SFTP 面板",
+      "open_sftp_on_connect_hint": "為此連線開啟終端機時一併開啟 SFTP 瀏覽器。按住 Ctrl 點選「連線」或「新增終端機」可僅對本次強制開啟。"
     },
     "auth": {
       "password": "密碼",
@@ -198,15 +237,17 @@
       "expected_fingerprint": "預期指紋",
       "actual_fingerprint": "實際指紋",
       "cancelled": "已取消 SSH 主機金鑰確認。",
-      "changed_requires_remove": "主機金鑰變更時必須先移除已儲存的金鑰。",
       "actions": {
         "cancel": "取消",
         "trust_once": "僅信任本次",
         "trust_save": "信任並儲存",
-        "remove_saved": "刪除已儲存金鑰"
+        "replace_saved": "取代金鑰並連線"
       }
     },
     "kbi": {
+      "save_password_after_login": "登入成功後儲存密碼",
+      "password_saved": "SSH 密碼已儲存",
+      "save_password_failed": "無法儲存 SSH 密碼，目前連線仍保持開啟。",
       "title": "鍵盤互動認證",
       "continue": "繼續",
       "cancelled": "鍵盤互動認證已取消。"
@@ -308,7 +349,13 @@
         "fallback_authentication": "正在嘗試備用驗證",
         "pty": "配置 PTY",
         "shell_ready": "啟動 Shell",
-        "ready": "就緒"
+        "ready": "就緒",
+        "ble_opening_adapter": "開啟藍牙適配器",
+        "ble_direct_connect": "跳過掃描，直接連線",
+        "ble_scanning": "掃描藍牙裝置",
+        "ble_matching": "匹配裝置",
+        "ble_verifying_service": "校驗服務",
+        "ble_ready": "就緒"
       }
     }
   }

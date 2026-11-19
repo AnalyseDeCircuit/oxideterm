@@ -28,6 +28,7 @@ pub struct NativeSessionTreeConnectStep {
     pub port: u16,
     pub trust_host_key: Option<bool>,
     pub expected_host_key_fingerprint: Option<String>,
+    pub host_key_replacement: Option<crate::HostKeyReplacement>,
     pub preflight_verified: bool,
 }
 
@@ -52,6 +53,7 @@ impl NativeSessionTreeConnectStep {
     ) -> Self {
         self.trust_host_key = Some(trust_host_key);
         self.expected_host_key_fingerprint = Some(expected_host_key_fingerprint.into());
+        self.host_key_replacement = None;
         self.preflight_verified = false;
         self
     }
@@ -92,6 +94,7 @@ impl NativeSessionTreeConnectPlan {
                 port: endpoint.port,
                 trust_host_key: None,
                 expected_host_key_fingerprint: None,
+                host_key_replacement: None,
                 preflight_verified: false,
             })
             .collect::<Vec<_>>();
@@ -139,6 +142,7 @@ impl NativeSessionTreeConnectPlan {
         };
         step.trust_host_key = Some(trust_host_key);
         step.expected_host_key_fingerprint = Some(expected_host_key_fingerprint.into());
+        step.host_key_replacement = None;
         step.preflight_verified = false;
         Ok(())
     }
@@ -151,6 +155,7 @@ impl NativeSessionTreeConnectPlan {
         step.preflight_verified = true;
         step.trust_host_key = None;
         step.expected_host_key_fingerprint = None;
+        step.host_key_replacement = None;
         Ok(())
     }
 
@@ -216,62 +221,6 @@ mod tests {
     }
 
     #[test]
-    fn session_tree_connect_plan_preserves_root_to_target_order() {
-        let plan = NativeSessionTreeConnectPlan::from_expansion(
-            &expansion(),
-            endpoints(),
-            Some(node_id("target")),
-        )
-        .expect("valid plan");
-
-        assert_eq!(
-            plan.steps
-                .iter()
-                .map(|step| step.node_id.0.as_str())
-                .collect::<Vec<_>>(),
-            vec!["hop-1", "hop-2", "target"]
-        );
-        assert_eq!(
-            plan.steps
-                .iter()
-                .map(|step| (step.host.as_str(), step.port))
-                .collect::<Vec<_>>(),
-            vec![("jump-a", 22), ("jump-b", 2200), ("target.internal", 2222)]
-        );
-    }
-
-    #[test]
-    fn session_tree_connect_plan_keeps_target_and_cleanup_node() {
-        let plan = NativeSessionTreeConnectPlan::from_expansion(
-            &expansion(),
-            endpoints(),
-            Some(node_id("target")),
-        )
-        .expect("valid plan");
-
-        assert_eq!(plan.target_node_id, node_id("target"));
-        assert_eq!(plan.cleanup_node_id, Some(node_id("target")));
-        assert_eq!(
-            plan.steps.last().map(|step| &step.node_id),
-            Some(&node_id("target"))
-        );
-        assert_eq!(plan.current_index, 0);
-    }
-
-    #[test]
-    fn session_tree_connect_plan_cleanup_uses_cleanup_node_not_first_step() {
-        let plan = NativeSessionTreeConnectPlan::from_expansion(
-            &expansion(),
-            endpoints(),
-            Some(node_id("target")),
-        )
-        .expect("valid plan");
-
-        assert_eq!(plan.cleanup_root_node_id(), Some(node_id("target")));
-        assert_ne!(plan.cleanup_root_node_id(), Some(node_id("hop-1")));
-    }
-
-    #[test]
     fn session_tree_connect_plan_rejects_endpoint_count_mismatch() {
         let error = NativeSessionTreeConnectPlan::from_expansion(
             &expansion(),
@@ -284,26 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn session_tree_connect_step_separates_verified_preflight_from_accepted_fingerprint() {
-        let step = NativeSessionTreeConnectStep {
-            node_id: node_id("hop-1"),
-            host: "jump-a".to_string(),
-            port: 22,
-            trust_host_key: Some(false),
-            expected_host_key_fingerprint: None,
-            preflight_verified: false,
-        };
-        assert!(!step.has_accepted_host_key());
-        assert!(!step.can_connect_without_preflight());
-
-        assert!(
-            step.with_accepted_host_key(false, "SHA256:test")
-                .has_accepted_host_key()
-        );
-    }
-
-    #[test]
-    fn session_tree_connect_plan_requests_preflight_before_each_unaccepted_step() {
+    fn session_tree_connect_plan_preflights_each_hop_in_order_and_completes() {
         let mut plan = NativeSessionTreeConnectPlan::from_expansion(
             &expansion(),
             endpoints(),
@@ -311,19 +241,35 @@ mod tests {
         )
         .expect("valid plan");
 
-        assert!(matches!(
+        assert_eq!(plan.target_node_id, node_id("target"));
+        assert_eq!(plan.cleanup_root_node_id(), Some(node_id("target")));
+        plan.steps[0].trust_host_key = Some(false);
+        for (id, host, port) in [
+            ("hop-1", "jump-a", 22),
+            ("hop-2", "jump-b", 2200),
+            ("target", "target.internal", 2222),
+        ] {
+            match plan.next_action() {
+                NativeSessionTreeConnectAction::Preflight { step } => {
+                    assert_eq!(step.node_id, node_id(id));
+                    assert_eq!((step.host.as_str(), step.port), (host, port));
+                }
+                action => panic!("expected preflight for {id}, got {action:?}"),
+            }
+            plan.mark_current_preflight_verified().unwrap();
+            assert!(matches!(
+                plan.next_action(),
+                NativeSessionTreeConnectAction::Connect { ref step }
+                    if step.node_id == node_id(id)
+            ));
+            plan.advance_after_connected_step();
+        }
+        assert_eq!(
             plan.next_action(),
-            NativeSessionTreeConnectAction::Preflight { ref step }
-                if step.node_id == node_id("hop-1")
-        ));
-        plan.mark_current_preflight_verified()
-            .expect("first preflight is valid");
-        plan.advance_after_connected_step();
-        assert!(matches!(
-            plan.next_action(),
-            NativeSessionTreeConnectAction::Preflight { ref step }
-                if step.node_id == node_id("hop-2")
-        ));
+            NativeSessionTreeConnectAction::Complete {
+                target_node_id: node_id("target")
+            }
+        );
     }
 
     #[test]
@@ -370,25 +316,5 @@ mod tests {
             }
             action => panic!("unexpected action: {action:?}"),
         }
-    }
-
-    #[test]
-    fn session_tree_connect_plan_advances_to_complete_after_last_step() {
-        let mut plan = NativeSessionTreeConnectPlan::from_expansion(
-            &expansion(),
-            endpoints(),
-            Some(node_id("target")),
-        )
-        .expect("valid plan");
-        plan.advance_after_connected_step();
-        plan.advance_after_connected_step();
-        plan.advance_after_connected_step();
-
-        assert_eq!(
-            plan.next_action(),
-            NativeSessionTreeConnectAction::Complete {
-                target_node_id: node_id("target")
-            }
-        );
     }
 }

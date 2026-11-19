@@ -1,5 +1,36 @@
 {
   "ssh": {
+    "x11": {
+      "accepted": "X11 転送が承認されました",
+      "accepted_description": "SSH サーバーがこの端末の X11 転送を承認しました。リモートの DISPLAY はサーバーが割り当てます。",
+      "unavailable": "X11 転送を利用できません",
+      "local_display_unavailable": "有効なローカル表示先が見つかりません。ローカル X サーバーを起動して DISPLAY を設定してから、OxideTerm を起動してください。",
+      "local_authorization_unavailable": "ローカル X11 認証を準備できません。XAUTHORITY、認証ファイル、xauth が利用可能か確認してください。",
+      "server_rejected": "SSH サーバーが X11 転送を拒否しました。サーバーの転送設定と xauth のインストールを確認してください。",
+      "request_timed_out": "SSH サーバーから X11 転送要求への応答が時間内にありませんでした。",
+      "channel_unavailable": "SSH チャネルで X11 転送のネゴシエーションを完了できませんでした。",
+      "windows_requirement": "Windows ではローカル X サーバーの起動が必要です。DISPLAY にそのアドレスを設定してから OxideTerm を起動してください。リモートの DISPLAY は SSH サーバーが別途割り当てます。"
+    },
+    "fido": {
+      "touch_title": "セキュリティキー",
+      "touch_instructions": "セキュリティキーに触れるか、デバイス上で認証を完了してください。",
+      "pin_title": "セキュリティキーの PIN",
+      "pin_instructions": "セキュリティキーの PIN を入力してください。保存されません。",
+      "pin_retry": "PIN が正しくありません。確認してから再試行してください。",
+      "pin_label": "PIN",
+      "errors": {
+        "unavailable": "この SSH キーを使用するには FIDO Security Key プラグインをインストールして有効にしてください。",
+        "cancelled": "セキュリティキー認証をキャンセルしました。",
+        "timeout": "セキュリティキー認証がタイムアウトしました。",
+        "invalid_request": "セキュリティキーの署名リクエストが無効です。",
+        "incompatible": "セキュリティキープラグインのプロトコルに互換性がありません。",
+        "no_device": "FIDO セキュリティキーが見つかりません。デバイスを接続して再試行してください。",
+        "credential_not_found": "接続されたセキュリティキーにこの SSH 認証情報が見つかりません。",
+        "pin_blocked": "PIN がロックされています。製造元の復旧手順に従ってください。",
+        "device_failure": "セキュリティキーの操作に失敗しました。",
+        "invalid_signature": "セキュリティキーの署名を検証できませんでした。"
+      }
+    },
     "form": {
       "title": "新しい接続",
       "subtitle": "ターミナル、SFTP、ポート転送、リモートファイル編集に使う SSH ホストを設定します。",
@@ -20,6 +51,9 @@
       "password": "パスワード",
       "use_empty_password": "空のパスワードを使用",
       "save_password": "パスワードをキーチェーンに保存",
+      "save_credentials_after_login": "ログイン成功後に認証情報を保存する",
+      "credentials_saved": "認証情報を保存しました",
+      "save_credentials_failed": "認証情報の保存に失敗しました",
       "group": "グループ",
       "notes": "メモ",
       "notes_placeholder": "この接続に関する任意の情報を追加",
@@ -129,6 +163,9 @@
       "gssapi_delegation_warning": "信頼できるサーバーにのみ委任してください。リモートホストは委任された資格情報で他の Kerberos サービスへアクセスできます。",
       "post_connect_command": "接続後に実行",
       "post_connect_command_hint": "任意。対話型シェルが開いた後に 1 回実行されます。",
+      "pre_connect_command": "接続前に実行（このデバイスのみ）",
+      "pre_connect_command_placeholder": "~/.config/vpn/up.sh",
+      "pre_connect_command_hint": "任意。接続開始前にローカルの既定シェルで実行されます。終了コードが 0 以外の場合は接続を中止します。",
       "post_connect_command_placeholder": "cd /srv/app",
       "proxy_command_enable": "ProxyCommand を使用",
       "proxy_command": "ProxyCommand",
@@ -170,7 +207,9 @@
       "ssh_algorithms_negotiation_order_hint": "一覧の順序が SSH ネゴシエーション時のクライアント優先順位です。",
       "save": "保存",
       "save_and_connect": "保存して接続",
-      "runtime_node_missing": "実行中の SSH ノードは利用できません"
+      "runtime_node_missing": "実行中の SSH ノードは利用できません",
+      "open_sftp_on_connect": "接続時に SFTP パネルを開く",
+      "open_sftp_on_connect_hint": "この接続でターミナルを開くときに SFTP ブラウザーも開きます。Ctrl を押しながら「接続」または「新しいターミナル」をクリックすると、今回だけ強制的に開きます。"
     },
     "auth": {
       "password": "パスワード",
@@ -198,15 +237,17 @@
       "expected_fingerprint": "期待されるフィンガープリント",
       "actual_fingerprint": "実際のフィンガープリント",
       "cancelled": "SSHホストキーの確認をキャンセルしました。",
-      "changed_requires_remove": "変更されたホストキーは、保存済みキーを削除するまでブロックされます。",
       "actions": {
         "cancel": "キャンセル",
         "trust_once": "今回だけ信頼",
         "trust_save": "信頼して保存",
-        "remove_saved": "保存済みキーを削除"
+        "replace_saved": "キーを置き換えて接続"
       }
     },
     "kbi": {
+      "save_password_after_login": "ログイン成功後にパスワードを保存",
+      "password_saved": "SSH パスワードを保存しました",
+      "save_password_failed": "SSH パスワードを保存できませんでした。接続は維持されています。",
       "title": "キーボード対話認証",
       "continue": "続行",
       "cancelled": "キーボード対話認証はキャンセルされました。"

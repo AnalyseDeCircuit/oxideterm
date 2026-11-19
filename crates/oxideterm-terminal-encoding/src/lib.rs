@@ -3,7 +3,10 @@
 
 use std::{borrow::Cow, fmt};
 
-use encoding_rs::{BIG5, EUC_JP, EUC_KR, Encoding, GB18030, GBK, SHIFT_JIS, UTF_8, WINDOWS_1252};
+use encoding_rs::{
+    BIG5, EUC_JP, EUC_KR, EncoderResult, Encoding, GB18030, GBK, SHIFT_JIS, UTF_8, WINDOWS_1252,
+};
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TerminalEncoding {
@@ -161,25 +164,55 @@ impl TerminalInputEncoder {
             return Cow::Borrowed(text.as_bytes());
         }
 
-        let (bytes, _encoding, _had_errors) = self.encoding.encoding_rs().encode(text);
-        bytes
+        Cow::Owned(encode_without_html_references(
+            self.encoding.encoding_rs(),
+            text,
+        ))
     }
 
     pub fn encode_paste(self, text: &str, bracketed: bool) -> Vec<u8> {
-        let prepared = normalize_paste_line_endings(text);
+        let prepared = prepare_paste_text(text, bracketed);
+        let mut encoded = self.encode_text(&prepared);
 
-        if !bracketed || !prepared.contains('\r') {
-            let encoded = self.encode_text(&prepared);
+        if !bracketed {
             return encoded.into_owned();
         }
 
-        let sanitized = prepared.replace('\x1b', "");
-        let encoded = self.encode_text(&sanitized);
+        // Every paste needs boundaries so applications can distinguish text from key events.
         let mut bytes = Vec::with_capacity(encoded.len() + 12);
         bytes.extend_from_slice(b"\x1b[200~");
         bytes.extend_from_slice(&encoded);
         bytes.extend_from_slice(b"\x1b[201~");
+        // Legacy encodings may allocate a second temporary copy of clipboard text.
+        if let Cow::Owned(encoded) = &mut encoded {
+            encoded.zeroize();
+        }
         bytes
+    }
+}
+
+/// Encodes `text`, sending `?` for a character that `encoding` can't represent.
+///
+/// `Encoding::encode` follows HTML form submission and replaces such a
+/// character with a numeric character reference like `&#128512;`, which a
+/// remote shell would receive as typed text. The buffer is sized for the
+/// worst case up front so pasted secrets are not left behind by reallocation.
+fn encode_without_html_references(encoding: &'static Encoding, text: &str) -> Vec<u8> {
+    let mut encoder = encoding.new_encoder();
+    let worst_case = encoder
+        .max_buffer_length_from_utf8_without_replacement(text.len())
+        .unwrap_or(text.len().saturating_mul(4));
+    let mut bytes = Vec::with_capacity(worst_case);
+    let mut remaining = text;
+    loop {
+        let (result, read) =
+            encoder.encode_from_utf8_to_vec_without_replacement(remaining, &mut bytes, true);
+        remaining = &remaining[read..];
+        match result {
+            EncoderResult::InputEmpty => return bytes,
+            EncoderResult::Unmappable(_) => bytes.push(b'?'),
+            EncoderResult::OutputFull => bytes.reserve(remaining.len().saturating_mul(4)),
+        }
     }
 }
 
@@ -197,6 +230,10 @@ pub struct EncodingMismatchDetector {
     observed_bytes: usize,
     sample: Vec<u8>,
     invalid_bytes: usize,
+    // The start of a UTF-8 sequence that the last read cut off, completed by
+    // the next one before it is judged.
+    incomplete: [u8; 3],
+    incomplete_len: usize,
     emitted: bool,
 }
 
@@ -213,6 +250,8 @@ impl EncodingMismatchDetector {
             observed_bytes: 0,
             sample: Vec::new(),
             invalid_bytes: 0,
+            incomplete: [0; 3],
+            incomplete_len: 0,
             emitted: false,
         }
     }
@@ -227,7 +266,8 @@ impl EncodingMismatchDetector {
         }
 
         self.observed_bytes = self.observed_bytes.saturating_add(bytes.len());
-        self.invalid_bytes = self.invalid_bytes.saturating_add(invalid_utf8_bytes(bytes));
+        let invalid = self.invalid_utf8_bytes(bytes);
+        self.invalid_bytes = self.invalid_bytes.saturating_add(invalid);
         let remaining = Self::MAX_SAMPLE_BYTES.saturating_sub(self.sample.len());
         self.sample
             .extend_from_slice(&bytes[..bytes.len().min(remaining)]);
@@ -256,6 +296,66 @@ impl EncodingMismatchDetector {
             sample_bytes: self.sample.len(),
             invalid_ratio: ratio,
         })
+    }
+}
+
+impl EncodingMismatchDetector {
+    /// Counts the bytes of `bytes` that are not UTF-8, treating a sequence
+    /// split across reads as the whole sequence.
+    fn invalid_utf8_bytes(&mut self, mut bytes: &[u8]) -> usize {
+        let mut invalid = 0;
+        if self.incomplete_len != 0 {
+            let pending = self.incomplete_len;
+            let width = match self.incomplete[0] {
+                0xf0..=0xff => 4,
+                0xe0..=0xef => 3,
+                _ => 2,
+            };
+            let taken = (width - pending).min(bytes.len());
+            let mut joined = [0; 4];
+            joined[..pending].copy_from_slice(&self.incomplete[..pending]);
+            joined[pending..pending + taken].copy_from_slice(&bytes[..taken]);
+            let joined = &joined[..pending + taken];
+            self.incomplete_len = 0;
+            match std::str::from_utf8(joined) {
+                Ok(_) => bytes = &bytes[taken..],
+                Err(error) => match error.error_len() {
+                    // Still cut off: `taken` used up this read.
+                    None => {
+                        self.incomplete[..joined.len()].copy_from_slice(joined);
+                        self.incomplete_len = joined.len();
+                        return 0;
+                    }
+                    Some(len) => {
+                        invalid += len;
+                        bytes = &bytes[len.saturating_sub(pending)..];
+                    }
+                },
+            }
+        }
+
+        let mut index = 0;
+        while index < bytes.len() {
+            match std::str::from_utf8(&bytes[index..]) {
+                Ok(_) => break,
+                Err(error) => {
+                    index += error.valid_up_to();
+                    match error.error_len() {
+                        Some(len) => {
+                            invalid += len;
+                            index += len;
+                        }
+                        None => {
+                            let tail = &bytes[index..];
+                            self.incomplete[..tail.len()].copy_from_slice(tail);
+                            self.incomplete_len = tail.len();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        invalid
     }
 }
 
@@ -294,42 +394,22 @@ fn score_decoded_text(encoding: TerminalEncoding, sample: &[u8]) -> i32 {
     score
 }
 
-fn invalid_utf8_bytes(bytes: &[u8]) -> usize {
-    let mut index = 0;
-    let mut invalid = 0;
-    while index < bytes.len() {
-        match std::str::from_utf8(&bytes[index..]) {
-            Ok(_) => break,
-            Err(error) => {
-                index += error.valid_up_to();
-                match error.error_len() {
-                    Some(len) => {
-                        invalid += len;
-                        index += len;
-                    }
-                    None => {
-                        invalid += bytes.len().saturating_sub(index);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    invalid
-}
-
-fn normalize_paste_line_endings(text: &str) -> String {
-    let mut normalized = String::with_capacity(text.len());
+fn prepare_paste_text(text: &str, bracketed: bool) -> Zeroizing<String> {
+    let mut normalized = Zeroizing::new(String::with_capacity(text.len()));
+    // Bracketed content is text; plain terminal input retains shell submission semantics.
+    let newline = if bracketed { '\n' } else { '\r' };
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
         match ch {
             '\r' => {
-                normalized.push('\r');
+                normalized.push(newline);
                 if chars.peek() == Some(&'\n') {
                     chars.next();
                 }
             }
-            '\n' => normalized.push('\r'),
+            '\n' => normalized.push(newline),
+            // ESC can terminate the paste, and Ctrl-C can interrupt its application-side reader.
+            '\x1b' | '\x03' if bracketed => {}
             _ => normalized.push(ch),
         }
     }
@@ -409,32 +489,60 @@ mod tests {
     }
 
     #[test]
+    fn unmappable_input_becomes_a_question_mark_instead_of_an_html_reference() {
+        // encoding_rs's `Encoding::encode` follows HTML form submission and
+        // would send `&#128512;` to the remote shell.
+        let samples: &[(TerminalEncoding, &str, &[u8])] = &[
+            (TerminalEncoding::Gbk, "a😀你", b"a?\xc4\xe3"),
+            (TerminalEncoding::Big5, "é體", b"?\xc5\xe9"),
+            (TerminalEncoding::ShiftJis, "한こ", b"?\x82\xb1"),
+            (TerminalEncoding::EucKr, "😀한", b"?\xc7\xd1"),
+            (TerminalEncoding::Windows1252, "中é€", b"?\xe9\x80"),
+            // GB18030 maps every character, so nothing is replaced.
+            (TerminalEncoding::Gb18030, "😀", b"\x94\x39\xfc\x36"),
+        ];
+        for &(encoding, text, wire) in samples {
+            let encoder = TerminalInputEncoder::new(encoding);
+            assert_eq!(encoder.encode_text(text).as_ref(), wire, "{encoding}");
+            let mut pasted = b"\x1b[200~".to_vec();
+            pasted.extend_from_slice(wire);
+            pasted.extend_from_slice(b"\x1b[201~");
+            assert_eq!(encoder.encode_paste(text, true), pasted, "{encoding}");
+        }
+    }
+
+    #[test]
     fn bracketed_paste_wraps_raw_protocol_and_encodes_only_content() {
         let encoded =
             TerminalInputEncoder::new(TerminalEncoding::Gbk).encode_paste("你好\n世界\x1b", true);
-        assert!(encoded.starts_with(b"\x1b[200~"));
-        assert!(encoded.ends_with(b"\x1b[201~"));
-        assert!(!encoded[6..encoded.len() - 6].contains(&0x1b));
-
-        let mut decoder = TerminalOutputDecoder::new(TerminalEncoding::Gbk);
-        let body = &encoded[6..encoded.len() - 6];
         assert_eq!(
-            String::from_utf8(decoder.decode_to_utf8_bytes(body).into_owned()).unwrap(),
-            "你好\r世界"
+            encoded,
+            b"\x1b[200~\xc4\xe3\xba\xc3\n\xca\xc0\xbd\xe7\x1b[201~"
         );
     }
 
     #[test]
-    fn paste_normalizes_line_endings_and_wraps_multiline_content() {
-        // The matrix keeps plain, bracketed multiline, and bracketed single-line semantics together.
-        let cases: [(&str, bool, &[u8]); 3] = [
+    fn paste_preserves_text_newlines_inside_bracketed_boundaries() {
+        let cases: [(&str, bool, &[u8]); 7] = [
             ("line 1\nline 2", false, b"line 1\rline 2"),
+            ("line 1\r\nline 2\rline 3", false, b"line 1\rline 2\rline 3"),
             (
-                "line 1\r\nline 2\nline 3",
+                "line 1\r\nline 2\nline 3\rline 4",
                 true,
-                b"\x1b[200~line 1\rline 2\rline 3\x1b[201~",
+                b"\x1b[200~line 1\nline 2\nline 3\nline 4\x1b[201~",
             ),
-            ("pwd", true, b"pwd"),
+            (
+                "line 1\n\nline 2\n",
+                true,
+                b"\x1b[200~line 1\n\nline 2\n\x1b[201~",
+            ),
+            ("pwd", true, b"\x1b[200~pwd\x1b[201~"),
+            ("literal\\n", true, b"\x1b[200~literal\\n\x1b[201~"),
+            (
+                "text\x1b[201~\x03\nnext",
+                true,
+                b"\x1b[200~text[201~\nnext\x1b[201~",
+            ),
         ];
 
         for (text, bracketed, expected) in cases {
@@ -445,22 +553,55 @@ mod tests {
     }
 
     #[test]
-    fn mismatch_detector_suggests_legacy_encoding_for_invalid_utf8() {
+    fn mismatch_detector_suggests_legacy_encoding_only_in_utf8_mode() {
         let encoded = TerminalInputEncoder::new(TerminalEncoding::Gbk)
             .encode_text("你好世界你好世界你好世界")
             .into_owned();
-        let mut detector = EncodingMismatchDetector::new(TerminalEncoding::Utf8);
-        let hint = detector.observe(&encoded.repeat(8)).unwrap();
-        assert!(hint.suggestions.contains(&TerminalEncoding::Gbk));
-        assert!(hint.invalid_bytes >= 4);
+        for mode in [TerminalEncoding::Utf8, TerminalEncoding::Gbk] {
+            let mut detector = EncodingMismatchDetector::new(mode);
+            let hint = detector.observe(&encoded.repeat(8));
+            if mode == TerminalEncoding::Utf8 {
+                let hint = hint.expect("invalid UTF-8 should produce an encoding hint");
+                assert!(hint.suggestions.contains(&TerminalEncoding::Gbk));
+                assert!(hint.invalid_bytes >= 4);
+            } else {
+                assert!(hint.is_none());
+            }
+        }
     }
 
     #[test]
-    fn mismatch_detector_disabled_for_non_utf8_mode() {
-        let encoded = TerminalInputEncoder::new(TerminalEncoding::Gbk)
-            .encode_text("你好世界")
+    fn mismatch_detector_counts_utf8_split_across_reads_as_valid() {
+        let utf8 = "你好世界，终端输出".repeat(16);
+        let gbk = TerminalInputEncoder::new(TerminalEncoding::Gbk)
+            .encode_text(&utf8)
             .into_owned();
-        let mut detector = EncodingMismatchDetector::new(TerminalEncoding::Gbk);
-        assert!(detector.observe(&encoded.repeat(16)).is_none());
+        // Small reads, as a serial line delivers them, split most characters.
+        for chunk_len in [1, 2, 5, 7] {
+            let mut detector = EncodingMismatchDetector::new(TerminalEncoding::Utf8);
+            let hints = utf8
+                .as_bytes()
+                .chunks(chunk_len)
+                .filter_map(|chunk| detector.observe(chunk))
+                .count();
+            assert_eq!(hints, 0, "UTF-8 in {chunk_len}-byte reads");
+            assert_eq!(detector.invalid_bytes, 0, "UTF-8 in {chunk_len}-byte reads");
+
+            let mut detector = EncodingMismatchDetector::new(TerminalEncoding::Utf8);
+            let hint = gbk
+                .chunks(chunk_len)
+                .find_map(|chunk| detector.observe(chunk))
+                .unwrap_or_else(|| panic!("GBK in {chunk_len}-byte reads"));
+            assert!(hint.suggestions.contains(&TerminalEncoding::Gbk));
+        }
+
+        // A cut-off sequence that the next read doesn't complete is still invalid.
+        let mut detector = EncodingMismatchDetector::new(TerminalEncoding::Utf8);
+        detector.observe(b"a\xe4\xbd");
+        assert_eq!(detector.invalid_bytes, 0);
+        detector.observe(b"A\xe4");
+        assert_eq!(detector.invalid_bytes, 2);
+        detector.observe(b"\xbd\xa0");
+        assert_eq!(detector.invalid_bytes, 2);
     }
 }

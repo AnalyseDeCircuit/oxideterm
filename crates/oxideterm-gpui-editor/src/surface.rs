@@ -1,17 +1,22 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{cell::RefCell, collections::HashMap, ops::Range, sync::Arc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Element, ElementId, ElementInputHandler, Entity,
-    FocusHandle, Focusable, GlobalElementId, InspectorElementId, IntoColor, IntoElement, LayoutId,
-    ParentElement, Pixels, Point, ScrollWheelEvent, SharedString, Task, TextRun, Window, div,
-    point, prelude::*, px, rgb,
+    AnyElement, App, Bounds, Context, DispatchPhase, Div, Element, ElementId, ElementInputHandler,
+    Entity, FocusHandle, Focusable, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, ScrollEvent,
+    SharedString, Task, TextRun, Window, div, point, prelude::*, px, rgb,
 };
 use oxideterm_editor_core::{
-    BufferOffset, Cursor, EditTransaction, FindMatch, LineCol, Selection, TextBuffer, TextEdit,
-    TextRange, word_at,
+    BufferOffset, Cursor, EditTransaction, FindMatches, LineCol, Selection, TextBuffer, TextEdit,
+    TextRange,
 };
 use oxideterm_editor_syntax::{
     BracketIndex, BracketPair, HighlightCache, LanguageId, StructureCache, SyntaxEdit,
@@ -30,7 +35,11 @@ mod input;
 mod render;
 mod scroll;
 mod search;
+mod search_bar;
+mod segments;
 pub use scroll::{EditorScrollAnchor, EditorScrollOrigin, EditorViewportChanged};
+use search_bar::EditorSearchBar;
+pub use search_bar::EditorSearchLabels;
 mod syntax_task;
 mod wrap;
 
@@ -40,6 +49,13 @@ use wrap::DisplayRow;
 
 pub type SaveCallback =
     Box<dyn FnMut(Arc<str>, &mut Window, &mut Context<TextEditorView>) -> Result<(), String>>;
+pub type SharedSaveCallback = Box<
+    dyn FnMut(
+        oxideterm_editor_core::SharedText,
+        &mut Window,
+        &mut Context<TextEditorView>,
+    ) -> Result<(), String>,
+>;
 pub type ModifiedWordClickCallback =
     Box<dyn FnMut(String, &mut Window, &mut Context<TextEditorView>) -> Result<(), String>>;
 
@@ -54,6 +70,7 @@ fn normalize_editor_text(text: String) -> String {
 }
 
 const EDITOR_CARET_BLINK_INTERVAL: Duration = Duration::from_millis(530);
+const EDITOR_SELECTION_SCROLL_INTERVAL: Duration = Duration::from_millis(30);
 
 /// Controls whether the editor owns a full document surface or sits inside an
 /// existing input row whose surrounding component already provides chrome.
@@ -170,6 +187,34 @@ impl Element for EditorBoundsProbe {
             ElementInputHandler::new(_bounds, self.view.clone()),
             cx,
         );
+        let drag_view = self.view.downgrade();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase == DispatchPhase::Capture
+                && let Some(view) = drag_view.upgrade()
+                && view.read(cx).selection_drag.is_some()
+            {
+                view.update(cx, |this, cx| {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        this.drag_selection_to_point(event.position, window, cx);
+                    } else {
+                        this.finish_selection_drag(cx);
+                    }
+                });
+            }
+        });
+        let drag_view = self.view.downgrade();
+        // Drag selection belongs to this editor until release, even outside its viewport.
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+            if phase == DispatchPhase::Capture
+                && event.button == MouseButton::Left
+                && let Some(view) = drag_view.upgrade()
+                && view.read(cx).selection_drag.is_some()
+            {
+                view.update(cx, |this, cx| {
+                    this.finish_selection_drag(cx);
+                });
+            }
+        });
     }
 }
 
@@ -185,6 +230,9 @@ pub enum EditorSaveStatus {
 struct MarkedText {
     text: String,
     range: TextRange,
+    selection: std::ops::Range<usize>,
+    original_selection: Selection,
+    original_secondary_selections: Vec<Selection>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -229,27 +277,80 @@ pub(super) struct HighlightChunkCacheKey {
     pub range_end: usize,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) struct LineChunkSpec {
     pub start: usize,
     pub end: usize,
     pub color: u32,
     pub text: gpui::SharedString,
+    pub layout: OnceLock<Arc<gpui::LineLayout>>,
 }
 
 #[derive(Clone, Debug, Default)]
 struct HighlightChunkCache {
-    entries: HashMap<HighlightChunkCacheKey, Arc<Vec<LineChunkSpec>>>,
+    entries: HashMap<HighlightChunkCacheKey, CachedLineChunks>,
+    recency: BTreeMap<u64, HighlightChunkCacheKey>,
+    clock: u64,
+    frame_start: u64,
+    retained_bytes: usize,
+    font_generation: usize,
+}
+
+#[derive(Clone, Debug)]
+struct CachedLineChunks {
+    chunks: Arc<Vec<LineChunkSpec>>,
+    bytes: usize,
+    last_used: u64,
+}
+
+impl CachedLineChunks {
+    fn estimate_bytes(chunks: &Arc<Vec<LineChunkSpec>>) -> usize {
+        let metadata = std::mem::size_of::<(HighlightChunkCacheKey, Self)>()
+            + std::mem::size_of::<(u64, HighlightChunkCacheKey)>()
+            + std::mem::size_of::<Vec<LineChunkSpec>>()
+            + 2 * std::mem::size_of::<usize>();
+        metadata
+            + chunks.capacity() * std::mem::size_of::<LineChunkSpec>()
+            + chunks
+                .iter()
+                .map(|chunk| {
+                    // Charge shared layouts to each retaining row conservatively;
+                    // allocator bookkeeping is not part of this payload estimate.
+                    chunk.text.len()
+                        + chunk.layout.get().map_or(0, |layout| {
+                            std::mem::size_of::<gpui::LineLayout>()
+                                + 2 * std::mem::size_of::<usize>()
+                                + layout.runs.capacity() * std::mem::size_of::<gpui::ShapedRun>()
+                                + layout
+                                    .runs
+                                    .iter()
+                                    .map(|run| {
+                                        run.glyphs.capacity()
+                                            * std::mem::size_of::<gpui::ShapedGlyph>()
+                                    })
+                                    .sum::<usize>()
+                        })
+                })
+                .sum::<usize>()
+    }
 }
 
 impl HighlightChunkCache {
-    // Keep roughly several large viewports of rendered rows. The cache is a
-    // scroll hot-path helper, so clearing it wholesale is cheaper than managing
-    // a per-entry LRU list in the render path.
-    const MAX_ENTRIES: usize = 2048;
+    // Bound retained text and native layouts, while keeping the current working
+    // set pinned until it leaves the rendered window to avoid redraw churn.
+    const BYTE_BUDGET: usize = 1024 * 1024;
 
-    fn get(&self, key: &HighlightChunkCacheKey) -> Option<Arc<Vec<LineChunkSpec>>> {
-        self.entries.get(key).cloned()
+    fn begin_frame(&mut self) {
+        self.frame_start = self.clock;
+    }
+
+    fn get(&mut self, key: &HighlightChunkCacheKey) -> Option<Arc<Vec<LineChunkSpec>>> {
+        let entry = self.entries.get_mut(key)?;
+        self.recency.remove(&entry.last_used);
+        self.clock += 1;
+        entry.last_used = self.clock;
+        self.recency.insert(entry.last_used, *key);
+        Some(entry.chunks.clone())
     }
 
     fn insert(
@@ -257,21 +358,68 @@ impl HighlightChunkCache {
         key: HighlightChunkCacheKey,
         chunks: Arc<Vec<LineChunkSpec>>,
     ) -> Arc<Vec<LineChunkSpec>> {
-        if self.entries.len() >= Self::MAX_ENTRIES {
-            self.entries.clear();
+        if let Some(previous) = self.entries.remove(&key) {
+            self.recency.remove(&previous.last_used);
+            self.retained_bytes -= previous.bytes;
         }
-        self.entries.insert(key, chunks.clone());
+        self.clock += 1;
+        let bytes = CachedLineChunks::estimate_bytes(&chunks);
+        self.retained_bytes += bytes;
+        self.entries.insert(
+            key,
+            CachedLineChunks {
+                chunks: chunks.clone(),
+                bytes,
+                last_used: self.clock,
+            },
+        );
+        self.recency.insert(self.clock, key);
         chunks
     }
 
+    fn finish_frame(&mut self) {
+        // Glyph layouts are filled lazily while building rows, after insertion.
+        for (_, key) in self.recency.range(self.frame_start + 1..) {
+            let entry = self
+                .entries
+                .get_mut(key)
+                .expect("cached row owns recency entry");
+            let bytes = CachedLineChunks::estimate_bytes(&entry.chunks);
+            self.retained_bytes = self.retained_bytes - entry.bytes + bytes;
+            entry.bytes = bytes;
+        }
+        while self.retained_bytes > Self::BYTE_BUDGET {
+            let Some((&last_used, &key)) = self.recency.first_key_value() else {
+                break;
+            };
+            if last_used > self.frame_start {
+                break;
+            }
+            self.recency.pop_first();
+            let entry = self
+                .entries
+                .remove(&key)
+                .expect("recency entry owns cached row");
+            self.retained_bytes -= entry.bytes;
+        }
+        if self.entries.capacity() > self.entries.len().saturating_mul(4) {
+            self.entries.shrink_to(self.entries.len().saturating_mul(2));
+        }
+    }
+
     fn clear(&mut self) {
-        self.entries.clear();
+        self.entries = HashMap::new();
+        self.recency.clear();
+        self.clock = 0;
+        self.frame_start = 0;
+        self.retained_bytes = 0;
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct SelectionDrag {
     anchor: BufferOffset,
+    position: Option<Point<Pixels>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -295,15 +443,22 @@ pub struct TextEditorView {
     text_system: Arc<gpui::TextSystem>,
     appearance: EditorAppearance,
     read_only: bool,
-    on_save: Option<SaveCallback>,
+    preserve_line_endings: bool,
+    on_save: Option<SharedSaveCallback>,
     on_modified_word_click: Option<ModifiedWordClickCallback>,
     save_status: EditorSaveStatus,
     language: Option<LanguageId>,
+    language_path: Option<std::path::PathBuf>,
+    language_fallback: Option<LanguageId>,
+    plugin_grammar: Option<Arc<oxideterm_editor_syntax::PluginGrammar>>,
+    _language_subscription: gpui::Subscription,
+    language_notice_tokens: ThemeTokens,
     syntax: Option<SyntaxSession>,
     syntax_version: Option<u64>,
     syntax_generation: Arc<std::sync::atomic::AtomicU64>,
     syntax_executor: gpui::BackgroundExecutor,
     syntax_task: Option<Task<()>>,
+    render_cache_active: bool,
     pending_syntax: Option<syntax_task::SyntaxRequest>,
     highlight_spans: HighlightCache,
     structure_cache: StructureCache,
@@ -313,16 +468,22 @@ pub struct TextEditorView {
     secondary_selections: Vec<Selection>,
     settings: EditorSettings,
     find_query: String,
-    find_matches: Vec<FindMatch>,
-    // Scroll rendering asks for highlights per visible row. Keep search hits
-    // indexed by line so each row does not scan every match in a large file.
-    find_line_matches: Vec<Range<usize>>,
+    find_regex: bool,
+    find_regex_error: bool,
+    find_pattern_cache: RefCell<Option<search::FindPatternCache>>,
+    find_matches: FindMatches,
+    find_work: search::FindWork,
     active_find_index: Option<usize>,
+    search_labels: Option<EditorSearchLabels>,
+    search_bar: Option<EditorSearchBar>,
     folded_ranges: Vec<FoldRange>,
     fold_revision: u64,
     display_rows_cache: RefCell<Option<DisplayRowsCache>>,
     highlight_chunk_cache: RefCell<HighlightChunkCache>,
+    segment_cache: RefCell<segments::SegmentCache>,
+    wrap_measurements: RefCell<wrap::WrapMeasurements>,
     selection_drag: Option<SelectionDrag>,
+    selection_scroll_task: Option<Task<()>>,
     transparent_background: bool,
     presentation: EditorPresentation,
     border_visible: bool,
@@ -336,15 +497,85 @@ pub struct TextEditorView {
 
 impl TextEditorView {
     pub fn new(text: impl Into<Arc<str>>, tokens: &ThemeTokens, cx: &mut Context<Self>) -> Self {
-        let metrics = EditorMetrics::from_theme(tokens);
-        let settings = EditorSettings::default();
+        Self::new_with_line_endings(text, false, tokens, cx)
+    }
+
+    /// Text transformations must preserve pasted CR/LF bytes instead of normalizing them.
+    pub fn new_verbatim(
+        text: impl Into<Arc<str>>,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_with_line_endings(text, true, tokens, cx)
+    }
+
+    fn new_with_line_endings(
+        text: impl Into<Arc<str>>,
+        preserve_line_endings: bool,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let text: Arc<str> = text.into();
-        let text = if text.contains('\r') {
+        let text = if !preserve_line_endings && text.contains('\r') {
             normalize_editor_text(text.to_string()).into()
         } else {
             text
         };
         let buffer = TextBuffer::new(text);
+        Self::from_buffer(buffer, preserve_line_endings, tokens, cx)
+    }
+
+    pub fn from_shared_text(
+        text: oxideterm_editor_core::SharedText,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let buffer = if text.chunks().any(|chunk| chunk.contains('\r')) {
+            TextBuffer::new(text.with_text(|text| normalize_editor_text(text.to_owned())))
+        } else {
+            TextBuffer::from_shared_text(text)
+        };
+        Self::from_buffer(buffer, false, tokens, cx)
+    }
+
+    fn from_buffer(
+        buffer: TextBuffer,
+        preserve_line_endings: bool,
+        tokens: &ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let metrics = EditorMetrics::from_theme(tokens);
+        let settings = EditorSettings::default();
+        let language_subscription =
+            cx.observe_global::<crate::EditorLanguagePlugins>(|this, cx| {
+                let detected = this.language_path.as_deref().map(|path| {
+                    this.buffer
+                        .with_line_text(0, |source| crate::detect_language(Some(path), source, cx))
+                        .flatten()
+                        .or_else(|| this.language_fallback.clone())
+                });
+                let language_changed = detected
+                    .as_ref()
+                    .is_some_and(|language| *language != this.language);
+                if let Some(language) = detected {
+                    this.language = language;
+                }
+                let next = this.language.as_ref().and_then(|id| {
+                    cx.try_global::<crate::EditorLanguagePlugins>()
+                        .and_then(|plugins| plugins.grammars.get(id))
+                        .cloned()
+                });
+                let changed = match (&this.plugin_grammar, &next) {
+                    (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
+                    (None, None) => false,
+                    _ => true,
+                };
+                if language_changed || changed {
+                    this.request_syntax(None, true, cx);
+                    this.refresh_foldable_ranges();
+                }
+                cx.notify();
+            });
         Self {
             buffer,
             cursor: Cursor::new(BufferOffset::ZERO),
@@ -359,6 +590,7 @@ impl TextEditorView {
             metrics,
             appearance: EditorAppearance::from_theme(tokens),
             read_only: false,
+            preserve_line_endings,
             on_save: None,
             on_modified_word_click: None,
             save_status: EditorSaveStatus::Clean,
@@ -367,8 +599,14 @@ impl TextEditorView {
             syntax_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             syntax_executor: cx.background_executor().clone(),
             syntax_task: None,
+            render_cache_active: true,
             pending_syntax: None,
             language: None,
+            language_path: None,
+            language_fallback: None,
+            plugin_grammar: None,
+            _language_subscription: language_subscription,
+            language_notice_tokens: *tokens,
             highlight_spans: HighlightCache::default(),
             structure_cache: StructureCache::default(),
             bracket_index: BracketIndex::default(),
@@ -377,14 +615,22 @@ impl TextEditorView {
             secondary_selections: Vec::new(),
             settings,
             find_query: String::new(),
-            find_matches: Vec::new(),
-            find_line_matches: Vec::new(),
+            find_regex: false,
+            find_regex_error: false,
+            find_pattern_cache: RefCell::new(None),
+            find_matches: FindMatches::default(),
+            find_work: search::FindWork::default(),
             active_find_index: None,
+            search_labels: None,
+            search_bar: None,
             folded_ranges: Vec::new(),
             fold_revision: 0,
             display_rows_cache: RefCell::new(None),
             highlight_chunk_cache: RefCell::new(HighlightChunkCache::default()),
+            segment_cache: RefCell::new(segments::SegmentCache::default()),
+            wrap_measurements: RefCell::new(wrap::WrapMeasurements::default()),
             selection_drag: None,
+            selection_scroll_task: None,
             transparent_background: false,
             presentation: EditorPresentation::Document,
             border_visible: true,
@@ -405,6 +651,7 @@ impl TextEditorView {
         if focused {
             self.restart_caret_blink(cx);
         } else {
+            self.finish_selection_drag(cx);
             // Dropping the task stops repainting as soon as this editor loses focus.
             self.caret_blink_generation = self.caret_blink_generation.wrapping_add(1);
             self.caret_blink_task = None;
@@ -480,7 +727,12 @@ impl TextEditorView {
     }
 
     pub fn replace_text_external(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        let text = normalize_editor_text(text.into());
+        let text = text.into();
+        let text = if self.preserve_line_endings {
+            text
+        } else {
+            normalize_editor_text(text)
+        };
         if self.buffer.text() == text {
             return;
         }
@@ -490,6 +742,7 @@ impl TextEditorView {
             .apply_transaction(EditTransaction::single(TextEdit::new(range, text)))
             .is_ok()
         {
+            self.finish_selection_drag(cx);
             self.cursor
                 .set_selection(Selection::caret(BufferOffset::ZERO));
             self.secondary_selections.clear();
@@ -497,9 +750,11 @@ impl TextEditorView {
             self.save_status = EditorSaveStatus::Dirty;
             self.request_syntax(None, true, cx);
             self.clear_folds_after_buffer_change();
-            self.refresh_find_matches();
-            self.viewport
-                .clamp(self.document_row_count(), self.metrics.line_height);
+            self.refresh_find_matches(cx);
+            if self.render_cache_active {
+                self.viewport
+                    .clamp(self.document_row_count(), self.metrics.line_height);
+            }
             self.restart_caret_blink_if_focused(cx);
             cx.notify();
         }
@@ -519,7 +774,13 @@ impl TextEditorView {
         self.read_only = read_only;
     }
 
-    pub fn set_on_save(&mut self, on_save: SaveCallback) {
+    pub fn set_on_save(&mut self, mut on_save: SaveCallback) {
+        self.on_save = Some(Box::new(move |text, window, cx| {
+            on_save(text.into_contiguous(), window, cx)
+        }));
+    }
+
+    pub fn set_on_save_shared(&mut self, on_save: SharedSaveCallback) {
         self.on_save = Some(on_save);
     }
 
@@ -538,6 +799,7 @@ impl TextEditorView {
         // Inline mode removes only visual chrome. Buffer, cursor, undo, IME,
         // and selection ownership remain on this editor instance.
         self.presentation = presentation;
+        self.viewport.scroll_past_end = presentation == EditorPresentation::Document;
         self.display_rows_cache.borrow_mut().take();
         self.viewport
             .clamp(self.document_row_count(), self.metrics.line_height);
@@ -580,12 +842,14 @@ impl TextEditorView {
         self.settings = settings;
         if tab_changed {
             self.request_syntax(None, false, cx);
-        } else if self.syntax_task.is_none() {
+        } else if self.render_cache_active && self.syntax_task.is_none() {
             self.refresh_foldable_ranges();
         }
-        self.viewport
-            .clamp(self.document_row_count(), self.metrics.line_height);
-        self.refresh_find_matches();
+        if self.render_cache_active {
+            self.viewport
+                .clamp(self.document_row_count(), self.metrics.line_height);
+        }
+        self.refresh_find_matches(cx);
         cx.notify();
     }
 
@@ -647,8 +911,12 @@ impl TextEditorView {
         background_active: bool,
         cx: &mut Context<Self>,
     ) {
-        self.pending_layout_anchor = Some(self.scroll_anchor());
+        if self.render_cache_active {
+            self.pending_layout_anchor = Some(self.scroll_anchor());
+        }
         self.appearance = EditorAppearance::from_theme(tokens);
+        self.language_notice_tokens = *tokens;
+        self.apply_search_theme(tokens, cx);
         // Embedded editors can follow the typography of their owning surface.
         self.appearance.font_family = font_family;
         self.appearance.font_fallback_family = font_fallback_family;
@@ -661,16 +929,37 @@ impl TextEditorView {
         // Tauri wires Settings.ide.wordWrap into CodeMirror's lineWrapping
         // compartment. Keep that as editor settings, not a one-off render flag.
         self.settings.soft_wrap = word_wrap;
-        self.viewport
-            .clamp(self.document_row_count(), self.metrics.line_height);
+        if self.render_cache_active {
+            self.viewport
+                .clamp(self.document_row_count(), self.metrics.line_height);
+        }
         cx.notify();
     }
 
     pub fn set_language(&mut self, language: Option<LanguageId>, cx: &mut Context<Self>) {
+        self.language_path = None;
+        self.language_fallback = None;
         self.language = language;
         self.request_syntax(None, true, cx);
         self.refresh_foldable_ranges();
         cx.notify();
+    }
+
+    pub fn set_language_from_path(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+        fallback: Option<LanguageId>,
+        cx: &mut Context<Self>,
+    ) {
+        let path = path.as_ref().to_path_buf();
+        let language = self
+            .buffer
+            .with_line_text(0, |source| crate::detect_language(Some(&path), source, cx))
+            .flatten()
+            .or_else(|| fallback.clone());
+        self.set_language(language, cx);
+        self.language_path = Some(path);
+        self.language_fallback = fallback;
     }
 
     pub fn is_large_file(&self) -> bool {
@@ -681,7 +970,13 @@ impl TextEditorView {
         if self.read_only {
             return;
         }
-        self.replace_all_selections_with_caret(normalize_editor_text(text.into()), cx);
+        let text = text.into();
+        let text = if self.preserve_line_endings {
+            text
+        } else {
+            normalize_editor_text(text)
+        };
+        self.replace_all_selections_with_caret(text, cx);
     }
 
     /// Exposes undo to embedding surfaces without bypassing editor history bookkeeping.
@@ -715,16 +1010,22 @@ impl TextEditorView {
         }
         let selection = self.cursor.selection();
         let range = selection.range();
-        let selected = self.buffer.with_text(|text| {
-            text.get(range.start.0..range.end.0)
-                .unwrap_or_default()
-                .to_string()
-        });
-        let surrounding = self.buffer.with_text(|text| {
-            range.start.0 >= prefix.len()
-                && text.get(range.start.0 - prefix.len()..range.start.0) == Some(prefix)
-                && text.get(range.end.0..range.end.0 + suffix.len()) == Some(suffix)
-        });
+        let selected = self.buffer.slice(range).unwrap_or_default();
+        let surrounding = range.start.0 >= prefix.len()
+            && self
+                .buffer
+                .slice(TextRange::new(
+                    BufferOffset(range.start.0 - prefix.len()),
+                    range.start,
+                ))
+                .is_ok_and(|text| text == prefix)
+            && self
+                .buffer
+                .slice(TextRange::new(
+                    range.end,
+                    BufferOffset(range.end.0 + suffix.len()),
+                ))
+                .is_ok_and(|text| text == suffix);
         let (range, replacement, selection_start) = if surrounding {
             (
                 TextRange::new(
@@ -757,17 +1058,49 @@ impl TextEditorView {
             return;
         }
         let selection = self.cursor.selection();
-        let (line_start, line_end, replacement, adjusted_selection) = self
+        let range = selection.range();
+        let first = self
             .buffer
-            .with_text(|text| prefixed_line_replacement(text, selection, prefix));
+            .offset_to_line_col(range.start)
+            .expect("valid selection");
+        let end = self
+            .buffer
+            .offset_to_line_col(range.end)
+            .expect("valid selection");
+        let last_line = if range.end > range.start && end.column == 0 {
+            end.line - 1
+        } else {
+            end.line
+        };
+        let base = self.buffer.line_start_offset(first.line).unwrap().0;
+        let end = self
+            .buffer
+            .line_start_offset(last_line + 1)
+            .map_or(self.buffer.len(), |offset| offset.0);
+        let text = self
+            .buffer
+            .slice(TextRange::new(BufferOffset(base), BufferOffset(end)))
+            .expect("valid line range");
+        let relative = Selection::new(
+            BufferOffset(selection.anchor.0 - base),
+            BufferOffset(selection.head.0 - base),
+        );
+        let (line_start, line_end, replacement, adjusted_selection) =
+            prefixed_line_replacement(&text, relative, prefix);
         self.replace_range_with_caret(
-            TextRange::new(BufferOffset(line_start), BufferOffset(line_end)),
+            TextRange::new(
+                BufferOffset(base + line_start),
+                BufferOffset(base + line_end),
+            ),
             replacement,
             cx,
         );
         // Keep Markdown markers outside the restored selection so the next
         // input replaces only the original content.
-        self.cursor.set_selection(adjusted_selection);
+        self.cursor.set_selection(Selection::new(
+            BufferOffset(base + adjusted_selection.anchor.0),
+            BufferOffset(base + adjusted_selection.head.0),
+        ));
         cx.notify();
     }
 
@@ -885,10 +1218,11 @@ impl TextEditorView {
         if range.is_empty() && replacement.is_empty() {
             return;
         }
-        let row_edit = self.unwrapped_row_edit(range, &replacement);
+        let row_edit = self.prepare_row_edit(range, &replacement);
         let caret = BufferOffset(range.start.0 + replacement.len());
         let syntax_edit = self
             .language
+            .as_ref()
             .filter(|_| self.syntax_task.is_none() && !self.is_large_file())
             .and_then(|_| SyntaxEdit::from_buffer(&self.buffer, range, &replacement).ok());
         if self
@@ -902,10 +1236,12 @@ impl TextEditorView {
             self.marked_text = None;
             self.save_status = EditorSaveStatus::Dirty;
             self.clear_folds_after_buffer_change();
-            self.restore_unwrapped_rows_after_edit(row_edit);
-            self.refresh_find_matches();
-            self.viewport
-                .clamp(self.document_row_count(), self.metrics.line_height);
+            self.restore_rows_after_edit(row_edit);
+            self.refresh_find_matches(cx);
+            if self.render_cache_active {
+                self.viewport
+                    .clamp(self.document_row_count(), self.metrics.line_height);
+            }
             cx.notify();
         }
     }
@@ -964,9 +1300,11 @@ impl TextEditorView {
             self.save_status = EditorSaveStatus::Dirty;
             self.request_syntax(None, true, cx);
             self.clear_folds_after_buffer_change();
-            self.refresh_find_matches();
-            self.viewport
-                .clamp(self.document_row_count(), self.metrics.line_height);
+            self.refresh_find_matches(cx);
+            if self.render_cache_active {
+                self.viewport
+                    .clamp(self.document_row_count(), self.metrics.line_height);
+            }
             cx.notify();
         }
     }
@@ -977,7 +1315,7 @@ impl TextEditorView {
             cx.notify();
             return;
         };
-        let result = on_save(self.buffer.text_snapshot(), window, cx);
+        let result = on_save(self.buffer.shared_text(), window, cx);
         match result {
             Ok(()) => {
                 // The IDE save path is asynchronous, matching Tauri's
@@ -1019,41 +1357,7 @@ impl TextEditorView {
         selections
     }
 
-    fn build_find_line_matches(&self) -> Vec<Range<usize>> {
-        let mut ranges = Vec::with_capacity(self.buffer.line_count());
-        let mut first_match = 0;
-        let mut last_match = 0;
-
-        for line in 0..self.buffer.line_count() {
-            let Some(line_start) = self.buffer.line_start_offset(line).map(|offset| offset.0)
-            else {
-                ranges.push(0..0);
-                continue;
-            };
-            let line_end = self
-                .buffer
-                .line_end_offset(line)
-                .map(|offset| offset.0)
-                .unwrap_or(line_start);
-
-            while first_match < self.find_matches.len()
-                && self.find_matches[first_match].range.end.0 <= line_start
-            {
-                first_match += 1;
-            }
-            last_match = last_match.max(first_match);
-            while last_match < self.find_matches.len()
-                && self.find_matches[last_match].range.start.0 < line_end
-            {
-                last_match += 1;
-            }
-            ranges.push(first_match..last_match);
-        }
-
-        ranges
-    }
-
-    fn handle_scroll(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn handle_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         self.scroll_origin = EditorScrollOrigin::User;
         let delta = event.delta.pixel_delta(px(self.metrics.line_height));
         let dx = if event.modifiers.shift {
@@ -1138,6 +1442,15 @@ impl TextEditorView {
     }
 
     fn measure_code_metrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let font_generation = window.text_system().font_generation();
+        {
+            let mut cache = self.highlight_chunk_cache.borrow_mut();
+            if cache.font_generation != font_generation {
+                cache.clear();
+                cache.font_generation = font_generation;
+                self.display_rows_cache.borrow_mut().take();
+            }
+        }
         // GPUI snaps every row's explicit height before layout. Use that same
         // height for scrolling and hit testing to avoid drift at the final row.
         // Preserve the configured value when moving between display scales.
@@ -1154,6 +1467,7 @@ impl TextEditorView {
             self.appearance.font_weight,
         ) || line_height_changed
         {
+            self.highlight_chunk_cache.borrow_mut().clear();
             self.viewport
                 .clamp(self.document_row_count(), self.metrics.line_height);
             cx.notify();
@@ -1178,6 +1492,23 @@ impl TextEditorView {
         window: &mut Window,
     ) -> Option<BufferOffset> {
         let display_row = self.display_row_for_window_y(point.y)?;
+        if matches!(&*self.display_rows(), wrap::DisplayRows::Unwrapped(_))
+            && let Some(segments) = self.line_segments(display_row.line)
+        {
+            let x = f32::from(point.x - self.content_bounds?.origin.x)
+                - self.visible_gutter_width()
+                - self.visible_content_padding_x()
+                + self.viewport.scroll_x_px;
+            let index = segments.at_x(x);
+            let origin = segments.starts[index];
+            let text = self.segment_text(display_row.line, origin.byte, segments.end(index));
+            let byte = origin.byte
+                + self.closest_grapheme_byte_for_x(&text, (x - origin.x).max(0.0), window);
+            return self
+                .buffer
+                .line_col_to_offset(LineCol::new(display_row.line, byte))
+                .ok();
+        }
         let line_text = self.buffer.line_text(display_row.line).unwrap_or_default();
         let byte_start = byte_column_for_visual_column(&line_text, display_row.start_col);
         let byte_end = byte_column_for_visual_column(&line_text, display_row.end_col);
@@ -1204,7 +1535,7 @@ impl TextEditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let word = self.buffer.with_text(|text| word_at(text, offset));
+        let word = self.buffer.word_at(offset);
         if word.is_empty() {
             return false;
         }
@@ -1222,7 +1553,11 @@ impl TextEditorView {
         head: BufferOffset,
         cx: &mut Context<Self>,
     ) {
-        self.selection_drag = Some(SelectionDrag { anchor });
+        self.selection_scroll_task = None;
+        self.selection_drag = Some(SelectionDrag {
+            anchor,
+            position: None,
+        });
         self.cursor.set_selection(Selection::new(anchor, head));
         self.secondary_selections.clear();
         self.marked_text = None;
@@ -1235,17 +1570,109 @@ impl TextEditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.focus_handle.is_focused(window) {
+            self.finish_selection_drag(cx);
+            return;
+        }
+        let Some(drag) = self.selection_drag.as_mut() else {
+            return;
+        };
+        drag.position = Some(point);
+        if self.update_drag_selection(point, window) {
+            cx.notify();
+        }
+        if self.selection_scroll_delta(point) == 0.0 {
+            self.selection_scroll_task = None;
+        } else if self.selection_scroll_task.is_none() {
+            let executor = cx.background_executor().clone();
+            // The editor owns this loop; release, blur, or dropping the view cancels it.
+            self.selection_scroll_task = Some(cx.spawn_in(window, async move |editor, cx| {
+                loop {
+                    executor.timer(EDITOR_SELECTION_SCROLL_INTERVAL).await;
+                    let keep_scrolling = editor
+                        .update_in(cx, |this, window, cx| {
+                            if !window.is_window_active() || !this.focus_handle.is_focused(window) {
+                                this.finish_selection_drag(cx);
+                                return false;
+                            }
+                            if this.scroll_drag_selection(window, cx) {
+                                return true;
+                            }
+                            this.selection_scroll_task = None;
+                            false
+                        })
+                        .unwrap_or(false);
+                    if !keep_scrolling {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    fn update_drag_selection(&mut self, point: Point<Pixels>, window: &mut Window) -> bool {
         let Some(drag) = self.selection_drag else {
-            return;
+            return false;
         };
-        let Some(head) = self.offset_for_window_point(point, window) else {
-            return;
+        let Some(bounds) = self.content_bounds else {
+            return false;
         };
-        self.cursor.set_selection(Selection::new(drag.anchor, head));
-        cx.notify();
+        let y = f32::from(point.y - bounds.top())
+            .clamp(0.0, (f32::from(bounds.size.height) - 1.0).max(0.0));
+        let point = gpui::point(point.x, bounds.top() + px(y));
+        let head = self
+            .offset_for_window_point(point, window)
+            .unwrap_or(BufferOffset(self.buffer.len()));
+        let selection = Selection::new(drag.anchor, head);
+        if selection == self.cursor.selection() {
+            return false;
+        }
+        self.cursor.set_selection(selection);
+        true
+    }
+
+    fn selection_scroll_delta(&self, point: Point<Pixels>) -> f32 {
+        let Some(bounds) = self.content_bounds else {
+            return 0.0;
+        };
+        let height = f32::from(bounds.size.height);
+        if height <= 0.0 {
+            return 0.0;
+        }
+        let edge = self.metrics.line_height.min(height / 4.0).max(1.0);
+        let y = f32::from(point.y - bounds.top());
+        let distance = if y < edge {
+            y - edge
+        } else if y > height - edge {
+            y - (height - edge)
+        } else {
+            return 0.0;
+        };
+        (distance / edge).clamp(-3.0, 3.0) * self.metrics.line_height
+    }
+
+    fn scroll_drag_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(point) = self.selection_drag.and_then(|drag| drag.position) else {
+            return false;
+        };
+        let dy = self.selection_scroll_delta(point);
+        let scrolled = self.viewport.scroll_by(
+            0.0,
+            dy,
+            self.max_horizontal_scroll_px(),
+            self.document_row_count(),
+            self.metrics.line_height,
+        );
+        if scrolled {
+            self.scroll_origin = EditorScrollOrigin::User;
+            self.update_drag_selection(point, window);
+            cx.notify();
+        }
+        scrolled
     }
 
     fn finish_selection_drag(&mut self, cx: &mut Context<Self>) {
+        self.selection_scroll_task = None;
         if self.selection_drag.take().is_some() {
             cx.notify();
         }
@@ -1294,6 +1721,30 @@ impl TextEditorView {
             .buffer
             .offset_to_line_col(offset)
             .unwrap_or_else(|_| LineCol::new(0, 0));
+        if matches!(&*self.display_rows(), wrap::DisplayRows::Unwrapped(_))
+            && let Some(segments) = self.line_segments(position.line)
+        {
+            let origin = segments.starts[segments.at_byte(position.column)];
+            let prefix = self.segment_text(position.line, origin.byte, position.column);
+            let x = origin.x
+                + f32::from(
+                    self.shape_coordinate_line(&prefix, window.text_system())
+                        .width(),
+                );
+            return Bounds {
+                origin: bounds.origin
+                    + point(
+                        px(
+                            self.visible_gutter_width() + self.visible_content_padding_x()
+                                - self.viewport.scroll_x_px
+                                + x,
+                        ),
+                        px(position.line as f32 * self.metrics.line_height
+                            - self.vertical_scroll_y_px()),
+                    ),
+                size: gpui::size(px(1.0), px(self.metrics.line_height)),
+            };
+        }
         let line_text = self.buffer.line_text(position.line).unwrap_or_default();
         let visual_column = visual_column_for_byte_column(&line_text, position.column);
         let display_rows = self.display_rows();
@@ -1346,7 +1797,7 @@ impl TextEditorView {
                 self.appearance.font_fallback_family.as_deref(),
                 self.appearance.font_weight,
             ),
-            color: rgb(self.appearance.text_hex).into_color(),
+            color: rgb(self.appearance.text_hex).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -1502,7 +1953,6 @@ mod tests {
 
     use super::{
         HighlightChunkCache, HighlightChunkCacheKey, LineChunkSpec, prefixed_line_replacement,
-        wrapped_selection_text,
     };
     use oxideterm_editor_core::{BufferOffset, Selection};
 
@@ -1563,7 +2013,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn fractional_line_height_keeps_the_final_row_inside_the_viewport(
+    fn fractional_line_height_allows_the_final_row_at_the_viewport_top(
         cx: &mut gpui::TestAppContext,
     ) {
         let (editor, cx) = cx.add_window_view(|_, cx| {
@@ -1585,9 +2035,9 @@ mod tests {
                     cx,
                 );
                 for (scale, row_height, scroll_end) in [
-                    (1.0, 17.0, 3237.0),
-                    (2.0, 17.0, 3237.0),
-                    (1.25, 16.8, 3196.8),
+                    (1.0, 17.0, 3400.0),
+                    (2.0, 17.0, 3400.0),
+                    (1.25, 16.8, 3360.0),
                 ] {
                     window.set_scale_factor(scale);
                     editor.measure_code_metrics(window, cx);
@@ -1632,12 +2082,135 @@ mod tests {
     }
 
     #[gpui::test]
+    fn language_plugin_install_update_disable_preserves_document_history(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::{LanguageId, TextEditorView};
+        use oxideterm_editor_syntax::{PluginGrammarSource, SyntaxScope};
+        use sha2::{Digest, Sha256};
+        let directory = tempfile::tempdir().unwrap();
+        zip::ZipArchive::new(std::io::Cursor::new(include_bytes!(
+            "../../oxideterm-editor-syntax/tests/fixtures/elixir.zip"
+        )))
+        .unwrap()
+        .extract(directory.path())
+        .unwrap();
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(directory.path().join("plugin.json")).unwrap())
+                .unwrap();
+        let declared = &manifest["contributes"]["language"];
+        let language = LanguageId::from_plugin_key("custom-elixir").unwrap();
+        let definition = crate::EditorLanguageDefinition {
+            plugin_id: "com.example.custom-language".into(),
+            definition: oxideterm_plugin_manifest::NativePluginLanguageDefinition {
+                id: "custom-elixir".into(),
+                display_name: Some("Custom Elixir".into()),
+                grammar_name: Some("elixir".into()),
+                extensions: vec!["custom.expr".into()],
+                ..Default::default()
+            },
+        };
+        let mut grammar = PluginGrammarSource {
+            language: language.clone(),
+            grammar_name: "elixir".into(),
+            parser: directory.path().join("parser.wasm"),
+            highlights: directory.path().join("highlights.scm"),
+            parser_sha256: declared["parserSha256"].as_str().unwrap().into(),
+            highlights_sha256: declared["highlightsSha256"].as_str().unwrap().into(),
+            injections: Vec::new(),
+        };
+        let source = "defmodule Demo do\n  def value, do: 42\nend\n";
+        let editor =
+            cx.new(|cx| TextEditorView::new(source, &oxideterm_theme::default_tokens(), cx));
+        editor.update(cx, |editor, cx| {
+            editor.set_language_from_path("sample.custom.expr", None, cx);
+            assert_eq!(editor.language, None);
+            editor.insert_text("# edited\n", cx);
+            assert!(editor.syntax.is_none());
+        });
+        cx.update(|cx| {
+            crate::EditorLanguagePlugins::update_languages(Vec::new(), vec![definition.clone()], cx)
+        });
+        cx.run_until_parked();
+        editor.update(cx, |editor, cx| {
+            assert_eq!(editor.language, Some(language.clone()));
+            assert!(editor.syntax.is_none());
+            crate::EditorLanguagePlugins::set_labels(
+                "Missing {{language}}".into(),
+                "Failed".into(),
+                "Manage".into(),
+                "Dismiss".into(),
+                cx,
+            );
+            assert!(
+                crate::render_language_plugin_notice(
+                    language.clone(),
+                    &oxideterm_theme::default_tokens(),
+                    cx
+                )
+                .is_some()
+            );
+        });
+        cx.update(|cx| crate::EditorLanguagePlugins::update(vec![grammar.clone()], cx));
+        cx.run_until_parked();
+        editor.update(cx, |editor, _| {
+            let syntax = editor
+                .syntax
+                .as_ref()
+                .expect("installed grammar parsed the open document");
+            let text = editor.buffer.text();
+            assert!(
+                syntax
+                    .highlight_spans(&text)
+                    .iter()
+                    .any(|span| span.scope == SyntaxScope::Number
+                        && &text[span.range.start.0..span.range.end.0] == "42")
+            );
+        });
+        let query = "(integer) @string\n";
+        std::fs::write(&grammar.highlights, query).unwrap();
+        grammar.highlights_sha256 = format!("{:x}", Sha256::digest(query.as_bytes()));
+        cx.update(|cx| crate::EditorLanguagePlugins::update(vec![grammar.clone()], cx));
+        cx.run_until_parked();
+        editor.update(cx, |editor, _| {
+            let text = editor.buffer.text();
+            let spans = editor.syntax.as_ref().unwrap().highlight_spans(&text);
+            assert!(spans.iter().any(|span| span.scope == SyntaxScope::String
+                && &text[span.range.start.0..span.range.end.0] == "42"));
+            assert!(!spans.iter().any(|span| span.scope == SyntaxScope::Number));
+        });
+        cx.update(|cx| crate::EditorLanguagePlugins::update(Vec::new(), cx));
+        cx.run_until_parked();
+        editor.update(cx, |editor, cx| {
+            assert!(editor.syntax.is_none());
+            assert_eq!(editor.language, Some(language.clone()));
+            assert_eq!(editor.buffer.text(), format!("# edited\n{source}"));
+            editor.undo(cx);
+            assert_eq!(editor.buffer.text(), source);
+        });
+        cx.update(|cx| crate::EditorLanguagePlugins::update(vec![grammar], cx));
+        cx.run_until_parked();
+        editor.update(cx, |editor, _| {
+            assert!(!editor.syntax.as_ref().unwrap().root_has_error());
+            assert_eq!(editor.buffer.text(), source);
+        });
+        cx.update(|cx| crate::EditorLanguagePlugins::update_languages(Vec::new(), Vec::new(), cx));
+        cx.run_until_parked();
+        editor.update(cx, |editor, _| {
+            assert_eq!(editor.language, None);
+            assert!(editor.syntax.is_none());
+            assert_eq!(editor.buffer.text(), source);
+        });
+    }
+
+    #[gpui::test]
     fn folds_and_guides_follow_newlines_and_history(cx: &mut gpui::TestAppContext) {
         use super::{BufferOffset, LanguageId, Selection, TextEditorView};
         let source = "fn first() {\n    call();\n}\nfn second() {\n    call();\n}\n";
         let editor =
             cx.new(|cx| TextEditorView::new(source, &oxideterm_theme::default_tokens(), cx));
         editor.update(cx, |editor, cx| {
+            crate::grammar_fixture::install_rust(cx);
             editor.set_language(Some(LanguageId::Rust), cx);
         });
         cx.run_until_parked();
@@ -1687,6 +2260,7 @@ mod tests {
         let editor =
             cx.new(|cx| TextEditorView::new(source, &oxideterm_theme::default_tokens(), cx));
         editor.update(cx, |editor, cx| {
+            crate::grammar_fixture::install_rust(cx);
             editor.set_language(Some(LanguageId::Rust), cx);
         });
         cx.run_until_parked();
@@ -1747,6 +2321,7 @@ mod tests {
             )
         });
         editor.update(cx, |editor, cx| {
+            crate::grammar_fixture::install_rust(cx);
             editor.set_language(Some(LanguageId::Rust), cx);
         });
         cx.run_until_parked();
@@ -1780,37 +2355,69 @@ mod tests {
             assert!(editor.bracket_index.is_empty());
             assert!(editor.structure_cache.columns_for_line(1).is_empty());
             assert!(editor.find_matches.is_empty());
-            assert!(editor.find_line_matches.is_empty());
             assert_eq!(editor.buffer.line_text(0).as_deref(), Some("zfn main() {"));
         });
     }
 
-    #[test]
-    fn formatting_wraps_unicode_selection_without_normalizing_text() {
-        assert_eq!(wrapped_selection_text("正文", "**", "**"), "**正文**");
+    #[gpui::test]
+    fn selected_line_commands_keep_global_unicode_offsets_and_history(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let editor = cx.new(|cx| {
+            super::TextEditorView::new(
+                "before\n中🙂\nafter\n",
+                &oxideterm_theme::default_tokens(),
+                cx,
+            )
+        });
+        editor.update(cx, |editor, cx| {
+            editor
+                .cursor
+                .set_selection(Selection::new(BufferOffset(15), BufferOffset(7)));
+            editor.prefix_selected_lines_external("> ", cx);
+            assert_eq!(editor.buffer.text(), "before\n> 中🙂\nafter\n");
+            assert_eq!(
+                editor.cursor.selection(),
+                Selection::new(BufferOffset(17), BufferOffset(9))
+            );
+            editor.undo_external(cx);
+            assert_eq!(editor.buffer.text(), "before\n中🙂\nafter\n");
+            editor
+                .cursor
+                .set_selection(Selection::new(BufferOffset(7), BufferOffset(14)));
+            editor.wrap_primary_selection_external("**", "**", cx);
+            assert_eq!(editor.buffer.text(), "before\n**中🙂**\nafter\n");
+            editor.wrap_primary_selection_external("**", "**", cx);
+            assert_eq!(editor.buffer.text(), "before\n中🙂\nafter\n");
+        });
     }
 
     #[test]
-    fn line_prefix_expands_partial_selection_to_complete_lines() {
-        let selection = Selection::new(BufferOffset(1), BufferOffset(9));
-        let (start, end, replacement, adjusted_selection) =
-            prefixed_line_replacement("alpha\nbeta\ngamma", selection, "- ");
-        assert_eq!((start, end), (0, 10));
-        assert_eq!(replacement, "- alpha\n- beta");
-        assert_eq!(
-            adjusted_selection,
-            Selection::new(BufferOffset(3), BufferOffset(13))
-        );
-    }
-
-    #[test]
-    fn line_prefix_places_empty_heading_caret_after_marker() {
-        let selection = Selection::caret(BufferOffset::ZERO);
-        let (_, _, replacement, adjusted_selection) =
-            prefixed_line_replacement("title", selection, "## ");
-
-        assert_eq!(replacement, "## title");
-        assert_eq!(adjusted_selection, Selection::caret(BufferOffset(3)));
+    fn line_prefix_preserves_content_selection_after_inserted_markers() {
+        for (source, selection, prefix, expected_range, expected_text, expected_selection) in [
+            (
+                "alpha\nbeta\ngamma",
+                Selection::new(BufferOffset(1), BufferOffset(9)),
+                "- ",
+                (0, 10),
+                "- alpha\n- beta",
+                Selection::new(BufferOffset(3), BufferOffset(13)),
+            ),
+            (
+                "title",
+                Selection::caret(BufferOffset::ZERO),
+                "## ",
+                (0, 5),
+                "## title",
+                Selection::caret(BufferOffset(3)),
+            ),
+        ] {
+            let (start, end, replacement, adjusted_selection) =
+                prefixed_line_replacement(source, selection, prefix);
+            assert_eq!((start, end), expected_range, "{source}");
+            assert_eq!(replacement, expected_text, "{source}");
+            assert_eq!(adjusted_selection, expected_selection, "{source}");
+        }
     }
 
     #[test]
@@ -1856,6 +2463,7 @@ mod tests {
             end: 4,
             color: 0xff00ff,
             text: gpui::SharedString::from("test"),
+            layout: Default::default(),
         }]);
 
         let inserted = cache.insert(key, chunks.clone());
@@ -1866,35 +2474,84 @@ mod tests {
     }
 
     #[test]
-    fn highlight_chunk_cache_clears_when_scroll_window_exceeds_limit() {
+    fn highlight_chunk_cache_evicts_cold_rows_by_bytes_and_preserves_visible_layouts() {
         let mut cache = HighlightChunkCache::default();
-        for line in 0..HighlightChunkCache::MAX_ENTRIES {
-            cache.insert(cache_key(line), Arc::new(Vec::new()));
+        for line in 0..3 {
+            cache.begin_frame();
+            if line == 2 {
+                cache.get(&cache_key(0)).unwrap();
+            }
+            let text = "x".repeat(HighlightChunkCache::BYTE_BUDGET / 3);
+            cache.insert(
+                cache_key(line),
+                Arc::new(vec![LineChunkSpec {
+                    start: 0,
+                    end: text.len(),
+                    color: 0xff00ff,
+                    text: text.into(),
+                    layout: Default::default(),
+                }]),
+            );
+            cache.finish_frame();
         }
+        assert!(cache.get(&cache_key(1)).is_none());
+        let visible = cache.get(&cache_key(2)).unwrap();
+        assert!(cache.retained_bytes <= HighlightChunkCache::BYTE_BUDGET);
 
-        cache.insert(
-            cache_key(HighlightChunkCache::MAX_ENTRIES),
-            Arc::new(Vec::new()),
-        );
-
-        assert!(cache.get(&cache_key(0)).is_none());
-        assert!(
-            cache
-                .get(&cache_key(HighlightChunkCache::MAX_ENTRIES))
-                .is_some()
-        );
+        // Native layout allocations appear after cache insertion. Even an oversized
+        // visible row must survive this frame, then become eligible once offscreen.
+        visible[0]
+            .layout
+            .set(Arc::new(gpui::LineLayout {
+                runs: vec![gpui::ShapedRun {
+                    font_id: gpui::FontId(0),
+                    glyphs: Vec::with_capacity(
+                        HighlightChunkCache::BYTE_BUDGET / std::mem::size_of::<gpui::ShapedGlyph>()
+                            + 1,
+                    ),
+                }],
+                ..Default::default()
+            }))
+            .unwrap();
+        cache.finish_frame();
+        assert!(cache.retained_bytes > HighlightChunkCache::BYTE_BUDGET);
+        assert!(Arc::ptr_eq(&visible, &cache.get(&cache_key(2)).unwrap()));
+        cache.begin_frame();
+        let recent = cache.get(&cache_key(0)).unwrap();
+        cache.finish_frame();
+        assert!(cache.get(&cache_key(2)).is_none());
+        assert!(Arc::ptr_eq(&recent, &cache.get(&cache_key(0)).unwrap()));
+        assert!(cache.retained_bytes <= HighlightChunkCache::BYTE_BUDGET);
     }
 }
 
 #[cfg(test)]
 mod line_ending_tests {
+    use gpui::AppContext;
+
     use super::*;
-    #[test]
-    fn clipboard_crlf_and_cr_become_single_newlines() {
-        assert_eq!(
-            normalize_editor_text("first\r\nsecond\rthird\n".into()),
-            "first\nsecond\nthird\n"
-        );
+    #[gpui::test]
+    fn clipboard_crlf_and_cr_become_single_newlines(cx: &mut gpui::TestAppContext) {
+        let editor = cx.new(|cx| TextEditorView::new("", &oxideterm_theme::default_tokens(), cx));
+        editor.update(cx, |editor, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                "first\r\nsecond\rthird\n".into(),
+            ));
+            editor.paste_from_clipboard(cx);
+            assert_eq!(editor.buffer().text(), "first\nsecond\nthird\n");
+        });
+        let verbatim = cx.new(|cx| {
+            TextEditorView::new_verbatim("prefix\r\n", &oxideterm_theme::default_tokens(), cx)
+        });
+        verbatim.update(cx, |editor, cx| {
+            editor.move_cursor_to_document_end(cx);
+            editor.paste_from_clipboard(cx);
+            assert_eq!(editor.buffer().text(), "prefix\r\nfirst\r\nsecond\rthird\n");
+            editor.replace_text_external("result\r\n", cx);
+            editor.set_read_only(true);
+            editor.paste_from_clipboard(cx);
+            assert_eq!(editor.buffer().text(), "result\r\n");
+        });
     }
 }
 

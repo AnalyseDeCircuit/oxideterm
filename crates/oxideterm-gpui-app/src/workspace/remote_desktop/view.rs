@@ -2,20 +2,91 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use oxideterm_connections::SecretString;
 use oxideterm_session_adapter::ssh_config_from_saved_connection;
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn show_missing_remote_desktop_plugin(
+        &self,
+        protocol: RemoteDesktopProtocol,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_required_plugin_notice(
+            &format!("com.oxideterm.remote-desktop.{}", protocol.provider_id()),
+            &protocol.provider_id().to_uppercase(),
+            cx,
+        );
+    }
+    pub(in crate::workspace) fn remote_desktop_provider(
+        &self,
+        protocol: RemoteDesktopProtocol,
+        cx: &App,
+    ) -> Option<RemoteDesktopProviderManifest> {
+        self.plugin_entity
+            .read(cx)
+            .remote_desktop_providers()
+            .into_iter()
+            .find(|provider| provider.protocol == protocol)
+    }
+
     pub(in crate::workspace) fn open_remote_desktop_connection_for_connection(
         &mut self,
         mut profile: RemoteDesktopConnectionProfile,
         password: Option<RemoteDesktopSecret>,
-        spice_sasl_password: Option<SpiceSecret>,
         ssh_gateway_connection_id: Option<String>,
         mut connection_attempt_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.remote_desktop_provider(profile.protocol, cx).is_none() {
+            if let Some(attempt) = connection_attempt_id.as_deref() {
+                self.standalone_connections.mark_attempt_error(attempt);
+            }
+            self.show_missing_remote_desktop_plugin(profile.protocol, cx);
+            return;
+        }
+        if let Some(command) = profile.pre_connect_command.take() {
+            // The desktop provider must not open before the local precondition
+            // succeeds; the attempt continues through the same path afterwards.
+            let window_handle = window.window_handle();
+            let i18n = self.i18n.clone();
+            let (gate, window_close) = self.spawn_window_pre_connect(command, window, cx);
+            cx.spawn(async move |workspace, cx| {
+                let _window_close = window_close;
+                let Ok(result) = gate.await else {
+                    return;
+                };
+                let failure = result.err();
+                let _ = cx.update_window(window_handle, move |_, window, cx| {
+                    let _ = workspace.update(cx, |workspace, cx| {
+                        if let Some(failure) = failure {
+                            let message = oxideterm_terminal::pre_connect_failure_message(
+                                Some(&i18n),
+                                failure,
+                            );
+                            if let Some(attempt) = connection_attempt_id.as_deref() {
+                                workspace.standalone_connections.mark_attempt_error(attempt);
+                            }
+                            workspace
+                                .connections
+                                .session_manager
+                                .update(cx, |manager, cx| manager.set_status(Some(message), cx));
+                            cx.notify();
+                            return;
+                        }
+                        workspace.open_remote_desktop_connection_for_connection(
+                            profile,
+                            password,
+                            ssh_gateway_connection_id,
+                            connection_attempt_id,
+                            window,
+                            cx,
+                        );
+                    });
+                });
+            })
+            .detach();
+            return;
+        }
         if let Some(attempt) = connection_attempt_id.as_deref() {
             let launch = if self
                 .connection_store
@@ -25,10 +96,7 @@ impl WorkspaceApp {
                 standalone_connections::StandaloneConnectionLaunch::SavedRemoteDesktop {
                     profile_id: profile.id.clone(),
                 }
-            } else if let Some(provider) = builtin_provider_registry()
-                .ok()
-                .and_then(|registry| registry.get_for_protocol(profile.protocol).cloned())
-            {
+            } else if let Some(provider) = self.remote_desktop_provider(profile.protocol, cx) {
                 standalone_connections::StandaloneConnectionLaunch::RemoteDesktop {
                     profile: profile.clone(),
                     provider,
@@ -36,18 +104,10 @@ impl WorkspaceApp {
                         .as_ref()
                         .map(RemoteDesktopSecret::duplicate_for_reauthentication),
                     ssh_gateway_connection_id: ssh_gateway_connection_id.clone(),
-                    spice_sasl_password: spice_sasl_password
-                        .as_ref()
-                        .map(SpiceSecret::duplicate_for_reauthentication),
                 }
             } else {
                 self.standalone_connections.mark_attempt_error(attempt);
-                self.push_command_palette_toast(
-                    self.i18n.t("remote_desktop.provider_missing"),
-                    None,
-                    TerminalNoticeVariant::Error,
-                    cx,
-                );
+                self.show_missing_remote_desktop_plugin(profile.protocol, cx);
                 return;
             };
             self.standalone_connections.replace_launch_for_attempt(
@@ -60,7 +120,6 @@ impl WorkspaceApp {
             self.open_remote_desktop_connection_tab_for_connection(
                 profile,
                 password,
-                spice_sasl_password,
                 None,
                 None,
                 connection_attempt_id,
@@ -79,25 +138,14 @@ impl WorkspaceApp {
             let kind = match profile.protocol {
                 RemoteDesktopProtocol::Rdp => standalone_connections::StandaloneConnectionKind::Rdp,
                 RemoteDesktopProtocol::Vnc => standalone_connections::StandaloneConnectionKind::Vnc,
-                RemoteDesktopProtocol::Spice => {
-                    standalone_connections::StandaloneConnectionKind::Spice
-                }
             };
             let launch = if let Some(profile_id) = saved_profile_id {
                 standalone_connections::StandaloneConnectionLaunch::SavedRemoteDesktop {
                     profile_id,
                 }
             } else {
-                let Some(provider) = builtin_provider_registry()
-                    .ok()
-                    .and_then(|registry| registry.get_for_protocol(profile.protocol).cloned())
-                else {
-                    self.push_command_palette_toast(
-                        self.i18n.t("remote_desktop.provider_missing"),
-                        None,
-                        TerminalNoticeVariant::Error,
-                        cx,
-                    );
+                let Some(provider) = self.remote_desktop_provider(profile.protocol, cx) else {
+                    self.show_missing_remote_desktop_plugin(profile.protocol, cx);
                     return;
                 };
                 standalone_connections::StandaloneConnectionLaunch::RemoteDesktop {
@@ -106,9 +154,6 @@ impl WorkspaceApp {
                     password: password
                         .as_ref()
                         .map(RemoteDesktopSecret::duplicate_for_reauthentication),
-                    spice_sasl_password: spice_sasl_password
-                        .as_ref()
-                        .map(SpiceSecret::duplicate_for_reauthentication),
                     ssh_gateway_connection_id: Some(ssh_gateway_connection_id.clone()),
                 }
             };
@@ -119,21 +164,18 @@ impl WorkspaceApp {
             ));
         }
         let reconnect_gateway_connection_id = ssh_gateway_connection_id.clone();
-        let pending_tunnel = match self.start_remote_desktop_ssh_tunnel(
-            ssh_gateway_connection_id,
-            profile.endpoint.clone(),
-            cx,
-        ) {
-            Ok(pending_tunnel) => pending_tunnel,
-            Err(error) => {
-                self.report_remote_desktop_ssh_gateway_error(error, cx);
-                if let Some(connection_attempt_id) = connection_attempt_id.as_deref() {
-                    self.standalone_connections
-                        .mark_attempt_error(connection_attempt_id);
+        let pending_tunnel =
+            match self.start_remote_desktop_ssh_tunnel(ssh_gateway_connection_id, &profile, cx) {
+                Ok(pending_tunnel) => pending_tunnel,
+                Err(error) => {
+                    self.report_remote_desktop_ssh_gateway_error(error, cx);
+                    if let Some(connection_attempt_id) = connection_attempt_id.as_deref() {
+                        self.standalone_connections
+                            .mark_attempt_error(connection_attempt_id);
+                    }
+                    return;
                 }
-                return;
-            }
-        };
+            };
         let window_handle = window.window_handle();
         cx.spawn(async move |workspace, cx| {
             match pending_tunnel.finish().await {
@@ -152,7 +194,6 @@ impl WorkspaceApp {
                             workspace.open_remote_desktop_connection_tab_for_connection(
                                 profile,
                                 password,
-                                spice_sasl_password,
                                 Some(lease),
                                 Some(reconnect_gateway_connection_id),
                                 connection_attempt_id,
@@ -182,76 +223,106 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn start_remote_desktop_ssh_tunnel(
         &mut self,
         ssh_gateway_connection_id: String,
-        target_endpoint: RemoteDesktopEndpoint,
+        profile: &RemoteDesktopConnectionProfile,
         cx: &mut Context<Self>,
     ) -> Result<PendingRemoteDesktopSshTunnel, String> {
-        let Some(gateway) = self
-            .connection_store
-            .get(&ssh_gateway_connection_id)
-            .cloned()
-        else {
-            return Err(self
-                .i18n
-                .t("modals.new_connection.remote_desktop_ssh_gateway_missing"));
-        };
-        let Some(config) = ssh_config_from_saved_connection(
-            &self.connection_store,
-            self.settings_store.settings(),
-            &gateway,
-        ) else {
-            return Err(self
-                .i18n
-                .t("modals.new_connection.remote_desktop_ssh_gateway_credentials_missing"));
-        };
-        let node_id = if config
-            .proxy_chain
-            .as_ref()
-            .is_some_and(|chain| !chain.is_empty())
-        {
-            match self.expand_saved_connection_tree(
-                &ssh_gateway_connection_id,
-                config,
-                gateway.name,
-            ) {
-                Ok(expansion) => expansion.target_node_id,
-                Err(error) => {
-                    return Err(error.to_string());
-                }
-            }
-        } else {
-            self.materialize_ssh_root_node(
-                config,
-                gateway.name,
-                Some(ssh_gateway_connection_id.clone()),
-            )
-        };
-        if !self.ensure_node_connection_started(&node_id, cx) {
-            return Err(self
-                .i18n
-                .t("modals.new_connection.remote_desktop_ssh_gateway_connect_failed"));
-        }
-        let _ = self.connection_store.mark_used(&ssh_gateway_connection_id);
-
-        let lease_id = uuid::Uuid::new_v4().to_string();
-        let forwarding_service = self.forwarding_service.clone();
-        let worker_service = forwarding_service.clone();
-        let worker_lease_id = lease_id.clone();
-        let worker = self.forwarding_runtime.spawn(async move {
-            worker_service
-                .open_remote_desktop_tunnel(
-                    worker_lease_id,
-                    &node_id,
+        let audit_context = remote_desktop_audit_context(profile);
+        let mut connect_audit =
+            desktop_connection_audit(audit_context.as_ref(), "desktop_connect", None);
+        let target_endpoint = profile.endpoint.clone();
+        let result = (|| {
+            let Some(gateway) = self
+                .connection_store
+                .get(&ssh_gateway_connection_id)
+                .cloned()
+            else {
+                return Err(self
+                    .i18n
+                    .t("modals.new_connection.remote_desktop_ssh_gateway_missing"));
+            };
+            let Some(config) = ssh_config_from_saved_connection(
+                &self.connection_store,
+                self.settings_store.settings(),
+                &gateway,
+            ) else {
+                return Err(self
+                    .i18n
+                    .t("modals.new_connection.remote_desktop_ssh_gateway_credentials_missing"));
+            };
+            let node_id = if config
+                .proxy_chain
+                .as_ref()
+                .is_some_and(|chain| !chain.is_empty())
+            {
+                match self.expand_saved_connection_tree(
                     &ssh_gateway_connection_id,
-                    target_endpoint.host,
-                    target_endpoint.port,
+                    config,
+                    gateway.name,
+                ) {
+                    Ok(expansion) => expansion.target_node_id,
+                    Err(error) => {
+                        return Err(error.to_string());
+                    }
+                }
+            } else {
+                self.materialize_ssh_root_node(
+                    config,
+                    gateway.name,
+                    Some(ssh_gateway_connection_id.clone()),
                 )
-                .await
-        });
-        Ok(PendingRemoteDesktopSshTunnel::new(
-            lease_id,
-            forwarding_service,
-            worker,
-        ))
+            };
+            if !self.ensure_node_connection_started(&node_id, cx) {
+                return Err(self
+                    .i18n
+                    .t("modals.new_connection.remote_desktop_ssh_gateway_connect_failed"));
+            }
+            let _ = self.connection_store.mark_used(&ssh_gateway_connection_id);
+
+            let lease_id = uuid::Uuid::new_v4().to_string();
+            let forwarding_service = self.forwarding_service.clone();
+            let worker_service = forwarding_service.clone();
+            let worker_lease_id = lease_id.clone();
+            let tunnel_context = audit_context.clone().map(|mut context| {
+                context.parent_id = connect_audit
+                    .as_ref()
+                    .and_then(|audit| audit.id())
+                    .map(str::to_owned);
+                context
+            });
+            let worker =
+                self.forwarding_runtime
+                    .spawn(oxideterm_audit::AuditContext::scope_optional(
+                        tunnel_context,
+                        async move {
+                            worker_service
+                                .open_remote_desktop_tunnel(
+                                    worker_lease_id,
+                                    &node_id,
+                                    &ssh_gateway_connection_id,
+                                    target_endpoint.host,
+                                    target_endpoint.port,
+                                )
+                                .await
+                        },
+                    ));
+            Ok(PendingRemoteDesktopSshTunnel::new(
+                move || forwarding_service.close_remote_desktop_tunnel(lease_id),
+                worker,
+                audit_context,
+                connect_audit.take(),
+            ))
+        })();
+        if result.is_err() {
+            if let Some(audit) = connect_audit.take() {
+                audit.finish(
+                    oxideterm_audit::AuditOutcome::Failed,
+                    oxideterm_audit::AuditEvidence::Request,
+                    None,
+                    None,
+                );
+            }
+        }
+        result
     }
 
     fn report_remote_desktop_ssh_gateway_error(&mut self, detail: String, cx: &mut Context<Self>) {
@@ -264,9 +335,11 @@ impl WorkspaceApp {
             TerminalNoticeVariant::Error,
             cx,
         );
-        self.session_manager.update(cx, |session_manager, cx| {
-            session_manager.set_status(Some(detail), cx);
-        });
+        self.connections
+            .session_manager
+            .update(cx, |session_manager, cx| {
+                session_manager.set_status(Some(detail), cx);
+            });
         cx.notify();
     }
 
@@ -316,7 +389,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.open_remote_desktop_connection_tab_for_connection(
-            profile, password, None, ssh_tunnel, None, None, window, cx,
+            profile, password, ssh_tunnel, None, None, window, cx,
         );
     }
 
@@ -324,25 +397,16 @@ impl WorkspaceApp {
         &mut self,
         profile: RemoteDesktopConnectionProfile,
         password: Option<RemoteDesktopSecret>,
-        spice_sasl_password: Option<SpiceSecret>,
         ssh_tunnel: Option<RemoteDesktopSshTunnelLease>,
         ssh_gateway_connection_id: Option<String>,
         connection_attempt_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let provider = match builtin_provider_registry()
-            .ok()
-            .and_then(|registry| registry.get_for_protocol(profile.protocol).cloned())
-        {
+        let provider = match self.remote_desktop_provider(profile.protocol, cx) {
             Some(provider) => provider,
             None => {
-                self.push_command_palette_toast(
-                    self.i18n.t("remote_desktop.provider_missing"),
-                    None,
-                    TerminalNoticeVariant::Error,
-                    cx,
-                );
+                self.show_missing_remote_desktop_plugin(profile.protocol, cx);
                 if let Some(connection_attempt_id) = connection_attempt_id.as_deref() {
                     self.standalone_connections
                         .mark_attempt_error(connection_attempt_id);
@@ -357,7 +421,6 @@ impl WorkspaceApp {
             provider,
             title,
             password,
-            spice_sasl_password,
             ssh_tunnel,
             ssh_gateway_connection_id,
             connection_attempt_id,
@@ -391,7 +454,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> TabId {
         self.open_remote_desktop_tab_for_connection(
-            profile, provider, title, password, None, ssh_tunnel, None, None, window, cx,
+            profile, provider, title, password, ssh_tunnel, None, None, window, cx,
         )
     }
 
@@ -401,52 +464,12 @@ impl WorkspaceApp {
         provider: RemoteDesktopProviderManifest,
         title: String,
         password: Option<RemoteDesktopSecret>,
-        mut spice_sasl_password: Option<SpiceSecret>,
         ssh_tunnel: Option<RemoteDesktopSshTunnelLease>,
         ssh_gateway_connection_id: Option<String>,
         connection_attempt_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> TabId {
-        if profile.protocol != RemoteDesktopProtocol::Spice
-            || profile.session_options.spice.sasl_mode
-                != oxideterm_remote_desktop::RemoteDesktopSpiceSaslMode::Password
-        {
-            // A credential passed for a non-password profile has no legitimate runtime owner.
-            spice_sasl_password = None;
-        }
-        if spice_sasl_password.is_none()
-            && profile.protocol == RemoteDesktopProtocol::Spice
-            && profile.session_options.spice.sasl_mode
-                == oxideterm_remote_desktop::RemoteDesktopSpiceSaslMode::Password
-        {
-            match self
-                .connection_store
-                .get_remote_desktop_sasl_credential(&profile.id)
-            {
-                Ok(password) => {
-                    spice_sasl_password = password
-                        .map(SecretString::into_zeroizing)
-                        .map(SpiceSecret::from)
-                }
-                Err(error) => {
-                    self.push_command_palette_toast(
-                        format!(
-                            "{}: {error}",
-                            self.i18n
-                                .t("sessionManager.remote_desktop_profiles.open_failed")
-                        ),
-                        None,
-                        TerminalNoticeVariant::Error,
-                        cx,
-                    );
-                    if let Some(connection_attempt_id) = connection_attempt_id.as_deref() {
-                        self.standalone_connections
-                            .mark_attempt_error(connection_attempt_id);
-                    }
-                }
-            }
-        }
         let tab_id = self.alloc_tab_id(cx);
         let saved_profile_id = self
             .connection_store
@@ -460,14 +483,6 @@ impl WorkspaceApp {
                 password
                     .as_ref()
                     .map(RemoteDesktopSecret::duplicate_for_reauthentication)
-            })
-            .flatten();
-        let reconnect_spice_sasl_password = saved_profile_id
-            .is_none()
-            .then(|| {
-                spice_sasl_password
-                    .as_ref()
-                    .map(SpiceSecret::duplicate_for_reauthentication)
             })
             .flatten();
         let frame_slot = RemoteDesktopFrameDeliverySlot::new();
@@ -485,21 +500,35 @@ impl WorkspaceApp {
                 frame_slot,
                 window.window_handle(),
             );
-            session.spice_sasl_password = spice_sasl_password;
-            session.ssh_tunnel = ssh_tunnel;
+            let plugins = self.plugin_entity.downgrade();
+            session.use_plugin_provider(move |id, cx| {
+                plugins.upgrade().and_then(|plugins| {
+                    plugins
+                        .read(cx)
+                        .remote_desktop_providers()
+                        .into_iter()
+                        .find(|provider| provider.id == id)
+                })
+            });
+            session.attach_tunnel(ssh_tunnel);
             session.install_release_handler(cx);
             session
         });
         let session_subscription = cx.subscribe(
             &session,
             move |workspace, session, event: &RemoteDesktopSessionEvent, cx| {
-                workspace.handle_remote_desktop_session_event(tab_id, &session, event, cx);
+                workspace.handle_remote_desktop_session_event(&session, event, cx);
             },
         );
-        let session_observation = cx.observe(&session, |_workspace, _session, cx| {
-            // Session-owned state changes repaint every mounted workspace view,
-            // including a detached window, without copying state back to root.
-            cx.notify();
+        Self::mount_remote_desktop_panel(&session, &self.remote_desktop, cx);
+        let mut previous_status = session.read(cx).active_session_status();
+        let sidebar_observation = cx.observe(&session, move |_, session, cx| {
+            // Only liveness is shown outside the desktop tab.
+            let status = session.read(cx).active_session_status();
+            if status != previous_status {
+                previous_status = status;
+                cx.notify();
+            }
         });
 
         if let Some(previous_tab_id) = self.active_tab_id(cx) {
@@ -509,7 +538,7 @@ impl WorkspaceApp {
             remote_desktop.insert(
                 tab_id,
                 session,
-                vec![session_subscription, session_observation],
+                vec![session_subscription, sidebar_observation],
             );
         });
         self.insert_tab(
@@ -531,9 +560,6 @@ impl WorkspaceApp {
             let kind = match reconnect_profile.protocol {
                 RemoteDesktopProtocol::Rdp => standalone_connections::StandaloneConnectionKind::Rdp,
                 RemoteDesktopProtocol::Vnc => standalone_connections::StandaloneConnectionKind::Vnc,
-                RemoteDesktopProtocol::Spice => {
-                    standalone_connections::StandaloneConnectionKind::Spice
-                }
             };
             let launch = if let Some(profile_id) = saved_profile_id {
                 standalone_connections::StandaloneConnectionLaunch::SavedRemoteDesktop {
@@ -544,7 +570,6 @@ impl WorkspaceApp {
                     profile: reconnect_profile,
                     provider: reconnect_provider,
                     password: reconnect_password,
-                    spice_sasl_password: reconnect_spice_sasl_password,
                     ssh_gateway_connection_id,
                 }
             };
@@ -554,7 +579,7 @@ impl WorkspaceApp {
         self.set_main_window_active_tab(Some(tab_id), cx);
         self.active_surface = ActiveSurface::Terminal;
         self.needs_active_pane_focus = false;
-        self.focus_remote_desktop_keyboard(window, cx);
+        self.focus_remote_desktop_keyboard(tab_id, window, cx);
         self.reveal_active_tab(window, cx);
         if let Some(session) = self.remote_desktop_session_entity(tab_id, cx) {
             let initial_scale_factor = remote_desktop_scale_factor_percent(window.scale_factor());
@@ -572,10 +597,12 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Rendering is the authoritative mount boundary for both the main
-        // workspace and detached windows.
         self.bind_remote_desktop_window(tab_id, window.window_handle(), cx);
-        let Some(session_entity) = self.remote_desktop.read(cx).session(tab_id) else {
+        self.sync_remote_desktop_frame_visibility(tab_id, cx);
+        let Some(panel) = self
+            .remote_desktop_session_entity(tab_id, cx)
+            .and_then(|session| session.read(cx).panel())
+        else {
             return div()
                 .size_full()
                 .flex()
@@ -585,304 +612,67 @@ impl WorkspaceApp {
                 .child(self.i18n.t("remote_desktop.session_missing"))
                 .into_any_element();
         };
+        panel.into_any_element()
+    }
 
-        let session = session_entity.read(cx);
-        let geometry = session.geometry.clone();
-        let certificate_challenge = session.certificate_challenge.clone();
-        let vnc_file_browser = session.vnc_files.open.then(|| session.vnc_files.clone());
-        let spice_tools = (session.profile.protocol == RemoteDesktopProtocol::Spice
-            && session.spice.tools_open)
-            .then(|| session.spice.tools_snapshot());
-        let worker_generation = session.worker_generation;
-        let resize_menu_open = self.remote_desktop_resize_menu_tab_id == Some(tab_id);
-        let resize_session = session_entity.clone();
-        window.on_next_frame(move |window, cx| {
-            let scale_factor = Some(remote_desktop_scale_factor_percent(window.scale_factor()));
-            let _ = resize_session.update(cx, |session, cx| {
-                // Canvas geometry is final only after layout. Replaying it on
-                // the next frame makes local window/sidebar/tab changes drive
-                // resize independently from incoming remote desktop frames.
-                if session.schedule_viewport_resize(scale_factor, cx) {
-                    cx.notify();
-                }
-            });
-        });
-        let desktop_surface = div()
-            .min_h(px(0.0))
-            .flex_1()
-            .relative()
-            .child(remote_desktop_surface_with_geometry(
-                &self.tokens,
-                &session.state,
-                Some(geometry),
-            ))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.focus_remote_desktop_keyboard(window, cx);
-                    if !this.capture_spice_mouse(tab_id, window, cx) {
+    fn mount_remote_desktop_panel(
+        session: &Entity<RemoteDesktopSessionEntity>,
+        desktops: &Entity<RemoteDesktopWorkspaceEntity>,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = cx.entity().downgrade();
+        let appearance_owner = owner.clone();
+        let certificate_owner = owner.clone();
+        RemoteDesktopPanelView::mount(
+            session,
+            desktops,
+            move |cx| {
+                let owner = appearance_owner.upgrade()?;
+                let app = owner.read(cx);
+                Some((app.tokens, app.i18n.clone()))
+            },
+            move |tab_id, generation, challenge, cx| {
+                certificate_owner
+                    .update(cx, |app, cx| {
+                        app.render_remote_desktop_certificate_dialog(
+                            tab_id, generation, challenge, cx,
+                        )
+                    })
+                    .ok()
+            },
+            move |action, window, cx| {
+                let _ = owner.update(cx, |app, cx| match action {
+                    DesktopWindowAction::FocusKeyboard(tab_id) => {
+                        app.focus_remote_desktop_keyboard(tab_id, window, cx)
+                    }
+                    DesktopWindowAction::Reconnect(tab_id) => {
+                        app.reconnect_remote_desktop(tab_id, window, cx);
+                        cx.notify();
+                    }
+                    DesktopWindowAction::Disconnect(tab_id) => {
+                        app.release_remote_desktop_inputs_for_tab(tab_id, cx);
+                        app.disconnect_remote_desktop(tab_id, window, cx);
+                        cx.notify();
+                    }
+                    DesktopWindowAction::DismissOverlays => {
+                        app.dismiss_transient_workspace_overlays_from_outside_pointer(window, cx);
                         cx.stop_propagation();
-                        return;
                     }
-                    if this.handle_remote_desktop_gpui_mouse_button(
-                        tab_id,
-                        event.position,
-                        event.button,
-                        RemoteDesktopMouseButtonState::Pressed,
-                        cx,
-                    ) {
-                        cx.notify();
+                    DesktopWindowAction::ShowCapabilityTooltip { text, position } => {
+                        app.queue_workspace_tooltip(
+                            "remote-desktop-vnc-capabilities",
+                            text,
+                            f32::from(position.x) + 12.0,
+                            f32::from(position.y) + 16.0,
+                            cx,
+                        );
                     }
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if this.handle_remote_desktop_gpui_mouse_button(
-                        tab_id,
-                        event.position,
-                        event.button,
-                        RemoteDesktopMouseButtonState::Pressed,
-                        cx,
-                    ) {
-                        cx.notify();
+                    DesktopWindowAction::ClearCapabilityTooltip => {
+                        app.clear_workspace_tooltip("remote-desktop-vnc-capabilities", cx);
                     }
-                    this.focus_remote_desktop_keyboard(window, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if this.handle_remote_desktop_gpui_mouse_button(
-                        tab_id,
-                        event.position,
-                        event.button,
-                        RemoteDesktopMouseButtonState::Pressed,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                    this.focus_remote_desktop_keyboard(window, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Navigate(gpui::NavigationDirection::Back),
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if this.handle_remote_desktop_gpui_mouse_button(
-                        tab_id,
-                        event.position,
-                        event.button,
-                        RemoteDesktopMouseButtonState::Pressed,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                    this.focus_remote_desktop_keyboard(window, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Navigate(gpui::NavigationDirection::Forward),
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if this.handle_remote_desktop_gpui_mouse_button(
-                        tab_id,
-                        event.position,
-                        event.button,
-                        RemoteDesktopMouseButtonState::Pressed,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                    this.focus_remote_desktop_keyboard(window, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseUpEvent, _window, cx| {
-                    if this.handle_remote_desktop_gpui_mouse_button(
-                        tab_id,
-                        event.position,
-                        event.button,
-                        RemoteDesktopMouseButtonState::Released,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(move |this, _event: &MouseUpEvent, _window, cx| {
-                    if this.handle_remote_desktop_mouse_button_release_out(
-                        tab_id,
-                        RemoteDesktopMouseButton::Left,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseUpEvent, _window, cx| {
-                    if this.handle_remote_desktop_gpui_mouse_button(
-                        tab_id,
-                        event.position,
-                        event.button,
-                        RemoteDesktopMouseButtonState::Released,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Right,
-                cx.listener(move |this, _event: &MouseUpEvent, _window, cx| {
-                    if this.handle_remote_desktop_mouse_button_release_out(
-                        tab_id,
-                        RemoteDesktopMouseButton::Right,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(move |this, event: &MouseUpEvent, _window, cx| {
-                    if this.handle_remote_desktop_gpui_mouse_button(
-                        tab_id,
-                        event.position,
-                        event.button,
-                        RemoteDesktopMouseButtonState::Released,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Middle,
-                cx.listener(move |this, _event: &MouseUpEvent, _window, cx| {
-                    if this.handle_remote_desktop_mouse_button_release_out(
-                        tab_id,
-                        RemoteDesktopMouseButton::Middle,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Navigate(gpui::NavigationDirection::Back),
-                cx.listener(move |this, event: &MouseUpEvent, _window, cx| {
-                    if this.handle_remote_desktop_gpui_mouse_button(
-                        tab_id,
-                        event.position,
-                        event.button,
-                        RemoteDesktopMouseButtonState::Released,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Navigate(gpui::NavigationDirection::Back),
-                cx.listener(move |this, _event: &MouseUpEvent, _window, cx| {
-                    if this.handle_remote_desktop_mouse_button_release_out(
-                        tab_id,
-                        RemoteDesktopMouseButton::Back,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Navigate(gpui::NavigationDirection::Forward),
-                cx.listener(move |this, event: &MouseUpEvent, _window, cx| {
-                    if this.handle_remote_desktop_gpui_mouse_button(
-                        tab_id,
-                        event.position,
-                        event.button,
-                        RemoteDesktopMouseButtonState::Released,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Navigate(gpui::NavigationDirection::Forward),
-                cx.listener(move |this, _event: &MouseUpEvent, _window, cx| {
-                    if this.handle_remote_desktop_mouse_button_release_out(
-                        tab_id,
-                        RemoteDesktopMouseButton::Forward,
-                        cx,
-                    ) {
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_mouse_move(
-                cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
-                    if this.handle_spice_relative_motion(tab_id, event, cx) {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if this.handle_remote_desktop_mouse_move(tab_id, event.position, cx) {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                }),
-            )
-            .on_scroll_wheel(
-                cx.listener(move |this, event: &ScrollWheelEvent, _window, cx| {
-                    if this.handle_remote_desktop_wheel(tab_id, event.position, &event.delta, cx) {
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                }),
-            );
-
-        div()
-            .size_full()
-            .min_h(px(0.0))
-            .flex()
-            .flex_col()
-            .child(desktop_surface)
-            .child(self.render_remote_desktop_footer(tab_id, cx))
-            .when(resize_menu_open, |surface| {
-                surface.child(self.workspace_context_menu_backdrop(
-                    self.render_remote_desktop_resize_menu(tab_id, window, cx),
-                    cx,
-                ))
-            })
-            .when_some(certificate_challenge, |surface, challenge| {
-                surface.child(self.render_remote_desktop_certificate_dialog(
-                    tab_id,
-                    worker_generation,
-                    challenge,
-                    cx,
-                ))
-            })
-            .when_some(vnc_file_browser, |surface, browser| {
-                surface.child(self.render_vnc_file_browser(tab_id, browser, cx))
-            })
-            .when_some(spice_tools, |surface, snapshot| {
-                surface.child(self.render_spice_tools(tab_id, snapshot, cx))
-            })
-            .into_any_element()
+                });
+            },
+            cx,
+        )
     }
 }

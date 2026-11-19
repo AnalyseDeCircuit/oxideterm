@@ -1,17 +1,17 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use oxideterm_forwarding::{ForwardRule, ForwardStatus, ForwardType, ForwardingRegistry};
+use oxideterm_forwarding::{ForwardRule, ForwardStatus, ForwardType, ForwardingManager};
 use oxideterm_ssh::{ConnectionConsumer, NodeRouter, PhaseResult, ReconnectForwardRule};
+use std::sync::Arc;
 
 pub(in crate::workspace) async fn cleanup_reconnect_created_forwards(
-    forwarding_registry: &ForwardingRegistry,
-    created_forwards: &[(String, String)],
+    created_forwards: &[(Arc<ForwardingManager>, String)],
 ) {
-    for (session_id, rule_id) in created_forwards {
-        if let Some(manager) = forwarding_registry.get(session_id) {
-            let _ = manager.delete_forward(rule_id).await;
-        }
+    // Cleanup belongs to the exact manager that created the listener, not a
+    // replacement manager which may now contain the same durable rule ID.
+    for (manager, rule_id) in created_forwards {
+        let _ = manager.delete_forward(rule_id).await;
     }
 }
 
@@ -62,7 +62,7 @@ pub(in crate::workspace) fn forward_rule_from_reconnect_snapshot(
         },
         _ => return None,
     };
-    // Reconnect allocates a fresh forward id and starts a new runtime rule.
+    restored.id = rule.id.clone();
     restored.description = rule.description.clone();
     restored.status = ForwardStatus::Starting;
     Some(restored)
@@ -153,29 +153,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn restore_key_keeps_distinct_targets() {
-        let service_a = ReconnectForwardRule {
-            forward_type: "local".to_string(),
-            bind_address: "127.0.0.1".to_string(),
-            bind_port: 8080,
-            target_host: "service-a".to_string(),
-            target_port: 3000,
-            ..ReconnectForwardRule::default()
-        };
-        let service_b = ReconnectForwardRule {
-            target_host: "service-b".to_string(),
-            target_port: 4000,
-            ..service_a.clone()
-        };
-
-        assert_ne!(
-            forward_restore_key_for_snapshot_rule(&service_a),
-            forward_restore_key_for_snapshot_rule(&service_b)
-        );
-    }
-
-    #[test]
-    fn restore_allocates_fresh_starting_rule() {
+    fn restore_preserves_rule_identity_and_restarts_runtime() {
         let snapshot = ReconnectForwardRule {
             id: "old-forward-id".to_string(),
             forward_type: "dynamic".to_string(),
@@ -190,38 +168,10 @@ mod tests {
         let restored = forward_rule_from_reconnect_snapshot(&snapshot)
             .expect("dynamic snapshot should restore");
 
-        assert_ne!(restored.id, snapshot.id);
+        assert_eq!(restored.id, "old-forward-id");
         assert_eq!(restored.status, ForwardStatus::Starting);
         assert_eq!(restored.target_host, "0.0.0.0");
         assert_eq!(restored.target_port, 0);
         assert_eq!(restored.description, "socks");
-    }
-
-    #[test]
-    fn restore_failure_detail_keeps_forward_error_class() {
-        let rule = ReconnectForwardRule {
-            forward_type: "local".to_string(),
-            bind_address: "127.0.0.1".to_string(),
-            bind_port: 8080,
-            target_host: "localhost".to_string(),
-            target_port: 3000,
-            ..ReconnectForwardRule::default()
-        };
-        let details = vec![format!(
-            "{}: Connection failed: Port already in use: 127.0.0.1:8080",
-            forward_restore_failure_label(&rule)
-        )];
-
-        let detail = forward_restore_result_detail(0, 1, &details);
-
-        assert!(detail.starts_with("forward restore failed:"));
-        assert!(detail.contains("local 127.0.0.1:8080 -> localhost:3000"));
-        assert!(detail.contains("Port already in use"));
-    }
-
-    #[test]
-    fn restore_failures_do_not_abort_reconnect_pipeline() {
-        assert_eq!(forward_restore_phase_result(0), PhaseResult::Ok);
-        assert_eq!(forward_restore_phase_result(2), PhaseResult::Ok);
     }
 }

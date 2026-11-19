@@ -235,14 +235,10 @@ pub(in crate::workspace) enum AiWindowEffect {
     CompactionDeliveryReady,
     CompactionStateChanged,
     CredentialOperationReady,
-    KnowledgePageChanged,
-    KnowledgeReindexDeliveryReady,
     McpRuntimeChanged,
     ModelRefreshDeliveryReady,
     ProviderKeyStatusChanged,
     SelectorProviderStatusChanged,
-    SettingsConfirmChanged,
-    TerminalInlineDeliveryReady,
 }
 
 impl From<&ai_state::AiWorkspaceEvent> for AiWindowEffect {
@@ -258,10 +254,6 @@ impl From<&ai_state::AiWorkspaceEvent> for AiWindowEffect {
             ai_state::AiWorkspaceEvent::CompactionDeliveryReady => Self::CompactionDeliveryReady,
             ai_state::AiWorkspaceEvent::CompactionStateChanged => Self::CompactionStateChanged,
             ai_state::AiWorkspaceEvent::CredentialOperationReady => Self::CredentialOperationReady,
-            ai_state::AiWorkspaceEvent::KnowledgePageChanged => Self::KnowledgePageChanged,
-            ai_state::AiWorkspaceEvent::KnowledgeReindexDeliveryReady => {
-                Self::KnowledgeReindexDeliveryReady
-            }
             ai_state::AiWorkspaceEvent::McpRuntimeChanged => Self::McpRuntimeChanged,
             ai_state::AiWorkspaceEvent::ModelRefreshDeliveryReady => {
                 Self::ModelRefreshDeliveryReady
@@ -269,10 +261,6 @@ impl From<&ai_state::AiWorkspaceEvent> for AiWindowEffect {
             ai_state::AiWorkspaceEvent::ProviderKeyStatusChanged => Self::ProviderKeyStatusChanged,
             ai_state::AiWorkspaceEvent::SelectorProviderStatusChanged => {
                 Self::SelectorProviderStatusChanged
-            }
-            ai_state::AiWorkspaceEvent::SettingsConfirmChanged => Self::SettingsConfirmChanged,
-            ai_state::AiWorkspaceEvent::TerminalInlineDeliveryReady => {
-                Self::TerminalInlineDeliveryReady
             }
         }
     }
@@ -291,10 +279,6 @@ impl AiWindowEffect {
             Self::CompactionDeliveryReady => ai_state::AiWorkspaceEvent::CompactionDeliveryReady,
             Self::CompactionStateChanged => ai_state::AiWorkspaceEvent::CompactionStateChanged,
             Self::CredentialOperationReady => ai_state::AiWorkspaceEvent::CredentialOperationReady,
-            Self::KnowledgePageChanged => ai_state::AiWorkspaceEvent::KnowledgePageChanged,
-            Self::KnowledgeReindexDeliveryReady => {
-                ai_state::AiWorkspaceEvent::KnowledgeReindexDeliveryReady
-            }
             Self::McpRuntimeChanged => ai_state::AiWorkspaceEvent::McpRuntimeChanged,
             Self::ModelRefreshDeliveryReady => {
                 ai_state::AiWorkspaceEvent::ModelRefreshDeliveryReady
@@ -302,10 +286,6 @@ impl AiWindowEffect {
             Self::ProviderKeyStatusChanged => ai_state::AiWorkspaceEvent::ProviderKeyStatusChanged,
             Self::SelectorProviderStatusChanged => {
                 ai_state::AiWorkspaceEvent::SelectorProviderStatusChanged
-            }
-            Self::SettingsConfirmChanged => ai_state::AiWorkspaceEvent::SettingsConfirmChanged,
-            Self::TerminalInlineDeliveryReady => {
-                ai_state::AiWorkspaceEvent::TerminalInlineDeliveryReady
             }
         }
     }
@@ -386,14 +366,10 @@ pub(in crate::workspace) enum AiWindowEffectKey {
     CompactionDelivery,
     CompactionState,
     CredentialOperation,
-    KnowledgePage,
-    KnowledgeReindex,
     McpRuntime,
     ModelRefresh,
     ProviderKeyStatus,
     SelectorProviderStatus,
-    SettingsConfirm,
-    TerminalInline,
 }
 
 impl WorkspaceWindowEffect {
@@ -415,18 +391,12 @@ impl WorkspaceWindowEffect {
                 AiWindowEffect::CompactionDeliveryReady => AiWindowEffectKey::CompactionDelivery,
                 AiWindowEffect::CompactionStateChanged => AiWindowEffectKey::CompactionState,
                 AiWindowEffect::CredentialOperationReady => AiWindowEffectKey::CredentialOperation,
-                AiWindowEffect::KnowledgePageChanged => AiWindowEffectKey::KnowledgePage,
-                AiWindowEffect::KnowledgeReindexDeliveryReady => {
-                    AiWindowEffectKey::KnowledgeReindex
-                }
                 AiWindowEffect::McpRuntimeChanged => AiWindowEffectKey::McpRuntime,
                 AiWindowEffect::ModelRefreshDeliveryReady => AiWindowEffectKey::ModelRefresh,
                 AiWindowEffect::ProviderKeyStatusChanged => AiWindowEffectKey::ProviderKeyStatus,
                 AiWindowEffect::SelectorProviderStatusChanged => {
                     AiWindowEffectKey::SelectorProviderStatus
                 }
-                AiWindowEffect::SettingsConfirmChanged => AiWindowEffectKey::SettingsConfirm,
-                AiWindowEffect::TerminalInlineDeliveryReady => AiWindowEffectKey::TerminalInline,
             })),
             Self::Plugin(effect) => Some(WorkspaceWindowEffectKey::Plugin(*effect)),
             Self::PublicMcpNode(_) => None,
@@ -837,6 +807,14 @@ mod tests {
         assert_eq!(registry.take_event(), None);
         assert!(!registry.release(second_detached, second_detached_handle.window_id()));
         assert_eq!(registry.take_event(), None);
+
+        let reopened = registry.register(WindowRole::Main, main_handle.window_id(), main_handle);
+        assert!(registry.release(reopened, main_handle.window_id()));
+        assert_eq!(
+            registry.take_event(),
+            Some(WindowRegistryEvent::LastWindowReleased)
+        );
+        assert_eq!(registry.take_event(), None);
     }
 
     #[test]
@@ -852,22 +830,6 @@ mod tests {
             .next_delivery()
             .expect("current window should remain");
         assert_eq!(delivery.registration, current);
-        assert_eq!(delivery.handle, 2);
-    }
-
-    #[test]
-    fn detached_window_becomes_target_after_main_release() {
-        let mut registry = WindowRegistry::<u8, &'static str, u8>::default();
-        let main = registry.register(WindowRole::Main, window_id(1), 1);
-        let detached =
-            registry.register(WindowRole::Detached { tab_id: TabId(7) }, window_id(2), 2);
-        assert!(registry.release(main, window_id(1)));
-
-        registry.enqueue("effect", None, WindowTargetHint::MainOrAny);
-        let delivery = registry
-            .next_delivery()
-            .expect("detached window should receive the effect");
-        assert_eq!(delivery.registration, detached);
         assert_eq!(delivery.handle, 2);
     }
 
@@ -939,30 +901,6 @@ mod tests {
             registry.next_delivery().map(|delivery| delivery.effect),
             Some("second")
         );
-    }
-
-    #[test]
-    fn last_window_event_is_emitted_exactly_once_per_empty_transition() {
-        let mut registry = WindowRegistry::<u8, (), u8>::default();
-        let main = registry.register(WindowRole::Main, window_id(1), 1);
-
-        assert!(registry.release(main, window_id(1)));
-        assert_eq!(
-            registry.take_event(),
-            Some(WindowRegistryEvent::LastWindowReleased)
-        );
-        assert_eq!(registry.take_event(), None);
-        assert!(!registry.release(main, window_id(1)));
-        assert_eq!(registry.take_event(), None);
-
-        let detached =
-            registry.register(WindowRole::Detached { tab_id: TabId(2) }, window_id(2), 2);
-        assert!(registry.release(detached, window_id(2)));
-        assert_eq!(
-            registry.take_event(),
-            Some(WindowRegistryEvent::LastWindowReleased)
-        );
-        assert_eq!(registry.take_event(), None);
     }
 
     #[test]

@@ -1,6 +1,5 @@
 // OxideTerm modification: recover pointer state, complete hit testing, and pace draw wakeups.
-#[cfg(feature = "wgpu")]
-use crate::window::RawWindow;
+
 use std::{cell::Cell, rc::Rc, sync::atomic::Ordering};
 
 use anyhow::Context as _;
@@ -13,7 +12,7 @@ use windows::{
         UI::{
             Controls::*,
             HiDpi::*,
-            Input::{Ime::*, KeyboardAndMouse::*, *},
+            Input::{Ime::*, KeyboardAndMouse::*},
             WindowsAndMessaging::*,
         },
     },
@@ -30,10 +29,10 @@ pub(crate) const WM_GPUI_DOCK_MENU_ACTION: u32 = WM_USER + 4;
 pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_USER + 5;
 pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_USER + 6;
 pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_USER + 7;
-pub(crate) const WM_GPUI_KEYDOWN: u32 = WM_USER + 8;
+pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
 pub(crate) const WM_GPUI_END_SESSION: u32 = WM_USER + 9;
-pub(crate) const WM_GPUI_REQUEST_FRAME: u32 = WM_USER + 10;
-pub(crate) const WM_GPUI_MOUSE_CAPTURE_LOST: u32 = WM_USER + 11;
+pub(crate) const WM_GPUI_REQUEST_FRAME: u32 = WM_USER + 12;
+pub(crate) const WM_GPUI_MOUSE_CAPTURE_LOST: u32 = WM_USER + 13;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
@@ -157,8 +156,6 @@ impl WindowsWindowInner {
             WM_PAINT => self.handle_paint_msg(handle),
             WM_CLOSE => self.handle_close_msg(),
             WM_DESTROY => self.handle_destroy_msg(handle),
-            WM_QUERYENDSESSION => Some(1),
-            WM_ENDSESSION => self.handle_end_session_msg(wparam),
             WM_MOUSEMOVE => self.handle_mouse_move_msg(handle, lparam, wparam),
             WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.handle_mouse_leave_msg(),
             WM_NCMOUSEMOVE => self.handle_nc_mouse_move_msg(handle, lparam),
@@ -199,25 +196,23 @@ impl WindowsWindowInner {
             WM_MOUSEHWHEEL => self.handle_mouse_horizontal_wheel_msg(handle, wparam, lparam),
             WM_SYSKEYUP => self.handle_syskeyup_msg(wparam, lparam),
             WM_KEYUP => self.handle_keyup_msg(wparam, lparam),
-            WM_GPUI_KEYDOWN => self.handle_keydown_msg(wparam, lparam),
             WM_CHAR => self.handle_char_msg(wparam),
             WM_IME_STARTCOMPOSITION => self.handle_ime_position(handle),
             WM_IME_COMPOSITION => self.handle_ime_composition(handle, lparam),
             WM_SETCURSOR => self.handle_set_cursor(handle, lparam),
             WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
-            WM_INPUT => self.handle_relative_mouse(lparam),
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
-            WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
-            WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
             WM_GPUI_REQUEST_FRAME => {
                 self.state.frame_request_pending.set(false);
                 self.draw_window(handle, false)
             }
             WM_GPUI_MOUSE_CAPTURE_LOST => self.handle_deferred_capture_lost_msg(handle),
-            WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
+            WM_GPUI_CURSOR_STYLE_CHANGED
+            | WM_GPUI_FORCE_UPDATE_WINDOW
+            | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
             _ => None,
         };
         if let Some(n) = handled {
@@ -225,20 +220,6 @@ impl WindowsWindowInner {
         } else {
             unsafe { DefWindowProcW(handle, msg, wparam, lparam) }
         }
-    }
-
-    fn handle_end_session_msg(&self, wparam: WPARAM) -> Option<isize> {
-        if wparam.0 != 0 {
-            unsafe {
-                SendMessageW(
-                    self.platform_window_handle,
-                    WM_GPUI_END_SESSION,
-                    Some(WPARAM(self.validation_number)),
-                    None,
-                );
-            }
-        }
-        Some(0)
     }
 
     fn handle_move_msg(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
@@ -263,7 +244,7 @@ impl WindowsWindowInner {
             // monitor is invalid, we do nothing.
             if !monitor.is_invalid() && self.state.display.get().handle != monitor {
                 // we will get the same monitor if we only have one
-                self.state.display.set(WindowsDisplay::new(
+                self.set_display(WindowsDisplay::new(
                     WindowsDisplay::display_id_for_monitor(monitor),
                 )?);
             }
@@ -290,7 +271,11 @@ impl WindowsWindowInner {
         Some(0)
     }
 
-    fn handle_size_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
+    fn handle_size_msg(self: &Rc<Self>, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
+        // Minimizing and restoring both arrive as `WM_SIZE`; the deferred report
+        // reads `IsIconic` at delivery, so one call covers both directions.
+        self.report_visibility();
+
         // Don't resize the renderer when the window is minimized, but record that it was minimized so
         // that on restore the swap chain can be recreated via `update_drawable_size_even_if_unchanged`.
         if wparam.0 == SIZE_MINIMIZED as usize {
@@ -328,7 +313,6 @@ impl WindowsWindowInner {
         let new_logical_size = device_size.to_pixels(scale_factor);
 
         self.state.logical_size.set(new_logical_size);
-        #[cfg(not(feature = "wgpu"))]
         {
             if should_resize_renderer
                 && let Err(e) = self.state.renderer.borrow_mut().resize(device_size)
@@ -339,15 +323,7 @@ impl WindowsWindowInner {
                     .store(true, std::sync::atomic::Ordering::Release);
             }
         }
-        #[cfg(feature = "wgpu")]
-        {
-            if should_resize_renderer {
-                self.state
-                    .renderer
-                    .borrow_mut()
-                    .update_drawable_size(device_size)
-            }
-        }
+
         if let Some(mut callback) = self.state.callbacks.resize.take() {
             callback(new_logical_size, scale_factor);
             self.state.callbacks.resize.set(Some(callback));
@@ -456,19 +432,29 @@ impl WindowsWindowInner {
             self.dispatch_mouse_up(handle, captured_button, x, y);
         }
 
+        let scale_factor = self.state.scale_factor.get();
+        let new_position = logical_point(x, y, scale_factor);
+
+        // Suppress synthetic WM_MOUSEMOVE events that Windows fires when a window
+        // repaints under the cursor (e.g. command palette opening). These are not
+        // real mouse movements and should not move the editor cursor or clobber
+        // selections. A real move always has a different position OR a button held.
+        if pressed_button.is_none() && new_position == self.state.mouse_position.get() {
+            return Some(1);
+        }
+        self.state.mouse_position.set(new_position);
+
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);
         };
-        let scale_factor = self.state.scale_factor.get();
+
         let input = PlatformInput::MouseMove(MouseMoveEvent {
-            relative_delta: None,
-            position: logical_point(x, y, scale_factor),
+            position: new_position,
             pressed_button,
             modifiers: current_modifiers(),
         });
         let handled = !func(input).propagate;
         self.state.callbacks.input.set(Some(func));
-
         if handled { Some(0) } else { Some(1) }
     }
 
@@ -506,7 +492,7 @@ impl WindowsWindowInner {
 
     // It's a known bug that you can't trigger `ctrl-shift-0`. See:
     // https://superuser.com/questions/1455762/ctrl-shift-number-key-combination-has-stopped-working-for-a-few-numbers
-    fn handle_keydown_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
+    pub(crate) fn handle_keydown_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
         let Some(input) = handle_key_event(
             wparam,
             lparam,
@@ -743,7 +729,7 @@ impl WindowsWindowInner {
             y: lparam.signed_hiword().into(),
         };
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
-        let input = PlatformInput::ScrollWheel(ScrollWheelEvent {
+        let input = PlatformInput::Scroll(ScrollEvent {
             position: logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor),
             delta: ScrollDelta::Lines(match modifiers.shift {
                 true => Point {
@@ -757,6 +743,7 @@ impl WindowsWindowInner {
             }),
             modifiers,
             touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
         });
         let handled = !func(input).propagate;
         self.state.callbacks.input.set(Some(func));
@@ -787,7 +774,7 @@ impl WindowsWindowInner {
             y: lparam.signed_hiword().into(),
         };
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
-        let event = PlatformInput::ScrollWheel(ScrollWheelEvent {
+        let event = PlatformInput::Scroll(ScrollEvent {
             position: logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor),
             delta: ScrollDelta::Lines(Point {
                 x: wheel_distance,
@@ -795,6 +782,7 @@ impl WindowsWindowInner {
             }),
             modifiers: current_modifiers(),
             touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
         });
         let handled = !func(event).propagate;
         self.state.callbacks.input.set(Some(func));
@@ -955,40 +943,6 @@ impl WindowsWindowInner {
         }
     }
 
-    fn handle_relative_mouse(&self, lparam: LPARAM) -> Option<isize> {
-        if !self.state.relative_mouse_active.get() {
-            return None;
-        }
-        let mut input = RAWINPUT::default();
-        let mut length = std::mem::size_of::<RAWINPUT>() as u32;
-        let read = unsafe {
-            GetRawInputData(
-                HRAWINPUT(lparam.0 as *mut _),
-                RID_INPUT,
-                Some((&mut input as *mut RAWINPUT).cast()),
-                &mut length,
-                std::mem::size_of::<RAWINPUTHEADER>() as u32,
-            )
-        };
-        if read == u32::MAX || input.header.dwType != RIM_TYPEMOUSE.0 {
-            return None;
-        }
-        let mouse = unsafe { input.data.mouse };
-        if mouse.usFlags.0 & MOUSE_MOVE_ABSOLUTE.0 == 0
-            && let Some(mut callback) = self.state.callbacks.input.take()
-        {
-            callback(PlatformInput::MouseMove(MouseMoveEvent {
-                position: self.state.relative_mouse_position.get(),
-                relative_delta: Some(point(px(mouse.lLastX as f32), px(mouse.lLastY as f32))),
-                pressed_button: self.state.captured_mouse_button.get(),
-                modifiers: current_modifiers(),
-            }));
-            self.state.callbacks.input.set(Some(callback));
-        }
-        // DefWindowProc must release the foreground raw-input buffer.
-        None
-    }
-
     fn handle_activate_msg(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {
         let activated = wparam.loword() > 0;
 
@@ -1005,7 +959,6 @@ impl WindowsWindowInner {
         let this = self.clone();
 
         if !activated {
-            this.state.release_relative_mouse();
             this.state.cursor_visible.store(true, Ordering::Relaxed);
         }
 
@@ -1146,8 +1099,17 @@ impl WindowsWindowInner {
             return None;
         }
         let new_display = WindowsDisplay::new(WindowsDisplay::display_id_for_monitor(new_monitor))?;
-        self.state.display.set(new_display);
+        self.set_display(new_display);
+        self.draw_window(handle, true);
         Some(0)
+    }
+
+    fn set_display(&self, display: WindowsDisplay) {
+        self.state.display.set(display);
+        if let Some(mut callback) = self.state.callbacks.display_changed.take() {
+            callback();
+            self.state.callbacks.display_changed.set(Some(callback));
+        }
     }
 
     fn handle_hit_test_msg(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
@@ -1216,7 +1178,6 @@ impl WindowsWindowInner {
         };
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
         let input = PlatformInput::MouseMove(MouseMoveEvent {
-            relative_delta: None,
             position: logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor),
             pressed_button: None,
             modifiers: current_modifiers(),
@@ -1378,9 +1339,7 @@ impl WindowsWindowInner {
         {
             return None;
         }
-        let cursor = if !self.state.relative_mouse_active.get()
-            && self.state.cursor_visible.load(Ordering::Relaxed)
-        {
+        let cursor = if self.state.cursor_visible.load(Ordering::Relaxed) {
             self.state.current_cursor.get()
         } else {
             None
@@ -1449,15 +1408,64 @@ impl WindowsWindowInner {
         Some(0)
     }
 
-    fn handle_window_visibility_changed(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
+    fn handle_window_visibility_changed(
+        self: &Rc<Self>,
+        handle: HWND,
+        wparam: WPARAM,
+    ) -> Option<isize> {
+        self.report_visibility();
         if wparam.0 == 1 {
             self.draw_window(handle, false);
         }
         None
     }
 
+    // The window procedure can run while GPUI is updating this window (e.g.
+    // `ShowWindow` from an action handler), so deliver observers after that
+    // update completes, as activation does. The state is read at delivery so
+    // a burst of messages collapses to the final value.
+    fn report_visibility(self: &Rc<Self>) {
+        if self.state.last_visibility.get().is_none() {
+            return;
+        }
+        let this = self.clone();
+        self.executor
+            .spawn(async move {
+                let visibility = this.visibility();
+                if this.state.last_visibility.get() == Some(visibility) {
+                    return;
+                }
+                this.state.last_visibility.set(Some(visibility));
+                if let Some(mut callback) = this.state.callbacks.visibility_change.take() {
+                    callback(visibility);
+                    this.state.callbacks.visibility_change.set(Some(callback));
+                }
+            })
+            .detach();
+    }
+
+    fn handle_gpui_events(
+        &self,
+        handle: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<isize> {
+        if wparam.0 != self.validation_number {
+            return None;
+        }
+        match message {
+            WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
+            WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
+            WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
+            _ => unreachable!(),
+        }
+    }
+
     fn handle_device_lost(&self, lparam: LPARAM) -> Option<isize> {
-        #[cfg(not(feature = "wgpu"))]
+        if lparam.0 == 0 {
+            return None;
+        }
         {
             let devices = lparam.0 as *const DirectXDevices;
             let devices = unsafe { &*devices };
@@ -1470,15 +1478,7 @@ impl WindowsWindowInner {
                 panic!("Device lost: {err}");
             }
         }
-        #[cfg(feature = "wgpu")]
-        {
-            _ = lparam;
-            if let Err(err) = self.state.renderer.borrow_mut().recover(&RawWindow {
-                hwnd: self.platform_window_handle,
-            }) {
-                panic!("Device lost: {err}");
-            }
-        }
+
         // Make sure the first `draw_window` after recovery (whether it comes
         // from the forced WM_GPUI_FORCE_UPDATE_WINDOW or a stray WM_PAINT in
         // between) is treated as a forced render so it both clears
@@ -1525,7 +1525,6 @@ impl WindowsWindowInner {
         }
 
         let force_render = force_render || self.state.force_render_pending.take();
-        #[cfg(not(feature = "wgpu"))]
         {
             if force_render {
                 // Re-enable drawing after a device loss recovery. The forced render
@@ -1533,9 +1532,15 @@ impl WindowsWindowInner {
                 self.state.renderer.borrow_mut().mark_drawable();
             }
         }
+        let (signal_at, signal_source) = self.state.frame_signal.take().map_or(
+            (None, FrameRequestSource::NativeCallback),
+            |(at, source)| (Some(at), source),
+        );
         request_frame(RequestFrameOptions {
             require_presentation: false,
             force_render,
+            signal_at,
+            signal_source,
         });
 
         self.state.callbacks.request_frame.set(Some(request_frame));

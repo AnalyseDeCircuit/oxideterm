@@ -1,120 +1,22 @@
 use super::*;
 
-pub(in crate::workspace) const TERMINAL_SETTINGS_SWITCHER_ID: &str =
-    "terminal-settings-page-switcher";
-pub(in crate::workspace) const AI_SETTINGS_SWITCHER_ID: &str = "ai-settings-page-switcher";
-pub(in crate::workspace) const CLOUD_SYNC_SWITCHER_ID: &str = "cloud-sync-tab-bar";
+#[cfg(test)]
+const TERMINAL_SETTINGS_SWITCHER_ID: &str = "terminal-settings-page-switcher";
+#[cfg(test)]
+const AI_SETTINGS_SWITCHER_ID: &str = "ai-settings-page-switcher";
+pub(in crate::workspace) use oxideterm_gpui_cloud_sync::panel::CLOUD_SYNC_SWITCHER_ID;
 pub(in crate::workspace) const PLUGIN_MANAGER_SWITCHER_ID: &str = "plugin-manager-tab-bar";
 pub(in crate::workspace) const CONNECTION_RUNTIME_SWITCHER_ID: &str = "connection-runtime-tab-bar";
-pub(in crate::workspace) const HOST_TOOLS_SWITCHER_ID: &str = "host-tools-tab-bar";
 pub(in crate::workspace) const NOTIFICATION_CENTER_SWITCHER_ID: &str =
     "notification-center-tab-bar";
-pub(in crate::workspace) const SETTINGS_NAVIGATION_ID: &str = "settings-navigation";
-pub(in crate::workspace) const FILE_MANAGER_NAVIGATION_ID: &str = "file-manager-navigation";
-pub(in crate::workspace) const NEW_CONNECTION_TRANSPORT_SELECTOR_ID: &str =
-    "new-connection-transport-selector";
-pub(in crate::workspace) const NEW_CONNECTION_AUTH_SELECTOR_ID: &str =
-    "new-connection-auth-selector";
-pub(in crate::workspace) const EDIT_CONNECTION_AUTH_SELECTOR_ID: &str =
-    "edit-connection-auth-selector";
-pub(in crate::workspace) const PROMPT_CONNECTION_AUTH_SELECTOR_ID: &str =
-    "prompt-connection-auth-selector";
-pub(in crate::workspace) const DRILL_DOWN_AUTH_SELECTOR_ID: &str = "drill-down-auth-selector";
-pub(in crate::workspace) const JUMP_CONNECTION_AUTH_SELECTOR_ID: &str =
-    "jump-connection-auth-selector";
+#[cfg(test)]
+const SETTINGS_NAVIGATION_ID: &str = "settings-navigation";
+#[cfg(test)]
+const NEW_CONNECTION_AUTH_SELECTOR_ID: &str = "new-connection-auth-selector";
 pub(in crate::workspace) const VERSION_MIGRATION_MOTION_SWITCHER_ID: &str =
     "version-migration-motion-switcher";
-pub(in crate::workspace) const APPEARANCE_BACKGROUND_SCOPE_SWITCHER_ID: &str =
-    "appearance-background-scope-switcher";
 
-#[derive(Default)]
-pub(super) struct UserSegmentedControlMotionState {
-    next_generation: u64,
-    active_transitions: HashMap<&'static str, ActiveUserTransition>,
-}
-
-#[derive(Clone, Copy)]
-struct ActiveUserTransition {
-    generation: u64,
-    target_index: usize,
-    previous_index: Option<usize>,
-    vertical_offset_y: Option<f32>,
-}
-
-impl UserSegmentedControlMotionState {
-    fn begin_with_vertical_offset(
-        &mut self,
-        control_id: &'static str,
-        target_index: usize,
-        vertical_offset_y: Option<f32>,
-    ) -> u64 {
-        self.begin_with_previous_index(control_id, None, target_index, vertical_offset_y)
-    }
-
-    fn begin_with_previous_index(
-        &mut self,
-        control_id: &'static str,
-        previous_index: Option<usize>,
-        target_index: usize,
-        vertical_offset_y: Option<f32>,
-    ) -> u64 {
-        // One monotonic counter prevents a cleared control from reusing a
-        // generation while its older completion task is still pending.
-        self.next_generation = self.next_generation.wrapping_add(1).max(1);
-        let generation = self.next_generation;
-        self.active_transitions.insert(
-            control_id,
-            ActiveUserTransition {
-                generation,
-                target_index,
-                previous_index,
-                vertical_offset_y,
-            },
-        );
-        generation
-    }
-
-    fn finish(&mut self, control_id: &'static str, generation: u64) -> bool {
-        if self
-            .active_transitions
-            .get(control_id)
-            .map(|transition| transition.generation)
-            != Some(generation)
-        {
-            return false;
-        }
-        self.active_transitions.remove(control_id);
-        true
-    }
-
-    fn clear(&mut self, control_id: &'static str) {
-        self.active_transitions.remove(control_id);
-    }
-
-    fn is_active_for(&self, control_id: &'static str, active_index: usize) -> bool {
-        self.active_transitions
-            .get(control_id)
-            .is_some_and(|transition| transition.target_index == active_index)
-    }
-
-    fn transition_for(
-        &self,
-        control_id: &'static str,
-        active_index: usize,
-    ) -> Option<(u64, Option<f32>)> {
-        self.active_transitions
-            .get(control_id)
-            .filter(|transition| transition.target_index == active_index)
-            .map(|transition| (transition.generation, transition.vertical_offset_y))
-    }
-
-    fn previous_index_for(&self, control_id: &'static str, active_index: usize) -> Option<usize> {
-        self.active_transitions
-            .get(control_id)
-            .filter(|transition| transition.target_index == active_index)
-            .and_then(|transition| transition.previous_index)
-    }
-}
+pub(super) use oxideterm_gpui_ui::motion::UserSegmentedControlMotionState;
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn begin_user_segmented_control_transition(
@@ -212,15 +114,6 @@ impl WorkspaceApp {
             .is_active_for(control_id, active_index)
     }
 
-    pub(in crate::workspace) fn segmented_control_user_transition(
-        &self,
-        control_id: &'static str,
-        active_index: usize,
-    ) -> Option<(u64, Option<f32>)> {
-        self.segmented_control_user_motion
-            .transition_for(control_id, active_index)
-    }
-
     pub(in crate::workspace) fn segmented_control_user_previous_index(
         &self,
         control_id: &'static str,
@@ -234,6 +127,116 @@ impl WorkspaceApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct SelectionRows {
+        motions: UserSegmentedControlMotionState,
+        index: usize,
+        tokens: ThemeTokens,
+    }
+
+    impl Render for SelectionRows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(200.0))
+                .flex()
+                .flex_col()
+                .children((0..4).map(|index| {
+                    div().id(index).h(px(40.0)).w_full().relative().when(
+                        index == self.index,
+                        |row| {
+                            row.child(
+                                self.motions.render_vertical(
+                                    SETTINGS_NAVIGATION_ID,
+                                    index,
+                                    &self.tokens,
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .debug_selector(|| "row-selection".into()),
+                                ),
+                            )
+                        },
+                    )
+                }))
+        }
+    }
+
+    #[gpui::test]
+    fn vertical_selection_preserves_visual_position_across_row_reparenting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (view, cx) = cx.add_window_view(|_, _| SelectionRows {
+            motions: Default::default(),
+            index: 0,
+            tokens: oxideterm_theme::default_tokens(),
+        });
+        cx.simulate_resize(gpui::size(px(300.0), px(300.0)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            view.index = 3;
+            view.motions
+                .begin_with_vertical_offset(SETTINGS_NAVIGATION_ID, 3, Some(-120.0));
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let before = cx.debug_bounds("row-selection").unwrap().top();
+        assert!((f32::from(before) - 71.3).abs() <= 0.6);
+        view.update(cx, |view, cx| {
+            view.index = 1;
+            view.motions
+                .begin_with_vertical_offset(SETTINGS_NAVIGATION_ID, 1, Some(80.0));
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(cx.debug_bounds("row-selection").unwrap().top(), before);
+        cx.executor().advance_clock(Duration::from_millis(220));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(cx.debug_bounds("row-selection").unwrap().top(), px(40.0));
+        assert_eq!(
+            cx.debug_bounds("row-selection").unwrap().size.height,
+            px(40.0)
+        );
+        for profile in [
+            oxideterm_theme::UiMotionProfile::Reduced,
+            oxideterm_theme::UiMotionProfile::Off,
+        ] {
+            view.update(cx, |view, cx| {
+                let offset = (view.index as f32 - 3.0) * 40.0;
+                view.index = 3;
+                view.motions
+                    .begin_with_vertical_offset(SETTINGS_NAVIGATION_ID, 3, Some(offset));
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.executor().advance_clock(Duration::from_millis(25));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            view.update(cx, |view, cx| {
+                view.tokens.apply_motion(profile);
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(cx.debug_bounds("row-selection").unwrap().top(), px(120.0));
+            view.update(cx, |view, cx| {
+                view.tokens
+                    .apply_motion(oxideterm_theme::UiMotionProfile::Normal);
+                view.index = 0;
+                view.motions
+                    .begin_with_vertical_offset(SETTINGS_NAVIGATION_ID, 0, Some(120.0));
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(
+                cx.debug_bounds("row-selection").unwrap().top(),
+                px(120.0),
+                "{profile:?} must clear old travel"
+            );
+            cx.executor().advance_clock(Duration::from_millis(220));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(cx.debug_bounds("row-selection").unwrap().top(), px(0.0));
+        }
+    }
 
     #[test]
     fn stale_or_cleared_generations_cannot_finish_newer_transitions() {
@@ -255,27 +258,6 @@ mod tests {
         assert_ne!(cleared_generation, replacement_generation);
         assert!(!state.finish(AI_SETTINGS_SWITCHER_ID, cleared_generation));
         assert!(state.is_active_for(AI_SETTINGS_SWITCHER_ID, 2));
-    }
-
-    #[test]
-    fn transitions_are_bounded_per_control_and_target() {
-        let mut state = UserSegmentedControlMotionState::default();
-        state.begin_with_vertical_offset(CLOUD_SYNC_SWITCHER_ID, 1, None);
-
-        assert!(state.is_active_for(CLOUD_SYNC_SWITCHER_ID, 1));
-        assert!(!state.is_active_for(CLOUD_SYNC_SWITCHER_ID, 2));
-        state.clear(CLOUD_SYNC_SWITCHER_ID);
-
-        for target_index in 0..1_000 {
-            state.begin_with_vertical_offset(PLUGIN_MANAGER_SWITCHER_ID, target_index, None);
-        }
-
-        assert_eq!(state.active_transitions.len(), 1);
-        assert!(state.is_active_for(PLUGIN_MANAGER_SWITCHER_ID, 999));
-        assert_eq!(
-            state.transition_for(PLUGIN_MANAGER_SWITCHER_ID, 999),
-            Some((state.next_generation, None))
-        );
     }
 
     #[test]

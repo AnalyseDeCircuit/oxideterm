@@ -1,10 +1,18 @@
 mod acp;
+pub use acp::{CursorAskQuestion, CursorCreatePlan, CursorRequest, CursorResponseSender};
 pub mod agent;
 mod application_tools;
 mod chat;
+pub mod chat_tools;
 mod context_sanitizer;
 mod context_window;
+mod images;
 mod key_store;
+pub use images::{
+    AI_IMAGE_MAX_ATTACHMENTS, AI_IMAGE_MAX_BYTES, AI_IMAGE_MAX_PIXELS, AI_IMAGE_REQUEST_BYTES,
+    AiImageAttachment, AiImageInput, AiImageTokenEstimate, estimate_image_tokens, message_images,
+    model_image_input, prepare_image_attachment, prepare_image_history, set_message_images,
+};
 mod mcp;
 mod orchestrator;
 mod persistence;
@@ -23,9 +31,13 @@ pub mod stream_state;
 mod streaming;
 mod suggestions;
 mod target_projection;
+pub mod terminal_observation;
+pub mod tool_loop;
 mod tool_protocol;
-mod tool_result_protocol;
+pub mod tool_resources;
+pub mod tool_result_protocol;
 mod types;
+pub mod web;
 
 pub use acp::{
     AcpAgentRuntime, AcpAuthMethod, AcpAuthMethodKind, AcpClientEvent, AcpClientEventSender,
@@ -48,12 +60,12 @@ pub use acp::{
     acp_terminal_create_spec, acp_terminal_created_response, acp_terminal_not_found_error,
     acp_terminal_output_request_id, acp_terminal_output_response, acp_wait_terminal_request_id,
     acp_wait_terminal_response, ai_message_backend_provenance, build_acp_conversation_handoff,
-    build_acp_initialize_request, build_acp_stdio_launcher, build_sdk_acp_agent,
-    discover_acp_session_config_options, initialize_acp_agent, next_acp_file_review_id,
-    next_acp_terminal_id, resolve_acp_read_text_file_request,
-    resolve_acp_terminal_working_directory, resolve_acp_write_text_file_request,
-    resolve_acp_write_text_file_target, store_ai_message_backend_provenance,
-    with_acp_agent_runtime, with_acp_agent_runtime_events, write_acp_validated_text_file,
+    build_acp_initialize_request, build_acp_stdio_launcher, discover_acp_session_config_options,
+    initialize_acp_agent, next_acp_file_review_id, next_acp_terminal_id,
+    resolve_acp_read_text_file_request, resolve_acp_terminal_working_directory,
+    resolve_acp_write_text_file_request, resolve_acp_write_text_file_target,
+    store_ai_message_backend_provenance, with_acp_agent_runtime, with_acp_agent_runtime_events,
+    write_acp_validated_text_file,
 };
 pub use chat::{ai_conversation_turn_count, apply_chat_request_overrides, generate_chat_title};
 pub use context_sanitizer::{
@@ -137,6 +149,7 @@ pub use responses_state::{
     append_responses_round, has_responses_history, responses_round_state, scope_responses_history,
 };
 pub use runtime_context::{
+    AiRunCommandOwner, AiRuntimeAuthority, AiSftpRuntimeOwner, RUNTIME_CONTEXT_MESSAGE_ID,
     RuntimeCapability, RuntimeCapabilityRegistry, RuntimeContextError, RuntimeContextSnapshot,
     RuntimeHandleId, RuntimeHandleProjection, RuntimeOwnerGeneration, RuntimeOwnerKey,
     RuntimeOwnerKind, RuntimeOwnerRegistration, RuntimeRegistryEpoch, RuntimeRevocationReason,
@@ -160,7 +173,7 @@ pub use slash::{
     resolve_ai_slash_command, slash_task_system_prompt,
 };
 pub use stream_state::*;
-pub use streaming::{stream_chat_completion, stream_error_label};
+pub use streaming::{stream_chat_completion, stream_error_http_status, stream_error_label};
 pub use suggestions::{
     AiSuggestionParseResult, ai_has_partial_suggestions_block, ai_visible_suggestion_content,
     parse_ai_suggestions,

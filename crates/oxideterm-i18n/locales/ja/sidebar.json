@@ -1,5 +1,27 @@
 {
   "sidebar": {
+    "background_tasks": {
+      "summary": "バックグラウンドタスク：{{count}}",
+      "search": "バックグラウンドタスクを検索…",
+      "transferring": "転送中",
+      "reconnecting": "再接続中"
+    },
+    "tab_scope": {
+      "show_all": "すべて表示",
+      "count_all": "· {{total}}",
+      "count_filtered": "· {{visible}}/{{total}}",
+      "all_tooltip": "このウィンドウの全 {{total}} 個のタブを表示します。",
+      "filtered_tooltip": "「{{scope}}」のタブのみ表示中（{{visible}}/{{total}}）。他のタブも開いたままです。",
+      "all": "すべてのタブ",
+      "global": "共通ページ",
+      "local": "ローカルターミナル",
+      "connection": "接続",
+      "empty": "この範囲にタブはありません",
+      "search": "タブの範囲を検索…",
+      "categories": "カテゴリ",
+      "connections": "接続",
+      "hint": "↑↓ 選択 · Enter 切り替え · Esc キャンセル"
+    },
     "search": {
       "title": "セッションを検索",
       "placeholder": "セッションを検索…",
@@ -13,6 +35,7 @@
       "connected_first": "接続中を優先"
     },
     "actions": {
+      "enter_zen": "禅モードに入る",
       "expand": "サイドバーを展開",
       "collapse": "サイドバーを折りたたむ",
       "new_local_terminal": "新規ローカルターミナル",
@@ -41,22 +64,23 @@
       "import_tooltip": ".oxideファイルからインポート",
       "export_tooltip": ".oxideファイルにエクスポート",
       "host_tools": "ホストツール",
+      "more_tools": "その他のツール",
       "knowledge": "ナレッジベース",
       "host_monitor": "監視",
       "gpu": "GPU / NPU",
       "processes": "プロセス",
       "services": "サービス",
       "logs": "ログ",
-      "tmux": "tmux",
+      "tmux": "端末マルチプレクサ",
       "docker": "Docker",
-      "tmux_management": "tmux 管理",
+      "tmux_management": "端末マルチプレクサ",
       "docker_management": "Docker 管理",
       "session_manager": "セッションマネージャー",
       "open_session_manager": "セッションマネージャーを開く",
       "plugins": "プラグイン",
       "activity": "アクティビティ",
-      "event_log": "イベントログ",
-      "notifications": "通知",
+      "event_log": "監査",
+      "notifications": "通知と監査",
       "saved_connections": "保存済み接続",
       "forwarding": "ポート転送",
       "ports": "ポート",
@@ -65,18 +89,30 @@
       "packages": "パッケージ"
     },
     "tooltips": {
+      "select_sessions": "セッションノードを選択",
+      "switch_to_light": "ライトテーマに切り替え",
+      "switch_to_dark": "ダークテーマに切り替え",
       "settings": "設定",
       "ai_hint": "OxideSens",
+      "ai_disabled": "OxideSens（無効 — クリックで設定案内を表示）",
+      "host_tool_local_target": "{{tool}}（{{target}}）",
       "switch_tree": "ツリービューに切替",
-      "switch_focus": "フォーカスビューに切替",
+      "switch_host": "ホストビューに切り替え",
       "new_connection": "新規接続",
+      "open_in_tab": "タブで開く",
+      "sort": "並べ替え",
       "lock_app": "OxideTerm をロック",
       "setup_app_lock": "アプリロックを設定",
-      "collapse": "折りたたむ"
+      "collapse": "折りたたむ",
+      "select_connections": "接続を選択"
     },
     "active_sessions": "アクティブなセッション",
+    "active_session_count": "アクティブなセッション：{{count}}",
     "no_sessions": "セッションなし",
     "add_new_connection": "+ をクリックして新しい接続を追加",
+    "host_connection": {
+      "local_machine": "このコンピューター"
+    },
     "host_gpu": {
       "count_suffix": "アクセラレーター",
       "refresh_interval": "2 秒ごとに更新",
@@ -85,11 +121,35 @@
       "unsupported": "このオペレーティングシステムでは GPU / NPU の監視をサポートしていません。",
       "no_devices": "対応する GPU / NPU デバイスが見つかりません。",
       "error": "GPU / NPU の照会に失敗しました：{{error}}",
-      "actions": { "refresh": "GPU / NPU データを更新" },
-      "summary": { "utilization": "平均使用率", "memory": "デバイスメモリ", "temperature": "最高温度", "power": "合計消費電力" },
-      "columns": { "device": "デバイス", "utilization": "使用率", "memory": "メモリ" },
-      "details": { "uuid": "UUID", "driver": "ドライバー", "performance_state": "性能状態", "health": "健康状態", "temperature": "温度", "power": "消費電力", "fan": "ファン" },
-      "processes": { "title": "計算プロセス", "empty": "このデバイスを使用している計算プロセスはありません。" }
+      "actions": {
+        "refresh": "GPU / NPU データを更新"
+      },
+      "summary": {
+        "utilization": "平均使用率",
+        "memory": "デバイスメモリ",
+        "shared_memory": "使用中の共有メモリ",
+        "temperature": "最高温度",
+        "power": "合計消費電力"
+      },
+      "columns": {
+        "device": "デバイス",
+        "utilization": "使用率",
+        "memory": "メモリ"
+      },
+      "details": {
+        "uuid": "UUID",
+        "driver": "ドライバー",
+        "performance_state": "性能状態",
+        "health": "健康状態",
+        "temperature": "温度",
+        "power": "消費電力",
+        "fan": "ファン"
+      },
+      "processes": {
+        "unavailable": "このデバイスではプロセス別の使用状況を取得できません。",
+        "title": "計算プロセス",
+        "empty": "このデバイスを使用している計算プロセスはありません。"
+      }
     },
     "host_processes": {
       "search_placeholder": "プロセスを検索...",
@@ -149,12 +209,15 @@
       }
     },
     "host_docker": {
+      "daemon_unavailable": "Docker が起動していないか、接続できません。Docker サービスの状態を確認してから再試行してください。",
       "search_placeholder": "コンテナを検索...",
       "count_suffix": "コンテナ",
       "sampling": "Docker コンテナを取得中...",
       "empty": "一致するコンテナはありません",
       "unavailable": "このホストでは Docker を利用できません。",
       "error": "Docker コマンドに失敗しました: {{error}}",
+      "incomplete": "コンテナ一覧を完全に取得できませんでした。更新して再試行してください。",
+      "output_limit": "ホストのデータ取得が出力上限を超えたため、コンテナ一覧を読み込めませんでした。",
       "columns": {
         "container": "コンテナ / イメージ",
         "image": "イメージ",
@@ -334,8 +397,99 @@
         "unknown_error": "不明なエラー"
       }
     },
+    "multiplexer": {
+      "refresh": "セッションを更新",
+      "open": "端末を開く",
+      "focus": "フォーカス",
+      "new_workspace": "ワークスペースを作成",
+      "new_tab": "タブを作成",
+      "split": "ペインを分割",
+      "loading": "読み込み中…",
+      "empty": "一致するセッションはありません",
+      "unavailable": "選択したホストにこのマルチプレクサはインストールされていません。",
+      "failed": "コマンドが失敗しました。バージョンとセッションの状態を確認してください。",
+      "server_not_running": "マルチプレクサのサーバーが実行されていません。アタッチボタンで起動してください。",
+      "sampling": "マルチプレクサのセッションを取得中…",
+      "error": "マルチプレクサのコマンドが失敗しました: {{error}}",
+      "sessions_title": "セッション",
+      "search_empty": "一致する項目はありません",
+      "search_child_empty": "このセッションに一致する項目はありません",
+      "workspace_empty": "このセッションにワークスペースはありません",
+      "last_refreshed": "更新",
+      "attach_title": "マルチプレクサ",
+      "focused": "フォーカス",
+      "restore_error": "復元エラー",
+      "orphan_agent": "未リンクのエージェント",
+      "row_space": "ワークスペース",
+      "row_tab": "タブ",
+      "row_pane": "ペイン",
+      "tabs_suffix": "タブ",
+      "tabs_suffix_one": "タブ",
+      "panes_suffix": "ペイン",
+      "panes_suffix_one": "ペイン",
+      "status": {
+        "working": "実行中",
+        "blocked": "ブロック中",
+        "idle": "待機",
+        "done": "完了",
+        "unknown": "不明"
+      },
+      "actions": {
+        "refresh": "更新",
+        "agent_attach": "エージェントにアタッチ",
+        "session_attach": "セッションにアタッチ",
+        "session_stop": "セッションを停止",
+        "session_delete": "セッションを削除",
+        "new_session": "新規セッション",
+        "new_workspace": "新しいワークスペース",
+        "rename": "名前変更",
+        "close": "閉じる",
+        "send": "コマンドを実行",
+        "read": "出力を読む"
+      },
+      "confirm": {
+        "title": "マルチプレクサの操作の確認",
+        "cancel": "キャンセル",
+        "run": "確認",
+        "close_workspace": "セッション {{session}} 内のワークスペース {{name}}（{{target}}）を閉じますか？内部のすべてのタブとペインが停止します。",
+        "close_tab": "セッション {{session}} 内のタブ {{name}}（{{target}}）を閉じますか？その中のすべてのペインが停止します。",
+        "close_pane": "セッション {{session}} 内のペイン {{name}}（{{target}}）を閉じますか？内部の作業が停止します。",
+        "stop_session": "セッション {{name}} を停止しますか？セッション内のすべてのワークスペースとエージェントが停止します。",
+        "delete_session": "停止中のセッション {{name}} を削除しますか？保存された状態が削除されます。"
+      },
+      "inputs": {
+        "new_session": "新規セッション",
+        "new_session_hint": "セッション名",
+        "new_workspace": "新しいワークスペース",
+        "new_workspace_hint": "名前 [/リモートパス]",
+        "rename_workspace": "ワークスペース名を変更",
+        "rename_tab": "タブ名を変更",
+        "rename_pane": "ペイン名を変更",
+        "rename_hint": "新しい名前",
+        "run_pane": "ペインでコマンドを実行",
+        "run_pane_hint": "ペインに入力するコマンド",
+        "error_required": "先に値を入力してください。",
+        "error_rejected": "マルチプレクサがこの値を拒否しました。"
+      },
+      "read": {
+        "title": "出力: {{pane}}",
+        "loading": "出力を読み込み中…",
+        "empty": "出力はありません。",
+        "close": "閉じる"
+      },
+      "toast": {
+        "snapshot_already_running": "マルチプレクサのスナップショットはすでに読み込み中です。",
+        "connection_missing": "選択した接続は利用できなくなりました。",
+        "action_already_running": "マルチプレクサの操作が既に実行中です。",
+        "action_failed": "マルチプレクサの操作に失敗しました。",
+        "action_succeeded": "マルチプレクサの操作が完了しました: {{target}}。",
+        "read_already_running": "ペイン出力はすでに読み込み中です。",
+        "read_failed": "ペイン出力の読み込みに失敗しました。",
+        "attach_opened": "ターミナルでマルチプレクサを開きました。"
+      }
+    },
     "host_tmux": {
-      "search_placeholder": "tmux を検索...",
+      "search_placeholder": "セッションを検索…",
       "count_suffix": "件のセッション",
       "loading": "tmux セッションを読み込み中...",
       "empty": "一致する tmux セッションはありません",
@@ -554,6 +708,8 @@
       "actions": {
         "refresh": "ポートを更新",
         "diagnostic": "診断ターミナルを開く",
+        "kill_process": "プロセスを停止",
+        "copy_kill_command": "停止コマンドをコピー",
         "copy_endpoint": "アドレスをコピー",
         "jump_process": "プロセスを検索"
       },
@@ -567,6 +723,7 @@
         "exec_terminal_missing": "診断に使える SSH ターミナル経路がありません。",
         "diagnostic_opened": "ポート診断を開きました。",
         "copied_endpoint": "{{endpoint}} をコピーしました。",
+        "kill_command_copied": "コピーしました: {{command}}",
         "partial_support": "{{os}} ではポート検査は部分対応です。",
         "unknown_error": "不明なポートスキャンエラーです。"
       }
@@ -677,7 +834,8 @@
         "dnf": "dnf",
         "yum": "yum",
         "pacman": "pacman",
-        "brew": "Homebrew"
+        "brew": "Homebrew",
+        "winget": "winget"
       },
       "columns": {
         "package": "パッケージ",
@@ -699,8 +857,16 @@
       },
       "actions": {
         "refresh": "パッケージを更新",
+        "uninstall": "パッケージを削除",
+        "upgrade": "パッケージをアップグレード",
         "inspect": "パッケージ詳細を開く",
+        "copy_id": "パッケージ ID をコピー",
         "copy_name": "パッケージ名をコピー"
+      },
+      "confirm": {
+        "uninstall_title": "パッケージを削除",
+        "uninstall_description": "{{name}} を削除しますか? winget がこのホストから削除します。",
+        "uninstall": "削除"
       },
       "inspect_title": "パッケージ詳細",
       "toast": {
@@ -713,16 +879,39 @@
         "inspect_unsupported": "{{manager}} のパッケージ詳細コマンドはまだ対応していません。",
         "inspect_opened": "{{name}} の詳細を開きました。",
         "copied_name": "{{name}} をコピーしました。",
+        "copied_id": "{{id}} をコピーしました。",
+        "uninstall_opened": "ターミナルで {{name}} を削除しています。",
+        "uninstall_unsupported": "{{manager}} による削除はサポートされていません。",
+        "upgrade_opened": "{{name}} を更新しています。",
+        "upgrade_unsupported": "{{manager}} パッケージの更新はまだサポートされていません。",
         "partial_support": "{{os}} のパッケージ検査は読み取り専用対応です。",
         "unknown_error": "不明なパッケージスキャンエラーです。"
       }
     }
   },
   "sessions": {
+    "selection": {
+      "count": "選択中 {{count}} / {{total}}",
+      "select_all": "すべて選択",
+      "remove": "削除",
+      "exit": "終了"
+    },
+    "remove": {
+      "title": "セッションノードを削除",
+      "body": "{{count}} 個のアクティブなセッションを閉じます。",
+      "warning": "この操作は元に戻せません。対象セッションのスクロールバックは破棄されます。"
+    },
+    "menu": {
+      "remove_selected": "選択したセッションを削除（{{count}}）",
+      "remove_others": "他のセッションを削除（{{count}}）",
+      "remove_inactive": "非アクティブを削除（{{count}}）"
+    },
     "tree": {
+      "terminal": "ターミナル #{{number}}",
       "no_sessions": "セッションなし",
       "click_to_add": "+ をクリックして新しい接続を追加",
       "actions": {
+        "open_session": "セッションを開く",
         "new_terminal": "新しいターミナル",
         "sftp": "SFTP",
         "disconnect": "切断",
@@ -736,17 +925,6 @@
         "connect": "接続",
         "save_as_connection": "接続として保存..."
       }
-    },
-    "focused_list": {
-      "all_servers": "すべてのサーバー",
-      "child": "子",
-      "children": "子",
-      "no_child_nodes": "このノードには子ノードがありません",
-      "no_servers": "サーバーがまだありません",
-      "add_by_drilling": "ドリルダウンして子ノードを追加できます",
-      "click_to_add": "+をクリックして新しい接続を追加",
-      "terminal": "ターミナル #{{number}}",
-      "close_terminal": "ターミナルを閉じる"
     },
     "actions": {
       "connect": "接続",
@@ -769,10 +947,6 @@
       "not_found": "保存済み接続が見つかりません。",
       "missing_credentials": "この保存済み接続には接続に必要な認証情報がありません。",
       "materialize_failed": "保存済み接続をセッションツリーに追加できませんでした。"
-    },
-    "breadcrumb": {
-      "back_to_root": "ルートビューに戻る",
-      "all_servers": "すべてのサーバー"
     }
   }
 }

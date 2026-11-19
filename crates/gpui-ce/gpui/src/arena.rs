@@ -85,6 +85,9 @@ pub struct Arena {
     current_chunk_index: usize,
     chunk_size: NonZeroUsize,
     scope_depth: usize,
+    low_usage_clears: usize,
+    recent_chunks: usize,
+    recent_elements: usize,
 }
 
 impl Drop for Arena {
@@ -103,6 +106,9 @@ impl Arena {
             current_chunk_index: 0,
             chunk_size,
             scope_depth: 0,
+            low_usage_clears: 0,
+            recent_chunks: 0,
+            recent_elements: 0,
         }
     }
 
@@ -148,6 +154,8 @@ impl Arena {
     }
 
     fn force_clear(&mut self) {
+        let used_chunks = self.current_chunk_index + 1;
+        let used_elements = self.elements.len();
         self.valid.set(false);
         self.valid = Rc::new(Cell::new(true));
         self.elements.clear();
@@ -155,6 +163,28 @@ impl Arena {
             self.chunks[chunk_index].reset();
         }
         self.current_chunk_index = 0;
+        // Keep normal frame capacity warm, but retire a transient large page
+        // after sustained lower demand. Only completed outer scopes reach here.
+        if self.chunks.len() > used_chunks.saturating_mul(2)
+            || self.elements.capacity() > used_elements.saturating_mul(4).max(1024)
+        {
+            self.low_usage_clears += 1;
+            self.recent_chunks = self.recent_chunks.max(used_chunks);
+            self.recent_elements = self.recent_elements.max(used_elements);
+            if self.low_usage_clears >= 32 {
+                self.chunks
+                    .truncate(self.recent_chunks.saturating_mul(2).max(1));
+                self.elements
+                    .shrink_to(self.recent_elements.saturating_mul(2));
+                self.low_usage_clears = 0;
+                self.recent_chunks = 0;
+                self.recent_elements = 0;
+            }
+        } else {
+            self.low_usage_clears = 0;
+            self.recent_chunks = 0;
+            self.recent_elements = 0;
+        }
     }
 
     #[inline(always)]
@@ -172,29 +202,11 @@ impl Arena {
         }
 
         let layout = alloc::Layout::new::<T>();
-        let mut current_chunk = &mut self.chunks[self.current_chunk_index];
+        let current_chunk = &mut self.chunks[self.current_chunk_index];
         let ptr = if let Some(ptr) = current_chunk.allocate(layout) {
             ptr.as_ptr()
         } else {
-            self.current_chunk_index += 1;
-            if self.current_chunk_index >= self.chunks.len() {
-                self.chunks.push(Chunk::new(self.chunk_size));
-                assert_eq!(self.current_chunk_index, self.chunks.len() - 1);
-                log::trace!(
-                    "increased element arena capacity to {}kb",
-                    self.capacity() / 1024,
-                );
-            }
-            current_chunk = &mut self.chunks[self.current_chunk_index];
-            if let Some(ptr) = current_chunk.allocate(layout) {
-                ptr.as_ptr()
-            } else {
-                panic!(
-                    "Arena chunk_size of {} is too small to allocate {} bytes",
-                    self.chunk_size,
-                    layout.size()
-                );
-            }
+            self.allocate_next_chunk(layout)
         };
 
         unsafe { inner_writer(ptr.cast(), f) };
@@ -206,6 +218,29 @@ impl Arena {
         ArenaBox {
             ptr: ptr.cast(),
             valid: self.valid.clone(),
+        }
+    }
+
+    #[inline(never)]
+    fn allocate_next_chunk(&mut self, layout: alloc::Layout) -> *mut u8 {
+        self.current_chunk_index += 1;
+        if self.current_chunk_index >= self.chunks.len() {
+            self.chunks.push(Chunk::new(self.chunk_size));
+            assert_eq!(self.current_chunk_index, self.chunks.len() - 1);
+            log::trace!(
+                "increased element arena capacity to {}kb",
+                self.capacity() / 1024,
+            );
+        }
+        let current_chunk = &mut self.chunks[self.current_chunk_index];
+        if let Some(pointer) = current_chunk.allocate(layout) {
+            pointer.as_ptr()
+        } else {
+            panic!(
+                "Arena chunk_size of {} is too small to allocate {} bytes",
+                self.chunk_size,
+                layout.size()
+            );
         }
     }
 }
@@ -307,6 +342,31 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "manual transient element capacity and reuse benchmark"]
+    fn arena_memory_lifecycle() {
+        let mut arena = Arena::new(1024 * 1024);
+        let start = std::time::Instant::now();
+        for _ in 0..16_384 {
+            std::hint::black_box(arena.alloc(|| [7u8; 4096]));
+        }
+        let peak = arena.capacity();
+        arena.clear();
+        let large_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let start = std::time::Instant::now();
+        for _ in 0..120 {
+            for _ in 0..16 {
+                std::hint::black_box(arena.alloc(|| [9u8; 4096]));
+            }
+            arena.clear();
+        }
+        eprintln!(
+            "ARENA_MEMORY peak={peak} idle={} large_ms={large_ms:.3} small_frames_ms={:.3}",
+            arena.capacity(),
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+
+    #[test]
     fn test_arena_alignment() {
         let mut arena = Arena::new(256);
         let x1 = arena.alloc(|| 1u8);
@@ -374,6 +434,24 @@ mod tests {
         arena.end_scope();
         arena.clear();
         assert_eq!(drops.get(), 2);
+        for _ in 0..64 {
+            arena.alloc(|| [1u8; 1024]);
+        }
+        arena.clear();
+        let peak = arena.capacity();
+        for _ in 0..64 {
+            arena.begin_scope();
+            let value = arena.alloc(|| 123u64);
+            arena.clear();
+            assert_eq!(*value, 123);
+            arena.end_scope();
+            arena.clear();
+        }
+        assert!(
+            arena.capacity() < peak / 2,
+            "cold blocks survived completed frames"
+        );
+        assert_eq!(*arena.alloc(|| 456u64), 456);
     }
 
     #[test]

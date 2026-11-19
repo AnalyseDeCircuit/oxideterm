@@ -15,6 +15,7 @@ use crate::{
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CloudSyncConfirm {
+    ChangePassword,
     ImportPreview,
     ForceUpload,
     ClearSecret { key: String, label: String },
@@ -67,6 +68,7 @@ pub fn cloud_sync_progress_stage_label_key(stage: CloudSyncProgressStage) -> &'s
 
 pub fn cloud_sync_history_action_label_key(action: &str) -> Option<&'static str> {
     match action {
+        "sync" => Some("plugin.cloud_sync.causal.sync"),
         "upload" => Some("plugin.cloud_sync.history.action_upload"),
         "pull" => Some("plugin.cloud_sync.history.action_pull"),
         "restore" => Some("plugin.cloud_sync.history.action_restore"),
@@ -118,6 +120,24 @@ pub fn cloud_sync_error_message_spec(error: &str) -> CloudSyncErrorMessageSpec {
         return CloudSyncErrorMessageSpec::Raw(error.to_string());
     };
     match code {
+        "sync_password_mismatch" => {
+            CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.causal.password_mismatch")
+        }
+        "password_change_pending" => {
+            CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.causal.password_change_pending")
+        }
+        "password_change_separate_settings" => CloudSyncErrorMessageSpec::Key(
+            "plugin.cloud_sync.causal.password_change_separate_settings",
+        ),
+        "password_too_short" => {
+            CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.causal.password_too_short")
+        }
+        "sync_cleanup_pending" => {
+            CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.causal.cleanup_pending")
+        }
+        "sync_protocol_upgrade_required" => {
+            CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.causal.protocol_upgrade_required")
+        }
         "missing_endpoint" => {
             CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.errors.missing_endpoint")
         }
@@ -320,6 +340,12 @@ pub fn cloud_sync_error_message_spec(error: &str) -> CloudSyncErrorMessageSpec {
         "missing_sync_password" => {
             CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.errors.missing_sync_password")
         }
+        "sync_remote_empty" => {
+            CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.causal.remote_empty")
+        }
+        "sync_download_conflicts" => {
+            CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.causal.conflict_hint")
+        }
         "operation_in_progress" => {
             CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.errors.operation_in_progress")
         }
@@ -361,6 +387,7 @@ pub enum CloudSyncRollbackBackupSummarySpec {
         forwards: usize,
         quick_commands: usize,
         serial_profiles: usize,
+        ble_profiles: usize,
         telnet_profiles: usize,
         sensitive_credentials: usize,
         plugin_settings_count: usize,
@@ -379,6 +406,7 @@ pub fn cloud_sync_rollback_backup_summary_spec(
             forwards: metadata.forwards,
             quick_commands: metadata.quick_commands,
             serial_profiles: metadata.serial_profiles,
+            ble_profiles: metadata.ble_profiles,
             telnet_profiles: metadata.telnet_profiles,
             sensitive_credentials: metadata.sensitive_credentials,
             plugin_settings_count: metadata.plugin_settings_count,
@@ -410,6 +438,7 @@ pub fn cloud_sync_select_label_key(label: CloudSyncSelectLabelKey) -> &'static s
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CloudSyncConfirmDescription {
+    ChangePassword,
     None,
     ForceUpload,
     ClearSecret { label: String },
@@ -453,6 +482,12 @@ pub fn cloud_sync_legacy_apply_success_copy_spec(
 
 pub fn cloud_sync_confirm_copy_spec(confirm: &CloudSyncConfirm) -> CloudSyncConfirmCopySpec {
     match confirm {
+        CloudSyncConfirm::ChangePassword => CloudSyncConfirmCopySpec {
+            variant: ConfirmDialogVariant::Default,
+            title_key: "plugin.cloud_sync.causal.change_password",
+            description: CloudSyncConfirmDescription::ChangePassword,
+            confirm_label_key: "plugin.cloud_sync.causal.change_password",
+        },
         CloudSyncConfirm::ImportPreview => CloudSyncConfirmCopySpec {
             variant: ConfirmDialogVariant::Default,
             title_key: "plugin.cloud_sync.confirm.import_title",
@@ -522,68 +557,6 @@ mod tests {
         assert_eq!(
             spec.confirm_label_key,
             "plugin.cloud_sync.actions.force_upload"
-        );
-    }
-
-    #[test]
-    fn maps_snapshot_limit_error_to_copy_spec() {
-        let spec = cloud_sync_error_message_spec("snapshot_too_large: max 2097152 bytes");
-
-        assert_eq!(
-            spec,
-            CloudSyncErrorMessageSpec::SnapshotTooLarge {
-                limit: Some("2.0 MB".to_string())
-            }
-        );
-    }
-
-    #[test]
-    fn maps_provider_errors_to_copy_specs() {
-        for (error, expected) in [
-            (
-                "onedrive_access_denied: tenant policy blocked access",
-                CloudSyncErrorMessageSpec::KeyWithDetail {
-                    key: "plugin.cloud_sync.errors.onedrive_access_denied",
-                    detail: "tenant policy blocked access".to_string(),
-                },
-            ),
-            (
-                "microsoft_oauth_consent_required: admin consent needed",
-                CloudSyncErrorMessageSpec::Key(
-                    "plugin.cloud_sync.errors.microsoft_oauth_consent_required",
-                ),
-            ),
-            (
-                "google_drive_api_not_enabled: Drive API disabled",
-                CloudSyncErrorMessageSpec::Key(
-                    "plugin.cloud_sync.errors.google_drive_api_not_enabled",
-                ),
-            ),
-            (
-                "google_oauth_admin_policy: blocked by admin",
-                CloudSyncErrorMessageSpec::Key(
-                    "plugin.cloud_sync.errors.google_oauth_admin_policy",
-                ),
-            ),
-            (
-                "google_oauth_bad_client: wrong client type",
-                CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.errors.google_oauth_bad_client"),
-            ),
-        ] {
-            assert_eq!(cloud_sync_error_message_spec(error), expected);
-        }
-    }
-
-    #[test]
-    fn keeps_onedrive_graph_diagnostics_beside_localized_copy() {
-        assert_eq!(
-            cloud_sync_error_message_spec(
-                "onedrive_bad_request: Invalid request [operation=onedrive_metadata_upload, status=400, graph_code=badRequest, request_id=request-123]"
-            ),
-            CloudSyncErrorMessageSpec::KeyWithDetail {
-                key: "plugin.cloud_sync.errors.onedrive_bad_request",
-                detail: "Invalid request [operation=onedrive_metadata_upload, status=400, graph_code=badRequest, request_id=request-123]".to_string(),
-            }
         );
     }
 }

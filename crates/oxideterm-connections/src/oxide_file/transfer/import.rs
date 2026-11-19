@@ -94,6 +94,8 @@ fn apply_oxide_import_with_options_inner(
         })?
     };
     let EncryptedPayload {
+        mut plugin_profiles,
+        totp_credentials,
         connections,
         app_settings_json,
         quick_commands_json,
@@ -102,10 +104,18 @@ fn apply_oxide_import_with_options_inner(
         mosh_profiles_json,
         standalone_sftp_profiles_json,
         remote_desktop_profiles_json,
+        ble_profiles_json,
         plugin_settings,
-        portable_secrets,
+        mut portable_secrets,
         ..
     } = payload;
+    plugin_profiles.retain(|profile| {
+        options
+            .selected_names
+            .as_ref()
+            .is_none_or(|names| names.contains(&profile.name))
+    });
+    let plugin_plans = plan_plugin_import(store, &plugin_profiles, options.conflict_strategy)?;
 
     // Parse and validate every selected profile resource before preparing or
     // committing connections. This keeps a bad late archive section from
@@ -239,6 +249,29 @@ fn apply_oxide_import_with_options_inner(
             })?;
         }
     }
+    let ble_profiles_snapshot = ble_profiles_json
+        .as_deref()
+        .map(|snapshot_json| {
+            serde_json::from_str::<BleProfilesSyncSnapshot>(snapshot_json).map_err(|error| {
+                OxideFileError::InvalidFormat(format!(
+                    "Invalid BLE profiles snapshot in .oxide payload: {error}"
+                ))
+            })
+        })
+        .transpose()?;
+    if options.import_ble_profiles {
+        for profile in ble_profiles_snapshot
+            .as_ref()
+            .into_iter()
+            .flat_map(|snapshot| &snapshot.records)
+        {
+            profile.validate().map_err(|error| {
+                OxideFileError::InvalidFormat(format!(
+                    "Failed to validate BLE profiles from .oxide payload: {error}"
+                ))
+            })?;
+        }
+    }
     current_step += 1;
     report_progress("filtering_selection", current_step);
     let mut selected_connections =
@@ -264,6 +297,7 @@ fn apply_oxide_import_with_options_inner(
         mosh_profiles_json,
         standalone_sftp_profiles_json,
         remote_desktop_profiles_json,
+        ble_profiles_json,
         plugin_settings,
         portable_secrets: if options.import_portable_secrets {
             portable_secrets.clone()
@@ -312,11 +346,7 @@ fn apply_oxide_import_with_options_inner(
         let imported_connection_id = match action {
             PlannedImportAction::Skip => {
                 result.skipped += 1;
-                store
-                    .connections()
-                    .iter()
-                    .find(|existing| existing.name == conn.name)
-                    .map(|existing| existing.id.clone())
+                find_import_conflict(store, &conn).map(|existing| existing.id.clone())
             }
             PlannedImportAction::Import => {
                 let saved = encrypted_connection_to_saved(
@@ -360,7 +390,7 @@ fn apply_oxide_import_with_options_inner(
                 Some(imported_id)
             }
             PlannedImportAction::Replace(existing_id) => {
-                let saved = encrypted_connection_to_saved(
+                let mut saved = encrypted_connection_to_saved(
                     store,
                     conn,
                     None,
@@ -374,6 +404,9 @@ fn apply_oxide_import_with_options_inner(
                     result.forward_records.extend(saved.1);
                     result.forward_replace_owner_ids.push(existing_id.clone());
                 }
+                saved.0.options.pre_connect_command = store
+                    .get(&existing_id)
+                    .and_then(|local| local.options.pre_connect_command.clone());
                 connections_to_save.push(saved.0);
                 result.imported += 1;
                 result.replaced += 1;
@@ -437,9 +470,55 @@ fn apply_oxide_import_with_options_inner(
     // owner state before the first write. Secret-bearing connection upserts run
     // last, leaving no fallible archive stage after credentials are committed.
     let checkpoint = store.create_checkpoint()?;
+    let mut credential_selection = crate::CredentialSyncSelection {
+        totp_ids: connections_to_save
+            .iter()
+            .flat_map(|p| {
+                p.options.totp_credential_id.iter().cloned().chain(
+                    p.proxy_chain.iter().filter_map(|h| h.totp_credential_id.clone()),
+                ).chain(
+                    p.privilege_credentials
+                        .iter()
+                        .filter_map(|credential| credential.totp_credential_id.clone()),
+                )
+            })
+            .collect(),
+        connection_ids: connections_to_save.iter().map(|p| p.id.clone()).collect(),
+        ..Default::default()
+    };
+    let mut prepared_credentials = None;
     let apply_result = (|| {
         current_step += 1;
         report_progress("saving_config", current_step);
+        let plugin_ids =
+            stage_plugin_connections(store, plugin_profiles, plugin_plans, &mut result)?;
+        credential_selection.plugin_connection_ids = plugin_ids.values().cloned().collect();
+        if options.import_portable_secrets && !plugin_ids.is_empty() {
+            for secret in portable_secrets
+                .iter_mut()
+                .filter(|secret| crate::is_profile_credential(secret))
+            {
+                let mut target: crate::CredentialTarget = serde_json::from_str(&secret.id)
+                    .map_err(|_| {
+                        OxideFileError::InvalidFormat("Invalid portable credential target".into())
+                    })?;
+                if let crate::CredentialOwner::PluginConnection(id) = &mut target.owner {
+                    if let Some(imported) = plugin_ids.get(id) {
+                        *id = imported.clone();
+                        let remapped = serde_json::to_string(&target)?;
+                        // Deferred credential consumers must use the imported profile identity too.
+                        if let Some(deferred) = result
+                            .portable_secrets
+                            .iter_mut()
+                            .find(|entry| entry.id == secret.id && entry.kind == secret.kind)
+                        {
+                            deferred.id = remapped.clone();
+                        }
+                        secret.id = remapped;
+                    }
+                }
+            }
+        }
 
         if let Some(serial_profiles_snapshot) = serial_profiles_snapshot {
             let serial_profiles_count = serial_profiles_snapshot.records.len();
@@ -521,9 +600,84 @@ fn apply_oxide_import_with_options_inner(
                 result.skipped_remote_desktop_profiles = profile_count;
             }
         }
+        if let Some(ble_profiles_snapshot) = ble_profiles_snapshot {
+            let profile_count = ble_profiles_snapshot.records.len();
+            if options.import_ble_profiles {
+                result.imported_ble_profiles = store
+                    .apply_ble_profiles_snapshot(ble_profiles_snapshot)
+                    .map_err(|error| {
+                        OxideFileError::InvalidFormat(format!(
+                            "Failed to import BLE profiles from .oxide payload: {error}"
+                        ))
+                    })?;
+                result.skipped_ble_profiles =
+                    profile_count.saturating_sub(result.imported_ble_profiles);
+            } else {
+                result.skipped_ble_profiles = profile_count;
+            }
+        }
 
         current_step += 1;
         report_progress("applying_connections", current_step);
+        let credentials = totp_credentials
+            .into_iter()
+            .filter(|p| credential_selection.totp_ids.contains(&p.id))
+            .collect();
+        store.merge_totp_credentials(
+            credentials,
+            options.conflict_strategy == ImportConflictStrategy::Replace,
+        )?;
+        if options.import_portable_secrets && !options.defer_totp_secrets {
+            let secrets = portable_secrets
+                .iter()
+                .filter(|secret| {
+                    crate::is_profile_credential(secret)
+                        && serde_json::from_str::<crate::CredentialTarget>(&secret.id).is_ok_and(
+                            |target| {
+                                matches!(
+                                    target.owner,
+                                    crate::CredentialOwner::Totp(_)
+                                        | crate::CredentialOwner::PluginConnection(_)
+                                )
+                            },
+                        )
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            prepared_credentials = Some(store.prepare_profile_credentials(
+                &secrets,
+                &credential_selection,
+                &mut None,
+            )?);
+            result.portable_secrets.retain(|secret| {
+                !crate::is_profile_credential(secret)
+                    || !serde_json::from_str::<crate::CredentialTarget>(&secret.id).is_ok_and(
+                        |target| {
+                            matches!(
+                                target.owner,
+                                crate::CredentialOwner::Totp(_)
+                                    | crate::CredentialOwner::PluginConnection(_)
+                            )
+                        },
+                    )
+            });
+        }
+        let available_totp_ids = store
+            .totp_credentials()
+            .iter()
+            .map(|credential| credential.id.clone())
+            .collect::<HashSet<_>>();
+        for connection in &mut connections_to_save {
+            for credential in &mut connection.privilege_credentials {
+                if credential
+                    .totp_credential_id
+                    .as_deref()
+                    .is_some_and(|id| !available_totp_ids.contains(id))
+                {
+                    credential.totp_credential_id = None;
+                }
+            }
+        }
         store.upsert_imported_connections_and_managed_keys_transaction(
             connections_to_save,
             imported_managed_keys,
@@ -532,16 +686,44 @@ fn apply_oxide_import_with_options_inner(
     })();
 
     if let Err(import_error) = apply_result {
+        let secret_rollback = prepared_credentials
+            .take()
+            .map(|prepared| store.rollback_profile_credentials(prepared))
+            .transpose();
+        // Restore metadata even if protected-slot cleanup fails.
         return match store.restore_checkpoint(&checkpoint) {
-            Ok(()) => Err(import_error),
+            Ok(()) => {
+                secret_rollback?;
+                Err(import_error)
+            }
             Err(rollback_error) => Err(OxideFileError::Store(format!(
                 "Import transaction failed ({import_error}); the connection store checkpoint also could not be restored ({rollback_error:#})"
             ))),
         };
     }
 
+    if let Some(mut prepared) = prepared_credentials {
+        result.restored_profile_credentials += prepared.summary.restored;
+        result.cleared_profile_credentials += prepared.summary.cleared;
+        result.skipped_profile_credentials += prepared.summary.skipped;
+        // Durable metadata is already committed; cleanup retains failed references for retry.
+        let _ = store.commit_profile_credentials(&mut prepared);
+    }
+
     if options.import_portable_secrets {
         for secret in &portable_secrets {
+            if !options.defer_totp_secrets
+                && crate::is_profile_credential(secret)
+                && serde_json::from_str::<crate::CredentialTarget>(&secret.id).is_ok_and(|target| {
+                    matches!(
+                        target.owner,
+                        crate::CredentialOwner::Totp(_)
+                            | crate::CredentialOwner::PluginConnection(_)
+                    )
+                })
+            {
+                continue;
+            }
             if secret.kind == "ai_provider_key" && !secret.id.trim().is_empty() {
                 result.imported_portable_secrets += 1;
             } else {
@@ -712,6 +894,8 @@ fn encrypted_connection_to_saved(
     let credential_connection_id = id.clone();
     let forward_records = import_forwards(&id, conn.forwards);
     let mut options = conn.options;
+    // Imported files cannot opt in to local command execution.
+    options.pre_connect_command = None;
     options.jump_host = None;
     let now = Utc::now();
     Ok((
@@ -774,9 +958,31 @@ fn import_privilege_credentials(
             id: credential.id,
             connection_id: connection_id.to_string(),
             label: credential.label,
-            kind: credential.kind,
+            prompt_type: credential.prompt_type,
+            response_mode: credential.response_mode,
             username_hint: credential.username_hint,
             prompt_patterns: credential.prompt_patterns,
+            // An archive copy is scoped to one connection, so host-group
+            // patterns no longer add anything and must not leak across scopes.
+            host_patterns: Vec::new(),
+            second_factor_patterns: if credential.response_mode.waits_for_totp() {
+                credential.second_factor_patterns
+            } else {
+                Vec::new()
+            },
+            second_factor_user_hint: if credential.response_mode.waits_for_totp() {
+                credential.second_factor_user_hint
+            } else {
+                None
+            },
+            // TOTP seeds are merged before connections are written. A missing
+            // binding is cleared after the merge instead of consulting the
+            // pre-import store here.
+            totp_credential_id: if credential.response_mode.uses_totp() {
+                credential.totp_credential_id
+            } else {
+                None
+            },
             keychain_id: None,
             plaintext_secret: credential.secret.map(SecretString::from),
             enabled: credential.enabled,
@@ -803,6 +1009,7 @@ fn import_forwards(
             target_port: forward.target_port,
             description: forward.description,
             auto_start: forward.auto_start,
+            tunnel: forward.tunnel,
         })
         .collect()
 }
@@ -815,6 +1022,7 @@ fn import_proxy_hop(
     import_options: &OxideImportOptions,
 ) -> Result<SavedProxyHop, OxideFileError> {
     Ok(SavedProxyHop {
+        totp_credential_id: hop.totp_credential_id,
         host: hop.host,
         port: hop.port,
         username: hop.username,
@@ -866,11 +1074,16 @@ fn import_upstream_proxy_auth(auth: EncryptedUpstreamProxyAuth) -> SavedUpstream
 
 fn import_auth(
     store: &ConnectionStore,
-    auth: EncryptedAuth,
+    mut auth: EncryptedAuth,
     restored_managed_keys: &mut HashMap<String, String>,
     imported_managed_keys: &mut Vec<ImportedManagedSshKey>,
     import_options: &OxideImportOptions,
 ) -> Result<SavedAuth, OxideFileError> {
+    if import_options.restore_managed_keys && matches!(&auth,EncryptedAuth::Certificate {embedded_key:Some(_),embedded_cert:Some(_),..}) {
+        prepare_sync_auth(&mut auth,&mut Vec::new(),&mut HashMap::new())?;
+        let options=OxideImportOptions {restore_managed_key_passphrases:true,..import_options.clone()};
+        return import_auth(store,auth,restored_managed_keys,imported_managed_keys,&options);
+    }
     Ok(match auth {
         EncryptedAuth::Password {
             password,
@@ -986,7 +1199,7 @@ fn prepare_managed_key_restore(
         if let Some(existing) = store
             .managed_ssh_keys()
             .into_iter()
-            .find(|key| key.fingerprint == fingerprint)
+            .find(|key| key.fingerprint == fingerprint && store.managed_ssh_key_metadata(&key.id).is_ok_and(|key|key.certificate==metadata.certificate))
         {
             restored_managed_keys.insert(metadata.key_id, existing.id.clone());
             return Ok(Some(SavedAuth::ManagedKey {
@@ -998,7 +1211,7 @@ fn prepare_managed_key_restore(
 
         if let Some(pending) = imported_managed_keys
             .iter()
-            .find(|entry| entry.key.fingerprint == fingerprint)
+            .find(|entry| entry.key.fingerprint == fingerprint && entry.key.certificate==metadata.certificate)
         {
             restored_managed_keys.insert(metadata.key_id, pending.key.id.clone());
             return Ok(Some(SavedAuth::ManagedKey {
@@ -1027,6 +1240,7 @@ fn prepare_managed_key_restore(
         .clone()
         .unwrap_or_else(|| format!("imported-{key_id}"));
     let key = ManagedSshKey {
+        certificate: metadata.certificate,
         id: key_id.clone(),
         secret_id,
         name: metadata
@@ -1043,6 +1257,10 @@ fn prepare_managed_key_restore(
         created_at: now,
         updated_at: now,
     };
+    if key.certificate.is_some() {
+        crate::ManagedSshKeySyncRecord {metadata:key.clone(),private_key:SecretString::from(private_key.as_str())}
+            .validate_certificate().map_err(|error|OxideFileError::InvalidFormat(error.to_string()))?;
+    }
     let saved_auth = SavedAuth::ManagedKey {
         key_id: key_id.clone(),
         passphrase_keychain_id: None,
@@ -1180,6 +1398,7 @@ fn merge_options(
     }
     existing.legacy_ssh_compatibility |= imported.legacy_ssh_compatibility;
     existing.dedicated_new_terminal_connection |= imported.dedicated_new_terminal_connection;
+    existing.open_sftp_on_connect |= imported.open_sftp_on_connect;
     if imported.ssh_channel_strategy.requires_dedicated_consumers() {
         existing.ssh_channel_strategy = imported.ssh_channel_strategy;
     }

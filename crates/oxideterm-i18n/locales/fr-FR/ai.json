@@ -1,5 +1,41 @@
 {
   "ai": {
+    "web": {
+      "sources": "Sources",
+      "disabled": "L’accès au web est désactivé.",
+      "configuration": "Choisissez une configuration DeepSeek officielle dans les réglages IA.",
+      "authentication": "La clé DeepSeek est absente ou invalide. Vérifiez la configuration choisie.",
+      "balance": "Le solde du compte DeepSeek est insuffisant.",
+      "rate_limit": "Le service de recherche reçoit trop de requêtes. Réessayez plus tard.",
+      "unavailable": "La page est indisponible ou son texte n’a pas pu être extrait.",
+      "invalid_arguments": "Utilisez une URL publique sans identifiants ou une recherche de 128 caractères maximum.",
+      "request": "La requête web a échoué ou a expiré. Vérifiez votre connexion.",
+      "response": "Le service a renvoyé des données invalides ou trop volumineuses.",
+      "search_done": "Recherche terminée",
+      "read_done": "Page récupérée"
+    },
+    "images": {
+      "tool_invalid": "L’outil a renvoyé une image illisible, non prise en charge ou trop volumineuse.",
+      "count": "{{count}} images",
+      "request_limit": "Les images dépassent la taille maximale de la requête. Retirez-en ou démarrez une nouvelle conversation.",
+      "add": "Ajouter des images",
+      "loading": "Lecture des images…",
+      "pasted": "Image collée",
+      "remove": "Retirer",
+      "tokens": "≈{{count}} jetons",
+      "tokens_uncertain": "≈{{count}} jetons · provisoire",
+      "auto": "Images : Automatique",
+      "enabled": "Images : Compatible",
+      "disabled": "Images : Non compatible",
+      "model_unavailable": "Ce modèle ne peut pas recevoir d’images. Choisissez un modèle qui les prend en charge.",
+      "history_prompt": "{{model}} ne peut pas lire les images précédentes. Les conserver dans la conversation et continuer avec le texte uniquement ?",
+      "continue_text": "Continuer sans images",
+      "invalid": "PNG, JPEG ou WebP, jusqu’à 10 Mo et 40 mégapixels. Le côté le plus long est réduit à 2000 px avant l’envoi.",
+      "limit": "8 images maximum par message.",
+      "queue_only": "Envoyez les images dans un nouveau message ou ajoutez-les à la file du prochain tour.",
+      "missing": "Impossible de charger l’image enregistrée.",
+      "settings": "Réglages des images"
+    },
     "agents": {
       "parent": "Agent principal",
       "runs": "Historique des exécutions",
@@ -32,11 +68,7 @@
       "usage_unknown": "Utilisation des tokens inconnue",
       "message_not_sent": "Impossible d’envoyer les instructions supplémentaires.",
       "supplement": "Instructions supplémentaires",
-      "current_conversation": "Conversation actuelle : {{title}}",
-      "scope_hint": "Autoriser la délégation uniquement dans cette conversation. Désactivée par défaut.",
-      "model_hint": "Les nouvelles tâches héritent du modèle parent, sauf si un modèle configuré est sélectionné.",
-      "no_conversation": "Ouvrez une conversation pour configurer ses sous-agents.",
-      "concurrency_hint": "Tâches simultanées dans toute l’application. Les tâches en attente libèrent leur place.",
+      "model_hint": "Les nouvelles sous-tâches de toutes les conversations utilisent ce modèle ou héritent de celui de leur tâche parente.",
       "context": "Contexte et historique de la tâche",
       "loading": "Chargement des détails de la tâche…",
       "load_error": "Impossible de charger les détails de la tâche."
@@ -62,6 +94,7 @@
       "notification_body": "Terminée après {{count}} exécutions."
     },
     "chat": {
+      "back_to_question": "Revenir à la question",
       "header": "Chat",
       "get_started": "Commencer avec OxideSens",
       "title": "OxideSens",
@@ -168,6 +201,7 @@
       "total": "Total",
       "warning_limit": "Limite de contexte proche",
       "approaching_limit": "Le contexte approche de la limite. Résumez la conversation ou démarrez un nouveau chat.",
+      "acp_approaching_limit": "Le contexte approche de la limite. Démarrez un nouveau chat.",
       "summarize": "Résumer",
       "summarize_confirm": "Compresser l'historique de conversation en un résumé ?",
       "summary_prefix": "Résumé de {{count}} messages",
@@ -192,6 +226,9 @@
       "no_key_warning": "Veuillez d'abord configurer la clé API",
       "offline": "Hors ligne",
       "manage_providers": "Gérer les fournisseurs",
+      "manage_acp_agents": "Gérer les agents ACP",
+      "add_custom_acp_agent": "Ajouter un agent personnalisé",
+      "custom_acp_agents": "Agents ACP personnalisés",
       "no_provider": "Aucun fournisseur configuré",
       "select_model": "Sélectionner un modèle",
       "session_mode": "Mode de session",
@@ -209,6 +246,8 @@
     },
     "tool_use": {
       "heading": "Appels d'outils",
+      "group_heading": "Appels d’outils · {{count}}",
+      "total_duration": "Durée cumulée des outils : {{duration}} ms",
       "arguments": "Arguments",
       "output": "Sortie",
       "summary": "Résumé",
@@ -246,6 +285,8 @@
       "approve": "Approuver",
       "reject": "Rejeter",
       "tool_names": {
+        "search_web": "Rechercher sur le web",
+        "read_web_page": "Lire une page web",
         "delegate_task": "Déléguer une tâche",
         "send_agent_message": "Envoyer un message au sous-agent",
         "wait_agents": "Attendre les sous-agents",
@@ -363,7 +404,7 @@
       "risk_labels": {
         "read": "Lecture",
         "write-file": "Écriture fichier",
-        "execute-command": "Exécution commande",
+        "execute-command": "Exécution",
         "interactive-input": "Entrée interactive",
         "destructive": "Destructif",
         "network-expose": "Exposition réseau",

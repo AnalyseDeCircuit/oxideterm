@@ -1,9 +1,9 @@
 use super::*;
 use gpui::Div;
 use oxideterm_gpui_ui::{
-    ActionSlotRowOptions, StatusPillOptions, StatusTone, SurfaceKind, SurfaceOptions,
-    SurfacePadding, action_slot_row, semantic_surface, status_pill,
-    text_input::{TextInputContentAlign, TextInputView, text_input_with_content_align},
+    ActionSlotRowOptions, StatusTone, SurfaceKind, SurfaceOptions, SurfacePadding, action_slot_row,
+    semantic_surface,
+    text_input::{TextInputContentAlign, TextInputView},
 };
 use std::process::Command;
 use zeroize::Zeroizing;
@@ -14,12 +14,12 @@ const PLUGIN_MANAGER_SECTION_LIST_ESTIMATED_HEIGHT: f32 = 220.0;
 const PLUGIN_MANAGER_SECTION_LIST_OVERSCAN: usize = 1;
 // Tauri PluginManagerView uses text-[11px] for URL hints and legal copy.
 const PLUGIN_MANAGER_HINT_TEXT_SIZE: f32 = 11.0;
-// Tauri plugin rows use tiny version pills and compact icon-only controls.
-const PLUGIN_MANAGER_ROW_META_TEXT_SIZE: f32 = 10.0;
+// Keep row actions aligned with the installed-plugin list.
 const PLUGIN_MANAGER_ACTION_ICON_SIZE: f32 = 14.0;
 const PLUGIN_MANAGER_ROW_ACTION_SIZE: f32 = 28.0;
 const PLUGIN_MANAGER_INLINE_INPUT_BASIS: f32 = 280.0;
 const PLUGIN_MANAGER_TAB_BAR_WIDTH: f32 = 300.0; // Two equal header tabs preserve room for localized labels and badges.
+const DEFAULT_PLUGIN_PAGE_SIZE: usize = 10;
 #[cfg(windows)]
 const PLUGIN_MANAGER_EXTERNAL_BRIDGE_CREATE_NO_WINDOW: u32 = 0x08000000;
 const PLUGIN_MANAGER_TW_ALPHA_10: u32 = 0x1a;
@@ -27,9 +27,8 @@ const PLUGIN_MANAGER_TW_ALPHA_20: u32 = 0x33;
 const PLUGIN_MANAGER_TW_ALPHA_30: u32 = 0x4d;
 const PLUGIN_MANAGER_TW_ALPHA_40: u32 = 0x66;
 const PLUGIN_MANAGER_TW_ALPHA_50: u32 = 0x80;
-// When Tauri's background image is active, theme cards keep Tailwind-like
-// translucent surfaces so the plugin page does not become an opaque block.
-const PLUGIN_MANAGER_BG_ACTIVE_THEME_ALPHA: u32 = 0x66;
+// Keep legacy panel fills aligned with the shared light-theme card strength.
+const PLUGIN_MANAGER_BG_ACTIVE_THEME_ALPHA: u32 = 0x99;
 const PLUGIN_MANAGER_BG_ACTIVE_BORDER_HALF_ALPHA: u32 = 0x60;
 const OFFICIAL_PLUGIN_MARKETPLACE_HOME: &str =
     "https://github.com/AnalyseDeCircuit/oxideterm-plugins";
@@ -81,6 +80,13 @@ impl From<&plugin_host::NativePluginDiagnostic> for NativePluginDiagnosticKey {
 }
 
 pub(in crate::workspace) enum NativePluginManagerDelivery {
+    CatalogHistories {
+        expected: Vec<plugin_host::NativePluginRegistryEntry>,
+        results: Vec<(
+            String,
+            Result<plugin_host::NativePluginRegistryEntry, String>,
+        )>,
+    },
     Install {
         expected_id: Option<String>,
         download_url: Zeroizing<String>,
@@ -95,6 +101,18 @@ pub(in crate::workspace) enum NativePluginInstallOutcome {
     Installed(plugin_host::NativePluginUrlInstallResult),
     Conflict { plugin_id: String },
     Failed,
+}
+
+pub(super) struct NativePluginInstallRequest {
+    pub expected_id: Option<String>,
+    pub download_url: Zeroizing<String>,
+    pub checksum: Option<String>,
+    pub overwrite: bool,
+}
+
+pub(super) struct NativePluginInstallTarget {
+    pub expected_id: Option<String>,
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,15 +142,28 @@ pub(super) struct NativePluginManagerState {
     pub(super) section_list_state: ListState,
     pub(super) active_tab: NativePluginManagerTab,
     pub(super) previous_tab: NativePluginManagerTab,
+    pagination: [PluginPagination; 2],
     pub(super) install_url_draft: String,
     pub(super) install_checksum_draft: String,
     pub(super) registry_url_draft: String,
     pub(super) marketplace_search_draft: String,
+    marketplace_tag: Option<String>,
+    installed_tag: Option<String>,
+    marketplace_updates_only: bool,
+    marketplace_expanded_ids: HashSet<String>,
+    package_manager_expanded: bool,
     pub(super) marketplace_entries: Vec<plugin_host::NativePluginRegistryEntry>,
+    pub(super) catalog_version: u32,
+    pub(super) history_page_ids: Vec<String>,
+    pub(super) pending_histories: HashSet<String>,
+    pub(super) failed_histories: HashSet<String>,
     pub(super) marketplace_load_state: NativePluginMarketplaceLoadState,
     pub(super) available_updates: Vec<plugin_host::NativePluginRegistryEntry>,
     pub(super) operation_status: NativePluginManagerOperationStatus,
     pub(super) pending_overwrite: Option<NativePluginPendingOverwrite>,
+    pub(super) install_queue: VecDeque<NativePluginInstallRequest>,
+    pub(super) active_install: Option<NativePluginInstallTarget>,
+    pub(super) failed_install_ids: HashSet<String>,
     pub(super) expanded_plugin_ids: HashSet<String>,
     dismissed_diagnostic_keys: HashSet<NativePluginDiagnosticKey>,
     pub(super) active_sidebar_panel: Option<plugin_ui::NativePluginSidebarPanelSelection>,
@@ -155,20 +186,109 @@ impl NativePluginManagerState {
             .measure_all(),
             active_tab: NativePluginManagerTab::Installed,
             previous_tab: NativePluginManagerTab::Installed,
+            pagination: [PluginPagination::default(); 2],
             install_url_draft: String::new(),
             install_checksum_draft: String::new(),
             registry_url_draft: String::new(),
             marketplace_search_draft: String::new(),
+            marketplace_tag: None,
+            installed_tag: None,
+            marketplace_updates_only: false,
+            marketplace_expanded_ids: HashSet::new(),
+            package_manager_expanded: false,
             marketplace_entries: Vec::new(),
+            catalog_version: 1,
+            history_page_ids: Vec::new(),
+            pending_histories: HashSet::new(),
+            failed_histories: HashSet::new(),
             marketplace_load_state: NativePluginMarketplaceLoadState::NotLoaded,
             available_updates: Vec::new(),
             operation_status: NativePluginManagerOperationStatus::Idle,
             pending_overwrite: None,
+            install_queue: VecDeque::new(),
+            active_install: None,
+            failed_install_ids: HashSet::new(),
             expanded_plugin_ids: HashSet::new(),
             dismissed_diagnostic_keys: HashSet::new(),
             active_sidebar_panel: None,
         }
     }
+
+    pub(super) fn install_pending(&self, id: Option<&str>) -> bool {
+        self.active_install
+            .as_ref()
+            .is_some_and(|active| active.expected_id.as_deref() == id)
+            || self
+                .install_queue
+                .iter()
+                .any(|request| request.expected_id.as_deref() == id)
+            || self
+                .pending_overwrite
+                .as_ref()
+                .is_some_and(|pending| pending.expected_id.as_deref() == id)
+    }
+
+    pub(super) fn enqueue_install(&mut self, request: NativePluginInstallRequest) -> bool {
+        if self.install_pending(request.expected_id.as_deref()) {
+            return false;
+        }
+        if let Some(id) = &request.expected_id {
+            self.failed_install_ids.remove(id);
+        }
+        self.install_queue.push_back(request);
+        true
+    }
+
+    pub(super) fn cancel_queued_install(&mut self, id: Option<&str>) {
+        self.install_queue
+            .retain(|request| request.expected_id.as_deref() != id);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PluginPagination {
+    page: usize,
+    page_size: usize,
+    total: usize,
+}
+
+impl Default for PluginPagination {
+    fn default() -> Self {
+        Self {
+            page: 0,
+            page_size: DEFAULT_PLUGIN_PAGE_SIZE,
+            total: 0,
+        }
+    }
+}
+
+impl PluginPagination {
+    fn range(&mut self, total: usize) -> std::ops::Range<usize> {
+        self.total = total;
+        self.page = self.page.min(total.saturating_sub(1) / self.page_size);
+        let start = self.page * self.page_size;
+        start..start.saturating_add(self.page_size).min(total)
+    }
+
+    fn set_page_size(&mut self, page_size: usize) {
+        // Keep the first visible plugin on screen when changing the page size.
+        self.page = self.page * self.page_size / page_size;
+        self.page_size = page_size;
+    }
+
+    fn page_count(&self) -> usize {
+        self.total.div_ceil(self.page_size).max(1)
+    }
+
+    fn jump_target(&self, value: &str) -> Option<usize> {
+        parse_plugin_page_size(value)
+            .filter(|page| *page <= self.page_count())
+            .map(|page| page - 1)
+    }
+}
+
+fn parse_plugin_page_size(value: &str) -> Option<usize> {
+    value.trim().parse::<usize>().ok().filter(|size| *size > 0)
 }
 
 impl WorkspaceApp {
@@ -186,8 +306,25 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
         update: impl FnOnce(&mut NativePluginManagerState) -> R,
     ) -> R {
-        self.plugin_entity
-            .update(cx, |plugins, _cx| update(plugins.manager_state_mut()))
+        self.plugin_entity.update(cx, |plugins, _cx| {
+            let manager = plugins.manager_state_mut();
+            let filters = (
+                manager.marketplace_search_draft.clone(),
+                manager.marketplace_tag.clone(),
+                manager.marketplace_updates_only,
+            );
+            let result = update(manager);
+            if filters
+                != (
+                    manager.marketplace_search_draft.clone(),
+                    manager.marketplace_tag.clone(),
+                    manager.marketplace_updates_only,
+                )
+            {
+                manager.pagination[1].page = 0;
+            }
+            result
+        })
     }
 
     pub(super) fn open_plugin_manager_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -225,6 +362,178 @@ impl WorkspaceApp {
         cx.notify();
     }
 
+    pub(in crate::workspace) fn open_background_plugin_marketplace(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_plugin_manager_tab(window, cx);
+        let tab_changed = self.update_plugin_manager_state(cx, |manager| {
+            let changed = manager.active_tab != NativePluginManagerTab::Marketplace;
+            manager.previous_tab = manager.active_tab;
+            manager.active_tab = NativePluginManagerTab::Marketplace;
+            manager.marketplace_tag = Some("backgrounds".into());
+            manager.marketplace_search_draft.clear();
+            manager.marketplace_updates_only = false;
+            manager.pagination[1].page = 0;
+            manager.section_list_state.splice(
+                PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX
+                    ..PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX + 1,
+                1,
+            );
+            changed
+        });
+        if tab_changed {
+            self.begin_user_segmented_control_transition(
+                selection_motion::PLUGIN_MANAGER_SWITCHER_ID,
+                native_plugin_manager_tab_index(NativePluginManagerTab::Marketplace),
+                cx,
+            );
+        }
+        self.start_native_plugin_marketplace_load(cx);
+        cx.notify();
+    }
+
+    pub(super) fn open_language_plugin(
+        &mut self,
+        plugin_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(
+            self.file_manager.read(cx).dialog,
+            Some(super::file_manager::FileManagerDialog::Preview { .. })
+        ) {
+            self.close_file_manager_dialog(cx);
+        }
+        self.open_required_plugin(plugin_id, window, cx);
+    }
+
+    pub(super) fn open_remote_desktop_plugin(
+        &mut self,
+        protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_required_plugin(
+            &format!("com.oxideterm.remote-desktop.{}", protocol.provider_id()),
+            window,
+            cx,
+        );
+    }
+
+    pub(in crate::workspace) fn open_required_plugin(
+        &mut self,
+        plugin_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let installed = self
+            .plugin_entity
+            .read(cx)
+            .registry()
+            .plugins()
+            .iter()
+            .position(|plugin| plugin.manifest.id == plugin_id);
+        let category = self
+            .plugin_entity
+            .read(cx)
+            .registry()
+            .catalog_tags(plugin_id)
+            .first()
+            .cloned();
+        self.open_plugin_manager_tab(window, cx);
+        self.update_plugin_manager_state(cx, |manager| {
+            manager.previous_tab = manager.active_tab;
+            manager.active_tab = if installed.is_some() {
+                NativePluginManagerTab::Installed
+            } else {
+                NativePluginManagerTab::Marketplace
+            };
+            manager.marketplace_search_draft = plugin_id.into();
+            manager.marketplace_tag = category;
+            manager.marketplace_updates_only = false;
+            manager.pagination[1].page = 0;
+            if let Some(index) = installed {
+                manager.installed_tag = None;
+                manager.pagination[0].page = index / manager.pagination[0].page_size;
+                manager.expanded_plugin_ids.insert(plugin_id.into());
+            }
+            manager.section_list_state.splice(
+                PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX
+                    ..PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX + 1,
+                1,
+            );
+        });
+        if installed.is_none() {
+            self.start_native_plugin_marketplace_load(cx);
+        }
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn plugin_requirement_message(
+        &self,
+        plugin_id: &str,
+        plugin_name: &str,
+        cx: &App,
+    ) -> String {
+        let installed = self
+            .plugin_entity
+            .read(cx)
+            .registry()
+            .plugins()
+            .iter()
+            .any(|plugin| plugin.manifest.id == plugin_id);
+        self.i18n
+            .t(if installed {
+                "plugin.enable_required"
+            } else {
+                "plugin.install_required"
+            })
+            .replace(
+                "{{name}}",
+                if plugin_name.trim().is_empty() {
+                    plugin_id
+                } else {
+                    plugin_name
+                },
+            )
+    }
+
+    pub(in crate::workspace) fn show_required_plugin_notice(
+        &self,
+        plugin_id: &str,
+        plugin_name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let installed = self
+            .plugin_entity
+            .read(cx)
+            .registry()
+            .plugins()
+            .iter()
+            .any(|plugin| plugin.manifest.id == plugin_id);
+        self.apply_workspace_overlay_intent(
+            WorkspaceOverlayIntent::PluginRequired {
+                notice: TerminalNotice {
+                    title: self.plugin_requirement_message(plugin_id, plugin_name, cx),
+                    description: None,
+                    status_text: None,
+                    progress: None,
+                    variant: TerminalNoticeVariant::Warning,
+                },
+                plugin_id: plugin_id.into(),
+                label: self.i18n.t(if installed {
+                    "remote_desktop.manage_plugin"
+                } else {
+                    "plugin.tab_marketplace"
+                }),
+                workspace: cx.entity().downgrade(),
+            },
+            cx,
+        );
+    }
+
     pub(super) fn render_plugin_manager_surface(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.bootstrap_native_plugin_runtime(cx);
         let theme = self.tokens.ui;
@@ -241,6 +550,13 @@ impl WorkspaceApp {
             .min_w(px(0.0))
             .bg(plugin_manager_root_bg(theme.bg, has_background))
             .text_color(rgb(theme.text))
+            .on_scroll(cx.listener(|this, _event, _window, cx| {
+                if this.open_settings_select == Some(SettingsSelect::PluginMarketplaceSort) {
+                    this.close_settings_select();
+                    this.clear_settings_select_anchors();
+                    cx.notify();
+                }
+            }))
             .child(tauri_virtual_list(
                 state,
                 spec,
@@ -280,36 +596,16 @@ impl WorkspaceApp {
         let has_background = self.background_surface_active("plugin_manager");
         match index {
             // Keep page-level navigation beside the title and wrap it as one group on narrow views.
-            0 => div()
-                .flex()
-                .flex_wrap()
-                .items_start()
-                .justify_between()
-                .gap(px(16.0))
-                .child(
-                    div()
-                        .min_w(px(280.0))
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_size(px(self.tokens.metrics.ui_text_2xl))
-                                // Page titles use regular weight so the large type does not look over-emphasized.
-                                .font_weight(gpui::FontWeight::NORMAL)
-                                .text_color(rgb(theme.text_heading))
-                                .child(self.i18n.t("plugin.manager_title")),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(self.tokens.metrics.ui_text_base))
-                                .text_color(rgb(theme.text_muted))
-                                .child(self.i18n.t("plugin.manager_description")),
-                        ),
-                )
-                .child(self.render_native_plugin_tab_bar(has_background, cx))
-                .into_any_element(),
+            0 => oxideterm_gpui_ui::page_header(
+                &self.tokens,
+                self.i18n.t("plugin.manager_title"),
+                Some(self.i18n.t(match self.plugin_manager_state(cx).active_tab {
+                    NativePluginManagerTab::Installed => "plugin.manager_description",
+                    NativePluginManagerTab::Marketplace => "plugin.marketplace_description",
+                })),
+                Some(self.render_native_plugin_tab_bar(has_background, cx)),
+            )
+            .into_any_element(),
             1 => div()
                 .w_full()
                 .h(px(1.0))
@@ -373,7 +669,7 @@ impl WorkspaceApp {
 
     fn render_native_plugin_actions_card(
         &self,
-        has_background: bool,
+        _has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
@@ -388,20 +684,16 @@ impl WorkspaceApp {
                     .count(),
             )
         };
-        self.native_plugin_card_surface(has_background)
+        div()
+            .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(16.0))
-            .child(
-                div()
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme.text))
-                    .child(self.i18n.t("plugin.manager_title").to_uppercase()),
-            )
+            .gap(px(self.tokens.spacing.three))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap(px(12.0))
@@ -469,26 +761,69 @@ impl WorkspaceApp {
                                     cx.notify();
                                 }),
                             ))
-                            .child(self.render_native_plugin_action_button(
-                                LucideIcon::RefreshCw,
-                                self.i18n.t("plugin.refresh"),
-                                false,
-                                cx.listener(|this, _event, _window, cx| {
-                                    let registry = plugin_host::NativePluginRegistry::discover(
-                                        this.settings_store.path(),
-                                    );
-                                    this.plugin_entity.update(cx, |plugins, _cx| {
-                                        plugins.replace_registry(registry);
-                                    });
-                                    let refreshed = this.i18n.t("plugin.refresh");
-                                    this.update_plugin_manager_state(cx, |manager| {
-                                        manager.operation_status =
-                                            NativePluginManagerOperationStatus::Success(refreshed);
-                                    });
-                                    cx.notify();
-                                }),
-                            )),
+                            .when(
+                                self.plugin_manager_state(cx).active_tab
+                                    == NativePluginManagerTab::Installed,
+                                |actions| {
+                                    actions.child(self.render_native_plugin_action_button(
+                                        LucideIcon::RefreshCw,
+                                        self.i18n.t("plugin.refresh"),
+                                        false,
+                                        cx.listener(|this, _event, _window, cx| {
+                                            let registry =
+                                                plugin_host::NativePluginRegistry::discover(
+                                                    this.settings_store.path(),
+                                                );
+                                            this.plugin_entity.update(cx, |plugins, _cx| {
+                                                plugins.replace_registry(registry, _cx);
+                                            });
+                                            let refreshed = this.i18n.t("plugin.refresh");
+                                            this.update_plugin_manager_state(cx, |manager| {
+                                                manager.operation_status =
+                                                    NativePluginManagerOperationStatus::Success(
+                                                        refreshed,
+                                                    );
+                                            });
+                                            cx.notify();
+                                        }),
+                                    ))
+                                },
+                            )
+                            .when(
+                                self.plugin_manager_state(cx).active_tab
+                                    == NativePluginManagerTab::Marketplace,
+                                |actions| {
+                                    actions
+                                        .child(self.render_native_plugin_action_button(
+                                            LucideIcon::ExternalLink,
+                                            self.i18n.t("plugin.marketplace_repository"),
+                                            false,
+                                            |_event, _window, cx| {
+                                                cx.open_url(OFFICIAL_PLUGIN_MARKETPLACE_HOME);
+                                            },
+                                        ))
+                                        .child(
+                                            self.render_native_plugin_action_button(
+                                                LucideIcon::RefreshCw,
+                                                self.i18n.t("plugin.refresh"),
+                                                self.plugin_entity
+                                                    .read(cx)
+                                                    .manager_state()
+                                                    .marketplace_load_state
+                                                    == NativePluginMarketplaceLoadState::Loading,
+                                                cx.listener(|this, _event, _window, cx| {
+                                                    this.start_native_plugin_marketplace_load(cx);
+                                                    cx.stop_propagation();
+                                                }),
+                                            ),
+                                        )
+                                },
+                            ),
                     ),
+            )
+            .when_some(
+                self.render_native_plugin_manager_status(cx),
+                |panel, status| panel.child(status),
             )
             .into_any_element()
     }
@@ -663,7 +998,21 @@ impl WorkspaceApp {
             let registry = plugins.registry();
             let dismissed_diagnostic_keys = &plugins.manager_state().dismissed_diagnostic_keys;
             (
-                registry.plugins().to_vec(),
+                registry
+                    .plugins()
+                    .iter()
+                    .filter(|plugin| {
+                        native_plugin_tag_matches(
+                            native_plugin_tags_for_id(
+                                &plugin.manifest.id,
+                                &plugins.manager_state().marketplace_entries,
+                                registry,
+                            ),
+                            plugins.manager_state().installed_tag.as_deref(),
+                        )
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>(),
                 registry
                     .diagnostics()
                     .iter()
@@ -674,12 +1023,22 @@ impl WorkspaceApp {
                     .collect::<Vec<_>>(),
             )
         };
-        let card = self
-            .native_plugin_card_surface(has_background)
+        let installed_filter_active = self.plugin_manager_state(cx).installed_tag.is_some();
+        let card = div()
+            .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .min_h(px(260.0));
+            .min_h(px(260.0))
+            .child(self.render_plugin_tag_filter(NativePluginManagerTab::Installed, cx))
+            .when(
+                self.plugin_manager_state(cx).installed_tag.as_deref() == Some("acp"),
+                |card| card.child(self.settings_views.acp_settings.clone()),
+            );
+        let range = self.update_plugin_manager_state(cx, |manager| {
+            manager.pagination[0].range(plugin_rows.len())
+        });
 
         if plugin_rows.is_empty() && diagnostics.is_empty() {
             return card
@@ -701,7 +1060,11 @@ impl WorkspaceApp {
                                 .text_size(px(self.tokens.metrics.ui_text_base))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(rgb(theme.text))
-                                .child(self.i18n.t("plugin.empty_title")),
+                                .child(self.i18n.t(if installed_filter_active {
+                                    "plugin.no_search_results"
+                                } else {
+                                    "plugin.empty_title"
+                                })),
                         )
                         .child(
                             div()
@@ -710,40 +1073,44 @@ impl WorkspaceApp {
                                 .text_size(px(self.tokens.metrics.ui_text_sm))
                                 .line_height(px(20.0))
                                 .text_color(rgb(theme.text_muted))
-                                .child(self.i18n.t("plugin.empty_description")),
+                                .child(if installed_filter_active {
+                                    String::new()
+                                } else {
+                                    self.i18n.t("plugin.empty_description")
+                                }),
                         ),
                 )
                 .into_any_element();
         }
 
-        let mut card = card
-            .child(
-                div()
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme.text))
-                    .child(self.i18n.t("plugin.empty_title")),
-            )
-            .children(
-                diagnostics
-                    .iter()
-                    .map(|diagnostic| self.render_native_plugin_diagnostic_row(diagnostic, cx)),
-            );
-        for (index, plugin) in plugin_rows.iter().enumerate() {
-            card = card.child(self.render_native_plugin_registry_row(plugin, has_background, cx));
-            if index + 1 < plugin_rows.len() {
-                card = card.child(
-                    div()
-                        .w_full()
-                        .h(px(1.0))
-                        .bg(plugin_manager_theme_border_half(
-                            theme.border,
-                            has_background,
-                        )),
-                );
-            }
-        }
-        card.into_any_element()
+        card.children(
+            diagnostics
+                .iter()
+                .map(|diagnostic| self.render_native_plugin_diagnostic_row(diagnostic, cx)),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .child(self.render_plugin_pagination(
+                    NativePluginManagerTab::Installed,
+                    plugin_rows.len(),
+                    false,
+                    cx,
+                ))
+                .children(plugin_rows[range].iter().map(|plugin| {
+                    self.render_native_plugin_registry_row(plugin, has_background, cx)
+                }))
+                .child(self.render_plugin_pagination(
+                    NativePluginManagerTab::Installed,
+                    plugin_rows.len(),
+                    true,
+                    cx,
+                )),
+        )
+        .into_any_element()
     }
 
     fn render_native_plugin_marketplace_content(
@@ -751,6 +1118,8 @@ impl WorkspaceApp {
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let expanded = self.plugin_manager_state(cx).package_manager_expanded
+            || self.plugin_manager_state(cx).pending_overwrite.is_some();
         div()
             .w_full()
             .min_w(px(0.0))
@@ -758,8 +1127,26 @@ impl WorkspaceApp {
             .flex_col()
             .gap(px(16.0))
             .child(self.render_native_plugin_marketplace(has_background, cx))
-            .child(self.render_native_plugin_package_manager(has_background, cx))
-            .child(self.render_native_plugin_url_disclaimer())
+            .child(self.render_native_plugin_action_button(
+                if expanded {
+                    LucideIcon::ChevronDown
+                } else {
+                    LucideIcon::ChevronRight
+                },
+                self.i18n.t("plugin.url_install_title"),
+                false,
+                cx.listener(|this, _event, _window, cx| {
+                    this.update_plugin_manager_state(cx, |manager| {
+                        manager.package_manager_expanded = !manager.package_manager_expanded;
+                    });
+                    cx.notify();
+                }),
+            ))
+            .when(expanded, |content| {
+                content
+                    .child(self.render_native_plugin_package_manager(has_background, cx))
+                    .child(self.render_native_plugin_url_disclaimer())
+            })
             .into_any_element()
     }
 
@@ -769,27 +1156,49 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let (entries, query, load_state, busy) = {
+        let (entries, query, tag, updates_only, load_state) = {
             let manager = self.plugin_manager_state(cx);
             (
                 manager.marketplace_entries.clone(),
                 manager.marketplace_search_draft.clone(),
+                manager.marketplace_tag.clone(),
+                manager.marketplace_updates_only,
                 manager.marketplace_load_state,
-                matches!(
-                    manager.operation_status,
-                    NativePluginManagerOperationStatus::Busy(_)
-                ),
             )
         };
         let query = query.trim().to_lowercase();
-        let visible_entries = entries
+        let plugins = self.plugin_entity.read(cx).registry().plugins();
+        let mut visible_entries = entries
             .into_iter()
-            .filter(|entry| native_plugin_marketplace_entry_matches(entry, &query))
+            .filter(|entry| {
+                let installed_version = plugins
+                    .iter()
+                    .find(|plugin| plugin.manifest.id == entry.id)
+                    .map(|plugin| plugin.manifest.version.as_str());
+                native_plugin_marketplace_entry_visible(
+                    entry,
+                    &query,
+                    tag.as_deref(),
+                    updates_only,
+                    installed_version,
+                )
+            })
             .collect::<Vec<_>>();
+        let sort = self.settings_store.settings().plugin_marketplace_sort;
+        sort_plugin_marketplace_entries(&mut visible_entries, sort);
         let entry_count = visible_entries.len();
+        let range = self
+            .update_plugin_manager_state(cx, |manager| manager.pagination[1].range(entry_count));
+        let requested = visible_entries[range.clone()]
+            .iter()
+            .map(|entry| entry.id.clone())
+            .collect();
+        self.plugin_entity
+            .update(cx, |entity, _| entity.start_catalog_history_load(requested));
 
-        let mut card = self
-            .native_plugin_card_surface(has_background)
+        let mut card = div()
+            .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
             .gap(px(14.0))
@@ -798,61 +1207,47 @@ impl WorkspaceApp {
                     .w_full()
                     .flex()
                     .flex_wrap()
-                    .items_start()
-                    .justify_between()
-                    .gap(px(12.0))
+                    .items_center()
+                    .gap(px(self.tokens.spacing.two))
                     .child(
-                        div()
-                            .min_w(px(0.0))
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(theme.text_heading))
-                                    .child(self.i18n.t("plugin.marketplace_title")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                                    .line_height(px(18.0))
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(self.i18n.t("plugin.marketplace_description")),
-                            ),
+                        self.render_native_plugin_manager_icon_input(
+                            LucideIcon::Search,
+                            SettingsInput::NativePluginMarketplaceSearch,
+                            self.i18n.t("plugin.search_placeholder"),
+                            cx,
+                        )
+                        .min_w(px(200.0))
+                        .flex_1(),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(self.render_native_plugin_action_button(
-                                LucideIcon::ExternalLink,
-                                self.i18n.t("plugin.marketplace_repository"),
-                                false,
-                                |_event, _window, cx| {
-                                    cx.open_url(OFFICIAL_PLUGIN_MARKETPLACE_HOME);
-                                },
-                            ))
-                            .child(self.render_native_plugin_action_button(
-                                LucideIcon::RefreshCw,
-                                self.i18n.t("plugin.refresh"),
-                                busy,
-                                cx.listener(|this, _event, _window, cx| {
-                                    this.start_native_plugin_marketplace_load(cx);
-                                    cx.stop_propagation();
-                                }),
-                            )),
-                    ),
+                    .child(self.settings_select_control(
+                        SettingsSelect::PluginMarketplaceSort,
+                        self.i18n.t("plugin.marketplace_sort").replace(
+                            "{{order}}",
+                            &self.i18n.t(plugin_marketplace_sort_label(sort)),
+                        ),
+                        false,
+                        Some(self.tokens.metrics.settings_select_width),
+                        cx,
+                    )),
             )
-            .child(self.render_native_plugin_manager_icon_input(
-                LucideIcon::Search,
-                SettingsInput::NativePluginMarketplaceSearch,
-                self.i18n.t("plugin.search_placeholder"),
-                cx,
-            ));
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(self.tokens.spacing.two))
+                    .child(self.render_plugin_tag_filter(NativePluginManagerTab::Marketplace, cx))
+                    .child(self.render_native_plugin_marketplace_filter(
+                        self.i18n.t("plugin.marketplace_updates_only"),
+                        updates_only,
+                        cx.listener(|this, _event, _window, cx| {
+                            this.update_plugin_manager_state(cx, |manager| {
+                                manager.marketplace_updates_only = !manager.marketplace_updates_only
+                            });
+                            cx.notify();
+                        }),
+                    )),
+            );
 
         if visible_entries.is_empty() {
             let (icon, message, color) = match load_state {
@@ -867,11 +1262,15 @@ impl WorkspaceApp {
                     self.i18n.t("plugin.marketplace_load_error"),
                     theme.error,
                 ),
-                NativePluginMarketplaceLoadState::Loaded if query.is_empty() => (
-                    LucideIcon::Puzzle,
-                    self.i18n.t("plugin.marketplace_empty"),
-                    theme.text_muted,
-                ),
+                NativePluginMarketplaceLoadState::Loaded
+                    if query.is_empty() && tag.is_none() && !updates_only =>
+                {
+                    (
+                        LucideIcon::Puzzle,
+                        self.i18n.t("plugin.marketplace_empty"),
+                        theme.text_muted,
+                    )
+                }
                 NativePluginMarketplaceLoadState::Loaded => (
                     LucideIcon::Search,
                     self.i18n.t("plugin.no_search_results"),
@@ -896,22 +1295,410 @@ impl WorkspaceApp {
         }
 
         card = card
-            .child(
-                div()
-                    .text_size(px(PLUGIN_MANAGER_HINT_TEXT_SIZE))
-                    .text_color(rgb(theme.text_muted))
-                    .child(
-                        self.i18n
-                            .t("plugin.marketplace_result_count")
-                            .replace("{{count}}", &entry_count.to_string()),
-                    ),
-            )
-            .children(
-                visible_entries.iter().map(|entry| {
+            .child(self.render_plugin_pagination(
+                NativePluginManagerTab::Marketplace,
+                entry_count,
+                false,
+                cx,
+            ))
+            .child(div().w_full().min_w(px(0.0)).flex().flex_col().children(
+                visible_entries[range].iter().map(|entry| {
                     self.render_native_plugin_marketplace_row(entry, has_background, cx)
                 }),
-            );
+            ))
+            .child(self.render_plugin_pagination(
+                NativePluginManagerTab::Marketplace,
+                entry_count,
+                true,
+                cx,
+            ));
         card.into_any_element()
+    }
+
+    fn plugin_tag_label(&self, tag: &str) -> String {
+        match tag {
+            "language" => self.i18n.t("plugin.marketplace_languages"),
+            "preview" => self.i18n.t("plugin.marketplace_previews"),
+            "host-tools" => self.i18n.t("plugin.marketplace_tools"),
+            "host-sources" => self.i18n.t("plugin.marketplace_sources"),
+            "workspace" => self.i18n.t("plugin.marketplace_workspace"),
+            "utilities" => self.i18n.t("plugin.marketplace_utilities"),
+            "acp" => self.i18n.t("plugin.marketplace_acp"),
+            "remote-connections" => self.i18n.t("plugin.marketplace_remote_connections"),
+            "backgrounds" => self.i18n.t("plugin.marketplace_backgrounds"),
+            _ => tag.to_string(),
+        }
+    }
+
+    pub(in crate::workspace) fn set_plugin_marketplace_sort(
+        &mut self,
+        sort: oxideterm_settings::PluginMarketplaceSort,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_settings(|settings| settings.plugin_marketplace_sort = sort, cx);
+        self.change_plugin_page(NativePluginManagerTab::Marketplace, 0, None, cx);
+    }
+
+    pub(in crate::workspace) fn open_mosh_plugin(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_required_plugin("com.oxideterm.terminal.mosh", window, cx);
+    }
+
+    pub(in crate::workspace) fn open_acp_plugin_manager(
+        &mut self,
+        add_custom: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if add_custom {
+            self.edit_settings(oxideterm_settings_model::ai_add_acp_agent, cx);
+            self.settings_workspace.update(cx, |state, cx| {
+                state.ai_acp_expanded = true;
+                cx.notify();
+            });
+        }
+        self.open_plugin_manager_tab(window, cx);
+        self.update_plugin_manager_state(cx, |manager| {
+            manager.previous_tab = manager.active_tab;
+            manager.active_tab = NativePluginManagerTab::Installed;
+            manager.installed_tag = Some("acp".into());
+            manager.pagination[0].page = 0;
+            manager.section_list_state.splice(
+                PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX
+                    ..PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX + 1,
+                1,
+            );
+        });
+        cx.notify();
+    }
+
+    fn render_plugin_tag_filter(
+        &self,
+        tab: NativePluginManagerTab,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let plugins = self.plugin_entity.read(cx);
+        let manager = plugins.manager_state();
+        let registry = plugins.registry();
+        let (tag, tag_lists) = match tab {
+            NativePluginManagerTab::Installed => (
+                &manager.installed_tag,
+                registry
+                    .plugins()
+                    .iter()
+                    .map(|plugin| {
+                        native_plugin_tags_for_id(
+                            &plugin.manifest.id,
+                            &manager.marketplace_entries,
+                            registry,
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            NativePluginManagerTab::Marketplace => (
+                &manager.marketplace_tag,
+                manager
+                    .marketplace_entries
+                    .iter()
+                    .map(|entry| entry.tags.as_deref().unwrap_or_default())
+                    .collect(),
+            ),
+        };
+        let tags = native_plugin_filter_tags(tag_lists.into_iter().flatten().map(String::as_str));
+        let mut filters = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(self.tokens.spacing.two));
+        for value in std::iter::once(None).chain(tags.into_iter().map(Some)) {
+            let selected = tag == &value;
+            let label = value
+                .as_deref()
+                .map(|tag| self.plugin_tag_label(tag))
+                .unwrap_or_else(|| self.i18n.t("plugin.marketplace_all"));
+            filters = filters.child(self.render_native_plugin_marketplace_filter(
+                label,
+                selected,
+                cx.listener(move |this, _, _, cx| {
+                    this.update_plugin_manager_state(cx, |manager| {
+                        match tab {
+                            NativePluginManagerTab::Installed => {
+                                manager.installed_tag = value.clone()
+                            }
+                            NativePluginManagerTab::Marketplace => {
+                                manager.marketplace_tag = value.clone()
+                            }
+                        }
+                        manager.pagination[native_plugin_manager_tab_index(tab)].page = 0;
+                        manager.section_list_state.splice(
+                            PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX
+                                ..PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX + 1,
+                            1,
+                        );
+                    });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            ));
+        }
+        filters.into_any_element()
+    }
+
+    fn change_plugin_page(
+        &self,
+        tab: NativePluginManagerTab,
+        page: usize,
+        page_size: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_plugin_manager_state(cx, |manager| {
+            let pagination = &mut manager.pagination[native_plugin_manager_tab_index(tab)];
+            if let Some(page_size) = page_size {
+                pagination.set_page_size(page_size);
+            } else {
+                pagination.page = page;
+            }
+            manager.section_list_state.splice(
+                PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX
+                    ..PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX + 1,
+                1,
+            );
+            manager.section_list_state.scroll_to(gpui::ListOffset {
+                item_ix: PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX,
+                offset_in_item: px(0.0),
+            });
+        });
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn plugin_page_size(
+        &self,
+        tab: NativePluginManagerTab,
+        cx: &Context<Self>,
+    ) -> usize {
+        self.plugin_manager_state(cx).pagination[native_plugin_manager_tab_index(tab)].page_size
+    }
+
+    pub(in crate::workspace) fn commit_plugin_page_size(&mut self, cx: &mut Context<Self>) {
+        let tab = match self.focused_settings_input {
+            Some(SettingsInput::NativePluginInstalledPageSize) => NativePluginManagerTab::Installed,
+            Some(SettingsInput::NativePluginMarketplacePageSize) => {
+                NativePluginManagerTab::Marketplace
+            }
+            _ => return,
+        };
+        if let Some(size) = parse_plugin_page_size(&self.settings_input_draft) {
+            self.focused_settings_input = None;
+            self.settings_input_draft.clear();
+            self.clear_ime_selection();
+            self.change_plugin_page(tab, 0, Some(size), cx);
+        }
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn plugin_page_number(
+        &self,
+        tab: NativePluginManagerTab,
+        cx: &Context<Self>,
+    ) -> usize {
+        self.plugin_manager_state(cx).pagination[native_plugin_manager_tab_index(tab)].page + 1
+    }
+
+    pub(in crate::workspace) fn commit_plugin_page_jump(&mut self, cx: &mut Context<Self>) {
+        let tab = match self.focused_settings_input {
+            Some(SettingsInput::NativePluginInstalledPageJump) => NativePluginManagerTab::Installed,
+            Some(SettingsInput::NativePluginMarketplacePageJump) => {
+                NativePluginManagerTab::Marketplace
+            }
+            _ => return,
+        };
+        let pagination =
+            self.plugin_manager_state(cx).pagination[native_plugin_manager_tab_index(tab)];
+        if let Some(page) = pagination.jump_target(&self.settings_input_draft) {
+            self.focused_settings_input = None;
+            self.settings_input_draft.clear();
+            self.clear_ime_selection();
+            self.change_plugin_page(tab, page, None, cx);
+        }
+        cx.notify();
+    }
+
+    fn render_plugin_pagination(
+        &self,
+        tab: NativePluginManagerTab,
+        total: usize,
+        is_footer: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pagination =
+            self.plugin_manager_state(cx).pagination[native_plugin_manager_tab_index(tab)];
+        let page = pagination.page;
+        let page_count = pagination.page_count();
+        let start = if total == 0 {
+            0
+        } else {
+            page * pagination.page_size + 1
+        };
+        let end = (page * pagination.page_size)
+            .saturating_add(pagination.page_size)
+            .min(total);
+        let input = match tab {
+            NativePluginManagerTab::Installed => SettingsInput::NativePluginInstalledPageSize,
+            NativePluginManagerTab::Marketplace => SettingsInput::NativePluginMarketplacePageSize,
+        };
+        let focused = self.focused_settings_input == Some(input);
+        let invalid = focused && parse_plugin_page_size(&self.settings_input_draft).is_none();
+        let mut pages = div().flex().flex_wrap().items_center().gap(px(4.0)).child(
+            self.render_native_plugin_action_button(
+                LucideIcon::ChevronLeft,
+                self.i18n.t("plugin.previous_page"),
+                page == 0,
+                cx.listener(move |this, _, _, cx| {
+                    this.change_plugin_page(tab, page.saturating_sub(1), None, cx)
+                }),
+            )
+            .opacity(if page == 0 { 0.45 } else { 1.0 }),
+        );
+        let mut previous = None;
+        for index in (0..page_count)
+            .filter(|index| *index == 0 || *index + 1 == page_count || index.abs_diff(page) <= 1)
+        {
+            if previous.is_some_and(|previous| index > previous + 1) {
+                pages = pages.child(div().px(px(4.0)).child("…"));
+            }
+            pages = pages.child(self.render_native_plugin_marketplace_filter(
+                (index + 1).to_string(),
+                index == page,
+                cx.listener(move |this, _, _, cx| this.change_plugin_page(tab, index, None, cx)),
+            ));
+            previous = Some(index);
+        }
+        pages = pages.child(
+            self.render_native_plugin_action_button(
+                LucideIcon::ChevronRight,
+                self.i18n.t("plugin.next_page"),
+                page + 1 >= page_count,
+                cx.listener(move |this, _, _, cx| this.change_plugin_page(tab, page + 1, None, cx)),
+            )
+            .opacity(if page + 1 >= page_count { 0.45 } else { 1.0 }),
+        );
+        if is_footer {
+            let jump_input = match tab {
+                NativePluginManagerTab::Installed => SettingsInput::NativePluginInstalledPageJump,
+                NativePluginManagerTab::Marketplace => {
+                    SettingsInput::NativePluginMarketplacePageJump
+                }
+            };
+            let jump_focused = self.focused_settings_input == Some(jump_input);
+            let jump_invalid =
+                jump_focused && pagination.jump_target(&self.settings_input_draft).is_none();
+            pages = pages.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(self.i18n.t("plugin.jump_to_page"))
+                    .child(self.number_input(jump_input, (page + 1).to_string(), 64.0, cx))
+                    .child(
+                        self.i18n
+                            .t("plugin.total_pages")
+                            .replace("{{pages}}", &page_count.to_string()),
+                    )
+                    .child(self.render_native_plugin_action_button(
+                        LucideIcon::ArrowRight,
+                        self.i18n.t("plugin.jump_page"),
+                        !jump_focused || jump_invalid,
+                        cx.listener(|this, _, _, cx| this.commit_plugin_page_jump(cx)),
+                    ))
+                    .when(jump_invalid, |row| {
+                        row.child(
+                            div().text_color(rgb(self.tokens.ui.error)).child(
+                                self.i18n
+                                    .t("plugin.invalid_page_number")
+                                    .replace("{{pages}}", &page_count.to_string()),
+                            ),
+                        )
+                    }),
+            );
+        }
+
+        div()
+            .w_full()
+            .py(px(8.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .text_size(px(self.tokens.metrics.ui_text_xs))
+            .text_color(rgb(self.tokens.ui.text_muted))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(
+                        self.i18n
+                            .t("plugin.page_range")
+                            .replace("{{start}}", &start.to_string())
+                            .replace("{{end}}", &end.to_string())
+                            .replace("{{total}}", &total.to_string()),
+                    )
+                    .when(is_footer, |row| {
+                        row.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(4.0))
+                                .child(self.i18n.t("plugin.per_page"))
+                                .child(self.number_input(
+                                    input,
+                                    pagination.page_size.to_string(),
+                                    76.0,
+                                    cx,
+                                ))
+                                .child(self.render_native_plugin_action_button(
+                                    LucideIcon::Check,
+                                    self.i18n.t("plugin.apply_page_size"),
+                                    !focused || invalid,
+                                    cx.listener(|this, _, _, cx| this.commit_plugin_page_size(cx)),
+                                ))
+                                .when(invalid, |row| {
+                                    row.child(
+                                        div()
+                                            .text_color(rgb(self.tokens.ui.error))
+                                            .child(self.i18n.t("plugin.invalid_page_size")),
+                                    )
+                                }),
+                        )
+                    }),
+            )
+            .child(pages)
+            .into_any_element()
+    }
+
+    fn render_native_plugin_marketplace_filter(
+        &self,
+        label: String,
+        active: bool,
+        listener: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        oxideterm_gpui_ui::action_chip(
+            &self.tokens,
+            label,
+            None,
+            oxideterm_gpui_ui::ActionChipOptions::new()
+                .active(active)
+                .font_size(self.tokens.metrics.ui_text_xs),
+        )
+        .on_mouse_down(MouseButton::Left, listener)
+        .into_any_element()
     }
 
     fn render_native_plugin_marketplace_row(
@@ -921,6 +1708,38 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let compatible = plugin_host::NativePluginRegistry::select_registry_release(entry);
+        let latest = plugin_host::NativePluginRegistry::latest_registry_release(entry);
+        let newer_requirement = latest
+            .as_ref()
+            .filter(|latest| {
+                !plugin_host::NativePluginRegistry::registry_entry_supports_current_version(latest)
+                    && compatible.as_ref().is_none_or(|selected| {
+                        plugin_host::NativePluginRegistry::registry_entry_is_update(
+                            latest,
+                            &selected.version,
+                        )
+                    })
+            })
+            .map(|latest| {
+                let requirement = latest
+                    .engines
+                    .as_ref()
+                    .and_then(|engines| engines.oxideterm.as_deref())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        latest
+                            .min_oxideterm_version
+                            .as_ref()
+                            .map(|version| format!(">={version}"))
+                    })
+                    .unwrap_or_default();
+                self.i18n
+                    .t("plugin.marketplace_newer_requires")
+                    .replace("{{version}}", &latest.version)
+                    .replace("{{requirement}}", &requirement)
+            });
+        let entry = compatible.as_ref().or(latest.as_ref()).unwrap_or(entry);
         let installed_version = self
             .plugin_entity
             .read(cx)
@@ -929,9 +1748,10 @@ impl WorkspaceApp {
             .iter()
             .find(|plugin| plugin.manifest.id == entry.id)
             .map(|plugin| plugin.manifest.version.clone());
-        let update_available = installed_version.as_deref().is_some_and(|version| {
-            plugin_host::NativePluginRegistry::registry_entry_is_update(entry, version)
-        });
+        let update_available = compatible.is_some()
+            && installed_version.as_deref().is_some_and(|version| {
+                plugin_host::NativePluginRegistry::registry_entry_is_update(entry, version)
+            });
         let host_supported =
             plugin_host::NativePluginRegistry::registry_entry_supports_current_host(entry);
         let version_supported =
@@ -940,21 +1760,45 @@ impl WorkspaceApp {
         let package_verified = package
             .as_ref()
             .is_some_and(|package| !package.checksum.trim().is_empty());
-        let busy = self.plugin_entity.read(cx).manager_operation_in_flight();
         let installed = installed_version.is_some();
-        let action_disabled = busy
-            || !host_supported
+        let action_disabled = !host_supported
             || !version_supported
             || !package_verified
-            || (installed && !update_available);
-        let (action_label, action_icon) = if update_available {
+            || (installed && !update_available)
+            || self
+                .plugin_manager_state(cx)
+                .pending_overwrite
+                .as_ref()
+                .is_some_and(|pending| pending.expected_id.as_deref() == Some(&entry.id));
+        let failed = self
+            .plugin_manager_state(cx)
+            .failed_install_ids
+            .contains(&entry.id);
+        let (action_label, action_icon) = if failed {
+            (self.i18n.t("common.actions.retry"), LucideIcon::RefreshCw)
+        } else if update_available {
             (self.i18n.t("plugin.update"), LucideIcon::RefreshCw)
         } else if installed {
             (self.i18n.t("plugin.installed"), LucideIcon::CheckCircle)
         } else {
             (self.i18n.t("plugin.install"), LucideIcon::Download)
         };
-        let availability = if !host_supported {
+        let availability = if entry.history_pending() {
+            Some((
+                self.i18n.t(
+                    if self
+                        .plugin_manager_state(cx)
+                        .failed_histories
+                        .contains(&entry.id)
+                    {
+                        "plugin.marketplace_load_error"
+                    } else {
+                        "plugin.loading_marketplace"
+                    },
+                ),
+                StatusTone::Info,
+            ))
+        } else if !host_supported {
             Some((
                 self.i18n.t("plugin.marketplace_platform_unavailable"),
                 StatusTone::Warning,
@@ -977,142 +1821,265 @@ impl WorkspaceApp {
                 self.i18n.t("plugin.marketplace_unverified"),
                 StatusTone::Error,
             ))
-        } else if update_available {
-            Some((self.i18n.t("plugin.update_available"), StatusTone::Success))
-        } else if installed {
-            Some((self.i18n.t("plugin.installed"), StatusTone::Neutral))
         } else {
             None
         };
         let capabilities = native_plugin_registry_capabilities_label(&self.i18n, entry);
+        let expanded = self
+            .plugin_manager_state(cx)
+            .marketplace_expanded_ids
+            .contains(&entry.id);
+        let detail_id = entry.id.clone();
         let expected_id = entry.id.clone();
         let package_for_install = package;
         let homepage = entry
             .homepage
             .as_deref()
             .and_then(native_plugin_safe_https_url);
-        let mut actions = Vec::with_capacity(2);
-        if let Some(homepage) = homepage {
-            actions.push(self.render_native_plugin_manager_button(
-                LucideIcon::ExternalLink,
-                self.i18n.t("plugin.marketplace_homepage"),
-                false,
-                move |_event, _window, cx| {
-                    cx.open_url(&homepage);
+        let mut actions = Vec::with_capacity(3);
+        actions.push(
+            self.workspace_tooltip_icon_button(
+                if expanded {
+                    LucideIcon::ChevronDown
+                } else {
+                    LucideIcon::ChevronRight
                 },
-            ));
-        }
-        actions.push(self.render_native_plugin_manager_button(
-            action_icon,
-            action_label,
-            action_disabled,
-            cx.listener(move |this, _event, _window, cx| {
-                let Some(package) = package_for_install.clone() else {
-                    return;
-                };
-                this.start_native_plugin_package_install(
-                    Some(expected_id.clone()),
-                    Zeroizing::new(package.download_url),
-                    Some(package.checksum),
-                    installed,
-                    cx,
-                );
-            }),
-        ));
+                self.tokens.metrics.ui_menu_icon_size,
+                rgb(theme.text_muted),
+                oxideterm_gpui_ui::IconButtonOptions::compact(PLUGIN_MANAGER_ROW_ACTION_SIZE),
+                self.i18n.t(if expanded {
+                    "plugin.hide_details"
+                } else {
+                    "plugin.show_details"
+                }),
+                "plugin-marketplace-details",
+                false,
+                cx.listener(move |this, _event, _window, cx| {
+                    this.update_plugin_manager_state(cx, |manager| {
+                        if !manager.marketplace_expanded_ids.insert(detail_id.clone()) {
+                            manager.marketplace_expanded_ids.remove(&detail_id);
+                        }
+                    });
+                    cx.notify();
+                }),
+                cx.entity(),
+            )
+            .into_any_element(),
+        );
+        actions.push(
+            self.render_native_plugin_install_activity(Some(&entry.id), cx)
+                .unwrap_or_else(|| {
+                    self.render_native_plugin_manager_button(
+                        action_icon,
+                        action_label,
+                        action_disabled,
+                        cx.listener(move |this, _event, _window, cx| {
+                            let Some(package) = package_for_install.clone() else {
+                                return;
+                            };
+                            this.start_native_plugin_package_install(
+                                Some(expected_id.clone()),
+                                Zeroizing::new(package.download_url),
+                                Some(package.checksum),
+                                installed,
+                                cx,
+                            );
+                        }),
+                    )
+                }),
+        );
+
+        let notice = newer_requirement
+            .map(|message| (message, theme.warning))
+            .or_else(|| {
+                availability.map(|(message, tone)| {
+                    (
+                        message,
+                        if tone == StatusTone::Error {
+                            theme.error
+                        } else {
+                            theme.warning
+                        },
+                    )
+                })
+            });
+        let summary = div()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(px(self.tokens.spacing.one))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(self.tokens.spacing.two))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text))
+                            .child(entry.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(format!("v{}", entry.version)),
+                    ),
+            )
+            .when_some(entry.description.clone(), |body, description| {
+                body.child(
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(theme.text_muted))
+                        .when(!expanded, |text| text.truncate())
+                        .child(description),
+                )
+            })
+            .when_some(notice, |body, (message, color)| {
+                body.child(
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(color))
+                        .child(message),
+                )
+            });
+        let summary = summary.when(failed, |body| {
+            body.child(
+                div()
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_color(rgb(theme.error))
+                    .child(self.i18n.t("plugin.install_error")),
+            )
+        });
 
         div()
             .w_full()
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(self.tokens.spacing.two))
+            .py(px(self.tokens.spacing.three))
+            .border_b_1()
             .border_color(plugin_manager_theme_border_half(
                 theme.border,
                 has_background,
             ))
-            .bg(plugin_manager_theme_panel_bg(
-                theme.bg_panel,
-                has_background,
-            ))
-            .p(px(14.0))
             .child(action_slot_row(
                 &self.tokens,
-                ActionSlotRowOptions::new().align_start().gap(12.0),
+                ActionSlotRowOptions::new()
+                    .align_start()
+                    .gap(self.tokens.spacing.three)
+                    .trailing_gap(self.tokens.spacing.two),
                 Some(Self::render_lucide_icon(
                     LucideIcon::Puzzle,
-                    18.0,
-                    rgb(theme.accent),
+                    self.tokens.metrics.ui_menu_icon_size,
+                    rgb(theme.text_muted),
                 )),
-                div()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(theme.text))
-                                    .child(entry.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .rounded(px(self.tokens.radii.sm))
-                                    .bg(plugin_manager_theme_alpha(
-                                        theme.accent,
-                                        PLUGIN_MANAGER_TW_ALPHA_10,
-                                    ))
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .text_size(px(PLUGIN_MANAGER_ROW_META_TEXT_SIZE))
-                                    .text_color(rgb(theme.accent))
-                                    .child(format!("v{}", entry.version)),
-                            )
-                            .when_some(availability, |header, (label, tone)| {
-                                header.child(status_pill(
-                                    &self.tokens,
-                                    label,
-                                    StatusPillOptions::new(tone).compact(),
-                                ))
-                            }),
-                    )
-                    .when_some(entry.description.clone(), |body, description| {
-                        body.child(
-                            div()
-                                .text_size(px(self.tokens.metrics.ui_text_xs))
-                                .line_height(px(18.0))
-                                .text_color(rgb(theme.text_muted))
-                                .child(description),
-                        )
-                    })
-                    .when_some(entry.author.clone(), |body, author| {
-                        body.child(
-                            div()
-                                .text_size(px(PLUGIN_MANAGER_HINT_TEXT_SIZE))
-                                .text_color(rgb(theme.text_muted))
-                                .child(
-                                    self.i18n
-                                        .t("plugin.by_author")
-                                        .replace("{{author}}", &author),
-                                ),
-                        )
-                    })
-                    .when_some(capabilities, |body, capabilities| {
-                        body.child(
-                            div()
-                                .text_size(px(PLUGIN_MANAGER_HINT_TEXT_SIZE))
-                                .line_height(px(18.0))
-                                .text_color(rgb(theme.text_muted))
-                                .child(capabilities),
-                        )
-                    })
-                    .into_any_element(),
+                summary.into_any_element(),
                 actions,
             ))
+            .when(expanded, |row| {
+                row.child(
+                    div()
+                        .ml(px(
+                            self.tokens.metrics.ui_menu_icon_size + self.tokens.spacing.three
+                        ))
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(self.tokens.spacing.one))
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .line_height(px(self.tokens.metrics.ui_text_xs + 6.0))
+                        .text_color(rgb(theme.text_muted))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(self.tokens.spacing.three))
+                                .when_some(entry.author.clone(), |metadata, author| {
+                                    metadata.child(
+                                        self.i18n
+                                            .t("plugin.by_author")
+                                            .replace("{{author}}", &author),
+                                    )
+                                })
+                                .when_some(homepage, |metadata, homepage| {
+                                    metadata.child(
+                                        oxideterm_gpui_ui::button::button_with(
+                                            &self.tokens,
+                                            self.i18n.t("plugin.marketplace_homepage"),
+                                            oxideterm_gpui_ui::button::ButtonOptions {
+                                                variant:
+                                                    oxideterm_gpui_ui::button::ButtonVariant::Link,
+                                                size: oxideterm_gpui_ui::button::ButtonSize::Sm,
+                                                ..Default::default()
+                                            },
+                                        )
+                                        .h_auto()
+                                        .px_0()
+                                        .gap(px(self.tokens.spacing.one))
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .child(Self::render_lucide_icon(
+                                            LucideIcon::ExternalLink,
+                                            self.tokens.metrics.ui_text_xs,
+                                            rgb(theme.accent),
+                                        ))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_event, _window, cx| {
+                                                cx.open_url(&homepage);
+                                                cx.stop_propagation();
+                                            },
+                                        ),
+                                    )
+                                }),
+                        )
+                        .child(
+                            self.render_native_plugin_license(
+                                entry.license.as_deref(),
+                                entry
+                                    .license_url
+                                    .as_deref()
+                                    .and_then(native_plugin_safe_https_url),
+                                None,
+                            ),
+                        )
+                        .child(self.render_native_plugin_detail_row(
+                            self.i18n.t("plugin.create_plugin_id"),
+                            entry.id.clone(),
+                        ))
+                        .when_some(
+                            installed_version.filter(|version| version != &entry.version),
+                            |details, version| {
+                                details.child(
+                                    self.i18n
+                                        .t("plugin.marketplace_installed_version")
+                                        .replace("{{version}}", &version),
+                                )
+                            },
+                        )
+                        .when_some(capabilities, |details, label| details.child(label))
+                        .when(
+                            entry
+                                .tags
+                                .as_ref()
+                                .is_some_and(|tags| tags.iter().any(|tag| tag == "acp")),
+                            |details| {
+                                details.child(
+                                    div()
+                                        .whitespace_normal()
+                                        .child(self.i18n.t("plugin.acp_setup_hint")),
+                                )
+                            },
+                        ),
+                )
+            })
             .into_any_element()
     }
 
@@ -1147,10 +2114,7 @@ impl WorkspaceApp {
         let (busy, install_url_empty, pending_plugin_id, available_updates) = {
             let manager = self.plugin_manager_state(cx);
             (
-                matches!(
-                    manager.operation_status,
-                    NativePluginManagerOperationStatus::Busy(_)
-                ),
+                manager.install_pending(None),
                 manager.install_url_draft.trim().is_empty(),
                 manager
                     .pending_overwrite
@@ -1198,39 +2162,50 @@ impl WorkspaceApp {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
-                    .child(self.render_native_plugin_manager_icon_input(
-                        LucideIcon::Download,
-                        SettingsInput::NativePluginInstallUrl,
-                        self.i18n.t("plugin.url_placeholder"),
-                        cx,
-                    ))
-                    .child(div().ml_auto().flex_none().child(
-                        self.render_native_plugin_manager_button(
+                    // The wrapping basis belongs to this horizontal form, not the shared input.
+                    .child(
+                        self.render_native_plugin_manager_icon_input(
                             LucideIcon::Download,
-                            self.i18n.t("plugin.install"),
-                            busy || install_url_empty,
-                            cx.listener(|this, _event, _window, cx| {
-                                let (download_url, checksum) =
-                                    this.update_plugin_manager_state(cx, |manager| {
-                                        let download_url = Zeroizing::new(std::mem::take(
-                                            &mut manager.install_url_draft,
-                                        ));
-                                        let checksum = normalized_optional_string(
-                                            &manager.install_checksum_draft,
-                                        );
-                                        manager.install_checksum_draft.clear();
-                                        (download_url, checksum)
-                                    });
-                                this.start_native_plugin_package_install(
-                                    None,
-                                    download_url,
-                                    checksum,
-                                    false,
-                                    cx,
-                                );
-                            }),
+                            SettingsInput::NativePluginInstallUrl,
+                            self.i18n.t("plugin.url_placeholder"),
+                            cx,
+                        )
+                        .flex_1()
+                        .flex_basis(px(PLUGIN_MANAGER_INLINE_INPUT_BASIS)),
+                    )
+                    .child(
+                        div().ml_auto().flex_none().child(
+                            self.render_native_plugin_install_activity(None, cx)
+                                .unwrap_or_else(|| {
+                                    self.render_native_plugin_manager_button(
+                                        LucideIcon::Download,
+                                        self.i18n.t("plugin.install"),
+                                        busy || install_url_empty,
+                                        cx.listener(|this, _event, _window, cx| {
+                                            let (download_url, checksum) = this
+                                                .update_plugin_manager_state(cx, |manager| {
+                                                    let download_url =
+                                                        Zeroizing::new(std::mem::take(
+                                                            &mut manager.install_url_draft,
+                                                        ));
+                                                    let checksum = normalized_optional_string(
+                                                        &manager.install_checksum_draft,
+                                                    );
+                                                    manager.install_checksum_draft.clear();
+                                                    (download_url, checksum)
+                                                });
+                                            this.start_native_plugin_package_install(
+                                                None,
+                                                download_url,
+                                                checksum,
+                                                false,
+                                                cx,
+                                            );
+                                        }),
+                                    )
+                                }),
                         ),
-                    )),
+                    ),
             )
             .child(
                 div()
@@ -1291,12 +2266,13 @@ impl WorkspaceApp {
                                             manager.operation_status =
                                                 NativePluginManagerOperationStatus::Idle;
                                         });
+                                        this.process_native_plugin_install_queue(cx);
                                         cx.notify();
                                     }),
                                 ),
                                 self.render_native_plugin_manager_text_button(
                                     self.i18n.t("plugin.url_conflict_confirm"),
-                                    busy,
+                                    self.plugin_entity.read(cx).manager_operation_in_flight(),
                                     cx.listener(|this, _event, _window, cx| {
                                         let pending = this
                                             .update_plugin_manager_state(cx, |manager| {
@@ -1328,10 +2304,6 @@ impl WorkspaceApp {
                     ),
                 )
             })
-            .when_some(
-                self.render_native_plugin_manager_status(cx),
-                |panel, status| panel.child(status),
-            )
             .into_any_element()
     }
 
@@ -1356,12 +2328,16 @@ impl WorkspaceApp {
             .flex_wrap()
             .items_center()
             .gap(px(12.0))
-            .child(self.render_native_plugin_manager_icon_input(
-                LucideIcon::Search,
-                SettingsInput::NativePluginRegistryUrl,
-                "https://example.com/registry.json".to_string(),
-                cx,
-            ))
+            .child(
+                self.render_native_plugin_manager_icon_input(
+                    LucideIcon::Search,
+                    SettingsInput::NativePluginRegistryUrl,
+                    "https://example.com/registry.json".to_string(),
+                    cx,
+                )
+                .flex_1()
+                .flex_basis(px(PLUGIN_MANAGER_INLINE_INPUT_BASIS)),
+            )
             .child(
                 div()
                     .ml_auto()
@@ -1384,7 +2360,7 @@ impl WorkspaceApp {
         label: String,
         disabled: bool,
         listener: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> AnyElement {
+    ) -> Div {
         let theme = self.tokens.ui;
         let text_color = theme.text_muted;
         let hover_bg = rgb(theme.bg_panel);
@@ -1424,7 +2400,6 @@ impl WorkspaceApp {
                 }),
             ))
             .child(label)
-            .into_any_element()
     }
 
     fn render_native_plugin_row_icon_button(
@@ -1446,6 +2421,7 @@ impl WorkspaceApp {
             } else {
                 CursorStyle::Arrow
             })
+            .when(listener.is_none(), |button| button.opacity(0.45))
             .hover(move |button| button.bg(rgb(theme.bg_panel)))
             .child(Self::render_lucide_icon(
                 icon,
@@ -1493,14 +2469,10 @@ impl WorkspaceApp {
         input: SettingsInput,
         placeholder: String,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Div {
         let theme = self.tokens.ui;
         div()
             .relative()
-            .flex_1()
-            // The basis creates a wrapping breakpoint while min-width zero
-            // still lets the wrapped input fit exceptionally narrow panes.
-            .flex_basis(px(PLUGIN_MANAGER_INLINE_INPUT_BASIS))
             .min_w(px(0.0))
             .max_w_full()
             .child(
@@ -1511,7 +2483,6 @@ impl WorkspaceApp {
                     .child(Self::render_lucide_icon(icon, 16.0, rgb(theme.text_muted))),
             )
             .child(self.render_native_plugin_manager_text_input(input, placeholder, cx))
-            .into_any_element()
     }
 
     fn render_native_plugin_manager_text_input(
@@ -1532,8 +2503,8 @@ impl WorkspaceApp {
         // with the other native form fields.
         self.text_input_with_workspace_ime(
             target,
-            text_input_with_content_align(
-                &self.tokens,
+            self.workspace_text_input_with_align(
+                target,
                 TextInputView {
                     value: &display_value,
                     placeholder,
@@ -1638,10 +2609,6 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let busy = matches!(
-            self.plugin_manager_state(cx).operation_status,
-            NativePluginManagerOperationStatus::Busy(_)
-        );
         let package = plugin_host::NativePluginRegistry::resolve_registry_package(entry).ok();
         let expected_id = entry.id.clone();
         let package_available = package
@@ -1689,42 +2656,144 @@ impl WorkspaceApp {
                         )
                     })
                     .into_any_element(),
-                vec![self.render_native_plugin_manager_button(
-                    LucideIcon::Download,
-                    self.i18n.t("plugin.update"),
-                    busy || !package_available,
-                    cx.listener(move |this, _event, _window, cx| {
-                        let Some(package) = package.clone() else {
-                            return;
-                        };
-                        // Registry entries remain visible after a click; move
-                        // only the resolved public package into the worker boundary.
-                        this.start_native_plugin_package_install(
-                            Some(expected_id.clone()),
-                            Zeroizing::new(package.download_url),
-                            Some(package.checksum),
-                            false,
-                            cx,
-                        );
-                    }),
-                )],
+                vec![
+                    self.render_native_plugin_install_activity(Some(&entry.id), cx)
+                        .unwrap_or_else(|| {
+                            self.render_native_plugin_manager_button(
+                                LucideIcon::Download,
+                                self.i18n.t("plugin.update"),
+                                !package_available,
+                                cx.listener(move |this, _event, _window, cx| {
+                                    let Some(package) = package.clone() else {
+                                        return;
+                                    };
+                                    // Registry entries remain visible after a click; move
+                                    // only the resolved public package into the worker boundary.
+                                    this.start_native_plugin_package_install(
+                                        Some(expected_id.clone()),
+                                        Zeroizing::new(package.download_url),
+                                        Some(package.checksum),
+                                        false,
+                                        cx,
+                                    );
+                                }),
+                            )
+                        }),
+                ],
             ))
             .into_any_element()
     }
 
+    fn render_native_plugin_install_activity(
+        &self,
+        id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let manager = self.plugin_manager_state(cx);
+        let active = manager
+            .active_install
+            .as_ref()
+            .is_some_and(|active| active.expected_id.as_deref() == id);
+        let position = manager
+            .install_queue
+            .iter()
+            .position(|request| request.expected_id.as_deref() == id);
+        if !active && position.is_none() {
+            return None;
+        }
+        let color = rgb(self.tokens.ui.accent);
+        let id = id.map(str::to_owned);
+        let content = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(self.tokens.spacing.two))
+            .text_size(px(self.tokens.metrics.ui_text_xs))
+            .text_color(color);
+        if active {
+            Some(
+                content
+                    .child(self.render_loading_icon(
+                        SharedString::from(format!(
+                            "plugin-install-{}",
+                            id.as_deref().unwrap_or("url")
+                        )),
+                        PLUGIN_MANAGER_ACTION_ICON_SIZE,
+                        color,
+                    ))
+                    .child(self.i18n.t("plugin.installing"))
+                    .into_any_element(),
+            )
+        } else {
+            Some(
+                content
+                    .child(
+                        self.i18n
+                            .t("plugin.install_queued")
+                            .replace("{{position}}", &(position.unwrap() + 1).to_string()),
+                    )
+                    .child(self.workspace_tooltip_icon_button(
+                        LucideIcon::X,
+                        PLUGIN_MANAGER_ACTION_ICON_SIZE,
+                        color,
+                        oxideterm_gpui_ui::IconButtonOptions::compact(
+                            PLUGIN_MANAGER_ROW_ACTION_SIZE,
+                        ),
+                        self.i18n.t("common.actions.cancel"),
+                        "plugin-cancel-install",
+                        false,
+                        cx.listener(move |this, _, _, cx| {
+                            this.update_plugin_manager_state(cx, |manager| {
+                                manager.cancel_queued_install(id.as_deref())
+                            });
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                        cx.entity(),
+                    ))
+                    .into_any_element(),
+            )
+        }
+    }
+
     fn render_native_plugin_manager_status(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let theme = self.tokens.ui;
-        let (icon, color, message) = match &self.plugin_manager_state(cx).operation_status {
-            // The dedicated disclaimer card below already owns the idle-state guidance.
-            NativePluginManagerOperationStatus::Idle => return None,
-            NativePluginManagerOperationStatus::Busy(message) => {
-                (LucideIcon::RefreshCw, theme.warning, message.clone())
+        let manager = self.plugin_manager_state(cx);
+        let queue_message = (!manager.install_queue.is_empty()).then(|| {
+            self.i18n
+                .t("plugin.install_queue_count")
+                .replace("{{count}}", &manager.install_queue.len().to_string())
+        });
+        let (icon, color, message) = if let Some(active) = &manager.active_install {
+            let name = active
+                .name
+                .clone()
+                .or_else(|| active.expected_id.clone())
+                .unwrap_or_else(|| self.i18n.t("plugin.url_install_title"));
+            let mut message = self
+                .i18n
+                .t("plugin.installing_named")
+                .replace("{{name}}", &name);
+            if let Some(queued) = queue_message {
+                message.push_str(" · ");
+                message.push_str(&queued);
             }
-            NativePluginManagerOperationStatus::Success(message) => {
-                (LucideIcon::CheckCircle, theme.success, message.clone())
-            }
-            NativePluginManagerOperationStatus::Error(message) => {
-                (LucideIcon::ShieldAlert, theme.error, message.clone())
+            (LucideIcon::LoaderCircle, theme.accent, message)
+        } else if let Some(queued) = queue_message {
+            (LucideIcon::Clock, theme.text_muted, queued)
+        } else {
+            match &manager.operation_status {
+                // The dedicated disclaimer card below already owns the idle-state guidance.
+                NativePluginManagerOperationStatus::Idle => return None,
+                NativePluginManagerOperationStatus::Busy(message) => {
+                    (LucideIcon::RefreshCw, theme.warning, message.clone())
+                }
+                NativePluginManagerOperationStatus::Success(message) => {
+                    (LucideIcon::CheckCircle, theme.success, message.clone())
+                }
+                NativePluginManagerOperationStatus::Error(message) => {
+                    (LucideIcon::ShieldAlert, theme.error, message.clone())
+                }
             }
         };
         Some(
@@ -1758,17 +2827,64 @@ impl WorkspaceApp {
             cx.notify();
             return;
         }
-        if self.plugin_entity.read(cx).manager_operation_in_flight() {
-            let message = self.i18n.t("plugin.installing");
-            self.update_plugin_manager_state(cx, |manager| {
-                manager.operation_status = NativePluginManagerOperationStatus::Busy(message);
+        self.update_plugin_manager_state(cx, |manager| {
+            manager.enqueue_install(NativePluginInstallRequest {
+                expected_id,
+                download_url,
+                checksum,
+                overwrite,
             });
-            cx.notify();
-            return;
-        }
+        });
+        self.process_native_plugin_install_queue(cx);
+        cx.notify();
+    }
 
+    pub(in crate::workspace) fn process_native_plugin_install_queue(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(request) = self
+            .plugin_entity
+            .update(cx, |plugins, _| plugins.take_next_package_install())
+        else {
+            return;
+        };
+        let NativePluginInstallRequest {
+            expected_id,
+            download_url,
+            checksum,
+            overwrite,
+        } = request;
+
+        if overwrite {
+            self.stop_acp_plugin(expected_id.as_deref(), cx);
+            self.ai.acp.update(cx, |entity, _cx| {
+                entity.begin_plugin_update(expected_id.as_deref())
+            });
+        }
+        let mut retired_desktops = if overwrite {
+            self.remote_desktop.update(cx, |desktops, cx| {
+                desktops.stop_plugins(expected_id.as_deref(), cx)
+            })
+        } else {
+            Vec::new()
+        };
+        if overwrite
+            && expected_id
+                .as_deref()
+                .is_none_or(|id| id == "com.oxideterm.terminal.mosh")
+        {
+            retired_desktops.push(self.mosh_plugin_sessions.stop());
+        }
         let settings_path = self.settings_store.path().to_path_buf();
         let message = self.i18n.t("plugin.installing");
+        if overwrite {
+            if let Some(worker) = self.plugin_entity.update(cx, |plugins, _| {
+                plugins.retire_security_key(expected_id.as_deref())
+            }) {
+                retired_desktops.push(worker);
+            }
+        }
         self.update_plugin_manager_state(cx, |manager| {
             manager.operation_status = NativePluginManagerOperationStatus::Busy(message);
             if overwrite {
@@ -1782,6 +2898,7 @@ impl WorkspaceApp {
                 download_url,
                 checksum,
                 overwrite,
+                retired_desktops,
             )
         });
         debug_assert!(started, "manager operation gate changed before start");
@@ -1830,12 +2947,13 @@ impl WorkspaceApp {
     }
 
     fn start_native_plugin_marketplace_load(&mut self, cx: &mut Context<Self>) {
-        if self.plugin_entity.read(cx).manager_operation_in_flight() {
+        if self.plugin_manager_state(cx).marketplace_load_state
+            == NativePluginMarketplaceLoadState::Loading
+        {
             return;
         }
         let message = self.i18n.t("plugin.loading_marketplace");
         self.update_plugin_manager_state(cx, |manager| {
-            manager.marketplace_load_state = NativePluginMarketplaceLoadState::Loading;
             manager.operation_status = NativePluginManagerOperationStatus::Busy(message);
         });
         let started = self
@@ -1853,14 +2971,25 @@ impl WorkspaceApp {
     ) {
         match event {
             plugin_entity::PluginWorkspaceEvent::ManagerDeliveryReady => {
+                let was_installing = self.plugin_manager_state(cx).active_install.is_some();
                 let settings_path = self.settings_store.path();
                 let i18n = &self.i18n;
-                let bootstrap_runtime = self.plugin_entity.update(cx, |plugins, _cx| {
-                    plugins.apply_manager_deliveries(settings_path, i18n)
+                let (bootstrap_runtime, imported_backgrounds) =
+                    self.plugin_entity.update(cx, |plugins, _cx| {
+                        plugins.apply_manager_deliveries(settings_path, i18n, _cx)
+                    });
+                self.settings_workspace.update(cx, |settings, cx| {
+                    settings.add_background_pack_images(&imported_backgrounds, cx);
                 });
+                if was_installing && self.plugin_manager_state(cx).active_install.is_none() {
+                    self.ai
+                        .acp
+                        .update(cx, |entity, _| entity.finish_plugin_update());
+                }
                 if bootstrap_runtime {
                     self.bootstrap_native_plugin_runtime(cx);
                 }
+                self.process_native_plugin_install_queue(cx);
                 cx.notify();
             }
             plugin_entity::PluginWorkspaceEvent::RuntimeRequestsReady => {
@@ -1950,11 +3079,23 @@ impl WorkspaceApp {
     fn render_native_plugin_registry_row(
         &self,
         plugin: &plugin_host::NativePluginInfo,
-        _has_background: bool,
+        has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let is_background_pack = plugin
+            .manifest
+            .contributes
+            .as_ref()
+            .is_some_and(|value| value.backgrounds.is_some());
         let (state_label, state_tone) = native_plugin_status_badge(&self.i18n, plugin);
+        let state_label = if is_background_pack
+            && !plugin_host::native_plugin_state_is_error_like(plugin.state)
+        {
+            self.i18n.t("plugin.installed")
+        } else {
+            state_label
+        };
         let error_message = native_plugin_visible_error(&self.i18n, plugin);
         let is_expanded = self
             .plugin_manager_state(cx)
@@ -1976,224 +3117,338 @@ impl WorkspaceApp {
             theme.text_muted
         };
         let plugin_id = plugin.manifest.id.clone();
+        let plugin_name = plugin.manifest.name.clone();
         let expand_plugin_id = plugin.manifest.id.clone();
         let uninstall_plugin_id = plugin.manifest.id.clone();
-        let reload_plugin_id = plugin.manifest.id.clone();
-        // Tauri keeps plugin details collapsed by default. Native mirrors that
-        // visual shape here; settings/details remain available through later
-        // expansion work instead of being shown under every row.
-        let mut row = div().w_full().flex().flex_col().gap(px(12.0)).child(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(16.0))
-                .child(
-                    div()
-                        // Tauri's min-w-0 left column must also be flex-bounded
-                        // in GPUI; otherwise long descriptions can overlap and
-                        // intercept clicks intended for the right action group.
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(rgb(theme.text_muted))
-                                .cursor(CursorStyle::PointingHand)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _event, _window, cx| {
-                                        this.update_plugin_manager_state(cx, |manager| {
-                                            if !manager
-                                                .expanded_plugin_ids
-                                                .insert(expand_plugin_id.clone())
-                                            {
-                                                manager
-                                                    .expanded_plugin_ids
-                                                    .remove(&expand_plugin_id);
-                                            }
-                                        });
-                                        cx.stop_propagation();
-                                        cx.notify();
+        let reload_plugin_name = plugin.manifest.name.clone();
+        let locked = self
+            .plugin_entity
+            .read(cx)
+            .plugin_change_in_flight(&plugin.manifest.id);
+        let install_activity =
+            self.render_native_plugin_install_activity(Some(&plugin.manifest.id), cx);
+        let mut row = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(self.tokens.spacing.two))
+            .py(px(self.tokens.spacing.three))
+            .border_b_1()
+            .border_color(plugin_manager_theme_border_half(
+                theme.border,
+                has_background,
+            ))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap(px(self.tokens.spacing.three))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .flex()
+                            .items_start()
+                            .gap(px(self.tokens.spacing.three))
+                            .child(div().flex_shrink_0().child(Self::render_lucide_icon(
+                                if is_background_pack {
+                                    LucideIcon::Image
+                                } else {
+                                    LucideIcon::Puzzle
+                                },
+                                self.tokens.metrics.ui_menu_icon_size,
+                                rgb(theme.text_muted),
+                            )))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(self.tokens.spacing.one))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(px(self.tokens.spacing.two))
+                                            .child(
+                                                div()
+                                                    .min_w(px(0.0))
+                                                    .truncate()
+                                                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(rgb(theme.text))
+                                                    .child(plugin.manifest.name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                                                    .text_color(rgb(theme.text_muted))
+                                                    .child(format!("v{}", plugin.manifest.version)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                                                    .text_color(
+                                                        oxideterm_gpui_ui::status_pill_colors(
+                                                            &self.tokens,
+                                                            state_tone,
+                                                            false,
+                                                        )
+                                                        .text,
+                                                    )
+                                                    .child(state_label),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w(px(0.0))
+                                            .when(!is_expanded, |description| {
+                                                description.line_clamp(2)
+                                            })
+                                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                                            .line_height(px(18.0))
+                                            .text_color(rgb(theme.text_muted))
+                                            .child(
+                                                plugin
+                                                    .manifest
+                                                    .description
+                                                    .clone()
+                                                    .unwrap_or_else(|| plugin.manifest.id.clone()),
+                                            ),
+                                    )
+                                    .when(is_background_pack, |description| {
+                                        description.child(
+                                            div()
+                                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                                .text_color(rgb(theme.text_muted))
+                                                .child(self.i18n.t("plugin.background_pack_hint")),
+                                        )
                                     }),
-                                )
-                                .child(self.render_animated_chevron(
-                                    (
-                                        gpui::SharedString::from(format!(
-                                            "native-plugin-chevron-{}",
-                                            plugin.manifest.id
-                                        )),
-                                        is_expanded as usize,
-                                    ),
-                                    is_expanded,
-                                    16.0,
-                                    rgb(theme.text_muted),
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(
-                                            div()
-                                                .min_w(px(0.0))
-                                                .truncate()
-                                                .text_size(px(self.tokens.metrics.ui_text_sm))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(rgb(theme.text))
-                                                .child(plugin.manifest.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .rounded(px(self.tokens.radii.sm))
-                                                .bg(plugin_manager_theme_alpha(
-                                                    theme.accent,
-                                                    PLUGIN_MANAGER_TW_ALPHA_20,
-                                                ))
-                                                .px(px(6.0))
-                                                .py(px(2.0))
-                                                .text_size(px(PLUGIN_MANAGER_ROW_META_TEXT_SIZE))
-                                                .font_weight(gpui::FontWeight::MEDIUM)
-                                                .text_color(rgb(theme.accent))
-                                                .child(format!("v{}", plugin.manifest.version)),
-                                        )
-                                        .child(status_pill(
-                                            &self.tokens,
-                                            state_label,
-                                            StatusPillOptions::new(state_tone).compact(),
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .min_w(px(0.0))
-                                        .max_h(px(36.0))
-                                        .overflow_hidden()
-                                        .text_size(px(self.tokens.metrics.ui_text_xs))
-                                        .line_height(px(18.0))
-                                        .text_color(rgb(theme.text_muted))
-                                        .child(
-                                            plugin
-                                                .manifest
-                                                .description
-                                                .clone()
-                                                .unwrap_or_else(|| plugin.manifest.id.clone()),
-                                        ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(self.tokens.spacing.two))
+                            .when_some(install_activity, |actions, activity| {
+                                actions.child(activity)
+                            })
+                            .child(self.workspace_tooltip_icon_button(
+                                if is_expanded {
+                                    LucideIcon::ChevronDown
+                                } else {
+                                    LucideIcon::ChevronRight
+                                },
+                                self.tokens.metrics.ui_menu_icon_size,
+                                rgb(theme.text_muted),
+                                oxideterm_gpui_ui::IconButtonOptions::compact(
+                                    PLUGIN_MANAGER_ROW_ACTION_SIZE,
                                 ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.0))
-                        .when(is_error || is_active, |right| {
-                            right.child(self.render_native_plugin_row_icon_button(
-                                LucideIcon::RefreshCw,
-                                theme.text_muted,
-                                Some(cx.listener(move |this, _event, _window, cx| {
-                                    let registry = plugin_host::NativePluginRegistry::discover(
-                                        this.settings_store.path(),
-                                    );
-                                    this.plugin_entity.update(cx, |plugins, _cx| {
-                                        plugins.replace_registry(registry);
-                                    });
-                                    this.bootstrap_native_plugin_runtime(cx);
-                                    let success_template = this.i18n.t("plugin.reload_success");
+                                self.i18n.t(if is_expanded {
+                                    "plugin.hide_details"
+                                } else {
+                                    "plugin.show_details"
+                                }),
+                                "plugin-installed-details",
+                                false,
+                                cx.listener(move |this, _event, _window, cx| {
                                     this.update_plugin_manager_state(cx, |manager| {
-                                        manager.operation_status =
-                                            NativePluginManagerOperationStatus::Success(
-                                                success_template
-                                                    .replace("{{name}}", &reload_plugin_id),
-                                            );
+                                        if !manager
+                                            .expanded_plugin_ids
+                                            .insert(expand_plugin_id.clone())
+                                        {
+                                            manager.expanded_plugin_ids.remove(&expand_plugin_id);
+                                        }
                                     });
                                     cx.stop_propagation();
                                     cx.notify();
-                                })),
+                                }),
+                                cx.entity(),
                             ))
-                        })
-                        .child(self.render_native_plugin_row_icon_button(
-                            LucideIcon::Power,
-                            toggle_color,
-                            Some(cx.listener(move |this, _event, _window, cx| {
-                                let result = this.plugin_entity.update(cx, |plugins, _cx| {
-                                    plugins.set_plugin_enabled(&plugin_id, next_enabled)
-                                });
-                                if let Err(error) = result {
-                                    this.update_plugin_manager_state(cx, |manager| {
-                                        manager.operation_status =
-                                            NativePluginManagerOperationStatus::Error(
-                                                error.clone(),
+                            .when(!is_background_pack && (is_error || is_active), |right| {
+                                right.child(self.render_native_plugin_row_icon_button(
+                                    LucideIcon::RefreshCw,
+                                    theme.text_muted,
+                                    (!locked).then_some(cx.listener(
+                                        move |this, _event, _window, cx| {
+                                            let registry =
+                                                plugin_host::NativePluginRegistry::discover(
+                                                    this.settings_store.path(),
+                                                );
+                                            this.plugin_entity.update(cx, |plugins, _cx| {
+                                                plugins.replace_registry(registry, _cx);
+                                            });
+                                            this.bootstrap_native_plugin_runtime(cx);
+                                            let success_template =
+                                                this.i18n.t("plugin.reload_success");
+                                            this.update_plugin_manager_state(cx, |manager| {
+                                                manager.operation_status =
+                                                    NativePluginManagerOperationStatus::Success(
+                                                        success_template.replace(
+                                                            "{{name}}",
+                                                            &reload_plugin_name,
+                                                        ),
+                                                    );
+                                            });
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        },
+                                    )),
+                                ))
+                            })
+                            .when(!is_background_pack, |actions| {
+                                actions.child(self.render_native_plugin_row_icon_button(
+                                    LucideIcon::Power,
+                                    toggle_color,
+                                    (!locked).then_some(cx.listener(
+                                        move |this, _event, _window, cx| {
+                                            let result =
+                                                this.plugin_entity.update(cx, |plugins, _cx| {
+                                                    plugins.set_plugin_enabled(
+                                                        &plugin_id,
+                                                        next_enabled,
+                                                        _cx,
+                                                    )
+                                                });
+                                            if let Err(error) = result {
+                                                this.update_plugin_manager_state(cx, |manager| {
+                                                    manager.operation_status =
+                                                        NativePluginManagerOperationStatus::Error(
+                                                            error.clone(),
+                                                        );
+                                                });
+                                                this.plugin_entity.update(cx, |plugins, _cx| {
+                                                    plugins.registry_mut().record_manager_error(
+                                                        plugin_id.clone(),
+                                                        error,
+                                                    );
+                                                });
+                                            } else {
+                                                this.bootstrap_native_plugin_runtime(cx);
+                                                let success_key = if next_enabled {
+                                                    "plugin.enable_success"
+                                                } else {
+                                                    "plugin.disable_success"
+                                                };
+                                                let message = this
+                                                    .i18n
+                                                    .t(success_key)
+                                                    .replace("{{name}}", &plugin_name);
+                                                this.update_plugin_manager_state(cx, |manager| {
+                                                    manager.operation_status =
+                                                        NativePluginManagerOperationStatus::Success(
+                                                            message,
+                                                        );
+                                                });
+                                            }
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        },
+                                    )),
+                                ))
+                            })
+                            .child(self.render_native_plugin_row_icon_button(
+                                LucideIcon::Trash2,
+                                theme.text_muted,
+                                (!locked).then_some(cx.listener(
+                                    move |this, _event, _window, cx| {
+                                        // Tauri's row deletes through the plugin API and leaves
+                                        // storage cleanup to the manager flow. Native mirrors the
+                                        // file removal path while preserving settings for now.
+                                        if this
+                                            .plugin_entity
+                                            .read(cx)
+                                            .plugin_change_in_flight(&uninstall_plugin_id)
+                                        {
+                                            return;
+                                        }
+                                        this.stop_acp_plugin(Some(&uninstall_plugin_id), cx);
+                                        let _ = this.plugin_entity.update(cx, |plugins, cx| {
+                                            let result = plugins.set_plugin_enabled(
+                                                &uninstall_plugin_id,
+                                                false,
+                                                cx,
                                             );
-                                    });
-                                    this.plugin_entity.update(cx, |plugins, _cx| {
-                                        plugins
-                                            .registry_mut()
-                                            .record_manager_error(plugin_id.clone(), error);
-                                    });
-                                } else {
-                                    if next_enabled {
-                                        this.bootstrap_native_plugin_runtime(cx);
-                                    }
-                                    let success_key = if next_enabled {
-                                        "plugin.enable_success"
-                                    } else {
-                                        "plugin.disable_success"
-                                    };
-                                    let message =
-                                        this.i18n.t(success_key).replace("{{name}}", &plugin_id);
-                                    this.update_plugin_manager_state(cx, |manager| {
-                                        manager.operation_status =
-                                            NativePluginManagerOperationStatus::Success(message);
-                                    });
-                                }
-                                cx.stop_propagation();
-                                cx.notify();
-                            })),
-                        ))
-                        .child(self.render_native_plugin_row_icon_button(
-                            LucideIcon::Trash2,
-                            theme.text_muted,
-                            Some(cx.listener(move |this, _event, _window, cx| {
-                                // Tauri's row deletes through the plugin API and leaves
-                                // storage cleanup to the manager flow. Native mirrors the
-                                // file removal path while preserving settings for now.
-                                let result = this.plugin_entity.update(cx, |plugins, _cx| {
-                                    plugins.uninstall_plugin(&uninstall_plugin_id, false)
-                                });
-                                if let Err(error) = result {
-                                    this.plugin_entity.update(cx, |plugins, _cx| {
-                                        plugins.registry_mut().record_manager_error(
-                                            uninstall_plugin_id.clone(),
-                                            error,
-                                        );
-                                    });
-                                }
-                                cx.stop_propagation();
-                                cx.notify();
-                            })),
-                        )),
-                ),
-        );
+                                            if result.is_ok() {
+                                                plugins.begin_remote_desktop_removal(
+                                                    &uninstall_plugin_id,
+                                                );
+                                            }
+                                            result
+                                        });
+                                        let mut workers =
+                                            this.remote_desktop.update(cx, |desktops, cx| {
+                                                desktops
+                                                    .stop_plugins(Some(&uninstall_plugin_id), cx)
+                                            });
+                                        if uninstall_plugin_id == "com.oxideterm.terminal.mosh" {
+                                            workers.push(this.mosh_plugin_sessions.stop());
+                                        }
+                                        if let Some(worker) =
+                                            this.plugin_entity.update(cx, |plugins, _| {
+                                                plugins
+                                                    .retire_security_key(Some(&uninstall_plugin_id))
+                                            })
+                                        {
+                                            workers.push(worker);
+                                        }
+                                        let uninstall_plugin_id = uninstall_plugin_id.clone();
+                                        let receiver =
+                                            this.plugin_entity.update(cx, |plugins, cx| {
+                                                plugins.start_plugin_uninstall(
+                                                    uninstall_plugin_id.clone(),
+                                                    false,
+                                                    workers,
+                                                    cx,
+                                                )
+                                            });
+                                        cx.spawn(async move |workspace, cx| {
+                                            let result = receiver.await;
+                                            let _ = workspace.update(cx, |this, cx| {
+                                                if let Ok(Err(error)) = result {
+                                                    this.plugin_entity.update(
+                                                        cx,
+                                                        |plugins, _cx| {
+                                                            plugins
+                                                                .registry_mut()
+                                                                .record_manager_error(
+                                                                    uninstall_plugin_id,
+                                                                    error,
+                                                                )
+                                                        },
+                                                    );
+                                                }
+                                                this.bootstrap_native_plugin_runtime(cx);
+                                                this.process_native_plugin_install_queue(cx);
+                                                cx.notify();
+                                            });
+                                        })
+                                        .detach();
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    },
+                                )),
+                            )),
+                    ),
+            );
         if let Some(error_message) = error_message {
             let copy_error_message = error_message.clone();
             row = row.child(
                 div()
-                    .ml(px(28.0))
+                    .ml(px(
+                        self.tokens.metrics.ui_menu_icon_size + self.tokens.spacing.three
+                    ))
                     .rounded(px(self.tokens.radii.md))
                     .border_1()
                     .border_color(plugin_manager_palette_alpha(
@@ -2243,7 +3498,7 @@ impl WorkspaceApp {
             );
         }
         if is_expanded {
-            row = row.child(self.render_native_plugin_expanded_details(plugin));
+            row = row.child(self.render_native_plugin_expanded_details(plugin, cx));
         }
         row.into_any_element()
     }
@@ -2251,6 +3506,7 @@ impl WorkspaceApp {
     fn render_native_plugin_expanded_details(
         &self,
         plugin: &plugin_host::NativePluginInfo,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let manifest = &plugin.manifest;
@@ -2266,39 +3522,22 @@ impl WorkspaceApp {
             .and_then(|engines| engines.oxideterm.clone());
 
         div()
-            .ml(px(28.0))
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(plugin_manager_theme_alpha(
-                theme.border,
-                PLUGIN_MANAGER_TW_ALPHA_50,
+            .ml(px(
+                self.tokens.metrics.ui_menu_icon_size + self.tokens.spacing.three
             ))
-            .bg(plugin_manager_theme_alpha(
-                theme.bg_panel,
-                PLUGIN_MANAGER_TW_ALPHA_30,
-            ))
-            .p(px(12.0))
+            .min_w(px(0.0))
             .flex()
             .flex_col()
             .gap(px(8.0))
             .text_size(px(self.tokens.metrics.ui_text_xs))
             .line_height(px(18.0))
             .text_color(rgb(theme.text_muted))
-            .when_some(manifest.description.clone(), |panel, description| {
-                panel.child(div().text_color(rgb(theme.text_muted)).child(description))
-            })
-            // Tauri PluginRow renders a compact two-column detail grid. GPUI
-            // mirrors that with fixed labels and flexible values.
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
                     .child(self.render_native_plugin_detail_row("ID", manifest.id.clone()))
-                    .child(self.render_native_plugin_detail_row(
-                        self.i18n.t("plugin.detail_version"),
-                        manifest.version.clone(),
-                    ))
                     .child(self.render_native_plugin_detail_row(
                         self.i18n.t("plugin.detail_entry"),
                         main_entry,
@@ -2309,6 +3548,32 @@ impl WorkspaceApp {
                             author,
                         ))
                     })
+                    .child(
+                        self.render_native_plugin_license(
+                            manifest.license.as_deref(),
+                            native_plugin_package_document_url(
+                                &plugin.install_dir,
+                                &["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"],
+                            )
+                            .or_else(|| {
+                                manifest
+                                    .license_url
+                                    .as_deref()
+                                    .and_then(native_plugin_safe_https_url)
+                            }),
+                            native_plugin_package_document_url(
+                                &plugin.install_dir,
+                                &[
+                                    "THIRD_PARTY_NOTICES.txt",
+                                    "THIRD_PARTY_NOTICES.md",
+                                    "THIRD_PARTY_NOTICES",
+                                    "NOTICE",
+                                    "NOTICES",
+                                    "licenses",
+                                ],
+                            ),
+                        ),
+                    )
                     .when_some(required_version, |details, version| {
                         details.child(self.render_native_plugin_detail_row(
                             self.i18n.t("plugin.detail_requires"),
@@ -2334,21 +3599,7 @@ impl WorkspaceApp {
                                 .text_color(rgb(theme.text))
                                 .child(self.i18n.t("plugin.detail_contributes")),
                         )
-                        .child(div().flex().flex_wrap().gap(px(6.0)).children(
-                            contribution_labels.into_iter().map(|label| {
-                                div()
-                                    .rounded(px(self.tokens.radii.sm))
-                                    .bg(plugin_manager_theme_alpha(
-                                        theme.accent,
-                                        PLUGIN_MANAGER_TW_ALPHA_10,
-                                    ))
-                                    .px(px(8.0))
-                                    .py(px(2.0))
-                                    .text_size(px(PLUGIN_MANAGER_ROW_META_TEXT_SIZE))
-                                    .text_color(rgb(theme.accent))
-                                    .child(label)
-                            }),
-                        )),
+                        .child(div().child(contribution_labels.join(" · "))),
                 )
             })
             .child(
@@ -2372,53 +3623,36 @@ impl WorkspaceApp {
                         permissions.child(self.i18n.t("plugin.permission_none"))
                     })
                     .when(!permission_capabilities.is_empty(), |permissions| {
-                        permissions.child(div().flex().flex_wrap().gap(px(6.0)).children(
-                            permission_capabilities.into_iter().map(|capability| {
-                                let (label, is_trusted_process) = if capability
-                                    == plugin_host::NATIVE_PLUGIN_TRUSTED_PROCESS_CAPABILITY
-                                {
-                                    (self.i18n.t("plugin.permission_trusted_process"), true)
-                                } else {
-                                    (capability, false)
-                                };
-                                div()
-                                    .rounded(px(self.tokens.radii.sm))
-                                    .bg(plugin_manager_theme_alpha(
-                                        if is_trusted_process {
+                        permissions.child(
+                            div()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .children(permission_capabilities.into_iter().map(|capability| {
+                                    let (label, is_trusted_process) = if capability
+                                        == plugin_host::NATIVE_PLUGIN_TRUSTED_PROCESS_CAPABILITY
+                                    {
+                                        (self.i18n.t("plugin.permission_trusted_process"), true)
+                                    } else {
+                                        (capability, false)
+                                    };
+                                    div()
+                                        .min_w(px(0.0))
+                                        .whitespace_normal()
+                                        .text_color(rgb(if is_trusted_process {
                                             theme.warning
                                         } else {
-                                            theme.accent
-                                        },
-                                        PLUGIN_MANAGER_TW_ALPHA_10,
-                                    ))
-                                    .px(px(8.0))
-                                    .py(px(2.0))
-                                    .text_size(px(PLUGIN_MANAGER_ROW_META_TEXT_SIZE))
-                                    .text_color(rgb(if is_trusted_process {
-                                        theme.warning
-                                    } else {
-                                        theme.accent
-                                    }))
-                                    .child(label)
-                            }),
-                        ))
+                                            theme.text_muted
+                                        }))
+                                        .child(label)
+                                })),
+                        )
                     })
                     .when(permission_requires_review, |permissions| {
                         permissions.child(
                             div()
                                 .mt(px(2.0))
-                                .rounded(px(self.tokens.radii.sm))
-                                .border_1()
-                                .border_color(plugin_manager_theme_alpha(
-                                    theme.warning,
-                                    PLUGIN_MANAGER_TW_ALPHA_30,
-                                ))
-                                .bg(plugin_manager_theme_alpha(
-                                    theme.warning,
-                                    PLUGIN_MANAGER_TW_ALPHA_10,
-                                ))
-                                .px(px(10.0))
-                                .py(px(8.0))
                                 .flex()
                                 .items_start()
                                 .gap(px(8.0))
@@ -2437,6 +3671,73 @@ impl WorkspaceApp {
                                 ),
                         )
                     }),
+            )
+            .when(
+                plugin.runtime_plan.helper_entry("acp", "acp", 1).is_some(),
+                |details| {
+                    details
+                        .child(
+                            div()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .text_color(rgb(theme.text_muted))
+                                .child(self.i18n.t("plugin.acp_setup_hint")),
+                        )
+                        .child(self.settings_views.acp_plugin_settings(&manifest.id, cx))
+                },
+            )
+            .into_any_element()
+    }
+
+    fn render_native_plugin_license(
+        &self,
+        license: Option<&str>,
+        license_url: Option<String>,
+        notices_url: Option<String>,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(self.tokens.spacing.three))
+            .child(
+                self.i18n.t("plugin.license_label").replace(
+                    "{{license}}",
+                    license
+                        .map(str::trim)
+                        .filter(|license| !license.is_empty())
+                        .unwrap_or(&self.i18n.t("plugin.license_not_declared")),
+                ),
+            )
+            .children(
+                [
+                    (license_url, "plugin.view_license"),
+                    (notices_url, "plugin.third_party_licenses"),
+                ]
+                .into_iter()
+                .filter_map(|(url, label)| {
+                    url.map(|url| {
+                        oxideterm_gpui_ui::button::button_with(
+                            &self.tokens,
+                            self.i18n.t(label),
+                            oxideterm_gpui_ui::button::ButtonOptions {
+                                variant: oxideterm_gpui_ui::button::ButtonVariant::Link,
+                                size: oxideterm_gpui_ui::button::ButtonSize::Sm,
+                                ..Default::default()
+                            },
+                        )
+                        .h_auto()
+                        .px_0()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            move |_event, _window, cx| {
+                                cx.open_url(&url);
+                                cx.stop_propagation();
+                            },
+                        )
+                    })
+                }),
             )
             .into_any_element()
     }
@@ -2514,6 +3815,32 @@ fn normalized_optional_string(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
 }
 
+use oxideterm_gpui_settings_view::select_menu::plugin_marketplace_sort_label;
+
+fn sort_plugin_marketplace_entries(
+    entries: &mut [plugin_host::NativePluginRegistryEntry],
+    sort: oxideterm_settings::PluginMarketplaceSort,
+) {
+    entries.sort_by_cached_key(|entry| {
+        let date = match sort {
+            oxideterm_settings::PluginMarketplaceSort::Name => None,
+            oxideterm_settings::PluginMarketplaceSort::RecentUpdates => {
+                entry.latest_release_at.as_deref()
+            }
+            oxideterm_settings::PluginMarketplaceSort::NewestListings => entry.listed_at.as_deref(),
+        }
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+        .map(|date| date.timestamp_millis());
+        // Missing publication metadata follows dated entries; editing descriptions
+        // must never stand in for publishing a version or listing a new plugin.
+        (
+            std::cmp::Reverse(date),
+            entry.name.to_lowercase(),
+            entry.id.clone(),
+        )
+    });
+}
+
 fn native_plugin_marketplace_entry_matches(
     entry: &plugin_host::NativePluginRegistryEntry,
     query: &str,
@@ -2535,10 +3862,78 @@ fn native_plugin_marketplace_entry_matches(
             .is_some_and(|tags| tags.iter().any(|tag| tag.to_lowercase().contains(query)))
 }
 
+fn native_plugin_filter_tags<'a>(tags: impl Iterator<Item = &'a str>) -> Vec<String> {
+    tags.map(native_plugin_category)
+        .filter(|tag| !tag.is_empty())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn native_plugin_tag_matches(tags: &[String], selected: Option<&str>) -> bool {
+    selected.is_none_or(|selected| {
+        tags.iter()
+            .any(|tag| native_plugin_category(tag) == native_plugin_category(selected))
+    })
+}
+
+fn native_plugin_category(tag: &str) -> String {
+    match tag.trim().to_lowercase().as_str() {
+        // Published catalogs remain usable until their cached tags refresh.
+        "remote-desktop" => "remote-connections".into(),
+        tag => tag.to_string(),
+    }
+}
+
+fn native_plugin_tags_for_id<'a>(
+    id: &str,
+    entries: &'a [plugin_host::NativePluginRegistryEntry],
+    registry: &'a plugin_host::NativePluginRegistry,
+) -> &'a [String] {
+    entries
+        .iter()
+        .find(|entry| entry.id == id)
+        .map(|entry| entry.tags.as_deref().unwrap_or_default())
+        .unwrap_or_else(|| registry.catalog_tags(id))
+}
+
+fn native_plugin_marketplace_entry_visible(
+    entry: &plugin_host::NativePluginRegistryEntry,
+    query: &str,
+    tag: Option<&str>,
+    updates_only: bool,
+    installed_version: Option<&str>,
+) -> bool {
+    native_plugin_marketplace_entry_matches(entry, query)
+        && native_plugin_tag_matches(entry.tags.as_deref().unwrap_or_default(), tag)
+        && (!updates_only
+            || installed_version.is_some_and(|version| {
+                plugin_host::NativePluginRegistry::select_registry_release(entry).is_some_and(
+                    |entry| {
+                        plugin_host::NativePluginRegistry::registry_entry_is_update(&entry, version)
+                    },
+                )
+            }))
+}
+
 fn native_plugin_safe_https_url(url: &str) -> Option<String> {
     let parsed = url::Url::parse(url).ok()?;
     (parsed.scheme() == "https" && parsed.username().is_empty() && parsed.password().is_none())
         .then(|| url.to_string())
+}
+
+fn native_plugin_package_document_url(root: &std::path::Path, names: &[&str]) -> Option<String> {
+    let root = root.canonicalize().ok()?;
+    names.iter().find_map(|name| {
+        let document = root.join(name).canonicalize().ok()?;
+        // A locally edited package must not point the document link outside its installation.
+        if !document.starts_with(&root) {
+            return None;
+        }
+        url::Url::from_file_path(document)
+            .ok()
+            .map(|url| url.to_string())
+    })
 }
 
 fn native_plugin_registry_capabilities_label(
@@ -2644,6 +4039,12 @@ fn native_plugin_status_badge(
     i18n: &I18n,
     plugin: &plugin_host::NativePluginInfo,
 ) -> (String, StatusTone) {
+    if plugin_host::validate_native_plugin_host(&plugin.manifest).is_err() {
+        return (
+            i18n.t("plugin.marketplace_incompatible"),
+            StatusTone::Warning,
+        );
+    }
     match plugin.state {
         plugin_host::NativePluginState::Active
         | plugin_host::NativePluginState::ReadyManifestOnly
@@ -2673,6 +4074,19 @@ fn native_plugin_visible_error(
     i18n: &I18n,
     plugin: &plugin_host::NativePluginInfo,
 ) -> Option<String> {
+    if plugin_host::validate_native_plugin_host(&plugin.manifest).is_err() {
+        let requirement = plugin
+            .manifest
+            .engines
+            .as_ref()
+            .and_then(|engines| engines.oxideterm.as_deref())
+            .unwrap_or_default();
+        return Some(
+            i18n.t("plugin.host_version_incompatible")
+                .replace("{{requirement}}", requirement)
+                .replace("{{current}}", env!("CARGO_PKG_VERSION")),
+        );
+    }
     if !matches!(
         plugin.state,
         plugin_host::NativePluginState::Error | plugin_host::NativePluginState::AutoDisabled
@@ -2799,27 +4213,219 @@ fn plugin_manager_palette_alpha(color: u32, alpha: u32) -> Rgba {
 mod tests {
     use super::*;
 
-    fn plugin_with_permissions(
-        runtime_plan: plugin_host::NativePluginRuntimePlan,
-        capabilities: &[&str],
-        config: plugin_host::NativePluginConfigEntry,
-    ) -> plugin_host::NativePluginInfo {
-        // Keep permission presentation tests independent from filesystem discovery.
-        let manifest: plugin_host::NativePluginManifest =
-            serde_json::from_value(serde_json::json!({
-                "id": "com.example.permissions",
-                "name": "Permissions",
-                "version": "1.0.0",
-                "permissions": { "capabilities": capabilities }
-            }))
-            .expect("test manifest should deserialize");
-        plugin_host::NativePluginInfo {
-            manifest,
-            install_dir: PathBuf::from("plugins/permissions"),
-            runtime_plan,
-            state: plugin_host::NativePluginState::Disabled,
-            config,
+    #[test]
+    fn plugin_license_documents_stay_within_the_installed_package() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("installed plugin");
+        std::fs::create_dir(&root).unwrap();
+        let license = root.join("LICENSE.txt");
+        std::fs::write(&license, "Packaged license").unwrap();
+        let resolved =
+            native_plugin_package_document_url(&root, &["LICENSE", "LICENSE.txt"]).unwrap();
+        assert_eq!(
+            url::Url::parse(&resolved).unwrap().to_file_path().unwrap(),
+            license.canonicalize().unwrap()
+        );
+        assert_eq!(native_plugin_package_document_url(&root, &["NOTICE"]), None);
+        #[cfg(unix)]
+        {
+            let external = directory.path().join("outside-license");
+            std::fs::write(&external, "External file").unwrap();
+            std::os::unix::fs::symlink(external, root.join("LICENSE")).unwrap();
+            assert_eq!(
+                native_plugin_package_document_url(&root, &["LICENSE"]),
+                None
+            );
         }
+        for invalid in [
+            "file:///etc/passwd",
+            "http://example.com/LICENSE",
+            "https://user:secret@example.com/LICENSE",
+        ] {
+            assert_eq!(native_plugin_safe_https_url(invalid), None);
+        }
+    }
+
+    #[gpui::test]
+    fn plugin_manager_fields_receive_platform_text(cx: &mut gpui::TestAppContext) {
+        let executable = std::env::current_exe().unwrap();
+        let fixture_key = "OXIDETERM_PLUGIN_INPUT_TEST_DIR";
+        let Some(fixture_dir) = std::env::var_os(fixture_key) else {
+            // Workspace startup must not discover the user's settings or installed plugins.
+            let directory = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
+            let child = directory.path().join(executable.file_name().unwrap());
+            std::fs::hard_link(&executable, &child).unwrap();
+            std::fs::write(directory.path().join("portable"), []).unwrap();
+            let output = std::process::Command::new(child)
+                .arg(cx.test_function_name().unwrap())
+                .arg("--nocapture")
+                .env(fixture_key, directory.path())
+                .env_remove("APPIMAGE")
+                .current_dir(directory.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "plugin input regression failed:\n{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        };
+        let settings_path = default_settings_path();
+        assert!(settings_path.starts_with(std::path::PathBuf::from(fixture_dir)));
+        let mut settings = SettingsStore::load_from_path(settings_path).unwrap();
+        settings.settings_mut().ssh_config.auto_load_hosts = false;
+        settings.settings_mut().onboarding_completed = true;
+        settings.save().unwrap();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(workspace, window, cx)
+        });
+        let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_plugin_manager_tab(window, cx);
+                workspace.update_plugin_manager_state(cx, |manager| {
+                    manager.active_install = Some(NativePluginInstallTarget {
+                        expected_id: Some("com.example.installing".into()),
+                        name: Some("Installing fixture".into()),
+                    });
+                });
+                workspace.focus_settings_input(
+                    SettingsInput::NativePluginMarketplaceSearch,
+                    String::new(),
+                    cx,
+                );
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("rust语言");
+        workspace.read_with(cx, |workspace, cx| {
+            assert_eq!(
+                workspace.plugin_manager_state(cx).marketplace_search_draft,
+                "rust语言"
+            );
+        });
+        cx.simulate_keystrokes("backspace");
+        workspace.read_with(cx, |workspace, cx| {
+            assert_eq!(
+                workspace.plugin_manager_state(cx).marketplace_search_draft,
+                "rust语"
+            );
+        });
+        for input in [
+            SettingsInput::NativePluginInstalledPageSize,
+            SettingsInput::NativePluginMarketplacePageSize,
+        ] {
+            workspace.update(cx, |workspace, cx| {
+                workspace.focus_settings_input(input, String::new(), cx);
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.simulate_input("25");
+            cx.simulate_keystrokes("enter");
+            workspace.update(cx, |workspace, cx| {
+                assert_eq!(workspace.current_settings_input_value(input, cx), "25");
+            });
+        }
+        let agent_index = cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.update_plugin_manager_state(cx, |manager| manager.active_install = None);
+                workspace.open_acp_plugin_manager(true, window, cx);
+                let index = workspace.settings_store.settings().ai.acp_agents.len() - 1;
+                workspace.focus_settings_input(
+                    SettingsInput::AiAcpAgentDisplayName(index),
+                    String::new(),
+                    cx,
+                );
+                index
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_input("测试代理");
+        cx.simulate_keystrokes("enter");
+        workspace.read_with(cx, |workspace, _cx| {
+            assert_eq!(
+                workspace.settings_store.settings().ai.acp_agents[agent_index].display_name,
+                "测试代理"
+            );
+        });
+    }
+
+    #[test]
+    fn plugin_pagination_keeps_order_and_clamps_after_removal() {
+        let plugins = (0..23).collect::<Vec<_>>();
+        let mut pagination = PluginPagination {
+            page: 2,
+            ..Default::default()
+        };
+        assert_eq!(&plugins[pagination.range(plugins.len())], &[20, 21, 22]);
+
+        pagination.set_page_size(20);
+        assert_eq!(&plugins[pagination.range(plugins.len())], &[20, 21, 22]);
+        pagination.set_page_size(10);
+        assert_eq!(&plugins[pagination.range(plugins.len())], &[20, 21, 22]);
+
+        let remaining = &plugins[..12];
+        assert_eq!(&remaining[pagination.range(remaining.len())], &[10, 11]);
+        pagination.set_page_size(7);
+        assert_eq!(
+            &plugins[pagination.range(plugins.len())],
+            &[7, 8, 9, 10, 11, 12, 13]
+        );
+        pagination.set_page_size(usize::MAX);
+        assert_eq!(
+            &plugins[pagination.range(plugins.len())],
+            plugins.as_slice()
+        );
+        pagination.set_page_size(10);
+        assert_eq!(pagination.range(0), 0..0);
+        assert_eq!(
+            &plugins[pagination.range(plugins.len())],
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        );
+    }
+
+    #[test]
+    fn plugin_page_size_accepts_custom_positive_integers() {
+        for (input, expected) in [
+            ("7", Some(7)),
+            (" 35 ", Some(35)),
+            ("125", Some(125)),
+            ("", None),
+            ("0", None),
+            ("-3", None),
+            ("2.5", None),
+            ("abc", None),
+            ("999999999999999999999999999999999999", None),
+        ] {
+            assert_eq!(parse_plugin_page_size(input), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn plugin_page_jump_uses_filtered_count_and_current_page_size() {
+        let mut pagination = PluginPagination::default();
+        pagination.range(135);
+        for (input, expected) in [
+            ("1", Some(0)),
+            (" 8 ", Some(7)),
+            ("14", Some(13)),
+            ("15", None),
+            ("0", None),
+            ("-1", None),
+            ("2.5", None),
+            ("", None),
+            ("no", None),
+        ] {
+            assert_eq!(pagination.jump_target(input), expected, "{input:?}");
+        }
+        pagination.set_page_size(50);
+        assert_eq!(pagination.jump_target("3"), Some(2));
+        assert_eq!(pagination.jump_target("4"), None);
+        pagination.range(12);
+        assert_eq!(pagination.jump_target("1"), Some(0));
+        assert_eq!(pagination.jump_target("2"), None);
     }
 
     fn registry_entry_with_capabilities(
@@ -2830,6 +4436,9 @@ mod tests {
             name: "Demo".to_string(),
             description: None,
             author: None,
+            license: None,
+            license_url: None,
+            language: None,
             version: "1.2.0".to_string(),
             min_oxideterm_version: None,
             download_url: "https://example.invalid/demo.zip".to_string(),
@@ -2839,7 +4448,73 @@ mod tests {
             capabilities_summary,
             homepage: None,
             updated_at: None,
+            listed_at: None,
+            latest_release_at: None,
             packages: Vec::new(),
+            engines: None,
+            releases: Vec::new(),
+            history: None,
+        }
+    }
+
+    #[test]
+    fn dynamic_plugin_tags_filter_installed_ids_without_a_category_allowlist() {
+        assert_eq!(
+            native_plugin_filter_tags(
+                ["remote-desktop", "remote-connections", "host-tools"].into_iter()
+            ),
+            ["host-tools", "remote-connections"]
+        );
+        assert!(native_plugin_tag_matches(
+            &["remote-desktop".into()],
+            Some("remote-connections")
+        ));
+        let registry = plugin_host::NativePluginRegistry::default();
+        let mut first = registry_entry_with_capabilities(None);
+        first.id = "com.example.first".into();
+        first.tags = Some(vec![" Future-Tag ".into(), "preview".into(), "".into()]);
+        let mut second = first.clone();
+        second.id = "com.example.second".into();
+        second.tags = Some(vec!["preview".into(), "PREVIEW".into()]);
+        let entries = [first, second];
+        assert_eq!(
+            native_plugin_filter_tags(
+                entries
+                    .iter()
+                    .flat_map(|entry| entry.tags.as_ref().unwrap())
+                    .map(String::as_str)
+            ),
+            ["future-tag", "preview"]
+        );
+        for (selected, expected) in [
+            (Some("future-tag"), vec!["com.example.first"]),
+            (
+                Some("preview"),
+                vec!["com.example.first", "com.example.second"],
+            ),
+            (
+                None,
+                vec![
+                    "com.example.first",
+                    "com.example.local",
+                    "com.example.second",
+                ],
+            ),
+        ] {
+            let actual = [
+                "com.example.first",
+                "com.example.local",
+                "com.example.second",
+            ]
+            .into_iter()
+            .filter(|id| {
+                native_plugin_tag_matches(
+                    native_plugin_tags_for_id(id, &entries, &registry),
+                    selected,
+                )
+            })
+            .collect::<Vec<_>>();
+            assert_eq!(actual, expected, "{selected:?}");
         }
     }
 
@@ -2857,6 +4532,124 @@ mod tests {
 
         let entry = registry_entry_with_capabilities(Some(Vec::new()));
         assert!(native_plugin_registry_capabilities_label(&i18n, &entry).is_none());
+    }
+
+    #[test]
+    fn marketplace_sorting_uses_release_and_listing_dates_before_pagination() {
+        let entries = [
+            (
+                "c",
+                "Beta",
+                Some("2026-10-02T08:00:00Z"),
+                Some("2026-10-02T00:00:00Z"),
+            ),
+            ("d", "Gamma", None, None),
+            (
+                "b",
+                "beta",
+                Some("2026-10-02T10:00:00+02:00"),
+                Some("2026-08-01T00:00:00Z"),
+            ),
+            ("e", "Delta", Some("invalid"), Some("2026-09-30T00:00:00Z")),
+            (
+                "a",
+                "Alpha",
+                Some("2026-10-01T12:00:00Z"),
+                Some("2026-09-01T00:00:00Z"),
+            ),
+        ]
+        .map(|(id, name, released, listed)| {
+            let mut entry = registry_entry_with_capabilities(None);
+            entry.id = id.into();
+            entry.name = name.into();
+            entry.latest_release_at = released.map(str::to_string);
+            entry.listed_at = listed.map(str::to_string);
+            entry.updated_at = Some("2029-01-01T00:00:00Z".into());
+            entry
+        });
+        for (sort, expected) in [
+            (
+                oxideterm_settings::PluginMarketplaceSort::Name,
+                ["a", "b", "c", "e", "d"],
+            ),
+            (
+                oxideterm_settings::PluginMarketplaceSort::RecentUpdates,
+                ["b", "c", "a", "e", "d"],
+            ),
+            (
+                oxideterm_settings::PluginMarketplaceSort::NewestListings,
+                ["c", "e", "a", "b", "d"],
+            ),
+        ] {
+            let mut sorted = entries.clone();
+            sort_plugin_marketplace_entries(&mut sorted, sort);
+            assert_eq!(
+                sorted
+                    .iter()
+                    .map(|entry| entry.id.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            let mut pagination = PluginPagination::default();
+            pagination.set_page_size(2);
+            assert_eq!(
+                sorted[pagination.range(sorted.len())]
+                    .iter()
+                    .map(|entry| entry.id.as_str())
+                    .collect::<Vec<_>>(),
+                expected[..2]
+            );
+        }
+    }
+
+    #[test]
+    fn marketplace_filters_combine_search_tag_and_installed_version() {
+        let entries = [
+            ("older", "language", Some("1.1.0")),
+            ("current", "language", Some("1.2.0")),
+            ("newer", "language", Some("2.0.0")),
+            ("uninstalled", "language", None),
+            ("tool", "terminal", Some("1.1.0")),
+            ("pdf", "preview", None),
+        ]
+        .map(|(id, tag, installed)| {
+            let mut entry = registry_entry_with_capabilities(None);
+            entry.id = id.into();
+            entry.tags = Some(vec![tag.into()]);
+            (entry, installed)
+        });
+        for (query, tag, updates_only, expected) in [
+            ("", None, true, vec!["older", "tool"]),
+            ("", Some("language"), true, vec!["older"]),
+            ("", Some("preview"), false, vec!["pdf"]),
+            ("", Some("preview"), true, vec![]),
+            ("tool", Some("language"), true, vec![]),
+            ("uninstalled", Some("language"), false, vec!["uninstalled"]),
+            (
+                "language",
+                None,
+                false,
+                vec!["older", "current", "newer", "uninstalled"],
+            ),
+        ] {
+            let actual = entries
+                .iter()
+                .filter(|(entry, installed)| {
+                    native_plugin_marketplace_entry_visible(
+                        entry,
+                        query,
+                        tag,
+                        updates_only,
+                        *installed,
+                    )
+                })
+                .map(|(entry, _)| entry.id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                actual, expected,
+                "query={query}, tag={tag:?}, updates_only={updates_only}"
+            );
+        }
     }
 
     #[test]
@@ -2888,64 +4681,6 @@ mod tests {
         assert!(debug.contains("<redacted>"));
         assert!(!debug.contains("token"));
         assert!(!debug.contains("secret"));
-    }
-
-    #[test]
-    fn permission_details_show_declared_capabilities_until_approved() {
-        let plugin = plugin_with_permissions(
-            plugin_host::NativePluginRuntimePlan::Wasm {
-                entry: "plugin.wasm".to_string(),
-            },
-            &["terminal.content.read", "terminal.input.write"],
-            plugin_host::NativePluginConfigEntry::default(),
-        );
-
-        let details = native_plugin_permission_details(&plugin);
-        assert_eq!(
-            details.capabilities,
-            vec![
-                "terminal.content.read".to_string(),
-                "terminal.input.write".to_string()
-            ]
-        );
-        assert!(details.requires_review);
-    }
-
-    #[test]
-    fn permission_details_mark_process_plugins_as_trusted_native_code() {
-        let plugin = plugin_with_permissions(
-            plugin_host::NativePluginRuntimePlan::Process {
-                entry: "plugin-bin".to_string(),
-            },
-            &[],
-            plugin_host::NativePluginConfigEntry::default(),
-        );
-
-        let details = native_plugin_permission_details(&plugin);
-        assert_eq!(
-            details.capabilities,
-            vec![plugin_host::NATIVE_PLUGIN_TRUSTED_PROCESS_CAPABILITY.to_string()]
-        );
-        assert!(details.requires_review);
-    }
-
-    #[test]
-    fn permission_details_hide_review_warning_after_matching_approval() {
-        let config = plugin_host::NativePluginConfigEntry {
-            approved_capabilities: vec!["terminal.content.read".to_string()],
-            approved_for_version: Some("1.0.0".to_string()),
-            approved_runtime_kind: Some("wasm".to_string()),
-            ..plugin_host::NativePluginConfigEntry::default()
-        };
-        let plugin = plugin_with_permissions(
-            plugin_host::NativePluginRuntimePlan::Wasm {
-                entry: "plugin.wasm".to_string(),
-            },
-            &["terminal.content.read"],
-            config,
-        );
-
-        assert!(!native_plugin_permission_details(&plugin).requires_review);
     }
 
     #[test]

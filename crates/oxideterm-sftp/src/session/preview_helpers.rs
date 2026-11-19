@@ -13,10 +13,18 @@ impl SftpSession {
                 recommend_download: true,
             });
         }
-        let content = self.read_file_limited(path, file_size as usize).await?;
+        let content = Zeroizing::new(self.read_file_limited(path, constants::MAX_TEXT_PREVIEW_SIZE as usize + 1).await?);
+        if content.len() as u64 > constants::MAX_TEXT_PREVIEW_SIZE {
+            return Ok(PreviewContent::TooLarge {
+                size: content.len() as u64,
+                max_size: constants::MAX_TEXT_PREVIEW_SIZE,
+                recommend_download: true,
+            });
+        }
         let (data, encoding, confidence, has_bom) = detect_and_decode(&content);
         Ok(PreviewContent::Text {
             data,
+            version: Some(content_version(&content)),
             mime_type: Some(mime_type.to_string()),
             language: extension_to_language(extension),
             encoding,
@@ -61,7 +69,9 @@ impl SftpSession {
         let max_size = match kind {
             AssetFileKind::Audio | AssetFileKind::Video => constants::MAX_MEDIA_PREVIEW_SIZE,
             AssetFileKind::Office => constants::MAX_OFFICE_CONVERT_SIZE,
-            AssetFileKind::Image | AssetFileKind::Font => constants::MAX_PREVIEW_SIZE,
+            AssetFileKind::Image | AssetFileKind::Font | AssetFileKind::Document => {
+                constants::MAX_PREVIEW_SIZE
+            }
         };
         if size > max_size {
             return Ok(PreviewContent::TooLarge {
@@ -70,7 +80,7 @@ impl SftpSession {
                 recommend_download: true,
             });
         }
-        let path = self.download_to_temp(path).await?;
+        let path = self.download_to_temp(path, max_size).await?;
         Ok(PreviewContent::AssetFile {
             path: path.to_string_lossy().to_string(),
             mime_type: mime_type.to_string(),
@@ -125,7 +135,11 @@ impl SftpSession {
         let mut content =
             Vec::with_capacity(max_bytes.min(constants::STREAMING_PREVIEW_CHUNK_SIZE));
         let mut remaining = max_bytes;
-        let mut buffer = vec![0u8; constants::STREAMING_PREVIEW_CHUNK_SIZE.min(max_bytes.max(1))];
+        let mut buffer = zeroize::Zeroizing::new(vec![
+            0u8;
+            constants::STREAMING_PREVIEW_CHUNK_SIZE
+                .min(max_bytes.max(1))
+        ]);
         while remaining > 0 {
             let read_len = remaining.min(buffer.len());
             let read = file
@@ -141,7 +155,11 @@ impl SftpSession {
         Ok(content)
     }
 
-    async fn download_to_temp(&self, remote_path: &str) -> Result<PathBuf, SftpError> {
+    async fn download_to_temp(
+        &self,
+        remote_path: &str,
+        max_size: u64,
+    ) -> Result<PathBuf, SftpError> {
         let extension = Path::new(remote_path)
             .extension()
             .and_then(|extension| extension.to_str())
@@ -150,7 +168,12 @@ impl SftpSession {
         tokio::fs::create_dir_all(&temp_dir)
             .await
             .map_err(SftpError::IoError)?;
-        let temp_path = temp_dir.join(format!("{}.{}", uuid::Uuid::new_v4(), extension));
+        // Keep the file under an RAII owner until a complete download is handed off.
+        let temp_path = tempfile::Builder::new()
+            .suffix(&format!(".{extension}"))
+            .tempfile_in(temp_dir)
+            .map_err(SftpError::IoError)?
+            .into_temp_path();
         let mut remote_file = self
             .sftp
             .open(remote_path)
@@ -159,7 +182,9 @@ impl SftpSession {
         let mut local_file = tokio::fs::File::create(&temp_path)
             .await
             .map_err(SftpError::IoError)?;
-        let mut buffer = vec![0u8; constants::STREAMING_PREVIEW_CHUNK_SIZE];
+        let mut buffer =
+            zeroize::Zeroizing::new(vec![0u8; constants::STREAMING_PREVIEW_CHUNK_SIZE]);
+        let mut downloaded = 0u64;
         loop {
             let read = remote_file
                 .read(&mut buffer)
@@ -168,18 +193,27 @@ impl SftpSession {
             if read == 0 {
                 break;
             }
+            downloaded += read as u64;
+            if downloaded > max_size {
+                return Err(SftpError::IoError(std::io::Error::other(
+                    "Preview file exceeds size limit",
+                )));
+            }
             local_file
                 .write_all(&buffer[..read])
                 .await
                 .map_err(SftpError::IoError)?;
         }
         local_file.flush().await.map_err(SftpError::IoError)?;
-        std::fs::canonicalize(&temp_path).map_err(SftpError::IoError)
+        let canonical = std::fs::canonicalize(&temp_path).map_err(SftpError::IoError)?;
+        temp_path
+            .keep()
+            .map_err(|error| SftpError::IoError(error.error))?;
+        Ok(canonical)
     }
 
-    async fn write_to_swap_and_rename(
+    async fn write_swap(
         &self,
-        canonical_path: &str,
         swap_path: &str,
         content: &[u8],
     ) -> Result<(), SftpError> {
@@ -187,7 +221,7 @@ impl SftpSession {
             .sftp
             .open_with_flags(
                 swap_path,
-                OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
+                OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
             )
             .await
             .map_err(|error| self.map_sftp_error(error, swap_path))?;
@@ -197,38 +231,7 @@ impl SftpSession {
         file.flush().await.map_err(|error| {
             SftpError::WriteError(format!("Failed to flush swap file: {error}"))
         })?;
-        drop(file);
-        if let Err(error) = self.sftp.remove_file(canonical_path).await
-            && !is_missing_file_error_message(&error.to_string())
-        {
-            warn!("Failed to remove existing target before SFTP rename: {error}");
-        }
-        match self.sftp.rename(swap_path, canonical_path).await {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                let _ = self.sftp.remove_file(swap_path).await;
-                Err(SftpError::WriteError(format!(
-                    "Atomic rename failed: {error}"
-                )))
-            }
-        }
-    }
-
-    async fn write_direct(&self, canonical_path: &str, content: &[u8]) -> Result<(), SftpError> {
-        let mut file = self
-            .sftp
-            .open_with_flags(
-                canonical_path,
-                OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
-            )
-            .await
-            .map_err(|error| self.map_sftp_error(error, canonical_path))?;
-        file.write_all(content)
-            .await
-            .map_err(|error| SftpError::WriteError(format!("Failed to write content: {error}")))?;
-        file.flush()
-            .await
-            .map_err(|error| SftpError::WriteError(format!("Failed to flush file: {error}")))?;
+        file.shutdown().await.map_err(SftpError::IoError)?;
         Ok(())
     }
 

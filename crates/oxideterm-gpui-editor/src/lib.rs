@@ -7,16 +7,33 @@
 //! Syntax, project ownership, and remote save semantics belong to later crates
 //! in `docs/native-editor-ide-plan.md`.
 
+mod languages;
 mod metrics;
 mod settings;
 mod surface;
 mod viewport;
 
+#[cfg(test)]
+mod grammar_fixture {
+    use oxideterm_editor_syntax::{
+        LanguageId, PluginGrammar, PluginGrammarSource, SyntaxError, SyntaxSession, SyntaxWork,
+    };
+    include!("../../oxideterm-editor-syntax/tests/support/grammars.rs");
+
+    pub(crate) fn install_rust(cx: &mut gpui::App) {
+        crate::EditorLanguagePlugins::update(vec![grammar(LanguageId::Rust).source().clone()], cx);
+    }
+}
+
+pub use languages::{
+    EditorLanguageDefinition, EditorLanguagePlugins, ManageLanguagePlugin, detect_language,
+    render_language_plugin_notice,
+};
 pub use metrics::{EditorAppearance, EditorMetrics};
 pub use settings::EditorSettings;
 pub use surface::{
     EditorCommand, EditorContextMenuLabels, EditorKeybindings, EditorPresentation,
-    EditorSaveStatus, EditorScrollAnchor, EditorScrollOrigin, EditorShortcut,
-    EditorViewportChanged, SaveCallback, TextEditorView,
+    EditorSaveStatus, EditorScrollAnchor, EditorScrollOrigin, EditorSearchLabels, EditorShortcut,
+    EditorViewportChanged, SaveCallback, SharedSaveCallback, TextEditorView,
 };
 pub use viewport::{EditorViewport, VisibleRows};

@@ -82,6 +82,7 @@ pub struct SettingsStore {
     writes_blocked: bool,
 }
 
+#[derive(Serialize, Deserialize)]
 enum SettingsFileCheckpoint {
     Missing,
     Present(Vec<u8>),
@@ -89,6 +90,7 @@ enum SettingsFileCheckpoint {
 
 /// Opaque rollback state for the exact settings file and in-memory envelope.
 #[must_use = "settings checkpoints should be restored or deliberately discarded"]
+#[derive(Serialize, Deserialize)]
 pub struct SettingsStoreCheckpoint {
     path: PathBuf,
     settings: PersistedSettings,
@@ -274,16 +276,124 @@ pub fn save_settings_to_path(
     path: &Path,
     settings: PersistedSettings,
 ) -> Result<SettingsSaveResult> {
-    // Non-GPUI writers share the same sanitize-and-envelope path as SettingsStore::save.
-    let sanitized = sanitize_settings_value(settings.to_value())?;
-    let updated_at = now_ms();
-    write_envelope(path, &sanitized.settings, updated_at)?;
-    Ok(SettingsSaveResult {
-        settings: sanitized.settings,
-        version: SETTINGS_SCHEMA_VERSION,
-        updated_at,
-        validation_warnings: sanitized.validation_warnings,
-    })
+    let mut audit = if oxideterm_audit::AuditContext::current_request()
+        .as_ref()
+        .is_some_and(|context| context.protocol.as_deref() == Some("cloud_sync_apply"))
+    {
+        // The cross-store transaction reports the final result after commit or rollback.
+        oxideterm_audit::AuditOperation::in_context(
+            None,
+            oxideterm_audit::AuditCategory::Configuration,
+            "settings_save",
+            None,
+        )
+    } else {
+        oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "settings_save",
+            None,
+            None,
+        )
+    };
+    let audit_result = (|| {
+        // Non-GPUI writers share the same sanitize-and-envelope path as SettingsStore::save.
+        let sanitized = sanitize_settings_value(settings.to_value())?;
+        let previous = read_envelope(path).ok().flatten().map(|(value, _)| value);
+        let changed_sections = changed_settings_sections(previous.as_ref(), &sanitized.settings);
+        audit.summary(&changed_sections.join(","));
+        let updated_at = now_ms();
+        write_envelope(path, &sanitized.settings, updated_at)?;
+        Ok((
+            SettingsSaveResult {
+                settings: sanitized.settings,
+                version: SETTINGS_SCHEMA_VERSION,
+                updated_at,
+                validation_warnings: sanitized.validation_warnings,
+            },
+            !changed_sections.is_empty(),
+        ))
+    })();
+    match &audit_result {
+        Ok((_, true)) => audit.finish(
+            oxideterm_audit::AuditOutcome::Succeeded,
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        ),
+        Ok((_, false)) => audit.finish(
+            oxideterm_audit::AuditOutcome::Unchanged,
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        ),
+        Err(_) => audit.finish(
+            oxideterm_audit::AuditOutcome::Failed,
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        ),
+    }
+    audit_result.map(|(saved, _)| saved)
+}
+
+fn changed_settings_sections(previous: Option<&Value>, current: &PersistedSettings) -> Vec<String> {
+    let current = current.to_value();
+    let schema = PersistedSettings::default().to_value();
+    let mut changed = Vec::new();
+    let Some(previous) = previous else {
+        return vec!["settings".to_string()];
+    };
+    let Some(schema_sections) = schema.as_object() else {
+        return vec!["settings".to_string()];
+    };
+    for (section, defaults) in schema_sections {
+        let before = previous.get(section);
+        let after = current.get(section);
+        if before == after {
+            continue;
+        }
+        match defaults.as_object() {
+            Some(fields) if !fields.is_empty() => {
+                let changed_before = changed.len();
+                for field in fields.keys() {
+                    if before.and_then(|value| value.get(field))
+                        != after.and_then(|value| value.get(field))
+                    {
+                        changed.push(format!("{section}.{field}"));
+                    }
+                }
+                let dynamic_before = before.and_then(Value::as_object).map(|map| {
+                    map.iter()
+                        .filter(|(key, _)| !fields.contains_key(*key))
+                        .collect::<Vec<_>>()
+                });
+                let dynamic_after = after.and_then(Value::as_object).map(|map| {
+                    map.iter()
+                        .filter(|(key, _)| !fields.contains_key(*key))
+                        .collect::<Vec<_>>()
+                });
+                // Dynamic keys are never copied into audit metadata.
+                if dynamic_before != dynamic_after || changed.len() == changed_before {
+                    changed.push(section.clone());
+                }
+            }
+            _ => changed.push(section.clone()),
+        }
+    }
+    let unknown_before = previous.as_object().map(|map| {
+        map.iter()
+            .filter(|(key, _)| !schema_sections.contains_key(*key))
+            .collect::<Vec<_>>()
+    });
+    let unknown_after = current.as_object().map(|map| {
+        map.iter()
+            .filter(|(key, _)| !schema_sections.contains_key(*key))
+            .collect::<Vec<_>>()
+    });
+    if unknown_before != unknown_after {
+        changed.push("other".to_string());
+    }
+    changed
 }
 
 fn read_envelope(path: &Path) -> Result<Option<(Value, u64)>> {
@@ -480,7 +590,13 @@ pub fn load_settings_from_path(path: &Path) -> Result<SettingsLoadResult> {
 
     let (raw, updated_at, should_persist) = match read_envelope(path) {
         Ok(Some((raw, updated_at))) => (raw, updated_at, true),
-        Ok(None) => (PersistedSettings::default().to_value(), now_ms(), true),
+        Ok(None) => {
+            let mut settings = PersistedSettings::default();
+            // Only a new profile starts in system mode; older files may omit the preference.
+            settings.appearance.follow_system_appearance = true;
+            settings.general.language = crate::detect_system_language();
+            (settings.to_value(), now_ms(), true)
+        }
         Err(err) => {
             recovered_from_corrupt_file = true;
             migration_warnings.push(format!("Recovered from unreadable settings file: {}", err));
@@ -510,6 +626,58 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn settings_change_summary_exposes_only_known_section_names() {
+        let previous = PersistedSettings::default();
+        let mut current = previous.clone();
+        current.terminal.font_size = 18;
+        current
+            .extra
+            .insert("token-for-test".to_string(), json!("known-secret-for-test"));
+
+        assert_eq!(
+            changed_settings_sections(Some(&previous.to_value()), &current),
+            vec!["terminal.fontSize", "other"]
+        );
+        assert!(changed_settings_sections(Some(&current.to_value()), &current).is_empty());
+    }
+
+    #[test]
+    fn appearance_corner_style_preserves_radius_and_defaults_to_circular() {
+        use crate::CornerStyle;
+        for (raw, expected) in [
+            (
+                json!({"appearance": {"borderRadius": 12}}),
+                CornerStyle::Circular,
+            ),
+            (
+                json!({"appearance": {"borderRadius": 12, "cornerStyle": "continuous"}}),
+                CornerStyle::Continuous,
+            ),
+            (
+                json!({"appearance": {"borderRadius": 12, "cornerStyle": "circular"}}),
+                CornerStyle::Circular,
+            ),
+            (
+                json!({"appearance": {"borderRadius": 12, "cornerStyle": "invalid"}}),
+                CornerStyle::Circular,
+            ),
+        ] {
+            let settings = sanitize_settings_value(raw).unwrap().settings;
+            assert_eq!(settings.appearance.corner_style, expected);
+            assert_eq!(settings.appearance.border_radius, 12);
+            assert_eq!(
+                settings.to_value()["appearance"]["cornerStyle"],
+                if expected == CornerStyle::Continuous {
+                    "continuous"
+                } else {
+                    "circular"
+                }
+            );
+        }
+    }
+
     #[test]
     fn terminal_padding_defaults_and_saved_axes_are_independent() {
         let defaults = sanitize_settings_value(json!({})).unwrap().settings;
@@ -619,14 +787,78 @@ mod tests {
         let path = tempdir.path().join("settings.json");
         let mut store = SettingsStore::load_from_path(&path).unwrap();
         store.settings_mut().terminal.font_size = 18;
+        store.settings_mut().plugin_marketplace_sort = crate::PluginMarketplaceSort::NewestListings;
         store.save().unwrap();
 
         let reloaded = SettingsStore::load_from_path(&path).unwrap();
         assert_eq!(reloaded.settings().terminal.font_size, 18);
+        assert_eq!(
+            reloaded.settings().plugin_marketplace_sort,
+            crate::PluginMarketplaceSort::NewestListings
+        );
         let raw: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(raw["version"], SETTINGS_SCHEMA_VERSION);
         assert!(raw.get("settings").is_some());
+    }
+
+    #[test]
+    fn new_profile_saves_system_theme_defaults() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(SETTINGS_FILENAME);
+        let store = SettingsStore::load_from_path(&path).unwrap();
+        let reloaded = SettingsStore::load_from_path(&path).unwrap();
+        for settings in [store.settings(), reloaded.settings()] {
+            let appearance = &settings.appearance;
+            assert_eq!(
+                appearance.active_scheme(false),
+                Some(crate::AppearanceScheme::Light)
+            );
+            assert_eq!(
+                appearance.active_scheme(true),
+                Some(crate::AppearanceScheme::Dark)
+            );
+            for themes in [&appearance.system_themes, &settings.terminal.system_themes] {
+                assert_eq!(
+                    (themes.light.as_str(), themes.dark.as_str()),
+                    ("code-light", "github-dark")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn existing_profile_keeps_saved_appearance_choices() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(SETTINGS_FILENAME);
+        fs::write(
+            &path,
+            br#"{
+                "appearance": {
+                    "theme": "monokai",
+                    "systemThemes": {"light": "paper-oxide", "dark": "magnetite"}
+                },
+                "terminal": {
+                    "theme": "dracula",
+                    "systemThemes": {"light": "solarized-light", "dark": "tokyo-night"}
+                }
+            }"#,
+        )
+        .unwrap();
+        let store = SettingsStore::load_from_path(&path).unwrap();
+        let settings = store.settings();
+        assert_eq!(settings.appearance.active_scheme(true), None);
+        let stored = settings.to_value();
+        assert_eq!(
+            stored["appearance"]["systemThemes"],
+            json!({"light": "paper-oxide", "dark": "magnetite"})
+        );
+        assert_eq!(
+            stored["terminal"]["systemThemes"],
+            json!({"light": "solarized-light", "dark": "tokyo-night"})
+        );
+        assert_eq!(settings.appearance.theme, "monokai");
+        assert_eq!(settings.terminal.theme, "dracula");
     }
 
     #[test]

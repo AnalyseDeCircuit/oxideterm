@@ -87,19 +87,28 @@ fn preview_oxide_import_inner(
     };
     let file = OxideFile::from_bytes(bytes)?;
     report_progress("parsing_file", current_step);
-    let payload = if let Some(decryption_context) = decryption_context {
-        decrypt_oxide_file_with_context_and_progress(&file, decryption_context, |stage| {
-            current_step += 1;
-            report_progress(stage, current_step);
-        })?
+    let (metadata, payload) = if let Some(decryption_context) = decryption_context {
+        super::crypto::decrypt_oxide_archive_with_context_and_progress(
+            &file,
+            decryption_context,
+            |stage| {
+                current_step += 1;
+                report_progress(stage, current_step);
+            },
+        )?
     } else {
         let password = password.ok_or(OxideFileError::CryptoError)?;
-        decrypt_oxide_file_with_progress(&file, password, |stage| {
-            current_step += 1;
-            report_progress(stage, current_step);
-        })?
+        super::crypto::decrypt_oxide_archive_with_context_and_progress(
+            &file,
+            &mut OxideBatchDecryptionContext::new(password)?,
+            |stage| {
+                current_step += 1;
+                report_progress(stage, current_step);
+            },
+        )?
     };
     let EncryptedPayload {
+        mut plugin_profiles,
         mut connections,
         app_settings_json,
         quick_commands_json,
@@ -108,11 +117,18 @@ fn preview_oxide_import_inner(
         mosh_profiles_json,
         standalone_sftp_profiles_json,
         remote_desktop_profiles_json,
+        ble_profiles_json,
         plugin_settings,
         portable_secrets,
         ..
     } = payload;
     connections = filter_selected_connections(connections, options.selected_names.as_ref());
+    plugin_profiles.retain(|profile| {
+        options
+            .selected_names
+            .as_ref()
+            .is_none_or(|names| names.contains(&profile.name))
+    });
     let _forward_selection =
         filter_selected_forward_ids(&mut connections, options.selected_forward_ids.as_ref());
     if !options.import_forwards {
@@ -126,6 +142,7 @@ fn preview_oxide_import_inner(
     current_step += 1;
     report_progress("building_preview", current_step);
     let mut preview = ImportPreview {
+        metadata,
         total_connections: connections.len(),
         has_embedded_keys: connections.iter().any(connection_has_embedded_key),
         total_forwards: connections.iter().map(|conn| conn.forwards.len()).sum(),
@@ -138,6 +155,7 @@ fn preview_oxide_import_inner(
         remote_desktop_profiles_count: count_remote_desktop_profiles(
             remote_desktop_profiles_json.as_deref(),
         ),
+        ble_profiles_count: count_ble_profiles(ble_profiles_json.as_deref()),
         plugin_settings_count: plugin_settings.len(),
         portable_secret_count: portable_secrets.len(),
         profile_credentials: portable_secrets.iter().filter(|secret| crate::is_profile_credential(secret)).map(|secret| {
@@ -249,5 +267,11 @@ fn preview_oxide_import_inner(
     }
     current_step += 1;
     report_progress("analyzing_preview", current_step);
+    preview_plugin_connections(
+        &mut preview,
+        store,
+        &plugin_profiles,
+        options.conflict_strategy,
+    )?;
     Ok(preview)
 }

@@ -18,10 +18,45 @@ use sha2::{Digest, Sha256};
 
 use crate::{ForwardRule, ForwardStatus, ForwardType};
 
+fn forward_configuration_audit(
+    action: &str,
+    forward_id: Option<&str>,
+) -> oxideterm_audit::AuditOperation {
+    if oxideterm_audit::AuditContext::current_request()
+        .as_ref()
+        .is_some_and(|context| context.protocol.as_deref() == Some("cloud_sync_apply"))
+    {
+        // The cross-store transaction owns the final commit or rollback result.
+        oxideterm_audit::AuditOperation::in_context(
+            None,
+            oxideterm_audit::AuditCategory::Configuration,
+            action,
+            None,
+        )
+    } else {
+        oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            action,
+            forward_id,
+            None,
+        )
+    }
+}
+
 pub const FORWARD_TOMBSTONE_RETENTION_DAYS: i64 = 30;
 #[cfg(test)]
 thread_local! {
     static FAIL_NEXT_ATOMIC_REPLACE: Cell<bool> = const { Cell::new(false) };
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshTunnelProfile {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub connect_on_startup: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -37,6 +72,8 @@ pub struct PersistedForward {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<DateTime<Utc>>,
     pub auto_start: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel: Option<SshTunnelProfile>,
     #[serde(default = "persisted_forward_version")]
     pub version: u32,
 }
@@ -63,6 +100,8 @@ pub struct PersistedForwardDto {
     pub target_host: String,
     pub target_port: u16,
     pub auto_start: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel: Option<SshTunnelProfile>,
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -78,6 +117,7 @@ pub struct OwnedForwardImportRecord {
     pub target_port: u16,
     pub description: Option<String>,
     pub auto_start: bool,
+    pub tunnel: Option<SshTunnelProfile>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -108,6 +148,8 @@ pub struct ApplySavedForwardsSyncSnapshotResult {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SavedForwardError {
+    #[error("invalid resolved forward configuration: {message}")]
+    InvalidSnapshot { message: String },
     #[error("saved forward not found: {0}")]
     NotFound(String),
     #[error("I/O error: {0}")]
@@ -133,14 +175,14 @@ struct SavedForwardData {
     tombstones: Vec<DeletedPersistedForwardTombstone>,
 }
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 enum SavedForwardFileState {
     Missing,
     Present(Vec<u8>),
 }
 
 /// Opaque owner checkpoint used to restore every saved-forward record exactly.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SavedForwardCheckpoint {
     data: SavedForwardData,
     file_state: SavedForwardFileState,
@@ -172,6 +214,7 @@ impl PersistedForward {
             created_at: now,
             updated_at: Some(now),
             auto_start,
+            tunnel: None,
             version: persisted_forward_version(),
         }
     }
@@ -244,7 +287,8 @@ impl SavedForwardStore {
         owner_connection_id: Option<String>,
         rule: ForwardRule,
     ) -> Result<Option<PersistedForward>, SavedForwardError> {
-        self.commit_update(|data| {
+        let audit = forward_configuration_audit("forward_rule_save", Some(forward_id));
+        let result = self.commit_update(|data| {
             let saved = if let Some(existing) = data
                 .forwards
                 .iter_mut()
@@ -275,11 +319,23 @@ impl SavedForwardStore {
                 None
             };
             Ok(saved)
-        })
+        });
+        audit.finish(
+            match &result {
+                Ok(Some(_)) => oxideterm_audit::AuditOutcome::Succeeded,
+                Ok(None) => oxideterm_audit::AuditOutcome::Unchanged,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        result
     }
 
     pub fn persist_forward(&self, forward: PersistedForward) -> Result<(), SavedForwardError> {
-        self.commit_update(|data| {
+        let audit = forward_configuration_audit("forward_rule_save", Some(&forward.id));
+        let result = self.commit_update(|data| {
             upsert_forward(&mut data.forwards, forward);
             let forward_ids: HashSet<String> = data
                 .forwards
@@ -289,11 +345,15 @@ impl SavedForwardStore {
             data.tombstones
                 .retain(|tombstone| !forward_ids.contains(&tombstone.id));
             Ok(())
-        })
+        });
+        audit.result(&result);
+        result
     }
 
     pub fn delete_persisted_forward(&self, forward_id: &str) -> Result<(), SavedForwardError> {
-        self.commit_update_if(|data| {
+        let audit = forward_configuration_audit("forward_rule_delete", Some(forward_id));
+        let mut changed = false;
+        let result = self.commit_update_if(|data| {
             let Some(index) = data
                 .forwards
                 .iter()
@@ -302,6 +362,7 @@ impl SavedForwardStore {
                 return Ok(((), false));
             };
             let forward = data.forwards.remove(index);
+            changed = true;
             if forward.owner_connection_id.is_some() {
                 upsert_tombstone(
                     &mut data.tombstones,
@@ -312,7 +373,18 @@ impl SavedForwardStore {
                 );
             }
             Ok(((), true))
-        })
+        });
+        audit.finish(
+            match &result {
+                Ok(_) if changed => oxideterm_audit::AuditOutcome::Succeeded,
+                Ok(_) => oxideterm_audit::AuditOutcome::Unchanged,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        result
     }
 
     pub fn update_auto_start(
@@ -320,7 +392,10 @@ impl SavedForwardStore {
         forward_id: &str,
         auto_start: bool,
     ) -> Result<(), SavedForwardError> {
-        self.commit_update(|data| {
+        let mut audit = forward_configuration_audit("forward_rule_save", Some(forward_id));
+        audit.summary("field=auto_start");
+        let mut changed = false;
+        let result = self.commit_update_if(|data| {
             let Some(forward) = data
                 .forwards
                 .iter_mut()
@@ -328,9 +403,67 @@ impl SavedForwardStore {
             else {
                 return Err(SavedForwardError::NotFound(forward_id.to_string()));
             };
+            if forward.auto_start == auto_start {
+                return Ok(((), false));
+            }
             forward.auto_start = auto_start;
             forward.mark_updated();
-            Ok(())
+            changed = true;
+            Ok(((), true))
+        });
+        audit.finish(
+            match &result {
+                Ok(_) if changed => oxideterm_audit::AuditOutcome::Succeeded,
+                Ok(_) => oxideterm_audit::AuditOutcome::Unchanged,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        result
+    }
+
+    pub fn update_tunnel_profile(
+        &self,
+        id: &str,
+        profile: SshTunnelProfile,
+    ) -> Result<PersistedForward, SavedForwardError> {
+        self.commit_update(|data| {
+            let saved = data
+                .forwards
+                .iter_mut()
+                .find(|saved| saved.id == id)
+                .ok_or_else(|| SavedForwardError::NotFound(id.to_string()))?;
+            saved.tunnel = Some(profile);
+            saved.mark_updated();
+            Ok(saved.clone())
+        })
+    }
+
+    pub fn update_tunnel_groups(
+        &self,
+        groups: &[(String, Option<String>)],
+    ) -> Result<(), SavedForwardError> {
+        self.commit_update_if(|data| {
+            let mut changed = false;
+            for (id, group) in groups {
+                let saved = data
+                    .forwards
+                    .iter_mut()
+                    .find(|saved| &saved.id == id)
+                    .ok_or_else(|| SavedForwardError::NotFound(id.clone()))?;
+                let profile = saved
+                    .tunnel
+                    .as_mut()
+                    .ok_or_else(|| SavedForwardError::NotFound(id.clone()))?;
+                if &profile.group != group {
+                    profile.group = group.clone();
+                    saved.mark_updated();
+                    changed = true;
+                }
+            }
+            Ok(((), changed))
         })
     }
 
@@ -388,7 +521,9 @@ impl SavedForwardStore {
         &self,
         owner_connection_id: &str,
     ) -> Result<usize, SavedForwardError> {
-        self.commit_update(|data| {
+        let mut audit = forward_configuration_audit("forward_rule_delete", None);
+        audit.summary("scope=owner_connection");
+        let result = self.commit_update(|data| {
             let now = Utc::now();
             let mut removed = Vec::new();
             data.forwards.retain(|forward| {
@@ -410,7 +545,18 @@ impl SavedForwardStore {
                 );
             }
             Ok(count)
-        })
+        });
+        audit.finish(
+            match &result {
+                Ok(0) => oxideterm_audit::AuditOutcome::Unchanged,
+                Ok(_) => oxideterm_audit::AuditOutcome::Succeeded,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        result
     }
 
     pub fn apply_owned_forward_import_records(
@@ -419,7 +565,9 @@ impl SavedForwardStore {
         replace_owner_connection_ids: &HashSet<String>,
         merge_owner_connection_ids: &HashSet<String>,
     ) -> Result<usize, SavedForwardError> {
-        self.commit_update(|data| {
+        let mut audit = forward_configuration_audit("forward_rule_import", None);
+        audit.summary(&format!("requested_records={}", records.len()));
+        let result = self.commit_update(|data| {
             let SavedForwardData {
                 forwards,
                 tombstones,
@@ -432,7 +580,18 @@ impl SavedForwardStore {
                 merge_owner_connection_ids,
             )?;
             Ok(records.len())
-        })
+        });
+        audit.finish(
+            match &result {
+                Ok(0) => oxideterm_audit::AuditOutcome::Unchanged,
+                Ok(_) => oxideterm_audit::AuditOutcome::Succeeded,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        result
     }
 
     pub fn export_snapshot(&self) -> Result<SavedForwardsSyncSnapshot, SavedForwardError> {
@@ -445,7 +604,8 @@ impl SavedForwardStore {
         snapshot: SavedForwardsSyncSnapshot,
         valid_owner_connection_ids: &HashSet<String>,
     ) -> Result<ApplySavedForwardsSyncSnapshotResult, SavedForwardError> {
-        self.commit_update_if(|data| {
+        let audit = forward_configuration_audit("forward_rule_import", None);
+        let result = self.commit_update_if(|data| {
             let existing_by_id: HashMap<String, PersistedForward> = data
                 .forwards
                 .iter()
@@ -520,6 +680,62 @@ impl SavedForwardStore {
 
             let should_persist = result.applied > 0;
             Ok((result, should_persist))
+        });
+        audit.finish(
+            match &result {
+                Ok(outcome) if outcome.applied == 0 => oxideterm_audit::AuditOutcome::Unchanged,
+                Ok(_) => oxideterm_audit::AuditOutcome::Succeeded,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        result
+    }
+
+    /// Apply the complete effective set after causal merge, without timestamp
+    /// arbitration. Session-owned forwards outside sync remain untouched.
+    pub fn replace_resolved(
+        &self,
+        records: Vec<PersistedForwardDto>,
+        owners: &HashSet<String>,
+    ) -> Result<(), SavedForwardError> {
+        let mut resolved = Vec::new();
+        let mut ids = HashSet::new();
+        let now = Utc::now();
+        for record in records {
+            if !ids.insert(record.id.clone())
+                || record
+                    .owner_connection_id
+                    .as_ref()
+                    .is_none_or(|id| !owners.contains(id))
+            {
+                return Err(SavedForwardError::InvalidSnapshot {
+                    message: "Invalid resolved forward identity or owner".into(),
+                });
+            }
+            resolved.push(persisted_forward_from_sync_payload(record, now)?);
+        }
+        self.commit_update_if(|data| {
+            let mut tombstones = data.tombstones.clone();
+            for old in data.forwards.iter().filter(|forward| {
+                forward.owner_connection_id.is_some() && !ids.contains(&forward.id)
+            }) {
+                upsert_tombstone(
+                    &mut tombstones,
+                    DeletedPersistedForwardTombstone {
+                        id: old.id.clone(),
+                        deleted_at: now,
+                    },
+                );
+            }
+            tombstones.retain(|entry| !ids.contains(&entry.id));
+            data.forwards
+                .retain(|forward| forward.owner_connection_id.is_none());
+            data.forwards.extend(resolved);
+            data.tombstones = tombstones;
+            Ok(((), true))
         })
     }
 
@@ -635,6 +851,7 @@ fn persisted_forward_to_dto(
         target_host: forward.rule.target_host,
         target_port: forward.rule.target_port,
         auto_start: forward.auto_start,
+        tunnel: forward.tunnel,
         created_at: forward.created_at.to_rfc3339(),
         description: (!forward.rule.description.is_empty()).then_some(forward.rule.description),
     }
@@ -725,6 +942,7 @@ fn persisted_forward_from_sync_payload(
         created_at,
         updated_at: Some(record_updated_at),
         auto_start: payload.auto_start,
+        tunnel: payload.tunnel,
         version: persisted_forward_version(),
     })
 }
@@ -749,6 +967,7 @@ fn sha256_hex<T: Serialize>(value: &T) -> Result<String, SavedForwardError> {
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct ForwardIdentity {
+    tunnel: Option<(String, Option<String>)>,
     forward_type: String,
     bind_address: String,
     bind_port: u16,
@@ -759,6 +978,10 @@ struct ForwardIdentity {
 impl ForwardIdentity {
     fn from_import(record: &OwnedForwardImportRecord) -> Self {
         Self {
+            tunnel: record
+                .tunnel
+                .as_ref()
+                .map(|profile| (profile.name.clone(), profile.group.clone())),
             forward_type: record.forward_type.clone(),
             bind_address: record.bind_address.clone(),
             bind_port: record.bind_port,
@@ -769,6 +992,10 @@ impl ForwardIdentity {
 
     fn from_persisted(forward: &PersistedForward) -> Self {
         Self {
+            tunnel: forward
+                .tunnel
+                .as_ref()
+                .map(|profile| (profile.name.clone(), profile.group.clone())),
             forward_type: forward.forward_type.as_str().to_string(),
             bind_address: forward.rule.bind_address.clone(),
             bind_port: forward.rule.bind_port,
@@ -855,6 +1082,7 @@ fn merge_imported_owner_forwards(
         if let Some(index) = existing_by_identity.get(&identity).copied() {
             if let Some(existing) = forwards.get_mut(index) {
                 existing.auto_start = record.auto_start;
+                existing.tunnel = record.tunnel.clone();
                 existing.rule.description = record.description.clone().unwrap_or_default();
                 existing.owner_connection_id = Some(owner_connection_id.to_string());
                 existing.updated_at = Some(merged_at);
@@ -892,6 +1120,7 @@ fn import_record_to_persisted(
         created_at: persisted_at,
         updated_at: Some(persisted_at),
         auto_start: record.auto_start,
+        tunnel: record.tunnel.clone(),
         version: persisted_forward_version(),
     })
 }
@@ -983,6 +1212,7 @@ mod tests {
             target_port: 3000,
             description: Some(description.to_string()),
             auto_start: true,
+            tunnel: None,
         }
     }
 
@@ -1004,7 +1234,7 @@ mod tests {
     }
 
     #[test]
-    fn atomic_save_failure_preserves_file_and_memory() {
+    fn failed_updates_and_checkpoint_restore_preserve_current_file_and_memory() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("forwards.json");
         let store = SavedForwardStore::load(&path).unwrap();
@@ -1026,6 +1256,18 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), original_file);
         assert_eq!(*store.lock_data(), checkpoint.data);
         assert!(!store.load_persisted_forwards("session-1")[0].auto_start);
+
+        store.update_auto_start("forward-1", true).unwrap();
+        let current_data = store.lock_data().clone();
+        let current_file = fs::read(&path).unwrap();
+
+        inject_atomic_replace_failure();
+        let error = store.restore_checkpoint(&checkpoint).unwrap_err();
+
+        assert!(matches!(error, SavedForwardError::Io(_)));
+        assert_eq!(*store.lock_data(), current_data);
+        assert_eq!(fs::read(&path).unwrap(), current_file);
+        assert!(store.load_persisted_forwards("session-1")[0].auto_start);
     }
 
     #[test]
@@ -1117,36 +1359,10 @@ mod tests {
     }
 
     #[test]
-    fn checkpoint_restore_failure_preserves_current_file_and_memory() {
+    fn forward_auto_start_skips_unchanged_writes_and_survives_rule_updates() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("forwards.json");
         let store = SavedForwardStore::load(&path).unwrap();
-        store
-            .persist_forward(persisted_forward(
-                "forward-1",
-                "session-1",
-                Some("connection-1"),
-                8080,
-            ))
-            .unwrap();
-        let prior_checkpoint = store.checkpoint().unwrap();
-        store.update_auto_start("forward-1", true).unwrap();
-        let current_data = store.lock_data().clone();
-        let current_file = fs::read(&path).unwrap();
-
-        inject_atomic_replace_failure();
-        let error = store.restore_checkpoint(&prior_checkpoint).unwrap_err();
-
-        assert!(matches!(error, SavedForwardError::Io(_)));
-        assert_eq!(*store.lock_data(), current_data);
-        assert_eq!(fs::read(&path).unwrap(), current_file);
-        assert!(store.load_persisted_forwards("session-1")[0].auto_start);
-    }
-
-    #[test]
-    fn sync_owner_bound_forward_preserves_auto_start_on_update() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = SavedForwardStore::load(dir.path().join("forwards.json")).unwrap();
         store
             .sync_persisted_forward_rule(
                 "forward-1",
@@ -1155,7 +1371,25 @@ mod tests {
                 sample_rule("forward-1", 8080),
             )
             .unwrap();
+        let before = fs::read(&path).unwrap();
+        let updated_at = store.load_persisted_forwards("session-1")[0].updated_at;
+        store.update_auto_start("forward-1", false).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(
+            store.load_persisted_forwards("session-1")[0].updated_at,
+            updated_at
+        );
         store.update_auto_start("forward-1", true).unwrap();
+        store
+            .update_tunnel_profile(
+                "forward-1",
+                SshTunnelProfile {
+                    name: "Database".into(),
+                    group: Some("Work".into()),
+                    connect_on_startup: true,
+                },
+            )
+            .unwrap();
         store
             .sync_persisted_forward_rule(
                 "forward-1",
@@ -1170,6 +1404,23 @@ mod tests {
         assert!(saved[0].auto_start);
         assert_eq!(saved[0].session_id, "session-2");
         assert_eq!(saved[0].rule.bind_port, 9090);
+        store.update_auto_start("forward-1", false).unwrap();
+        store
+            .update_tunnel_groups(&[("forward-1".into(), Some("Work/Production".into()))])
+            .unwrap();
+        let reloaded = SavedForwardStore::load(&path)
+            .unwrap()
+            .load_owned_forwards("connection-1");
+        assert!(!reloaded[0].auto_start);
+        let tunnel = reloaded[0].tunnel.as_ref().unwrap();
+        assert_eq!(
+            (
+                &*tunnel.name,
+                tunnel.group.as_deref(),
+                tunnel.connect_on_startup
+            ),
+            ("Database", Some("Work/Production"), true)
+        );
     }
 
     #[test]
@@ -1204,6 +1455,27 @@ mod tests {
                 .iter()
                 .any(|tombstone| tombstone.id == "forward-1")
         );
+        let snapshot = store.export_snapshot().unwrap();
+        assert_eq!(snapshot.records.len(), 2);
+        let deleted_record = snapshot
+            .records
+            .iter()
+            .find(|record| record.id == "forward-1")
+            .unwrap();
+        assert!(deleted_record.deleted);
+        assert!(deleted_record.payload.is_none());
+        let live_record = snapshot
+            .records
+            .iter()
+            .find(|record| record.id == "forward-2")
+            .unwrap();
+        assert!(!live_record.deleted);
+        let live_payload = live_record.payload.as_ref().unwrap();
+        assert_eq!(
+            live_payload.owner_connection_id.as_deref(),
+            Some("connection-2")
+        );
+        assert_eq!(live_payload.bind_port, 9090);
     }
 
     #[test]
@@ -1256,12 +1528,19 @@ mod tests {
             .unwrap();
         let mut merge = HashSet::new();
         merge.insert("connection-1".to_string());
+        let mut tunnel = import_record("connection-1", 8080, "named tunnel");
+        tunnel.tunnel = Some(SshTunnelProfile {
+            name: "Web".into(),
+            group: Some("Work".into()),
+            connect_on_startup: true,
+        });
 
         store
             .apply_owned_forward_import_records(
                 &[
                     import_record("connection-1", 8080, "merged"),
                     import_record("connection-1", 9090, "new"),
+                    tunnel,
                 ],
                 &HashSet::new(),
                 &merge,
@@ -1269,10 +1548,10 @@ mod tests {
             .unwrap();
         let saved = store.load_owned_forwards("connection-1");
 
-        assert_eq!(saved.len(), 2);
+        assert_eq!(saved.len(), 3);
         let merged = saved
             .iter()
-            .find(|forward| forward.rule.bind_port == 8080)
+            .find(|forward| forward.rule.bind_port == 8080 && forward.tunnel.is_none())
             .unwrap();
         assert_eq!(merged.id, "forward-1");
         assert_eq!(merged.rule.description, "merged");
@@ -1282,27 +1561,14 @@ mod tests {
                 .iter()
                 .any(|forward| forward.rule.bind_port == 9090 && forward.rule.description == "new")
         );
-    }
-
-    #[test]
-    fn export_snapshot_includes_owner_bound_forward_and_tombstone() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = SavedForwardStore::load(dir.path().join("forwards.json")).unwrap();
-        store
-            .sync_persisted_forward_rule(
-                "forward-1",
-                "session-1",
-                Some("connection-1".to_string()),
-                sample_rule("forward-1", 8080),
-            )
+        let tunnel = saved
+            .iter()
+            .find(|forward| forward.tunnel.is_some())
             .unwrap();
-        store.delete_persisted_forward("forward-1").unwrap();
-
-        let snapshot = store.export_snapshot().unwrap();
-
-        assert_eq!(snapshot.records.len(), 1);
-        assert!(snapshot.records[0].deleted);
-        assert!(snapshot.records[0].payload.is_none());
+        assert_ne!(tunnel.id, "forward-1");
+        assert_eq!(tunnel.rule.bind_port, 8080);
+        assert_eq!(tunnel.rule.description, "named tunnel");
+        assert_eq!(tunnel.tunnel.as_ref().unwrap().name, "Web");
     }
 
     #[test]

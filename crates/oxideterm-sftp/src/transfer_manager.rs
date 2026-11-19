@@ -17,8 +17,8 @@ use tokio::sync::{Notify, OnceCell, Semaphore, watch};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ScpCapabilities, SftpError, SftpExecChannelOpener, TarCapabilities, TransferProtocol,
-    TransferStrategy, probe_scp_capabilities, probe_tar_capabilities,
+    ProgressStore, ScpCapabilities, SftpError, SftpExecChannelOpener, TarCapabilities,
+    TransferProtocol, TransferStrategy, probe_scp_capabilities, probe_tar_capabilities,
 };
 
 pub const DEFAULT_SFTP_CONCURRENT_TRANSFERS: usize = 3;
@@ -278,7 +278,10 @@ pub struct SftpTransferManager {
     shutdown_state: AtomicU8,
     shutdown_notify: Arc<Notify>,
     background_transfers: RwLock<HashMap<String, BackgroundTransferSnapshot>>,
+    audit_transfers: RwLock<HashMap<String, AuditedTransfer>>,
+    previous_attempts: RwLock<HashMap<String, String>>,
     background_notify: Arc<Notify>,
+    background_state_changes: watch::Sender<()>,
     tar_capability_probes: RwLock<HashMap<String, Arc<OnceCell<TarCapabilities>>>>,
     scp_capability_probes: RwLock<HashMap<String, Arc<OnceCell<ScpCapabilities>>>>,
 }
@@ -288,6 +291,60 @@ struct RegisteredTransferControl {
     control: Arc<SftpTransferControl>,
     owner_count: usize,
     node_id: Option<String>,
+}
+
+struct AuditedTransfer {
+    operation: oxideterm_audit::AuditOperation,
+    context: oxideterm_audit::AuditContext,
+    attempt_id: String,
+    retry_of: Option<String>,
+    stream_bytes: Option<u64>,
+}
+
+fn transfer_audit_detail(
+    snapshot: &BackgroundTransferSnapshot,
+    attempt_id: &str,
+    retry_of: Option<&str>,
+    stream_bytes: Option<u64>,
+) -> String {
+    let per_file = if snapshot.strategy == TransferStrategy::DirectoryTar {
+        "unavailable:archive_stream"
+    } else if snapshot.protocol == TransferProtocol::Scp
+        && snapshot.kind == BackgroundTransferKind::Directory
+    {
+        "unavailable:batch_only"
+    } else {
+        "available"
+    };
+    let count_basis = if snapshot.protocol == TransferProtocol::Scp
+        && snapshot.kind == BackgroundTransferKind::Directory
+    {
+        "entries_including_directories"
+    } else if snapshot.kind == BackgroundTransferKind::Directory {
+        "regular_files"
+    } else {
+        "single_file"
+    };
+    format!(
+        "attempt={attempt_id}; retry_of={}; direction={:?}; kind={:?}; local={}; remote={}; protocol={:?}; strategy={:?}; per_file={per_file}; count_basis={count_basis}; completed_items={}; stream_bytes={}",
+        retry_of.unwrap_or("none"),
+        snapshot.direction,
+        snapshot.kind,
+        snapshot.local_path,
+        snapshot.remote_path,
+        snapshot.protocol,
+        snapshot.strategy,
+        snapshot
+            .item_count
+            .map_or_else(|| "unknown".to_owned(), |count| count.to_string()),
+        stream_bytes.map_or_else(|| "unknown".to_owned(), |count| count.to_string()),
+    )
+}
+
+impl std::fmt::Debug for AuditedTransfer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AuditedTransfer { .. }")
+    }
 }
 
 impl SftpTransferManager {
@@ -303,7 +360,10 @@ impl SftpTransferManager {
             shutdown_state: AtomicU8::new(TRANSFER_MANAGER_RUNNING),
             shutdown_notify: Arc::new(Notify::new()),
             background_transfers: RwLock::new(HashMap::new()),
+            audit_transfers: RwLock::new(HashMap::new()),
+            previous_attempts: RwLock::new(HashMap::new()),
             background_notify: Arc::new(Notify::new()),
+            background_state_changes: watch::channel(()).0,
             tar_capability_probes: RwLock::new(HashMap::new()),
             scp_capability_probes: RwLock::new(HashMap::new()),
         }
@@ -386,13 +446,17 @@ impl SftpTransferManager {
 
     fn cleanup_background_transfers(&self) {
         let now = now_ms();
-        self.background_transfers.write().retain(|_, snapshot| {
+        let mut transfers = self.background_transfers.write();
+        transfers.retain(|_, snapshot| {
             !snapshot.state.is_finished()
                 || snapshot
                     .end_time
                     .map(|end| now.saturating_sub(end) <= FINISHED_BACKGROUND_TRANSFER_RETENTION_MS)
                     .unwrap_or(true)
         });
+        self.previous_attempts
+            .write()
+            .retain(|id, _| transfers.contains_key(id));
     }
 
     pub fn apply_settings(&self, settings: SftpTransferRuntimeSettings) {
@@ -432,6 +496,11 @@ impl SftpTransferManager {
 
     pub fn active_count(&self) -> usize {
         self.active_count.load(Ordering::Acquire)
+    }
+
+    /// Observes task membership and state, without waking UI consumers for byte progress.
+    pub fn subscribe_background_state_changes(&self) -> watch::Receiver<()> {
+        self.background_state_changes.subscribe()
     }
 
     pub fn registered_count(&self) -> usize {
@@ -532,11 +601,44 @@ impl SftpTransferManager {
         transfer_ids
     }
 
-    pub fn register_background_transfer(&self, mut snapshot: BackgroundTransferSnapshot) {
+    /// The producer supplies the context of the connection that will execute this attempt.
+    pub fn register_background_transfer(
+        &self,
+        mut snapshot: BackgroundTransferSnapshot,
+        context: Option<&oxideterm_audit::AuditContext>,
+    ) {
         self.cleanup_background_transfers();
+        if let Some(context) = context {
+            let context = context.for_request();
+            let attempt_id = uuid::Uuid::new_v4().to_string();
+            let retry_of = self.previous_attempts.read().get(&snapshot.id).cloned();
+            let operation = context.operation(
+                oxideterm_audit::AuditCategory::File,
+                "file_transfer",
+                Some(&transfer_audit_detail(
+                    &snapshot,
+                    &attempt_id,
+                    retry_of.as_deref(),
+                    None,
+                )),
+            );
+            let mut child_context = context;
+            child_context.parent_id = operation.id().map(str::to_owned);
+            self.audit_transfers.write().insert(
+                snapshot.id.clone(),
+                AuditedTransfer {
+                    operation,
+                    context: child_context,
+                    attempt_id,
+                    retry_of,
+                    stream_bytes: None,
+                },
+            );
+        }
         // Match Tauri: callers may seed a speculative state, but registration
         // always exposes a queued background transfer until the task starts.
-        if self.shutdown_state.load(Ordering::Acquire) == TRANSFER_MANAGER_RUNNING {
+        let accepted = self.shutdown_state.load(Ordering::Acquire) == TRANSFER_MANAGER_RUNNING;
+        if accepted {
             snapshot.state = BackgroundTransferState::Pending;
         } else {
             // Late delivery after session release is terminal, never resumable.
@@ -544,10 +646,20 @@ impl SftpTransferManager {
             snapshot.backend_speed = Some(0);
             snapshot.end_time = Some(now_ms());
         }
+        let transfer_id = snapshot.id.clone();
         self.background_transfers
             .write()
-            .insert(snapshot.id.clone(), snapshot);
+            .insert(transfer_id.clone(), snapshot);
         self.background_notify.notify_waiters();
+        self.background_state_changes.send_replace(());
+        if !accepted {
+            let _ = self.finish_background_transfer(
+                &transfer_id,
+                BackgroundTransferState::Cancelled,
+                None,
+                None,
+            );
+        }
     }
 
     pub fn update_background_transfer_strategy(
@@ -561,11 +673,22 @@ impl SftpTransferManager {
         }
     }
 
+    /// Records bytes from a completed archive stream, separate from file payload progress.
+    pub fn record_background_transfer_stream_bytes(&self, transfer_id: &str, stream_bytes: u64) {
+        if let Some(transfer) = self.audit_transfers.write().get_mut(transfer_id) {
+            transfer.stream_bytes = Some(stream_bytes);
+        }
+    }
+
     pub fn mark_background_transfer_active(&self, transfer_id: &str) {
         if let Some(snapshot) = self.background_transfers.write().get_mut(transfer_id)
             && !snapshot.state.is_finished()
         {
+            let changed = snapshot.state != BackgroundTransferState::Active;
             snapshot.state = BackgroundTransferState::Active;
+            if changed {
+                self.background_state_changes.send_replace(());
+            }
             self.background_notify.notify_waiters();
         }
     }
@@ -585,7 +708,11 @@ impl SftpTransferManager {
                 snapshot.size = total;
             }
             snapshot.backend_speed = Some(speed);
+            let changed = snapshot.state != BackgroundTransferState::Active;
             snapshot.state = BackgroundTransferState::Active;
+            if changed {
+                self.background_state_changes.send_replace(());
+            }
             self.background_notify.notify_waiters();
         }
     }
@@ -610,18 +737,57 @@ impl SftpTransferManager {
         snapshot.error = if shutdown_cancelled { None } else { error };
         snapshot.item_count = item_count;
         snapshot.end_time = Some(now_ms());
-        if snapshot.state == BackgroundTransferState::Completed && snapshot.size > 0 {
-            snapshot.transferred = snapshot.size;
-        }
         let snapshot = snapshot.clone();
         drop(transfers);
+        if let Some(mut audited) = self.audit_transfers.write().remove(transfer_id) {
+            use oxideterm_audit::{AuditEvidence, AuditOutcome};
+            audited.operation.summary(&transfer_audit_detail(
+                &snapshot,
+                &audited.attempt_id,
+                audited.retry_of.as_deref(),
+                audited.stream_bytes,
+            ));
+            let outcome = match snapshot.state {
+                BackgroundTransferState::Completed => AuditOutcome::Succeeded,
+                BackgroundTransferState::Cancelled => AuditOutcome::Cancelled,
+                BackgroundTransferState::Error
+                    if snapshot.error.is_some() && snapshot.transferred > 0 =>
+                {
+                    AuditOutcome::Partial
+                }
+                BackgroundTransferState::Error if snapshot.error.is_some() => AuditOutcome::Failed,
+                _ => AuditOutcome::Unknown,
+            };
+            if let Some(id) = audited.operation.id() {
+                self.previous_attempts
+                    .write()
+                    .insert(transfer_id.to_owned(), id.to_owned());
+            }
+            audited.operation.finish(
+                outcome,
+                AuditEvidence::Protocol,
+                None,
+                Some(snapshot.transferred),
+            );
+        }
         self.background_notify.notify_waiters();
+        self.background_state_changes.send_replace(());
         Some(snapshot)
     }
 
     pub fn get_background_transfer(&self, transfer_id: &str) -> Option<BackgroundTransferSnapshot> {
         self.cleanup_background_transfers();
         self.background_transfers.read().get(transfer_id).cloned()
+    }
+
+    pub fn audit_context_for_transfer(
+        &self,
+        transfer_id: &str,
+    ) -> Option<oxideterm_audit::AuditContext> {
+        self.audit_transfers
+            .read()
+            .get(transfer_id)
+            .map(|transfer| transfer.context.clone())
     }
 
     pub fn list_background_transfers(
@@ -656,6 +822,11 @@ impl SftpTransferManager {
 
     pub fn cancel(&self, transfer_id: &str) -> bool {
         if let Some(control) = self.get_control(transfer_id) {
+            self.audit_control_request(
+                transfer_id,
+                "file_transfer_cancel",
+                oxideterm_audit::AuditOutcome::CancelRequested,
+            );
             control.cancel();
             true
         } else {
@@ -665,12 +836,18 @@ impl SftpTransferManager {
 
     pub fn pause(&self, transfer_id: &str) -> bool {
         if let Some(control) = self.get_control(transfer_id) {
+            self.audit_control_request(
+                transfer_id,
+                "file_transfer_pause",
+                oxideterm_audit::AuditOutcome::Sent,
+            );
             control.pause();
             if let Some(snapshot) = self.background_transfers.write().get_mut(transfer_id)
                 && !snapshot.state.is_finished()
             {
                 snapshot.state = BackgroundTransferState::Paused;
                 snapshot.backend_speed = Some(0);
+                self.background_state_changes.send_replace(());
                 self.background_notify.notify_waiters();
             }
             true
@@ -681,16 +858,40 @@ impl SftpTransferManager {
 
     pub fn resume(&self, transfer_id: &str) -> bool {
         if let Some(control) = self.get_control(transfer_id) {
+            self.audit_control_request(
+                transfer_id,
+                "file_transfer_resume",
+                oxideterm_audit::AuditOutcome::Sent,
+            );
             control.resume();
             if let Some(snapshot) = self.background_transfers.write().get_mut(transfer_id)
                 && snapshot.state == BackgroundTransferState::Paused
             {
                 snapshot.state = BackgroundTransferState::Pending;
+                self.background_state_changes.send_replace(());
                 self.background_notify.notify_waiters();
             }
             true
         } else {
             false
+        }
+    }
+
+    fn audit_control_request(
+        &self,
+        transfer_id: &str,
+        action: &str,
+        outcome: oxideterm_audit::AuditOutcome,
+    ) {
+        let context = self
+            .audit_transfers
+            .read()
+            .get(transfer_id)
+            .map(|transfer| transfer.context.clone());
+        if let Some(context) = context {
+            context
+                .operation(oxideterm_audit::AuditCategory::File, action, None)
+                .finish(outcome, oxideterm_audit::AuditEvidence::Request, None, None);
         }
     }
 
@@ -711,6 +912,7 @@ impl SftpTransferManager {
             snapshot.error = Some(reason);
             snapshot.backend_speed = Some(0);
             snapshot.end_time = Some(now_ms());
+            self.background_state_changes.send_replace(());
             self.background_notify.notify_waiters();
             return true;
         }
@@ -772,6 +974,7 @@ impl SftpTransferManager {
         }
         self.background_notify.notify_waiters();
 
+        self.background_state_changes.send_replace(());
         let drained = tokio::time::timeout(grace_period, async {
             loop {
                 let notified = self.shutdown_notify.notified();
@@ -794,6 +997,19 @@ impl SftpTransferManager {
             cancelled_transfers: controls.len(),
             remaining_transfers,
         }
+    }
+
+    pub async fn check_browser_transfer_start(
+        &self,
+        transfer_id: &str,
+        store: &dyn ProgressStore,
+    ) -> Result<(), SftpError> {
+        let status = self.check_control(transfer_id).await;
+        if matches!(status, Err(SftpError::TransferCancelled)) {
+            // Explicit cancellation removes restart progress; shutdown and disconnect preserve it.
+            let _ = store.delete(transfer_id).await;
+        }
+        status
     }
 
     pub async fn check_control(&self, transfer_id: &str) -> Result<(), SftpError> {
@@ -860,6 +1076,24 @@ impl Default for SftpTransferManager {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    struct TestKeys;
+
+    impl oxideterm_audit::AuditKeyProvider for TestKeys {
+        fn load(
+            &self,
+            _: &str,
+        ) -> Result<zeroize::Zeroizing<Vec<u8>>, oxideterm_audit::AuditError> {
+            Ok(zeroize::Zeroizing::new(vec![7; 32]))
+        }
+
+        fn create(
+            &self,
+            id: &str,
+        ) -> Result<zeroize::Zeroizing<Vec<u8>>, oxideterm_audit::AuditError> {
+            self.load(id)
+        }
+    }
 
     #[tokio::test]
     async fn nested_registration_preserves_queued_cancellation() {
@@ -1001,13 +1235,60 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn interrupted_transfer_exits_without_deleting_resume_progress() {
+    async fn background_state_observer_tracks_lifecycle_without_byte_progress_wakeups() {
+        async fn expect_state(
+            manager: &SftpTransferManager,
+            changes: &mut watch::Receiver<()>,
+            expected: BackgroundTransferState,
+        ) {
+            tokio::time::timeout(Duration::from_millis(300), changes.changed())
+                .await
+                .expect("state change should wake the observer")
+                .expect("manager remains live");
+            assert_eq!(
+                manager.get_background_transfer("tx-1").unwrap().state,
+                expected
+            );
+        }
+
+        let manager = SftpTransferManager::new();
+        let mut changes = manager.subscribe_background_state_changes();
+        manager.register("tx-1");
+        manager.register_background_transfer(make_background_snapshot("tx-1", "node-a"), None);
+        expect_state(&manager, &mut changes, BackgroundTransferState::Pending).await;
+        manager.mark_background_transfer_active("tx-1");
+        expect_state(&manager, &mut changes, BackgroundTransferState::Active).await;
+
+        manager.update_background_transfer_progress("tx-1", 10, 100, 5);
+        manager.update_background_transfer_progress("tx-1", 20, 100, 8);
+        manager.mark_background_transfer_active("tx-1");
+        assert!(
+            !changes.has_changed().unwrap(),
+            "byte updates must not repaint the titlebar"
+        );
+        assert_eq!(
+            manager.get_background_transfer("tx-1").unwrap().transferred,
+            20
+        );
+
+        manager.pause("tx-1");
+        expect_state(&manager, &mut changes, BackgroundTransferState::Paused).await;
+        manager.resume("tx-1");
+        expect_state(&manager, &mut changes, BackgroundTransferState::Pending).await;
+        manager.finish_background_transfer("tx-1", BackgroundTransferState::Completed, None, None);
+        expect_state(&manager, &mut changes, BackgroundTransferState::Completed).await;
+    }
+
+    #[tokio::test]
+    async fn interrupted_transfer_exits_and_records_background_error() {
         let manager = SftpTransferManager::new();
         manager.register("tx-1");
-        manager.register_background_transfer(make_background_snapshot("tx-1", "node-a"));
+        manager.register_background_transfer(make_background_snapshot("tx-1", "node-a"), None);
         manager.mark_background_transfer_active("tx-1");
 
+        let changes = manager.subscribe_background_state_changes();
         assert!(manager.interrupt("tx-1", "Connection lost"));
+        assert!(changes.has_changed().unwrap());
 
         let error = manager
             .check_control("tx-1")
@@ -1024,28 +1305,129 @@ mod tests {
     }
 
     #[test]
-    fn pause_and_resume_update_background_snapshot_state() {
-        let manager = SftpTransferManager::new();
-        manager.register("tx-1");
-        manager.register_background_transfer(make_background_snapshot("tx-1", "node-a"));
-        manager.mark_background_transfer_active("tx-1");
+    fn transfer_control_and_retry_keep_attempt_history() {
+        use oxideterm_audit::{
+            AuditCategory, AuditContext, AuditOutcome, AuditQuery, AuditService, AuditSource,
+            AuditStore,
+        };
 
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("audit.db");
+        oxideterm_audit::AuditStore::open(&path, &TestKeys)
+            .unwrap()
+            .set_policy(oxideterm_audit::AuditPolicy {
+                enabled: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let service = AuditService::with_key_provider(path.clone(), TestKeys).unwrap();
+        let mut context = AuditContext::new(service.client(), AuditSource::User);
+        context.session_id = Some("logical-session".into());
+        context.connection_id = Some(zeroize::Zeroizing::new("connection-one".into()));
+        let manager = SftpTransferManager::new();
+        manager.register_for_node("tx-1", "node-a");
+        let mut snapshot = make_background_snapshot("tx-1", "node-a");
+        snapshot.kind = BackgroundTransferKind::Directory;
+        manager.register_background_transfer(snapshot, Some(&context));
+        manager.mark_background_transfer_active("tx-1");
+        manager.update_background_transfer_strategy("tx-1", TransferStrategy::DirectoryTar);
+        manager.record_background_transfer_stream_bytes("tx-1", 9);
         assert!(manager.pause("tx-1"));
         let paused = manager.get_background_transfer("tx-1").unwrap();
         assert_eq!(paused.state, BackgroundTransferState::Paused);
         assert_eq!(paused.backend_speed, Some(0));
-
         assert!(manager.resume("tx-1"));
-        let resumed = manager.get_background_transfer("tx-1").unwrap();
-        assert_eq!(resumed.state, BackgroundTransferState::Pending);
+        assert_eq!(
+            manager.get_background_transfer("tx-1").unwrap().state,
+            BackgroundTransferState::Pending
+        );
+        assert!(manager.cancel("tx-1"));
+        manager.update_background_transfer_progress("tx-1", 12, 20, 0);
+        let finished = manager
+            .finish_background_transfer("tx-1", BackgroundTransferState::Completed, None, Some(1))
+            .unwrap();
+        assert_eq!(finished.transferred, 12);
+        assert_eq!(finished.item_count, Some(1));
+        manager.unregister("tx-1");
+        manager.register_for_node("tx-1", "node-a");
+        let mut retry = make_background_snapshot("tx-1", "node-a");
+        retry.kind = BackgroundTransferKind::Directory;
+        manager.register_background_transfer(retry, Some(&context));
+        manager.finish_background_transfer(
+            "tx-1",
+            BackgroundTransferState::Error,
+            Some("protocol error".into()),
+            None,
+        );
+        drop(manager);
+        drop(service);
+
+        let store = AuditStore::open(&path, &TestKeys).unwrap();
+        let records = store
+            .query(&AuditQuery {
+                category: Some(AuditCategory::File),
+                limit: 32,
+                ..Default::default()
+            })
+            .unwrap()
+            .records;
+        let operations = records
+            .iter()
+            .filter_map(|record| record.details.operation.as_ref())
+            .collect::<Vec<_>>();
+        let first = operations
+            .iter()
+            .find(|operation| {
+                operation.action == "file_transfer" && operation.outcome == AuditOutcome::Succeeded
+            })
+            .unwrap();
+        let second = operations
+            .iter()
+            .find(|operation| {
+                operation.action == "file_transfer" && operation.outcome == AuditOutcome::Failed
+            })
+            .unwrap();
+        assert_eq!(first.session_id.as_deref(), Some("logical-session"));
+        assert_eq!(first.bytes, Some(12));
+        assert!(records.iter().any(|record| {
+            record
+                .details
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains(&format!("retry_of={}", first.id)))
+        }));
+        assert!(records.iter().any(|record| {
+            record
+                .details
+                .operation
+                .as_ref()
+                .is_some_and(|operation| operation.id == first.id)
+                && record.details.detail.as_deref().is_some_and(|detail| {
+                    detail.contains("stream_bytes=9")
+                        && detail.contains("per_file=unavailable:archive_stream")
+                })
+        }));
+        for action in [
+            "file_transfer_pause",
+            "file_transfer_resume",
+            "file_transfer_cancel",
+        ] {
+            let operation = operations
+                .iter()
+                .find(|operation| operation.action == action)
+                .unwrap();
+            assert_eq!(operation.parent_id.as_deref(), Some(first.id.as_str()));
+        }
+        assert_ne!(first.id, second.id);
     }
 
     #[tokio::test]
     async fn session_shutdown_cancels_once_and_terminalizes_background_progress() {
         let manager = Arc::new(SftpTransferManager::new());
         let control = manager.register_for_node("tx-1", "node-a");
-        manager.register_background_transfer(make_background_snapshot("tx-1", "node-a"));
+        manager.register_background_transfer(make_background_snapshot("tx-1", "node-a"), None);
         manager.mark_background_transfer_active("tx-1");
+        let changes = manager.subscribe_background_state_changes();
 
         let unregistering_manager = manager.clone();
         let mut cancellation = control.subscribe_cancellation();
@@ -1061,6 +1443,7 @@ mod tests {
             .shutdown_session_transfers(Duration::from_millis(300))
             .await;
         worker.await.expect("worker should unregister cleanly");
+        assert!(changes.has_changed().unwrap());
         let second = manager
             .shutdown_session_transfers(Duration::from_millis(300))
             .await;
@@ -1089,7 +1472,7 @@ mod tests {
         assert!(snapshot.end_time.is_some());
 
         let late_control = manager.register("tx-late");
-        manager.register_background_transfer(make_background_snapshot("tx-late", "node-a"));
+        manager.register_background_transfer(make_background_snapshot("tx-late", "node-a"), None);
         assert!(late_control.is_cancelled());
         assert_eq!(
             manager

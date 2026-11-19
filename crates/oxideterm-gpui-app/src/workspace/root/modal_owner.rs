@@ -5,6 +5,7 @@ use super::super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::workspace) enum ActiveTabWindowModalKind {
+    Ide,
     SettingsNavigationEditor,
     AiMcpServer,
     KnowledgeLeaveConfirmation,
@@ -62,6 +63,9 @@ pub(in crate::workspace) enum ActiveWindowModalOwner {
     SettingsReset {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
+    CommandHistoryClear {
+        phase: oxideterm_gpui_ui::motion::ExitPhase,
+    },
     SettingsDataDirectory {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
@@ -91,7 +95,15 @@ pub(in crate::workspace) enum ActiveWindowModalOwner {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
     HostTmuxInput,
+    HostMuxConfirm {
+        phase: oxideterm_gpui_ui::motion::ExitPhase,
+    },
+    HostMuxInput,
+    HostMuxRead,
     HostScheduleConfirm {
+        phase: oxideterm_gpui_ui::motion::ExitPhase,
+    },
+    HostPackageConfirm {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
     HostScheduleLogs,
@@ -99,6 +111,8 @@ pub(in crate::workspace) enum ActiveWindowModalOwner {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
     TabRename,
+    ArchiveCommand,
+    SshTunnel,
     ActiveTabWindowModal {
         kind: ActiveTabWindowModalKind,
         phase: oxideterm_gpui_ui::motion::ExitPhase,
@@ -111,12 +125,19 @@ pub(in crate::workspace) enum ActiveWindowModalOwner {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
     TerminalCommandSpecsEditor,
+    TerminalTriggerEditor,
+    SemanticSchemeEditor,
+    HighlightRuleEditor,
+    PublicMcpClientEditor,
     QuickCommandsManager,
     AiTextEditor,
     OxideImport {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
     OxideExport {
+        phase: oxideterm_gpui_ui::motion::ExitPhase,
+    },
+    BatchAdd {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
     CommandPalette,
@@ -151,6 +172,7 @@ impl ActiveWindowModalOwner {
             Self::AiClearAll { .. } => 10,
             Self::AiDeleteMessage { .. } => 11,
             Self::SettingsReset { .. } => 12,
+            Self::CommandHistoryClear { .. } => 57,
             Self::SettingsDataDirectory { .. } => 13,
             Self::RemoteShellIntegration => 14,
             Self::TerminalTriggerQuickCommand => 15,
@@ -158,33 +180,44 @@ impl ActiveWindowModalOwner {
             Self::NodeDisconnect { .. } => 17,
             Self::TabClose { .. } => 18,
             Self::HostProcessConfirm { .. } => 19,
-            Self::HostDockerConfirm { .. } => 20,
-            Self::HostDockerLogs => 21,
-            Self::HostServiceConfirm { .. } => 22,
-            Self::HostServiceLogs => 23,
-            Self::HostTmuxConfirm { .. } => 24,
-            Self::HostTmuxInput => 25,
-            Self::HostScheduleConfirm { .. } => 26,
-            Self::HostScheduleLogs => 27,
-            Self::NativePluginConfirm { .. } => 28,
-            Self::TabRename => 29,
-            Self::ActiveTabWindowModal { .. } => 30,
-            Self::TerminalCastPlayer => 31,
-            Self::ThemeEditor { .. } => 32,
-            Self::SettingsSshConfigImport { .. } => 33,
-            Self::TerminalCommandSpecsEditor => 34,
-            Self::QuickCommandsManager => 35,
-            Self::AiTextEditor => 36,
-            Self::OxideImport { .. } => 37,
-            Self::OxideExport { .. } => 38,
-            Self::CommandPalette => 39,
-            Self::VersionMigration => 40,
-            Self::Onboarding => 41,
-            Self::LegalNotice { .. } => 42,
-            Self::NativeUpdateReleaseNotes { .. } => 43,
-            Self::Shortcuts => 44,
-            Self::AppLockDialog => 45,
-            Self::MermaidZoom => 46,
+            Self::HostPackageConfirm { .. } => 20,
+            Self::HostDockerConfirm { .. } => 21,
+            Self::HostDockerLogs => 22,
+            Self::HostServiceConfirm { .. } => 23,
+            Self::HostServiceLogs => 24,
+            Self::HostTmuxConfirm { .. } => 25,
+            Self::HostTmuxInput => 26,
+            Self::HostMuxConfirm { .. } => 27,
+            Self::HostMuxInput => 28,
+            Self::HostMuxRead => 29,
+            Self::HostScheduleConfirm { .. } => 30,
+            Self::HostScheduleLogs => 31,
+            Self::NativePluginConfirm { .. } => 32,
+            Self::TabRename => 33,
+            Self::ArchiveCommand => 34,
+            Self::SshTunnel => 1,
+            Self::ActiveTabWindowModal { .. } => 35,
+            Self::TerminalCastPlayer => 36,
+            Self::ThemeEditor { .. } => 37,
+            Self::SettingsSshConfigImport { .. } => 38,
+            Self::TerminalCommandSpecsEditor => 39,
+            Self::TerminalTriggerEditor => 40,
+            Self::SemanticSchemeEditor => 41,
+            Self::HighlightRuleEditor => 42,
+            Self::PublicMcpClientEditor => 43,
+            Self::QuickCommandsManager => 44,
+            Self::AiTextEditor => 45,
+            Self::OxideImport { .. } => 46,
+            Self::OxideExport { .. } => 47,
+            Self::BatchAdd { .. } => 48,
+            Self::CommandPalette => 49,
+            Self::VersionMigration => 50,
+            Self::Onboarding => 51,
+            Self::LegalNotice { .. } => 52,
+            Self::NativeUpdateReleaseNotes { .. } => 53,
+            Self::Shortcuts => 54,
+            Self::AppLockDialog => 55,
+            Self::MermaidZoom => 56,
         }
     }
 
@@ -198,6 +231,7 @@ impl ActiveWindowModalOwner {
             | Self::AiClearAll { phase }
             | Self::AiDeleteMessage { phase }
             | Self::SettingsReset { phase }
+            | Self::CommandHistoryClear { phase }
             | Self::SettingsDataDirectory { phase }
             | Self::CloudSync { phase }
             | Self::NodeDisconnect { phase }
@@ -206,13 +240,16 @@ impl ActiveWindowModalOwner {
             | Self::HostDockerConfirm { phase }
             | Self::HostServiceConfirm { phase }
             | Self::HostTmuxConfirm { phase }
+            | Self::HostMuxConfirm { phase }
             | Self::HostScheduleConfirm { phase }
+            | Self::HostPackageConfirm { phase }
             | Self::NativePluginConfirm { phase }
             | Self::ActiveTabWindowModal { phase, .. }
             | Self::ThemeEditor { phase }
             | Self::SettingsSshConfigImport { phase }
             | Self::OxideImport { phase }
             | Self::OxideExport { phase }
+            | Self::BatchAdd { phase }
             | Self::LegalNotice { phase }
             | Self::NativeUpdateReleaseNotes { phase } => phase,
             Self::NewConnection
@@ -225,10 +262,18 @@ impl ActiveWindowModalOwner {
             | Self::HostDockerLogs
             | Self::HostServiceLogs
             | Self::HostTmuxInput
+            | Self::HostMuxInput
+            | Self::HostMuxRead
             | Self::HostScheduleLogs
             | Self::TabRename
+            | Self::ArchiveCommand
+            | Self::SshTunnel
             | Self::TerminalCastPlayer
             | Self::TerminalCommandSpecsEditor
+            | Self::TerminalTriggerEditor
+            | Self::SemanticSchemeEditor
+            | Self::HighlightRuleEditor
+            | Self::PublicMcpClientEditor
             | Self::QuickCommandsManager
             | Self::AiTextEditor
             | Self::CommandPalette
@@ -247,6 +292,7 @@ impl ActiveWindowModalOwner {
                 | Self::JumpServer
                 | Self::KeyboardInteractiveChallenge
                 | Self::HostTmuxInput
+                | Self::HostMuxInput
                 | Self::HostDockerLogs
                 | Self::HostServiceLogs
                 | Self::HostScheduleLogs
@@ -256,19 +302,26 @@ impl ActiveWindowModalOwner {
                 | Self::ThemeEditor { .. }
                 | Self::SettingsSshConfigImport { .. }
                 | Self::TerminalCommandSpecsEditor
+                | Self::TerminalTriggerEditor
+                | Self::SemanticSchemeEditor
+                | Self::HighlightRuleEditor
                 | Self::QuickCommandsManager
                 | Self::AiTextEditor
+                | Self::ArchiveCommand
+                | Self::SshTunnel
                 | Self::OxideImport { .. }
                 | Self::OxideExport { .. }
+                | Self::BatchAdd { .. }
                 | Self::CommandPalette
                 | Self::AppLockDialog
+                | Self::Onboarding
         )
     }
 
     fn key_route(self, key: &str) -> ActiveWindowModalKeyRoute {
         let visible = self.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible;
         let focused_child_owns_key = visible
-            && (self == Self::AiTextEditor
+            && (matches!(self, Self::AiTextEditor | Self::ArchiveCommand)
                 || matches!(
                     self,
                     Self::ActiveTabWindowModal {
@@ -324,23 +377,29 @@ pub(in crate::workspace) struct ActiveWindowModalProjection {
         Option<connection_monitor::HostToolsWindowModalSnapshot>,
     pub(in crate::workspace) native_plugin_phase: Option<oxideterm_gpui_ui::motion::ExitPhase>,
     pub(in crate::workspace) tab_rename_open: bool,
+    pub(in crate::workspace) archive_command_open: bool,
+    pub(in crate::workspace) ssh_tunnel_open: bool,
     pub(in crate::workspace) active_tab_modal: Option<ActiveTabWindowModalSnapshot>,
     pub(in crate::workspace) terminal_cast_player_open: bool,
     pub(in crate::workspace) theme_editor_phase: Option<oxideterm_gpui_ui::motion::ExitPhase>,
     pub(in crate::workspace) settings_ssh_import_phase:
         Option<oxideterm_gpui_ui::motion::ExitPhase>,
     pub(in crate::workspace) terminal_command_specs_editor_open: bool,
+    pub(in crate::workspace) terminal_trigger_editor_open: bool,
+    pub(in crate::workspace) semantic_scheme_editor_open: bool,
+    pub(in crate::workspace) highlight_rule_editor_open: bool,
+    pub(in crate::workspace) public_mcp_client_editor_open: bool,
     pub(in crate::workspace) quick_commands_manager_open: bool,
     pub(in crate::workspace) ai_text_editor_open: bool,
     pub(in crate::workspace) oxide_import_phase: Option<oxideterm_gpui_ui::motion::ExitPhase>,
     pub(in crate::workspace) oxide_export_phase: Option<oxideterm_gpui_ui::motion::ExitPhase>,
+    pub(in crate::workspace) batch_add_phase: Option<oxideterm_gpui_ui::motion::ExitPhase>,
     pub(in crate::workspace) command_palette_open: bool,
     pub(in crate::workspace) version_migration_open: bool,
     pub(in crate::workspace) onboarding_open: bool,
     pub(in crate::workspace) shortcuts_open: bool,
     pub(in crate::workspace) app_lock_dialog_open: bool,
     pub(in crate::workspace) mermaid_zoom_open: bool,
-    pub(in crate::workspace) native_update_toast_visible: bool,
 }
 
 impl ActiveWindowModalProjection {
@@ -386,6 +445,11 @@ impl ActiveWindowModalProjection {
             }
         });
         let overlay_owner = self.overlay_confirm.map(|snapshot| match snapshot.kind {
+            overlay::WorkspaceOverlayConfirmOwnerKind::CommandHistoryClear => {
+                ActiveWindowModalOwner::CommandHistoryClear {
+                    phase: snapshot.phase,
+                }
+            }
             overlay::WorkspaceOverlayConfirmOwnerKind::SettingsReset => {
                 ActiveWindowModalOwner::SettingsReset {
                     phase: snapshot.phase,
@@ -444,11 +508,23 @@ impl ActiveWindowModalProjection {
             connection_monitor::HostToolsWindowModalSnapshot::TmuxInput => {
                 ActiveWindowModalOwner::HostTmuxInput
             }
+            connection_monitor::HostToolsWindowModalSnapshot::MuxConfirm(phase) => {
+                ActiveWindowModalOwner::HostMuxConfirm { phase }
+            }
+            connection_monitor::HostToolsWindowModalSnapshot::MuxInput => {
+                ActiveWindowModalOwner::HostMuxInput
+            }
+            connection_monitor::HostToolsWindowModalSnapshot::MuxRead => {
+                ActiveWindowModalOwner::HostMuxRead
+            }
             connection_monitor::HostToolsWindowModalSnapshot::ScheduleConfirm(phase) => {
                 ActiveWindowModalOwner::HostScheduleConfirm { phase }
             }
             connection_monitor::HostToolsWindowModalSnapshot::ScheduleLogs => {
                 ActiveWindowModalOwner::HostScheduleLogs
+            }
+            connection_monitor::HostToolsWindowModalSnapshot::PackageConfirm(phase) => {
+                ActiveWindowModalOwner::HostPackageConfirm { phase }
             }
         });
         let native_plugin_owner = self
@@ -457,6 +533,12 @@ impl ActiveWindowModalProjection {
         let tab_rename_owner = self
             .tab_rename_open
             .then_some(ActiveWindowModalOwner::TabRename);
+        let archive_command_owner = self
+            .archive_command_open
+            .then_some(ActiveWindowModalOwner::ArchiveCommand);
+        let ssh_tunnel_owner = self
+            .ssh_tunnel_open
+            .then_some(ActiveWindowModalOwner::SshTunnel);
         let active_tab_owner =
             self.active_tab_modal
                 .map(|snapshot| ActiveWindowModalOwner::ActiveTabWindowModal {
@@ -478,6 +560,18 @@ impl ActiveWindowModalProjection {
         let command_specs_owner = self
             .terminal_command_specs_editor_open
             .then_some(ActiveWindowModalOwner::TerminalCommandSpecsEditor);
+        let terminal_trigger_editor_owner = self
+            .terminal_trigger_editor_open
+            .then_some(ActiveWindowModalOwner::TerminalTriggerEditor);
+        let semantic_scheme_owner = self
+            .semantic_scheme_editor_open
+            .then_some(ActiveWindowModalOwner::SemanticSchemeEditor);
+        let highlight_rule_owner = self
+            .highlight_rule_editor_open
+            .then_some(ActiveWindowModalOwner::HighlightRuleEditor);
+        let public_mcp_client_owner = self
+            .public_mcp_client_editor_open
+            .then_some(ActiveWindowModalOwner::PublicMcpClientEditor);
         let quick_commands_manager_owner = self
             .quick_commands_manager_open
             .then_some(ActiveWindowModalOwner::QuickCommandsManager);
@@ -490,6 +584,9 @@ impl ActiveWindowModalProjection {
         let oxide_export_owner = self
             .oxide_export_phase
             .map(|phase| ActiveWindowModalOwner::OxideExport { phase });
+        let batch_add_owner = self
+            .batch_add_phase
+            .map(|phase| ActiveWindowModalOwner::BatchAdd { phase });
         let version_migration_owner = self
             .version_migration_open
             .then_some(ActiveWindowModalOwner::VersionMigration);
@@ -509,7 +606,6 @@ impl ActiveWindowModalProjection {
         // handoffs, the broadcast menu, and AI floating controls are excluded.
         // They are transient nonblocking layers and keep their own focused
         // input or Escape handling instead of consuming every window key.
-        let _native_update_toast_visible = self.native_update_toast_visible;
         [
             new_connection_owner,
             local_shell_owner,
@@ -531,15 +627,22 @@ impl ActiveWindowModalProjection {
             host_tools_owner,
             native_plugin_owner,
             tab_rename_owner,
+            archive_command_owner,
+            ssh_tunnel_owner,
             active_tab_owner,
             terminal_cast_owner,
             theme_editor_owner,
             ssh_import_owner,
             command_specs_owner,
+            terminal_trigger_editor_owner,
+            semantic_scheme_owner,
+            highlight_rule_owner,
+            public_mcp_client_owner,
             quick_commands_manager_owner,
             ai_text_editor_owner,
             oxide_import_owner,
             oxide_export_owner,
+            batch_add_owner,
             command_palette_owner,
             version_migration_owner,
             onboarding_owner,
@@ -554,20 +657,14 @@ impl ActiveWindowModalProjection {
 }
 
 impl WorkspaceApp {
-    pub(in crate::workspace) fn active_sftp_editor_owns_key(&self, key: &str, cx: &App) -> bool {
-        // This mirrors the modal route so later pane-level capture cannot
-        // reclaim document keys after the SFTP editor has been selected.
-        self.active_window_modal_owner(cx)
-            .filter(|owner| {
-                matches!(
-                    owner,
-                    ActiveWindowModalOwner::ActiveTabWindowModal {
-                        kind: ActiveTabWindowModalKind::SftpEditor,
-                        ..
-                    }
-                )
+    pub(in crate::workspace) fn ide_modal_owns_input(&self, cx: &App) -> bool {
+        matches!(
+            self.active_window_modal_owner(cx),
+            Some(ActiveWindowModalOwner::ActiveTabWindowModal {
+                kind: ActiveTabWindowModalKind::Ide,
+                ..
             })
-            .is_some_and(|owner| !owner.key_route(key).consumes_key())
+        )
     }
 
     pub(in crate::workspace) fn active_window_modal_owner(
@@ -575,47 +672,33 @@ impl WorkspaceApp {
         cx: &App,
     ) -> Option<ActiveWindowModalOwner> {
         let connection_form = self.connection_form_state(cx);
-        let new_connection_open = connection_form.form.is_some();
+        let new_connection_open = connection_form.form.is_some()
+            || self.plugin_entity.read(cx).connections.form.is_some();
         let jump_server_open = connection_form
             .form
             .as_ref()
             .is_some_and(|form| form.jump_server_form.is_some());
         let (ai_enable_phase, ai_provider_key_remove_phase, ai_provider_remove_phase, ai_confirm) = {
-            let ai = self.ai_entity.read(cx);
-            let phase = ai.settings_confirm_phase();
+            let ai = self.ai.state.read(cx);
+            use oxideterm_gpui_settings_view::ai::confirm::AiSettingsConfirmIntent;
+            let confirmation = self.settings_views.ai_confirm.read(cx).state();
             (
-                ai.settings_confirm_is_enable().then_some(phase),
-                ai.settings_confirm_is_provider_key_remove()
-                    .then_some(phase),
-                ai.settings_confirm_provider_name()
-                    .is_some()
-                    .then_some(phase),
+                confirmation.and_then(|(intent, phase)| {
+                    matches!(intent, AiSettingsConfirmIntent::Enable).then_some(phase)
+                }),
+                confirmation.and_then(|(intent, phase)| {
+                    matches!(intent, AiSettingsConfirmIntent::RemoveProviderKey { .. })
+                        .then_some(phase)
+                }),
+                confirmation.and_then(|(intent, phase)| {
+                    matches!(intent, AiSettingsConfirmIntent::RemoveProvider { .. })
+                        .then_some(phase)
+                }),
                 ai.chat_confirm_owner_snapshot(),
             )
         };
-        let (settings_data_directory_phase, theme_editor_phase, settings_ssh_import_phase) = {
-            let settings = self.settings_workspace.read(cx);
-            (
-                settings
-                    .data_directory_confirm()
-                    .is_some()
-                    .then_some(settings.data_directory_confirm_phase()),
-                settings
-                    .theme_editor_open()
-                    .then_some(settings.theme_editor_phase()),
-                settings
-                    .ssh_config_import_dialog_open()
-                    .then_some(settings.ssh_config_import_dialog_phase()),
-            )
-        };
-        let cloud_sync_phase = {
-            let cloud_sync = self.cloud_sync.read(cx);
-            cloud_sync
-                .view
-                .confirm
-                .is_some()
-                .then_some(cloud_sync.view.confirm_presence.phase())
-        };
+        let settings_chrome = &self.settings_views.window_chrome.read(cx).state;
+        let cloud_sync_phase = self.cloud_sync_confirm.read(cx).phase();
         let native_plugin_phase = {
             let plugins = self.plugin_entity.read(cx);
             plugins
@@ -623,8 +706,8 @@ impl WorkspaceApp {
                 .is_some()
                 .then_some(plugins.confirm_phase())
         };
-        let (oxide_import_phase, oxide_export_phase) = {
-            let session_manager = self.session_manager.read(cx);
+        let (oxide_import_phase, oxide_export_phase, batch_add_phase) = {
+            let session_manager = self.connections.session_manager.read(cx);
             (
                 session_manager
                     .oxide_import_dialog
@@ -634,39 +717,48 @@ impl WorkspaceApp {
                     .oxide_export_dialog
                     .as_ref()
                     .map(|dialog| dialog.presence.phase()),
+                session_manager
+                    .batch_add
+                    .as_ref()
+                    .map(|dialog| dialog.presence.phase()),
             )
         };
         ActiveWindowModalProjection {
             new_connection_open,
             local_shell_launcher_open: self.local_shell_launcher_open,
             jump_server_open,
-            host_key_challenge_open: self.connection_flow.read(cx).has_host_key_challenge(),
+            host_key_challenge_open: self.connections.flow.read(cx).has_host_key_challenge(),
             keyboard_interactive_challenge_open: self
-                .connection_flow
+                .connections
+                .flow
                 .read(cx)
                 .has_keyboard_interactive_challenge(),
             ai_enable_phase,
             ai_provider_key_remove_phase,
             ai_provider_remove_phase,
             ai_safety_phase: self
-                .ai_entity
+                .ai
+                .state
                 .read(cx)
                 .chat_ui()
                 .safety_confirm_open
                 .then_some(
-                    self.ai_entity
+                    self.ai
+                        .state
                         .read(cx)
                         .chat_ui()
                         .safety_confirm_presence
                         .phase(),
                 ),
             ai_summarize_phase: self
-                .ai_entity
+                .ai
+                .state
                 .read(cx)
                 .chat_ui()
                 .summarize_confirm_open
                 .then_some(
-                    self.ai_entity
+                    self.ai
+                        .state
                         .read(cx)
                         .chat_ui()
                         .summarize_confirm_presence
@@ -674,7 +766,7 @@ impl WorkspaceApp {
                 ),
             ai_confirm,
             overlay_confirm: self.overlay.read(cx).confirm_owner_snapshot(),
-            settings_data_directory_phase,
+            settings_data_directory_phase: settings_chrome.data_directory,
             remote_shell_integration_open: self
                 .workspace_runtime
                 .read(cx)
@@ -685,18 +777,53 @@ impl WorkspaceApp {
             host_tools_modal: self.host_tools.read(cx).window_modal_snapshot(),
             native_plugin_phase,
             tab_rename_open: self.tab_rename_dialog.is_some(),
+            archive_command_open: self.archive_command.is_some(),
+            ssh_tunnel_open: self.ssh_tunnels.form.is_some(),
             active_tab_modal: self.active_tab_window_modal_owner(cx),
             terminal_cast_player_open: self.terminal.read(cx).cast_player_open(),
-            theme_editor_phase,
-            settings_ssh_import_phase,
-            terminal_command_specs_editor_open: self.terminal_command_specs_editor_open,
+            theme_editor_phase: settings_chrome.theme_editor,
+            settings_ssh_import_phase: settings_chrome.ssh_import,
+            terminal_command_specs_editor_open: settings_chrome.command_specs,
+            terminal_trigger_editor_open: settings_chrome.terminal_trigger_editor,
+            semantic_scheme_editor_open: settings_chrome.semantic_scheme_editor
+                && self
+                    .settings_store
+                    .settings()
+                    .terminal
+                    .active_custom_semantic_scheme()
+                    .is_some(),
+            highlight_rule_editor_open: settings_chrome.highlight_rule_editor_index.is_some_and(
+                |index| {
+                    index
+                        < self
+                            .settings_store
+                            .settings()
+                            .terminal
+                            .effective_highlight_rules()
+                            .len()
+                },
+            ),
+            public_mcp_client_editor_open: settings_chrome
+                .public_mcp_client
+                .as_deref()
+                .is_some_and(|client_ref| {
+                    self.public_mcp
+                        .clients()
+                        .iter()
+                        .any(|client| client.client_ref.as_str() == client_ref)
+                }),
             quick_commands_manager_open: self.terminal.read(cx).quick_commands.manager_open(),
-            ai_text_editor_open: self.ai_text_editor_dialog.is_some(),
+            ai_text_editor_open: self.settings_views.ai_text_editor.read(cx).is_open(),
             oxide_import_phase,
             oxide_export_phase,
+            batch_add_phase,
             command_palette_open: self.command_palette.read(cx).is_open(),
             version_migration_open: self.version_migration.open,
-            onboarding_open: self.onboarding.open,
+            onboarding_open: self.onboarding.open
+                && (!self.onboarding.disclaimer_accepted
+                    || self
+                        .active_content_tab(cx)
+                        .is_some_and(|tab| tab.kind == TabKind::Onboarding)),
             shortcuts_open: self.shortcuts_modal.open,
             app_lock_dialog_open: self.app_lock.dialog.is_some(),
             mermaid_zoom_open: self.mermaid_zoom.as_ref().is_some_and(|state| {
@@ -704,32 +831,47 @@ impl WorkspaceApp {
                     .handle_for_role(window_registry::WindowRole::Main)
                     .is_some_and(|handle| handle.window_id() == state.window_id)
             }),
-            native_update_toast_visible: self.native_update_notification_open,
         }
         .top_owner()
     }
 
     fn active_tab_window_modal_owner(&self, cx: &App) -> Option<ActiveTabWindowModalSnapshot> {
         let visible = oxideterm_gpui_ui::motion::ExitPhase::Visible;
-        if !self.sidebar_collapsed
-            && self.effective_sidebar_panel_section() == SidebarSection::Sessions
-            && self.embedded_sftp_node_id.is_some()
-            && self.sftp_view.read(cx).current_surface_id == Some(sftp::SftpSurfaceId::Sidebar)
-            && let Some(dialog) = self.sftp_view.read(cx).dialog()
+        // Match the root portal order before consulting the active tab.
+        if self.session_manager_sidebar_visible()
+            && self
+                .active_content_tab(cx)
+                .is_none_or(|tab| tab.kind != TabKind::SessionManager)
+            && let Some(modal) = self.session_manager_modal_owner(cx)
         {
+            return Some(modal);
+        }
+        if let Some(sftp) = self.embedded_sftp_sidebar_dialog_view(cx) {
             return Some(ActiveTabWindowModalSnapshot {
-                kind: if matches!(dialog, crate::workspace::sftp::SftpDialog::Editor { .. }) {
+                kind: if sftp.preview_text_editor_visible() {
                     ActiveTabWindowModalKind::SftpEditor
                 } else {
                     ActiveTabWindowModalKind::SftpDialog
                 },
-                phase: self.sftp_view.read(cx).dialog_phase(),
+                phase: sftp.dialog_phase(),
             });
         }
-        let active_tab = self.active_tab(cx)?;
+        if self
+            .active_ide_surface(cx)
+            .is_some_and(|surface| surface.read(cx).has_modal())
+        {
+            return Some(ActiveTabWindowModalSnapshot {
+                kind: ActiveTabWindowModalKind::Ide,
+                phase: visible,
+            });
+        }
+        let active_tab = self.active_content_tab(cx)?;
         match active_tab.kind {
             TabKind::Knowledge => {
-                if self.knowledge_workspace.read(cx).rename.is_some() {
+                if self
+                    .knowledge_input_owner(WorkspaceImeTarget::KnowledgeRename, cx)
+                    .is_some()
+                {
                     return Some(ActiveTabWindowModalSnapshot {
                         kind: ActiveTabWindowModalKind::KnowledgeRename,
                         phase: visible,
@@ -741,7 +883,7 @@ impl WorkspaceApp {
                         phase: visible,
                     });
                 }
-                let ai = self.ai_entity.read(cx);
+                let ai = self.knowledge_page(cx).read(cx);
                 if ai.knowledge_delete_confirm().is_some() {
                     return Some(ActiveTabWindowModalSnapshot {
                         kind: ActiveTabWindowModalKind::KnowledgeDelete,
@@ -769,22 +911,22 @@ impl WorkspaceApp {
                 None
             }
             TabKind::Settings => {
-                let settings = self.settings_workspace.read(cx);
-                let ai = self.ai_entity.read(cx);
-                if settings.portable_password_dialog_open() {
+                let settings = &self.settings_views.window_chrome.read(cx).state;
+                let ai = self.knowledge_page(cx).read(cx);
+                if let Some(phase) = settings.portable_password {
                     Some(ActiveTabWindowModalSnapshot {
                         kind: ActiveTabWindowModalKind::PortablePassword,
-                        phase: settings.portable_password_dialog_phase(),
+                        phase,
                     })
-                } else if settings.managed_key_dialog_open() {
+                } else if let Some(phase) = settings.managed_key {
                     Some(ActiveTabWindowModalSnapshot {
                         kind: ActiveTabWindowModalKind::ManagedKey,
-                        phase: settings.managed_key_dialog_phase(),
+                        phase,
                     })
-                } else if let Some(snapshot) = settings.keybinding_reset_confirm_snapshot() {
+                } else if let Some(phase) = settings.keybinding_reset {
                     Some(ActiveTabWindowModalSnapshot {
                         kind: ActiveTabWindowModalKind::KeybindingReset,
-                        phase: snapshot.phase,
+                        phase,
                     })
                 } else if ai.knowledge_delete_confirm().is_some() {
                     Some(ActiveTabWindowModalSnapshot {
@@ -805,12 +947,12 @@ impl WorkspaceApp {
                         kind: ActiveTabWindowModalKind::KnowledgeCollectionCreate,
                         phase: ai.knowledge_create_dialog_phase(),
                     })
-                } else if ai.mcp_dialog_is_open() {
+                } else if self.settings_workspace.read(cx).ai_mcp.draft().is_some() {
                     Some(ActiveTabWindowModalSnapshot {
                         kind: ActiveTabWindowModalKind::AiMcpServer,
-                        phase: ai.mcp_dialog_presence().phase(),
+                        phase: self.settings_workspace.read(cx).ai_mcp.phase(),
                     })
-                } else if settings.navigation_editor_open() {
+                } else if settings.navigation_editor {
                     Some(ActiveTabWindowModalSnapshot {
                         kind: ActiveTabWindowModalKind::SettingsNavigationEditor,
                         phase: visible,
@@ -819,24 +961,9 @@ impl WorkspaceApp {
                     None
                 }
             }
-            TabKind::SessionManager => {
-                let session_manager = self.session_manager.read(cx);
-                if session_manager.delete_confirm.is_some() {
-                    Some(ActiveTabWindowModalSnapshot {
-                        kind: ActiveTabWindowModalKind::SessionManagerDelete,
-                        phase: visible,
-                    })
-                } else if session_manager.show_group_manager {
-                    Some(ActiveTabWindowModalSnapshot {
-                        kind: ActiveTabWindowModalKind::SessionManagerGroupManager,
-                        phase: visible,
-                    })
-                } else {
-                    None
-                }
-            }
+            TabKind::SessionManager => self.session_manager_modal_owner(cx),
             TabKind::Forwards => {
-                let forwarding = self.forwarding.read(cx);
+                let forwarding = self.forwarding.read(cx).page_for(active_tab.id, cx)?;
                 if forwarding.delete_confirm_open() {
                     Some(ActiveTabWindowModalSnapshot {
                         kind: ActiveTabWindowModalKind::ForwardDelete,
@@ -852,12 +979,10 @@ impl WorkspaceApp {
                 }
             }
             TabKind::Sftp => {
-                let sftp = self.sftp_view.read(cx);
+                let _scope = self.enter_sftp_surface(sftp::SftpSurfaceId::Tab(active_tab.id));
+                let sftp = self.sftp_view().read(cx);
                 sftp.dialog_is_open().then(|| ActiveTabWindowModalSnapshot {
-                    kind: if matches!(
-                        sftp.dialog(),
-                        Some(crate::workspace::sftp::SftpDialog::Editor { .. })
-                    ) {
+                    kind: if sftp.preview_text_editor_visible() {
                         ActiveTabWindowModalKind::SftpEditor
                     } else {
                         ActiveTabWindowModalKind::SftpDialog
@@ -875,6 +1000,21 @@ impl WorkspaceApp {
         }
     }
 
+    fn session_manager_modal_owner(&self, cx: &App) -> Option<ActiveTabWindowModalSnapshot> {
+        let manager = self.connections.session_manager.read(cx);
+        let kind = if manager.delete_confirm.is_some() {
+            ActiveTabWindowModalKind::SessionManagerDelete
+        } else if manager.show_group_manager {
+            ActiveTabWindowModalKind::SessionManagerGroupManager
+        } else {
+            return None;
+        };
+        Some(ActiveTabWindowModalSnapshot {
+            kind,
+            phase: oxideterm_gpui_ui::motion::ExitPhase::Visible,
+        })
+    }
+
     /// Routes the key only to the top rendered modal and always consumes it so
     /// background inputs, terminals, and shortcuts cannot observe it.
     pub(in crate::workspace) fn capture_active_window_modal_key(
@@ -886,17 +1026,74 @@ impl WorkspaceApp {
         let Some(owner) = self.active_window_modal_owner(cx) else {
             return false;
         };
+        if matches!(
+            owner,
+            ActiveWindowModalOwner::ActiveTabWindowModal {
+                kind: ActiveTabWindowModalKind::SftpEditor,
+                ..
+            }
+        ) && owner.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible
+            && self.handle_sftp_editor_search_key(event, window, cx)
+        {
+            return true;
+        }
+        if matches!(
+            owner,
+            ActiveWindowModalOwner::ActiveTabWindowModal {
+                kind: ActiveTabWindowModalKind::Ide,
+                ..
+            }
+        ) {
+            return self.active_ide_surface(cx).is_some_and(|surface| {
+                surface.update(cx, |surface, cx| {
+                    surface.handle_modal_key(event, window, cx)
+                })
+            });
+        }
+        // Exiting search dialogs still own input until their backdrop is removed.
+        // Route only their reopen shortcut; do not start a new IME composition.
+        if owner == ActiveWindowModalOwner::CommandPalette
+            && self.command_palette.read(cx).is_closing()
+        {
+            self.handle_command_palette_key(event, window, cx);
+            return true;
+        }
+        if owner == ActiveWindowModalOwner::Shortcuts
+            && self.shortcuts_modal.presence.phase()
+                == oxideterm_gpui_ui::motion::ExitPhase::Exiting
+        {
+            self.handle_shortcuts_modal_key(event, cx);
+            return true;
+        }
         if owner == ActiveWindowModalOwner::QuickCommandsManager
             && self.quick_command_text_editor_focused(window, cx)
             && !matches!(event.keystroke.key.as_str(), "escape" | "tab")
         {
             return false;
         }
+        if matches!(owner, ActiveWindowModalOwner::BatchAdd { .. })
+            && self.batch_add_text_editor_focused(window, cx)
+            && !matches!(event.keystroke.key.as_str(), "escape" | "tab")
+        {
+            // The focused template or data editor owns document keys; Escape
+            // and tab stay on the modal route so the dialog can close or cycle.
+            return false;
+        }
+        if owner == ActiveWindowModalOwner::NewConnection
+            && self.plugin_entity.read(cx).connections.form.is_some()
+            && event.keystroke.key != "escape"
+            && self
+                .plugin_ui_state(cx)
+                .focused_text_area_context(window, cx)
+                .is_some_and(|context| context.surface_kind == "connectionForm")
+        {
+            return false;
+        }
         let route = owner.key_route(event.keystroke.key.as_str());
         if route.dispatch_owner.is_some() && owner.allows_modal_ime() {
             if self.defer_active_ime_key(&event.keystroke, window, cx) {
-                // The root capture handler immediately repeats this check and
-                // yields to the platform pipeline for the top modal input.
+                // The root keeps background routing blocked while the top modal
+                // receives committed text through the platform input pipeline.
                 return false;
             }
             if self.handle_active_text_input_edit_shortcut(&event.keystroke, cx)
@@ -915,7 +1112,13 @@ impl WorkspaceApp {
         };
         match owner {
             ActiveWindowModalOwner::NewConnection | ActiveWindowModalOwner::JumpServer => {
-                let _ = self.handle_new_connection_key(event, window, cx);
+                if self.plugin_entity.read(cx).connections.form.is_some() {
+                    if event.keystroke.key == "escape" {
+                        self.close_plugin_connection_form(cx);
+                    }
+                } else {
+                    let _ = self.handle_new_connection_key(event, window, cx);
+                }
             }
             ActiveWindowModalOwner::LocalShellLauncher => {
                 let _ = self.handle_local_shell_launcher_key(event, window, cx);
@@ -943,7 +1146,8 @@ impl WorkspaceApp {
             | ActiveWindowModalOwner::AiDeleteMessage { .. } => {
                 let _ = self.handle_ai_chat_confirm_key(event, cx);
             }
-            ActiveWindowModalOwner::SettingsReset { .. } => {
+            ActiveWindowModalOwner::SettingsReset { .. }
+            | ActiveWindowModalOwner::CommandHistoryClear { .. } => {
                 let _ = self.handle_settings_reset_confirm_key(event, cx);
             }
             ActiveWindowModalOwner::SettingsDataDirectory { .. } => {
@@ -951,6 +1155,14 @@ impl WorkspaceApp {
             }
             ActiveWindowModalOwner::RemoteShellIntegration => {
                 let _ = self.handle_remote_shell_integration_confirm_key(event, cx);
+            }
+            ActiveWindowModalOwner::ArchiveCommand => {
+                if event.keystroke.key == "escape" {
+                    self.close_archive_command(window, cx);
+                }
+            }
+            ActiveWindowModalOwner::SshTunnel => {
+                let _ = self.handle_new_connection_key(event, window, cx);
             }
             ActiveWindowModalOwner::TerminalTriggerQuickCommand => {
                 let _ = self.handle_terminal_trigger_quick_command_key(event, cx);
@@ -968,6 +1180,7 @@ impl WorkspaceApp {
                 let _ = self.handle_host_tools_window_modal_key(
                     connection_monitor::HostToolsWindowModalSnapshot::ProcessConfirm(phase),
                     event,
+                    window,
                     cx,
                 );
             }
@@ -975,6 +1188,7 @@ impl WorkspaceApp {
                 let _ = self.handle_host_tools_window_modal_key(
                     connection_monitor::HostToolsWindowModalSnapshot::DockerConfirm(phase),
                     event,
+                    window,
                     cx,
                 );
             }
@@ -982,6 +1196,7 @@ impl WorkspaceApp {
                 let _ = self.handle_host_tools_window_modal_key(
                     connection_monitor::HostToolsWindowModalSnapshot::DockerLogs,
                     event,
+                    window,
                     cx,
                 );
             }
@@ -989,6 +1204,7 @@ impl WorkspaceApp {
                 let _ = self.handle_host_tools_window_modal_key(
                     connection_monitor::HostToolsWindowModalSnapshot::ServiceConfirm(phase),
                     event,
+                    window,
                     cx,
                 );
             }
@@ -996,6 +1212,7 @@ impl WorkspaceApp {
                 let _ = self.handle_host_tools_window_modal_key(
                     connection_monitor::HostToolsWindowModalSnapshot::ServiceLogs,
                     event,
+                    window,
                     cx,
                 );
             }
@@ -1003,6 +1220,7 @@ impl WorkspaceApp {
                 let _ = self.handle_host_tools_window_modal_key(
                     connection_monitor::HostToolsWindowModalSnapshot::TmuxConfirm(phase),
                     event,
+                    window,
                     cx,
                 );
             }
@@ -1010,6 +1228,31 @@ impl WorkspaceApp {
                 let _ = self.handle_host_tools_window_modal_key(
                     connection_monitor::HostToolsWindowModalSnapshot::TmuxInput,
                     event,
+                    window,
+                    cx,
+                );
+            }
+            ActiveWindowModalOwner::HostMuxConfirm { phase } => {
+                let _ = self.handle_host_tools_window_modal_key(
+                    connection_monitor::HostToolsWindowModalSnapshot::MuxConfirm(phase),
+                    event,
+                    window,
+                    cx,
+                );
+            }
+            ActiveWindowModalOwner::HostMuxInput => {
+                let _ = self.handle_host_tools_window_modal_key(
+                    connection_monitor::HostToolsWindowModalSnapshot::MuxInput,
+                    event,
+                    window,
+                    cx,
+                );
+            }
+            ActiveWindowModalOwner::HostMuxRead => {
+                let _ = self.handle_host_tools_window_modal_key(
+                    connection_monitor::HostToolsWindowModalSnapshot::MuxRead,
+                    event,
+                    window,
                     cx,
                 );
             }
@@ -1017,6 +1260,15 @@ impl WorkspaceApp {
                 let _ = self.handle_host_tools_window_modal_key(
                     connection_monitor::HostToolsWindowModalSnapshot::ScheduleConfirm(phase),
                     event,
+                    window,
+                    cx,
+                );
+            }
+            ActiveWindowModalOwner::HostPackageConfirm { phase } => {
+                let _ = self.handle_host_tools_window_modal_key(
+                    connection_monitor::HostToolsWindowModalSnapshot::PackageConfirm(phase),
+                    event,
+                    window,
                     cx,
                 );
             }
@@ -1024,6 +1276,7 @@ impl WorkspaceApp {
                 let _ = self.handle_host_tools_window_modal_key(
                     connection_monitor::HostToolsWindowModalSnapshot::ScheduleLogs,
                     event,
+                    window,
                     cx,
                 );
             }
@@ -1058,6 +1311,35 @@ impl WorkspaceApp {
                     self.close_terminal_command_specs_editor(cx);
                 }
             }
+            ActiveWindowModalOwner::TerminalTriggerEditor => {
+                if event.keystroke.key.as_str() == "escape" {
+                    if self
+                        .settings_workspace
+                        .read(cx)
+                        .terminal_triggers
+                        .scope_picker_open
+                    {
+                        self.close_terminal_trigger_scope_picker(cx);
+                    } else {
+                        self.close_terminal_trigger_editor(cx);
+                    }
+                }
+            }
+            ActiveWindowModalOwner::SemanticSchemeEditor => {
+                if event.keystroke.key.as_str() == "escape" {
+                    self.close_semantic_scheme_editor(cx);
+                }
+            }
+            ActiveWindowModalOwner::HighlightRuleEditor => {
+                if event.keystroke.key.as_str() == "escape" {
+                    self.close_highlight_rule_editor(cx);
+                }
+            }
+            ActiveWindowModalOwner::PublicMcpClientEditor => {
+                if event.keystroke.key.as_str() == "escape" {
+                    self.close_public_mcp_client_editor(cx);
+                }
+            }
             ActiveWindowModalOwner::QuickCommandsManager => {
                 if self
                     .terminal
@@ -1088,7 +1370,9 @@ impl WorkspaceApp {
             }
             ActiveWindowModalOwner::AiTextEditor => {
                 if event.keystroke.key.as_str() == "escape" {
-                    self.close_ai_text_editor(false, cx);
+                    self.settings_views
+                        .ai_text_editor
+                        .update(cx, |editor, cx| editor.dismiss(cx));
                 }
             }
             ActiveWindowModalOwner::OxideImport { .. } => {
@@ -1096,6 +1380,36 @@ impl WorkspaceApp {
             }
             ActiveWindowModalOwner::OxideExport { .. } => {
                 let _ = self.handle_oxide_export_modal_key(event, cx);
+            }
+            ActiveWindowModalOwner::BatchAdd { .. } => {
+                if event.keystroke.key.as_str() == "escape" {
+                    // Esc cancels inline naming, then the dropdowns, then the dialog.
+                    let consumed =
+                        self.connections
+                            .session_manager
+                            .update(cx, |session_manager, cx| {
+                                let Some(dialog) = session_manager.batch_add.as_mut() else {
+                                    return false;
+                                };
+                                if dialog.renaming_id.is_some() || dialog.new_template_naming {
+                                    dialog.renaming_id = None;
+                                    dialog.new_template_naming = false;
+                                    dialog.rename_draft.clear();
+                                    cx.notify();
+                                    return true;
+                                }
+                                let open = dialog.template_menu_open || dialog.key_menu_open;
+                                if open {
+                                    dialog.template_menu_open = false;
+                                    dialog.key_menu_open = false;
+                                    cx.notify();
+                                }
+                                open
+                            });
+                    if !consumed {
+                        self.begin_batch_add_dialog_exit(cx);
+                    }
+                }
             }
             ActiveWindowModalOwner::CommandPalette => {
                 self.handle_command_palette_key(event, window, cx);
@@ -1136,6 +1450,11 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> bool {
         match kind {
+            ActiveTabWindowModalKind::Ide => self.active_ide_surface(cx).is_some_and(|surface| {
+                surface.update(cx, |surface, cx| {
+                    surface.handle_modal_key(event, window, cx)
+                })
+            }),
             ActiveTabWindowModalKind::KnowledgeRename => {
                 self.handle_knowledge_input_key(event, window, cx)
             }
@@ -1178,7 +1497,13 @@ impl WorkspaceApp {
                     return true;
                 }
                 if event.keystroke.key.as_str() == "escape" {
-                    if self.session_manager.read(cx).row_action_menu.is_some() {
+                    if self
+                        .connections
+                        .session_manager
+                        .read(cx)
+                        .row_action_menu
+                        .is_some()
+                    {
                         self.close_session_row_menus(cx);
                     } else {
                         self.close_session_group_manager(cx);
@@ -1288,21 +1613,6 @@ mod tests {
     }
 
     #[test]
-    fn ai_text_editor_yields_document_keys_but_captures_escape() {
-        let owner = ActiveWindowModalOwner::AiTextEditor;
-
-        for key in ["enter", "backspace", "left", "tab", "x"] {
-            let route = owner.key_route(key);
-            assert!(!route.consumes_key(), "{key} must reach the focused editor");
-            assert_eq!(route.dispatch_owner, None);
-        }
-
-        let escape = owner.key_route("escape");
-        assert!(escape.consumes_key());
-        assert_eq!(escape.dispatch_owner, Some(owner));
-    }
-
-    #[test]
     fn sftp_editor_yields_document_keys_only_while_visible() {
         let visible_owner = ActiveWindowModalOwner::ActiveTabWindowModal {
             kind: ActiveTabWindowModalKind::SftpEditor,
@@ -1325,5 +1635,59 @@ mod tests {
         let exiting_key = exiting_owner.key_route("x");
         assert!(exiting_key.consumes_key());
         assert_eq!(exiting_key.dispatch_owner, None);
+    }
+
+    #[test]
+    fn settings_editor_modals_allow_ime_and_capture_escape_above_command_specs() {
+        for (projection, expected) in [
+            (
+                ActiveWindowModalProjection {
+                    terminal_command_specs_editor_open: true,
+                    terminal_trigger_editor_open: true,
+                    ..Default::default()
+                },
+                ActiveWindowModalOwner::TerminalTriggerEditor,
+            ),
+            (
+                ActiveWindowModalProjection {
+                    terminal_trigger_editor_open: true,
+                    semantic_scheme_editor_open: true,
+                    ..Default::default()
+                },
+                ActiveWindowModalOwner::SemanticSchemeEditor,
+            ),
+            (
+                ActiveWindowModalProjection {
+                    semantic_scheme_editor_open: true,
+                    highlight_rule_editor_open: true,
+                    ..Default::default()
+                },
+                ActiveWindowModalOwner::HighlightRuleEditor,
+            ),
+            (
+                ActiveWindowModalProjection {
+                    highlight_rule_editor_open: true,
+                    public_mcp_client_editor_open: true,
+                    ..Default::default()
+                },
+                ActiveWindowModalOwner::PublicMcpClientEditor,
+            ),
+        ] {
+            let owner = projection.top_owner().expect("settings modal owner");
+            assert_eq!(owner, expected);
+            if matches!(
+                owner,
+                ActiveWindowModalOwner::TerminalTriggerEditor
+                    | ActiveWindowModalOwner::SemanticSchemeEditor
+                    | ActiveWindowModalOwner::HighlightRuleEditor
+            ) {
+                assert!(owner.allows_modal_ime());
+            } else {
+                assert!(!owner.allows_modal_ime());
+            }
+            let escape = owner.key_route("escape");
+            assert!(escape.consumes_key());
+            assert_eq!(escape.dispatch_owner, Some(owner));
+        }
     }
 }

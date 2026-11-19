@@ -3,7 +3,10 @@
 
 use std::fmt;
 
-use alacritty_terminal::term::cell::{Cell as AlacrittyCell, Flags};
+use alacritty_terminal::{
+    term::cell::{Cell as AlacrittyCell, Flags},
+    vte::ansi::Color,
+};
 use fernomade_predict::{
     PredictionAction, PredictionContext, PredictionDisplay, PredictionOverlay,
     PredictionReconciliation,
@@ -12,6 +15,11 @@ use fernomade_predict::{
 const MOSH_COMMAND_CHANNEL_CAPACITY: usize = 256;
 
 pub struct MoshTerminalSession {
+    audit: Option<oxideterm_audit::AuditContext>,
+    recording_sink: Option<oxideterm_audit::RecordingSink>,
+    recording_pending: Option<crate::recording_output::RecordingOutput>,
+    connect_audit: Option<oxideterm_audit::AuditOperation>,
+    connected: bool,
     title: String,
     term: Arc<FairMutex<Term<LocalEventListener>>>,
     parser: Processor,
@@ -21,10 +29,11 @@ pub struct MoshTerminalSession {
     resize: TerminalResize,
     lifecycle: TerminalLifecycle,
     command_tx: tokio::sync::mpsc::Sender<MoshTerminalCommand>,
+    startup_cancellation: Option<oxideterm_mosh::MoshSessionCancellation>,
     connection_status: MoshConnectionStatus,
     graphics_ingress: GraphicsIngress,
     graphics: TerminalGraphicsState,
-    graphics_alt_screen_active: bool,
+    palette: TerminalPalette,
     output_queue: VecDeque<crate::backpressure::ByteBoundedItem<MoshTerminalWorkerEvent>>,
     output_processor: Option<TerminalOutputProcessor>,
     output_events_enabled: bool,
@@ -36,10 +45,7 @@ pub struct MoshTerminalSession {
 }
 
 enum MoshTerminalCommand {
-    Data {
-        prediction_id: u64,
-        bytes: Vec<u8>,
-    },
+    Data { prediction_id: u64, bytes: Vec<u8> },
     Resize { columns: u16, rows: u16 },
     Close,
 }
@@ -74,12 +80,13 @@ enum MoshTerminalWorkerEvent {
     RoundTripEstimate(u16),
     PredictionAcknowledged(u64),
     Failed(String),
-    Closed,
+    Closed(bool),
 }
 
 impl MoshTerminalSession {
     pub fn new(
         config: MoshTerminalConfig,
+        audit: Option<oxideterm_audit::AuditContext>,
         cols: usize,
         rows: usize,
         graphics_options: GraphicsOptions,
@@ -93,24 +100,45 @@ impl MoshTerminalSession {
             cell_height: resize.cell_height,
         };
         let (listener, event_rx) = local_event_channel();
+        let recording_activity = listener.activity_sender();
         let (worker_tx, worker_rx) = crate::backpressure::byte_bounded_channel_with_activity(
             crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
             listener.activity_sender(),
         );
-        let (command_tx, command_rx) =
-            tokio::sync::mpsc::channel(MOSH_COMMAND_CHANNEL_CAPACITY);
+        let (command_tx, command_rx) = tokio::sync::mpsc::channel(MOSH_COMMAND_CHANNEL_CAPACITY);
         let term = Arc::new(FairMutex::new(Term::new(
             interactive_terminal_config(scrollback_lines),
             &size,
             listener,
         )));
         let title = config.title.clone();
+        let connect_audit = Some(oxideterm_audit::AuditOperation::in_context(
+            audit.as_ref(),
+            oxideterm_audit::AuditCategory::Connection,
+            "mosh_connect",
+            None,
+        ));
+        let recording_sink = audit
+            .as_ref()
+            .map(oxideterm_audit::AuditContext::recording_sink);
+        if let Some(sink) = &recording_sink {
+            sink.set_wake_callback(Arc::new(move || recording_activity.notify()));
+        }
+        let recording_pending = recording_sink.as_ref().map(|sink| {
+            let mut pending = crate::recording_output::RecordingOutput::new(sink.clone());
+            pending.resize(resize.cols as u16, resize.rows as u16);
+            pending
+        });
         let prediction_display = match config.prediction {
             MoshPredictionDisplay::Adaptive => PredictionDisplay::Adaptive,
             MoshPredictionDisplay::Always => PredictionDisplay::Always,
             MoshPredictionDisplay::Never => PredictionDisplay::Never,
         };
+        let lease = config.plugin_sessions.acquire();
+        let startup_cancellation = lease.as_ref().ok().map(|lease| lease.cancellation());
         config.task_runtime.spawn(run_mosh_terminal_worker(
+            config.executable,
+            lease,
             config.bootstrap,
             config.bootstrap_context,
             resize,
@@ -119,6 +147,11 @@ impl MoshTerminalSession {
         ));
 
         Self {
+            audit,
+            recording_sink,
+            recording_pending,
+            connect_audit,
+            connected: false,
             title,
             term,
             parser: Processor::new(),
@@ -128,10 +161,11 @@ impl MoshTerminalSession {
             resize,
             lifecycle: TerminalLifecycle::Running,
             command_tx,
+            startup_cancellation,
             connection_status: MoshConnectionStatus::Connecting,
             graphics_ingress: GraphicsIngress::new(graphics_options),
             graphics: TerminalGraphicsState::default(),
-            graphics_alt_screen_active: false,
+            palette: TerminalPalette::default(),
             output_queue: VecDeque::new(),
             output_processor: None,
             output_events_enabled: false,
@@ -149,7 +183,33 @@ impl MoshTerminalSession {
             .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
-    fn drain_worker_events_with_budget(&mut self, budget: TerminalDrainBudget) -> TerminalDrainReport {
+    fn audit_exit(&mut self, outcome: oxideterm_audit::AuditOutcome) {
+        if let Some(operation) = self.connect_audit.take() {
+            operation.finish(
+                outcome,
+                oxideterm_audit::AuditEvidence::Lifecycle,
+                None,
+                None,
+            );
+        } else if self.connected {
+            if let Some(context) = &self.audit {
+                context.observe(
+                    oxideterm_audit::AuditCategory::Connection,
+                    "mosh_disconnect",
+                    None,
+                    outcome,
+                    oxideterm_audit::AuditEvidence::Lifecycle,
+                    oxideterm_audit::AuditAuthorization::NotRequired,
+                );
+            }
+            self.connected = false;
+        }
+    }
+
+    fn drain_worker_events_with_budget(
+        &mut self,
+        budget: TerminalDrainBudget,
+    ) -> TerminalDrainReport {
         let started = Instant::now();
         let mut report = TerminalDrainReport::default();
         if self
@@ -160,6 +220,14 @@ impl MoshTerminalSession {
             report.mark_changed();
         }
         loop {
+            if self
+                .recording_pending
+                .as_mut()
+                .is_some_and(|pending| !pending.flush())
+            {
+                break;
+            }
+
             if budget.time_exhausted(started)
                 || report.drained_bytes >= budget.max_bytes
                 || report.events_drained >= budget.max_events
@@ -168,26 +236,21 @@ impl MoshTerminalSession {
                     !self.output_queue.is_empty() || !self.worker_rx.is_empty();
                 break;
             }
-            if let Some(event) = self.output_queue.pop_front() {
-                let MoshTerminalWorkerEvent::Output(bytes) = event.into_inner() else {
-                    unreachable!("only Mosh output enters the local drain queue");
-                };
-                report.events_drained += 1;
-                let processing_started = budget.collect_performance_metrics.then(Instant::now);
-                self.feed_transport_output(&bytes);
-                report.record_data_chunk(
-                    bytes.len(),
-                    processing_started.map_or(Duration::ZERO, |started| started.elapsed()),
-                );
-                report.mark_changed();
-                continue;
-            }
-
-            let event = match self.worker_rx.try_recv() {
+            let event = match self
+                .output_queue
+                .pop_front()
+                .map(Ok)
+                .unwrap_or_else(|| self.worker_rx.try_recv())
+            {
                 Ok(event) => event,
                 Err(crossbeam_channel::TryRecvError::Empty) => break,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     if self.lifecycle.is_running() {
+                        if let Some(sink) = &self.recording_sink {
+                            sink.interrupt();
+                        }
+                        self.audit_exit(oxideterm_audit::AuditOutcome::Interrupted);
+                        self.graphics_ingress.end_stream();
                         self.lifecycle = TerminalLifecycle::Exited(None);
                         self.pending_events.push(TerminalEvent::ChildExited(None));
                         report.mark_changed();
@@ -206,6 +269,18 @@ impl MoshTerminalSession {
 
             match event.into_inner() {
                 MoshTerminalWorkerEvent::Connected => {
+                    // Connected sessions close through the protocol; only pending
+                    // bootstrap needs immediate cancellation when its pane disappears.
+                    self.startup_cancellation = None;
+                    self.connected = true;
+                    if let Some(operation) = self.connect_audit.take() {
+                        operation.finish(
+                            oxideterm_audit::AuditOutcome::Succeeded,
+                            oxideterm_audit::AuditEvidence::Protocol,
+                            None,
+                            None,
+                        );
+                    }
                     self.pending_events
                         .push(TerminalEvent::TitleChanged(self.title.clone()));
                     report.mark_changed();
@@ -238,7 +313,12 @@ impl MoshTerminalSession {
                     self.predictor.acknowledge(frame_id);
                 }
                 MoshTerminalWorkerEvent::Failed(error) => {
+                    if let Some(sink) = &self.recording_sink {
+                        sink.interrupt();
+                    }
+                    self.audit_exit(oxideterm_audit::AuditOutcome::Failed);
                     self.reconcile_prediction();
+                    self.graphics_ingress.end_stream();
                     self.lifecycle = TerminalLifecycle::Exited(None);
                     self.feed_transport_output(
                         format!("\r\nMosh connection failed: {error}\r\n").as_bytes(),
@@ -247,9 +327,22 @@ impl MoshTerminalSession {
                     report.mark_changed();
                     break;
                 }
-                MoshTerminalWorkerEvent::Closed => {
+                MoshTerminalWorkerEvent::Closed(confirmed) => {
                     self.reconcile_prediction();
                     if self.lifecycle.is_running() {
+                        if let Some(sink) = &self.recording_sink {
+                            if confirmed {
+                                sink.close();
+                            } else {
+                                sink.interrupt();
+                            }
+                        }
+                        self.audit_exit(if confirmed {
+                            oxideterm_audit::AuditOutcome::Succeeded
+                        } else {
+                            oxideterm_audit::AuditOutcome::Interrupted
+                        });
+                        self.graphics_ingress.end_stream();
                         self.lifecycle = TerminalLifecycle::Exited(None);
                         self.pending_events.push(TerminalEvent::ChildExited(None));
                         report.mark_changed();
@@ -276,6 +369,9 @@ impl MoshTerminalSession {
             cell_width: self.resize.cell_width,
             cell_height: self.resize.cell_height,
         });
+        if let Some(pending) = &mut self.recording_pending {
+            pending.resize(columns, rows);
+        }
     }
 
     fn feed_transport_output(&mut self, bytes: &[u8]) {
@@ -288,6 +384,7 @@ impl MoshTerminalSession {
             cell_width: self.resize.cell_width,
             cell_height: self.resize.cell_height,
         };
+        self.graphics_ingress.attach_grid(term.graphics_events());
         let cursor = Cell::new(graphics_cursor_from_term(&term, size));
         let mut protocol_responses = Vec::new();
         self.graphics_ingress.advance_ordered(
@@ -300,7 +397,12 @@ impl MoshTerminalSession {
                                 .push(TerminalEvent::TriggerMatched(matched));
                         });
                     }
-                    if self.output_events_enabled {
+                    let record_output = self.output_events_enabled
+                        || self
+                            .recording_sink
+                            .as_ref()
+                            .is_some_and(oxideterm_audit::RecordingSink::is_enabled);
+                    if record_output {
                         let (_, recordable) = self.shell_integration.advance_with_recording(
                             &mut self.parser,
                             &mut *term,
@@ -308,7 +410,12 @@ impl MoshTerminalSession {
                             |event| self.pending_events.push(event),
                         );
                         if !recordable.is_empty() {
-                            self.pending_events.push(TerminalEvent::Output(recordable));
+                            if let Some(pending) = &mut self.recording_pending {
+                                pending.output(&recordable);
+                            }
+                            if self.output_events_enabled {
+                                self.pending_events.push(TerminalEvent::Output(recordable));
+                            }
                         }
                     } else {
                         self.shell_integration.advance(
@@ -318,11 +425,11 @@ impl MoshTerminalSession {
                             |event| self.pending_events.push(event),
                         );
                     }
-                    self.graphics
-                        .clear_for_alt_screen_transition(&term, &mut self.graphics_alt_screen_active);
                     cursor.set(graphics_cursor_from_term(&term, size));
                 }
                 TerminalGraphicsSegment::Event(event) => {
+                    apply_graphics_terminal_event(&mut term, &event);
+                    cursor.set(graphics_cursor_from_term(&term, size));
                     if let Some(response) = self.graphics.handle_event(event) {
                         protocol_responses.push(response);
                     }
@@ -374,7 +481,10 @@ impl MoshTerminalSession {
             PredictionReconciliation::Local(bytes) => self.feed_prediction_overlay(&bytes),
             PredictionReconciliation::Redraw => {
                 // Every displayed OxideTerm prediction is anchored with a cursor context.
-                debug_assert!(false, "contextual Mosh prediction unexpectedly required redraw");
+                debug_assert!(
+                    false,
+                    "contextual Mosh prediction unexpectedly required redraw"
+                );
             }
         }
     }
@@ -417,9 +527,14 @@ impl MoshTerminalSession {
                 self.pending_events.push(TerminalEvent::Bell);
                 false
             }
-            AlacEvent::Wakeup | AlacEvent::MouseCursorDirty => {
+            AlacEvent::Wakeup => {
                 self.pending_events.push(TerminalEvent::Wakeup);
                 true
+            }
+            AlacEvent::MouseCursorDirty => {
+                // Scrolling and mouse-mode changes need repainting, not content invalidation.
+                self.pending_events.push(TerminalEvent::Wakeup);
+                false
             }
             AlacEvent::CursorBlinkingChange => {
                 let blinking = self.term.lock().cursor_style().blinking;
@@ -432,18 +547,37 @@ impl MoshTerminalSession {
                 false
             }
             AlacEvent::ClipboardStore(_, text) => {
-                self.pending_events.push(TerminalEvent::ClipboardStore(text));
+                self.pending_events
+                    .push(TerminalEvent::ClipboardStore(text));
                 false
             }
             AlacEvent::ClipboardLoad(_, formatter) => {
-                self.pending_events.push(TerminalEvent::ClipboardLoad(formatter));
+                self.pending_events
+                    .push(TerminalEvent::ClipboardLoad(formatter));
                 false
             }
-            AlacEvent::ColorRequest(_, _)
-            | AlacEvent::TextAreaSizeRequest(_)
-            | AlacEvent::ChildExit(_)
-            | AlacEvent::Exit => false,
+            AlacEvent::ColorSchemeRequest => {
+                let _ = self.write_protocol_bytes(self.palette.color_scheme_report().as_bytes());
+                false
+            }
+            AlacEvent::ColorRequest(index, formatter) => {
+                let color = crate::color_for_alacritty_request(
+                    index,
+                    &self.palette,
+                    self.term.lock().colors(),
+                );
+                let _ = self.write_protocol_bytes(formatter(color).as_bytes());
+                false
+            }
+            AlacEvent::TextAreaSizeRequest(_) | AlacEvent::ChildExit(_) | AlacEvent::Exit => false,
         }
+    }
+}
+
+impl Drop for MoshTerminalSession {
+    fn drop(&mut self) {
+        // The workspace runtime may survive this pane, so send an explicit close request.
+        self.shutdown();
     }
 }
 
@@ -504,16 +638,34 @@ impl TerminalSessionBackend for MoshTerminalSession {
     }
 
     fn write_text(&mut self, text: &str) -> Result<()> {
-        self.queue_user_input(text.as_bytes(), prediction_action_from_input(text.as_bytes()))
+        self.queue_user_input(
+            text.as_bytes(),
+            prediction_action_from_input(text.as_bytes()),
+        )
     }
 
     fn paste_text(&mut self, text: &str) -> Result<()> {
         let bytes = if self.mode().contains(TermMode::BRACKETED_PASTE) {
-            [b"\x1b[200~".as_slice(), text.as_bytes(), b"\x1b[201~".as_slice()].concat()
+            [
+                b"\x1b[200~".as_slice(),
+                text.as_bytes(),
+                b"\x1b[201~".as_slice(),
+            ]
+            .concat()
         } else {
             text.as_bytes().to_vec()
         };
         self.queue_user_input(&bytes, PredictionAction::Barrier)
+    }
+
+    fn set_palette(&mut self, palette: TerminalPalette) {
+        if self.palette == palette {
+            return;
+        }
+        self.palette = palette;
+        // Unchanged rows still hold colors resolved from the old palette.
+        self.term.lock().mark_fully_damaged();
+        self.term.lock().notify_palette_changed();
     }
 
     fn set_encoding(&mut self, _encoding: TerminalEncoding) {
@@ -558,17 +710,26 @@ impl TerminalSessionBackend for MoshTerminalSession {
     fn resize_with_cell_size(&mut self, resize: TerminalResize) -> Result<()> {
         self.reconcile_prediction();
         let grid_changed = self.resize.cols != resize.cols || self.resize.rows != resize.rows;
-        if grid_changed {
-            self.shell_integration
-                .reset_command_marks_for_grid_reflow(|event| self.pending_events.push(event));
-        }
         self.resize = resize;
-        self.term.lock().resize(TerminalSize {
-            cols: resize.cols,
-            rows: resize.rows,
-            cell_width: resize.cell_width,
-            cell_height: resize.cell_height,
-        });
+        {
+            let mut term = self.term.lock();
+            term.resize(TerminalSize {
+                cols: resize.cols,
+                rows: resize.rows,
+                cell_width: resize.cell_width,
+                cell_height: resize.cell_height,
+            });
+            self.shell_integration
+                .reflow_command_marks(&term, |event| self.pending_events.push(event));
+            for event in self.graphics_ingress.synchronize_grid() {
+                self.graphics.handle_event(event);
+            }
+        }
+        if grid_changed {
+            if let Some(pending) = &mut self.recording_pending {
+                pending.resize(resize.cols as u16, resize.rows as u16);
+            }
+        }
         let _ = self.send_command(MoshTerminalCommand::Resize {
             columns: u16::try_from(resize.cols).unwrap_or(u16::MAX),
             rows: u16::try_from(resize.rows).unwrap_or(u16::MAX),
@@ -597,15 +758,24 @@ impl TerminalSessionBackend for MoshTerminalSession {
                 cell_height: self.resize.cell_height,
             },
             &self.graphics,
+            &self.palette,
             delta,
             previous,
         )
     }
 
-    fn page_up(&mut self) { self.term.lock().scroll_display(Scroll::PageUp); }
-    fn page_down(&mut self) { self.term.lock().scroll_display(Scroll::PageDown); }
-    fn scroll_to_top(&mut self) { self.term.lock().scroll_display(Scroll::Top); }
-    fn scroll_to_bottom(&mut self) { self.term.lock().scroll_display(Scroll::Bottom); }
+    fn page_up(&mut self) {
+        self.term.lock().scroll_display(Scroll::PageUp);
+    }
+    fn page_down(&mut self) {
+        self.term.lock().scroll_display(Scroll::PageDown);
+    }
+    fn scroll_to_top(&mut self) {
+        self.term.lock().scroll_display(Scroll::Top);
+    }
+    fn scroll_to_bottom(&mut self) {
+        self.term.lock().scroll_display(Scroll::Bottom);
+    }
 
     fn scroll_to_display_offset(&mut self, offset: usize) {
         let mut term = self.term.lock();
@@ -622,7 +792,10 @@ impl TerminalSessionBackend for MoshTerminalSession {
     }
 
     fn search_source(&self) -> Option<crate::TerminalSearchSource> {
-        Some(crate::TerminalSearchSource::new(self.term.clone(), self.resize.cols))
+        Some(crate::TerminalSearchSource::new(
+            self.term.clone(),
+            self.resize.cols,
+        ))
     }
 
     fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>) {
@@ -636,6 +809,19 @@ impl TerminalSessionBackend for MoshTerminalSession {
     fn clear_buffer(&mut self) {
         clear_terminal_buffer(&mut self.term.lock());
         self.graphics.clear();
+    }
+
+    fn history_capture(
+        &self,
+        alternate: bool,
+        screen: bool,
+        previous: Option<&crate::TerminalHistoryStamp>,
+        byte_limit: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<crate::TerminalHistoryCapture, crate::TerminalHistoryError> {
+        let term = self.term.clone();
+        let term = term.lock();
+        crate::history::freeze_history(&term, alternate, screen, previous, byte_limit, cancelled)
     }
 
     fn buffer_text(&self) -> String {
@@ -656,7 +842,27 @@ impl TerminalSessionBackend for MoshTerminalSession {
                 cell_height: self.resize.cell_height,
             },
             &self.graphics,
+            &self.palette,
         )
+    }
+
+    fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
+        let mut term = self.term.lock();
+        let snapshot = snapshot_from_term(
+            &term,
+            TerminalSize {
+                cols: self.resize.cols,
+                rows: self.resize.rows,
+                cell_width: self.resize.cell_width,
+                cell_height: self.resize.cell_height,
+            },
+            &self.graphics,
+            &self.palette,
+        );
+        // Reset under the same lock so the stamped snapshot is an exact
+        // baseline and later output accumulates fresh damage.
+        term.reset_damage();
+        snapshot
     }
 
     fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
@@ -669,11 +875,17 @@ impl TerminalSessionBackend for MoshTerminalSession {
                 cell_height: self.resize.cell_height,
             },
             &self.graphics,
+            &self.palette,
             previous,
         )
     }
 
-    fn snapshot_with_display_offset(&self, display_offset: usize, rows: usize) -> TerminalSnapshot {
+    fn snapshot_with_display_offset(
+        &self,
+        display_offset: usize,
+        rows: usize,
+        previous: Option<&TerminalSnapshot>,
+    ) -> TerminalSnapshot {
         snapshot_from_term_with_display_offset(
             &self.term.lock(),
             TerminalSize {
@@ -683,17 +895,50 @@ impl TerminalSessionBackend for MoshTerminalSession {
                 cell_height: self.resize.cell_height,
             },
             &self.graphics,
+            &self.palette,
             display_offset,
             rows,
+            previous,
         )
     }
 
-    fn terminate_active_task(&mut self) -> Result<()> { self.write_protocol_bytes(b"\x03") }
-    fn kill_active_task(&mut self) -> Result<()> { self.write_protocol_bytes(b"\x03") }
+    fn terminate_active_task(&mut self) -> Result<()> {
+        self.write_protocol_bytes(b"\x03")
+    }
+    fn kill_active_task(&mut self) -> Result<()> {
+        self.write_protocol_bytes(b"\x03")
+    }
 
     fn shutdown(&mut self) {
         if matches!(self.lifecycle, TerminalLifecycle::Closed) {
             return;
+        }
+        if let Some(cancellation) = self.startup_cancellation.take() {
+            cancellation.cancel();
+        }
+        if let Some(sink) = &self.recording_sink {
+            sink.interrupt();
+        }
+        if let Some(operation) = self.connect_audit.take() {
+            operation.finish(
+                oxideterm_audit::AuditOutcome::Cancelled,
+                oxideterm_audit::AuditEvidence::Lifecycle,
+                None,
+                None,
+            );
+        }
+        if self.connected {
+            if let Some(context) = &self.audit {
+                context.observe(
+                    oxideterm_audit::AuditCategory::Connection,
+                    "mosh_disconnect",
+                    None,
+                    oxideterm_audit::AuditOutcome::CancelRequested,
+                    oxideterm_audit::AuditEvidence::Dispatch,
+                    oxideterm_audit::AuditAuthorization::NotRequired,
+                );
+            }
+            self.connected = false;
         }
         let _ = self.send_command(MoshTerminalCommand::Close);
         self.lifecycle = TerminalLifecycle::Closed;
@@ -701,6 +946,8 @@ impl TerminalSessionBackend for MoshTerminalSession {
 }
 
 async fn run_mosh_terminal_worker(
+    executable: std::path::PathBuf,
+    lease: Result<oxideterm_mosh::MoshSessionLease, oxideterm_mosh::MoshSessionStartError>,
     mut bootstrap: oxideterm_mosh::MoshBootstrapConfig,
     bootstrap_context: oxideterm_mosh::MoshBootstrapContext,
     initial_resize: TerminalResize,
@@ -709,7 +956,22 @@ async fn run_mosh_terminal_worker(
 ) {
     bootstrap.terminal_columns = u16::try_from(initial_resize.cols).unwrap_or(u16::MAX);
     bootstrap.terminal_rows = u16::try_from(initial_resize.rows).unwrap_or(u16::MAX);
-    let bootstrap = match oxideterm_mosh::bootstrap_mosh(bootstrap, bootstrap_context).await {
+    let mut lease = match lease {
+        Ok(lease) => lease,
+        Err(error) => {
+            let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Failed(error.to_string()));
+            return;
+        }
+    };
+    let bootstrap = tokio::select! {
+        biased;
+        _ = lease.cancelled() => {
+            let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed(false));
+            return;
+        }
+        result = oxideterm_mosh::bootstrap_mosh(bootstrap, bootstrap_context) => result,
+    };
+    let bootstrap = match bootstrap {
         Ok(bootstrap) => bootstrap,
         Err(error) => {
             let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Failed(error.to_string()));
@@ -717,6 +979,8 @@ async fn run_mosh_terminal_worker(
         }
     };
     let session_config = oxideterm_mosh::MoshSessionConfig {
+        executable,
+        lease,
         remote_host: bootstrap.remote_host,
         remote_port: bootstrap.remote_port,
         ip_family: bootstrap.ip_family,
@@ -733,6 +997,7 @@ async fn run_mosh_terminal_worker(
     };
     let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Connected);
     let mut owner = Some(owner);
+    let mut pending_output: Option<std::pin::Pin<Box<_>>> = None;
 
     loop {
         tokio::select! {
@@ -741,7 +1006,8 @@ async fn run_mosh_terminal_worker(
                 match command {
                     Some(MoshTerminalCommand::Data { prediction_id, bytes }) => {
                         if client.send_input_for_prediction(prediction_id, bytes).await.is_err() {
-                            let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed);
+                            let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Failed(
+                                "Mosh input transport failed".to_string()));
                             return;
                         }
                     }
@@ -750,25 +1016,41 @@ async fn run_mosh_terminal_worker(
                     }
                     Some(MoshTerminalCommand::Close) => {
                         if let Some(owner) = owner.take() {
-                            owner.shutdown().await;
+                            // Explicit cancellation abandons the display tail, but
+                            // keeps consuming protocol events until shutdown completes.
+                            let shutdown = owner.shutdown();
+                            tokio::pin!(shutdown);
+                            loop {
+                                tokio::select! {
+                                    () = &mut shutdown => break,
+                                    event = client.next_event() => if event.is_none() { break; },
+                                }
+                            }
                         }
-                        let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed);
+                        let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed(false));
                         return;
                     }
                     None => return,
                 }
             }
-            event = client.next_event() => {
+            sent = async {
+                match &mut pending_output {
+                    Some(send) => send.await,
+                    None => std::future::pending::<std::result::Result<(), MoshTerminalWorkerEvent>>().await,
+                }
+            } => {
+                pending_output = None;
+                if sent.is_err() { return; }
+            }
+            event = client.next_event(), if pending_output.is_none() => {
                 let Some(event) = event else {
-                    let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed);
+                    let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed(false));
                     return;
                 };
                 match event {
                     oxideterm_mosh::MoshSessionEvent::Output(bytes) => {
                         let byte_len = bytes.len();
-                        if worker_tx.send_async(MoshTerminalWorkerEvent::Output(bytes), byte_len).await.is_err() {
-                            return;
-                        }
+                        pending_output = Some(Box::pin(worker_tx.send_async(MoshTerminalWorkerEvent::Output(bytes), byte_len)));
                     }
                     oxideterm_mosh::MoshSessionEvent::RemoteResize { columns, rows } => {
                         let _ = worker_tx.send_control(MoshTerminalWorkerEvent::RemoteResize { columns, rows });
@@ -781,9 +1063,10 @@ async fn run_mosh_terminal_worker(
                         };
                         let _ = worker_tx.send_control(MoshTerminalWorkerEvent::ConnectionState(status));
                     }
-                    oxideterm_mosh::MoshSessionEvent::Closed(_) => {
+                    oxideterm_mosh::MoshSessionEvent::Closed(outcome) => {
                         owner.take();
-                        let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed);
+                        let confirmed = !matches!(outcome, oxideterm_mosh::ShutdownOutcome::TimedOut);
+                        let _ = worker_tx.send_control(MoshTerminalWorkerEvent::Closed(confirmed));
                         return;
                     }
                     oxideterm_mosh::MoshSessionEvent::Failed(error) => {
@@ -850,15 +1133,25 @@ fn prediction_attributes(cell: &AlacrittyCell) -> Vec<u8> {
     if cell.flags.contains(Flags::STRIKEOUT) {
         codes.push("9".to_string());
     }
-    let foreground = crate::color::color_to_rgb(cell.fg);
-    let background = crate::color::color_to_rgb(cell.bg);
-    codes.push(format!(
-        "38;2;{};{};{}",
-        foreground.r, foreground.g, foreground.b
-    ));
-    codes.push(format!(
-        "48;2;{};{};{}",
-        background.r, background.g, background.b
-    ));
+    // Replaying the source color kind keeps predicted text themed like confirmed output.
+    codes.push(sgr_color_code(cell.fg, false));
+    codes.push(sgr_color_code(cell.bg, true));
     format!("\u{1b}[{}m", codes.join(";")).into_bytes()
+}
+
+fn sgr_color_code(color: Color, background: bool) -> String {
+    let (base, bright_base, default_code) = if background {
+        (40, 100, 49)
+    } else {
+        (30, 90, 39)
+    };
+    match color {
+        Color::Named(named) if (named as usize) < 8 => (base + named as usize).to_string(),
+        Color::Named(named) if (named as usize) < 16 => {
+            (bright_base + named as usize - 8).to_string()
+        }
+        Color::Named(_) => default_code.to_string(),
+        Color::Indexed(index) => format!("{};5;{index}", base + 8),
+        Color::Spec(rgb) => format!("{};2;{};{};{}", base + 8, rgb.r, rgb.g, rgb.b),
+    }
 }

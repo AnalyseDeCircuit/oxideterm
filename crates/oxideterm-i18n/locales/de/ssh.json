@@ -1,5 +1,36 @@
 {
   "ssh": {
+    "x11": {
+      "accepted": "X11-Weiterleitung akzeptiert",
+      "accepted_description": "Der SSH-Server hat die X11-Weiterleitung für dieses Terminal akzeptiert. Der Server weist den entfernten DISPLAY-Wert zu.",
+      "unavailable": "X11-Weiterleitung nicht verfügbar",
+      "local_display_unavailable": "Keine gültige lokale Anzeigeadresse gefunden. Starten Sie einen lokalen X-Server und konfigurieren Sie DISPLAY, bevor Sie OxideTerm starten.",
+      "local_authorization_unavailable": "Die lokale X11-Autorisierung konnte nicht vorbereitet werden. Prüfen Sie XAUTHORITY, die Autorisierungsdatei und die Verfügbarkeit von xauth.",
+      "server_rejected": "Der SSH-Server hat die X11-Weiterleitung abgelehnt. Prüfen Sie die Weiterleitungsrichtlinie und die xauth-Installation auf dem Server.",
+      "request_timed_out": "Der SSH-Server hat nicht rechtzeitig auf die X11-Weiterleitungsanfrage geantwortet.",
+      "channel_unavailable": "Der SSH-Kanal konnte die X11-Weiterleitung nicht aushandeln.",
+      "windows_requirement": "Windows benötigt einen laufenden lokalen X-Server. Setzen Sie DISPLAY vor dem Start von OxideTerm auf dessen Adresse. Der SSH-Server weist den entfernten DISPLAY-Wert separat zu."
+    },
+    "fido": {
+      "touch_title": "Sicherheitsschlüssel",
+      "touch_instructions": "Berühren Sie Ihren Sicherheitsschlüssel oder bestätigen Sie die Prüfung am Gerät.",
+      "pin_title": "PIN des Sicherheitsschlüssels",
+      "pin_instructions": "Geben Sie die PIN Ihres Sicherheitsschlüssels ein. Sie wird nicht gespeichert.",
+      "pin_retry": "Falsche PIN. Prüfen Sie sie vor einem erneuten Versuch.",
+      "pin_label": "PIN",
+      "errors": {
+        "unavailable": "Installieren und aktivieren Sie das Plugin FIDO Security Key, um diesen SSH-Schlüssel zu verwenden.",
+        "cancelled": "Authentifizierung mit Sicherheitsschlüssel abgebrochen.",
+        "timeout": "Zeitüberschreitung bei der Authentifizierung mit Sicherheitsschlüssel.",
+        "invalid_request": "Ungültige Signaturanfrage für den Sicherheitsschlüssel.",
+        "incompatible": "Das Protokoll des Sicherheitsschlüssel-Plugins ist inkompatibel.",
+        "no_device": "Kein FIDO-Sicherheitsschlüssel gefunden. Schließen Sie das Gerät an und versuchen Sie es erneut.",
+        "credential_not_found": "Diese SSH-Zugangsdaten wurden auf dem angeschlossenen Sicherheitsschlüssel nicht gefunden.",
+        "pin_blocked": "Die PIN ist gesperrt. Befolgen Sie die Wiederherstellungsanleitung des Geräteherstellers.",
+        "device_failure": "Die Aktion des Sicherheitsschlüssels ist fehlgeschlagen.",
+        "invalid_signature": "Die Signatur des Sicherheitsschlüssels konnte nicht geprüft werden."
+      }
+    },
     "form": {
       "title": "Neue Verbindung",
       "subtitle": "Konfigurieren Sie einen SSH-Host für Terminals, SFTP, Portweiterleitungen und die Bearbeitung entfernter Dateien.",
@@ -20,6 +51,9 @@
       "password": "Passwort",
       "use_empty_password": "Leeres Passwort verwenden",
       "save_password": "Passwort im Schlüsselbund speichern",
+      "save_credentials_after_login": "Anmeldedaten nach erfolgreicher Anmeldung speichern",
+      "credentials_saved": "Anmeldedaten gespeichert",
+      "save_credentials_failed": "Anmeldedaten konnten nicht gespeichert werden",
       "group": "Gruppe",
       "notes": "Notizen",
       "notes_placeholder": "Optionale Hinweise zu dieser Verbindung",
@@ -129,6 +163,9 @@
       "gssapi_delegation_warning": "Nur an vertrauenswürdige Server delegieren. Der entfernte Host kann die delegierten Anmeldedaten für andere Kerberos-Dienste verwenden.",
       "post_connect_command": "Nach Verbindung ausführen",
       "post_connect_command_hint": "Optional. Wird einmal ausgeführt, nachdem die interaktive Shell geöffnet wurde.",
+      "pre_connect_command": "Vor dem Verbinden ausführen (nur auf diesem Gerät)",
+      "pre_connect_command_placeholder": "~/.config/vpn/up.sh",
+      "pre_connect_command_hint": "Optional. Wird vor dem Verbindungsaufbau lokal in Ihrer Standard-Shell ausgeführt; eine Rückgabe ungleich 0 bricht den Vorgang ab.",
       "post_connect_command_placeholder": "cd /srv/app",
       "proxy_command_enable": "ProxyCommand verwenden",
       "proxy_command": "ProxyCommand",
@@ -170,7 +207,9 @@
       "ssh_algorithms_negotiation_order_hint": "Die Listenreihenfolge entspricht der Client-Priorität bei der SSH-Aushandlung.",
       "save": "Speichern",
       "save_and_connect": "Speichern und verbinden",
-      "runtime_node_missing": "Der laufende SSH-Knoten ist nicht mehr verfügbar"
+      "runtime_node_missing": "Der laufende SSH-Knoten ist nicht mehr verfügbar",
+      "open_sftp_on_connect": "SFTP-Panel mit der Verbindung öffnen",
+      "open_sftp_on_connect_hint": "Öffnet beim Öffnen eines Terminals für diese Verbindung auch den SFTP-Browser. Strg-Klick auf „Verbinden“ oder „Neues Terminal“ erzwingt dies für eine Sitzung."
     },
     "auth": {
       "password": "Passwort",
@@ -198,15 +237,17 @@
       "expected_fingerprint": "Erwarteter Fingerabdruck",
       "actual_fingerprint": "Aktueller Fingerabdruck",
       "cancelled": "SSH-Hostschlüsselbestätigung wurde abgebrochen.",
-      "changed_requires_remove": "Geänderte Hostschlüssel bleiben blockiert, bis der gespeicherte Schlüssel entfernt wird.",
       "actions": {
         "cancel": "Abbrechen",
         "trust_once": "Einmal vertrauen",
         "trust_save": "Vertrauen und speichern",
-        "remove_saved": "Gespeicherten Schlüssel entfernen"
+        "replace_saved": "Schlüssel ersetzen und verbinden"
       }
     },
     "kbi": {
+      "save_password_after_login": "Passwort nach erfolgreicher Anmeldung speichern",
+      "password_saved": "SSH-Passwort gespeichert",
+      "save_password_failed": "Das SSH-Passwort konnte nicht gespeichert werden. Die Verbindung bleibt geöffnet.",
       "title": "Keyboard-Interactive-Authentifizierung",
       "continue": "Fortfahren",
       "cancelled": "Keyboard-Interactive-Authentifizierung wurde abgebrochen."

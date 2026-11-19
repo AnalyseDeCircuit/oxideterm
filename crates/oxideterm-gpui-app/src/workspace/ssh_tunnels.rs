@@ -1,0 +1,613 @@
+use super::new_connection::{ConnectionFormState, NewConnectionForm};
+use super::*;
+use oxideterm_forwarding::{
+    ForwardRule, ForwardStatus, ForwardType, PersistedForward, SshTunnelProfile,
+};
+
+mod form;
+
+fn group_tunnels_by_host(
+    tunnels: impl Iterator<Item = (String, String)>,
+) -> VecDeque<(String, Vec<String>)> {
+    let mut groups: VecDeque<(String, Vec<String>)> = VecDeque::new();
+    for (host, id) in tunnels {
+        if let Some((_, ids)) = groups.iter_mut().find(|(owner, _)| owner == &host) {
+            ids.push(id);
+        } else {
+            groups.push_back((host, vec![id]));
+        }
+    }
+    groups
+}
+
+#[derive(Default)]
+pub(in crate::workspace) struct SshTunnels {
+    pub form: Option<TunnelForm>,
+
+    pending_starts: HashMap<NodeId, VecDeque<String>>,
+    waiting_connections: VecDeque<NodeId>,
+    active_start_nodes: HashSet<NodeId>,
+    pending_stops: HashMap<String, bool>,
+    jobs: HashMap<String, Task<()>>,
+}
+
+pub(in crate::workspace) struct TunnelForm {
+    pub(in crate::workspace) saved: Option<PersistedForward>,
+    pub(in crate::workspace) host_id: Option<String>,
+    pub(in crate::workspace) kind: ForwardType,
+    pub(in crate::workspace) startup: bool,
+}
+
+impl WorkspaceApp {
+    pub(in crate::workspace) fn saved_ssh_tunnels(&self) -> Vec<PersistedForward> {
+        self.forwarding_service
+            .registry()
+            .list_all_saved_forwards()
+            .into_iter()
+            .filter(|rule| rule.tunnel.is_some())
+            .collect()
+    }
+
+    pub(in crate::workspace) fn open_ssh_tunnel_form(
+        &mut self,
+        id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare_modal_interaction_boundary(cx);
+        self.update_connection_form_state(cx, ConnectionFormState::clear);
+        let saved = id.and_then(|id| {
+            self.saved_ssh_tunnels()
+                .into_iter()
+                .find(|rule| rule.id == id)
+        });
+        let profile = saved.as_ref().and_then(|rule| rule.tunnel.as_ref());
+        let mut draft = NewConnectionForm::default();
+        draft.name = profile.map(|p| p.name.clone()).unwrap_or_default();
+        draft.group = profile.and_then(|p| p.group.clone()).unwrap_or_default();
+        draft.host = "127.0.0.1".into();
+        draft.port.clear();
+        draft.tunnel_target_host = "127.0.0.1".into();
+        draft.advanced_connections_expanded = true;
+        self.update_connection_form_state(cx, |state| state.replace_with_new_form(draft));
+        let form = TunnelForm {
+            host_id: saved
+                .as_ref()
+                .and_then(|rule| rule.owner_connection_id.clone()),
+            kind: ForwardType::Local,
+            startup: profile.is_some_and(|p| p.connect_on_startup),
+            saved,
+        };
+        window.focus(&self.focus_handle, cx);
+        self.show_active_input_caret(cx);
+        self.ssh_tunnels.form = Some(form);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn close_ssh_tunnel_form(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ssh_tunnels.form = None;
+        self.update_connection_form_state(cx, ConnectionFormState::clear);
+        self.focus_active_pane(window, cx);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn save_ssh_tunnel(
+        &mut self,
+        start: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(form) = self.ssh_tunnels.form.as_ref() else {
+            return;
+        };
+        let Some(draft) = self.connection_form_state(cx).form.as_ref() else {
+            return;
+        };
+        let name = draft.name.trim().to_string();
+        let group = if self.connection_form_group_is_ungrouped(&draft.group) {
+            String::new()
+        } else {
+            draft.group.trim().to_string()
+        };
+        let host = form
+            .host_id
+            .clone()
+            .filter(|id| self.connection_store.get(id).is_some());
+        let outcome = (|| -> Result<PersistedForward, String> {
+            let host = host.ok_or_else(|| self.i18n.t("ssh_tunnel.choose_host"))?;
+            if name.is_empty() || name.contains(['\r', '\n']) || group.contains(['\r', '\n']) {
+                return Err(self.i18n.t("ssh_tunnel.name_required"));
+            }
+            if !group.is_empty() && oxideterm_connections::validate_group_name(&group).is_err() {
+                return Err(self.i18n.t("ssh_tunnel.group_invalid"));
+            }
+            let mut saved = if let Some(saved) = &form.saved {
+                // Rule edits remain on the existing forwarding page, with its stopped-rule contract.
+                saved.clone()
+            } else {
+                let port = |input: &str| {
+                    input
+                        .trim()
+                        .parse::<u16>()
+                        .ok()
+                        .filter(|p| *p > 0)
+                        .ok_or_else(|| self.i18n.t("forwards.form.port_invalid"))
+                };
+                let bind = draft.host.trim().to_string();
+                let target = draft.tunnel_target_host.trim().to_string();
+                if bind.is_empty()
+                    || bind.chars().any(char::is_whitespace)
+                    || (form.kind != ForwardType::Dynamic
+                        && (target.is_empty() || target.chars().any(char::is_whitespace)))
+                {
+                    return Err(self.i18n.t("ssh_tunnel.address_required"));
+                }
+                let rule = match form.kind {
+                    ForwardType::Local => ForwardRule::local(
+                        bind,
+                        port(&draft.port)?,
+                        target,
+                        port(&draft.tunnel_target_port)?,
+                    ),
+                    ForwardType::Remote => ForwardRule::remote(
+                        bind,
+                        port(&draft.port)?,
+                        target,
+                        port(&draft.tunnel_target_port)?,
+                    ),
+                    ForwardType::Dynamic => ForwardRule::dynamic(bind, port(&draft.port)?),
+                };
+                PersistedForward::new(
+                    rule.id.clone(),
+                    String::new(),
+                    Some(host),
+                    rule.forward_type,
+                    rule,
+                    false,
+                )
+            };
+            saved.tunnel = Some(SshTunnelProfile {
+                name,
+                group: (!group.is_empty()).then_some(group),
+                connect_on_startup: form.startup,
+            });
+            saved.mark_updated();
+            let store = self
+                .forwarding_service
+                .registry()
+                .saved_store()
+                .ok_or_else(|| self.i18n.t("ssh_tunnel.save_failed"))?;
+            if form.saved.is_some() {
+                saved = store
+                    .update_tunnel_profile(&saved.id, saved.tunnel.take().unwrap())
+                    .map_err(|_| self.i18n.t("ssh_tunnel.save_failed"))?;
+            } else {
+                store
+                    .persist_forward(saved.clone())
+                    .map_err(|_| self.i18n.t("ssh_tunnel.save_failed"))?;
+            }
+            Ok(saved)
+        })();
+        match outcome {
+            Ok(saved) => {
+                self.ssh_tunnels.form = None;
+                self.update_connection_form_state(cx, ConnectionFormState::clear);
+                self.queue_cloud_sync_dirty_refresh(cx);
+                if start {
+                    self.open_ssh_tunnel(&saved.id, false, window, cx);
+                } else {
+                    self.focus_active_pane(window, cx);
+                }
+            }
+            Err(error) => {
+                self.update_connection_form_state(cx, |state| {
+                    if let Some(form) = state.form.as_mut() {
+                        form.error = Some(error);
+                    }
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn open_ssh_tunnel(
+        &mut self,
+        id: &str,
+        automatic: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_ssh_tunnels(&[id.to_owned()], automatic, window, cx);
+    }
+
+    pub(in crate::workspace) fn start_ssh_tunnels(
+        &mut self,
+        ids: &[String],
+        automatic: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: HashSet<_> = ids.iter().collect();
+        let candidates = self
+            .saved_ssh_tunnels()
+            .into_iter()
+            .filter(|rule| {
+                ids.contains(&rule.id)
+                    && !self.ssh_tunnels.pending_stops.contains_key(&rule.id)
+                    && !matches!(
+                        self.ssh_tunnel_status(&rule.id),
+                        ForwardStatus::Starting | ForwardStatus::Active | ForwardStatus::Suspended
+                    )
+            })
+            .filter_map(|rule| Some((rule.owner_connection_id?, rule.id)));
+        self.start_tunnel_groups(group_tunnels_by_host(candidates), automatic, window, cx);
+    }
+
+    fn tunnel_names(&self, ids: &[String]) -> String {
+        let saved = self.saved_ssh_tunnels();
+        ids.iter()
+            .map(|id| {
+                saved
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .and_then(|s| s.tunnel.as_ref())
+                    .map_or(id.as_str(), |p| p.name.as_str())
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    pub(in crate::workspace) fn start_tunnel_groups(
+        &mut self,
+        mut groups: VecDeque<(String, Vec<String>)>,
+        automatic: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        while let Some((host_id, ids)) = groups.pop_front() {
+            let Some(host) = self.connection_store.get(&host_id).cloned() else {
+                self.push_command_palette_toast(
+                    self.tunnel_names(&ids),
+                    Some(self.i18n.t("ssh_tunnel.missing_host")),
+                    TerminalNoticeVariant::Error,
+                    cx,
+                );
+                continue;
+            };
+            if let Some(node) = self.indexed_saved_ssh_node_for_connection(&host_id, &host)
+                && (self.node_is_ready_for_forwarding(&node)
+                    || self.node_connection_is_active_or_connecting(&node)
+                    || self
+                        .ssh_tunnels
+                        .pending_starts
+                        .get(&node)
+                        .is_some_and(|ids| !ids.is_empty()))
+            {
+                self.queue_ssh_tunnel_starts(ids, node, cx);
+                continue;
+            }
+            if let Some(config) = oxideterm_session_adapter::ssh_config_from_saved_connection(
+                &self.connection_store,
+                self.settings_store.settings(),
+                &host,
+            ) {
+                self.connect_ssh_tunnels_with_config(host_id, ids, config, cx);
+            } else if automatic {
+                self.push_command_palette_toast(
+                    self.tunnel_names(&ids),
+                    Some(
+                        self.i18n
+                            .t("sessionManager.edit_properties.password_required"),
+                    ),
+                    TerminalNoticeVariant::Warning,
+                    cx,
+                );
+            } else {
+                self.open_saved_connection_prompt(
+                    &host_id,
+                    SavedConnectionPromptAction::Tunnel,
+                    None,
+                    window,
+                    cx,
+                );
+                groups.push_front((host_id, ids));
+                self.update_connection_form_state(cx, |state| state.tunnel_start_groups = groups);
+                return;
+            }
+        }
+    }
+
+    pub(in crate::workspace) fn connect_ssh_tunnels_with_config(
+        &mut self,
+        host_id: String,
+        ids: Vec<String>,
+        config: SshConfig,
+        cx: &mut Context<Self>,
+    ) -> Option<NodeId> {
+        let title = self.connection_store.get(&host_id)?.name.clone();
+        let node = if config
+            .proxy_chain
+            .as_ref()
+            .is_some_and(|hops| !hops.is_empty())
+        {
+            match self.expand_saved_connection_tree(&host_id, config, title) {
+                Ok(expansion) => expansion.target_node_id,
+                Err(error) => {
+                    self.push_command_palette_toast(
+                        self.tunnel_names(&ids),
+                        Some(error.to_string()),
+                        TerminalNoticeVariant::Error,
+                        cx,
+                    );
+                    return None;
+                }
+            }
+        } else {
+            self.materialize_ssh_root_node(config, title, Some(host_id))
+        };
+        self.queue_ssh_tunnel_starts(ids, node.clone(), cx);
+        Some(node)
+    }
+
+    fn queue_ssh_tunnel_starts(&mut self, ids: Vec<String>, node: NodeId, cx: &mut Context<Self>) {
+        let queue = self
+            .ssh_tunnels
+            .pending_starts
+            .entry(node.clone())
+            .or_default();
+        for id in ids {
+            if !queue.contains(&id) && !self.ssh_tunnels.jobs.contains_key(&id) {
+                self.forwarding_service
+                    .set_tunnel_start_requested(&id, true);
+                queue.push_back(id);
+            }
+        }
+        if self.node_is_ready_for_forwarding(&node) {
+            self.resume_ssh_tunnel_starts(&node, &NodeReadiness::Ready, cx);
+        } else if !self.ssh_tunnels.waiting_connections.contains(&node)
+            && !self
+                .workspace_runtime
+                .read(cx)
+                .connection_chain_contains(&node)
+            && !self.node_connection_is_active_or_connecting(&node)
+        {
+            self.ssh_tunnels.waiting_connections.push_back(node);
+            self.start_waiting_tunnel_connections(cx);
+        }
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn start_waiting_tunnel_connections(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        // The SSH runtime authenticates one connection chain at a time, including jump hosts.
+        while !self.ssh_tunnels.waiting_connections.is_empty()
+            && !self
+                .workspace_runtime
+                .read(cx)
+                .has_active_connection_chain()
+        {
+            let node = self.ssh_tunnels.waiting_connections.pop_front().unwrap();
+            if !self
+                .ssh_tunnels
+                .pending_starts
+                .get(&node)
+                .is_some_and(|ids| !ids.is_empty())
+            {
+                continue;
+            }
+            if self.node_is_ready_for_forwarding(&node) {
+                self.resume_ssh_tunnel_starts(&node, &NodeReadiness::Ready, cx);
+            } else if !self.node_connection_is_active_or_connecting(&node)
+                && !self.ensure_node_connection_started(&node, cx)
+            {
+                self.fail_queued_tunnels(&node, cx);
+            }
+        }
+    }
+
+    pub(in crate::workspace) fn fail_queued_tunnels(
+        &mut self,
+        node: &NodeId,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ids) = self.ssh_tunnels.pending_starts.remove(node)
+            && !ids.is_empty()
+        {
+            self.push_command_palette_toast(
+                self.tunnel_names(&Vec::from(ids)),
+                Some(self.i18n.t("ssh_tunnel.start_failed")),
+                TerminalNoticeVariant::Error,
+                cx,
+            );
+        }
+    }
+
+    pub(in crate::workspace) fn resume_ssh_tunnel_starts(
+        &mut self,
+        node: &NodeId,
+        readiness: &NodeReadiness,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(
+            readiness,
+            NodeReadiness::Error | NodeReadiness::Disconnected
+        ) {
+            self.fail_queued_tunnels(node, cx);
+            return;
+        }
+        if *readiness != NodeReadiness::Ready {
+            return;
+        }
+        if self.ssh_tunnels.active_start_nodes.contains(node) {
+            return;
+        }
+        let Some(id) = self
+            .ssh_tunnels
+            .pending_starts
+            .get_mut(node)
+            .and_then(VecDeque::pop_front)
+        else {
+            return;
+        };
+        let Some(owner) = self
+            .ssh_nodes
+            .get(node)
+            .and_then(|node| node.saved_connection_id.clone())
+        else {
+            return;
+        };
+        let service = self.forwarding_service.clone();
+        let node = node.clone();
+        let worker_node = node.clone();
+        let worker_id = id.clone();
+        let tunnel_name = self.tunnel_names(std::slice::from_ref(&id));
+        // The workspace owns pending starts; closing the forwarding page cannot cancel them.
+        let worker =
+            tokio_util::task::AbortOnDropHandle::new(self.forwarding_runtime.spawn(async move {
+                service
+                    .start_saved_tunnel(worker_node, owner, worker_id)
+                    .await
+            }));
+        self.ssh_tunnels.active_start_nodes.insert(node.clone());
+        let task_id = id.clone();
+        let task = cx.spawn(async move |weak, cx| {
+            let outcome = worker.await;
+            let _ = weak.update(cx, |this, cx| {
+                this.ssh_tunnels.jobs.remove(&task_id);
+                this.ssh_tunnels.active_start_nodes.remove(&node);
+                match outcome {
+                    Ok(Ok(())) => this.queue_cloud_sync_dirty_refresh(cx),
+                    Ok(Err(error)) => this.push_command_palette_toast(
+                        tunnel_name.clone(),
+                        Some(error),
+                        TerminalNoticeVariant::Error,
+                        cx,
+                    ),
+                    Err(_) => this.push_command_palette_toast(
+                        tunnel_name,
+                        Some(this.i18n.t("ssh_tunnel.start_failed")),
+                        TerminalNoticeVariant::Error,
+                        cx,
+                    ),
+                }
+                this.flush_ssh_tunnel_stops(cx);
+                if this.node_is_ready_for_forwarding(&node) {
+                    this.resume_ssh_tunnel_starts(&node, &NodeReadiness::Ready, cx);
+                }
+                cx.notify();
+            });
+        });
+        self.ssh_tunnels.jobs.insert(id, task);
+    }
+
+    pub(in crate::workspace) fn start_startup_ssh_tunnels(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: Vec<_> = self
+            .saved_ssh_tunnels()
+            .into_iter()
+            .filter(|saved| {
+                saved
+                    .tunnel
+                    .as_ref()
+                    .is_some_and(|profile| profile.connect_on_startup)
+            })
+            .map(|saved| saved.id)
+            .collect();
+        if !ids.is_empty() {
+            self.start_ssh_tunnels(&ids, true, window, cx);
+        }
+    }
+
+    pub(in crate::workspace) fn ssh_tunnel_status(&self, id: &str) -> ForwardStatus {
+        if self.ssh_tunnels.jobs.contains_key(id) {
+            return ForwardStatus::Starting;
+        }
+        if self
+            .ssh_tunnels
+            .pending_starts
+            .values()
+            .any(|queue| queue.iter().any(|queued| queued == id))
+        {
+            return ForwardStatus::Starting;
+        }
+        self.forwarding_service
+            .registry()
+            .session_ids()
+            .into_iter()
+            .filter_map(|session| self.forwarding_service.registry().get(&session))
+            .flat_map(|manager| manager.list_forwards())
+            .find(|rule| rule.id == id)
+            .map_or(ForwardStatus::Stopped, |rule| rule.status)
+    }
+
+    pub(in crate::workspace) fn stop_ssh_tunnel(
+        &mut self,
+        id: &str,
+        delete: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.forwarding_service
+            .set_tunnel_start_requested(id, false);
+        for queue in self.ssh_tunnels.pending_starts.values_mut() {
+            queue.retain(|queued| queued != id);
+        }
+        let busy = self
+            .saved_ssh_tunnels()
+            .iter()
+            .find(|rule| rule.id == id)
+            .and_then(|rule| rule.owner_connection_id.as_ref())
+            .and_then(|host| self.saved_ssh_nodes.get(host))
+            .and_then(|node| self.forwarding.read(cx).tab_for_node(node))
+            .is_some_and(|tab| self.forwarding.read(cx).operation_pending(tab, cx));
+        if busy || self.ssh_tunnels.jobs.contains_key(id) {
+            self.ssh_tunnels
+                .pending_stops
+                .entry(id.to_string())
+                .and_modify(|remove| *remove |= delete)
+                .or_insert(delete);
+            return;
+        }
+        let service = self.forwarding_service.clone();
+        let id = id.to_string();
+        let worker_id = id.clone();
+        let worker = tokio_util::task::AbortOnDropHandle::new(
+            self.forwarding_runtime
+                .spawn(async move { service.stop_saved_tunnel(&worker_id, delete).await }),
+        );
+        let task_id = id.clone();
+        let task = cx.spawn(async move |weak, cx| {
+            let result = worker.await;
+            let _ = weak.update(cx, |this, cx| {
+                this.ssh_tunnels.jobs.remove(&task_id);
+                match result {
+                    Ok(Ok(())) => this.queue_cloud_sync_dirty_refresh(cx),
+                    _ => this.push_command_palette_toast(
+                        this.i18n.t("ssh_tunnel.title"),
+                        Some(this.i18n.t("ssh_tunnel.save_failed")),
+                        TerminalNoticeVariant::Error,
+                        cx,
+                    ),
+                }
+                this.flush_ssh_tunnel_stops(cx);
+                cx.notify();
+            });
+        });
+        self.ssh_tunnels.jobs.insert(id, task);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn flush_ssh_tunnel_stops(&mut self, cx: &mut Context<Self>) {
+        for (id, delete) in std::mem::take(&mut self.ssh_tunnels.pending_stops) {
+            self.stop_ssh_tunnel(&id, delete, cx);
+        }
+    }
+}

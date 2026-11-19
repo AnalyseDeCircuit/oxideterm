@@ -3,6 +3,140 @@
 
 use super::*;
 
+fn ssh_latency_display(
+    sample: oxideterm_ssh::SshLatencySnapshot,
+    i18n: &oxideterm_i18n::I18n,
+) -> (String, StatusTone, String) {
+    use oxideterm_ssh::SshLatencySnapshot::*;
+    let (label, tone, key) = match sample {
+        Measured {
+            millis,
+            measured_at,
+        } => {
+            let tone = match millis {
+                0..100 => StatusTone::Success,
+                100..300 => StatusTone::Warning,
+                _ => StatusTone::Error,
+            };
+            // Bound the toolbar label; the tooltip retains the exact measurement.
+            // Truncate tenths so 999.999 seconds does not round into an extra digit.
+            let label = match millis {
+                0..1000 => format!("{millis} ms"),
+                1000..1_000_000 => format!("{}.{:01} s", millis / 1000, millis % 1000 / 100),
+                _ => "≥1000 s".into(),
+            };
+            let detail = i18n
+                .t("terminal.ssh_latency.measured")
+                .replace("{{millis}}", &millis.to_string())
+                .replace("{{seconds}}", &measured_at.elapsed().as_secs().to_string());
+            return (label, tone, detail);
+        }
+        Timeout => (
+            format!(">{} s", oxideterm_ssh::SSH_LATENCY_TIMEOUT.as_secs()),
+            StatusTone::Error,
+            "terminal.ssh_latency.timeout",
+        ),
+        Pending => (
+            "…".into(),
+            StatusTone::Neutral,
+            "terminal.ssh_latency.pending",
+        ),
+        Unavailable => (
+            "—".into(),
+            StatusTone::Neutral,
+            "terminal.ssh_latency.unavailable",
+        ),
+        Unsupported => (
+            "—".into(),
+            StatusTone::Neutral,
+            "terminal.ssh_latency.unsupported",
+        ),
+        Stale => (
+            "—".into(),
+            StatusTone::Neutral,
+            "terminal.ssh_latency.stale",
+        ),
+    };
+    let detail = i18n.t(key).replace(
+        "{{seconds}}",
+        &oxideterm_ssh::SSH_LATENCY_TIMEOUT.as_secs().to_string(),
+    );
+    (label, tone, detail)
+}
+
+#[cfg(test)]
+mod latency_tests {
+    use super::*;
+    use oxideterm_i18n::{I18n, Locale};
+    use oxideterm_ssh::SshLatencySnapshot;
+
+    #[test]
+    fn latency_labels_preserve_severity_and_extreme_measurements() {
+        let i18n = I18n::new(Locale::En);
+        for (millis, label, tone) in [
+            (1, "1 ms", StatusTone::Success),
+            (99, "99 ms", StatusTone::Success),
+            (100, "100 ms", StatusTone::Warning),
+            (299, "299 ms", StatusTone::Warning),
+            (300, "300 ms", StatusTone::Error),
+            (999, "999 ms", StatusTone::Error),
+            (1000, "1.0 s", StatusTone::Error),
+            (1999, "1.9 s", StatusTone::Error),
+            (999_999, "999.9 s", StatusTone::Error),
+            (1_000_000, "≥1000 s", StatusTone::Error),
+            (u64::MAX, "≥1000 s", StatusTone::Error),
+        ] {
+            let (actual, actual_tone, detail) = ssh_latency_display(
+                SshLatencySnapshot::Measured {
+                    millis,
+                    measured_at: tokio::time::Instant::now(),
+                },
+                &i18n,
+            );
+            assert_eq!(actual, label);
+            assert_eq!(actual_tone, tone);
+            assert!(detail.contains(&format!("{millis} ms")), "{detail}");
+        }
+        for (sample, label, tone, detail) in [
+            (
+                SshLatencySnapshot::Pending,
+                "…",
+                StatusTone::Neutral,
+                "Measuring SSH latency…",
+            ),
+            (
+                SshLatencySnapshot::Timeout,
+                ">3 s",
+                StatusTone::Error,
+                "No reply within 3 s. Still waiting; this does not indicate a disconnected session.",
+            ),
+            (
+                SshLatencySnapshot::Unavailable,
+                "—",
+                StatusTone::Neutral,
+                "SSH connection unavailable",
+            ),
+            (
+                SshLatencySnapshot::Unsupported,
+                "—",
+                StatusTone::Neutral,
+                "Latency probing is disabled for this device's compatibility mode.",
+            ),
+            (
+                SshLatencySnapshot::Stale,
+                "—",
+                StatusTone::Neutral,
+                "Latency sample expired",
+            ),
+        ] {
+            assert_eq!(
+                ssh_latency_display(sample, &i18n),
+                (label.into(), tone, detail.into())
+            );
+        }
+    }
+}
+
 impl WorkspaceApp {
     pub(super) fn terminal_command_action_button(
         &self,
@@ -52,6 +186,7 @@ impl WorkspaceApp {
     }
 
     pub(super) fn terminal_command_context_chip_slot(
+        &self,
         max_width: f32,
         chip: AnyElement,
     ) -> AnyElement {
@@ -62,57 +197,98 @@ impl WorkspaceApp {
             .max_w(px(max_width))
             .flex_initial()
             .overflow_hidden()
-            .child(chip)
+            .flex()
+            .items_center()
+            .gap(px(self.tokens.spacing.one))
+            .child(
+                div()
+                    .w(px(1.0))
+                    .h(px(12.0))
+                    .flex_none()
+                    .bg(self.workspace_chrome_divider()),
+            )
+            .child(div().min_w(px(0.0)).overflow_hidden().child(chip))
             .into_any_element()
     }
 
-    pub(super) fn render_terminal_target_indicator(
+    pub(super) fn render_terminal_indicators(
         &self,
         target_label: String,
         is_local_terminal: bool,
+        visible: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> (AnyElement, Option<AnyElement>) {
         let theme = self.tokens.ui;
-        let tooltip_id = "terminal-command-target-indicator";
+        let latency = self
+            .active_ssh_terminal_node_id(cx)
+            .filter(|_| {
+                self.settings_store
+                    .settings()
+                    .terminal
+                    .command_bar
+                    .ssh_latency
+            })
+            .map(|node| {
+                self.workspace_runtime
+                    .update(cx, |runtime, _| runtime.ssh_latency(&node, visible))
+            });
+        let chip_style = ContextChipOptions::new();
         let icon = if is_local_terminal {
             LucideIcon::Terminal
         } else {
             LucideIcon::Server
         };
-
-        div()
-            .h(px(20.0))
-            .min_w(px(28.0))
+        let with_tooltip = |chip: gpui::Div, tooltip_id: &'static str, title: String| {
+            chip.id(tooltip_id)
+                .on_mouse_move(
+                    cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+                        this.queue_workspace_tooltip(
+                            tooltip_id,
+                            title.clone(),
+                            f32::from(event.position.x) + 12.0,
+                            f32::from(event.position.y) + 16.0,
+                            cx,
+                        );
+                    }),
+                )
+                .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                    if !*hovered {
+                        this.clear_workspace_tooltip(tooltip_id, cx);
+                    }
+                }))
+                .into_any_element()
+        };
+        let latency_chip = latency.map(|sample| {
+            let (label, tone, detail) = ssh_latency_display(sample, &self.i18n);
+            let chip = div()
+                .h(px(chip_style.height))
+                .px(px(2.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .font_family(settings_mono_font_family(self.settings_store.settings()))
+                .text_size(px(chip_style.font_size))
+                .text_color(oxideterm_gpui_ui::status_pill_colors(&self.tokens, tone, false).text)
+                .child(label);
+            with_tooltip(
+                chip,
+                "terminal-command-ssh-latency",
+                format!("{target_label}\n{detail}"),
+            )
+        });
+        let target = div()
+            .h(px(chip_style.height))
+            .w(px(28.0))
             .flex_none()
-            .px(px(6.0))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(rgba((theme.border << 8) | 0x66))
-            .bg(rgba((theme.bg_hover << 8) | 0x4d))
-            .text_color(rgb(theme.text_muted))
-            .id(tooltip_id)
-            .on_mouse_move({
-                let title = target_label;
-                cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
-                    this.queue_workspace_tooltip(
-                        tooltip_id,
-                        title.clone(),
-                        f32::from(event.position.x) + 12.0,
-                        f32::from(event.position.y) + 16.0,
-                        cx,
-                    );
-                })
-            })
-            .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-                if !*hovered {
-                    this.clear_workspace_tooltip(tooltip_id, cx);
-                }
-            }))
-            .child(Self::render_lucide_icon(icon, 12.0, rgb(theme.text_muted)))
-            .into_any_element()
+            .child(Self::render_lucide_icon(icon, 12.0, rgb(theme.text_muted)));
+        (
+            with_tooltip(target, "terminal-command-target-indicator", target_label),
+            latency_chip,
+        )
     }
 
     pub(super) fn render_terminal_cwd_chip(
@@ -150,16 +326,9 @@ impl WorkspaceApp {
                 &self.tokens,
                 ContextChipOptions::new()
                     .max_width(TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH)
-                    .border_color(if active {
-                        rgba((theme.accent << 8) | 0x99)
-                    } else {
-                        rgba((theme.border << 8) | 0x80)
-                    })
-                    .background_color(if active {
-                        rgba((theme.accent << 8) | 0x1f)
-                    } else {
-                        rgba((theme.bg_hover << 8) | 0x66)
-                    })
+                    .radius(ButtonRadius::Sm)
+                    .border_color(rgba(0x00000000))
+                    .background_color(rgba(0x00000000))
                     .text_color(foreground)
                     .hover_background_color(rgb(theme.bg_hover)),
                 Some(Self::render_lucide_icon(
@@ -296,7 +465,7 @@ impl WorkspaceApp {
             .min_h(px(0.0))
             .h(px(list_height))
             .max_h(px(TERMINAL_CWD_MENU_MAX_HEIGHT))
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(tauri_virtual_list(
                 state,
                 spec,
@@ -471,8 +640,8 @@ impl WorkspaceApp {
         let terminal = self.terminal.read(cx);
         self.text_input_with_workspace_ime(
             target,
-            text_input(
-                &self.tokens,
+            self.workspace_text_input(
+                target,
                 TextInputView {
                     value: terminal.cwd_query(),
                     placeholder: self.i18n.t("terminal.cwd.search_directories"),
@@ -744,16 +913,9 @@ impl WorkspaceApp {
                 &self.tokens,
                 ContextChipOptions::new()
                     .max_width(TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH)
-                    .border_color(if active {
-                        rgba((self.tokens.ui.accent << 8) | 0x99)
-                    } else {
-                        rgba(0x22c55e4d)
-                    })
-                    .background_color(if active {
-                        rgba((self.tokens.ui.accent << 8) | 0x1f)
-                    } else {
-                        rgba(0x22c55e1a)
-                    })
+                    .radius(ButtonRadius::Sm)
+                    .border_color(rgba(0x00000000))
+                    .background_color(rgba(0x00000000))
                     .text_color(foreground)
                     .hover_background_color(rgba(0x22c55e26)),
                 Some(Self::render_lucide_icon(
@@ -825,8 +987,6 @@ impl WorkspaceApp {
             trailing.push(
                 div()
                     .flex_none()
-                    .rounded(px(self.tokens.radii.sm))
-                    .bg(rgba(0x082f4933))
                     .px(px(4.0))
                     .font_family(settings_mono_font_family(self.settings_store.settings()))
                     .child(task_count.to_string())
@@ -840,16 +1000,9 @@ impl WorkspaceApp {
                 &self.tokens,
                 ContextChipOptions::new()
                     .max_width(TERMINAL_COMMAND_PROJECT_CHIP_MAX_WIDTH)
-                    .border_color(if active {
-                        rgba((theme.accent << 8) | 0x99)
-                    } else {
-                        rgba(0x38bdf84d)
-                    })
-                    .background_color(if active {
-                        rgba((theme.accent << 8) | 0x1f)
-                    } else {
-                        rgba(0x38bdf81a)
-                    })
+                    .radius(ButtonRadius::Sm)
+                    .border_color(rgba(0x00000000))
+                    .background_color(rgba(0x00000000))
                     .text_color(foreground)
                     .hover_background_color(rgba(0x38bdf826)),
                 Some(Self::render_lucide_icon(
@@ -1003,8 +1156,8 @@ impl WorkspaceApp {
         let terminal = self.terminal.read(cx);
         self.text_input_with_workspace_ime(
             target,
-            text_input(
-                &self.tokens,
+            self.workspace_text_input(
+                target,
                 TextInputView {
                     value: terminal.project_query(),
                     placeholder: self.i18n.t("terminal.project.search_tasks"),

@@ -1,10 +1,30 @@
 use super::helpers::{
-    WelcomeRecentConnection, WelcomeRecentKind, WelcomeRecentTarget, effective_shortcut_label,
-    welcome_layout_is_stacked, welcome_recent_connections,
+    WELCOME_PAGE_PADDING, WelcomeRecentConnection, WelcomeRecentKind, WelcomeRecentTarget,
+    effective_shortcut_label, welcome_layout_is_compact, welcome_recent_connections,
 };
 use super::*;
 
 use gpui::StatefulInteractiveElement;
+
+const TAB_RECONNECT_PHASES: [ReconnectPhase; 8] = [
+    ReconnectPhase::Snapshot,
+    ReconnectPhase::GracePeriod,
+    ReconnectPhase::SshConnect,
+    ReconnectPhase::AwaitTerminal,
+    ReconnectPhase::RestoreForwards,
+    ReconnectPhase::ResumeTransfers,
+    ReconnectPhase::RestoreIde,
+    ReconnectPhase::Verify,
+];
+
+fn tab_reconnect_phase_text(job: &ReconnectProgress) -> String {
+    let label = reconnect_phase_label(&job.status);
+    if job.attempt > 1 {
+        format!("{label} {}/{}", job.attempt, job.max_attempts)
+    } else {
+        label.to_string()
+    }
+}
 
 #[derive(Clone, Copy)]
 enum WelcomeToolAction {
@@ -21,6 +41,7 @@ fn tab_kind_icon(
     cx: &Context<WorkspaceApp>,
 ) -> LucideIcon {
     match kind {
+        TabKind::Workspace => LucideIcon::AppWindow,
         TabKind::LocalTerminal => LucideIcon::Square,
         TabKind::SshTerminal => LucideIcon::Terminal,
         TabKind::MoshTerminal => LucideIcon::Terminal,
@@ -45,10 +66,65 @@ fn tab_kind_icon(
         TabKind::CloudSync => LucideIcon::Cloud,
         TabKind::Knowledge => LucideIcon::BookOpen,
         TabKind::Settings => LucideIcon::Settings,
+        TabKind::Onboarding => LucideIcon::Sparkles,
     }
 }
 
 impl WorkspaceApp {
+    fn render_tab_bar_icon(
+        &self,
+        kind: &TabKind,
+        icon_color: Rgba,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let size = self.tokens.metrics.tab_icon_size;
+        if *kind == TabKind::Onboarding {
+            let icon_source = crate::app_icon::app_icon_trimmed_source_sized(
+                self.settings_store.settings().appearance.app_icon,
+                size,
+            );
+            let radius = (size * 0.22).round().max(2.5);
+            return div()
+                .size(px(size))
+                .relative()
+                .flex_none()
+                .rounded(px(radius))
+                .overflow_hidden()
+                .child(
+                    gpui::img(icon_source)
+                        .size(px(size))
+                        .object_fit(ObjectFit::Contain),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(radius))
+                        .border_1()
+                        .border_color(rgba((self.tokens.ui.border << 8) | 0x66)),
+                )
+                .into_any_element();
+        }
+        Self::render_lucide_icon(tab_kind_icon(self, kind, cx), size, icon_color)
+    }
+
+    pub(super) fn tab_reconnect_controls_width(
+        &self,
+        job: &ReconnectProgress,
+        window: &Window,
+    ) -> f32 {
+        let phases_width =
+            TAB_RECONNECT_PHASES.len() as f32 * 4.0 + (TAB_RECONNECT_PHASES.len() - 1) as f32 * 2.0;
+        12.0 + phases_width
+            + self.tab_text_width(
+                &tab_reconnect_phase_text(job),
+                self.tokens.metrics.ui_text_2xs,
+                window,
+            )
+            + self.tokens.metrics.tab_close_button_size
+            + 3.0 * 4.0
+    }
+
     fn render_skip_future_ssh_close_confirmations(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .w_full()
@@ -57,6 +133,7 @@ impl WorkspaceApp {
             .child(
                 checkbox(
                     &self.tokens,
+                    "skip-ssh-close-confirmation",
                     self.i18n.t("common.actions.do_not_ask_again"),
                     self.skip_future_ssh_close_confirmations,
                 )
@@ -72,11 +149,13 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn render_tab_bar(
-        &self,
+        &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let has_window_background = self.window_background_preferences().is_some();
+        let strip_bg = theme.shell_bg();
         let bar = div()
             .h(px(self.tokens.metrics.tabbar_height))
             .flex()
@@ -85,8 +164,15 @@ impl WorkspaceApp {
             .relative()
             .overflow_hidden()
             .border_b_1()
-            .border_color(rgb(theme.border))
-            .bg(self.workspace_chrome_background(theme.bg));
+            .border_color(self.workspace_chrome_divider())
+            .bg(if has_window_background {
+                rgba(
+                    (strip_bg << 8)
+                        | oxideterm_gpui_ui::theme_glass_card_background_alpha(&self.tokens),
+                )
+            } else {
+                rgb(strip_bg)
+            });
 
         // Tauri's scroll container measures the full inline-flex tab row as
         // scrollWidth. GPUI's ScrollHandle computes max_offset from direct
@@ -96,6 +182,7 @@ impl WorkspaceApp {
         // still measures and applies the offset without GPUI boundary overscroll.
         let mut scroll_viewport = div()
             .id("workspace-tab-scroll-viewport")
+            .debug_selector(|| "workspace-tab-scroll-viewport".into())
             .h_full()
             .flex_1()
             .min_w(px(0.0))
@@ -106,94 +193,55 @@ impl WorkspaceApp {
             .pl(px(self.tokens.metrics.tabbar_leading_offset))
             .overflow_hidden()
             .track_scroll(&self.main_window_tabs.scroll_handle)
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.handle_tabbar_scroll(event, window, cx);
             }));
 
-        let returning_placeholder = self.detached_tab_return_placeholder(cx);
-        let returning_tab = returning_placeholder.and_then(|placeholder| {
-            self.tab_by_id(placeholder.tab_id, cx).map(|tab| {
-                (
-                    tab.id,
-                    tab.kind.clone(),
-                    self.tab_display_title(tab),
-                    self.tab_visual_width(tab),
-                )
-            })
-        });
-        let outside_main_tabs = self.tab_host.read(cx).outside_main_tab_ids();
         let tabs_with_unread_terminal_output =
             self.tab_host.read(cx).unread_terminal_output_tab_ids();
         let active_tab_id = self.active_tab_id(cx);
-        let mut live_tabs = self
-            .tabs(cx)
-            .iter()
-            .enumerate()
-            .filter(|(_, tab)| !outside_main_tabs.contains(&tab.id))
-            .map(|(tab_index, tab)| {
-                let tab_id = tab.id;
-                let tab_width = self.tab_visual_width(tab);
-                let reconnect_node_id = self.reconnect_node_id_for_tab(tab, cx);
-                let reconnect_job = reconnect_node_id.as_ref().and_then(|node_id| {
-                    self.workspace_runtime
-                        .read(cx)
-                        .reconnect_active_progress(node_id)
-                });
-                let icon = tab_kind_icon(self, &tab.kind, cx);
-                let tab_text = self.tab_display_title(tab);
-                (
-                    tab_index,
-                    tab_id,
-                    tab_width,
-                    reconnect_node_id,
-                    reconnect_job,
-                    icon,
-                    tab_text,
-                )
-            })
-            .collect::<Vec<_>>()
-            .into_iter();
-        let live_tab_count = live_tabs.len();
-        let visual_tab_count = live_tab_count
-            + self.main_window_tabs.exiting_tabs.len()
-            + usize::from(returning_tab.is_some());
+        let layout = self.tab_strip_layout(window, cx);
+        self.scroll_reordering_tab(&layout, window, cx);
+        if !self.main_window_tabs.exiting_tabs.is_empty() {
+            window.request_animation_frame();
+        }
+        let live_tab_count = self.main_tabs(cx).count();
+        let insertion_slot = self.main_window_tabs.drag.as_ref().and_then(|drag| {
+            (drag.mode == TabDragMode::Reorder
+                && super::navigation::tab_reorder_target_visible_index(
+                    drag.from_index,
+                    drag.drop_target_index,
+                ) != drag.from_index)
+                .then_some(drag.drop_target_index)
+        });
         let mut visible_tab_index = 0;
-        let mut placeholder_rendered = false;
-        for visual_index in 0..visual_tab_count {
-            if let Some(exiting) = self
-                .main_window_tabs
-                .exiting_tabs
-                .iter()
-                .find(|exiting| exiting.visual_index == visual_index)
-            {
+        for item in layout.items {
+            if let TabStripItemKind::Exiting(index) = item.kind {
+                let exiting = &self.main_window_tabs.exiting_tabs[index];
                 scroll_viewport =
-                    scroll_viewport.child(self.render_exiting_tab_visual(exiting, cx));
+                    scroll_viewport.child(self.render_exiting_tab_visual(exiting, item.width, cx));
                 continue;
             }
-            if !placeholder_rendered
-                && returning_placeholder
-                    .is_some_and(|placeholder| placeholder.visible_index == visible_tab_index)
-                && let Some((tab_id, tab_kind, tab_title, tab_width)) = returning_tab.as_ref()
-            {
-                scroll_viewport =
-                    scroll_viewport.child(self.render_detached_return_tab_placeholder(
-                        *tab_id, tab_kind, tab_title, *tab_width, cx,
-                    ));
-                placeholder_rendered = true;
-                continue;
-            }
-            let Some((
-                tab_index,
-                tab_id,
-                tab_width,
-                reconnect_node_id,
-                reconnect_job,
-                icon,
-                tab_text,
-            )) = live_tabs.next()
-            else {
+            let Some(tab) = self.tab_by_id(item.tab_id, cx) else {
                 continue;
             };
+            let tab_id = tab.id;
+            let tab_width = item.width;
+            let tab_text = self.tab_display_title(tab);
+            if item.kind == TabStripItemKind::Returning {
+                scroll_viewport =
+                    scroll_viewport.child(self.render_detached_return_tab_placeholder(
+                        tab_id, &tab.kind, &tab_text, tab_width, cx,
+                    ));
+                continue;
+            }
+            let tab_index = self.tab_index_by_id(tab_id, cx).unwrap();
+            let reconnect_node_id = self.reconnect_node_id_for_tab(tab, cx);
+            let reconnect_job = reconnect_node_id.as_ref().and_then(|node_id| {
+                self.workspace_runtime
+                    .read(cx)
+                    .reconnect_active_progress(node_id)
+            });
             let current_visible_index = visible_tab_index;
             visible_tab_index += 1;
             let active = Some(tab_id) == active_tab_id;
@@ -201,16 +249,11 @@ impl WorkspaceApp {
             let drag_state = self.main_window_tabs.drag.as_ref();
             let drag_active = drag_state.is_some_and(|drag| drag.active);
             let is_being_dragged = drag_state.is_some_and(|drag| drag.tab_id == tab_id);
-            let show_drop_indicator = drag_state.is_some_and(|drag| {
-                drag.active
-                    && drag.mode == TabDragMode::Reorder
-                    && drag.drop_target_index == current_visible_index
-                    && super::navigation::tab_reorder_target_visible_index(
-                        drag.from_index,
-                        drag.drop_target_index,
-                    ) != drag.from_index
-            });
+            let after_last = insertion_slot == Some(live_tab_count)
+                && current_visible_index + 1 == live_tab_count;
             let show_reconnect_progress = reconnect_job.is_some();
+            let hide_close_button = show_reconnect_progress
+                || (tab.kind == TabKind::Onboarding && self.onboarding_disclaimer_locked());
             let tab_tooltip_label = tab_text.clone();
             let tab_tooltip_id = format!("workspace-tab-title-{}", tab_id.0);
             let middle_click_tooltip_id = tab_tooltip_id.clone();
@@ -224,11 +267,10 @@ impl WorkspaceApp {
             };
             let tab_element = div()
                 .id(("workspace-tab", tab_id.0))
+                .debug_selector(move || format!("workspace-tab-{}", tab_id.0))
                 .h_full()
                 .flex_none()
                 .w(px(tab_width))
-                .min_w(px(self.tokens.metrics.tab_min_width))
-                .max_w(px(self.tokens.metrics.tab_max_width))
                 .px(px(self.tokens.metrics.tab_padding_x))
                 .relative()
                 .flex()
@@ -239,13 +281,12 @@ impl WorkspaceApp {
                 .border_color(if show_reconnect_progress {
                     rgb(theme.warning)
                 } else {
-                    rgb(theme.border)
+                    self.workspace_chrome_divider()
                 })
-                .bg(self.workspace_chrome_background(if active {
-                    theme.bg_panel
-                } else {
-                    theme.bg
-                }))
+                .bg(self.workspace_tab_background(active))
+                .when(!active, |tab| {
+                    tab.hover(|style| style.bg(rgb(theme.bg_hover)))
+                })
                 .text_color(tab_text_color)
                 .opacity(if is_being_dragged && drag_active {
                     0.5
@@ -291,17 +332,20 @@ impl WorkspaceApp {
                         this.clear_workspace_tooltip(&tab_tooltip_id, cx);
                     }
                 }))
-                .when(show_drop_indicator, |tab| {
-                    tab.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .bottom_0()
-                            .w(px(2.0))
-                            .bg(rgb(theme.accent)),
-                    )
-                })
+                .when(
+                    insertion_slot == Some(current_visible_index) || after_last,
+                    |tab| {
+                        tab.child(
+                            div()
+                                .absolute()
+                                .when_else(after_last, |line| line.right_0(), |line| line.left_0())
+                                .top_0()
+                                .bottom_0()
+                                .w(px(2.0))
+                                .bg(rgb(theme.accent)),
+                        )
+                    },
+                )
                 .when(active || show_reconnect_progress, |tab| {
                     tab.child(
                         div()
@@ -317,15 +361,13 @@ impl WorkspaceApp {
                             })),
                     )
                 })
-                .child(Self::render_lucide_icon(
-                    icon,
-                    self.tokens.metrics.tab_icon_size,
-                    tab_text_color,
-                ))
+                .child(self.render_tab_bar_icon(&tab.kind, tab_text_color, cx))
                 .child(
                     div()
+                        .id(("workspace-tab-title", tab_id.0))
+                        .debug_selector(move || format!("workspace-tab-title-{}", tab_id.0))
                         .flex_1()
-                        .truncate()
+                        .whitespace_nowrap()
                         .text_size(px(self.tokens.metrics.tab_font_size))
                         .child(tab_text),
                 )
@@ -335,7 +377,7 @@ impl WorkspaceApp {
                         tab.child(self.render_tab_reconnect_indicator(&job, node_id, cx))
                     },
                 )
-                .when(!show_reconnect_progress, |tab| {
+                .when(!hide_close_button, |tab| {
                     tab.child(
                         div()
                             .size(px(self.tokens.metrics.tab_close_button_size))
@@ -361,34 +403,17 @@ impl WorkspaceApp {
                             ),
                     )
                 });
-            scroll_viewport = scroll_viewport.child(oxideterm_gpui_ui::motion::horizontal_reveal(
+            scroll_viewport = scroll_viewport.child(oxideterm_gpui_ui::motion::slide_fade_in_x(
                 &self.tokens,
                 ("workspace-tab-open", tab_id.0),
-                // Keep the content at full width while the clipping viewport
-                // animates as the scroll area's direct flex child.
                 div()
                     .w(px(tab_width))
                     .h_full()
                     .flex_none()
                     .child(tab_element),
-                tab_width,
-                true,
+                -12.0,
+                oxideterm_gpui_ui::motion::MotionDuration::Control,
             ));
-        }
-
-        let show_trailing_drop_indicator =
-            self.main_window_tabs.drag.as_ref().is_some_and(|drag| {
-                drag.active
-                    && drag.mode == TabDragMode::Reorder
-                    && drag.drop_target_index == live_tab_count
-                    && super::navigation::tab_reorder_target_visible_index(
-                        drag.from_index,
-                        drag.drop_target_index,
-                    ) != drag.from_index
-            });
-        if show_trailing_drop_indicator {
-            scroll_viewport =
-                scroll_viewport.child(div().w(px(2.0)).h_full().flex_none().bg(rgb(theme.accent)));
         }
 
         // Only the trailing filler is draggable. Do not mark the tabbar parent
@@ -398,9 +423,28 @@ impl WorkspaceApp {
         scroll_viewport = scroll_viewport
             .child(self.render_window_drag_region("workspace-tabbar-drag-region", cx));
 
-        bar.child(scroll_viewport)
+        let bar = bar
+            .child(scroll_viewport)
             .child(self.render_tabbar_scrollbar(window, cx))
-            .into_any_element()
+            .into_any_element();
+        if has_window_background {
+            oxideterm_gpui_ui::surface::tab_surface(&self.tokens, bar)
+        } else {
+            bar
+        }
+    }
+
+    fn workspace_tab_background(&self, active: bool) -> Rgba {
+        if !active && self.window_background_preferences().is_some() {
+            // The strip owns the idle fill; only the selected tab adds a surface.
+            rgba(0x00000000)
+        } else {
+            self.workspace_chrome_background(if active {
+                self.tokens.ui.shell_active_tab_bg()
+            } else {
+                self.tokens.ui.shell_bg()
+            })
+        }
     }
 
     fn render_detached_return_tab_placeholder(
@@ -425,15 +469,11 @@ impl WorkspaceApp {
             .border_color(rgba((accent << 8) | 0x88))
             .bg(rgba((accent << 8) | 0x18))
             .text_color(rgba((theme.text << 8) | 0xcc))
-            .child(Self::render_lucide_icon(
-                tab_kind_icon(self, tab_kind, cx),
-                self.tokens.metrics.tab_icon_size,
-                rgba((accent << 8) | 0xcc),
-            ))
+            .child(self.render_tab_bar_icon(tab_kind, rgba((accent << 8) | 0xcc), cx))
             .child(
                 div()
                     .flex_1()
-                    .truncate()
+                    .whitespace_nowrap()
                     .text_size(px(self.tokens.metrics.tab_font_size))
                     .child(tab_title.to_string()),
             )
@@ -601,6 +641,7 @@ impl WorkspaceApp {
     fn render_exiting_tab_visual(
         &self,
         exiting: &ExitingTabVisual,
+        width: f32,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
@@ -614,12 +655,8 @@ impl WorkspaceApp {
             .items_center()
             .gap(px(self.tokens.metrics.tab_gap))
             .border_r_1()
-            .border_color(rgb(theme.border))
-            .bg(self.workspace_chrome_background(if exiting.was_active {
-                theme.bg_panel
-            } else {
-                theme.bg
-            }))
+            .border_color(self.workspace_chrome_divider())
+            .bg(self.workspace_tab_background(exiting.was_active))
             .text_color(rgb(if exiting.was_active {
                 theme.text
             } else {
@@ -636,19 +673,19 @@ impl WorkspaceApp {
                         .bg(rgb(theme.accent)),
                 )
             })
-            .child(Self::render_lucide_icon(
-                tab_kind_icon(self, &exiting.kind, cx),
-                self.tokens.metrics.tab_icon_size,
+            .child(self.render_tab_bar_icon(
+                &exiting.kind,
                 rgb(if exiting.was_active {
                     theme.text
                 } else {
                     theme.text_muted
                 }),
+                cx,
             ))
             .child(
                 div()
                     .flex_1()
-                    .truncate()
+                    .whitespace_nowrap()
                     .text_size(px(self.tokens.metrics.tab_font_size))
                     .child(exiting.title.clone()),
             )
@@ -657,13 +694,22 @@ impl WorkspaceApp {
                 self.tokens.metrics.tab_close_icon_size,
                 rgb(theme.text_muted),
             ));
-        oxideterm_gpui_ui::motion::horizontal_reveal(
-            &self.tokens,
-            ("workspace-tab-exit", exiting.tab_id.0),
-            tab,
-            exiting.width,
-            false,
-        )
+        let visibility =
+            exiting.exit_visibility(cx.background_executor().now(), self.tokens.motion.enabled);
+        let content_opacity = (visibility * 1.45).clamp(0.0, 1.0);
+        // The strip and the clipping viewport consume the same animated width, while
+        // inner text/icons clear earlier so labels never crush against the edge.
+        let tab_id = exiting.tab_id;
+        div()
+            .id(("workspace-tab-exit", exiting.tab_id.0))
+            .debug_selector(move || format!("workspace-tab-exit-{}", tab_id.0))
+            .h_full()
+            .w(px(width))
+            .flex_none()
+            .overflow_hidden()
+            .opacity(visibility)
+            .child(tab.opacity(content_opacity))
+            .into_any_element()
     }
 
     pub(in crate::workspace) fn render_node_disconnect_confirm_dialog(
@@ -708,6 +754,63 @@ impl WorkspaceApp {
         )
     }
 
+    pub(in crate::workspace) fn render_remove_session_nodes_confirm_dialog(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(snapshot) = self.overlay.read(cx).confirm_snapshot() else {
+            return div().into_any_element();
+        };
+        let WorkspaceOverlayConfirmKind::RemoveSessionNodes { node_ids, .. } = &snapshot.kind
+        else {
+            return div().into_any_element();
+        };
+        let body = self
+            .i18n
+            .t("sessions.remove.body")
+            .replace("{{count}}", &node_ids.len().to_string());
+        let description = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .child(body)
+            .child(
+                div()
+                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .child(self.i18n.t("sessions.remove.warning")),
+            )
+            .into_any_element();
+        oxideterm_gpui_ui::confirm::confirm_dialog_with_focus_motion(
+            &self.tokens,
+            "remove-session-nodes-confirm-motion",
+            snapshot.phase,
+            ConfirmDialogView {
+                variant: ConfirmDialogVariant::Danger,
+                title: div()
+                    .child(self.i18n.t("sessions.remove.title"))
+                    .into_any_element(),
+                description: Some(description),
+                cancel_label: div()
+                    .child(self.i18n.t("common.actions.cancel"))
+                    .into_any_element(),
+                confirm_label: div()
+                    .child(self.i18n.t("sessions.selection.remove"))
+                    .into_any_element(),
+            },
+            snapshot.focused_action,
+            cx.listener(|this, _event, _window, cx| {
+                this.cancel_node_disconnect_confirm(cx);
+                cx.stop_propagation();
+            }),
+            cx.listener(|this, _event, window, cx| {
+                this.confirm_remove_session_nodes_confirm(window, cx);
+                cx.stop_propagation();
+            }),
+        )
+    }
+
     pub(in crate::workspace) fn render_tab_close_confirm_dialog(
         &self,
         cx: &mut Context<Self>,
@@ -716,6 +819,7 @@ impl WorkspaceApp {
             return div().into_any_element();
         };
         let (title_key, description_key, other_tab_count) = match &snapshot.confirm {
+            TabCloseConfirm::ApplicationQuit => ("menu.quit", Some("menu.confirm_quit"), None),
             TabCloseConfirm::Single { .. } => (
                 "tabbar.confirm_close_terminal_title",
                 Some("tabbar.confirm_close_terminal_desc"),
@@ -782,9 +886,9 @@ impl WorkspaceApp {
         )
     }
 
-    fn reconnect_node_id_for_tab(&self, tab: &Tab, cx: &App) -> Option<NodeId> {
+    pub(super) fn reconnect_node_id_for_tab(&self, tab: &Tab, cx: &App) -> Option<NodeId> {
         match tab.kind {
-            TabKind::SshTerminal => {
+            TabKind::SshTerminal | TabKind::LocalTerminal => {
                 if let Some(active_pane_id) = tab.active_pane_id
                     && let Some(session_id) = tab
                         .root_pane
@@ -848,17 +952,13 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let phase_label = reconnect_phase_label(&job.status);
-        let phase_text = if job.attempt > 1 {
-            format!("{phase_label} {}/{}", job.attempt, job.max_attempts)
-        } else {
-            phase_label.to_string()
-        };
+        let phase_text = tab_reconnect_phase_text(job);
         div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(4.0))
-            .text_size(px(10.0))
+            .text_size(px(self.tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.warning))
             .child(Self::render_lucide_icon(
                 LucideIcon::RefreshCw,
@@ -866,7 +966,7 @@ impl WorkspaceApp {
                 rgb(theme.warning),
             ))
             .child(self.render_reconnect_phase_strip(job))
-            .child(div().max_w(px(72.0)).truncate().child(phase_text))
+            .child(div().whitespace_nowrap().child(phase_text))
             .child(
                 div()
                     .id((
@@ -917,21 +1017,11 @@ impl WorkspaceApp {
     }
 
     fn render_reconnect_phase_strip(&self, job: &ReconnectProgress) -> AnyElement {
-        let phases = [
-            ReconnectPhase::Snapshot,
-            ReconnectPhase::GracePeriod,
-            ReconnectPhase::SshConnect,
-            ReconnectPhase::AwaitTerminal,
-            ReconnectPhase::RestoreForwards,
-            ReconnectPhase::ResumeTransfers,
-            ReconnectPhase::RestoreIde,
-            ReconnectPhase::Verify,
-        ];
         div()
             .flex()
             .items_center()
             .gap(px(2.0))
-            .children(phases.into_iter().map(|phase| {
+            .children(TAB_RECONNECT_PHASES.into_iter().map(|phase| {
                 let result = job
                     .phase_history
                     .iter()
@@ -959,14 +1049,14 @@ impl WorkspaceApp {
         available_width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        const WELCOME_CONTENT_MAX_WIDTH: f32 = 920.0;
+        const WELCOME_CONTENT_MAX_WIDTH: f32 = 860.0;
 
         let theme = self.tokens.ui;
-        let stacked = welcome_layout_is_stacked(available_width);
+        let compact = welcome_layout_is_compact(available_width);
         div()
             .size_full()
-            // Match both sidebars at the top-level content layer. Fixed tab
-            // chrome keeps its stronger tint independently for readability.
+            // Keep the start page on the primary workspace canvas while light
+            // themes recess peripheral shell bars to `shell_bg()`.
             .bg(self.workspace_sidebar_background(theme.bg))
             .text_color(rgb(theme.text_muted))
             .font_family(settings_ui_font_family(
@@ -985,20 +1075,19 @@ impl WorkspaceApp {
                             .flex_col()
                             .items_center()
                             .justify_center()
-                            .px(px(24.0))
-                            .py(px(24.0))
+                            .px(px(WELCOME_PAGE_PADDING))
+                            .pt(px(28.0))
+                            .pb(px(48.0))
                             .child(
                                 div()
                                     .w_full()
-                                    // Leave enough room for all four localized shortcut hints
-                                    // while retaining wrapping in genuinely narrow windows.
                                     .max_w(px(WELCOME_CONTENT_MAX_WIDTH))
                                     .flex()
                                     .flex_col()
-                                    .items_center()
-                                    .gap(px(16.0))
+                                    .items_start()
+                                    .gap(px(22.0))
                                     .child(self.render_welcome_header())
-                                    .child(self.render_welcome_workbench(stacked, cx))
+                                    .child(self.render_welcome_workbench(compact, cx))
                                     .child(self.render_welcome_shortcuts()),
                             ),
                     ),
@@ -1018,149 +1107,86 @@ impl WorkspaceApp {
             if !self.sidebar_collapsed {
                 available_width -= self.sidebar_panel_width();
             }
-            if self.context_sidebar_visible() {
-                available_width -= self.ai_entity.read(cx).chat_ui().sidebar_width;
-            }
+            available_width -= self.context_sidebar_occupied_width(cx);
         }
         available_width.max(self.tokens.metrics.min_main_width)
     }
 
     fn render_welcome_header(&self) -> AnyElement {
+        let theme = self.tokens.ui;
         div()
             .w_full()
+            .pb(px(18.0))
+            .border_b_1()
+            .border_color(rgba((theme.border << 8) | 0x66))
             .flex()
             .flex_col()
-            .items_center()
-            // Separate the brand statement from the operational surfaces below.
-            .pb(px(12.0))
+            .items_start()
             .child(self.render_welcome_brand())
             .into_any_element()
     }
 
     fn render_welcome_brand(&self) -> AnyElement {
-        const BRAND_ICON_SIZE: f32 = 84.0;
-        const BRAND_GLOW_BG_ALPHA: u32 = 0x02;
-        const BRAND_GLOW_INNER_ALPHA: u32 = 0x12;
-        const BRAND_GLOW_OUTER_ALPHA: u32 = 0x08;
-        const BRAND_CARET_GLOW_ALPHA: u32 = 0x4d;
-
         let theme = self.tokens.ui;
-        let icon_path = crate::app_icon::app_icon_variant_resource_path(
+        let wordmark_size = self.tokens.metrics.welcome_wordmark_font_size;
+        let icon_source = crate::app_icon::app_icon_trimmed_source_sized(
             self.settings_store.settings().appearance.app_icon,
+            WELCOME_BRAND_BADGE_SIZE,
         );
-        let brand_glow = vec![
-            gpui::BoxShadow {
-                inset: false,
-                color: rgba((theme.accent << 8) | BRAND_GLOW_INNER_ALPHA).into_color(),
-                offset: gpui::point(px(0.0), px(0.0)),
-                blur_radius: px(40.0),
-                spread_radius: px(0.0),
-            },
-            gpui::BoxShadow {
-                inset: false,
-                color: rgba((theme.accent << 8) | BRAND_GLOW_OUTER_ALPHA).into_color(),
-                offset: gpui::point(px(0.0), px(0.0)),
-                blur_radius: px(80.0),
-                spread_radius: px(0.0),
-            },
-        ];
-        let caret_glow = vec![gpui::BoxShadow {
-            inset: false,
-            color: rgba((theme.accent << 8) | BRAND_CARET_GLOW_ALPHA).into_color(),
-            offset: gpui::point(px(0.0), px(0.0)),
-            blur_radius: px(14.0),
-            spread_radius: px(0.0),
-        }];
+        // Trimmed icons start right at the squircle edge so x=0 aligns with the
+        // workbench columns below, while the subtle border and card shadow keep
+        // white squircle variants legible against light canvases.
+        let badge = oxideterm_gpui_ui::theme_card_surface_shadow(
+            div()
+                .size(px(WELCOME_BRAND_BADGE_SIZE))
+                .relative()
+                .flex_none()
+                .rounded(px(WELCOME_BRAND_BADGE_RADIUS))
+                .child(
+                    gpui::img(icon_source)
+                        .size(px(WELCOME_BRAND_BADGE_SIZE))
+                        .object_fit(ObjectFit::Contain),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(WELCOME_BRAND_BADGE_RADIUS))
+                        .border_1()
+                        .border_color(rgba((theme.border << 8) | 0x80)),
+                ),
+            &self.tokens,
+        );
 
-        div()
-            .flex()
-            .items_center()
-            .gap(px(28.0))
-            // Reuse the active runtime icon variant selected in Appearance settings.
-            .child(
-                gpui::img(icon_path)
-                    .size(px(BRAND_ICON_SIZE))
-                    .object_fit(ObjectFit::Contain),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .items_center()
-                            .py(px(2.0))
-                            // GPUI does not expose CSS text-shadow; a static shadowed
-                            // backing glow keeps the Tauri brand halo without drawing
-                            // a visible capsule behind the wordmark.
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(px(10.0))
-                                    .left(px(8.0))
-                                    .right(px(8.0))
-                                    .bottom(px(10.0))
-                                    .rounded(px(self.tokens.radii.lg))
-                                    .bg(rgba((theme.accent << 8) | BRAND_GLOW_BG_ALPHA))
-                                    .shadow(brand_glow),
-                            )
-                            .child(
-                                div()
-                                    .relative()
-                                    .flex()
-                                    .items_center()
-                                    // The brand must remain the strongest type in the start-page hierarchy.
-                                    .text_size(px(38.0))
-                                    .line_height(px(42.0))
-                                    .font_weight(gpui::FontWeight::EXTRA_BOLD)
-                                    .text_color(rgb(theme.text))
-                                    .child(self.i18n.t("layout.empty.title"))
-                                    .child(
-                                        div()
-                                            .w(px(2.0))
-                                            .h(px(27.0))
-                                            .ml(px(5.0))
-                                            .rounded(px(self.tokens.radii.active_indicator))
-                                            .bg(rgb(theme.accent))
-                                            .shadow(caret_glow),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_base))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(theme.text))
-                            .child(self.i18n.t("layout.empty.subtitle")),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    fn render_welcome_workbench(&self, stacked: bool, cx: &mut Context<Self>) -> AnyElement {
         div()
             .w_full()
             .flex()
-            .flex_row()
-            .items_stretch()
-            .justify_center()
-            .gap(px(16.0))
-            .when(stacked, |workbench| workbench.flex_col())
-            .when(!stacked, |workbench| workbench.flex_wrap())
-            .child(self.render_welcome_recent_connections(stacked, cx))
-            .child(self.render_welcome_guidance(stacked, cx))
+            .items_center()
+            .gap(px(14.0))
+            .child(badge)
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .text_size(px(wordmark_size))
+                    .line_height(px(wordmark_size + 4.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme.text_heading))
+                    .child(self.i18n.t("layout.empty.title")),
+            )
             .into_any_element()
     }
 
-    fn render_welcome_recent_connections(
-        &self,
-        stacked: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_welcome_workbench(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        welcome_workbench_layout(
+            compact,
+            self.render_welcome_recent_connections(cx),
+            self.render_welcome_guidance(cx),
+        )
+        .into_any_element()
+    }
+
+    fn render_welcome_recent_connections(&self, cx: &mut Context<Self>) -> gpui::Div {
         const RECENT_CONNECTION_LIMIT: usize = 4;
 
         let theme = self.tokens.ui;
@@ -1174,100 +1200,76 @@ impl WorkspaceApp {
             .i18n
             .t("layout.empty.saved_count")
             .replace("{{count}}", &saved_count.to_string());
-        let has_background = self.window_background_preferences().is_some();
-        let mut surface = oxideterm_gpui_ui::semantic_surface(
-            &self.tokens,
-            oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::Inspector)
-                .padding(oxideterm_gpui_ui::SurfacePadding::Normal)
-                .has_background_image(has_background),
-        )
-        // The start page uses borders and fill for grouping; extra elevation
-        // makes the three peer surfaces feel heavier than the brand above.
-        .shadow_none()
-        .min_w(px(360.0))
-        .flex_1()
-        .flex_basis(px(540.0))
-        .when(stacked, |surface| {
-            surface
-                .w_full()
-                .max_w_full()
-                .min_w(px(0.0))
-                .flex_basis(gpui::auto())
-        })
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .child(
+        let mut surface = div().flex().flex_col().gap(px(10.0)).child(
             div()
                 .w_full()
+                .h(px(20.0))
                 .flex()
-                .items_start()
+                .items_center()
                 .justify_between()
-                .gap(px(16.0))
+                .gap(px(12.0))
                 .child(
                     div()
                         .min_w_0()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.0))
-                        .child(
-                            div()
-                                .text_size(px(self.tokens.metrics.ui_text_base))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(theme.text))
-                                .child(self.i18n.t("layout.empty.recent_connections")),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(self.tokens.metrics.ui_text_xs))
-                                .text_color(rgb(theme.text_muted))
-                                .child(self.i18n.t("layout.empty.recent_connections_hint")),
-                        ),
+                        .truncate()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.text_muted))
+                        .child(self.i18n.t("layout.empty.recent_connections")),
                 )
                 .child(
                     div()
                         .flex_none()
-                        .px(px(8.0))
-                        .py(px(3.0))
-                        .rounded_full()
-                        .bg(rgb(theme.bg_sunken))
                         .text_size(px(self.tokens.metrics.ui_text_xs))
                         .text_color(rgb(theme.text_muted))
                         .child(count_label),
                 ),
         );
 
+        let container = div()
+            .w_full()
+            .rounded(px(self.tokens.radii.lg))
+            .border_1()
+            .border_color(rgba((theme.border << 8) | 0x80))
+            .bg(self.workspace_sidebar_background(welcome_card_background(theme)))
+            .overflow_hidden();
+
         if recent.is_empty() {
-            surface = surface.child(self.render_welcome_recent_empty(cx));
+            surface = surface.child(container.child(self.render_welcome_recent_empty(cx)));
         } else {
-            surface = surface.child(
-                div().w_full().flex().flex_col().gap(px(3.0)).children(
-                    recent
-                        .into_iter()
-                        .map(|connection| self.render_welcome_recent_row(connection, cx)),
-                ),
-            );
+            let count = recent.len();
+            let mut list = div().w_full().flex().flex_col();
+            for (index, connection) in recent.into_iter().enumerate() {
+                if index > 0 {
+                    list = list.child(div().h(px(1.0)).bg(rgba((theme.border << 8) | 0x45)));
+                }
+                list = list.child(self.render_welcome_recent_row(
+                    connection,
+                    index == 0,
+                    index + 1 == count,
+                    cx,
+                ));
+            }
+            surface = surface.child(container.child(list));
         }
 
-        surface.into_any_element()
+        surface
     }
 
     fn render_welcome_recent_empty(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.tokens.ui;
         div()
             .w_full()
-            .min_h(px(156.0))
+            .px(px(16.0))
+            .py(px(18.0))
             .flex()
             .flex_col()
             .items_start()
             .justify_center()
             .gap(px(10.0))
-            .border_t_1()
-            .border_color(rgb(theme.border))
             .child(
                 div()
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
                     .text_color(rgb(theme.text_muted))
                     .child(self.i18n.t("layout.empty.recent_connections_empty")),
             )
@@ -1276,14 +1278,14 @@ impl WorkspaceApp {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(theme.accent))
                     .cursor_pointer()
                     .hover(move |row| row.text_color(rgb(theme.accent_hover)))
                     .child(Self::render_lucide_icon(
                         LucideIcon::LayoutList,
-                        15.0,
+                        14.0,
                         rgb(theme.accent),
                     ))
                     .child(self.i18n.t("layout.empty.open_session_manager"))
@@ -1301,160 +1303,45 @@ impl WorkspaceApp {
     fn render_welcome_recent_row(
         &self,
         connection: WelcomeRecentConnection,
+        is_first: bool,
+        is_last: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let metrics = welcome_workbench_metrics(&self.tokens);
+        let inner_radius =
+            oxideterm_gpui_ui::modal::rounded_shell_child_radius(self.tokens.radii.lg);
         let target = connection.target.clone();
-        oxideterm_gpui_ui::entity_list_row(
-            &self.tokens,
-            oxideterm_gpui_ui::EntityListRowOptions::new().compact(),
-            Some(
-                div()
-                    .size(px(30.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(self.tokens.radii.md))
-                    .bg(rgb(theme.bg_sunken))
-                    .child(Self::render_lucide_icon(
-                        self.welcome_recent_icon(connection.kind),
-                        15.0,
-                        rgb(theme.accent),
-                    ))
-                    .into_any_element(),
-            ),
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(self.tokens.metrics.ui_text_sm))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme.text))
-                .child(connection.name)
-                .into_any_element(),
-            Some(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .text_color(rgb(theme.text_muted))
-                    .child(connection.subtitle)
-                    .into_any_element(),
-            ),
-            vec![
-                div()
-                    .text_size(px(11.0))
-                    .text_color(rgb(theme.text_muted))
-                    .child(self.i18n.t(self.welcome_recent_kind_label(connection.kind)))
-                    .into_any_element(),
-            ],
-            vec![Self::render_lucide_icon(
-                LucideIcon::ChevronRight,
-                14.0,
-                rgb(theme.text_muted),
-            )],
-        )
-        .cursor_pointer()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _event, window, cx| {
-                this.open_welcome_recent_target(target.clone(), window, cx);
-                cx.stop_propagation();
-            }),
-        )
-        .into_any_element()
-    }
-
-    fn render_welcome_guidance(&self, stacked: bool, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.tokens.ui;
-        let has_background = self.window_background_preferences().is_some();
-        oxideterm_gpui_ui::semantic_surface(
-            &self.tokens,
-            oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::Inspector)
-                .padding(oxideterm_gpui_ui::SurfacePadding::Normal)
-                .has_background_image(has_background),
-        )
-        .shadow_none()
-        .min_w(px(260.0))
-        .max_w(px(344.0))
-        .flex_1()
-        .flex_basis(px(300.0))
-        .when(stacked, |surface| {
-            surface
-                .w_full()
-                .max_w_full()
-                .min_w(px(0.0))
-                .flex_basis(gpui::auto())
-        })
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(
-            div()
-                .text_size(px(self.tokens.metrics.ui_text_base))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(theme.text))
-                .child(self.i18n.t("layout.empty.get_started")),
-        )
-        // Every destination is a flat peer option inside one semantic surface.
-        .child(self.render_welcome_tool_row(
-            LucideIcon::Plus,
-            "layout.empty.new_connection",
-            "layout.empty.new_connection_hint",
-            WelcomeToolAction::NewConnection,
-            cx,
-        ))
-        .child(self.render_welcome_tool_row(
-            LucideIcon::Terminal,
-            "layout.empty.new_local_terminal",
-            "layout.empty.new_local_terminal_hint",
-            WelcomeToolAction::LocalTerminal,
-            cx,
-        ))
-        .child(self.render_welcome_tool_row(
-            LucideIcon::Download,
-            "layout.empty.import_connections",
-            "layout.empty.import_connections_hint",
-            WelcomeToolAction::ImportConnections,
-            cx,
-        ))
-        .child(self.render_welcome_tool_row(
-            LucideIcon::LayoutList,
-            "layout.empty.open_session_manager",
-            "layout.empty.open_session_manager_hint",
-            WelcomeToolAction::SessionManager,
-            cx,
-        ))
-        .child(self.render_welcome_tool_row(
-            LucideIcon::Cloud,
-            "plugin.cloud_sync.panel_title",
-            "layout.empty.cloud_sync_hint",
-            WelcomeToolAction::CloudSync,
-            cx,
-        ))
-        .into_any_element()
-    }
-
-    fn render_welcome_tool_row(
-        &self,
-        icon: LucideIcon,
-        title_key: &str,
-        description_key: &str,
-        action: WelcomeToolAction,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
         div()
             .w_full()
             .min_w_0()
+            .h(px(metrics.recent_row_height))
+            .px(px(12.0))
+            // GPUI overflow_hidden masks to a rectangle; round edge rows to match the outer card.
+            .when(is_first, |row| row.rounded_t(px(inner_radius)))
+            .when(is_last, |row| row.rounded_b(px(inner_radius)))
             .flex()
             .items_center()
             .gap(px(10.0))
-            .px(px(6.0))
-            .py(px(9.0))
-            .rounded(px(self.tokens.radii.md))
             .cursor_pointer()
-            .hover(move |row| row.bg(rgb(theme.bg_hover)))
-            .child(Self::render_lucide_icon(icon, 17.0, rgb(theme.accent)))
+            .hover(|row| row.bg(self.workspace_sidebar_background(theme.bg_hover)))
+            .child(
+                div()
+                    .size(px(28.0))
+                    .flex_none()
+                    .rounded(px(self.tokens.radii.sm))
+                    .border_1()
+                    .border_color(rgba((theme.border << 8) | 0x66))
+                    .bg(self.workspace_sidebar_background(theme.bg_sunken))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Self::render_lucide_icon(
+                        self.welcome_recent_icon(connection.kind),
+                        14.0,
+                        rgb(theme.text_secondary),
+                    )),
+            )
             .child(
                 div()
                     .min_w_0()
@@ -1464,46 +1351,328 @@ impl WorkspaceApp {
                     .gap(px(2.0))
                     .child(
                         div()
+                            .min_w_0()
                             .truncate()
                             .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .line_height(px(metrics.sm_line_height))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(theme.text))
-                            .child(self.i18n.t(title_key)),
+                            .child(connection.name),
                     )
                     .child(
                         div()
+                            .min_w_0()
                             .truncate()
                             .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .line_height(px(metrics.xs_line_height))
                             .text_color(rgb(theme.text_muted))
-                            .child(self.i18n.t(description_key)),
+                            .child(connection.subtitle),
                     ),
             )
-            .child(Self::render_lucide_icon(
-                LucideIcon::ChevronRight,
-                14.0,
-                rgb(theme.text_muted),
-            ))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .rounded(px(self.tokens.radii.xs))
+                            .border_1()
+                            .border_color(rgba((theme.border << 8) | 0x66))
+                            .bg(self.workspace_sidebar_background(theme.bg_sunken))
+                            .px(px(6.0))
+                            .py(px(1.0))
+                            .font_family(settings_mono_font_family(self.settings_store.settings()))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(self.i18n.t(self.welcome_recent_kind_label(connection.kind))),
+                    )
+                    .child(Self::render_lucide_icon(
+                        LucideIcon::ChevronRight,
+                        13.0,
+                        rgb(theme.text_muted),
+                    )),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event, window, cx| {
-                    match action {
-                        WelcomeToolAction::NewConnection => {
-                            this.open_new_connection_form(window, cx)
-                        }
-                        WelcomeToolAction::LocalTerminal => {
-                            let _ = this.create_local_terminal_tab(window, cx);
-                        }
-                        WelcomeToolAction::ImportConnections => {
-                            this.open_connection_importers_settings(window, cx)
-                        }
-                        WelcomeToolAction::SessionManager => {
-                            this.open_session_manager_tab(window, cx)
-                        }
-                        WelcomeToolAction::CloudSync => this.open_cloud_sync_tab(window, cx),
-                    }
+                    this.open_welcome_recent_target(target.clone(), window, cx);
                     cx.stop_propagation();
                 }),
             )
+            .into_any_element()
+    }
+
+    fn render_welcome_guidance(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.tokens.ui;
+        let metrics = welcome_workbench_metrics(&self.tokens);
+        let primary_actions = [
+            (
+                LucideIcon::Plus,
+                "layout.empty.new_connection",
+                "layout.empty.new_connection_hint",
+                WelcomeToolAction::NewConnection,
+                true,
+            ),
+            (
+                LucideIcon::Terminal,
+                "layout.empty.new_local_terminal",
+                "layout.empty.new_local_terminal_hint",
+                WelcomeToolAction::LocalTerminal,
+                false,
+            ),
+        ];
+        let utility_actions = [
+            (
+                LucideIcon::Download,
+                "layout.empty.import_connections",
+                "layout.empty.import_connections_hint",
+                WelcomeToolAction::ImportConnections,
+            ),
+            (
+                LucideIcon::LayoutList,
+                "layout.empty.open_session_manager",
+                "layout.empty.open_session_manager_hint",
+                WelcomeToolAction::SessionManager,
+            ),
+            (
+                LucideIcon::Cloud,
+                "plugin.cloud_sync.panel_title",
+                "layout.empty.cloud_sync_hint",
+                WelcomeToolAction::CloudSync,
+            ),
+        ];
+
+        let mut utility_list = div()
+            .w_full()
+            .rounded(px(self.tokens.radii.lg))
+            .border_1()
+            .border_color(rgba((theme.border << 8) | 0x80))
+            .bg(self.workspace_sidebar_background(welcome_card_background(theme)))
+            .overflow_hidden()
+            .flex()
+            .flex_col();
+        let utility_count = utility_actions.len();
+        for (index, (icon, title_key, desc_key, action)) in utility_actions.into_iter().enumerate()
+        {
+            if index > 0 {
+                utility_list =
+                    utility_list.child(div().h(px(1.0)).bg(rgba((theme.border << 8) | 0x45)));
+            }
+            utility_list = utility_list.child(self.render_welcome_utility_row(
+                icon,
+                title_key,
+                desc_key,
+                action,
+                index == 0,
+                index + 1 == utility_count,
+                cx,
+            ));
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div().w_full().h(px(20.0)).flex().items_center().child(
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.text_muted))
+                        .child(self.i18n.t("layout.empty.get_started")),
+                ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(metrics.guidance_stack_gap))
+                    .child(div().w_full().grid().grid_cols(2).gap(px(10.0)).children(
+                        primary_actions.into_iter().map(
+                            |(icon, title_key, desc_key, action, primary)| {
+                                self.render_welcome_primary_tile(
+                                    icon, title_key, desc_key, action, primary, cx,
+                                )
+                            },
+                        ),
+                    ))
+                    .child(utility_list),
+            )
+    }
+
+    fn render_welcome_primary_tile(
+        &self,
+        icon: LucideIcon,
+        title_key: &str,
+        description_key: &str,
+        action: WelcomeToolAction,
+        primary: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let metrics = welcome_workbench_metrics(&self.tokens);
+        let card = div()
+            .w_full()
+            .min_w_0()
+            .h(px(metrics.primary_tile_height))
+            .rounded(px(self.tokens.radii.lg))
+            .border_1()
+            .border_color(if primary {
+                rgba((theme.accent << 8) | 0x80)
+            } else {
+                rgba((theme.border << 8) | 0x80)
+            })
+            .bg(self.workspace_sidebar_background(welcome_card_background(theme)))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .hover(|tile| tile.bg(self.workspace_sidebar_background(theme.bg_hover)))
+            .cursor_pointer()
+            .child(
+                div()
+                    .size(px(28.0))
+                    .flex_none()
+                    .rounded(px(self.tokens.radii.sm))
+                    .when(!primary, |badge| {
+                        badge
+                            .border_1()
+                            .border_color(rgba((theme.border << 8) | 0x66))
+                            .bg(self.workspace_sidebar_background(theme.bg_sunken))
+                    })
+                    .when(primary, |badge| badge.bg(rgb(theme.accent)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Self::render_lucide_icon(
+                        icon,
+                        15.0,
+                        rgb(if primary {
+                            theme.accent_text
+                        } else {
+                            theme.text
+                        }),
+                    )),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .line_height(px(metrics.sm_line_height))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme.text))
+                    .child(self.i18n.t(title_key)),
+            );
+
+        self.bind_welcome_tool_action(card, title_key, description_key, action, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_welcome_utility_row(
+        &self,
+        icon: LucideIcon,
+        title_key: &str,
+        description_key: &str,
+        action: WelcomeToolAction,
+        is_first: bool,
+        is_last: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let metrics = welcome_workbench_metrics(&self.tokens);
+        let inner_radius =
+            oxideterm_gpui_ui::modal::rounded_shell_child_radius(self.tokens.radii.lg);
+        let row = div()
+            .w_full()
+            .min_w_0()
+            .h(px(metrics.utility_row_height))
+            .px(px(12.0))
+            .when(is_first, |row| row.rounded_t(px(inner_radius)))
+            .when(is_last, |row| row.rounded_b(px(inner_radius)))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .hover(|row| row.bg(self.workspace_sidebar_background(theme.bg_hover)))
+            .cursor_pointer()
+            .child(Self::render_lucide_icon(icon, 14.0, rgb(theme.text_muted)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .line_height(px(metrics.sm_line_height))
+                    .text_color(rgb(theme.text))
+                    .child(self.i18n.t(title_key)),
+            )
+            .child(Self::render_lucide_icon(
+                LucideIcon::ChevronRight,
+                13.0,
+                rgb(theme.text_muted),
+            ));
+
+        self.bind_welcome_tool_action(row, title_key, description_key, action, cx)
+    }
+
+    fn bind_welcome_tool_action(
+        &self,
+        element: gpui::Div,
+        title_key: &str,
+        description_key: &str,
+        action: WelcomeToolAction,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tooltip_id = format!("welcome-action-{title_key}");
+        element
+            .id(tooltip_id.clone())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener({
+                    let tooltip_id = tooltip_id.clone();
+                    move |this, _event, window, cx| {
+                        this.clear_workspace_tooltip(&tooltip_id, cx);
+                        match action {
+                            WelcomeToolAction::NewConnection => {
+                                this.open_new_connection_form(window, cx)
+                            }
+                            WelcomeToolAction::LocalTerminal => {
+                                let _ = this.create_local_terminal_tab(window, cx);
+                            }
+                            WelcomeToolAction::ImportConnections => {
+                                this.open_connection_importers_settings(window, cx)
+                            }
+                            WelcomeToolAction::SessionManager => {
+                                this.open_session_manager_tab(window, cx)
+                            }
+                            WelcomeToolAction::CloudSync => this.open_cloud_sync_tab(window, cx),
+                        }
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener({
+                let tooltip_id = tooltip_id.clone();
+                let description = self.i18n.t(description_key);
+                move |this, event: &MouseMoveEvent, _window, cx| {
+                    this.queue_workspace_tooltip(
+                        tooltip_id.clone(),
+                        description.clone(),
+                        f32::from(event.position.x) + 12.0,
+                        f32::from(event.position.y) + 16.0,
+                        cx,
+                    );
+                }
+            }))
+            .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                if !*hovered {
+                    this.clear_workspace_tooltip(&tooltip_id, cx);
+                }
+            }))
             .into_any_element()
     }
 
@@ -1513,9 +1682,7 @@ impl WorkspaceApp {
             WelcomeRecentKind::Serial => LucideIcon::Radio,
             WelcomeRecentKind::Telnet => LucideIcon::Terminal,
             WelcomeRecentKind::Mosh => LucideIcon::Wifi,
-            WelcomeRecentKind::Rdp | WelcomeRecentKind::Vnc | WelcomeRecentKind::Spice => {
-                LucideIcon::Monitor
-            }
+            WelcomeRecentKind::Rdp | WelcomeRecentKind::Vnc => LucideIcon::Monitor,
         }
     }
 
@@ -1527,7 +1694,6 @@ impl WorkspaceApp {
             WelcomeRecentKind::Mosh => "terminal.typeMosh",
             WelcomeRecentKind::Rdp => "modals.new_connection.transport_rdp",
             WelcomeRecentKind::Vnc => "modals.new_connection.transport_vnc",
-            WelcomeRecentKind::Spice => "modals.new_connection.transport_spice",
         }
     }
 
@@ -1549,40 +1715,39 @@ impl WorkspaceApp {
     }
 
     fn render_welcome_shortcuts(&self) -> AnyElement {
-        const WELCOME_SHORTCUTS: [(&str, &str); 4] = [
+        const WELCOME_SHORTCUTS: [(&str, &str); 6] = [
             ("app.commandPalette", "command_palette.title"),
             ("app.newConnection", "layout.empty.new_connection"),
             ("app.newTerminal", "layout.empty.new_local_terminal"),
+            ("app.settings", "command_palette.cmd_settings"),
+            ("app.toggleSidebar", "command_palette.cmd_toggle_sidebar"),
             ("app.showShortcuts", "layout.empty.keyboard_shortcuts"),
         ];
 
+        let theme = self.tokens.ui;
         let overrides = &self.settings_store.settings().keybindings.overrides;
-        let has_background = self.window_background_preferences().is_some();
-        oxideterm_gpui_ui::semantic_surface(
-            &self.tokens,
-            oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::Inspector)
-                .padding(oxideterm_gpui_ui::SurfacePadding::Compact)
-                .has_background_image(has_background),
-        )
-        .shadow_none()
-        .w_full()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .justify_center()
-        .gap_x(px(20.0))
-        .gap_y(px(8.0))
-        // Invalid registry entries are omitted instead of showing a shortcut that cannot fire.
-        .children(
-            WELCOME_SHORTCUTS
-                .into_iter()
-                .filter_map(|(action_id, label_key)| {
-                    effective_shortcut_label(action_id, overrides)
-                        .map(|key| self.render_welcome_shortcut(key, label_key))
-                }),
-        )
-        .into_any_element()
+        div()
+            .pt(px(16.0))
+            .w_full()
+            .border_t_1()
+            .border_color(rgba((theme.border << 8) | 0x55))
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_start()
+            .gap_x(px(18.0))
+            .gap_y(px(8.0))
+            // Invalid registry entries are omitted instead of showing a shortcut that cannot fire.
+            .children(
+                WELCOME_SHORTCUTS
+                    .into_iter()
+                    .filter_map(|(action_id, label_key)| {
+                        effective_shortcut_label(action_id, overrides)
+                            .map(|key| self.render_welcome_shortcut(key, label_key))
+                    }),
+            )
+            .into_any_element()
     }
 
     fn render_welcome_shortcut(&self, key: String, label_key: &str) -> AnyElement {
@@ -1594,6 +1759,7 @@ impl WorkspaceApp {
             theme.text_muted
         };
         div()
+            .flex_none()
             .flex()
             .items_center()
             .gap(px(6.0))
@@ -1601,19 +1767,357 @@ impl WorkspaceApp {
             .text_color(rgb(label_color))
             .child(
                 div()
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(self.tokens.radii.md))
+                    .rounded(px(self.tokens.radii.xs))
                     .border_1()
-                    .border_color(rgb(theme.border))
-                    .bg(rgb(theme.bg_panel))
+                    .border_color(rgba((theme.border << 8) | 0x80))
+                    .bg(self.workspace_sidebar_background(welcome_keycap_background(theme)))
+                    .px(px(5.0))
+                    .py(px(1.5))
                     .font_family(settings_mono_font_family(self.settings_store.settings()))
-                    .text_size(px(11.0))
+                    .text_size(px(self.tokens.metrics.ui_text_2xs))
                     .line_height(px(14.0))
                     .text_color(rgb(theme.text))
                     .child(key),
             )
             .child(self.i18n.t(label_key))
             .into_any_element()
+    }
+}
+
+const WELCOME_BRAND_BADGE_SIZE: f32 = 42.0;
+const WELCOME_BRAND_BADGE_RADIUS: f32 = 9.5;
+
+fn welcome_card_background(theme: oxideterm_theme::AppUiColors) -> u32 {
+    if theme.is_light() {
+        theme.bg_panel
+    } else {
+        theme.bg_card
+    }
+}
+
+fn welcome_keycap_background(theme: oxideterm_theme::AppUiColors) -> u32 {
+    if theme.is_light() {
+        theme.bg_sunken
+    } else {
+        theme.bg_card
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct WelcomeWorkbenchMetrics {
+    sm_line_height: f32,
+    xs_line_height: f32,
+    recent_row_height: f32,
+    utility_row_height: f32,
+    guidance_stack_gap: f32,
+    primary_tile_height: f32,
+}
+
+fn welcome_workbench_metrics(tokens: &oxideterm_theme::ThemeTokens) -> WelcomeWorkbenchMetrics {
+    // Explicit row and line heights keep CJK and ASCII labels at identical box
+    // heights and align the full 4-row recent card bottom edge with the right
+    // guidance stack without forcing `< 4` recent rows to stretch.
+    let sm_line_height = (tokens.metrics.ui_text_sm + 5.0).round();
+    let xs_line_height = (tokens.metrics.ui_text_xs + 4.0).round();
+    let recent_row_height = (sm_line_height + 2.0 + xs_line_height + 16.0).max(48.0);
+    let utility_row_height = sm_line_height + 26.0;
+    let guidance_stack_gap = 12.0;
+    let full_recent_card_height = 4.0 * recent_row_height + 5.0;
+    let utility_card_height = 3.0 * utility_row_height + 4.0;
+    let primary_tile_height =
+        (full_recent_card_height - guidance_stack_gap - utility_card_height).max(52.0);
+    WelcomeWorkbenchMetrics {
+        sm_line_height,
+        xs_line_height,
+        recent_row_height,
+        utility_row_height,
+        guidance_stack_gap,
+        primary_tile_height,
+    }
+}
+
+fn welcome_workbench_layout(compact: bool, recent: gpui::Div, guidance: gpui::Div) -> gpui::Div {
+    let container = div()
+        .w_full()
+        .min_w_0()
+        .grid()
+        .grid_cols(if compact { 1 } else { 2 })
+        .items_start()
+        .gap(px(if compact { 22.0 } else { 28.0 }));
+    if compact {
+        container
+            .child(guidance.w_full().min_w_0())
+            .child(recent.w_full().min_w_0())
+    } else {
+        container
+            .child(recent.w_full().min_w_0())
+            .child(guidance.w_full().min_w_0())
+    }
+}
+
+#[cfg(test)]
+mod welcome_layout_tests {
+    use super::*;
+    use gpui::{Render, TestAppContext, size};
+
+    struct WelcomeLayout;
+    impl Render for WelcomeLayout {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().px(px(WELCOME_PAGE_PADDING)).child(
+                welcome_workbench_layout(
+                    welcome_layout_is_compact(f32::from(window.viewport_size().width)),
+                    div()
+                        .child(div().h(px(100.0)))
+                        .debug_selector(|| "recent".into()),
+                    div()
+                        .child(div().h(px(120.0)))
+                        .debug_selector(|| "guidance".into()),
+                )
+                .max_w(px(860.0))
+                .debug_selector(|| "workbench".into()),
+            )
+        }
+    }
+
+    struct WelcomeFullWorkbenchFixture {
+        tokens: oxideterm_theme::ThemeTokens,
+        recent_count: usize,
+    }
+
+    impl Render for WelcomeFullWorkbenchFixture {
+        fn render(&mut self, _window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let metrics = welcome_workbench_metrics(&self.tokens);
+            let sample_rows = [
+                ("家里的主机本地", "lipsc@192.168.31.196:22"),
+                ("rdp://192.168.31.196:3389", "lipsc@192.168.31.196:3389"),
+                ("家里的主机", "lipsc@100.118.61.75:22"),
+                ("lipsc(tailscale)", "lipsc@100.118.61.75:22"),
+            ];
+            let mut recent_list = div().w_full().flex().flex_col();
+            for (index, (name, subtitle)) in
+                sample_rows.into_iter().take(self.recent_count).enumerate()
+            {
+                if index > 0 {
+                    recent_list = recent_list.child(div().h(px(1.0)));
+                }
+                recent_list = recent_list.child(
+                    div()
+                        .w_full()
+                        .h(px(metrics.recent_row_height))
+                        .px(px(12.0))
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                                        .line_height(px(metrics.sm_line_height))
+                                        .child(name),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .line_height(px(metrics.xs_line_height))
+                                        .child(subtitle),
+                                ),
+                        ),
+                );
+            }
+            let recent_col = div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(div().w_full().h(px(20.0)))
+                .child(
+                    div()
+                        .w_full()
+                        .rounded(px(self.tokens.radii.lg))
+                        .border_1()
+                        .overflow_hidden()
+                        .child(recent_list)
+                        .debug_selector(|| "recent-card".into()),
+                )
+                .debug_selector(|| "recent-col".into());
+
+            let mut utility_list = div()
+                .w_full()
+                .rounded(px(self.tokens.radii.lg))
+                .border_1()
+                .overflow_hidden()
+                .flex()
+                .flex_col();
+            for (index, label) in ["导入连接", "会话管理器", "Oxide 云同步"]
+                .into_iter()
+                .enumerate()
+            {
+                if index > 0 {
+                    utility_list = utility_list.child(div().h(px(1.0)));
+                }
+                utility_list = utility_list.child(
+                    div()
+                        .w_full()
+                        .h(px(metrics.utility_row_height))
+                        .px(px(12.0))
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_size(px(self.tokens.metrics.ui_text_sm))
+                                .line_height(px(metrics.sm_line_height))
+                                .child(label),
+                        ),
+                );
+            }
+            let guidance_col = div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(div().w_full().h(px(20.0)))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(metrics.guidance_stack_gap))
+                        .child(
+                            div()
+                                .w_full()
+                                .grid()
+                                .grid_cols(2)
+                                .gap(px(10.0))
+                                .child(div().w_full().h(px(metrics.primary_tile_height)).border_1())
+                                .child(
+                                    div().w_full().h(px(metrics.primary_tile_height)).border_1(),
+                                ),
+                        )
+                        .child(utility_list),
+                )
+                .debug_selector(|| "guidance-col".into());
+
+            div().size_full().px(px(WELCOME_PAGE_PADDING)).child(
+                div()
+                    .w_full()
+                    .max_w(px(860.0))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(22.0))
+                    .child(
+                        div().w_full().pb(px(18.0)).border_b_1().child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap(px(14.0))
+                                .child(
+                                    div()
+                                        .size(px(WELCOME_BRAND_BADGE_SIZE))
+                                        .flex_none()
+                                        .debug_selector(|| "brand-badge".into()),
+                                )
+                                .child(div().child("OxideTerm")),
+                        ),
+                    )
+                    .child(welcome_workbench_layout(false, recent_col, guidance_col)),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn welcome_sections_resize_without_stretching(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| WelcomeLayout);
+        // Exercise side-by-side desktop and stacked compact widths including reverse resize.
+        for (width, compact) in [
+            (1000.0, false),
+            (900.0, false),
+            (870.0, false),
+            (848.0, false),
+            (847.0, true),
+            (800.0, true),
+            (420.0, true),
+            (870.0, false),
+        ] {
+            cx.simulate_resize(size(px(width), px(800.0)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let frame = cx.debug_bounds("workbench").unwrap();
+            let recent = cx.debug_bounds("recent").unwrap();
+            let guidance = cx.debug_bounds("guidance").unwrap();
+            assert_eq!(recent.size.height, px(100.0), "width={width}");
+            assert_eq!(guidance.size.height, px(120.0), "width={width}");
+            if compact {
+                assert_eq!(guidance.origin.x, frame.origin.x, "width={width}");
+                assert_eq!(recent.origin.x, frame.origin.x, "width={width}");
+                assert_eq!(guidance.size.width, frame.size.width, "width={width}");
+                assert_eq!(recent.size.width, frame.size.width, "width={width}");
+                assert_eq!(
+                    recent.origin.y - guidance.bottom(),
+                    px(22.0),
+                    "width={width}"
+                );
+            } else {
+                assert_eq!(recent.origin.x, frame.origin.x, "width={width}");
+                assert_eq!(guidance.origin.y, recent.origin.y, "width={width}");
+                assert_eq!(recent.size.width, guidance.size.width, "width={width}");
+                assert_eq!(
+                    guidance.origin.x - recent.right(),
+                    px(28.0),
+                    "width={width}"
+                );
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn welcome_four_recent_rows_and_brand_align_across_font_scales(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| WelcomeFullWorkbenchFixture {
+            tokens: oxideterm_theme::default_tokens(),
+            recent_count: 4,
+        });
+        cx.simulate_resize(size(px(1000.0), px(800.0)));
+
+        for scale in [12.0 / 14.0, 1.0, 18.0 / 14.0] {
+            view.update(cx, |fixture, cx| {
+                let mut tokens = oxideterm_theme::default_tokens();
+                tokens.apply_ui_font_scale(scale);
+                fixture.tokens = tokens;
+                fixture.recent_count = 4;
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            let brand_badge = cx.debug_bounds("brand-badge").unwrap();
+            let recent_col = cx.debug_bounds("recent-col").unwrap();
+            let guidance_col = cx.debug_bounds("guidance-col").unwrap();
+            assert_eq!(
+                brand_badge.origin.x, recent_col.origin.x,
+                "brand badge left edge should align with recent column at scale={scale}"
+            );
+            assert_eq!(
+                brand_badge.size.width,
+                px(WELCOME_BRAND_BADGE_SIZE),
+                "scale={scale}"
+            );
+            assert_eq!(
+                recent_col.bottom(),
+                guidance_col.bottom(),
+                "4-row recent column and guidance column bottoms should match at scale={scale}"
+            );
+        }
+
+        // Fewer than 4 recent rows must still shrink naturally instead of stretching.
+        view.update(cx, |fixture, cx| {
+            fixture.tokens = oxideterm_theme::default_tokens();
+            fixture.recent_count = 2;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let recent_col = cx.debug_bounds("recent-col").unwrap();
+        let guidance_col = cx.debug_bounds("guidance-col").unwrap();
+        assert!(recent_col.bottom() < guidance_col.bottom());
     }
 }

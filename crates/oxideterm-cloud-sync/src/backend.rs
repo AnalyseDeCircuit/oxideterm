@@ -350,6 +350,7 @@ mod github_gist;
 mod google_drive;
 mod http_json;
 mod onedrive;
+mod publications;
 mod s3;
 mod webdav;
 
@@ -823,6 +824,9 @@ fn normalize_structured_section_revisions(
     revisions.serial_profiles = revisions
         .serial_profiles
         .or_else(|| sections.serial_profiles.map(|entry| entry.revision));
+    revisions.ble_profiles = revisions
+        .ble_profiles
+        .or_else(|| sections.ble_profiles.map(|entry| entry.revision));
     revisions.telnet_profiles = revisions
         .telnet_profiles
         .or_else(|| sections.telnet_profiles.map(|entry| entry.revision));
@@ -1094,6 +1098,437 @@ mod tests {
 
     use super::*;
 
+    #[tokio::test]
+    async fn oss_s3_sync_lists_pages_publishes_verifies_and_deletes_in_the_bucket_host() {
+        let bytes = b"encrypted-publication-fixture".to_vec();
+        let pending = crate::sync_v3::PendingPublication {
+            path: format!(
+                "sync-v3/{}/2-{}.oxide",
+                uuid::Uuid::from_u128(1),
+                sha256_hex(&bytes).trim_start_matches("sha256:")
+            ),
+            bytes: bytes.clone(),
+        };
+        let old_path = format!(
+            "sync-v3/{}/1-{}.oxide",
+            uuid::Uuid::from_u128(1),
+            "a".repeat(64)
+        );
+        let xml_response = |xml: String| {
+            HttpResponseSnapshot::new(StatusCode::OK, HeaderMap::new(), xml.into_bytes())
+        };
+        let executor = Arc::new(FakeHttpExecutor::new([
+            xml_response(format!(
+                "<ListBucketResult><Contents><Key>team/default/{old_path}</Key></Contents><IsTruncated>true</IsTruncated><NextContinuationToken>page/2+token=</NextContinuationToken></ListBucketResult>"
+            )),
+            xml_response(format!(
+                "<ListBucketResult><Contents><Key>team/default/{}</Key></Contents><IsTruncated>false</IsTruncated></ListBucketResult>",
+                pending.path
+            )),
+            response(StatusCode::NOT_FOUND, HeaderMap::new(), Value::Null),
+            response(StatusCode::OK, HeaderMap::new(), Value::Null),
+            HttpResponseSnapshot::new(StatusCode::OK, HeaderMap::new(), bytes.clone()),
+            response(StatusCode::NO_CONTENT, HeaderMap::new(), Value::Null),
+        ]));
+        let backend = CloudSyncBackend::with_http_executor(executor.clone());
+        let config = CloudSyncSettings {
+            backend_type: BackendType::S3,
+            endpoint: "https://s3.oss-cn-hangzhou.aliyuncs.com".into(),
+            s3_bucket: "oxide-test".into(),
+            s3_region: "cn-hangzhou".into(),
+            namespace: "team/default".into(),
+            ..Default::default()
+        };
+        let secrets = CloudSyncSecrets {
+            access_key_id: Some(Zeroizing::new("oss-test-access-key".into())),
+            secret_access_key: Some(Zeroizing::new("oss-test-secret-key".into())),
+            session_token: Some(Zeroizing::new("oss-test-session-token".into())),
+            ..Default::default()
+        };
+        assert_eq!(
+            backend
+                .list_publications(&config, &secrets)
+                .await
+                .unwrap()
+                .iter()
+                .map(|id| id.path())
+                .collect::<Vec<_>>(),
+            [old_path.clone(), pending.path.clone()]
+        );
+        backend
+            .publish_replica(&config, &secrets, &pending)
+            .await
+            .unwrap();
+        backend
+            .delete_publication(
+                &config,
+                &secrets,
+                &crate::sync_v3::PublicationId::parse(&old_path).unwrap(),
+            )
+            .await
+            .unwrap();
+        let requests = executor.requests();
+        assert_eq!(
+            requests
+                .iter()
+                .map(|request| request.method.clone())
+                .collect::<Vec<_>>(),
+            [
+                Method::GET,
+                Method::GET,
+                Method::GET,
+                Method::PUT,
+                Method::GET,
+                Method::DELETE
+            ]
+        );
+        for request in &requests {
+            assert_eq!(
+                request.url.host_str(),
+                Some("oxide-test.s3.oss-cn-hangzhou.aliyuncs.com")
+            );
+            assert_eq!(
+                request.headers["x-amz-security-token"],
+                "oss-test-session-token"
+            );
+        }
+        assert_eq!(requests[0].url.path(), "/");
+        assert_eq!(
+            requests[0].url.query_pairs().collect::<Vec<_>>(),
+            [
+                ("list-type".into(), "2".into()),
+                ("prefix".into(), "team/default/sync-v3/".into())
+            ]
+        );
+        assert_eq!(
+            requests[1].url.query_pairs().collect::<Vec<_>>(),
+            [
+                ("list-type".into(), "2".into()),
+                ("prefix".into(), "team/default/sync-v3/".into()),
+                ("continuation-token".into(), "page/2+token=".into())
+            ]
+        );
+        for request in &requests[2..5] {
+            assert_eq!(
+                request.url.path(),
+                format!("/team/default/{}", pending.path)
+            );
+        }
+        assert_eq!(requests[5].url.path(), format!("/team/default/{old_path}"));
+        // The expected canonical request fixes OSS's host, root listing path,
+        // and encoded query independently of the URL/signing implementation.
+        use hmac::Mac;
+        let amz_date = requests[0].headers["x-amz-date"].to_str().unwrap();
+        let date = &amz_date[..8];
+        let empty_hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let signed_headers = "host;x-amz-content-sha256;x-amz-date;x-amz-security-token";
+        let canonical = format!(
+            "GET\n/\nlist-type=2&prefix=team%2Fdefault%2Fsync-v3%2F\nhost:oxide-test.s3.oss-cn-hangzhou.aliyuncs.com\nx-amz-content-sha256:{empty_hash}\nx-amz-date:{amz_date}\nx-amz-security-token:oss-test-session-token\n\n{signed_headers}\n{empty_hash}"
+        );
+        let scope = format!("{date}/cn-hangzhou/s3/aws4_request");
+        let string_to_sign = format!(
+            "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
+            sha256_hex(canonical.as_bytes()).trim_start_matches("sha256:")
+        );
+        let mut key = Zeroizing::new(b"AWS4oss-test-secret-key".to_vec());
+        for message in [date, "cn-hangzhou", "s3", "aws4_request", &string_to_sign] {
+            let mut mac = hmac::Hmac::<Sha256>::new_from_slice(key.as_slice()).unwrap();
+            mac.update(message.as_bytes());
+            key = Zeroizing::new(mac.finalize().into_bytes().to_vec());
+        }
+        let signature = key
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let expected_authorization = Zeroizing::new(format!(
+            "AWS4-HMAC-SHA256 Credential=oss-test-access-key/{scope}, SignedHeaders={signed_headers}, Signature={signature}"
+        ));
+        assert_eq!(
+            requests[0].headers[AUTHORIZATION],
+            expected_authorization.as_str()
+        );
+        match &requests[3].body {
+            HttpRequestBody::Bytes(body) => assert_eq!(body.as_slice(), bytes),
+            _ => panic!("publication must upload the encrypted bytes"),
+        }
+    }
+
+    #[tokio::test]
+    async fn v3_enumeration_follows_pages_and_publication_verifies_bytes_after_write_error() {
+        let path = format!(
+            "sync-v3/{}/1-{}.oxide",
+            uuid::Uuid::from_u128(1),
+            "a".repeat(64)
+        );
+        let bytes = b"encrypted-publication-fixture".to_vec();
+        let pending = crate::sync_v3::PendingPublication {
+            path: format!(
+                "sync-v3/{}/2-{}.oxide",
+                uuid::Uuid::from_u128(1),
+                sha256_hex(&bytes).trim_start_matches("sha256:")
+            ),
+            bytes: bytes.clone(),
+        };
+        let executor = Arc::new(FakeHttpExecutor::new([
+            response(
+                StatusCode::OK,
+                HeaderMap::new(),
+                json!({"objects":[{"path":path}], "nextCursor":"page/2"}),
+            ),
+            response(
+                StatusCode::OK,
+                HeaderMap::new(),
+                json!({"objects":[{"path":pending.path}]}),
+            ),
+            response(StatusCode::NOT_FOUND, HeaderMap::new(), Value::Null),
+            response(
+                StatusCode::BAD_REQUEST,
+                HeaderMap::new(),
+                json!({"error":{"message":"response lost after storage"}}),
+            ),
+            HttpResponseSnapshot::new(StatusCode::OK, HeaderMap::new(), bytes.clone()),
+        ]));
+        let backend = CloudSyncBackend::with_http_executor(executor.clone());
+        let config = CloudSyncSettings {
+            backend_type: BackendType::HttpJson,
+            endpoint: "https://sync.test".into(),
+            namespace: "team".into(),
+            auth_mode: crate::AuthMode::None,
+            ..Default::default()
+        };
+        let secrets = CloudSyncSecrets::default();
+        assert_eq!(
+            backend
+                .list_publications(&config, &secrets)
+                .await
+                .unwrap()
+                .iter()
+                .map(|id| id.path())
+                .collect::<Vec<_>>(),
+            [path, pending.path.clone()]
+        );
+        backend
+            .publish_replica(&config, &secrets, &pending)
+            .await
+            .unwrap();
+        let requests = executor.requests();
+        assert!(
+            requests[1]
+                .url
+                .query_pairs()
+                .any(|(key, value)| key == "cursor" && value == "page/2")
+        );
+        assert_eq!(
+            requests
+                .iter()
+                .map(|request| request.method.clone())
+                .collect::<Vec<_>>(),
+            [
+                Method::GET,
+                Method::GET,
+                Method::GET,
+                Method::PUT,
+                Method::GET
+            ]
+        );
+        match &requests[3].body {
+            HttpRequestBody::Bytes(body) => assert_eq!(body.as_slice(), bytes),
+            _ => panic!("expected publication bytes"),
+        }
+        assert!(requests[3].url.path().ends_with(&pending.path));
+    }
+
+    #[tokio::test]
+    async fn v3_http_json_requires_listing_and_webdav_reads_writer_directories() {
+        let writer = uuid::Uuid::from_u128(12);
+        let filename = format!("1-{}.oxide", "b".repeat(64));
+        let executor = Arc::new(FakeHttpExecutor::new([
+            response(StatusCode::NOT_FOUND, HeaderMap::new(), Value::Null),
+            HttpResponseSnapshot::new(StatusCode::MULTI_STATUS, HeaderMap::new(), format!("<d:multistatus xmlns:d='DAV:'><d:response><d:href>/team/sync-v3/</d:href></d:response><d:response><d:href>/team/sync-v3/{writer}/</d:href></d:response></d:multistatus>").into_bytes()),
+            HttpResponseSnapshot::new(StatusCode::MULTI_STATUS, HeaderMap::new(), format!("<d:multistatus xmlns:d='DAV:'><d:response><d:href>/team/sync-v3/{writer}/{filename}</d:href></d:response></d:multistatus>").into_bytes()),
+        ]));
+        let backend = CloudSyncBackend::with_http_executor(executor.clone());
+        let mut config = CloudSyncSettings {
+            backend_type: BackendType::HttpJson,
+            endpoint: "https://sync.test".into(),
+            namespace: "team".into(),
+            auth_mode: crate::AuthMode::None,
+            ..Default::default()
+        };
+        let secrets = CloudSyncSecrets::default();
+        assert!(
+            backend
+                .list_publications(&config, &secrets)
+                .await
+                .unwrap_err()
+                .to_string()
+                .starts_with("sync_protocol_upgrade_required:")
+        );
+        config.backend_type = BackendType::Webdav;
+        assert_eq!(
+            backend.list_publications(&config, &secrets).await.unwrap()[0].path(),
+            format!("sync-v3/{writer}/{filename}")
+        );
+        let requests = executor.requests();
+        assert_eq!(requests[1].headers["Depth"], "1");
+        assert_eq!(requests[2].url.path(), format!("/team/sync-v3/{writer}/"));
+    }
+
+    #[tokio::test]
+    async fn webdav_first_publication_recovers_from_missing_namespace_conflict() {
+        for namespace in ["team", "team/nested"] {
+            let bytes = b"first encrypted publication".to_vec();
+            let pending = crate::sync_v3::PendingPublication {
+                path: format!(
+                    "sync-v3/{}/1-{}.oxide",
+                    uuid::Uuid::from_u128(1),
+                    sha256_hex(&bytes).trim_start_matches("sha256:")
+                ),
+                bytes: bytes.clone(),
+            };
+            let mut statuses = vec![StatusCode::CONFLICT];
+            if namespace.contains('/') {
+                statuses.push(StatusCode::CONFLICT);
+            }
+            statuses.push(StatusCode::NOT_FOUND);
+            let read_count = statuses.len();
+            statuses.push(StatusCode::CONFLICT);
+            statuses.extend(std::iter::repeat_n(
+                StatusCode::CREATED,
+                namespace.split('/').count() + 3,
+            ));
+            let executor = Arc::new(FakeHttpExecutor::new(
+                statuses
+                    .into_iter()
+                    .map(|status| response(status, HeaderMap::new(), Value::Null))
+                    .chain([HttpResponseSnapshot::new(
+                        StatusCode::OK,
+                        HeaderMap::new(),
+                        bytes.clone(),
+                    )]),
+            ));
+            let backend = CloudSyncBackend::with_http_executor(executor.clone());
+            let config = CloudSyncSettings {
+                backend_type: BackendType::Webdav,
+                endpoint: "https://sync.test/dav/".into(),
+                namespace: namespace.into(),
+                auth_mode: crate::AuthMode::None,
+                ..Default::default()
+            };
+            let secrets = CloudSyncSecrets::default();
+            assert_eq!(
+                backend.list_publications(&config, &secrets).await.unwrap(),
+                Vec::new(),
+                "{namespace}"
+            );
+            let requests = executor.requests();
+            let mut expected_reads = vec![(format!("/dav/{namespace}/sync-v3/"), "1")];
+            if namespace.contains('/') {
+                expected_reads.push(("/dav/team/nested".into(), "0"));
+            }
+            expected_reads.push(("/dav/team".into(), "0"));
+            assert_eq!(requests.len(), read_count);
+            for (request, (path, depth)) in requests.iter().zip(expected_reads) {
+                assert_eq!(request.method.as_str(), "PROPFIND");
+                assert_eq!(request.url.path(), path);
+                assert_eq!(request.headers["Depth"], depth);
+            }
+
+            backend
+                .publish_replica(&config, &secrets, &pending)
+                .await
+                .unwrap();
+            let requests = executor.requests();
+            let object_path = format!("/dav/{namespace}/{}", pending.path);
+            let mut expected_writes =
+                vec![("GET", object_path.clone()), ("MKCOL", "/dav/team".into())];
+            if namespace.contains('/') {
+                expected_writes.push(("MKCOL", "/dav/team/nested".into()));
+            }
+            expected_writes.extend([
+                ("MKCOL", format!("/dav/{namespace}/sync-v3")),
+                (
+                    "MKCOL",
+                    format!("/dav/{namespace}/sync-v3/00000000-0000-0000-0000-000000000001"),
+                ),
+                ("PUT", object_path.clone()),
+                ("GET", object_path),
+            ]);
+            assert_eq!(
+                requests[read_count..]
+                    .iter()
+                    .map(|request| (request.method.as_str(), request.url.path().to_string()))
+                    .collect::<Vec<_>>(),
+                expected_writes
+            );
+            match &requests[requests.len() - 2].body {
+                HttpRequestBody::Bytes(body) => {
+                    assert_eq!(body.as_slice(), b"first encrypted publication")
+                }
+                _ => panic!("expected publication bytes"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn webdav_enumeration_does_not_treat_other_conflicts_as_empty() {
+        for (writer_conflict, namespace_status) in [
+            (false, StatusCode::MULTI_STATUS),
+            (false, StatusCode::FORBIDDEN),
+            (false, StatusCode::UNAUTHORIZED),
+            (false, StatusCode::CONFLICT),
+            (true, StatusCode::NOT_FOUND),
+        ] {
+            let mut responses = Vec::new();
+            if writer_conflict {
+                responses.push(HttpResponseSnapshot::new(
+                    StatusCode::MULTI_STATUS,
+                    HeaderMap::new(),
+                    b"<d:multistatus xmlns:d='DAV:'><d:response><d:href>/dav/team/sync-v3/00000000-0000-0000-0000-000000000001/</d:href></d:response></d:multistatus>".to_vec(),
+                ));
+            }
+            responses.extend([
+                response(StatusCode::CONFLICT, HeaderMap::new(), Value::Null),
+                response(namespace_status, HeaderMap::new(), Value::Null),
+            ]);
+            let executor = Arc::new(FakeHttpExecutor::new(responses));
+            let backend = CloudSyncBackend::with_http_executor(executor.clone());
+            let config = CloudSyncSettings {
+                backend_type: BackendType::Webdav,
+                endpoint: "https://sync.test/dav/".into(),
+                namespace: "team".into(),
+                auth_mode: crate::AuthMode::None,
+                ..Default::default()
+            };
+            assert_eq!(
+                backend
+                    .list_publications(&config, &CloudSyncSecrets::default())
+                    .await
+                    .unwrap_err()
+                    .to_string(),
+                "WebDAV cannot enumerate sync snapshots (409)"
+            );
+            assert_eq!(
+                executor
+                    .requests()
+                    .iter()
+                    .map(|request| (request.method.as_str(), request.url.path().to_string()))
+                    .collect::<Vec<_>>(),
+                [
+                    ("PROPFIND", "/dav/team/sync-v3/".into()),
+                    (
+                        "PROPFIND",
+                        if writer_conflict {
+                            "/dav/team/sync-v3/00000000-0000-0000-0000-000000000001/".into()
+                        } else {
+                            "/dav/team".into()
+                        }
+                    ),
+                ]
+            );
+        }
+    }
+
     #[derive(Clone)]
     struct FakeHttpExecutor {
         state: Arc<Mutex<FakeHttpState>>,
@@ -1158,15 +1593,18 @@ mod tests {
     }
 
     #[test]
-    fn retry_after_parser_accepts_seconds_and_caps_delay() {
+    fn retry_after_delay_accepts_seconds_caps_wait_and_falls_back_for_invalid_values() {
         assert_eq!(parse_retry_after("2"), Some(Duration::from_secs(2)));
-        assert_eq!(
-            parse_retry_after("120")
-                .unwrap()
-                .min(CLOUD_REQUEST_MAX_RETRY_AFTER),
-            CLOUD_REQUEST_MAX_RETRY_AFTER
-        );
         assert!(parse_retry_after("not a retry-after").is_none());
+        for (header, expected) in [("2", 2), ("120", 30), ("not a retry-after", 4)] {
+            let mut headers = HeaderMap::new();
+            headers.insert(RETRY_AFTER, HeaderValue::from_static(header));
+            let response = response(StatusCode::SERVICE_UNAVAILABLE, headers, Value::Null);
+            assert_eq!(
+                cloud_retry_delay(&response, 2),
+                Duration::from_secs(expected)
+            );
+        }
     }
 
     #[tokio::test]

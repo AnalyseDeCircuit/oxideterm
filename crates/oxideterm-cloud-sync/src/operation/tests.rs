@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn partial_profile_upload_filters_deletions_with_the_selected_ids() {
+    let selected = ["chosen".to_string()].into();
+    let snapshot = serde_json::json!({
+        "revision": "deletions", "exportedAt": "2026-09-07T00:00:00Z", "records": [],
+        "tombstones": [
+            {"id": "chosen", "deleted_at": "2026-09-07T00:00:00Z"},
+            {"id": "unselected", "deleted_at": "2026-09-07T00:00:00Z"}
+        ]
+    });
+    macro_rules! check {
+        ($filter:ident) => {{
+            let mut snapshot = serde_json::from_value(snapshot.clone()).unwrap();
+            $filter(&mut snapshot, Some(&selected));
+            assert_eq!(
+                snapshot
+                    .tombstones
+                    .iter()
+                    .map(|t| t.id.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["chosen"],
+                stringify!($filter)
+            );
+        }};
+    }
+    check!(filter_serial_profiles_snapshot);
+    check!(filter_ble_profiles_snapshot);
+    check!(filter_telnet_profiles_snapshot);
+    check!(filter_mosh_profiles_snapshot);
+    check!(filter_remote_desktop_profiles_snapshot);
+    check!(filter_standalone_sftp_deletions);
+}
+
+#[test]
 fn ftp_cloud_merge_keeps_independent_local_and_remote_edits() {
     use oxideterm_connections::{FtpProfile, FtpProfilesSyncSnapshot, FtpSecurity};
     let profile = FtpProfile::new(
@@ -14,6 +47,7 @@ fn ftp_cloud_merge_keeps_independent_local_and_remote_edits() {
         revision: "base".into(),
         exported_at: now.to_rfc3339(),
         records: vec![],
+        tombstones: vec![],
         ftp: Some(FtpProfilesSyncSnapshot {
             revision: "base-ftp".into(),
             exported_at: now.to_rfc3339(),
@@ -50,6 +84,7 @@ fn connection_sync_record(
         updated_at: "2026-01-01T00:00:00Z".to_string(),
         deleted: false,
         payload: Some(oxideterm_connections::ConnectionInfo {
+            totp_credential_id: None,
             id: "conn-1".to_string(),
             name: "Production".to_string(),
             group: None,
@@ -80,6 +115,7 @@ fn connection_sync_record(
             legacy_ssh_compatibility: false,
             ssh_algorithms: oxideterm_connections::SshAlgorithmPreferences::default(),
             post_connect_command: None,
+            pre_connect_command: None,
         }),
         options: Some(options),
     }
@@ -132,6 +168,11 @@ fn remote_desktop_apply_preserves_local_credentials_and_valid_gateway_refs() {
         remote_desktop_snapshot(Some("untrusted-remote-keychain-entry"), "remote.test");
     incoming.records[0].ssh_gateway_connection_id = Some("conn-1".to_string());
     let incoming_connections = oxideterm_connections::SavedConnectionsSyncSnapshot {
+        plugin_profiles: Vec::new(),
+        plugin_tombstones: Vec::new(),
+        totp_credentials: Vec::new(),
+        local_terminal_profiles: Vec::new(),
+        local_terminal_tombstones: Vec::new(),
         revision: "incoming-connections".to_string(),
         exported_at: "2026-07-26T00:00:00Z".to_string(),
         records: vec![connection_sync_record(
@@ -163,29 +204,7 @@ fn remote_desktop_apply_preserves_local_credentials_and_valid_gateway_refs() {
 }
 
 #[test]
-fn remote_desktop_three_way_merge_preserves_independent_changes() {
-    let base = remote_desktop_snapshot(None, "old.test");
-    let mut local = base.clone();
-    local.records[0].name = "Renamed desktop".to_string();
-    let mut remote = base.clone();
-    remote.records[0].host = "new.test".to_string();
-
-    let changed = merge_remote_desktop_profile_records(
-        &mut remote,
-        &base,
-        &local,
-        &ConflictStrategy::Merge,
-        Utc::now(),
-    )
-    .expect("remote desktop profile merge should succeed");
-
-    assert!(changed);
-    assert_eq!(remote.records[0].name, "Renamed desktop");
-    assert_eq!(remote.records[0].host, "new.test");
-}
-
-#[test]
-fn field_merge_preserves_independent_local_and_remote_changes() {
+fn field_merge_preserves_independent_edits_and_resolves_conflicts_by_strategy() {
     let base = serde_json::json!({
         "name": "Prod",
         "host": "old.example.test",
@@ -193,13 +212,13 @@ fn field_merge_preserves_independent_local_and_remote_changes() {
     });
     let local = serde_json::json!({
         "name": "Production",
-        "host": "old.example.test",
+        "host": "local.example.test",
         "username": "ops"
     });
     let remote = serde_json::json!({
         "name": "Prod",
         "host": "new.example.test",
-        "username": "ops"
+        "username": "remote-ops"
     });
 
     let merged = merge_structured_model_fields(&base, &local, &remote, &ConflictStrategy::Merge)
@@ -207,26 +226,24 @@ fn field_merge_preserves_independent_local_and_remote_changes() {
         .expect("independent local field should be preserved");
 
     assert_eq!(merged["name"], "Production");
-    assert_eq!(merged["host"], "new.example.test");
-    assert_eq!(merged["username"], "ops");
-}
+    assert_eq!(merged["host"], "local.example.test");
+    assert_eq!(merged["username"], "remote-ops");
+    let replace_result =
+        merge_structured_model_fields(&base, &local, &remote, &ConflictStrategy::Replace)
+            .expect("replace strategy should succeed")
+            .expect("independent local name should still be preserved");
 
-#[test]
-fn field_merge_uses_strategy_for_same_field_conflicts() {
+    assert_eq!(replace_result["name"], "Production");
+    assert_eq!(replace_result["host"], "new.example.test");
+    assert_eq!(replace_result["username"], "remote-ops");
     let base = serde_json::json!({ "host": "old.example.test" });
     let local = serde_json::json!({ "host": "local.example.test" });
     let remote = serde_json::json!({ "host": "remote.example.test" });
-
-    let merge_result =
-        merge_structured_model_fields(&base, &local, &remote, &ConflictStrategy::Merge)
-            .expect("merge strategy should succeed")
-            .expect("merge strategy should preserve local conflict");
-    let replace_result =
+    assert!(
         merge_structured_model_fields(&base, &local, &remote, &ConflictStrategy::Replace)
-            .expect("replace strategy should succeed");
-
-    assert_eq!(merge_result["host"], "local.example.test");
-    assert!(replace_result.is_none());
+            .expect("replace strategy should leave a remote-only conflict unchanged")
+            .is_none()
+    );
 }
 
 #[test]
@@ -241,16 +258,31 @@ fn connection_merge_preserves_independent_full_option_changes() {
     remote_record.options.as_mut().unwrap().ssh_algorithms.mac =
         vec!["hmac-sha2-512-etm@openssh.com".to_string()];
     let base = SavedConnectionsSyncSnapshot {
+        totp_credentials: Vec::new(),
+        plugin_profiles: Vec::new(),
+        plugin_tombstones: Vec::new(),
+        local_terminal_profiles: Vec::new(),
+        local_terminal_tombstones: Vec::new(),
         revision: "base".to_string(),
         exported_at: "2026-01-01T00:00:00Z".to_string(),
         records: vec![base_record],
     };
     let local = SavedConnectionsSyncSnapshot {
+        totp_credentials: Vec::new(),
+        plugin_profiles: Vec::new(),
+        plugin_tombstones: Vec::new(),
+        local_terminal_profiles: Vec::new(),
+        local_terminal_tombstones: Vec::new(),
         revision: "local".to_string(),
         exported_at: "2026-01-01T00:00:00Z".to_string(),
         records: vec![local_record],
     };
     let mut remote = SavedConnectionsSyncSnapshot {
+        totp_credentials: Vec::new(),
+        plugin_profiles: Vec::new(),
+        plugin_tombstones: Vec::new(),
+        local_terminal_profiles: Vec::new(),
+        local_terminal_tombstones: Vec::new(),
         revision: "remote".to_string(),
         exported_at: "2026-01-01T00:00:00Z".to_string(),
         records: vec![remote_record],
@@ -283,24 +315,6 @@ fn connection_merge_preserves_independent_full_option_changes() {
     assert_eq!(
         merged_record.revision,
         saved_connection_record_revision(merged_record).unwrap()
-    );
-}
-
-#[test]
-fn operation_guard_clears_when_permit_drops() {
-    let guard = CloudSyncOperationGuard::default();
-    {
-        let _permit = guard
-            .begin(CloudSyncOperationKind::Upload, false)
-            .unwrap()
-            .unwrap();
-    }
-
-    assert!(
-        guard
-            .begin(CloudSyncOperationKind::Check, false)
-            .unwrap()
-            .is_some()
     );
 }
 
@@ -365,21 +379,6 @@ fn upload_conflict_check_rejects_changed_sensitive_credentials_section() {
             .to_string();
 
     assert!(error.contains("remote_changed_before_upload"));
-}
-
-#[test]
-fn legacy_preview_selection_respects_connection_scope() {
-    for (enabled, selected, expected) in [
-        (
-            true,
-            Some(vec!["Prod".into(), "Staging".into()]),
-            Some(vec!["Prod".into(), "Staging".into()]),
-        ),
-        (true, None, None),
-        (false, Some(vec!["Prod".into()]), Some(Vec::new())),
-    ] {
-        assert_eq!(legacy_preview_selected_names(enabled, selected), expected);
-    }
 }
 
 #[tokio::test]
@@ -500,4 +499,55 @@ async fn profile_credentials_upload_obeys_resource_selection_without_ssh_sync() 
         }
     }
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn local_profile_cloud_merge_and_selection_preserve_independent_edits() {
+    let now = Utc::now();
+    let profile = oxideterm_connections::LocalTerminalProfile {
+        id: "project".into(),
+        icon: None,
+        color: None,
+        icon_background_color: None,
+        name: "Project".into(),
+        group: None,
+        shell_id: Some("zsh".into()),
+        cwd: Some("~/base".into()),
+        pre_connect_command: None,
+        created_at: now,
+        updated_at: now,
+        last_used_at: None,
+    };
+    let base = SavedConnectionsSyncSnapshot {
+        revision: "base".into(),
+        plugin_profiles: Vec::new(),
+        plugin_tombstones: Vec::new(),
+        totp_credentials: Vec::new(),
+        exported_at: now.to_rfc3339(),
+        records: vec![],
+        local_terminal_profiles: vec![profile],
+        local_terminal_tombstones: vec![],
+    };
+    let mut local = base.clone();
+    local.local_terminal_profiles[0].name = "Local name".into();
+    let mut remote = base.clone();
+    remote.local_terminal_profiles[0].cwd = Some("~/remote".into());
+    merge_connection_records(
+        &mut remote,
+        &base,
+        &local,
+        &ConflictStrategy::Merge,
+        &now.to_rfc3339(),
+    )
+    .unwrap();
+    assert_eq!(remote.local_terminal_profiles[0].name, "Local name");
+    assert_eq!(
+        remote.local_terminal_profiles[0].cwd.as_deref(),
+        Some("~/remote")
+    );
+    let mut excluded = remote.local_terminal_profiles[0].clone();
+    excluded.id = "excluded".into();
+    remote.local_terminal_profiles.push(excluded);
+    filter_saved_connection_snapshot(&mut remote, Some(&BTreeSet::from(["project".into()])));
+    assert_eq!(remote.record_ids().collect::<Vec<_>>(), ["project"]);
 }

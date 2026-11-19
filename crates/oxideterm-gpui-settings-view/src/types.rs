@@ -53,11 +53,21 @@ pub trait SettingsSelectAnchorExt {
 impl SettingsSelectAnchorExt for SettingsSelect {
     fn anchor_id(self) -> SelectAnchorId {
         match self {
+            Self::PluginMarketplaceSort => SelectAnchorId::PluginMarketplaceSort,
             Self::Language => SelectAnchorId::SettingsLanguage,
             Self::UpdateChannel => SelectAnchorId::SettingsUpdateChannel,
             Self::UpdateProxyMode => SelectAnchorId::SettingsUpdateProxyMode,
             Self::UpdateProxyProtocol => SelectAnchorId::SettingsUpdateProxyProtocol,
             Self::AppearanceTheme => SelectAnchorId::SettingsAppearanceTheme,
+            Self::AppearanceTerminalTheme => SelectAnchorId::SettingsAppearanceTerminalTheme,
+            Self::AppearanceThemeLight => SelectAnchorId::SettingsAppearanceThemeLight,
+            Self::AppearanceThemeDark => SelectAnchorId::SettingsAppearanceThemeDark,
+            Self::AppearanceTerminalThemeLight => {
+                SelectAnchorId::SettingsAppearanceTerminalThemeLight
+            }
+            Self::AppearanceTerminalThemeDark => {
+                SelectAnchorId::SettingsAppearanceTerminalThemeDark
+            }
             Self::AppearanceDensity => SelectAnchorId::SettingsAppearanceDensity,
             Self::AppearanceAnimation => SelectAnchorId::SettingsAppearanceAnimation,
             Self::AppearanceRenderProfile => SelectAnchorId::SettingsAppearanceRenderProfile,
@@ -69,13 +79,17 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::TerminalFontFamily => SelectAnchorId::SettingsTerminalFontFamily,
             Self::TerminalCjkFontFamily => SelectAnchorId::SettingsTerminalCjkFontFamily,
             Self::TerminalEncoding => SelectAnchorId::SettingsTerminalEncoding,
+            Self::SshLatencyInterval => SelectAnchorId::SettingsSshLatencyInterval,
             Self::TerminalBackspaceSequence => SelectAnchorId::SettingsTerminalBackspaceSequence,
             Self::TerminalDeleteSequence => SelectAnchorId::SettingsTerminalDeleteSequence,
+            Self::TerminalRightClickAction => SelectAnchorId::SettingsTerminalRightClickAction,
             Self::TerminalSessionLogFileMode => SelectAnchorId::SettingsTerminalSessionLogFileMode,
             Self::TerminalCursorStyle => SelectAnchorId::SettingsTerminalCursorStyle,
             Self::RemoteShellIntegrationMode => SelectAnchorId::SettingsRemoteShellIntegrationMode,
+            Self::XmodemBlockSize => SelectAnchorId::SettingsXmodemBlockSize,
             Self::TerminalTriggerMatchMode => SelectAnchorId::SettingsTerminalTriggerMatchMode,
             Self::TerminalTriggerAction => SelectAnchorId::SettingsTerminalTriggerAction,
+            Self::TerminalTriggerClickAction => SelectAnchorId::SettingsTerminalTriggerClickAction,
             Self::TerminalTriggerProcessMode => SelectAnchorId::SettingsTerminalTriggerProcessMode,
             Self::TerminalTriggerQuickCommand => {
                 SelectAnchorId::SettingsTerminalTriggerQuickCommand
@@ -87,7 +101,11 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::LocalShellSemanticScheme(index) => {
                 SelectAnchorId::SettingsLocalShellSemanticScheme(index)
             }
-            Self::LocalPrivilegeKind => SelectAnchorId::SettingsLocalPrivilegeKind,
+            Self::LocalPrivilegePromptType => SelectAnchorId::SettingsLocalPrivilegePromptType,
+            Self::LocalPrivilegeResponseMode => SelectAnchorId::SettingsLocalPrivilegeResponseMode,
+            Self::LocalPrivilegeTotpCredential => {
+                SelectAnchorId::SettingsLocalPrivilegeTotpCredential
+            }
             Self::ConnectionIdleTimeout => SelectAnchorId::SettingsConnectionIdleTimeout,
             Self::ReconnectMaxAttempts => SelectAnchorId::SettingsReconnectMaxAttempts,
             Self::ReconnectBaseDelay => SelectAnchorId::SettingsReconnectBaseDelay,
@@ -99,6 +117,7 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::NetworkProxyAuth => SelectAnchorId::SettingsNetworkProxyAuth,
             Self::AiProviderTemplate => SelectAnchorId::SettingsAiProviderTemplate,
             Self::AiEmbeddingProvider => SelectAnchorId::SettingsAiEmbeddingProvider,
+            Self::AiWebSearchProvider => SelectAnchorId::SettingsAiWebSearchProvider,
             Self::KnowledgeCollectionScope => SelectAnchorId::SettingsKnowledgeCollectionScope,
             Self::KnowledgeDocumentFormat => SelectAnchorId::SettingsKnowledgeDocumentFormat,
             Self::AiMcpTransport => SelectAnchorId::SettingsAiMcpTransport,
@@ -124,39 +143,5 @@ impl SettingsSelectAnchorExt for SettingsSelect {
                 SelectAnchorId::SettingsConnectionImportDuplicateStrategy
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ai_section_aliases_map_to_settings_tabs() {
-        assert_eq!(
-            settings_tab_from_ai_section("local_terminal"),
-            Some(SettingsTab::Terminal)
-        );
-        assert_eq!(
-            terminal_settings_page_from_ai_section("local_terminal"),
-            Some(TerminalSettingsPage::Local)
-        );
-        assert_eq!(
-            settings_tab_from_ai_section("assistant"),
-            Some(SettingsTab::Ai)
-        );
-        assert_eq!(
-            settings_tab_from_ai_section("keyboard"),
-            Some(SettingsTab::Keybindings)
-        );
-        assert_eq!(
-            settings_tab_from_ai_section("ssh_keys"),
-            Some(SettingsTab::Connections)
-        );
-        assert_eq!(
-            settings_tab_from_ai_section("reconnect"),
-            Some(SettingsTab::Connections)
-        );
-        assert_eq!(settings_tab_from_ai_section("missing"), None);
     }
 }

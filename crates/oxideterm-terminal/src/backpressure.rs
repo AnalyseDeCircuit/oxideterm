@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    borrow::Cow,
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex, MutexGuard},
     time::Duration,
@@ -196,35 +195,41 @@ fn byte_bounded_channel_inner<T>(
 }
 
 impl<T> ByteBoundedSender<T> {
-    /// Blocks a dedicated worker thread until this data event fits the byte budget.
-    pub(crate) fn send(&self, value: T, byte_len: usize) -> Result<(), T> {
+    /// Waits for capacity for one worker turn so device controls remain reachable.
+    pub(crate) fn send_timeout(
+        &self,
+        value: T,
+        byte_len: usize,
+        timeout: Duration,
+    ) -> Result<(), crossbeam_channel::SendTimeoutError<T>> {
+        use crossbeam_channel::SendTimeoutError;
         if byte_len > self.inner.max_bytes {
-            return Err(value);
+            return Err(SendTimeoutError::Disconnected(value));
         }
-
-        let mut value = Some(value);
+        let started = std::time::Instant::now();
         let mut state = lock_state(&self.inner);
         loop {
             if !state.receiver_open {
-                return Err(value.take().expect("queued value must be present"));
+                return Err(SendTimeoutError::Disconnected(value));
             }
             if state.outstanding_bytes.saturating_add(byte_len) <= self.inner.max_bytes {
-                enqueue(
-                    &mut state,
-                    value.take().expect("queued value must be present"),
-                    byte_len,
-                );
+                enqueue(&mut state, value, byte_len);
                 drop(state);
                 if let Some(activity) = &self.inner.activity {
                     activity.notify();
                 }
                 return Ok(());
             }
-            state = self
+            let remaining = timeout.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                return Err(SendTimeoutError::Timeout(value));
+            }
+            let (next, _) = self
                 .inner
                 .blocking_space
-                .wait(state)
+                .wait_timeout(state, remaining)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state = next;
         }
     }
 
@@ -379,38 +384,50 @@ pub(crate) struct Utf8ResidualGuard {
     residual: Vec<u8>,
 }
 
+pub(crate) struct Utf8Output<'a> {
+    prefix: [u8; UTF8_RESIDUAL_MAX_BYTES],
+    prefix_len: usize,
+    remaining: &'a [u8],
+}
+
+impl Utf8Output<'_> {
+    pub(crate) fn chunks(&self) -> impl Iterator<Item = &[u8]> {
+        [&self.prefix[..self.prefix_len], self.remaining]
+            .into_iter()
+            .filter(|bytes| !bytes.is_empty())
+    }
+}
+
 impl Utf8ResidualGuard {
-    pub(crate) fn push<'a>(&mut self, bytes: &'a [u8]) -> Option<Cow<'a, [u8]>> {
-        if bytes.is_empty() && self.residual.is_empty() {
-            return None;
-        }
-
-        if self.residual.is_empty() {
-            let split = split_before_incomplete_utf8_tail(bytes);
-            if split < bytes.len() {
-                // Retain only the incomplete scalar instead of copying the complete chunk.
-                self.residual.extend_from_slice(&bytes[split..]);
-            }
-            return (split > 0).then(|| Cow::Borrowed(&bytes[..split]));
-        }
-
-        let mut combined = Vec::with_capacity(self.residual.len() + bytes.len());
-        combined.extend_from_slice(&self.residual);
-        combined.extend_from_slice(bytes);
-        self.residual.clear();
-
-        let split = split_before_incomplete_utf8_tail(&combined);
-        if split < combined.len() {
-            self.residual.extend_from_slice(&combined[split..]);
-            combined.truncate(split);
-        }
-
-        if self.residual.len() >= UTF8_RESIDUAL_MAX_BYTES {
-            combined.extend_from_slice(&self.residual);
+    pub(crate) fn push<'a>(&mut self, bytes: &'a [u8]) -> Utf8Output<'a> {
+        let mut output = Utf8Output {
+            prefix: [0; UTF8_RESIDUAL_MAX_BYTES],
+            prefix_len: 0,
+            remaining: &[],
+        };
+        let mut consumed = 0;
+        if !self.residual.is_empty() {
+            let retained = self.residual.len();
+            let taken = bytes.len().min(UTF8_RESIDUAL_MAX_BYTES - retained);
+            output.prefix[..retained].copy_from_slice(&self.residual);
+            output.prefix[retained..retained + taken].copy_from_slice(&bytes[..taken]);
+            let len = retained + taken;
+            let split = split_before_incomplete_utf8_tail(&output.prefix[..len]);
             self.residual.clear();
+            if split == 0 {
+                self.residual.extend_from_slice(&output.prefix[..len]);
+                return output;
+            }
+            output.prefix_len = split;
+            // A new incomplete scalar in this small prefix still belongs to
+            // the borrowed input; let it join the rest without copying the block.
+            consumed = taken - (len - split);
         }
-
-        (!combined.is_empty()).then_some(Cow::Owned(combined))
+        let remaining = &bytes[consumed..];
+        let split = split_before_incomplete_utf8_tail(remaining);
+        self.residual.extend_from_slice(&remaining[split..]);
+        output.remaining = &remaining[..split];
+        output
     }
 
     pub(crate) fn flush(&mut self) -> Option<Vec<u8>> {
@@ -500,7 +517,7 @@ impl MagicScanWindow {
                 continue;
             }
             if marker_crosses_chunk_boundary(&self.tail, chunk, marker)
-                || chunk_contains_marker(chunk, marker)
+                || memchr::memmem::find(chunk, marker).is_some()
             {
                 matches.push(*kind);
             }
@@ -537,17 +554,6 @@ fn marker_crosses_chunk_boundary(tail: &[u8], chunk: &[u8], marker: &[u8]) -> bo
     })
 }
 
-fn chunk_contains_marker(mut chunk: &[u8], marker: &[u8]) -> bool {
-    while let Some(offset) = chunk.iter().position(|byte| *byte == marker[0]) {
-        chunk = &chunk[offset..];
-        if chunk.starts_with(marker) {
-            return true;
-        }
-        chunk = &chunk[1..];
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,42 +568,102 @@ mod tests {
         for text in ["你", "😀"] {
             for split in 1..text.len() {
                 let mut guard = Utf8ResidualGuard::default();
-                assert_eq!(guard.push(&text.as_bytes()[..split]), None);
+                assert_eq!(guard.push(&text.as_bytes()[..split]).chunks().count(), 0);
                 assert_eq!(
-                    guard.push(&text.as_bytes()[split..]).as_deref(),
-                    Some(text.as_bytes())
+                    guard
+                        .push(&text.as_bytes()[split..])
+                        .chunks()
+                        .flatten()
+                        .copied()
+                        .collect::<Vec<_>>(),
+                    text.as_bytes()
                 );
             }
         }
     }
 
     #[test]
-    fn utf8_guard_flushes_invalid_bytes_unchanged() {
+    fn utf8_guard_preserves_complete_invalid_and_unfinished_chunks() {
+        let complete = "plain 中文 🚀".as_bytes();
+        for (bytes, emitted, residual, must_borrow) in [
+            (complete, Some(complete), None, true),
+            (&[0xff, b'a'][..], Some(&[0xff, b'a'][..]), None, false),
+            (&[0xe4, 0xbd][..], None, Some(&[0xe4, 0xbd][..]), false),
+        ] {
+            let mut guard = Utf8ResidualGuard::default();
+            let output = guard.push(bytes);
+            let joined: Vec<_> = output.chunks().flatten().copied().collect();
+            assert_eq!(joined.as_slice(), emitted.unwrap_or_default(), "{bytes:?}");
+            if must_borrow {
+                assert_eq!(output.remaining.as_ptr(), bytes.as_ptr());
+            }
+            assert_eq!(guard.flush().as_deref(), residual, "{bytes:?}");
+            assert_eq!(guard.flush(), None);
+        }
+    }
+
+    #[test]
+    fn utf8_guard_borrows_the_large_suffix_after_a_split_character() {
         let mut guard = Utf8ResidualGuard::default();
+        assert_eq!(guard.push(&[0xe4, 0xbd]).chunks().count(), 0);
+        let mut next = vec![0xa0];
+        next.extend_from_slice(&[b'x'; 8192]);
+        next.extend_from_slice(&[0xf0, 0x9f]);
+        let output = guard.push(&next);
+        assert_eq!(output.remaining.as_ptr(), next[2..].as_ptr());
+        assert_eq!(output.remaining, &next[2..next.len() - 2]);
+        let joined: Vec<_> = output.chunks().flatten().copied().collect();
+        assert_eq!(joined, ["你".as_bytes(), &[b'x'; 8192]].concat());
         assert_eq!(
-            guard.push(&[0xff, b'a']).as_deref(),
-            Some(&[0xff, b'a'][..])
+            guard
+                .push(&[0x98, 0x80])
+                .chunks()
+                .flatten()
+                .copied()
+                .collect::<Vec<_>>(),
+            "😀".as_bytes()
         );
     }
 
     #[test]
-    fn utf8_guard_borrows_complete_chunks() {
-        let mut guard = Utf8ResidualGuard::default();
-        let bytes = "plain 中文 🚀".as_bytes();
-
-        assert!(matches!(guard.push(bytes), Some(Cow::Borrowed(value)) if value == bytes));
+    fn utf8_guard_preserves_bytes_and_complete_scalars_across_small_reads() {
+        for input in [
+            "你😀\x1b[31m末尾".as_bytes(),
+            b"\xe4\xbd\xf0\x9f\x98\x80x",
+            b"\xff\xe4\xbd",
+        ] {
+            for width in 1..=5 {
+                let mut guard = Utf8ResidualGuard::default();
+                let mut actual = Vec::new();
+                for part in input.chunks(width) {
+                    for chunk in guard.push(part).chunks() {
+                        if std::str::from_utf8(input).is_ok() {
+                            assert!(
+                                std::str::from_utf8(chunk).is_ok(),
+                                "split a complete scalar"
+                            );
+                        }
+                        actual.extend_from_slice(chunk);
+                    }
+                }
+                actual.extend(guard.flush().unwrap_or_default());
+                assert_eq!(actual, input, "width={width}");
+            }
+        }
     }
 
     #[test]
-    fn utf8_guard_flushes_residual_on_stream_end() {
-        let mut guard = Utf8ResidualGuard::default();
-        assert_eq!(guard.push(&[0xe4, 0xbd]), None);
-        assert_eq!(guard.flush(), Some(vec![0xe4, 0xbd]));
-        assert_eq!(guard.flush(), None);
-    }
+    fn magic_scan_detects_complete_markers_and_every_cross_chunk_split() {
+        let mut scan = MagicScanWindow::default();
+        assert!(
+            scan.scan(b"time:12:34 status:ok ::TRZSZ:TRANSFEX:")
+                .is_empty()
+        );
+        assert_eq!(
+            scan.scan(b"time:12:34 status:ok ::TRZSZ:TRANSFER:R:1"),
+            [TerminalMagicKind::TrzszTransfer]
+        );
 
-    #[test]
-    fn magic_scan_detects_every_cross_chunk_split() {
         let marker = TerminalMagicKind::TrzszTransfer.marker();
         for split in 1..marker.len() {
             let mut scan = MagicScanWindow::default();
@@ -612,16 +678,6 @@ mod tests {
     }
 
     #[test]
-    fn magic_scan_skips_false_marker_prefixes_in_current_chunk() {
-        let mut scan = MagicScanWindow::default();
-        assert_eq!(
-            scan.scan(b"time:12:34 status:ok ::TRZSZ:TRANSFER:R:1")
-                .len(),
-            1
-        );
-    }
-
-    #[test]
     fn blocking_sender_stops_at_byte_limit_until_slow_consumer_drains() {
         const LIMIT_BYTES: usize = 64 * 1024;
         const CHUNK_BYTES: usize = 4 * 1024;
@@ -633,7 +689,9 @@ mod tests {
         let (finished_tx, finished_rx) = mpsc::channel();
         let producer = std::thread::spawn(move || {
             for _ in 0..CHUNK_COUNT {
-                sender.send(vec![0_u8; CHUNK_BYTES], CHUNK_BYTES).unwrap();
+                sender
+                    .send_timeout(vec![0_u8; CHUNK_BYTES], CHUNK_BYTES, Duration::from_secs(5))
+                    .unwrap();
                 producer_progress.fetch_add(1, Ordering::Release);
             }
             finished_tx.send(()).unwrap();
@@ -674,10 +732,13 @@ mod tests {
     fn closing_receiver_releases_blocked_sender() {
         const LIMIT_BYTES: usize = 8;
         let (sender, receiver) = byte_bounded_channel(LIMIT_BYTES);
-        sender.send(vec![1_u8; LIMIT_BYTES], LIMIT_BYTES).unwrap();
+        sender
+            .send_timeout(vec![1_u8; LIMIT_BYTES], LIMIT_BYTES, Duration::from_secs(5))
+            .unwrap();
         let (finished_tx, finished_rx) = mpsc::channel();
         let blocked_sender = std::thread::spawn(move || {
-            let result = sender.send(vec![2_u8; LIMIT_BYTES], LIMIT_BYTES);
+            let result =
+                sender.send_timeout(vec![2_u8; LIMIT_BYTES], LIMIT_BYTES, Duration::from_secs(5));
             finished_tx.send(result.is_err()).unwrap();
         });
 

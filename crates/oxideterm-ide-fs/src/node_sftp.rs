@@ -1,7 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::text::{check_size, decode_file, encode_file};
+use crate::text::{check_size, decode_file};
 use oxideterm_ide_core::{MAX_EDITABLE_FILE_SIZE, TextFileFormat};
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -169,7 +169,7 @@ impl NodeSftpIdeFileSystem {
         let location = IdeLocation::remote(node_id.into(), path.into());
         self.write_file(
             &location,
-            "",
+            &"".into(),
             &TextFileFormat::default(),
             None,
             WriteMode::CreateNew,
@@ -289,7 +289,7 @@ impl NodeSftpIdeFileSystem {
                 "File already exists",
             ));
         }
-        if let Some(expected) = expected_version
+        if let Some(expected) = expected_version.filter(|version| version.etag.is_none())
             && let Ok(current_info) = sftp.stat(path).await
         {
             let current = version_from_remote(&current_info);
@@ -301,21 +301,25 @@ impl NodeSftpIdeFileSystem {
             }
         }
 
-        // Mirrors Tauri SFTP save fallback: write_content first attempts an
-        // atomic swap+rename and internally falls back to direct overwrite when
-        // the server rejects the swap path.
-        sftp.write_content(path, bytes)
+        let written = sftp
+            .write_content_checked(
+                path,
+                bytes,
+                expected_version.and_then(|version| version.etag.as_deref()),
+            )
             .await
             .map_err(map_sftp_error)?;
         let info = sftp.stat(path).await.map_err(map_sftp_error)?;
-        Ok(version_from_remote(&info))
+        let mut version = version_from_remote(&info);
+        version.etag = Some(written.version);
+        Ok(version)
     }
 }
 
 impl AsyncIdeFileSystem for NodeSftpIdeFileSystem {
     fn capabilities(&self) -> FileSystemCapabilities {
         FileSystemCapabilities {
-            atomic_write: true,
+            atomic_write: false,
             directory_listing: true,
             conflict_detection: true,
         }
@@ -336,12 +340,20 @@ impl AsyncIdeFileSystem for NodeSftpIdeFileSystem {
                     let sftp = sftp.lock().await;
                     let info = sftp.stat(&path).await.map_err(map_sftp_error)?;
                     check_size(info.size)?;
+                    let (_, _, prefix) = sftp
+                        .read_file_range(&path, 0, crate::text::FILE_PREFIX_BYTES)
+                        .await
+                        .map_err(map_sftp_error)?;
+                    let prefix = zeroize::Zeroizing::new(prefix);
+                    crate::text::check_text_prefix(&prefix, encoding.as_deref())?;
                     let (_, size, bytes) = sftp
                         .read_file_range(&path, 0, (MAX_EDITABLE_FILE_SIZE + 1) as usize)
                         .await
                         .map_err(map_sftp_error)?;
                     check_size(size)?;
-                    decode_file(&bytes, encoding.as_deref(), version_from_remote(&info))
+                    let mut version = version_from_remote(&info);
+                    version.etag = Some(oxideterm_sftp::content_version(&bytes));
+                    decode_file(&bytes, encoding.as_deref(), version)
                 })
             })
             .await
@@ -398,14 +410,14 @@ impl AsyncIdeFileSystem for NodeSftpIdeFileSystem {
     fn write_file<'a>(
         &'a self,
         location: &'a IdeLocation,
-        text: &'a str,
+        text: &'a oxideterm_ide_core::SharedText,
         format: &'a TextFileFormat,
         expected_version: Option<&'a SavedFileVersion>,
         mode: WriteMode,
     ) -> IdeFsFuture<'a, SavedFileVersion> {
         Box::pin(async move {
             let (node_id, path) = remote_location(location)?;
-            let bytes = encode_file(text, format)?;
+            let bytes = crate::text::encode_chunks(text.chunks(), format)?;
             let sftp = self.acquire_sftp(&node_id).await?;
             match self
                 .write_file_once(&sftp, &path, &bytes, expected_version, mode)
@@ -458,7 +470,10 @@ async fn copy_sftp_item_recursive(
                     .await
                     .map_err(map_sftp_error)?;
                 for entry in entries.into_iter().rev() {
-                    let child_target = join_remote_path_for_ide(&target_path, &entry.name);
+                    let child_target = join_remote_path_for_ide(
+                        &target_path,
+                        entry.path.rsplit('/').next().unwrap_or(&entry.name),
+                    );
                     pending.push((entry.path, child_target));
                 }
             }
@@ -596,12 +611,14 @@ fn map_sftp_error(error: SftpError) -> IdeFileError {
     let recoverable = error.is_channel_recoverable();
     let message = error.to_string();
     let kind = match &error {
+        SftpError::Conflict(_) => IdeFileErrorKind::Conflict,
         SftpError::PermissionDenied(_) => IdeFileErrorKind::PermissionDenied,
         SftpError::FileNotFound(_) | SftpError::DirectoryNotFound(_) => IdeFileErrorKind::NotFound,
         SftpError::IoError(io_error) => ide_kind_from_backend_class(
             classify_io_error_kind(io_error.kind()).unwrap_or_else(|| classify_message(&message)),
         ),
         SftpError::ChannelError(_)
+        | SftpError::ChannelOpenRejected(_)
         | SftpError::ProtocolError(_)
         | SftpError::SubsystemNotAvailable(_)
             if matches!(
@@ -626,7 +643,9 @@ fn map_sftp_error(error: SftpError) -> IdeFileError {
                 IdeFileErrorKind::Other
             }
         }
-        SftpError::ChannelError(_) | SftpError::ProtocolError(_) => IdeFileErrorKind::Other,
+        SftpError::ChannelError(_)
+        | SftpError::ChannelOpenRejected(_)
+        | SftpError::ProtocolError(_) => IdeFileErrorKind::Other,
     };
     IdeFileError::new(kind, message)
 }

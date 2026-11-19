@@ -3,6 +3,1906 @@
 Stable releases are listed newest first. The release workflow uses each versioned
 section as the detailed changelog attached to the corresponding GitHub Release.
 
+## 2.4.0
+
+### 中文
+
+OxideTerm 2.4.0 新增连接前命令和 XTerminal 的 SSH 连接导入，恢复底部命令栏的命令补全，并更新锁屏、终端排版和分组统计。
+
+#### 🔌 连接与会话管理
+
+- **连接前命令**：可为已保存的连接设置在本机执行的命令，例如先启动 VPN 或唤醒主机。命令失败或超时会停止本次连接；在已连接的节点上再开终端不会重复执行。（PR [#817](https://github.com/AnalyseDeCircuit/oxideterm/pull/817)）
+- **从 XTerminal 导入 SSH 连接**：导出文件中的密码和私钥口令会存入受保护的凭据存储，不会出现在预览中。需要迁移私钥时，请同时选择原私钥文件；跳板链和非 SSH 连接不会导入。
+- **分组总数修复**：父组包含各级子组的已保存连接，搜索、展开和折叠不会改变分组右侧的总数。
+- **BLE 多适配器修复**：已保存的连接会使用指定适配器，并阻止对同一设备发起重复连接。（PR [#807](https://github.com/AnalyseDeCircuit/oxideterm/pull/807)）
+
+#### ⚡ 终端与命令栏
+
+- **命令补全恢复**：底部命令栏支持内置和自定义补全。没有历史记录也能从 `docker ` 等命令获得候选；保存自定义补全规范后立即生效，历史补全照常可用。
+- **右键三档可选**：打开菜单、仅普通终端粘贴、始终粘贴。「仅普通终端粘贴」让启用鼠标跟踪的应用仍能收到右键；Shift+右键始终打开 OxideTerm 菜单。
+- **焦点切换**：从主机工具搜索框切回终端正文或命令栏时，Delete 交给新的输入目标，搜索词保持不变。
+- **排版与滚动**：新增字距设置，基于字体原生度量计算行高，并在升级时换算已保存的行高。滚动条不再占用内容宽度，搜索高亮和软换行文本的语义颜色在滚动时保持稳定；大量输出时也减少了终端网格锁竞争。（PR [#802](https://github.com/AnalyseDeCircuit/oxideterm/pull/802)、[#809](https://github.com/AnalyseDeCircuit/oxideterm/pull/809)）
+- **首屏与全屏**：SSH 首屏直接使用所选配色，打开 SSH 终端不再自动展开侧栏；macOS 切换全屏或显示缩放时不再用旧尺寸绘制新窗口。（PR [#801](https://github.com/AnalyseDeCircuit/oxideterm/pull/801)）
+
+#### 🖥️ 工作区、插件与安装
+
+- **新版锁屏与首次启动**：锁屏采用双栏布局和挂锁动画，遵循减少动效设置。首次启动引导更短，新配置默认使用浅色 Code Light 和深色 GitHub Dark。
+- **命令面板**：键盘导航会跳过不可用选项，当前会话和最近使用项更容易辨认。
+- **插件与 AI**：修复 Windows 上以 `.cmd` 或 `.bat` 为入口的进程型插件无法启用的问题，普通 `.exe` 入口保持原有启动方式；修复部分 AI 提供方在多轮工具调用中丢失上下文的问题。（Windows 插件修复：PR [#813](https://github.com/AnalyseDeCircuit/oxideterm/pull/813)）
+- **Kitty 文件传输授权**：终端会话结束时撤销授权。旧确认框不能授权新会话，迟到的通知也不会清除重连后收到的新请求。（PR [#803](https://github.com/AnalyseDeCircuit/oxideterm/pull/803)）
+- **macOS 安装包**：使用 Developer ID 签名并经 Apple 公证。
+- **内部整理**：设置、连接、SFTP、文件管理、云同步和公开 MCP 等功能拆分为独立模块。
+
+#### 👥 贡献者
+
+- 感谢 @alkaid-ops 实现连接前命令（PR [#817](https://github.com/AnalyseDeCircuit/oxideterm/pull/817)）。
+- 感谢 @allegrox 修复多适配器 BLE 连接和 Windows 进程型插件启动（PR [#807](https://github.com/AnalyseDeCircuit/oxideterm/pull/807)、[#813](https://github.com/AnalyseDeCircuit/oxideterm/pull/813)）。
+- 感谢 @BilityLeu 修复终端首屏、macOS 全屏切换、滚动条和语义着色（PR [#801](https://github.com/AnalyseDeCircuit/oxideterm/pull/801)、[#802](https://github.com/AnalyseDeCircuit/oxideterm/pull/802)、[#809](https://github.com/AnalyseDeCircuit/oxideterm/pull/809)）。
+- 感谢 @m00nLi 修复 Kitty 文件传输授权的会话边界（PR [#803](https://github.com/AnalyseDeCircuit/oxideterm/pull/803)）。
+
+### English
+
+OxideTerm 2.4.0 adds pre-connect commands and SSH connection import from XTerminal, restores completion in the bottom command bar, and updates the lock screen, terminal typography, and session group counts.
+
+#### 🔌 Connections and Session Manager
+
+- **Pre-connect commands**: Run a local command before a saved connection, for example to start a VPN or wake a host. A failure or timeout stops the attempt. Opening another terminal on an already connected node does not run the command again. (PR [#817](https://github.com/AnalyseDeCircuit/oxideterm/pull/817))
+- **SSH import from XTerminal**: Passwords and key passphrases in the export go to protected credential storage and stay out of the preview. Select the original private key file to copy it; jump chains and non-SSH connections are not imported.
+- **Correct group totals**: Parent groups count saved connections in every descendant group. Searching, expanding, or collapsing the tree leaves those totals unchanged.
+- **BLE adapter fixes**: Saved connections use the selected adapter, and duplicate connection attempts to the same device are blocked. (PR [#807](https://github.com/AnalyseDeCircuit/oxideterm/pull/807))
+
+#### ⚡ Terminal and command bar
+
+- **Command completion restored**: The bottom command bar offers built-in and custom completions. Commands such as `docker ` show suggestions without history, custom specs take effect on save, and history suggestions still work.
+- **Three right-click actions**: Choose Open Menu, Paste in Shell, or Always Paste. Paste in Shell passes right-clicks to apps that track the mouse; Shift+right-click always opens the OxideTerm menu.
+- **Focus handoff**: Delete reaches the terminal or command bar after leaving the host-tools search field, without clearing the search query.
+- **Typography and scrolling**: Added character spacing, based line height on native font metrics, and converted saved line heights on upgrade. Scrollbars no longer take up content width, search highlights and semantic colors on soft-wrapped lines stay stable while scrolling, and heavy output causes less terminal grid lock contention. (PR [#802](https://github.com/AnalyseDeCircuit/oxideterm/pull/802), [#809](https://github.com/AnalyseDeCircuit/oxideterm/pull/809))
+- **Startup and fullscreen**: The first SSH frame uses the selected palette without automatically opening the sidebar. On macOS, fullscreen and display scaling changes no longer render an old-size frame. (PR [#801](https://github.com/AnalyseDeCircuit/oxideterm/pull/801))
+
+#### 🖥️ Workspace, plugins, and installation
+
+- **New lock screen and first-run setup**: The lock screen has a two-panel layout and animated padlock that respects reduced motion. First-run setup is shorter, with Code Light and GitHub Dark as defaults for new profiles.
+- **Command palette**: Keyboard navigation skips unavailable entries and makes the active session and recent items easier to identify.
+- **Plugins and AI**: Fixed Windows process plugins that use `.cmd` or `.bat` launchers; ordinary `.exe` entries still launch as before. Also fixed some AI providers losing context across tool-call turns. (Windows plugin fix: PR [#813](https://github.com/AnalyseDeCircuit/oxideterm/pull/813))
+- **Kitty file-transfer approval**: Approval is revoked when the terminal session ends. Old dialogs cannot authorize a new session, and late notifications no longer clear requests received after reconnection. (PR [#803](https://github.com/AnalyseDeCircuit/oxideterm/pull/803))
+- **macOS installers**: Signed with Developer ID and notarized by Apple.
+- **Internal organization**: Split settings, connections, SFTP, file management, cloud sync, and Public MCP into independent modules.
+
+#### 👥 Contributors
+
+- Thanks to @alkaid-ops for pre-connect commands (PR [#817](https://github.com/AnalyseDeCircuit/oxideterm/pull/817)).
+- Thanks to @allegrox for fixing multi-adapter BLE connections and Windows process plugin startup (PR [#807](https://github.com/AnalyseDeCircuit/oxideterm/pull/807), [#813](https://github.com/AnalyseDeCircuit/oxideterm/pull/813)).
+- Thanks to @BilityLeu for the terminal startup, macOS fullscreen, scrollbar, and semantic-color fixes (PR [#801](https://github.com/AnalyseDeCircuit/oxideterm/pull/801), [#802](https://github.com/AnalyseDeCircuit/oxideterm/pull/802), [#809](https://github.com/AnalyseDeCircuit/oxideterm/pull/809)).
+- Thanks to @m00nLi for fixing the session boundary for Kitty file-transfer approval (PR [#803](https://github.com/AnalyseDeCircuit/oxideterm/pull/803)).
+
+## 2.3.3
+
+### 中文
+
+OxideTerm 2.3.3 将会话管理器迁入侧边栏并重做紧凑主机监控，同时带来模板批量创建 SSH 连接、BLE 设备插件协议、受信任主机密钥管理、默认可编辑的多行粘贴预览、终端缩放与高吞吐渲染优化，以及跨平台字体和输入法修复。
+
+#### 🗂️ 会话管理、工作台与导航
+
+- **侧边栏会话管理器**：会话管理器现可直接作为侧边栏面板使用，在保持 SFTP 停靠于侧栏下方的同时与独立标签页互斥切换；面板支持本地搜索（Esc 关闭并重置输入）、整行拖拽排序，以及基于 Ctrl/Cmd 和 Shift 的多选操作与右键批量删除。（PR [#796](https://github.com/AnalyseDeCircuit/oxideterm/pull/796)）
+- **分组统计修复**：会话管理器分组徽标现在将已保存的 BLE 设备配置纳入计数统计。（PR [#793](https://github.com/AnalyseDeCircuit/oxideterm/pull/793)）
+- **模板批量添加 SSH 连接**：在会话管理器工具栏与命令行（`oxideterm connections batch-create`）中支持按 OpenSSH 风格模板搭配逐行主机清单批量生成连接，覆盖 `{host}`、`{profile}`、`{user}`、`{port}`、`{name}`、`{group}` 占位符与最多 2,000 条记录的预检。应用前会区分新增、更新、跳过与错误条目并采用整批原子写入（存在任何无效行即拒绝部分写入）；已保存模板写入系统钥匙串或加密便携保险库，并严格保留 `ProxyCommand` 的参数边界。（PR [#773](https://github.com/AnalyseDeCircuit/oxideterm/pull/773)）
+- **紧凑主机监控侧栏**：重构连接监控面板，以更紧凑的信息布局集中呈现 CPU 使用率与走势、可按需展开的逐核负载网格、内存与交换空间、系统运行时间、磁盘容量与 I/O 速率、网络收发走势以及连接延迟。
+- **精简活动会话树**：移除了活动会话面板中冗余的焦点钻取视图与面包屑导航，统一为树形视图与主机视图，并梳理节点、端口转发和终端编号展示，配合导轨线、分组状态指示与直达操作按钮提升浏览效率。
+- **欢迎工作台与标签作用域**：优化欢迎页最近连接与快捷入口排版，在标题栏新增标签作用域选择器以按组快速筛选标签页，并精简设置页卡片外壳、规则编辑器及快捷命令发送栏布局。
+
+#### ⚡ 终端体验、粘贴与编解码
+
+- **多行粘贴默认可编辑**：开启粘贴保护时，多行粘贴会直接进入可编辑预览框，支持 Enter 换行、Esc 取消、撤销/重做与一键剥离 Markdown 代码块围栏；若未作修改，则沿用原样文本并保持原始换行交由终端粘贴处理。
+- **禅模式边缘退出按钮**：处于禅模式时将鼠标移至窗口顶部边缘即可呼出退出按钮，无需记忆快捷键也能随时退出，同时避免顶部提示控件抢占终端输入焦点。（PR [#799](https://github.com/AnalyseDeCircuit/oxideterm/pull/799)）
+- **终端缩放与高吞吐输出优化**：修复终端调整尺寸时网格短暂空白与提示符重绘不完整的问题；优化 PTY 缩放调度并减少高吞吐输出期间的重复文本快照、样式哈希、高亮扫描与流式链接识别分配，兼顾合并字符输入边界与流畅度。（PR [#784](https://github.com/AnalyseDeCircuit/oxideterm/pull/784)）
+- **传统编码与分包 UTF-8 修复**：在 GBK、Big5、Shift_JIS、EUC-JP、EUC-KR、Windows-1252 等旧编码以及 Telnet 用户名输入场景中，无法编码的字符现改为发送 `?` 而非 HTML 数字实体；跨多次读取分包到达的合法 UTF-8 字符也不再触发误报编码切换提示。（PR [#776](https://github.com/AnalyseDeCircuit/oxideterm/pull/776)、[#777](https://github.com/AnalyseDeCircuit/oxideterm/pull/777)）
+
+#### 🔐 SSH、主机密钥与 Shell 集成
+
+- **受信任主机密钥管理**：在「设置 → 连接」中新增受信任主机（Known Hosts）管理界面，支持按主机、端口或指纹搜索、复制指纹、删除条目以及直接打开信任文件；当服务器公钥变更时，确认弹窗支持直接「替换密钥并连接」，且仅替换本次核对过主机、端口、密钥类型与预期指纹的对应条目。
+- **ProxyJump 跳板路由修复**：拆分跳板节点的路由归属与连接身份，修复已保存的多跳 SSH 路由在恢复和复用时的匹配问题，保留每一跳独立的连接策略与上游代理策略。
+- **远程 Shell 集成 v7**：仅在经会话校验的对应 SSH 通道内启用 OSC 133 命令标记与私有 OSC 钩子，同时即使服务端拒绝传递 `LC_OXIDETERM_SESSION` 也继续保留 OSC 7 工作目录追踪；已注入的 v6 集成脚本可平滑升级。
+- **SFTP 与连接表单修复**：恢复独立 SFTP 表单的高级选项配置与页面滚动，使 SSH 隧道对话框复用统一的连接表单背景，并修复密钥导入弹窗及多行输入框无法滚动的问题。
+
+#### 🔌 插件生态、BLE 与 MCP
+
+- **BLE 设备插件接口、工具栏与浮窗**：新增 `ble.read` 与 `ble.write` 插件权限及 `ble.sessions`、`ble.describe`、`ble.read`、`ble.write`、`ble.onNotification`、`ble.offNotification` 宿主接口，支持通过插件配置声明终端工具栏三态功能按钮以及跟随活动终端窗格切换的浮动面板；GATT 负载不落盘、不写入日志或错误文本。由于 BLE 断线重连会分配新的终端会话 ID，插件需重新查询 `ble.sessions` 并重新订阅通知。（PR [#775](https://github.com/AnalyseDeCircuit/oxideterm/pull/775)）
+- **MCP 终端历史分页工具**：新增独立于可见视口的 `terminals_history` 工具，支持 AI 助手基于快照槽位与游标（`next_cursor`）分页读取完整回滚缓冲区或当前屏幕，用户滚动终端窗口不会打断读取进度。（PR [#790](https://github.com/AnalyseDeCircuit/oxideterm/pull/790)）
+
+#### 🖥️ 界面统一、输入法与平台兼容
+
+- **深色主题层次与菜单统一**：增强深色主题（含 One Dark）下侧边栏、标题栏等周边壳层与主工作区画布的明暗对比并补全折叠态边栏边框；统一终端、编辑器、IDE、SFTP、文件管理器、标签页、会话管理器及 SSH 算法编辑器的右键菜单和下拉菜单样式、图标行、快捷键对齐与分割线。
+- **按钮反馈与知识库弹窗键盘交互**：保持实底工具栏按钮悬停时的独立色调及危险操作按钮悬停填充透明度一致；新建知识库文档弹窗支持在标题框直接按 Enter 提交，并将 Tab 焦点循环稳定锁定在弹窗内直至关闭。（PR [#781](https://github.com/AnalyseDeCircuit/oxideterm/pull/781)、[#783](https://github.com/AnalyseDeCircuit/oxideterm/pull/783)、[#785](https://github.com/AnalyseDeCircuit/oxideterm/pull/785)、[#786](https://github.com/AnalyseDeCircuit/oxideterm/pull/786)）
+- **标签栏触控板滚动与编辑器输入法修复**：标签栏横向滚动优先跟随触控板主滑动轴以减少斜向手势抖动；修复内置编辑器在输入法组字期间的光标位置、可见性、选区隔离与自动折行锚点错位问题。（PR [#780](https://github.com/AnalyseDeCircuit/oxideterm/pull/780)、[#782](https://github.com/AnalyseDeCircuit/oxideterm/pull/782)）
+- **GPUI 0.3.12 升级与三大平台底层修复**：升级内置 GPUI，恢复 Linux XIM 在异常复合文本编码下的字符提交避免输入丢字，修正 Windows DirectWrite 分段字体渲染时的字距与原生 Windows 路径下的本地项目探测，并修复 macOS Core Graphics 在不同回退字体共享 PostScript 名称时偶发查表错字的问题。
+
+#### 👥 贡献者
+
+感谢 @idxdy（PR [#773](https://github.com/AnalyseDeCircuit/oxideterm/pull/773)）、@allegrox（PR [#775](https://github.com/AnalyseDeCircuit/oxideterm/pull/775)、[#793](https://github.com/AnalyseDeCircuit/oxideterm/pull/793)、[#796](https://github.com/AnalyseDeCircuit/oxideterm/pull/796)）、@HarpeLm（PR [#776](https://github.com/AnalyseDeCircuit/oxideterm/pull/776)、[#777](https://github.com/AnalyseDeCircuit/oxideterm/pull/777)）、@BilityLeu（PR [#782](https://github.com/AnalyseDeCircuit/oxideterm/pull/782)、[#784](https://github.com/AnalyseDeCircuit/oxideterm/pull/784)、[#790](https://github.com/AnalyseDeCircuit/oxideterm/pull/790)）、@m00nLi（PR [#780](https://github.com/AnalyseDeCircuit/oxideterm/pull/780)、[#781](https://github.com/AnalyseDeCircuit/oxideterm/pull/781)、[#783](https://github.com/AnalyseDeCircuit/oxideterm/pull/783)、[#785](https://github.com/AnalyseDeCircuit/oxideterm/pull/785)、[#786](https://github.com/AnalyseDeCircuit/oxideterm/pull/786)、[#799](https://github.com/AnalyseDeCircuit/oxideterm/pull/799)）对本版本的贡献！
+
+### English
+
+OxideTerm 2.3.3 moves Session Manager into the sidebar and redesigns Host Monitoring with a compact layout, while adding template-driven batch SSH creation, BLE plugin host APIs, Trusted Hosts management, editable multiline paste protection, terminal resize and streaming responsiveness gains, and cross-platform GPUI and IME fixes.
+
+#### 🗂️ Session Manager, Workbench, and Navigation
+
+- **Sidebar Session Manager**: Render Session Manager directly in the sidebar with mutual exclusion against the dedicated Session Manager tab while keeping SFTP docked below; supports local search (cleared and closed on `Esc`), whole-row drag-and-drop, Ctrl/Cmd and Shift multiselect, and context-menu batch deletion across active selections. (PR [#796](https://github.com/AnalyseDeCircuit/oxideterm/pull/796))
+- **Group Badge Count Fix**: Saved BLE connection profiles are now included in Session Manager group totals. (PR [#793](https://github.com/AnalyseDeCircuit/oxideterm/pull/793))
+- **Batch SSH Connection Creation**: Create up to 2,000 SSH connections at once from Session Manager or the CLI (`oxideterm connections batch-create`) using an OpenSSH-style `Host` template with `{host}`, `{profile}`, `{user}`, `{port}`, `{name}`, and `{group}` placeholders and one connection per line. Previews classify additions, in-place updates, skips, and invalid rows with all-or-nothing transactional writes; saved templates live in the system credential store or encrypted portable vault and strictly preserve `ProxyCommand` argument boundaries. (PR [#773](https://github.com/AnalyseDeCircuit/oxideterm/pull/773))
+- **Compact Host Monitoring Sidebar**: Rebuilt the Host Monitoring panel into a denser stacked view showing CPU utilization and trend sparklines, expandable per-core usage grids when supported, memory and swap capacity, uptime and system identity, disk usage and I/O rates, network RX/TX sparklines, and RTT status.
+- **Streamlined Active Sessions Tree**: Removed the redundant Focus View and drill-down breadcrumbs from Active Sessions in favor of unified Tree View and Host View modes, cleaner node and `Terminal #N` labels, tree guide rails, and direct inline controls.
+- **Welcome Workbench, Tab Scope, and Settings Polish**: Refined the Welcome page layout, added a titlebar Tab Scope selector to filter tabs with inline clear, and streamlined Settings card shells, inline rule editors, and the terminal command sender bar.
+
+#### ⚡ Terminal, Paste, and Encoding
+
+- **Editable Multiline Paste Preview**: When multiline paste protection is enabled, pasted drafts open ready to edit with `Enter` for newlines, `Esc` to cancel, Undo/Redo, and an explicit action to strip Markdown code fences; unmodified drafts pass through normal paste handling with original line endings intact.
+- **Zen Mode Top-Edge Exit Control**: Move the pointer to the top edge of the window in Zen mode to reveal an exit button without relying solely on keyboard shortcuts, while isolating the control from terminal focus and input capture. (PR [#799](https://github.com/AnalyseDeCircuit/oxideterm/pull/799))
+- **Resize Redraws and Streaming Responsiveness**: Fixed resized terminal grids flashing blank and prompts redrawing incompletely; moved local UI resizes off blocking parser work and cut repeated snapshot, style-hash, highlight, and streaming link-detection allocations during heavy output while bounding combining-character input. (PR [#784](https://github.com/AnalyseDeCircuit/oxideterm/pull/784))
+- **Legacy Encoding and Split UTF-8 Fixes**: Unrepresentable characters in legacy encodings (GBK, Big5, Shift_JIS, EUC-JP, EUC-KR, Windows-1252, and Telnet usernames) now send `?` instead of HTML numeric character entities, and valid UTF-8 sequences split across serial, Telnet, or BLE reads no longer trigger false encoding-mismatch warnings. (PR [#776](https://github.com/AnalyseDeCircuit/oxideterm/pull/776), [#777](https://github.com/AnalyseDeCircuit/oxideterm/pull/777))
+
+#### 🔐 SSH, Host Keys, and Shell Integration
+
+- **Trusted Hosts Management in Settings**: Added a **Trusted hosts** section in Connection Settings to search saved keys by host, port, or fingerprint, copy fingerprints, delete entries, or open the trust file; when a remote host key changes, the confirmation prompt offers **Replace key and connect**, replacing only the entry matching the reviewed host, port, key type, and expected fingerprint.
+- **ProxyJump Route Reuse and Hop Identity**: Separated jump-hop identity from route ownership so restored multihop SSH routes preserve per-hop connection settings and upstream proxy policies.
+- **Remote Shell Integration v7**: Gates OSC 133 command markers and private OSC adapters behind verified SSH session markers (`OXIDETERM_PRIVATE_OSC=1`) while keeping OSC 7 working-directory tracking active even if servers strip `LC_OXIDETERM_SESSION`; existing v6 scripts upgrade automatically.
+- **SFTP and Modal Scrolling Fixes**: Restored advanced fields and vertical scrolling in the standalone SFTP form, aligned the SSH tunnel modal backdrop with connection dialogs, and restored scrolling in multiline fields and key-import modals.
+
+#### 🔌 Plugins, BLE, and MCP
+
+- **BLE Plugin Host APIs, Toolbars, and Floating Overlays**: Added `ble.read` and `ble.write` capabilities alongside `ble.sessions`, `ble.describe`, `ble.read`, `ble.write`, `ble.onNotification`, and `ble.offNotification`, plus manifest-declared terminal toolbar chips and pane-bound floating overlays with automatic focus handover. GATT payloads never enter logs or error messages; because reconnect assigns a new BLE terminal session ID, plugins must re-query `ble.sessions` and re-subscribe after reconnect. (PR [#775](https://github.com/AnalyseDeCircuit/oxideterm/pull/775))
+- **MCP Viewport-Independent Terminal History**: Added the `terminals_history` MCP tool so AI clients can paginate through scrollback or screen contents using snapshot slots and `next_cursor` without losing their place when the user scrolls the terminal. (PR [#790](https://github.com/AnalyseDeCircuit/oxideterm/pull/790))
+
+#### 🖥️ UI Chrome, Input Methods, and Platform Compatibility
+
+- **Dark Theme Contrast and Unified Menus**: Improved luminance separation between sidebars/titlebars and workspace surfaces on dark themes (including One Dark) with crisp collapsed activity-bar borders, and unified borders, icon rows, shortcut alignment, hover highlights, and separators across terminal, editor, IDE, SFTP, file manager, tab, Session Manager, and SSH algorithm menus.
+- **Toolbar Feedback and Knowledge Dialog Keyboard Handling**: Preserved per-button hover tints on filled toolbar controls and consistent hover alpha on destructive buttons; in the new knowledge-document dialog, `Enter` submits from the title field and `Tab` cycles focus strictly inside the modal until dismissed. (PR [#781](https://github.com/AnalyseDeCircuit/oxideterm/pull/781), [#783](https://github.com/AnalyseDeCircuit/oxideterm/pull/783), [#785](https://github.com/AnalyseDeCircuit/oxideterm/pull/785), [#786](https://github.com/AnalyseDeCircuit/oxideterm/pull/786))
+- **Tab-Bar Trackpad Scroll and Editor IME Caret Fixes**: Tab-bar trackpad scrolling locks to the dominant axis to reduce diagonal jitter, and the built-in editor now keeps IME caret position, visibility, buffer selection isolation, and wrapped preedit anchors accurate during composition. (PR [#780](https://github.com/AnalyseDeCircuit/oxideterm/pull/780), [#782](https://github.com/AnalyseDeCircuit/oxideterm/pull/782))
+- **GPUI 0.3.12 Upgrade and Native Platform Fixes**: Upgraded patched GPUI to recover malformed compound text in Linux XIM sessions, fix segmented font run kerning under Windows DirectWrite, handle native Windows paths in local project probing, and isolate macOS Core Graphics fallback glyph tables when distinct faces share a PostScript name.
+
+#### 👥 Contributors
+
+Thanks to @idxdy (PR [#773](https://github.com/AnalyseDeCircuit/oxideterm/pull/773)), @allegrox (PR [#775](https://github.com/AnalyseDeCircuit/oxideterm/pull/775), [#793](https://github.com/AnalyseDeCircuit/oxideterm/pull/793), [#796](https://github.com/AnalyseDeCircuit/oxideterm/pull/796)), @HarpeLm (PR [#776](https://github.com/AnalyseDeCircuit/oxideterm/pull/776), [#777](https://github.com/AnalyseDeCircuit/oxideterm/pull/777)), @BilityLeu (PR [#782](https://github.com/AnalyseDeCircuit/oxideterm/pull/782), [#784](https://github.com/AnalyseDeCircuit/oxideterm/pull/784), [#790](https://github.com/AnalyseDeCircuit/oxideterm/pull/790)), @m00nLi (PR [#780](https://github.com/AnalyseDeCircuit/oxideterm/pull/780), [#781](https://github.com/AnalyseDeCircuit/oxideterm/pull/781), [#783](https://github.com/AnalyseDeCircuit/oxideterm/pull/783), [#785](https://github.com/AnalyseDeCircuit/oxideterm/pull/785), [#786](https://github.com/AnalyseDeCircuit/oxideterm/pull/786), [#799](https://github.com/AnalyseDeCircuit/oxideterm/pull/799)) for contributing to this release!
+
+## 2.3.2
+
+### 中文
+
+OxideTerm 2.3.2 扩展了 macOS 主机工具和 Herdr 会话管理，支持从命令行在指定目录打开终端，并改进已保存 BLE 设备的重连。这一版还修复了窗口缩放丢失终端历史、清屏丢失当前输入、连接导入冲突和远程文件保存问题。
+
+#### 🧰 主机工具与 macOS 监控
+
+- Herdr 按会话加载工作区、标签和窗格，显示代理状态与恢复错误。可新建会话和工作区、重命名对象、拆分窗格、运行命令、读取最近输出，以及附加到会话或未关联的代理。（PR [#753](https://github.com/AnalyseDeCircuit/oxideterm/pull/753)）
+- 停止 Herdr 会话、删除已停止的会话，以及关闭工作区、标签或窗格前会要求确认。面板分别提示未安装、服务器未运行和查询失败，不再把这些情况都显示为空列表。（PR [#753](https://github.com/AnalyseDeCircuit/oxideterm/pull/753)）
+- macOS 主机支持查看 Apple GPU 利用率和已用统一内存；统一内存按实际已用量显示，当前不提供 GPU 进程占用数据。
+- macOS 本机监控加入逐核心 CPU 数据，macOS 主机监控加入磁盘读写速率。
+- 修复部分 Linux 主机的磁盘容量被错误显示为约 2 GB、使用率显示为 100% 的问题；旧版 mawk 的整数格式上限不再截断磁盘采样数值。
+- Homebrew 软件包列表区分 formula 与 cask，显示已安装版本和可用更新，并支持查看详情、升级和卸载。
+- macOS 服务与计划任务显示所属系统域或用户域、运行状态和启用状态。服务支持启动、停止和重启；计划任务支持启用、禁用，以及立即运行已加载的任务。系统日志保留时间和级别，查询失败时显示错误。
+- Docker 服务未启动或无法连接时会明确提示原因。仅在权限不足时尝试免密码提权，提权失败后保留原始错误。
+
+#### ⚡ 终端与工作区
+
+- 缩窄终端时，自动折行不再丢弃已有历史；随后调整高度也会保留这部分内容。继续输出时仍会回收超出配置上限的历史，避免反复缩放后无限增长。（PR [#766](https://github.com/AnalyseDeCircuit/oxideterm/pull/766)）
+- 清屏保留当前提示符、输入和光标位置，包括折行后延伸到屏幕外的输入，后续键入可以继续原来的命令。（PR [#759](https://github.com/AnalyseDeCircuit/oxideterm/pull/759)）
+- 拖动标签并停在标签栏边缘时，标签栏会持续滚动，便于把标签移到当前可见范围之外；放置标记随滚动更新。
+- 侧边栏内容刷新时不再反复播放入场动画。
+- 安装命令行伴侣后，可用 `oxideterm terminal --cwd ~/project` 打开指定目录，也可在 `--` 后指定程序及参数。应用未运行时会启动，已运行时新增标签。参数按原样传递，Shell 表达式需显式调用 Shell；此命令使用应用当前数据目录，不接受 `--config-dir` 或 `--profile`。
+
+#### 🔗 连接与文件传输
+
+- 已保存的 BLE 连接优先使用设备身份直接重连，只有无法直接定位时才扫描；系统重启或适配器重启后，会通过扫描重新找到对应设备。（PR [#757](https://github.com/AnalyseDeCircuit/oxideterm/pull/757)）
+- BLE 连接复用已经验证的设备链路，并处理 Linux 上通知订阅失败后的有限重试和残留连接清理。取消连接或关闭会话后，迟到的连接结果不会重新打开终端。（PR [#757](https://github.com/AnalyseDeCircuit/oxideterm/pull/757)）
+- 兼容部分旧设备在 ECDSA 主机签名中添加的冗余零字节。显式启用旧版 SSH 兼容或选择 SHA-1 分组交换时，允许设备使用 2048 位分组；普通连接维持原有算法与分组限制。
+- 导入连接时按名称和分组判断冲突，保留连接 ID 匹配。移动或替换连接也会检查目标位置，避免同批导入产生重复名称；“未分组”名称按实际存储规则统一处理。（PR [#769](https://github.com/AnalyseDeCircuit/oxideterm/pull/769)）
+- SFTP 编辑保存前检查远程文件是否已被修改，发生冲突时提示，而不是直接覆盖。保存使用临时文件替换；服务器不支持原子重命名时，先保留原文件备份再替换，不再退回直接截断原文件的写入方式。
+- SFTP 文件操作保留非 UTF-8 文件名的原始身份，避免显示名称相同的不同文件被混淆；路径处理与 IDE 文件映射同步使用这一身份。
+- XMODEM 和 YMODEM 上传允许设备在协商前输出启动文字，并在数据块或结束确认超时后进行有限重试。
+- 只有收到完整的 tmux 控制模式确认后才接管终端；普通输出中出现相似控制序列不会直接触发 tmux 命令。
+
+#### 🖥️ 平台兼容与文档
+
+- Linux 图形初始化现在读取 wgpu 环境配置，支持通过 `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER=1` 显式允许未通过一致性认证的适配器，适用于部分 PanVK 环境。未设置时保持原有行为。（PR [#765](https://github.com/AnalyseDeCircuit/oxideterm/pull/765)）
+- 更新各语言 README 的功能说明和截图，加入混合工作区展示、微信群入口，并补充命令行打开终端与复用器操作说明。
+
+#### 👥 贡献者
+
+- @idxdy：扩展 Herdr 会话、工作区和窗格管理。（PR [#753](https://github.com/AnalyseDeCircuit/oxideterm/pull/753)）
+- @allegrox：改进已保存 BLE 设备的直接重连与链路恢复。（PR [#757](https://github.com/AnalyseDeCircuit/oxideterm/pull/757)）
+- @HarpeLm：修复清屏时丢失输入、缩放时丢失历史以及导入冲突识别问题。（PR [#759](https://github.com/AnalyseDeCircuit/oxideterm/pull/759)、[#766](https://github.com/AnalyseDeCircuit/oxideterm/pull/766)、[#769](https://github.com/AnalyseDeCircuit/oxideterm/pull/769)）
+- @alkaid-ops：修复 Linux 图形初始化忽略 wgpu 适配器环境配置的问题。（PR [#765](https://github.com/AnalyseDeCircuit/oxideterm/pull/765)）
+
+### English
+
+OxideTerm 2.3.2 expanded macOS Host Tools and Herdr session management, added command-line launches into a chosen directory, and improved reconnection to saved BLE devices. It also fixed terminal history loss during resizing, input loss when clearing the screen, connection import conflicts, and remote file saves.
+
+#### 🧰 Host Tools and macOS monitoring
+
+- Herdr loads workspaces, tabs and panes per session, with agent status and restore errors. You can create sessions and workspaces, rename objects, split panes, run commands, read recent output, and attach to a session or an unlinked agent. (PR [#753](https://github.com/AnalyseDeCircuit/oxideterm/pull/753))
+- Stopping a Herdr session, deleting a stopped session, and closing a workspace, tab or pane require confirmation. The panel distinguishes a missing installation, a stopped server and a failed query instead of showing them all as empty lists. (PR [#753](https://github.com/AnalyseDeCircuit/oxideterm/pull/753))
+- macOS hosts gained Apple GPU utilization and used unified-memory readings. The memory reading shows actual usage rather than a dedicated VRAM capacity; per-process GPU usage is currently unavailable.
+- Local macOS monitoring gained per-core CPU readings, and macOS host monitoring gained disk read and write rates.
+- Fixed disk capacity appearing as roughly 2 GB with 100% usage on some Linux hosts. Disk samples no longer hit the integer-format limit in older mawk versions.
+- Homebrew inventory distinguishes formulae and casks, shows installed versions and available updates, and supports inspection, upgrades and uninstallation.
+- macOS services and scheduled tasks show their system or user domain, running state and enabled state. Services support start, stop and restart. Scheduled tasks can be enabled or disabled, and loaded tasks can run immediately. System logs retain timestamps and levels, with errors reported when a query fails.
+- Docker reports when its daemon is stopped or unreachable. Passwordless elevation is attempted only for permission errors, and the original error is retained if that retry fails.
+
+#### ⚡ Terminal and workspace
+
+- Narrowing a terminal no longer discards existing history during reflow, and subsequent height changes preserve that content. New output still reclaims history beyond the configured limit, preventing unbounded growth after repeated resizing. (PR [#766](https://github.com/AnalyseDeCircuit/oxideterm/pull/766))
+- Clearing the screen preserves the current prompt, input and cursor position, including wrapped input extending offscreen, so typing can continue the same command. (PR [#759](https://github.com/AnalyseDeCircuit/oxideterm/pull/759))
+- Holding a dragged tab at either edge keeps the tab strip scrolling, letting you reorder beyond the visible area. The insertion marker follows the scroll position.
+- Sidebar content refreshes no longer replay the entrance animation.
+- After installing the CLI companion, use `oxideterm terminal --cwd ~/project` to open a chosen directory, optionally adding a program and its arguments after `--`. OxideTerm starts if needed or opens a tab in the existing instance. Arguments are passed literally; shell expressions require an explicit shell. This command uses the application's active data directory and does not accept `--config-dir` or `--profile`.
+
+#### 🔗 Connections and file transfers
+
+- Saved BLE connections try a direct reconnect using the device identity before scanning. If a system or adapter restart clears the OS cache, discovery finds the matching device again. (PR [#757](https://github.com/AnalyseDeCircuit/oxideterm/pull/757))
+- BLE sessions reuse the verified device link, with bounded retries after notification subscription failures and stale-link cleanup on Linux. Late connection results cannot reopen a terminal after cancellation or session closure. (PR [#757](https://github.com/AnalyseDeCircuit/oxideterm/pull/757))
+- Accepted redundant zero padding in ECDSA host signatures from some older SSH devices. Connections explicitly using legacy SSH compatibility or SHA-1 group exchange can use 2048-bit groups; ordinary connections retain their existing algorithm and group limits.
+- Connection imports match conflicts by name and group while retaining connection-ID matching. Moves and replacements also reserve their destinations, preventing duplicate names within a group during a batch import. Ungrouped aliases follow the same normalization as stored connections. (PR [#769](https://github.com/AnalyseDeCircuit/oxideterm/pull/769))
+- SFTP editor saves check whether the remote file changed and report a conflict instead of overwriting it. Saves replace the target through a temporary file. When atomic rename is unavailable, the original is backed up before replacement rather than truncated for a direct write.
+- SFTP operations preserve the original identity of non-UTF-8 filenames, preventing distinct files with identical display labels from being confused. Path handling and IDE file mapping use the same identity.
+- XMODEM and YMODEM uploads tolerate boot text before negotiation and retry data blocks or transfer completion within a fixed retry limit when acknowledgements time out.
+- Terminal takeover waits for a complete tmux control-mode confirmation. Similar control sequences in ordinary output no longer trigger tmux commands directly.
+
+#### 🖥️ Platform compatibility and documentation
+
+- Linux graphics initialization now reads wgpu environment settings. Set `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER=1` to explicitly allow an adapter without conformance certification, as needed in some PanVK environments. Default behavior is unchanged when the variable is unset. (PR [#765](https://github.com/AnalyseDeCircuit/oxideterm/pull/765))
+- Updated the feature overview and screenshots across README translations, added a mixed-workspace example and WeChat community links, and documented CLI terminal launches and multiplexer controls.
+
+#### 👥 Contributors
+
+- @idxdy expanded Herdr session, workspace and pane management. (PR [#753](https://github.com/AnalyseDeCircuit/oxideterm/pull/753))
+- @allegrox improved direct reconnection and link recovery for saved BLE devices. (PR [#757](https://github.com/AnalyseDeCircuit/oxideterm/pull/757))
+- @HarpeLm fixed input preservation on clear, history preservation during resizing, and group-aware import conflicts. (PR [#759](https://github.com/AnalyseDeCircuit/oxideterm/pull/759), [#766](https://github.com/AnalyseDeCircuit/oxideterm/pull/766), [#769](https://github.com/AnalyseDeCircuit/oxideterm/pull/769))
+- @alkaid-ops fixed Linux graphics initialization ignoring wgpu adapter environment settings. (PR [#765](https://github.com/AnalyseDeCircuit/oxideterm/pull/765))
+
+## 2.3.1
+
+### 中文
+
+OxideTerm 2.3.1 把主机工具带到了本机：查端口、看进程或管理容器，不必先建立 SSH 连接。已有终端可以直接平铺在一起；经常同时使用多条隧道的用户，也可以留在会话管理器里一次启动所选隧道。
+
+#### 🖥️ 本机与远程主机工具
+
+- 在主机选择器中选择本机或 SSH 连接，查看进程、端口、服务、日志、文件系统、容器和软件包，并执行当前平台支持的管理操作。Windows 支持按 winget 包 ID 查看、升级和卸载；即使默认终端是 WSL，Windows 本机操作也留在宿主系统。取消或超时的本机采集会清理其子进程。（PR [#750](https://github.com/AnalyseDeCircuit/oxideterm/pull/750)）
+- 终端复用器面板现在可以切换 tmux、Zellij 和 Herdr。展开会话即可查看标签和窗格；Herdr 还显示工作区。可以在所选主机上附加到会话，并按工具支持的范围聚焦、新建、拆分或关闭窗格。（PR [#750](https://github.com/AnalyseDeCircuit/oxideterm/pull/750)）
+- 主机监控减少了 Docker、系统、日志及部分 AMD、Intel GPU 采样中的无用字段。过大的 Docker 输出会报告采样不完整，不再显示为空列表；旧于 20.10 的 Docker CLI 也能读取容器状态。
+
+#### ⚡ 终端绘制与会话布局
+
+- 持续输出和滚动时，终端会复用未改变的字形与排版结果。在 Windows x64 的绘制基准复测中，纯文本持续输出耗时从 1,108 降至 773 微秒，混合 Unicode 从 1,133 降至 824 微秒。这里测的是绘制工作负载，不含 SSH 网络传输。[基准条件与完整结果](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.3.1/docs/development/performance-and-benchmarking.md#incremental-terminal-drawing-2026-11-03)
+- 标题和超链接等 OSC 序列的载荷改为批量扫描。修复了 UTF-8 编码的 C1 控制字符跨输入块时可能被当作文字显示的问题，以及自定义背景上的透明 Powerline 分隔符。
+- 可将 2 到 16 个已打开的终端平铺到一个标签页，无需重新连接。双击窗格标题可单独放大，再还原原布局；也可以将窗格移出为独立标签页。
+- 浏览 Shell 历史后可恢复命令建议。替换或执行前会重新核对当前输入，迟到的终端回显不会覆盖新输入；上一个和下一个候选的快捷键可在设置中修改，默认按键不变。
+
+#### 🔗 SSH、隧道与文件传输
+
+- SSH 终端工具栏可显示当前连接的请求往返延迟。同一连接共享采样，默认每 10 秒探测一次；可调整间隔或关闭显示，超时状态与有效读数分开呈现。
+- 在会话管理器里启动隧道不再切换标签页。多选启动时，同一已保存主机共用一次认证并逐条启动；失败提示给出隧道名，转发表也显示自定义名称。
+- 命令面板可以搜索并打开各类已保存连接。SFTP 列表和按钮随界面字号缩放；悬停在修改日期上可查看精确到秒的本地时间。
+- Linux 重新连接已保存的 BLE 设备时，不再把 BlueZ 缓存中的离线设备误判为当前可连接设备。（PR [#749](https://github.com/AnalyseDeCircuit/oxideterm/pull/749)）
+
+#### 🎛️ 外观与快捷键
+
+- 外观设置可在普通圆角与连续曲线之间切换。macOS 的隐藏应用和最小化窗口快捷键也可在快捷键设置中修改。
+
+#### 👥 贡献者
+
+- @idxdy：将主机工具扩展到本机，加入 winget 操作并改进 Windows 采样。（PR [#750](https://github.com/AnalyseDeCircuit/oxideterm/pull/750)）
+- @allegrox：修复 Linux BLE 重连时对离线设备的误匹配。（PR [#749](https://github.com/AnalyseDeCircuit/oxideterm/pull/749)）
+
+### English
+
+OxideTerm 2.3.1 brought Host Tools to the local machine: inspect ports, processes and containers without opening an SSH connection. You can also tile terminals that are already running and start several saved tunnels without leaving Session Manager.
+
+#### 🖥️ Local and remote Host Tools
+
+- Select the local machine or an SSH connection to inspect processes, ports, services, logs, filesystems, containers and packages, and run the actions available on that platform. Windows gained winget inspection, upgrade and uninstall by package ID. Windows host actions stay on Windows even when the preferred terminal is WSL. Cancelled or timed-out local captures clean up their process trees. (PR [#750](https://github.com/AnalyseDeCircuit/oxideterm/pull/750))
+- The terminal multiplexer panel now supports tmux, Zellij and Herdr. Expand a session to inspect tabs and panes, plus workspaces in Herdr. Attach on the selected host, or focus, create, split and close panes where the multiplexer supports it. (PR [#750](https://github.com/AnalyseDeCircuit/oxideterm/pull/750))
+- Monitoring requests fewer unused Docker, system, log and AMD/Intel GPU fields. Oversized Docker samples are reported as incomplete rather than shown as empty lists. Container state is also available with Docker CLI versions before 20.10.
+
+#### ⚡ Terminal rendering and layout
+
+- Streaming output and scrolling reuse unchanged glyphs and text layouts. In a Windows x64 drawing benchmark rerun, plain streaming text fell from 1,108 to 773 microseconds and mixed Unicode from 1,133 to 824 microseconds. These timings cover the drawing workload, excluding SSH transport. [Benchmark setup and results](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.3.1/docs/development/performance-and-benchmarking.md#incremental-terminal-drawing-2026-11-03)
+- OSC payloads such as titles and hyperlinks are scanned in batches. UTF-8-encoded C1 controls now work across input chunk boundaries, and transparent Powerline separators render correctly over custom backgrounds.
+- Tile 2 to 16 open terminals in one tab without reconnecting. Double-click a pane header to enlarge it and restore the original layout, or extract a pane into its own tab.
+- Command suggestions recover after shell history navigation. Replacement and execution recheck the current input, so delayed echo cannot overwrite a newer command. Previous and next suggestion shortcuts are configurable and retain their existing defaults.
+
+#### 🔗 SSH, tunnels and file transfers
+
+- The SSH terminal toolbar can show request round-trip time for the active connection. Tabs sharing a connection share its probe. The default interval is 10 seconds; you can change it or disable the display. Timeouts are shown separately from valid readings.
+- Starting a tunnel no longer takes you out of Session Manager. Batch starts authenticate once per saved host and start its rules in sequence. Errors identify affected tunnels by name, and the forwarding table shows their saved names.
+- The command palette can find and open all saved connection types. SFTP rows and buttons follow the UI font size; hover over a modification date to see local time down to the second.
+- Reconnecting a saved BLE device on Linux no longer matches offline devices from the BlueZ cache. (PR [#749](https://github.com/AnalyseDeCircuit/oxideterm/pull/749))
+
+#### 🎛️ Appearance and shortcuts
+
+- Choose standard rounded corners or continuous curves in Appearance. On macOS, you can also rebind the shortcuts for hiding the app and minimizing the window.
+
+#### 👥 Contributors
+
+- @idxdy brought Host Tools to the local machine, added winget actions and improved Windows sampling. (PR [#750](https://github.com/AnalyseDeCircuit/oxideterm/pull/750))
+- @allegrox fixed offline device matching during Linux BLE reconnects. (PR [#749](https://github.com/AnalyseDeCircuit/oxideterm/pull/749))
+
+## 2.3.0
+
+### 中文
+
+OxideTerm 2.3.0 的首要更新是终端内存改造：重新设计历史存储，减少搜索临时分配，并回收后台标签页和图片的闲置缓存。这一版还扩展了 Kitty 与 Sixel 图形支持，加入 BLE 蓝牙终端，并改进大文件编辑、Markdown 预览和 SFTP 文件操作。
+
+#### ⚡ 终端内存大幅降低
+
+##### 两万行满行历史，从 196.47 MB 降到 15.50 MB
+
+![20,000 行、400 列历史内存对比：普通 ASCII 从 196.47 MB 降至 15.50 MB，每行十段着色从 196.47 MB 降至 21.26 MB](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/v2.3.0/.github/release-notes/assets/terminal-memory-2.3.0-comparison.png)
+
+以前，满行历史中的每个字符都要保存一份完整颜色和属性。现在，普通历史行把文本与样式分开保存，相邻文字共享样式；即使每个字符都不同、整行都写满，也能省下大量内存。
+
+在 **20,000 行历史 × 400 列，另含 40 行屏幕**的相同工作负载中：
+
+| 满行文本场景 | 完整单元格基线 | 本版紧凑历史 | 降幅 |
+| --- | ---: | ---: | ---: |
+| 普通 ASCII 文本 | 196.47 MB | **15.50 MB** | **92.1%** |
+| 每行十段着色 | 196.47 MB | **21.26 MB** | **89.2%** |
+
+数据来自本轮分阶段基准，完整单元格基线已包含尾部压缩。测量范围是终端与解析器的堆分配，MB 使用十进制；完整环境和各阶段结果见[终端基准](https://github.com/AnalyseDeCircuit/oxideterm/blob/main/docs/development/performance-and-benchmarking.md#text-run-history-and-sequential-reads-2026-10-26)。
+
+重复尾部继续压缩；样式变化频繁的行按存储成本选择 8 字节紧凑单元格或完整单元格。宽字符、组合字符、超链接和颜色信息保持完整。搜索和复制直接读取紧凑历史，避免为了读取而把整份历史展开。
+
+##### 搜索时少复制，多开终端时及时回收
+
+- 搜索共享文本快照，并压缩复杂 Unicode 和跨行匹配的位置记录。在中文与组合字符的正则命中基准中，位置映射优化将额外峰值堆占用从 **119.79 MiB 降至 74.13 MiB**。
+- 隐藏的终端标签页释放字形排版、绘制、高亮和链接布局缓存，重新显示时再构建。会话、选区、滚动位置和搜索状态继续保留。在 8 个终端、其中 7 个隐藏的基准中，额外堆分配从 **60.02 MiB 降至 35.25 MiB**。
+- 静态终端图片共享像素，多个放置不复制整张图片。图片淘汰时同步释放后台持有的数据，隐藏终端释放派生渲染缓存；动图继续复用完整帧，避免用反复解码换取更低的缓存占用。
+
+#### ✨ 图形与设备新功能
+
+##### Kitty 与 Sixel：图片跟随文本，动画复用完整帧
+
+- Kitty 加入 Unicode 占位符、虚拟放置和相对定位。图片可以跟随占位文本或父图片移动，主屏与备用屏切换、局部滚动、窗口重排和历史裁剪也会同步更新图片位置。
+- Kitty 动画支持帧合成、局部更新、透明混合、循环次数、暂停与继续、加载等待和帧删除。播放复用完整解码帧，到下一帧实际需要显示时才刷新。
+- Sixel 图片随正文滚动、重排和清理。文字覆盖或擦除时，只清除对应的图片区域；插入、删除字符时，相应图片部分跟着移动。tmux 分屏中的图片保持原始尺寸，并裁剪在所属面板内。
+- 修复 Retina 等高分屏上图片被放大、裁掉一部分或像素偏移错误的问题；Kitty 图片到达屏幕底部时也不再盖住后续提示符。
+
+##### 新增 BLE 蓝牙终端
+
+授予系统蓝牙权限后，可以扫描适配器和附近设备、查看 GATT 服务，再连接 Nordic UART Service 或具有兼容通知／写入特征的自定义服务。（PR [#731](https://github.com/AnalyseDeCircuit/oxideterm/pull/731)）
+
+- 支持文本和十六进制收发，可分别设置发送、接收换行，并配置本地回显、MTU 和写入方式。连接可以保存、编辑和重连，也支持云同步与加密 `.oxide` 导入导出。（PR [#731](https://github.com/AnalyseDeCircuit/oxideterm/pull/731)）
+- 新建连接时可以选择分组，已有 BLE 配置也能在会话管理器中移动分组。（PR [#735](https://github.com/AnalyseDeCircuit/oxideterm/pull/735)）
+- 改善设备身份匹配，同名设备无法区分时会给出提示。取消扫描或连接后，过时的结果不会再打开会话；关闭连接会清理通知订阅和设备连接。（PR [#731](https://github.com/AnalyseDeCircuit/oxideterm/pull/731)）
+
+#### 🛠️ 功能详情与修复
+
+##### 终端交互修复
+
+- 本地终端在后台回复光标、颜色和窗口尺寸查询，不再等待界面处理，修复程序等待响应以及响应内容混入 Shell 输入的问题。SSH 终端也能回复像素尺寸查询。（Issue [#733](https://github.com/AnalyseDeCircuit/oxideterm/issues/733)）
+- 串口文本模式会正确解析 Shell 标记、工作目录等有效 OSC 序列，不再把它们显示成普通文字；异常启动输出的处理仍然保留。（Issue [#732](https://github.com/AnalyseDeCircuit/oxideterm/issues/732)）
+
+##### 大文件编辑与 Markdown 阅读
+
+- 编辑、撤销、保存和语法分析共享分块文本，减少整份文件的复制。批量编辑一次更新文本结构，删除大片内容时复用原有存储来保存撤销信息。
+- 搜索在后台执行，文本扫描不再占用界面线程，匹配范围也使用更紧凑的存储。百万匹配专项基准中的额外堆占用从 **16.00 MiB 降至 4.78 MiB**。
+- 超长行增加水平可见区的分段排版，折行和折叠使用紧凑行映射。后台编辑器释放排版、高亮和语法树缓存，未保存正文、撤销历史与滚动位置继续保留。
+- IDE 中的 `.md` 文件默认进入预览，可一键切换到源码。预览支持鼠标选择、跨段落复制和全选，复制得到阅读文本。切回编辑时保留焦点、未保存内容和撤销记录。（PR [#726](https://github.com/AnalyseDeCircuit/oxideterm/pull/726)）
+- Markdown 预览共享解析结果，用高度索引定位可见内容，减少滚动长文档时的重复遍历。IDE、本地文件和 SFTP 预览都会复用未变化内容的解析结果，在切换模式或关闭后释放不再使用的缓存。
+
+10,000 段 Markdown 的额外布局内存从 **6.26 MiB 降至 0.31 MiB**，测量不含原始正文、解析树、字形和图片。编辑器与 Markdown 的对比条件见[编辑器内存记录](https://github.com/AnalyseDeCircuit/oxideterm/blob/main/docs/development/native-editor-memory.md)。
+
+##### 图片传输与资源限制
+
+- Kitty 支持分块上传、压缩载荷、图片编号与多处放置，以及裁剪、像素偏移、层级和多种删除条件。同一图片的多个放置共享数据。
+- Kitty 文件与共享内存传输可在会话授权后直接访问本地资源，无需使用私有传输目录。可从终端菜单提前授权，也可在请求被阻止后授权并重试。**该权限也适用于会话中的远端程序**，关闭或重连后失效；直接传输图片数据不需要这项权限。
+- Sixel 解码先检查完整画布和内存预算，再一次分配所需空间。支持像素比例、颜色寄存器、透明背景、能力与尺寸探测，以及固定显示和随文本滚动两种模式。
+- 默认质量档的每终端图片保留预算提高到 **256 MiB**，随图片传入按需占用。终端图片、解码与上传缓冲、背景图片共用 **512 MiB CPU 图片预算**，GPU 存储另计。单帧和像素数量限制仍然生效，低功耗与兼容档保留较小预算。
+
+##### 图片、知识库与后台内存
+
+- 图片按显示尺寸解码，放大或移到高分屏后再加载更清晰的版本。PNG、JPEG、背景图和旋转预览的解码路径都做了调整，降低首次打开大图片的内存峰值。
+- 默认图片缓存按字节占用清退闲置内容，关闭 SFTP 预览后释放相应资源。CPU 像素与上传数据减少重复副本，空闲界面内存池也会回收多余容量。
+- 动图加载时解码并缓存完整帧，播放时直接复用；可见动画复用已上传帧，隐藏后停止无效刷新并释放相应纹理。
+- 聊天历史、知识库和传输进度数据库改用较小的页缓存预算。知识库切到后台后释放可重建缓存，统计信息不再每次绘制都扫描向量。向量索引构建减少数据复制，保存和加载改为流式处理，并限制解压大小。
+- WSL 图形桌面减少一份完整 CPU 帧副本，降低高分辨率桌面的驻留内存。
+
+##### SFTP 与会话管理
+
+- SFTP 侧边栏可以切换列表或目录树，按需展开子目录，并记住视图偏好。目录树会处理符号链接循环，右键操作使用选中条目的完整路径。（PR [#729](https://github.com/AnalyseDeCircuit/oxideterm/pull/729)）
+- 可以把 SFTP 选中目录同步到对应终端，终端忙碌时会提示。将文件拖入 SSH 终端，可通过对应连接上传到该终端的当前目录。（PR [#729](https://github.com/AnalyseDeCircuit/oxideterm/pull/729)）
+- 路径书签保存一组本地与远端目录，支持重命名、删除和按连接管理；远端到远端标签页不提供路径书签。（PR [#729](https://github.com/AnalyseDeCircuit/oxideterm/pull/729)）
+- 上传和文件选择流程会检查目标连接、目录是否已经变化，防止切换页面后仍向旧目标上传。（PR [#729](https://github.com/AnalyseDeCircuit/oxideterm/pull/729)）
+- 活动 SSH 会话按主机和用户分组，显示已保存连接的名称，并区分端口和跳板路径，方便辨认同一主机上的不同会话。（PR [#727](https://github.com/AnalyseDeCircuit/oxideterm/pull/727)）
+
+##### SSH、云同步与配置
+
+- SSH 协议依赖升级到 russh 0.65.0，保留 OxideTerm 的既有补丁，并更新依赖锁和 Nix 源码配置。
+- Windows 启动 SSH `ProxyCommand` 辅助程序时，不再弹出额外控制台窗口。（PR [#730](https://github.com/AnalyseDeCircuit/oxideterm/pull/730)）
+- 修复阿里云 OSS 的 S3 兼容寻址，支持官方 S3 端点、原生 OSS 端点及已包含同一存储桶名称的端点。使用说明补充区域、权限和 STS Session Token 配置。（PR [#725](https://github.com/AnalyseDeCircuit/oxideterm/pull/725)）
+- 同步独立连接配置时，预览和实际传输都会遵循用户选择的删除记录，覆盖上传、下载及 `.oxide` 导入导出。（PR [#731](https://github.com/AnalyseDeCircuit/oxideterm/pull/731)）
+
+##### 窗口与日常交互
+
+- 修复工作区启动焦点，统一主窗口和独立窗口的关闭、退出行为。macOS 全屏隐藏失败后可以恢复，锁定应用时退出会给出明确提示。（PR [#721](https://github.com/AnalyseDeCircuit/oxideterm/pull/721)）
+- 命令面板优先显示名称相关的结果，减少描述文字造成的误命中，并修正搜索来源和文本高亮。（PR [#722](https://github.com/AnalyseDeCircuit/oxideterm/pull/722)）
+- 复选框的动画状态相互独立，切换一项不再让另一项的对号消失。
+- 终端滚动条及点击范围统一为 8 px。仪表盘卡片与标题区域对齐，移除没有实际限制作用的固定“容量 128”显示。
+
+#### 👥 贡献者
+
+- @BilityLeu：工作区焦点、窗口关闭和命令面板搜索改进（PR [#721](https://github.com/AnalyseDeCircuit/oxideterm/pull/721)、[#722](https://github.com/AnalyseDeCircuit/oxideterm/pull/722)）。
+- @livy：Markdown 默认预览和阿里云 OSS 兼容修复（PR [#725](https://github.com/AnalyseDeCircuit/oxideterm/pull/725)、[#726](https://github.com/AnalyseDeCircuit/oxideterm/pull/726)）。
+- @idxdy：活动会话分组、SFTP 目录与传输工作流，以及 Windows `ProxyCommand` 窗口修复（PR [#727](https://github.com/AnalyseDeCircuit/oxideterm/pull/727)、[#729](https://github.com/AnalyseDeCircuit/oxideterm/pull/729)、[#730](https://github.com/AnalyseDeCircuit/oxideterm/pull/730)）。
+- @allegrox：BLE 蓝牙终端连接及 BLE 会话分组支持（PR [#731](https://github.com/AnalyseDeCircuit/oxideterm/pull/731)、[#735](https://github.com/AnalyseDeCircuit/oxideterm/pull/735)）。
+
+本版更新范围：[v2.2.6…v2.3.0](https://github.com/AnalyseDeCircuit/oxideterm/compare/v2.2.6...v2.3.0)。
+
+### English
+
+Terminal memory is the main change in OxideTerm 2.3.0: redesigned history storage, fewer temporary search allocations, and reclamation of idle caches in background tabs and images. This release also expands Kitty and Sixel graphics support, adds BLE terminals, and improves large-file editing, Markdown previews, and SFTP workflows.
+
+#### ⚡ Substantially lower terminal memory use
+
+##### 20,000 full history rows: from 196.47 MB to 15.50 MB
+
+![Memory for 20,000 history rows at 400 columns: full ASCII falls from 196.47 MB to 15.50 MB; ten color runs per line fall from 196.47 MB to 21.26 MB](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/v2.3.0/.github/release-notes/assets/terminal-memory-2.3.0-comparison.png)
+
+Previously, each character in a full history row stored a full copy of its colors and attributes. Ordinary history rows now store text separately from styles, letting adjacent text share them. This saves memory even when every character is different and every column is filled.
+
+With the same workload of **20,000 history rows × 400 columns, plus 40 screen rows**:
+
+| Full-line text workload | Full-cell baseline | Compact history in this release | Reduction |
+| --- | ---: | ---: | ---: |
+| Ordinary ASCII text | 196.47 MB | **15.50 MB** | **92.1%** |
+| Ten color runs per line | 196.47 MB | **21.26 MB** | **89.2%** |
+
+These figures come from the staged benchmarks for this work; the full-cell baseline already included tail compression. They measure terminal/parser heap allocations in decimal MB. The [terminal benchmark record](https://github.com/AnalyseDeCircuit/oxideterm/blob/main/docs/development/performance-and-benchmarking.md#text-run-history-and-sequential-reads-2026-10-26) documents the environment and each stage.
+
+Repeated tails remain compressed. Rows with frequent style changes use eight-byte compact cells or full cells according to their storage cost. Wide characters, combining marks, hyperlinks, and colors are preserved. Search and copy read compact history directly instead of expanding the entire history to access its contents.
+
+##### Fewer search copies and smaller background-tab caches
+
+- Search shares text snapshots and uses smaller position records for complex Unicode and cross-line matches. In the CJK-and-combining-character regex-hit benchmark, the position-mapping optimization reduced extra peak heap from **119.79 MiB to 74.13 MiB**.
+- Hidden terminal tabs release glyph, paint, highlighting, and link-layout caches, rebuilding them when shown. Sessions, selections, scroll positions, and search state remain intact. In the eight-terminal benchmark with seven tabs hidden, additional heap allocations fell from **60.02 MiB to 35.25 MiB**.
+- Static terminal images share pixels across placements. Eviction releases the image data held by the backend, and hidden terminals release derived rendering caches. Animations continue to reuse complete frames rather than repeatedly decoding them to shrink the cache.
+
+#### ✨ Graphics and device support
+
+##### Kitty and Sixel: images follow text, animations reuse cached frames
+
+- Kitty now supports Unicode placeholders, virtual placements, and relative positioning. Images can follow placeholder text or a parent image, with placement updates across main/alternate screen switches, partial scrolling, reflow, and history trimming.
+- Kitty animations support frame composition, partial updates, transparency, loop counts, pause/resume, loading waits, and frame deletion. Playback reuses complete decoded frames and redraws when the next frame is due.
+- Sixel images follow text through scrolling, reflow, and cleanup. Text overwrite or erasure clears only the affected image area; character insertion and deletion move the corresponding image strips. Images keep their native size inside tmux panes and stay within pane boundaries.
+- Fixed oversized, clipped, or incorrectly offset images on Retina and other high-DPI displays. Kitty images reaching the bottom of the screen no longer cover subsequent prompts.
+
+##### New BLE terminal connections
+
+With operating-system Bluetooth permission, you can scan adapters and nearby devices, inspect GATT services, and connect to Nordic UART Service or custom services with compatible notification/write characteristics. (PR [#731](https://github.com/AnalyseDeCircuit/oxideterm/pull/731))
+
+- Send and display text or hexadecimal data, set input/output line endings separately, and configure local echo, MTU, and write mode. Connections can be saved, edited, reconnected, cloud-synced, and included in encrypted `.oxide` imports and exports. (PR [#731](https://github.com/AnalyseDeCircuit/oxideterm/pull/731))
+- Choose a group when creating a BLE connection or move an existing profile between groups in Session Manager. (PR [#735](https://github.com/AnalyseDeCircuit/oxideterm/pull/735))
+- Improved device identity matching, with a notice when device names are ambiguous. Canceled discovery or connection attempts cannot reopen a session through stale results, and closing a connection cleans up notifications and the device link. (PR [#731](https://github.com/AnalyseDeCircuit/oxideterm/pull/731))
+
+#### 🛠️ Changes and fixes
+
+##### Terminal interaction fixes
+
+- Local terminals answer cursor, color, and window-size queries on the background worker without waiting for the UI, fixing programs waiting for replies and replies appearing as Shell input. SSH terminals also answer pixel-size queries. (Issue [#733](https://github.com/AnalyseDeCircuit/oxideterm/issues/733))
+- Serial text mode correctly parses valid OSC sequences such as Shell markers and working-directory reports instead of printing them. Handling for malformed startup output remains in place. (Issue [#732](https://github.com/AnalyseDeCircuit/oxideterm/issues/732))
+
+##### Large-file editing and Markdown reading
+
+- Editing, undo, saving, and syntax analysis share chunked text to avoid full-file copies. Batched edits update the text structure once, and large deletions reuse the existing storage for undo.
+- Search runs in the background, keeping scans off the UI thread and storing match ranges compactly. Additional heap use in the million-match benchmark fell from **16.00 MiB to 4.78 MiB**.
+- Added horizontal viewport segmentation for very long lines and compact wrap/fold maps. Background editors release layout, highlighting, and syntax-tree caches while keeping unsaved text, undo history, and scroll position.
+- IDE `.md` files open in preview, with a one-click switch to source. Preview supports mouse selection, copying across paragraphs, and Select All, producing the rendered reading text. Returning to editing preserves focus, unsaved content, and undo history. (PR [#726](https://github.com/AnalyseDeCircuit/oxideterm/pull/726))
+- Markdown previews share parsed trees and locate visible content through a height index, reducing repeated traversal when scrolling long documents. IDE, local-file, and SFTP previews reuse parsing for unchanged content and release unused caches after mode changes or close.
+
+Additional layout memory for 10,000 Markdown paragraphs fell from **6.26 MiB to 0.31 MiB**, excluding the original text, parsed tree, glyphs, and images. The [editor memory report](https://github.com/AnalyseDeCircuit/oxideterm/blob/main/docs/development/native-editor-memory.md) documents the editor and Markdown comparison conditions.
+
+##### Image transfers and resource limits
+
+- Kitty supports chunked uploads, compressed payloads, image identifiers, multiple placements, cropping, pixel offsets, layers, and additional deletion selectors. Placements of the same image share data.
+- Kitty file and shared-memory transfers can access local resources after per-session authorization, without a private transfer directory. Allow access from the terminal menu beforehand, or grant it after a blocked request and retry. **Remote programs in the session receive this permission too.** It expires on close or reconnect; direct image-data transfers do not need it.
+- Sixel decoding checks the complete canvas and memory budget before allocating the required space once. It supports pixel aspect ratios, color registers, transparency, capability and geometry queries, and both fixed-display and text-scrolling modes.
+- The default quality profile's per-terminal image retention budget is now **256 MiB**, used as images arrive. Terminal images, decode/upload buffers, and backgrounds share a **512 MiB CPU image budget**; GPU storage is separate. Per-frame and pixel-count limits still apply, with smaller budgets in low-power and compatibility profiles.
+
+##### Images, knowledge, and background memory
+
+- Images decode at their displayed size and load sharper versions after zooming or moving to a higher-DPI display. Updated PNG, JPEG, background-image, and rotated-preview decoding to reduce peak memory when opening large images.
+- The default image cache reclaims idle entries by byte usage, and closing an SFTP preview releases its resources. CPU/upload paths keep fewer duplicate pixel buffers, and idle UI memory pools release excess capacity.
+- Animated images decode and cache complete frames on load, then reuse them during playback. Visible animations reuse uploaded frames; hidden views stop unnecessary redraws and release their textures.
+- Chat history, knowledge storage, and transfer progress use smaller database page-cache budgets. Background knowledge views release rebuildable caches, and statistics no longer scan vectors on every render. Vector-index construction makes fewer copies; saving and loading use streaming I/O with bounded decompression.
+- WSL graphical desktops keep one fewer full CPU-frame copy, reducing resident memory at high resolutions.
+
+##### SFTP and session management
+
+- The SFTP sidebar switches between list and tree views, loads subdirectories on demand, and remembers the view preference. The tree handles symbolic-link cycles, and context-menu actions use the selected entry's full path. (PR [#729](https://github.com/AnalyseDeCircuit/oxideterm/pull/729))
+- Send the selected SFTP directory to its terminal, with a notice if the terminal is busy. Files dropped onto an SSH terminal can upload to its current directory through the corresponding connection. (PR [#729](https://github.com/AnalyseDeCircuit/oxideterm/pull/729))
+- Path bookmarks save paired local/remote directories, with rename, delete, and per-connection organization. Remote-to-remote tabs do not offer path bookmarks. (PR [#729](https://github.com/AnalyseDeCircuit/oxideterm/pull/729))
+- Upload and file-picker workflows check for changes to the target connection or directory, preventing uploads to an old destination after navigation. (PR [#729](https://github.com/AnalyseDeCircuit/oxideterm/pull/729))
+- Active SSH sessions are grouped by host and user, show saved connection names, and distinguish ports and jump-host routes so sessions on the same host are easier to identify. (PR [#727](https://github.com/AnalyseDeCircuit/oxideterm/pull/727))
+
+##### SSH, cloud sync, and configuration
+
+- Upgraded the SSH protocol dependency to russh 0.65.0, keeping OxideTerm's existing patches and updating the dependency lock and Nix source configuration.
+- SSH `ProxyCommand` helpers no longer open an extra console window on Windows. (PR [#730](https://github.com/AnalyseDeCircuit/oxideterm/pull/730))
+- Fixed Alibaba Cloud OSS addressing through its S3-compatible API, supporting official S3 endpoints, native OSS endpoints, and endpoints already qualified with the same bucket name. Setup guidance now covers regions, permissions, and STS Session Tokens. (PR [#725](https://github.com/AnalyseDeCircuit/oxideterm/pull/725))
+- Standalone-profile sync respects selected deletion records in both previews and transfers, including upload, download, and `.oxide` import/export. (PR [#731](https://github.com/AnalyseDeCircuit/oxideterm/pull/731))
+
+##### Window behavior and everyday interactions
+
+- Fixed startup focus and unified closing and exit behavior for main and detached windows. macOS fullscreen hiding can recover from failure, and attempting to quit a locked application shows a clear notice. (PR [#721](https://github.com/AnalyseDeCircuit/oxideterm/pull/721))
+- Command-palette search prioritizes names, reduces irrelevant matches from descriptions, and preserves search sources and correct text highlighting. (PR [#722](https://github.com/AnalyseDeCircuit/oxideterm/pull/722))
+- Checkbox animations are independent, so toggling one no longer removes another control's checkmark.
+- The terminal scrollbar and its hit area are both 8 px wide. Dashboard cards align with the header, and the fixed “capacity 128” readout has been removed because it did not represent an enforced limit.
+
+#### 👥 Contributors
+
+- @BilityLeu: Workspace focus, window closing, and command-palette search improvements (PR [#721](https://github.com/AnalyseDeCircuit/oxideterm/pull/721), [#722](https://github.com/AnalyseDeCircuit/oxideterm/pull/722)).
+- @livy: Default Markdown preview and Alibaba Cloud OSS compatibility (PR [#725](https://github.com/AnalyseDeCircuit/oxideterm/pull/725), [#726](https://github.com/AnalyseDeCircuit/oxideterm/pull/726)).
+- @idxdy: Active-session grouping, SFTP directory and transfer workflows, and the Windows `ProxyCommand` console fix (PR [#727](https://github.com/AnalyseDeCircuit/oxideterm/pull/727), [#729](https://github.com/AnalyseDeCircuit/oxideterm/pull/729), [#730](https://github.com/AnalyseDeCircuit/oxideterm/pull/730)).
+- @allegrox: BLE terminal connections and BLE profile grouping (PR [#731](https://github.com/AnalyseDeCircuit/oxideterm/pull/731), [#735](https://github.com/AnalyseDeCircuit/oxideterm/pull/735)).
+
+Full change range: [v2.2.6…v2.3.0](https://github.com/AnalyseDeCircuit/oxideterm/compare/v2.2.6...v2.3.0).
+
+## 2.2.6
+
+### 中文
+
+OxideTerm 2.2.6 修复 Windows 构建中 Shell 集成脚本的换行问题，并完善已有损坏安装的更新与校验。本版完整包含 2.2.5 的更新：加入按连接筛选标签、快捷命令分组筛选与图标颜色、独立 SSH 隧道和可选的命令输出折叠，统一终端与编辑器搜索，并支持在当前终端环境中打开远程 IDE。同时完善界面动效、提权认证、明暗外观方案、插件连接同步及 RDP 显示器布局，修复中文选区、文件链接、SSH Agent 和受限服务器上的文件访问问题。
+
+#### 🛠️ Shell 集成修复
+
+- 修复 Windows 构建将 CRLF 换行带入自带 Shell 脚本，导致远端 Bash 加载时报语法错误的问题；同时覆盖本地 Shell、WSL 启动脚本及编辑器适配脚本。（Issue [#720](https://github.com/AnalyseDeCircuit/oxideterm/issues/720)）
+- 已有旧版集成可通过更新重新写入，同版本内容不符或文件缺失可通过修复恢复。只替换 OxideTerm 自带文件和带标记的启动引用，内容未变的启动文件跳过写入。
+- 安装、更新和修复后回读校验完整内容；写入失败或校验不符时保留重试入口，确认完整后才提示成功。
+
+#### 🗂️ 工作区与标签
+
+- 顶部范围选择器可显示全部标签、全局页面、本地终端或指定连接的标签，切换连接时保留各自的页面选择。筛选状态显示可见数量与总数，并提供“显示全部”；取消筛选时保持当前页面。
+- 范围名称在标题栏中居中显示。标签宽度按标题和控件内容计算，改善长标题、关闭按钮和横向滚动的布局一致性。
+- 标题栏加入常用工作区操作和后台任务摘要，可从任务列表定位对应工作。悬停提示的切换、移动和消失更平滑，禅模式提示使用实际配置的快捷键。
+- 助手与主机工具整理到右侧活动栏，工具按用途分组并使用更明确的图标；空间不足时才显示溢出入口。
+
+#### ⚡ 快捷命令
+
+- 命令条左侧增加固定的分组选择入口，支持搜索分组，右侧命令独立滚动。选择会保存到下次启动，与管理面板的筛选相互独立；分组删除后回到全部，空分组仍可切换。（Issue [#717](https://github.com/AnalyseDeCircuit/oxideterm/issues/717)）
+- 分组图标支持自定义颜色、输入校验和恢复主题色，组内命令继承该颜色；颜色随分组保存、导入导出及云同步。
+- 长命令名称自动显示省略号，悬停可查看完整名称和命令预览。超长正文限制预览行数与字符数，避免提示覆盖大片终端；排序继续由管理面板负责。
+
+#### 🔎 搜索与远程 IDE
+
+- 终端、IDE 和 SFTP 编辑器统一搜索控件，支持区分大小写、正则表达式和多行输入；编辑器支持捕获组替换与批量替换。（PR [#719](https://github.com/AnalyseDeCircuit/oxideterm/pull/719)）
+- 终端搜索优先定位当前视口附近的结果，手动滚动后重新按当前视口导航；持续输出时更新匹配结果，并修正中文宽字符的高亮范围。编辑器可将最后一行滚入视口，光标与搜索定位同步处理水平滚动。（PR [#719](https://github.com/AnalyseDeCircuit/oxideterm/pull/719)）
+- 完善多行查找与替换的换行输入、独立窗口的搜索焦点，以及拖动选择文本到编辑器边缘时的自动滚动。
+- 远程 IDE 可选择 SFTP 或 SSH 文件访问；SSH 可使用纯 Shell 或按需安装／复用代理。支持从当前终端“转换为 IDE”，继承当前用户、容器和目录，并返回原终端。（PR [#716](https://github.com/AnalyseDeCircuit/oxideterm/pull/716)）
+- 远程代理安装显示进度；文件读取提前识别二进制内容，保存按文件串行执行并保留冲突检测。纯 Shell 搜索有结果和执行边界，远程保存临时文件采用受限权限。（PR [#716](https://github.com/AnalyseDeCircuit/oxideterm/pull/716)）
+- IDE 文件树分隔线支持拖动调整；文件访问方式选择复用应用主题对话框，并支持键盘操作。
+
+#### ⌨️ 终端与 Shell 集成
+
+- 增加默认关闭的命令输出折叠，启用后可收起已完成命令的输出，保留摘要、退出码和展开入口；调整窗口大小后保持折叠范围，并增强左侧标记的辨识度。
+- 终端触发器增加匹配文本的点击操作、菜单项和悬停提示，可在文本与地址中使用匹配内容和命名捕获组。
+- Shell 集成报告工作目录、命令起止和退出状态，并协调 Shell 原生标记与注入标记。远程集成区分安装、更新和修复，支持稍后处理；更新后在新终端中生效。
+- 鼠标悬停 Unix 时间戳时显示本地时间。点击受支持的压缩包路径可根据当前 Shell 和可用工具生成解压命令，先预览再填入命令栏。
+- 修正半透明选区在中文双列字符上的重复叠色，并正确使用主题的选区颜色和透明度；Windows 文件链接正确处理盘符、网络共享路径、中文及特殊字符。
+- 已配置的中键／右键粘贴优先于终端程序的鼠标跟踪；修复 Kitty 图片在同步重绘期间丢失的问题，完善等宽字体回退和不可用字体提示。
+- 本地 Shell 支持为当前设备指定程序路径并恢复自动检测；该路径不会作为跨设备设置导出。
+- 删除已保存的 Telnet、Mosh 或串口配置时同步清理关联命令历史，并防止异步恢复重新带回已删除历史；空的清理前缀不会误删全部历史。（PR [#709](https://github.com/AnalyseDeCircuit/oxideterm/pull/709)、[#712](https://github.com/AnalyseDeCircuit/oxideterm/pull/712)）
+
+#### 🔌 SSH、隧道与设备连接
+
+- 新增独立 SSH 隧道配置，支持本地、远程和动态 SOCKS5 转发，保存后可直接启动或设置随应用启动。隧道可在没有终端窗格时运行，配置支持云同步与加密 `.oxide` 导入导出；退出应用会停止隧道。
+- SSH Agent 认证先尝试所有身份，再进行 RSA 算法兼容重试，避免无效身份过早耗尽服务端认证次数。同一物理连接上的多个 Shell 通道复用已接受的 Agent 转发。
+- SFTP 在服务端 SSH 会话数量受限时复用可用通道，减少额外打开会话导致的失败。
+- 主机工具兼容拒绝 exec、仅支持 Shell 或 PTY 的 SSH 服务端，并正确处理探测命令回显。命令已发送但结果未知时不自动重放，避免重复执行。（PR [#701](https://github.com/AnalyseDeCircuit/oxideterm/pull/701)）
+- Telnet 支持分别配置发送与接收换行方式；XMODEM 上传块大小可选择 128 字节或 1024 字节。
+
+#### 🔑 提权凭据与认证
+
+- SSH 通用提权凭据支持主机通配匹配，按连接专属、主机匹配、通用默认的顺序选择。唯一匹配时可选择自动填入并回车。（PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708)）
+- 提示类型与响应模式独立配置，支持仅密码、密码后单独输入 TOTP，以及密码与 TOTP 合并响应。二阶段验证支持独立提示匹配和用户提示；再次要求第二因素时转为手动输入。（PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708)）
+- 加密连接导出仅携带匹配当前连接主机的通用提权凭据副本及其引用的 TOTP 凭据，导入后保持连接作用域。（PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708)）
+- 仅导入凭据元数据时，保留身份、类型和连接作用域一致的本地密钥串引用；替换凭据时清理旧秘密，延迟清理不会删除仍被使用的引用。（PR [#703](https://github.com/AnalyseDeCircuit/oxideterm/pull/703)）
+- 保存凭据失败时保留真正的持久化错误，清理失败会安排重试，避免被后续清理错误掩盖。（PR [#706](https://github.com/AnalyseDeCircuit/oxideterm/pull/706)）
+
+#### 🎨 外观与 AI
+
+- 支持固定浅色、固定深色或跟随系统外观，分别配置明暗方案中的应用与终端主题，并可将当前外观保存为所选方案。
+- 统一侧边栏、选项高亮、弹窗、通知和按钮反馈的过渡；连续切换或反向操作时从当前状态平滑衔接，避免动画重新开始造成跳变。
+- 界面动效统一遵循标准、快速、减少和关闭四档设置。减少模式省略位移和旋转，保留轻量淡入淡出；关闭后立即更新界面，不等待动画结束。
+- 知识库顶部“笔记”栏与左侧导航使用一致的半透明主题底色，增强背景素材下的界面层次。
+- 网络请求使用操作系统证书信任库，支持已安装的企业或代理 CA；模型刷新失败时显示更明确的错误。（PR [#718](https://github.com/AnalyseDeCircuit/oxideterm/pull/718)）
+- Nix 包保留用户指定的证书环境变量，并优先使用宿主证书；模型刷新通知避免展示服务端原始错误正文及凭据。（PR [#718](https://github.com/AnalyseDeCircuit/oxideterm/pull/718)）
+- 修复自定义 OpenAI 兼容端点的模型列表识别；对话图片显示在文字气泡上方。
+
+#### 🧩 插件连接与远程桌面
+
+- 插件可提供持续更新的工作台和可保存的连接类型，连接配置可在会话管理中打开、编辑和删除。
+- 插件连接配置及凭据支持云同步和加密 `.oxide` 导入导出，并保留预览、变更合并和敏感信息选择。
+- 统一 RDP 单屏与多屏尺寸控制：单屏随窗口请求分辨率，多屏使用活动显示器布局，窗口调整只改变本地显示比例。完善内置屏关闭、外接屏变化和重连时的布局更新，避免窗口尺寸覆盖多屏布局。
+- macOS 发行包改用较新的 SDK 构建，统一发行构建的系统控件样式基础；Intel 与 Apple Silicon 构建均显式使用 macOS 13.0 最低目标，修复 Intel 包的版本信息校验失败。
+
+#### 👥 贡献者
+
+- @BilityLeu：Shell-only SSH 主机工具兼容、终端环境远程 IDE，以及终端与编辑器搜索改进（PR [#701](https://github.com/AnalyseDeCircuit/oxideterm/pull/701)、[#716](https://github.com/AnalyseDeCircuit/oxideterm/pull/716)、[#719](https://github.com/AnalyseDeCircuit/oxideterm/pull/719)）。
+- @m00nLi：提权凭据保存与清理，以及命令历史删除和恢复一致性修复（PR [#703](https://github.com/AnalyseDeCircuit/oxideterm/pull/703)、[#706](https://github.com/AnalyseDeCircuit/oxideterm/pull/706)、[#709](https://github.com/AnalyseDeCircuit/oxideterm/pull/709)、[#712](https://github.com/AnalyseDeCircuit/oxideterm/pull/712)）。
+- @idxdy：主机匹配、自动填入和两阶段提权认证，以及系统证书信任支持（PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708)、[#718](https://github.com/AnalyseDeCircuit/oxideterm/pull/718)）。
+
+#### 📌 使用与升级说明
+
+- 若曾使用 2.2.5 安装远程 Shell 集成，升级应用后请对受影响主机执行集成“更新”或“修复”，成功后打开新终端；仅升级应用不会立即改写所有远端主机。启用自动集成时会在新建远程终端的检查流程中更新，询问模式需按提示确认。本地集成脚本在新建本地终端时重新生成。
+
+- RDP 显示器与尺寸重新协商修复需搭配 RDP 插件 0.2.0；该插件要求 OxideTerm 2.2.5 或更高版本。
+- 从当前终端转换为 IDE 前，应回到空闲 Shell 提示符并处理未提交输入。转换期间该终端输入暂停；纯 Shell 文件访问需要 Linux 和 GNU find、stat、grep、coreutils，代理方式会在所选环境安装或复用代理。
+- 自动填入提权凭据需主动开启；SSH 通用凭据的主机匹配为 `*` 时覆盖所有主机，请按实际使用范围配置。
+- 本版更新日志范围：[v2.2.4…v2.2.6](https://github.com/AnalyseDeCircuit/oxideterm/compare/v2.2.4...v2.2.6)。
+
+### English
+
+OxideTerm 2.2.6 fixes Shell integration line endings in Windows builds and improves updating and verifying damaged installations. It includes all changes from 2.2.5: connection-scoped tabs, quick-command group filtering and icon colors, standalone SSH tunnels, and optional command-output folding. It unifies terminal and editor search and supports opening the remote IDE in the current terminal environment. The release also improves interface motion, privilege authentication, light/dark appearance schemes, plugin connection sync, and RDP display layouts, while fixing CJK selections, file links, SSH Agent handling, and file access on restricted servers.
+
+
+#### 🛠️ Shell integration fixes
+
+- Fixed Windows builds embedding CRLF line endings in bundled Shell scripts, causing syntax errors when remote Bash loaded them. The fix also covers local Shell integration, WSL launch scripts, and editor adapter scripts. (Issue [#720](https://github.com/AnalyseDeCircuit/oxideterm/issues/720))
+- Existing older integrations can be rewritten through Update; mismatched contents or missing files at the current version can be restored through Repair. Only OxideTerm's bundled files and marked startup references are replaced, and unchanged startup files are not rewritten.
+- Installation, updates, and repairs now read back and verify the complete contents. Write failures or verification mismatches remain retryable, and success is reported only after verification.
+
+#### 🗂️ Workspace and tabs
+
+- The title-bar scope selector shows all tabs, global pages, local terminals, or tabs for one connection, remembering the selected page in each scope. Filtered scopes show visible and total counts and a Show All action; clearing the filter preserves the current page.
+- Scope names are centered in the title bar. Tab widths account for titles and controls, improving long titles, close buttons, and horizontal scrolling.
+- Added compact workspace actions and a background-task summary to the title bar, with navigation to the associated work. Tooltips transition more smoothly when moving, switching, or disappearing, and Zen-mode hints reflect configured shortcuts.
+- Moved the assistant and host tools to the right activity rail, grouped tools by purpose, and clarified their icons. Overflow appears only when the rail runs out of space.
+
+#### ⚡ Quick commands
+
+- Added a fixed group selector with search to the left of the quick bar while commands scroll independently on the right. The selection persists across restarts independently of management-panel filtering; deleting a group returns to All Groups, and empty groups remain switchable. (Issue [#717](https://github.com/AnalyseDeCircuit/oxideterm/issues/717))
+- Group icons support custom colors, validation, and resetting to the theme color. Commands inherit their group's color, which is preserved in saved data, import/export, and cloud sync.
+- Long command names use an ellipsis, with the full name and command preview available on hover. Long previews have line and character limits to avoid covering the terminal; ordering remains in the management panel.
+
+#### 🔎 Search and remote IDE
+
+- Unified search controls across terminals, the IDE, and SFTP editors, including case sensitivity, regular expressions, and multiline input. Editors support capture-group replacement and Replace All. (PR [#719](https://github.com/AnalyseDeCircuit/oxideterm/pull/719))
+- Terminal search starts near the current viewport and reanchors navigation after manual scrolling. Matches update during ongoing output, and CJK highlight ranges use the correct cell widths. Editors can scroll the final line into view and coordinate horizontal scrolling with cursor and search navigation. (PR [#719](https://github.com/AnalyseDeCircuit/oxideterm/pull/719))
+- Improved newline entry in multiline find/replace, search focus in detached windows, and automatic scrolling when dragging a text selection to editor edges.
+- Remote IDE access can use SFTP or SSH; SSH supports pure Shell access or an agent installed or reused on demand. Convert to IDE from an existing terminal preserves its current user, container, and directory and supports returning to the original terminal. (PR [#716](https://github.com/AnalyseDeCircuit/oxideterm/pull/716))
+- Agent installation shows progress, file reads detect binary content early, and saves are serialized per file while retaining conflict checks. Pure Shell search has bounded results and execution, and remote save temporaries use restricted permissions. (PR [#716](https://github.com/AnalyseDeCircuit/oxideterm/pull/716))
+- The IDE file-tree divider is draggable. File-access choices use themed application dialogs with keyboard support.
+
+#### ⌨️ Terminal and Shell integration
+
+- Added opt-in command-output folding. Completed output can be collapsed while retaining a summary, exit status, and an expand action. Fold ranges survive window resizing, with clearer gutter markers.
+- Terminal triggers support click actions, menu entries, and hover hints for matched text, with matched content and named captures available in text and addresses.
+- Shell integration reports the working directory, command boundaries, and exit status, coordinating native and injected Shell markers. Remote integration distinguishes installation, updates, and repairs and supports deferring an update; changes take effect in new terminals.
+- Hovering Unix timestamps shows local time. Clicking supported archive paths generates an extraction command for the current Shell and available tools, with a preview before inserting it into the command bar.
+- Fixed translucent selection backgrounds being painted twice over wide CJK characters and applied theme selection colors and opacity correctly. Windows file links now handle drive letters, network shares, Unicode, and special characters.
+- Configured middle/right-click paste takes precedence over application mouse tracking. Fixed Kitty images disappearing during synchronized redraws and improved monospace font fallback and unavailable-font notices.
+- Local Shell executables can be overridden per device or restored to automatic detection. These paths are excluded from cross-device settings exports.
+- Deleting saved Telnet, Mosh, or serial profiles removes their associated command history, and asynchronous restoration cannot bring deleted history back. Empty retirement prefixes no longer risk clearing all history. (PR [#709](https://github.com/AnalyseDeCircuit/oxideterm/pull/709), [#712](https://github.com/AnalyseDeCircuit/oxideterm/pull/712))
+
+#### 🔌 SSH, tunnels, and device connections
+
+- Added standalone SSH tunnel profiles for local, remote, and dynamic SOCKS5 forwarding, with Save and Start and optional application-startup activation. Tunnels can run without a terminal pane; profiles support cloud sync and encrypted `.oxide` import/export. Exiting the application stops the tunnels.
+- SSH Agent authentication tries all identities before RSA algorithm retries, avoiding premature exhaustion of the server's authentication budget. Multiple Shell channels on one physical connection reuse accepted Agent forwarding.
+- SFTP reuses available channels when the server limits SSH sessions, reducing failures caused by opening additional sessions.
+- Host tools support servers that reject exec or require Shell/PTY access and correctly handle echoed probe commands. Commands whose results are unknown after submission are not automatically replayed. (PR [#701](https://github.com/AnalyseDeCircuit/oxideterm/pull/701))
+- Telnet send and receive line endings are configurable independently. XMODEM upload blocks can use 128 or 1024 bytes.
+
+#### 🔑 Privilege credentials and authentication
+
+- Common SSH privilege credentials support host wildcards, with connection-specific credentials taking precedence over host matches and generic defaults. A unique match can optionally be filled and submitted automatically. (PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708))
+- Prompt types and response modes are configured independently: password only, password followed by a separate TOTP response, or a combined password-and-TOTP response. Two-stage verification supports separate prompt matching and user hints; repeated second-factor requests fall back to manual input. (PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708))
+- Encrypted connection exports include only common privilege credentials matching the connection's host and the TOTP credentials they reference. Imported copies remain scoped to the connection. (PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708))
+- Metadata-only credential imports retain existing keychain references when identity, type, and connection scope match. Replacements clean up old secrets, and deferred cleanup preserves references still in use. (PR [#703](https://github.com/AnalyseDeCircuit/oxideterm/pull/703))
+- Credential save failures retain the original persistence error. Failed cleanup is queued for retry rather than masking the save failure. (PR [#706](https://github.com/AnalyseDeCircuit/oxideterm/pull/706))
+
+#### 🎨 Appearance and AI
+
+- Choose fixed light, fixed dark, or system-following appearance, configure application and terminal themes independently for each scheme, and assign the current appearance to a scheme.
+- Unified transitions across sidebars, selection highlights, dialogs, notifications, and button feedback. Rapid changes and reversals continue smoothly from the current state instead of restarting and jumping.
+- Interface motion consistently follows the Normal, Fast, Reduced, and Off profiles. Reduced removes movement and rotation while retaining subtle fades; Off updates the interface immediately without waiting for animations.
+- The Knowledge workspace's Notes header now matches the navigation sidebar's translucent theme background for clearer structure over background media.
+- Network requests use the operating system's certificate trust store, including installed corporate or proxy CAs. Model-refresh failures show clearer errors. (PR [#718](https://github.com/AnalyseDeCircuit/oxideterm/pull/718))
+- Nix packages preserve explicit certificate environment overrides and prefer host certificates. Model-refresh notifications avoid exposing raw server error bodies or credentials. (PR [#718](https://github.com/AnalyseDeCircuit/oxideterm/pull/718))
+- Fixed model-list discovery for custom OpenAI-compatible endpoints. Conversation images now appear above the text bubble.
+
+#### 🧩 Plugin connections and remote desktops
+
+- Plugins can provide live workbenches and persistent connection types that can be opened, edited, and deleted in Session Manager.
+- Plugin connection profiles and credentials support cloud sync and encrypted `.oxide` import/export, including previews, change merging, and sensitive-data selection.
+- Unified RDP single- and multi-monitor sizing: single-monitor resolution follows the window, while multi-monitor sessions use the active display layout and window resizing changes only local scaling. Improved layout updates when the internal display is disabled, external displays change, or sessions reconnect, preventing window dimensions from overriding multi-monitor layouts.
+- macOS release packages use a newer SDK to align the system-control styling baseline. Intel and Apple Silicon builds explicitly target macOS 13.0 as the minimum, fixing build-version verification failures for Intel packages.
+
+#### 👥 Contributors
+
+- @BilityLeu: Shell-only SSH host-tool compatibility, remote IDE access in the terminal environment, and terminal/editor search improvements (PR [#701](https://github.com/AnalyseDeCircuit/oxideterm/pull/701), [#716](https://github.com/AnalyseDeCircuit/oxideterm/pull/716), [#719](https://github.com/AnalyseDeCircuit/oxideterm/pull/719)).
+- @m00nLi: Privilege-credential persistence and cleanup, and command-history deletion/restoration consistency (PR [#703](https://github.com/AnalyseDeCircuit/oxideterm/pull/703), [#706](https://github.com/AnalyseDeCircuit/oxideterm/pull/706), [#709](https://github.com/AnalyseDeCircuit/oxideterm/pull/709), [#712](https://github.com/AnalyseDeCircuit/oxideterm/pull/712)).
+- @idxdy: Host matching, automatic filling, two-stage privilege authentication, and system certificate trust (PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708), [#718](https://github.com/AnalyseDeCircuit/oxideterm/pull/718)).
+
+#### 📌 Usage and upgrade notes
+
+- If remote Shell integration was installed using 2.2.5, update the application, run integration Update or Repair for affected hosts, and open a new terminal after success. Updating the application alone does not immediately rewrite every remote host. Automatic integration updates during the checks for a new remote terminal; Ask mode requires confirmation. Local integration scripts are regenerated when a new local terminal is opened.
+
+- The RDP display and resize-renegotiation fixes require RDP plugin 0.2.0, which requires OxideTerm 2.2.5 or later.
+- Before converting the current terminal to IDE mode, return to an idle Shell prompt and handle any pending input. Terminal input is paused during conversion. Pure Shell file access requires Linux with GNU find, stat, grep, and coreutils; agent mode installs or reuses an agent in the selected environment.
+- Automatic privilege filling is opt-in. A common SSH credential with the host pattern `*` applies to every host; configure patterns for the intended scope.
+- Full changelog: [v2.2.4…v2.2.6](https://github.com/AnalyseDeCircuit/oxideterm/compare/v2.2.4...v2.2.6).
+
+
+## 2.2.5
+
+### 中文
+
+OxideTerm 2.2.5 加入按连接筛选标签、快捷命令分组筛选与图标颜色、独立 SSH 隧道和可选的命令输出折叠，统一终端与编辑器搜索，并支持在当前终端环境中打开远程 IDE。同时完善界面动效、提权认证、明暗外观方案、插件连接同步及 RDP 显示器布局，修复中文选区、文件链接、SSH Agent 和受限服务器上的文件访问问题。
+
+#### 🗂️ 工作区与标签
+
+- 顶部范围选择器可显示全部标签、全局页面、本地终端或指定连接的标签，切换连接时保留各自的页面选择。筛选状态显示可见数量与总数，并提供“显示全部”；取消筛选时保持当前页面。
+- 范围名称在标题栏中居中显示。标签宽度按标题和控件内容计算，改善长标题、关闭按钮和横向滚动的布局一致性。
+- 标题栏加入常用工作区操作和后台任务摘要，可从任务列表定位对应工作。悬停提示的切换、移动和消失更平滑，禅模式提示使用实际配置的快捷键。
+- 助手与主机工具整理到右侧活动栏，工具按用途分组并使用更明确的图标；空间不足时才显示溢出入口。
+
+#### ⚡ 快捷命令
+
+- 命令条左侧增加固定的分组选择入口，支持搜索分组，右侧命令独立滚动。选择会保存到下次启动，与管理面板的筛选相互独立；分组删除后回到全部，空分组仍可切换。（Issue [#717](https://github.com/AnalyseDeCircuit/oxideterm/issues/717)）
+- 分组图标支持自定义颜色、输入校验和恢复主题色，组内命令继承该颜色；颜色随分组保存、导入导出及云同步。
+- 长命令名称自动显示省略号，悬停可查看完整名称和命令预览。超长正文限制预览行数与字符数，避免提示覆盖大片终端；排序继续由管理面板负责。
+
+#### 🔎 搜索与远程 IDE
+
+- 终端、IDE 和 SFTP 编辑器统一搜索控件，支持区分大小写、正则表达式和多行输入；编辑器支持捕获组替换与批量替换。（PR [#719](https://github.com/AnalyseDeCircuit/oxideterm/pull/719)）
+- 终端搜索优先定位当前视口附近的结果，手动滚动后重新按当前视口导航；持续输出时更新匹配结果，并修正中文宽字符的高亮范围。编辑器可将最后一行滚入视口，光标与搜索定位同步处理水平滚动。（PR [#719](https://github.com/AnalyseDeCircuit/oxideterm/pull/719)）
+- 完善多行查找与替换的换行输入、独立窗口的搜索焦点，以及拖动选择文本到编辑器边缘时的自动滚动。
+- 远程 IDE 可选择 SFTP 或 SSH 文件访问；SSH 可使用纯 Shell 或按需安装／复用代理。支持从当前终端“转换为 IDE”，继承当前用户、容器和目录，并返回原终端。（PR [#716](https://github.com/AnalyseDeCircuit/oxideterm/pull/716)）
+- 远程代理安装显示进度；文件读取提前识别二进制内容，保存按文件串行执行并保留冲突检测。纯 Shell 搜索有结果和执行边界，远程保存临时文件采用受限权限。（PR [#716](https://github.com/AnalyseDeCircuit/oxideterm/pull/716)）
+- IDE 文件树分隔线支持拖动调整；文件访问方式选择复用应用主题对话框，并支持键盘操作。
+
+#### ⌨️ 终端与 Shell 集成
+
+- 增加默认关闭的命令输出折叠，启用后可收起已完成命令的输出，保留摘要、退出码和展开入口；调整窗口大小后保持折叠范围，并增强左侧标记的辨识度。
+- 终端触发器增加匹配文本的点击操作、菜单项和悬停提示，可在文本与地址中使用匹配内容和命名捕获组。
+- Shell 集成报告工作目录、命令起止和退出状态，并协调 Shell 原生标记与注入标记。远程集成区分安装、更新和修复，支持稍后处理；更新后在新终端中生效。
+- 鼠标悬停 Unix 时间戳时显示本地时间。点击受支持的压缩包路径可根据当前 Shell 和可用工具生成解压命令，先预览再填入命令栏。
+- 修正半透明选区在中文双列字符上的重复叠色，并正确使用主题的选区颜色和透明度；Windows 文件链接正确处理盘符、网络共享路径、中文及特殊字符。
+- 已配置的中键／右键粘贴优先于终端程序的鼠标跟踪；修复 Kitty 图片在同步重绘期间丢失的问题，完善等宽字体回退和不可用字体提示。
+- 本地 Shell 支持为当前设备指定程序路径并恢复自动检测；该路径不会作为跨设备设置导出。
+- 删除已保存的 Telnet、Mosh 或串口配置时同步清理关联命令历史，并防止异步恢复重新带回已删除历史；空的清理前缀不会误删全部历史。（PR [#709](https://github.com/AnalyseDeCircuit/oxideterm/pull/709)、[#712](https://github.com/AnalyseDeCircuit/oxideterm/pull/712)）
+
+#### 🔌 SSH、隧道与设备连接
+
+- 新增独立 SSH 隧道配置，支持本地、远程和动态 SOCKS5 转发，保存后可直接启动或设置随应用启动。隧道可在没有终端窗格时运行，配置支持云同步与加密 `.oxide` 导入导出；退出应用会停止隧道。
+- SSH Agent 认证先尝试所有身份，再进行 RSA 算法兼容重试，避免无效身份过早耗尽服务端认证次数。同一物理连接上的多个 Shell 通道复用已接受的 Agent 转发。
+- SFTP 在服务端 SSH 会话数量受限时复用可用通道，减少额外打开会话导致的失败。
+- 主机工具兼容拒绝 exec、仅支持 Shell 或 PTY 的 SSH 服务端，并正确处理探测命令回显。命令已发送但结果未知时不自动重放，避免重复执行。（PR [#701](https://github.com/AnalyseDeCircuit/oxideterm/pull/701)）
+- Telnet 支持分别配置发送与接收换行方式；XMODEM 上传块大小可选择 128 字节或 1024 字节。
+
+#### 🔑 提权凭据与认证
+
+- SSH 通用提权凭据支持主机通配匹配，按连接专属、主机匹配、通用默认的顺序选择。唯一匹配时可选择自动填入并回车。（PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708)）
+- 提示类型与响应模式独立配置，支持仅密码、密码后单独输入 TOTP，以及密码与 TOTP 合并响应。二阶段验证支持独立提示匹配和用户提示；再次要求第二因素时转为手动输入。（PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708)）
+- 加密连接导出仅携带匹配当前连接主机的通用提权凭据副本及其引用的 TOTP 凭据，导入后保持连接作用域。（PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708)）
+- 仅导入凭据元数据时，保留身份、类型和连接作用域一致的本地密钥串引用；替换凭据时清理旧秘密，延迟清理不会删除仍被使用的引用。（PR [#703](https://github.com/AnalyseDeCircuit/oxideterm/pull/703)）
+- 保存凭据失败时保留真正的持久化错误，清理失败会安排重试，避免被后续清理错误掩盖。（PR [#706](https://github.com/AnalyseDeCircuit/oxideterm/pull/706)）
+
+#### 🎨 外观与 AI
+
+- 支持固定浅色、固定深色或跟随系统外观，分别配置明暗方案中的应用与终端主题，并可将当前外观保存为所选方案。
+- 统一侧边栏、选项高亮、弹窗、通知和按钮反馈的过渡；连续切换或反向操作时从当前状态平滑衔接，避免动画重新开始造成跳变。
+- 界面动效统一遵循标准、快速、减少和关闭四档设置。减少模式省略位移和旋转，保留轻量淡入淡出；关闭后立即更新界面，不等待动画结束。
+- 知识库顶部“笔记”栏与左侧导航使用一致的半透明主题底色，增强背景素材下的界面层次。
+- 网络请求使用操作系统证书信任库，支持已安装的企业或代理 CA；模型刷新失败时显示更明确的错误。（PR [#718](https://github.com/AnalyseDeCircuit/oxideterm/pull/718)）
+- Nix 包保留用户指定的证书环境变量，并优先使用宿主证书；模型刷新通知避免展示服务端原始错误正文及凭据。（PR [#718](https://github.com/AnalyseDeCircuit/oxideterm/pull/718)）
+- 修复自定义 OpenAI 兼容端点的模型列表识别；对话图片显示在文字气泡上方。
+
+#### 🧩 插件连接与远程桌面
+
+- 插件可提供持续更新的工作台和可保存的连接类型，连接配置可在会话管理中打开、编辑和删除。
+- 插件连接配置及凭据支持云同步和加密 `.oxide` 导入导出，并保留预览、变更合并和敏感信息选择。
+- 统一 RDP 单屏与多屏尺寸控制：单屏随窗口请求分辨率，多屏使用活动显示器布局，窗口调整只改变本地显示比例。完善内置屏关闭、外接屏变化和重连时的布局更新，避免窗口尺寸覆盖多屏布局。
+- macOS 发行包改用较新的 SDK 构建，统一发行构建的系统控件样式基础；Intel 与 Apple Silicon 构建均显式使用 macOS 13.0 最低目标，修复 Intel 包的版本信息校验失败。
+
+#### 👥 贡献者
+
+- @BilityLeu：Shell-only SSH 主机工具兼容、终端环境远程 IDE，以及终端与编辑器搜索改进（PR [#701](https://github.com/AnalyseDeCircuit/oxideterm/pull/701)、[#716](https://github.com/AnalyseDeCircuit/oxideterm/pull/716)、[#719](https://github.com/AnalyseDeCircuit/oxideterm/pull/719)）。
+- @m00nLi：提权凭据保存与清理，以及命令历史删除和恢复一致性修复（PR [#703](https://github.com/AnalyseDeCircuit/oxideterm/pull/703)、[#706](https://github.com/AnalyseDeCircuit/oxideterm/pull/706)、[#709](https://github.com/AnalyseDeCircuit/oxideterm/pull/709)、[#712](https://github.com/AnalyseDeCircuit/oxideterm/pull/712)）。
+- @idxdy：主机匹配、自动填入和两阶段提权认证，以及系统证书信任支持（PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708)、[#718](https://github.com/AnalyseDeCircuit/oxideterm/pull/718)）。
+
+#### 📌 使用与升级说明
+
+- RDP 显示器与尺寸重新协商修复需搭配 RDP 插件 0.2.0；该插件要求 OxideTerm 2.2.5 或更高版本。
+- 从当前终端转换为 IDE 前，应回到空闲 Shell 提示符并处理未提交输入。转换期间该终端输入暂停；纯 Shell 文件访问需要 Linux 和 GNU find、stat、grep、coreutils，代理方式会在所选环境安装或复用代理。
+- 自动填入提权凭据需主动开启；SSH 通用凭据的主机匹配为 `*` 时覆盖所有主机，请按实际使用范围配置。
+- 本版更新日志范围：[v2.2.4…v2.2.5](https://github.com/AnalyseDeCircuit/oxideterm/compare/v2.2.4...v2.2.5)。
+
+### English
+
+OxideTerm 2.2.5 adds connection-scoped tabs, quick-command group filtering and icon colors, standalone SSH tunnels, and optional command-output folding. It unifies terminal and editor search and supports opening the remote IDE in the current terminal environment. The release also improves interface motion, privilege authentication, light/dark appearance schemes, plugin connection sync, and RDP display layouts, while fixing CJK selections, file links, SSH Agent handling, and file access on restricted servers.
+
+#### 🗂️ Workspace and tabs
+
+- The title-bar scope selector shows all tabs, global pages, local terminals, or tabs for one connection, remembering the selected page in each scope. Filtered scopes show visible and total counts and a Show All action; clearing the filter preserves the current page.
+- Scope names are centered in the title bar. Tab widths account for titles and controls, improving long titles, close buttons, and horizontal scrolling.
+- Added compact workspace actions and a background-task summary to the title bar, with navigation to the associated work. Tooltips transition more smoothly when moving, switching, or disappearing, and Zen-mode hints reflect configured shortcuts.
+- Moved the assistant and host tools to the right activity rail, grouped tools by purpose, and clarified their icons. Overflow appears only when the rail runs out of space.
+
+#### ⚡ Quick commands
+
+- Added a fixed group selector with search to the left of the quick bar while commands scroll independently on the right. The selection persists across restarts independently of management-panel filtering; deleting a group returns to All Groups, and empty groups remain switchable. (Issue [#717](https://github.com/AnalyseDeCircuit/oxideterm/issues/717))
+- Group icons support custom colors, validation, and resetting to the theme color. Commands inherit their group's color, which is preserved in saved data, import/export, and cloud sync.
+- Long command names use an ellipsis, with the full name and command preview available on hover. Long previews have line and character limits to avoid covering the terminal; ordering remains in the management panel.
+
+#### 🔎 Search and remote IDE
+
+- Unified search controls across terminals, the IDE, and SFTP editors, including case sensitivity, regular expressions, and multiline input. Editors support capture-group replacement and Replace All. (PR [#719](https://github.com/AnalyseDeCircuit/oxideterm/pull/719))
+- Terminal search starts near the current viewport and reanchors navigation after manual scrolling. Matches update during ongoing output, and CJK highlight ranges use the correct cell widths. Editors can scroll the final line into view and coordinate horizontal scrolling with cursor and search navigation. (PR [#719](https://github.com/AnalyseDeCircuit/oxideterm/pull/719))
+- Improved newline entry in multiline find/replace, search focus in detached windows, and automatic scrolling when dragging a text selection to editor edges.
+- Remote IDE access can use SFTP or SSH; SSH supports pure Shell access or an agent installed or reused on demand. Convert to IDE from an existing terminal preserves its current user, container, and directory and supports returning to the original terminal. (PR [#716](https://github.com/AnalyseDeCircuit/oxideterm/pull/716))
+- Agent installation shows progress, file reads detect binary content early, and saves are serialized per file while retaining conflict checks. Pure Shell search has bounded results and execution, and remote save temporaries use restricted permissions. (PR [#716](https://github.com/AnalyseDeCircuit/oxideterm/pull/716))
+- The IDE file-tree divider is draggable. File-access choices use themed application dialogs with keyboard support.
+
+#### ⌨️ Terminal and Shell integration
+
+- Added opt-in command-output folding. Completed output can be collapsed while retaining a summary, exit status, and an expand action. Fold ranges survive window resizing, with clearer gutter markers.
+- Terminal triggers support click actions, menu entries, and hover hints for matched text, with matched content and named captures available in text and addresses.
+- Shell integration reports the working directory, command boundaries, and exit status, coordinating native and injected Shell markers. Remote integration distinguishes installation, updates, and repairs and supports deferring an update; changes take effect in new terminals.
+- Hovering Unix timestamps shows local time. Clicking supported archive paths generates an extraction command for the current Shell and available tools, with a preview before inserting it into the command bar.
+- Fixed translucent selection backgrounds being painted twice over wide CJK characters and applied theme selection colors and opacity correctly. Windows file links now handle drive letters, network shares, Unicode, and special characters.
+- Configured middle/right-click paste takes precedence over application mouse tracking. Fixed Kitty images disappearing during synchronized redraws and improved monospace font fallback and unavailable-font notices.
+- Local Shell executables can be overridden per device or restored to automatic detection. These paths are excluded from cross-device settings exports.
+- Deleting saved Telnet, Mosh, or serial profiles removes their associated command history, and asynchronous restoration cannot bring deleted history back. Empty retirement prefixes no longer risk clearing all history. (PR [#709](https://github.com/AnalyseDeCircuit/oxideterm/pull/709), [#712](https://github.com/AnalyseDeCircuit/oxideterm/pull/712))
+
+#### 🔌 SSH, tunnels, and device connections
+
+- Added standalone SSH tunnel profiles for local, remote, and dynamic SOCKS5 forwarding, with Save and Start and optional application-startup activation. Tunnels can run without a terminal pane; profiles support cloud sync and encrypted `.oxide` import/export. Exiting the application stops the tunnels.
+- SSH Agent authentication tries all identities before RSA algorithm retries, avoiding premature exhaustion of the server's authentication budget. Multiple Shell channels on one physical connection reuse accepted Agent forwarding.
+- SFTP reuses available channels when the server limits SSH sessions, reducing failures caused by opening additional sessions.
+- Host tools support servers that reject exec or require Shell/PTY access and correctly handle echoed probe commands. Commands whose results are unknown after submission are not automatically replayed. (PR [#701](https://github.com/AnalyseDeCircuit/oxideterm/pull/701))
+- Telnet send and receive line endings are configurable independently. XMODEM upload blocks can use 128 or 1024 bytes.
+
+#### 🔑 Privilege credentials and authentication
+
+- Common SSH privilege credentials support host wildcards, with connection-specific credentials taking precedence over host matches and generic defaults. A unique match can optionally be filled and submitted automatically. (PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708))
+- Prompt types and response modes are configured independently: password only, password followed by a separate TOTP response, or a combined password-and-TOTP response. Two-stage verification supports separate prompt matching and user hints; repeated second-factor requests fall back to manual input. (PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708))
+- Encrypted connection exports include only common privilege credentials matching the connection's host and the TOTP credentials they reference. Imported copies remain scoped to the connection. (PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708))
+- Metadata-only credential imports retain existing keychain references when identity, type, and connection scope match. Replacements clean up old secrets, and deferred cleanup preserves references still in use. (PR [#703](https://github.com/AnalyseDeCircuit/oxideterm/pull/703))
+- Credential save failures retain the original persistence error. Failed cleanup is queued for retry rather than masking the save failure. (PR [#706](https://github.com/AnalyseDeCircuit/oxideterm/pull/706))
+
+#### 🎨 Appearance and AI
+
+- Choose fixed light, fixed dark, or system-following appearance, configure application and terminal themes independently for each scheme, and assign the current appearance to a scheme.
+- Unified transitions across sidebars, selection highlights, dialogs, notifications, and button feedback. Rapid changes and reversals continue smoothly from the current state instead of restarting and jumping.
+- Interface motion consistently follows the Normal, Fast, Reduced, and Off profiles. Reduced removes movement and rotation while retaining subtle fades; Off updates the interface immediately without waiting for animations.
+- The Knowledge workspace's Notes header now matches the navigation sidebar's translucent theme background for clearer structure over background media.
+- Network requests use the operating system's certificate trust store, including installed corporate or proxy CAs. Model-refresh failures show clearer errors. (PR [#718](https://github.com/AnalyseDeCircuit/oxideterm/pull/718))
+- Nix packages preserve explicit certificate environment overrides and prefer host certificates. Model-refresh notifications avoid exposing raw server error bodies or credentials. (PR [#718](https://github.com/AnalyseDeCircuit/oxideterm/pull/718))
+- Fixed model-list discovery for custom OpenAI-compatible endpoints. Conversation images now appear above the text bubble.
+
+#### 🧩 Plugin connections and remote desktops
+
+- Plugins can provide live workbenches and persistent connection types that can be opened, edited, and deleted in Session Manager.
+- Plugin connection profiles and credentials support cloud sync and encrypted `.oxide` import/export, including previews, change merging, and sensitive-data selection.
+- Unified RDP single- and multi-monitor sizing: single-monitor resolution follows the window, while multi-monitor sessions use the active display layout and window resizing changes only local scaling. Improved layout updates when the internal display is disabled, external displays change, or sessions reconnect, preventing window dimensions from overriding multi-monitor layouts.
+- macOS release packages use a newer SDK to align the system-control styling baseline. Intel and Apple Silicon builds explicitly target macOS 13.0 as the minimum, fixing build-version verification failures for Intel packages.
+
+#### 👥 Contributors
+
+- @BilityLeu: Shell-only SSH host-tool compatibility, remote IDE access in the terminal environment, and terminal/editor search improvements (PR [#701](https://github.com/AnalyseDeCircuit/oxideterm/pull/701), [#716](https://github.com/AnalyseDeCircuit/oxideterm/pull/716), [#719](https://github.com/AnalyseDeCircuit/oxideterm/pull/719)).
+- @m00nLi: Privilege-credential persistence and cleanup, and command-history deletion/restoration consistency (PR [#703](https://github.com/AnalyseDeCircuit/oxideterm/pull/703), [#706](https://github.com/AnalyseDeCircuit/oxideterm/pull/706), [#709](https://github.com/AnalyseDeCircuit/oxideterm/pull/709), [#712](https://github.com/AnalyseDeCircuit/oxideterm/pull/712)).
+- @idxdy: Host matching, automatic filling, two-stage privilege authentication, and system certificate trust (PR [#708](https://github.com/AnalyseDeCircuit/oxideterm/pull/708), [#718](https://github.com/AnalyseDeCircuit/oxideterm/pull/718)).
+
+#### 📌 Usage and upgrade notes
+
+- The RDP display and resize-renegotiation fixes require RDP plugin 0.2.0, which requires OxideTerm 2.2.5 or later.
+- Before converting the current terminal to IDE mode, return to an idle Shell prompt and handle any pending input. Terminal input is paused during conversion. Pure Shell file access requires Linux with GNU find, stat, grep, and coreutils; agent mode installs or reuses an agent in the selected environment.
+- Automatic privilege filling is opt-in. A common SSH credential with the host pattern `*` applies to every host; configure patterns for the intended scope.
+- Full changelog: [v2.2.4…v2.2.5](https://github.com/AnalyseDeCircuit/oxideterm/compare/v2.2.4...v2.2.5).
+
+## 2.2.4
+
+### 中文
+
+OxideTerm 2.2.4 为 OxideSens 加入图片输入、工具返回图片、小米 MiMo 提供商，以及独立配置的 DeepSeek 搜索与网页读取；同时完善 SSH 提权凭据、命令历史、文件导航和离线端口转发管理，整理设置与首次使用引导，并修复云同步初始化、主机监控和 SSH 重连问题。
+
+#### 🖼️ AI 图片输入与工具图片
+
+- 对话支持从剪贴板粘贴图片或选择图片文件，输入区以可移除的缩略图展示附件；发送后的图片随对话保存，重新打开历史对话时仍可查看。
+- 图片输入适配 OpenAI Chat Completions、Responses、Anthropic 和 Gemini 接口。图片会经过格式、尺寸及请求大小检查，并在发送前缩放；上下文预算纳入图片 token 估算，未确定的计费规则按暂估处理，实际用量以服务商返回值为准。
+- 修正模型图片能力判断：明确不支持图片的模型会在添加附件时提示；能力未知的自定义模型不再被直接当作纯文本模型。模型图片能力仍可在设置中指定。
+- 切换到不支持图片的模型时，如果历史上下文包含图片，会先确认是否保留对话中的图片、仅以文字继续，不会直接删除历史附件。
+- 工具返回的图片贯通工具消息、模型请求和对话存储，包括 MCP 图片结果与 ACP 宿主工具回复；图片附件与普通工具文字输出分开处理。
+- 新增小米 MiMo 提供商配置，并补充对应模型的图片能力与推理设置适配。
+
+#### 🌐 独立联网工具与全局子 Agent 设置
+
+- 新增 DeepSeek 搜索和网页读取工具，搜索账号独立于聊天模型配置。可在全局 AI 设置中选择已保存的官方 DeepSeek 配置，让其他聊天模型通过工具使用搜索服务。
+- 搜索与网页读取结果显示来源链接，并区分认证、余额不足、限流、页面不可用及请求失败等情况。网页读取限于受支持的公开 HTTP/HTTPS 地址。
+- 子 Agent 的启用状态、默认模型和并发限制统一为全局设置；所有对话共享并发上限，等待中的任务释放运行名额。关闭后不再启动新子任务，已运行任务可继续完成。
+- 工具设置明确区分“允许使用工具”和“自动批准操作”。自动批准列表中未勾选的操作仍可在确认后运行；停用工具则不能运行。子 Agent 沿用父任务允许的工具范围与审批规则。
+
+#### 🔑 SSH 提权凭据与动态验证码
+
+- 新增 SSH 通用提权凭据范围，可复用 sudo、su 和自定义密码提示凭据；连接专属匹配优先，本地终端保持独立范围。
+- 密码提示只有一个匹配凭据时，可按 Enter 填入；存在多个匹配时，先显示名称、类型和来源供选择，支持方向键、Enter、鼠标和 Esc。开始手动输入或切换终端会关闭选择器。
+- 启用敏感凭据同步且同步全部连接时，SSH 通用凭据随连接同步；只同步部分连接时不改动通用范围。包含密码的加密连接导出包会保存按连接限定的副本，导入后不会自动变成全局默认凭据。
+- 共享 TOTP 凭据支持在设置中编辑连接绑定，保存时应用替换关系；命令行创建和编辑连接支持按名称或 ID 选择已有 TOTP 凭据，也可清除绑定。
+
+#### ⌨️ 命令历史与快捷命令
+
+- 已保存的 SSH、Telnet、Mosh 和串口连接可选择在本机保存命令历史，重启后继续使用；补齐 Telnet、Mosh 及串口文本控制台的历史建议。
+- 历史列表支持当前连接与全部连接范围，可暂停当前连接记录、删除单条记录或清空历史；保留天数可配置，所有已保存连接合计最多保留 10,000 条。
+- 快捷命令匹配规则支持选择主机地址、连接名称或全部字段，结合通配符与逗号分隔规则定位目标。
+- 简化命令历史范围切换控件，协调终端输入栏、快捷命令面板与命令发送器在背景下的表面样式。
+
+#### 📁 文件导航与端口转发
+
+- SFTP 新增“前往终端目录”，按同一服务器的当前终端或最近使用终端定位目录，也适用于独立 SFTP 窗口。默认快捷键为 macOS `⌘⇧G`、Windows/Linux `Ctrl+Shift+G`，支持自定义；终端目录变化不会自动移动文件浏览器。
+- 本地文件管理器支持拖动收藏项排序、调整收藏侧栏宽度及双击恢复默认宽度，顺序和宽度会保存；系统目录与驱动器保持原有位置。
+- 已保存的端口转发规则在连接断开时仍可查看、编辑、保存和删除。“保存并启动”可通过现有连接流程建立 SSH 连接，无须额外打开终端。（Issue [#694](https://github.com/AnalyseDeCircuit/oxideterm/issues/694)）
+- 停止转发后保留规则并关闭自动启动，手动停止的规则不会因重连再次启动；断线恢复保留规则身份，避免旧连接清理影响替换后的运行实例。
+
+#### 🎨 设置、技能管理与首次使用引导
+
+- 统一设置行的名称、说明、控件对齐和窄窗口换行；路径输入、代理表单、带单位数字框和背景预览继续使用适合各自内容的布局。
+- 技能管理新增名称与说明搜索、范围筛选、启用数量、可展开详情和格式、读取、同名覆盖诊断，并提供打开所在目录的入口；停用技能保留原文件。
+- 重新组织 AI 提供商与上下文页面，明确当前聊天配置、搜索服务配置和高级上下文容量设置；整理工具审批与子 Agent 的作用范围说明。
+- 外部 MCP 控制页分别展示服务端点、监听端口、待审批操作和客户端权限；细粒度权限按功能分组，允许使用的工具与审批模式分别设置，保留原有权限含义。
+- 协调壁纸下的标签、卡片、输入控件和终端辅助面板底色，限制嵌套表面的不透明度累加，并减弱侧栏分隔边缘；文字、强调色和媒体保持各自的绘制规则。
+- 继续整理五页首次使用引导：统一内容宽度与间距，把连接流程与功能介绍分栏，更多功能按需展开；AI 开关前置，背景素材区限制高度，开始使用页采用更紧凑的操作入口并移除重复快捷键。
+
+#### 🛠️ 连接、监控与同步修复
+
+- SSH 连接失败时只重置仍在等待连接的窗格，保留已经进入 Shell 启动阶段的重连，防止重复发起。（PR [#682](https://github.com/AnalyseDeCircuit/oxideterm/pull/682)）
+- 修复同一节点同时存在重连和新终端打开请求时，关闭重连窗格会丢失临时节点清理标记的问题。（PR [#685](https://github.com/AnalyseDeCircuit/oxideterm/pull/685)）
+- X11 转发按终端报告协商成功、缺少本地显示或授权、服务端拒绝和超时等状态，并补充 Windows 本地 X Server 的要求；远端 `DISPLAY` 仍由 SSH 服务端分配。
+- 远端平台检测显式使用 POSIX Shell，并支持仅接受交互式 Shell、不接受 exec 请求的 SSH 服务端；不支持的 Shell 不再反复触发自动集成检查提示。
+- 主机监控打开后立即采样，刷新时保留现有数据直到新数据到达；区分环境检测中、无法识别系统和采样失败，并提供重试入口。修复列表行提示状态互相影响的问题。
+- VNC 查看器断开或失败后保持停止，等待用户明确重连，不因页面重新绘制而重复启动连接。
+- 修复部分 WebDAV 服务在首次同步目录尚不存在时返回 409 导致初始化失败的问题；首次同步失败或取消后，密码仍可重新设置，已有加密数据则继续走密码更换流程。
+- 修正工作区启动和生命周期定时任务的调度，改善通知、后台状态和界面更新的时序一致性。
+
+#### 📦 构建环境
+
+- Nix 开发环境补齐图形运行库搜索路径，以及 `libdrm` 和 Mesa，使通过 `nix develop` 后执行 `cargo run` 的程序能够找到相关运行库；此项针对开发环境，发行包无法启动的反馈仍需单独定位。（PR [#688](https://github.com/AnalyseDeCircuit/oxideterm/pull/688)）
+- macOS 构建通过 Xcode 查找已安装的 Metal 工具链，避免仅依赖默认工具路径；本机仍需安装 Metal Toolchain。
+
+#### 👥 贡献者
+
+- @m00nLi：修复 SSH 重连状态与临时节点清理问题（PR [#682](https://github.com/AnalyseDeCircuit/oxideterm/pull/682)、[#685](https://github.com/AnalyseDeCircuit/oxideterm/pull/685)）。
+- @sincerely-hello-world：修复 Nix 开发环境的图形运行库配置（PR [#688](https://github.com/AnalyseDeCircuit/oxideterm/pull/688)）。
+
+#### 📌 使用与升级说明
+
+- 本机命令历史保存默认关闭；开启后完整命令会写入未加密的本地文件，参数中的密码或令牌也可能被记录。仅记录开启后的命令，默认保留 90 天，设为 0 可永久保留。
+- 联网工具需启用工具调用并配置官方 DeepSeek 账号；搜索词和网页地址会发送给 DeepSeek，搜索及网页读取按请求单独计费。
+- 图片输入能力取决于实际模型和接入端点，图片 token 估算不代替服务商账单。
+- 本版更新日志范围：[v2.2.3…v2.2.4](https://github.com/AnalyseDeCircuit/oxideterm/compare/v2.2.3...v2.2.4)。
+
+### English
+
+OxideTerm 2.2.4 adds image input, tool-result images, Xiaomi MiMo, and independently configured DeepSeek web search and page reading to OxideSens. It also improves SSH privilege credentials, command history, file navigation, and offline forwarding management, reorganizes settings and onboarding, and fixes cloud-sync initialization, host monitoring, and SSH reconnection.
+
+#### 🖼️ AI image input and tool-result images
+
+- Conversations accept pasted images and image files, with removable thumbnails in the composer. Sent attachments are saved with the conversation and remain available when reopening history.
+- Image input supports OpenAI Chat Completions, Responses, Anthropic, and Gemini interfaces. Images undergo format, size, and request-budget checks and are resized before sending. Context budgeting includes estimated image tokens; unspecified pricing rules remain provisional, and provider-reported usage is authoritative.
+- Corrected model capability detection: models known to lack image support show an error when adding attachments, while unknown custom models are no longer treated as text-only. Image capability can still be specified in settings.
+- Switching to a text-only model with images in the conversation context asks whether to retain the images in history and continue with text only, rather than deleting the attachments.
+- Tool-result images now flow through tool messages, model requests, and conversation storage, including MCP image results and ACP host-tool replies. Attachments remain separate from ordinary tool text output.
+- Added Xiaomi MiMo provider configuration, with image-capability and reasoning-setting support for its models.
+
+#### 🌐 Independent web tools and global subagent settings
+
+- Added DeepSeek web search and page-reading tools with a search account configured separately from the chat model. Global AI settings can use a saved official DeepSeek configuration so other chat models can access the search service through tools.
+- Search and page-reading results show source links and distinguish authentication errors, insufficient balance, rate limits, unavailable pages, and request failures. Page reading accepts supported public HTTP/HTTPS URLs.
+- Subagent enablement, default model, and concurrency limits are now global. Conversations share the concurrency limit, and waiting tasks release their running slots. Disabling subagents prevents new subtasks while allowing running tasks to finish.
+- Tool settings distinguish tool availability from automatic approval. Unchecked entries in the automatic-approval list can still run after confirmation; disabled tools cannot run. Subagents retain their parent task's allowed tools and approval rules.
+
+#### 🔑 SSH privilege credentials and one-time passwords
+
+- Added a common SSH privilege-credential scope for sudo, su, and custom password prompts. Connection-specific matches take priority, and local terminals retain a separate scope.
+- At a password prompt, Enter fills a single matching credential. Multiple matches open a chooser showing name, type, and source, with arrow-key, Enter, mouse, and Esc support. Manual input or switching terminals closes the chooser.
+- Full connection sync includes common SSH credentials when sensitive-credential sync is enabled; syncing selected connections leaves the common scope unchanged. Encrypted connection exports that include passwords carry connection-scoped copies, which do not become global defaults on import.
+- Shared TOTP credentials now support editing connection bindings in settings, with replacements applied on save. CLI connection creation and editing can select an existing TOTP credential by name or ID, or remove its binding.
+
+#### ⌨️ Command history and quick commands
+
+- Saved SSH, Telnet, Mosh, and serial connections can optionally retain command history on this device across restarts. Restored history suggestions for Telnet, Mosh, and serial text consoles.
+- History supports current-connection and all-connection scopes, pausing recording for a connection, deleting individual entries, and clearing history. Retention is configurable, with up to 10,000 entries across saved connections.
+- Quick-command rules can match host addresses, connection names, or all fields, using wildcards and comma-separated patterns.
+- Simplified the history scope selector and coordinated wallpaper-backed surfaces in the terminal input bar, quick-command panel, and command sender.
+
+#### 📁 File navigation and port forwarding
+
+- Added Go to Terminal Directory in SFTP, using the current or most recently used terminal on the same server, including detached SFTP windows. The customizable default shortcut is `⌘⇧G` on macOS and `Ctrl+Shift+G` on Windows/Linux. Terminal navigation does not automatically move the file browser.
+- Local File Manager favorites can be reordered by dragging, and the favorites sidebar can be resized or reset by double-clicking its edge. Order and width are saved; system folders and drives keep their positions.
+- Saved forwarding rules remain visible and editable while disconnected and can be saved or deleted offline. Save and Start uses the existing SSH connection flow without opening an extra terminal. (Issue [#694](https://github.com/AnalyseDeCircuit/oxideterm/issues/694))
+- Stopping a forward retains its rule and disables automatic startup. Manually stopped rules remain stopped after reconnection; interrupted forwards retain their identity, and cleanup from an old connection does not affect its replacement.
+
+#### 🎨 Settings, skills, and onboarding
+
+- Unified setting labels, descriptions, control alignment, and narrow-window wrapping, while retaining suitable layouts for paths, proxy forms, numeric fields with units, and background previews.
+- Skill management now offers name and description search, scope filtering, enabled counts, expandable details, and diagnostics for invalid, unreadable, or overridden skills, plus an Open Containing Folder action. Disabling a skill preserves its files.
+- Reorganized AI provider and context pages to distinguish the current chat configuration, search-service configuration, and advanced context-capacity settings, with clearer tool-approval and subagent scope descriptions.
+- External MCP controls separate the endpoint, listening port, pending approvals, and client permissions. Fine-grained permissions are grouped by function, with tool access and approval mode configured separately and existing permission semantics preserved.
+- Coordinated wallpaper-backed tabs, cards, input controls, and terminal panels, limited accumulated opacity in nested surfaces, and softened sidebar separators. Text, accents, and media retain their own rendering rules.
+- Refined the five-page onboarding flow with consistent widths and spacing, side-by-side connection steps and feature introductions, and expandable additional features. AI switches appear earlier, the background gallery has a bounded height, and the final page uses compact actions without duplicate shortcuts.
+
+#### 🛠️ Connections, monitoring, and sync fixes
+
+- SSH connection failures now reset only panes still waiting for a connection, preserving reconnects already starting a shell and preventing duplicate attempts. (PR [#682](https://github.com/AnalyseDeCircuit/oxideterm/pull/682))
+- Fixed loss of temporary-node cleanup state when a reconnect and a new terminal open share a node and the reconnect pane is closed. (PR [#685](https://github.com/AnalyseDeCircuit/oxideterm/pull/685))
+- X11 forwarding reports per-terminal negotiation success, missing local display or authorization, server rejection, and timeouts. Windows guidance now explains the local X server requirement; the SSH server assigns the remote `DISPLAY`.
+- Remote platform detection explicitly uses a POSIX shell and supports SSH servers that accept interactive shell requests but reject exec requests. Unsupported shells no longer trigger repeated automatic integration-check notices.
+- Host monitoring samples immediately on opening and retains existing data during refresh until replacements arrive. It distinguishes environment detection, unknown systems, and sampling failures, with a retry action. Fixed tooltip state leaking between list rows.
+- Disconnected or failed VNC viewers remain stopped until an explicit reconnect instead of restarting during a redraw.
+- Fixed first-sync initialization against WebDAV servers that return 409 when a sync directory's ancestor is missing. Failed or canceled initial sync attempts allow password setup to be retried, while existing encrypted data continues to use the password-rotation flow.
+- Corrected scheduling of workspace startup and lifecycle timers for more consistent notification, background-state, and UI updates.
+
+#### 📦 Build environments
+
+- The Nix development shell now exposes graphics runtime-library paths and includes `libdrm` and Mesa, allowing `cargo run` inside `nix develop` to locate the required libraries. This fixes the development environment; reported packaged-app startup failures still require separate investigation. (PR [#688](https://github.com/AnalyseDeCircuit/oxideterm/pull/688))
+- macOS builds locate the installed Metal toolchain through Xcode instead of relying solely on the default tool path. Metal Toolchain must still be installed locally.
+
+#### 👥 Contributors
+
+- @m00nLi: SSH reconnect-state and temporary-node cleanup fixes (PR [#682](https://github.com/AnalyseDeCircuit/oxideterm/pull/682), [#685](https://github.com/AnalyseDeCircuit/oxideterm/pull/685)).
+- @sincerely-hello-world: Nix development-shell graphics runtime configuration (PR [#688](https://github.com/AnalyseDeCircuit/oxideterm/pull/688)).
+
+#### 📌 Usage and upgrade notes
+
+- Saving command history locally is off by default. When enabled, complete commands are written to an unencrypted local file, including any passwords or tokens in arguments. Recording begins when enabled; the default retention is 90 days, and 0 retains history indefinitely.
+- Web tools require tool calling and an official DeepSeek account. Search queries and page URLs are sent to DeepSeek, and search and page-reading requests are billed separately.
+- Image support depends on the actual model and endpoint. Estimated image tokens do not replace the provider's billing data.
+- Full changelog: [v2.2.3…v2.2.4](https://github.com/AnalyseDeCircuit/oxideterm/compare/v2.2.3...v2.2.4).
+
+## 2.2.3
+
+### 中文
+
+OxideTerm 2.2.3 新增动态背景、可叠加的视觉效果和按需安装的背景素材包，允许为系统浅色与深色模式分别配置完整外观，并重新整理首次使用引导。同时明确云同步的下载、合并与上传方向，修复 SSH 会话重连、Linux 粘贴编辑、macOS 远程桌面文件剪贴板，以及更新与便携版数据保留问题。
+
+#### 🎨 完整亮暗外观与背景编辑
+
+- “跟随系统外观”支持分别配置浅色和深色两套外观，每套包含应用主题、终端主题与背景。切换系统亮暗模式时，界面、现有终端和背景一起更新，无须重新连接会话。
+- 背景设置将图片或视频素材、叠加特效和背景交互分区展示；可以单独使用程序生成的效果，也可以把效果叠加在图片、动图或视频上。
+- 新增九点对齐，结合现有适配方式决定裁切后保留的位置；素材不透明度、模糊、阅读遮罩、作用范围和启用页面可分别调整。
+- 主题预览与编辑预览同时呈现背景、透明度和裁切效果。主题编辑使用独立草稿，取消后恢复原来的外观。
+- 素材卡片左上角显示文件格式，右上角保留删除按钮，并标明当前使用的素材。修复部分视频和导入图片无法显示缩略图的问题。
+- 按素材和效果的实际能力显示参数，静态内容不再出现无效的播放速度等控制。修复新增滑杆点击、拖动时偏离鼠标的位置，以及切换选项后设置页滚动位置跳动的问题。
+
+#### ✨ 程序生成效果与背景交互
+
+- 新增轻纹理、雾光、光潮、光潮与粒子组合、流星、景深粒子和水面折光；各效果提供适用的强度、颜色、大小、速度、方向、粗糙度、光泽或密度控制，默认颜色可取自当前主题。
+- 特效强度与素材不透明度分别控制，统一有无素材时的强度表现，改善特效叠加在图片、视频和动图上过淡的问题。
+- 新增“输入时暂停动效”，连续输入时暂停动态素材和效果，停止输入约一秒后恢复。此选项由用户开启。
+- 新增背景视差，静态图片和效果层可随鼠标轻微移动；景深粒子的不同层使用不同位移幅度，终端文字保持固定。
+- 新增静态图片的缓慢运镜，支持平移、推近和拉远，可调整幅度与速度，并在往返运动时保留画面边缘覆盖。
+- 新增全天候光照，按本地时间渐变背景光线与色彩，并可预览清晨、午后、傍晚和夜间。应用与终端主题仍按各自的亮暗配置切换。
+- 背景切换增加平滑过渡；窗口不活跃、不可见或最小化时暂停播放，并遵循现有减少动态效果设置。
+
+#### 🎬 原生视频播放与按需素材包
+
+- 视频背景接入 macOS 系统媒体解码、Windows Media Foundation 和 Linux GStreamer；支持原生视频缓冲或纹理进入对应图形后端，在能力允许时减少 CPU 拷贝与重复上传。
+- 保留软件解码和像素上传路径；自动模式按持续处理负载调整播放尺寸与帧率，用户手动设置的上限保持不变。硬件加速是否可用取决于设备、驱动和视频格式。
+- 背景与预览复用同一媒体处理结果，按视频时间调度显示，限制提前解码和缓冲占用；将支持路径上的缩放、裁切与模糊交给图形后端处理。
+- 修复 Windows 视频缓冲未提供行跨度时导致缩略图和背景不显示的问题；修复 4K 软件缩放后不透明视频的颜色与透明度处理。
+- Linux 发行包补齐媒体解码组件及插件扫描器定位，使打包后的程序能够发现自带的解码支持。
+- 新增插件市场“背景素材”分类与素材库“获取更多背景”入口。视频素材独立于主程序分发，可按需安装，主程序保留现有静态背景。
+- 背景包安装后将声明的素材导入当前配置的素材库；便携版使用自己的数据目录。安装不改变当前主题和背景，卸载包后已导入素材继续保留，可在素材库单独删除。
+- 已发布的 OxideTerm Backgrounds 1.0.0 提供“晨雾”和“夜流”两段原创 3840 × 2160、24 帧/秒、16 秒循环视频，适用于浅色和深色外观；需使用本次或更高的主程序版本安装。
+
+#### 🧭 首次使用引导与界面体验
+
+- 首次使用引导整理为五页：欢迎与须知、外观、连接与操作、AI 与命令行、开始使用。宽窗口采用分栏，窄窗口自动调整布局，内容区随窗口尺寸变化。
+- 首页使用独立应用标记与标题，保留语言选择和必要说明；主题预览集中在外观页，最后一页聚焦打开终端、新建连接和导入连接。
+- 步骤导航和页数居中，复用现有切换与入场动画；按钮颜色跟随当前主题，提示与说明重新整理为更直接的引导文案。
+- 新用户只显示欢迎引导，不再同时显示旧版迁移介绍；完成引导前先保存状态，避免重新启动后重复出现。保存失败时保留引导并给出提示。（Issue [#666](https://github.com/AnalyseDeCircuit/oxideterm/issues/666)）
+- 半透明面板与侧边区域新增随主题和透明度调整的柔和边缘层次，改善背景下分割线突兀的问题；背景和媒体绘制保留圆角裁切。
+- 新建连接表单改用已安装插件的状态判断，避免绘制时反复探测外部程序；SSH 代理发现也减少阻塞探测，改善 Windows 打开表单和切换远程桌面页面的卡顿。
+- 调整 Windows 背景与界面绘制路径，减少重复图形工作；修复依赖真实时间的弹层关闭状态，保持界面动画时钟一致。
+
+#### ☁️ 云同步方向与首次下载
+
+- 新增只读“查看云端”入口，允许先检查云端配置，再决定是否应用。
+- 同步预览明确提供“使用云端配置”“合并本机与云端”“用本机更新云端”三种方向，并使用对应的说明和确认按钮。
+- 新设备首次发现已有云端配置时，默认预览“使用云端配置”，确认后下载应用并建立同步基线，不上传本机默认设置；首次自动同步同样需要明确确认。（Discussion [#663](https://github.com/AnalyseDeCircuit/oxideterm/discussions/663)）
+- 预览中的本机更改保留在计划内，取消不会提前推进已保存的同步基线。合并时重新读取本机当前设置，纳入预览期间发生的本机更改；各方向均保留未选同步范围，云端自身存在冲突时，下载前需完成选择。
+- 下载完成后记录正确的云端状态与下载历史，保留现有恢复机制和同步密码修改流程。
+
+#### 🔌 终端、SSH、SFTP 与远程桌面修复
+
+- SSH 远端 Shell 退出后，可通过原窗格的重连按钮或 Enter 恢复会话，保留窗格身份和滚动历史；仍在使用的 SFTP、端口转发和其他消费者继续持有共享连接。（Issue [#669](https://github.com/AnalyseDeCircuit/oxideterm/issues/669)）
+- 远程 Shell 集成失败时显示具体原因，包括 SFTP 不可用、不支持的 Shell、读写权限和安装未完成，并明确终端本身是否仍可使用，避免把可选集成问题误认为 SSH 连接失败。（Issue [#664](https://github.com/AnalyseDeCircuit/oxideterm/issues/664)）
+- 修复 Linux 多行粘贴编辑窗口只能退格、删除却无法输入字符的问题；文字输入进入现有编辑器，编辑期间不会被转发给后台终端，确认粘贴后才发送。（Issue [#677](https://github.com/AnalyseDeCircuit/oxideterm/issues/677)）
+- 修复 SFTP 文件拖放释放鼠标时先清理拖动状态的问题，使跨窗格拖放正确进入上传、下载或冲突处理流程。
+- 修复 macOS RDP 文件剪贴板同步，连接建立或切回窗口时同步本地复制的文件，使远端菜单能直接识别可粘贴文件，并避免把远端文件重复回传。（Issue [#670](https://github.com/AnalyseDeCircuit/oxideterm/issues/670)）
+- 修复 Linux 客户端标题栏关闭窗口时的工作区重入问题。
+
+#### 📦 更新与便携版
+
+- 更新完成后先释放当前工作区更新，再执行保存历史和退出流程，修复 macOS 旧进程在更新退出时出现崩溃提示的问题。
+- Windows 应用内更新统一由主程序启动更新辅助程序，等待旧进程结束后替换并启动新版，避免安装器重复启动辅助程序影响自动重启。
+- 启用便携存储时，更新包仍匹配当前运行形式：macOS 应用包、Linux AppImage 和解压式便携版分别使用对应安装包。
+- macOS 替换应用包时保留包内的便携标记、配置和数据目录；替换或数据恢复失败时回滚，避免更新后丢失便携数据。
+
+#### 📌 升级说明
+
+- 背景动效、输入时暂停、视差、运镜和全天候光照均可自行选择；需要保持静态外观时可关闭这些选项。播放性能和可用加速路径随硬件、驱动及媒体格式变化，可在自动模式之外手动设置分辨率和帧率。
+- 视频素材包从插件市场按需安装，不随主程序携带。背景包导入的视频会占用当前配置的数据目录空间；卸载插件不会自动删除这些已导入的素材。
+- 更新退出、安装和重启修复由新版客户端执行，从旧版首次升级时，旧客户端仍使用原有更新逻辑。
+- 本版更新日志范围：[v2.2.2…v2.2.3](https://github.com/AnalyseDeCircuit/oxideterm/compare/v2.2.2...v2.2.3)。
+
+### English
+
+OxideTerm 2.2.3 adds animated backgrounds, composable visual effects, and on-demand background packs, with complete appearance profiles for the system's light and dark modes and a redesigned first-run guide. It also makes cloud download, merge, and upload directions explicit and fixes SSH session reconnection, Linux paste editing, macOS remote desktop file clipboard synchronization, and update handling for installed and portable builds.
+
+#### 🎨 Complete light and dark appearances and background editing
+
+- Follow System Appearance now supports separate light and dark profiles, each containing an application theme, terminal theme, and background. System appearance changes update the interface, existing terminals, and background together without reconnecting sessions.
+- Background settings separate image or video media, overlay effects, and interactions. Generated effects can stand alone or be layered over images, animations, and videos.
+- Added nine-point alignment to control which part of a background remains visible after cropping. Media opacity, blur, a readability overlay, background scope, and enabled pages can be configured separately.
+- Theme and editor previews show the background, transparency, and crop together. Theme editing uses a separate draft; cancellation restores the previous appearance.
+- Media cards show their file format at the top left, retain deletion at the top right, and identify the active item. Fixed missing thumbnails for some videos and imported images.
+- Controls now reflect the selected media and effect, hiding irrelevant playback-speed controls for static content. Fixed pointer offsets in new sliders and settings scroll jumps after changing options.
+
+#### ✨ Generated effects and background interactions
+
+- Added subtle texture, fog glow, light tides, combined tides and particles, meteors, depth particles, and water caustics. Effects expose applicable strength, color, size, speed, direction, roughness, sheen, or density controls, with default colors derived from the current theme.
+- Effect strength and media opacity are independent. Strength behaves consistently with or without media, improving overlays that were too faint on images, videos, and animations.
+- Added an optional Pause Effects While Typing setting. Animated media and effects pause during continuous input and resume approximately one second after typing stops.
+- Added background parallax for static images and effect layers. Depth-particle layers move by different amounts while terminal text stays fixed.
+- Added slow camera motion for static images, with pan, zoom-in, and zoom-out options, adjustable amount and speed, and edge coverage throughout the repeating motion.
+- Added all-day lighting that gradually changes background light and color with local time, with morning, afternoon, evening, and night previews. Application and terminal themes continue to follow their configured light and dark profiles.
+- Background changes now transition smoothly. Playback pauses when the window is inactive, hidden, or minimized and follows the existing reduced-motion settings.
+
+#### 🎬 Native video playback and on-demand background packs
+
+- Video backgrounds use macOS system media decoding, Windows Media Foundation, and Linux GStreamer. Native video buffers or textures can enter the corresponding graphics backend to reduce CPU copies and repeated uploads where supported.
+- Software decoding and pixel-upload paths remain available. Automatic mode adjusts playback dimensions and frame rate under sustained processing load while preserving manually configured limits. Hardware acceleration depends on the device, driver, and video format.
+- Backgrounds and previews share media processing results, schedule presentation by video time, and bound decode-ahead work and buffering. Supported paths perform scaling, cropping, and blur in the graphics backend.
+- Fixed missing Windows video thumbnails and backgrounds when decoded buffers omit their row stride. Fixed color and opacity handling for opaque videos resized at 4K through the software path.
+- Linux packages now include media decoding components and locate the bundled plugin scanner so packaged applications can discover their decoder support.
+- Added a Background Media marketplace category and a Get More Backgrounds entry in the media library. Videos are distributed independently as optional packs; the application retains its existing static backgrounds.
+- Installing a pack imports its declared media into the current configuration's library, including the portable data directory. Installation leaves the current theme and background unchanged. Imported media remains after uninstalling the pack and can be deleted separately from the library.
+- The published OxideTerm Backgrounds 1.0.0 pack provides two original 3840 × 2160, 24 fps, 16-second loops, Dawn Mist and Night Flow, for light and dark appearances. Installation requires this host release or a later version.
+
+#### 🧭 First-run guide and interface experience
+
+- Reorganized onboarding into five pages: Welcome and Notices, Appearance, Connections and Operations, AI and Command Line, and Getting Started. Wide windows use columns; narrow windows adapt the layout, and the content area follows the window size.
+- The first page uses a separate application mark and title, retaining language selection and essential information. Theme preview is concentrated on Appearance, and the final page focuses on opening a terminal, creating a connection, and importing connections.
+- Centered step navigation and page numbering, reused existing entry and switching animations, made button colors follow the theme, and rewrote guidance more directly.
+- New users see onboarding without the old-version migration introduction. Completion is saved before closing to avoid showing the guide again after restart; a failed save keeps the guide open with a message. (Issue [#666](https://github.com/AnalyseDeCircuit/oxideterm/issues/666))
+- Translucent panels and sidebar regions now have softer edge definition that follows the theme and opacity, improving abrupt separators over backgrounds. Background and media rendering retain rounded clipping.
+- Connection forms use installed-plugin state instead of repeatedly probing external programs during rendering. SSH agent discovery also avoids blocking probes, improving responsiveness when opening forms and switching remote desktop pages on Windows.
+- Updated Windows background and interface rendering to reduce repeated graphics work. Fixed overlay dismissal states that depended on wall-clock time so they use the interface animation clock consistently.
+
+#### ☁️ Cloud sync direction and first-device downloads
+
+- Added a read-only View Cloud Configuration entry to inspect remote configuration before applying it.
+- Sync previews explicitly offer Use Cloud Configuration, Merge Local and Cloud, and Update Cloud from This Device, with matching explanations and confirmation buttons.
+- A new device discovering existing cloud configuration defaults to previewing Use Cloud Configuration. Confirmation downloads and applies it, establishes a sync baseline, and does not upload local defaults. Initial automatic sync also requires explicit confirmation. (Discussion [#663](https://github.com/AnalyseDeCircuit/oxideterm/discussions/663))
+- Local preview edits remain in the plan; cancellation does not advance the saved sync baseline. Merging re-reads current local configuration to include edits made during the preview. All directions preserve excluded scope, and downloads require choices for conflicts already present in the cloud.
+- Download completion records the correct cloud state and download history, retaining existing recovery and sync-password-change flows.
+
+#### 🔌 Terminal, SSH, SFTP, and remote desktop fixes
+
+- After a remote SSH shell exits, its reconnect button or Enter restores the session in the original pane, preserving pane identity and scrollback. SFTP, forwarding, and other consumers retain their ownership of the shared connection. (Issue [#669](https://github.com/AnalyseDeCircuit/oxideterm/issues/669))
+- Remote shell integration failures now explain the cause, including unavailable SFTP, unsupported shells, read/write permissions, and incomplete installation, and clarify whether the SSH terminal remains usable. (Issue [#664](https://github.com/AnalyseDeCircuit/oxideterm/issues/664))
+- Fixed the Linux multiline paste editor accepting Backspace and Delete but not typed characters. Text reaches the existing editor, editing keys are not forwarded to the background terminal, and content is sent only after confirming the paste. (Issue [#677](https://github.com/AnalyseDeCircuit/oxideterm/issues/677))
+- Fixed SFTP mouse release clearing drag state before completing a drop, restoring upload, download, and conflict handling across panes.
+- Fixed macOS RDP file clipboard synchronization. Connecting or returning to the window advertises locally copied files so the remote menu can recognize available files without a preceding paste shortcut, while avoiding echoing remote-origin files. (Issue [#670](https://github.com/AnalyseDeCircuit/oxideterm/issues/670))
+- Fixed workspace reentry when closing a Linux window through its client-side titlebar.
+
+#### 📦 Updates and portable builds
+
+- Update completion releases the current workspace update before saving history and quitting, fixing the macOS old process reporting a crash during update shutdown.
+- Windows in-app updates now launch the helper from the application, wait for the old process to exit, replace files, and start the new version, avoiding duplicate helper launches from the installer that interfered with automatic restart.
+- Portable storage preserves the running package's update format: macOS application bundles, Linux AppImages, and extracted portable builds each select their corresponding package.
+- macOS application replacement preserves bundle-local portable markers, configuration, and data directories, with rollback if replacement or data restoration fails.
+
+#### 📌 Upgrade notes
+
+- Background effects, typing pauses, parallax, camera motion, and all-day lighting are optional. Disable them for a static appearance. Playback performance and acceleration depend on hardware, drivers, and media formats; resolution and frame rate can be set manually instead of using automatic mode.
+- Video packs are installed on demand from the marketplace and are not bundled with the application. Imported videos occupy space in the current configuration's data directory; uninstalling a plugin does not automatically delete imported media.
+- Update shutdown, installation, and restart fixes are performed by the new client. The first upgrade from an older version still uses that older client's update logic.
+- Full release range: [v2.2.2…v2.2.3](https://github.com/AnalyseDeCircuit/oxideterm/compare/v2.2.2...v2.2.3).
+
+## 2.2.2
+
+### 中文
+
+OxideTerm 2.2.2 将 ACP 代理适配器、RDP/VNC 引擎和 Mosh 传输移入独立插件，新增 FIDO 安全密钥认证，并启用可持续扩展的 v2 插件市场。语言识别和嵌入语法由插件动态声明，同时完善插件安装、AI 对话、文件预览和连接交互。
+
+#### 🧩 插件市场与独立更新
+
+- 插件市场切换到 v2：先加载插件摘要，再按需获取各插件的版本历史并校验内容；继续按应用版本和平台选择最高兼容版本。
+- 新增按名称、最近更新、最近上架排序，记住用户选择。排序作用于完整筛选结果，再进行分页；切换排序时回到第一页，保留搜索和分类条件。
+- 安装采用队列和单插件状态，分别显示安装中、排队、失败重试和取消排队入口；安装期间仍可搜索、筛选、翻页和添加其他安装任务。
+- 市场与已安装插件的展开详情显示许可证；插件提供相应地址时，可查看许可证和第三方许可说明。
+- 缺少、禁用或不兼容的 ACP、RDP、VNC、Mosh 插件会提供明确说明和插件管理入口，避免旧连接升级后只显示“提供器不可用”。
+
+#### 🔌 ACP 与远程连接插件
+
+- Codex、Claude Code 的 ACP 适配器，以及 RDP、VNC 和 Mosh 的运行程序改为从市场插件加载，独立于主程序更新。原生聊天、远程桌面、终端、连接配置和认证流程继续由应用提供。
+- ACP 代理通过标准 ACP 直接与主程序通信；RDP/VNC 和 Mosh 也使用各自的专用通信协议。停用、更新或卸载插件时会停止其相关进程和会话。
+- 删除设置中的 ACP 页面。安装并启用 ACP 插件后自动创建代理配置，无须填写启动命令；工作目录、额外参数和环境变量仍可按需设置。
+- 支持复用本机已安装的 OpenCode、Antigravity、Cursor、Grok Build、GitHub Copilot CLI、Qwen Code 和 Kimi CLI。此类插件负责发现和启动程序，用户需要先安装对应官方命令行程序并完成登录。
+- 接入 Cursor 的提问选择和计划确认，支持单选、多选、批准、拒绝及取消，避免代理等待这些交互时停滞。
+- RDP/VNC 连接底栏与工作区状态栏对齐；SSH 活动会话的展开箭头与其他连接类型统一。Nix 打包同步移除已外置的远程桌面程序。
+
+#### 🔐 FIDO 安全密钥认证
+
+- 新增 FIDO Security Key 插件入口，支持使用现有 `ed25519-sk`、`ecdsa-sk` 私钥文件进行 SSH 认证；应用提供原生 PIN 输入、触摸提示和取消操作。
+- 签名程序按认证请求启动，通过私有管道通信，校验协议版本和签名，并在取消、超时或插件停用后停止并回收。PIN 和凭据句柄不写入设置或日志，临时缓冲区使用后清理。
+- 插件不生成安全密钥、不导出设备私钥、不缓存 PIN；请先通过支持 FIDO 的 OpenSSH 生成密钥并将公钥配置到服务器。协议和软件签名路径已有验证，真实设备的触摸、PIN 和 SSH 登录仍需硬件实测。
+
+#### 🎨 动态语言支持
+
+- 语言插件可声明语言名称、扩展名和精确文件名；宿主动态识别并提供安装入口，后续新增语言不再需要逐个修改主程序中的语言名单。
+- 安装、启用、停用或更新语言插件后，已打开的编辑器和本地、SFTP 代码预览会刷新语言支持。
+- 支持插件携带嵌入语法，供 Vue、Svelte 等混合语言文件分别高亮脚本、样式与标记内容。
+- 市场新增 XML、DTD、INI、Kotlin、Dart、Nix、Julia、Vue、Svelte、Slint，以及 AWK、jq、Justfile、Groovy、Clojure/ClojureScript、Erlang、OCaml、OCaml Interface 和 Typst 等语言插件。Lua、TOML、YAML 继续内置。
+
+#### 💬 AI 与工作区体验
+
+- AI 工具活动改为紧凑的平面列表，聚合相关工具调用，展示状态、数量和耗时，并可展开查看具体调用与结果；减少逐项卡片占用的空间。
+- ACP 上下文用量使用代理报告的数据，不再用普通模型对话历史的估算值代替，避免过早显示接近上限的提示。
+- 动态运行观察放在固定提示前缀之后，保留最新目标、状态和时间信息，同时减少固定提示内容的变化。
+- 开始页的连接、终端、导入和管理入口统一为按钮，保留最近连接和快捷键入口。
+- 本地 PDF 预览上限放宽至 100 MiB，本地音视频直接使用原文件播放。其他本地预览仍保留原有大小限制，SFTP 预览限制不变。
+
+#### 🛠️ 连接与输入修复
+
+- 本地与 SFTP 路径栏按 Enter 默认进入输入的路径；只有方向键明确选择候选后才进入候选目录，Tab 仍可接受补全，避免候选加载快慢改变导航结果。（Issue [#659](https://github.com/AnalyseDeCircuit/oxideterm/issues/659)）
+- 终端右键菜单按实际渲染尺寸定位，在窗口边缘正确调整位置，覆盖缩放显示和插件菜单。（Issue [#658](https://github.com/AnalyseDeCircuit/oxideterm/issues/658)）
+- SSH 交互式认证弹窗使用不透明遮罩，并在等待输入期间暂停连接动画，减少光标和倒计时重绘触发的图形工作。（Issue [#612](https://github.com/AnalyseDeCircuit/oxideterm/issues/612)）
+
+#### 📌 升级说明
+
+- 从旧版升级后，请在插件市场安装并启用需要的 ACP、RDP、VNC、Mosh 插件；原连接配置继续使用。各插件的平台支持与外部程序要求以详情为准。
+- FIDO 和新增动态语言能力需要 OxideTerm 2.2.2 或更高版本；原生进程插件仍需用户确认本机代码权限。
+- 插件市场 v1 已永久冻结，原地址、索引内容和对应安装包继续保留。后续插件及版本只更新 v2，旧客户端需升级主程序才能获取新的插件和更新。
+
+### English
+
+OxideTerm 2.2.2 moves ACP adapters, RDP/VNC engines, and Mosh transport into independently updated plugins, adds FIDO security-key authentication, and introduces the extensible v2 marketplace. Plugins can now declare language associations and embedded grammars dynamically, alongside improvements to plugin installation, AI conversations, file previews, and connection interactions.
+
+#### 🧩 Marketplace and independent updates
+
+- Switched the marketplace to v2: plugin summaries load first, with individual version histories fetched and verified on demand. The client continues to select the highest release compatible with the application and platform.
+- Added sorting by name, recently updated, and newly listed, with the selection saved. Sorting applies to the complete filtered result before pagination; changing it returns to the first page while preserving search and category filters.
+- Added an installation queue with individual installing, queued, retry, and cancel-queued states. Search, filters, pagination, and additional installation requests remain available during installation.
+- Expanded marketplace and installed-plugin details display the license, with links to license text and third-party notices when provided by the plugin.
+- Missing, disabled, or incompatible ACP, RDP, VNC, and Mosh plugins now show explicit guidance and a plugin-management entry, replacing ambiguous provider-unavailable messages after upgrades.
+
+#### 🔌 ACP and remote connection plugins
+
+- Codex and Claude Code ACP adapters, plus RDP, VNC, and Mosh executables, now load from marketplace plugins and update independently. The application retains its native chat, remote desktop, terminal, connection profiles, and authentication flows.
+- ACP agents communicate directly with the application using standard ACP; RDP/VNC and Mosh use their dedicated protocols. Disabling, updating, or uninstalling a plugin stops its associated processes and sessions.
+- Removed the ACP settings page. Installing and enabling an ACP plugin automatically creates its agent configuration without a startup-command form. Working directory, additional arguments, and environment variables remain optional settings.
+- Added launchers for locally installed OpenCode, Antigravity, Cursor, Grok Build, GitHub Copilot CLI, Qwen Code, and Kimi CLI. These plugins discover and start the program; users must install and sign in to the corresponding official CLI first.
+- Integrated Cursor question selection and plan confirmation, including single choice, multiple choice, approval, rejection, and cancellation, so agents can complete these interactions.
+- Aligned the RDP/VNC footer with the workspace status bar and the SSH session expansion arrow with other connection types. Nix packaging also stops bundling the extracted remote desktop executables.
+
+#### 🔐 FIDO security-key authentication
+
+- Added integration with the FIDO Security Key plugin for SSH authentication using existing `ed25519-sk` and `ecdsa-sk` private-key files, with native PIN, touch, and cancellation prompts.
+- Starts the signing provider on demand through private pipes, verifies protocol versions and signatures, and stops and reaps it on cancellation, timeout, or plugin retirement. PINs and credential handles are excluded from settings and logs, and temporary buffers are cleared after use.
+- The plugin does not enroll keys, export device private keys, or cache PINs. Generate keys with FIDO-capable OpenSSH and configure the public key on the server first. Protocol and software-signing paths have been verified; real-device touch, PIN, and SSH login still need hardware validation.
+
+#### 🎨 Dynamic language support
+
+- Language plugins can declare language names, extensions, and exact filenames. The host discovers these associations and installation entries dynamically, allowing future languages without adding each one to a host-side list.
+- Open editors and local or SFTP code previews refresh language support when plugins are installed, enabled, disabled, or updated.
+- Plugins can include embedded grammars so mixed-language files such as Vue and Svelte highlight scripts, styles, and markup separately.
+- Added marketplace plugins for XML, DTD, INI, Kotlin, Dart, Nix, Julia, Vue, Svelte, Slint, AWK, jq, Justfile, Groovy, Clojure/ClojureScript, Erlang, OCaml, OCaml Interface, and Typst. Lua, TOML, and YAML remain built in.
+
+#### 💬 AI and workspace experience
+
+- Replaced individual AI tool cards with compact flat activity lists that group related calls, show status, count, and duration, and expand to reveal calls and results.
+- ACP context usage now uses agent-reported data instead of ordinary model-history estimates, avoiding premature context-limit warnings.
+- Placed changing runtime observations after the stable prompt prefix, retaining current targets, state, and timestamps while reducing changes to the fixed prompt.
+- Unified the start page's connection, terminal, import, and management entries as buttons, retaining recent connections and shortcut entries.
+- Raised the local PDF preview limit to 100 MiB. Local audio and video play from the original files. Other local previews retain their existing limits, and SFTP preview limits are unchanged.
+
+#### 🛠️ Connection and input fixes
+
+- Enter in local and SFTP path bars now opens the typed path by default. A completion is opened only after explicit arrow-key selection; Tab still accepts completion, so suggestion timing no longer changes navigation. (Issue [#659](https://github.com/AnalyseDeCircuit/oxideterm/issues/659))
+- Terminal context menus use their rendered size for positioning and correctly adjust at window edges, including scaled displays and plugin menus. (Issue [#658](https://github.com/AnalyseDeCircuit/oxideterm/issues/658))
+- SSH interactive-authentication dialogs now use an opaque overlay and pause connection animations while awaiting input, reducing graphical work triggered by cursor and countdown redraws. (Issue [#612](https://github.com/AnalyseDeCircuit/oxideterm/issues/612))
+
+#### 📌 Upgrade notes
+
+- After upgrading, install and enable the ACP, RDP, VNC, or Mosh plugins you need from the marketplace. Existing connection profiles remain usable; consult plugin details for platform support and external-program requirements.
+- FIDO integration and the new dynamic-language capabilities require OxideTerm 2.2.2 or later. Native process plugins still require approval to run local code.
+- Marketplace v1 is permanently frozen, with its original URL, index contents, and packages retained. Future plugins and releases are published only to v2; older clients must upgrade the application to receive them.
+
+## 2.2.1
+
+### 中文
+
+OxideTerm 2.2.1 完善了插件市场、按需语言支持和文件预览，新增供工作概览、主机来源与文本工具使用的原生插件能力。同时，本版本升级云同步合并与恢复机制，支持分别设置应用和终端主题，并修复 SFTP 文件夹上传导致连接中断、IDE 多选、终端输入和 Windows 控制台兼容问题。
+
+#### 🧩 插件市场与按需语言支持
+
+- 插件市场和已安装列表统一采用紧凑行布局，保留介绍、版本、状态与操作入口，展开详情减少重复说明和嵌套容器。分类来自市场索引，已安装插件也可以按分类筛选。
+- 两个列表均支持分页，默认每页 10 项，可自定义每页数量并直接跳转页码；每页数量设置放在列表底部。启用、禁用等结果提示使用插件名称。
+- 修复插件管理器搜索框及分页输入框获得焦点后无法输入文字的问题。
+- 刷新插件列表或启用、禁用、卸载其他插件时，保留未发生变化的运行中插件入口和界面，修复 Toolbox 等插件报“标签页未声明”的问题。
+- 插件入口集中排列在内置工具下方，以分隔线区分；修复插件侧栏面板声明底部位置却显示在上方的问题。插件标签页复用应用统一页头、原生控件和主题。
+- 将 C、C++、C#、CSS、Common Lisp、Elixir、Go、HTML、Java、JavaScript、Objective-C、Perl、PHP、R、Ruby、Rust、Scala、Swift、TypeScript、TSX、Zig 共 21 种语言的语法支持移入独立插件；另增加 Nginx、Terraform/HCL 和 Protobuf 的识别与插件入口。
+- 继续内置 Bash、Zsh、Fish、PowerShell、JSON、YAML、TOML、Markdown、Dockerfile、Make、CMake、Diff、Python、Lua、SQL 共 15 种语言。外置语言缺少插件时仍可编辑文件，并通过语言插件提示补装语法支持。
+- 市场按当前主程序和平台选择最高兼容插件版本，区分可安装更新与需要升级主程序的新版。启动时重新检查已安装插件，覆盖应用升级和降级；不兼容时保留插件文件和设置。
+
+#### 🔎 原生文件预览与插件工作区
+
+- 本地文件管理器和 SFTP 的文件预览入口支持调用已安装的 PDF、SQLite、证书和二进制检查插件，无需为每种文件打开额外工作区。
+- 本地代码预览也会显示缺少语言支持的安装入口；只读预览接入原生编辑器，并在安装语言插件后更新高亮。
+- PDF 预览支持翻页；SQLite 使用原生表格展示表和分页数据，保持只读。远程数据库存在非空 WAL、回滚日志或下载期间发生变化时会拒绝预览，避免展示不完整的数据库副本。
+- 证书预览支持浏览同一文件中的多个证书，分别展示有效期和详细字段；有效期不等同于系统信任或吊销检查。二进制检查可展示格式、架构和节区，并结合现有十六进制预览定位文件偏移。
+- 关闭预览会取消相关后台任务并释放远程临时文件，继续使用共享 SSH 连接的终端和其他消费者不受影响。进程插件沿用启用时的本机代码信任确认。
+- 为 Workspace Dashboard 提供工作区状态摘要和跳转能力，可聚合最近连接、活动标签页、录制状态、连接与插件问题，并返回对应应用页面；终端正文和诊断内容不包含在摘要中。
+- 为 Tailscale、Ansible 等主机来源插件提供原生连接表单入口：发现的主机信息交由用户检查并配置认证，再保存或连接。
+- 为 Toolbox 等文本工具提供多行输入、只读结果、复制及连续处理能力。终端右键入口在点击时捕获选区，切换标签后仍使用当时选择的内容；结果不会自动发送回终端。
+
+#### ☁️ 云同步合并与恢复
+
+- 云同步改为汇总各设备的独立加密快照，自动合并互不冲突的修改；并发冲突保留候选值，由用户明确选择。未纳入同步的资源不会因此从云端删除。
+- 新增同步应用中断后的恢复记录，协调连接、转发、设置、快捷命令、插件数据和凭据变更。上传重试复用已准备的数据，上传期间的新本地修改继续保留待同步状态。
+- 桌面、命令行和 MCP 使用同一同步流程；命令行支持预览合并结果后再应用。旧云端数据可导入新机制，原对象保留，旧版 `.oxide` 文件仍可读取。
+- 修复旧备份和旧云同步数据升级时丢失应用主题选择的问题。
+
+#### 🎨 主题与工作区
+
+- 应用界面和终端配色可以分别选择，并在设置中通过同一个工作区预览查看组合效果；透明度在接近不透明的区间提供更细调整。（PR [#650](https://github.com/AnalyseDeCircuit/oxideterm/pull/650)）
+- 终端使用当前配色响应颜色查询和明暗外观请求；SSH 主题更新通过队列发送，避免阻塞界面。（PR [#650](https://github.com/AnalyseDeCircuit/oxideterm/pull/650)）
+- 各类工作区页面均可放入分屏标签布局。IDE 文件树支持修饰键多选、连续选择和对应批量操作，底栏高度与其他工作区统一。
+- 命令面板可以找到已保存的本地终端和 WSL 配置；启动失败会在工作区显示原因，列表悬停状态也能正确刷新。（PR [#649](https://github.com/AnalyseDeCircuit/oxideterm/pull/649)）
+
+#### 🛠️ 连接、传输与终端修复
+
+- 修复 SFTP 上传文件夹时共享 SSH 传输可能被关闭、连带断开终端的问题，完善底层通道流控和断开诊断。
+- 恢复已保存连接的认证选择，并仅在认证成功后持久化用户确认的凭据，确保保存目标对应实际完成认证的连接。（PR [#647](https://github.com/AnalyseDeCircuit/oxideterm/pull/647)）
+- 修复 JumpServer 等回显验证码提示下的 TOTP 自动填写，以及便携模式从错误目录查找用户 SSH 配置的问题。
+- trzsz 和 ZMODEM 下载正确执行用户选择的覆盖行为。
+- 修复双向文本中的宽字符网格定位、输入法候选位置与预编辑颜色、触控板滚动增量，以及括号粘贴中的换行保留。（PR [#651](https://github.com/AnalyseDeCircuit/oxideterm/pull/651)）
+- Windows 随包提供固定版本的 ConPTY，修复管道就绪与空读取处理、Ctrl+J 身份以及按键释放与已发送按下事件的配对。（PR [#648](https://github.com/AnalyseDeCircuit/oxideterm/pull/648)）
+- 修复窗口宽度或时间戳栏变化时，未修改的终端行被重新标记为当前时间的问题；保留对有样式空白的实际内容变化识别。（PR [#655](https://github.com/AnalyseDeCircuit/oxideterm/pull/655)）
+- 更新原生界面依赖与相关平台适配，撤回会触发重复悬停样式断言的标签页改动。
+
+#### 👥 贡献者
+
+- @stabey：贡献应用与终端主题分离、本地和 WSL 配置查找、SSH 认证恢复，以及终端输入和 Windows 控制台修复。（PR [#647](https://github.com/AnalyseDeCircuit/oxideterm/pull/647)、PR [#648](https://github.com/AnalyseDeCircuit/oxideterm/pull/648)、PR [#649](https://github.com/AnalyseDeCircuit/oxideterm/pull/649)、PR [#650](https://github.com/AnalyseDeCircuit/oxideterm/pull/650)、PR [#651](https://github.com/AnalyseDeCircuit/oxideterm/pull/651)）
+- @m00nLi：修复终端行时间戳随网格宽度变化而错误更新的问题。（PR [#655](https://github.com/AnalyseDeCircuit/oxideterm/pull/655)）
+
+#### 📌 升级说明
+
+- 外置语言及本次新增宿主能力对应的插件需要 OxideTerm 2.2.1 或更高版本，通过插件市场按需安装；插件独立发布，具体平台支持和运行依赖以插件详情为准。
+- 多设备同步请将参与设备统一升级。新版本升级旧云端数据后使用新的同步机制，不再向旧机制回写；HTTP JSON 自托管后端需要支持新的对象列表和删除接口。
+- RDP、VNC 本版继续内置，插件化安排在后续版本。
+
+### English
+
+OxideTerm 2.2.1 improves the plugin marketplace, on-demand language support, and file previews, with native plugin capabilities for workspace summaries, host discovery, and text tools. This release also upgrades cloud-sync merging and recovery, separates application and terminal themes, and fixes shared SSH disconnects during SFTP directory uploads, IDE multiselection, terminal input, and Windows console behavior.
+
+#### 🧩 Plugin marketplace and on-demand languages
+
+- The marketplace and installed-plugin pages use compact rows with descriptions, versions, status, and actions. Expanded details remove repeated descriptions and nested containers. Categories come from the catalog and also filter installed plugins.
+- Both lists support pagination, defaulting to 10 entries per page, with a custom page size and direct page navigation. Page-size controls appear below the list, and enable/disable notifications use plugin names.
+- Fixed focused search and pagination fields in the plugin manager not accepting text input.
+- Refreshing the plugin list or enabling, disabling, or uninstalling another plugin preserves unchanged running plugins' navigation entries and views, fixing undeclared-tab errors in plugins such as Toolbox.
+- Plugin navigation entries are grouped below built-in tools with a separator. Plugin sidebar panels now honor their declared bottom position. Plugin tabs reuse the application's page headers, native controls, and themes.
+- Moved syntax support for 21 languages into independent plugins: C, C++, C#, CSS, Common Lisp, Elixir, Go, HTML, Java, JavaScript, Objective-C, Perl, PHP, R, Ruby, Rust, Scala, Swift, TypeScript, TSX, and Zig. Added file recognition and plugin entry points for Nginx, Terraform/HCL, and Protobuf.
+- Kept 15 languages built in: Bash, Zsh, Fish, PowerShell, JSON, YAML, TOML, Markdown, Dockerfile, Make, CMake, Diff, Python, Lua, and SQL. Files remain editable when an external language plugin is missing, with a prompt to install syntax support.
+- The marketplace selects the highest plugin version compatible with the host and platform, distinguishing available updates from newer releases that require an application upgrade. Installed plugins are checked again at startup after upgrades or downgrades; incompatible plugins retain their files and settings.
+
+#### 🔎 Native file previews and plugin workspaces
+
+- Local file-manager and SFTP previews can use installed PDF, SQLite, certificate, and binary-inspection plugins through the existing preview entry point.
+- Local code previews also offer installation of missing language support. Read-only previews use the native editor and update highlighting after a language plugin is installed.
+- PDF previews support page navigation. SQLite previews provide read-only native tables with table selection and pagination. Remote databases with nonempty WAL or rollback journals, or changes during download, are rejected to avoid displaying an incomplete copy.
+- Certificate previews browse multiple certificates in one file and show validity dates separately from trust or revocation verification. Binary inspection displays format, architecture, and sections, with offset navigation through the existing hexadecimal preview.
+- Closing a preview cancels its background work and releases remote temporary files without disconnecting other consumers of the shared SSH connection. Process plugins retain the existing enable-time approval for trusted local code.
+- Added workspace summaries and navigation for Workspace Dashboard, supporting recent connections, active tabs, recording states, connection and plugin issues, and links back to application pages. Summaries exclude terminal content and diagnostic text.
+- Host-source plugins such as Tailscale and Ansible can open the native connection form with discovered host metadata for users to review, configure authentication, and then save or connect.
+- Text tools such as Toolbox can use multiline input, read-only results, copying, and chained operations. Terminal context-menu actions capture the selection at click time, preserve it across tab changes, and never send results back to the terminal automatically.
+
+#### ☁️ Cloud-sync merging and recovery
+
+- Cloud sync now combines independent encrypted snapshots from participating devices, automatically merging nonconflicting edits and retaining concurrent candidates for explicit resolution. Excluding a resource from sync does not delete it remotely.
+- Added recovery records for interrupted application of connection, forwarding, settings, Quick Command, plugin, and credential changes. Upload retries reuse prepared data, while edits made during upload remain pending for the next sync.
+- Desktop, CLI, and MCP share the synchronization flow, with CLI support for previewing merges before applying them. Legacy cloud data can be imported into the new mechanism without deleting the original objects, and older `.oxide` files remain readable.
+- Fixed application-theme preservation when upgrading legacy backups and cloud-sync data.
+
+#### 🎨 Themes and workspaces
+
+- Application and terminal themes can be selected independently and viewed together in a workspace preview. Opacity offers finer adjustment near the opaque end of the slider. (PR [#650](https://github.com/AnalyseDeCircuit/oxideterm/pull/650))
+- Terminal color and appearance queries use the active palette. SSH palette updates are queued to avoid blocking the interface. (PR [#650](https://github.com/AnalyseDeCircuit/oxideterm/pull/650))
+- Workspace pages can share split-tab layouts. The IDE file tree supports modifier-key multiselection, range selection, and related batch actions, with a bottom bar aligned to other workspaces.
+- The command palette finds saved local-terminal and WSL profiles. Launch failures surface in the workspace, and hovered list rows refresh correctly. (PR [#649](https://github.com/AnalyseDeCircuit/oxideterm/pull/649))
+
+#### 🛠️ Connection, transfer, and terminal fixes
+
+- Fixed shared SSH transport shutdown during SFTP directory uploads, which could also disconnect the terminal, with improvements to channel flow control and disconnect diagnostics.
+- Restored saved authentication choices and persisted confirmed credentials only after successful authentication, against the connection that actually authenticated. (PR [#647](https://github.com/AnalyseDeCircuit/oxideterm/pull/647))
+- Fixed TOTP autofill for echoed verification prompts such as JumpServer's, and SSH configuration discovery from the wrong directory in portable mode.
+- trzsz and ZMODEM downloads honor the requested overwrite behavior.
+- Fixed wide-glyph placement in bidirectional rows, IME caret positioning and preedit colors, touchpad scroll accumulation, and newline preservation in bracketed paste. (PR [#651](https://github.com/AnalyseDeCircuit/oxideterm/pull/651))
+- Bundled a pinned ConPTY runtime on Windows and fixed pipe readiness, empty reads, Ctrl+J identity, and key-release pairing with delivered key presses. (PR [#648](https://github.com/AnalyseDeCircuit/oxideterm/pull/648))
+- Fixed unchanged terminal rows receiving new timestamps when the window or timestamp gutter changes width, while preserving detection of meaningful styled-blank changes. (PR [#655](https://github.com/AnalyseDeCircuit/oxideterm/pull/655))
+- Updated native UI dependencies and platform integration, and reverted tab hover changes that could trigger a duplicate-hover-style assertion.
+
+#### 👥 Contributors
+
+- @stabey contributed independent application and terminal themes, saved local and WSL profile discovery, SSH authentication restoration, terminal input fixes, and Windows console fixes. (PR [#647](https://github.com/AnalyseDeCircuit/oxideterm/pull/647), PR [#648](https://github.com/AnalyseDeCircuit/oxideterm/pull/648), PR [#649](https://github.com/AnalyseDeCircuit/oxideterm/pull/649), PR [#650](https://github.com/AnalyseDeCircuit/oxideterm/pull/650), PR [#651](https://github.com/AnalyseDeCircuit/oxideterm/pull/651))
+- @m00nLi fixed terminal row timestamps changing when the grid width changes. (PR [#655](https://github.com/AnalyseDeCircuit/oxideterm/pull/655))
+
+#### 📌 Upgrade notes
+
+- External language plugins and plugins using the new host capabilities require OxideTerm 2.2.1 or later and are installed separately through the marketplace. Consult each plugin's details for supported platforms and runtime dependencies.
+- Upgrade all participating devices for multi-device sync. After importing legacy cloud data, the new client uses the new synchronization mechanism and does not write back to the legacy one. Self-hosted HTTP JSON backends must support the new object-listing and deletion endpoints.
+- RDP and VNC remain bundled in this release; plugin migration is planned for a later version.
+
+## 2.2.0
+
+### 中文
+
+OxideTerm 2.2.0 新增了通知与审计工作区、加密会话录制和可复用的 TOTP 验证码凭据，让连接、命令、文件操作及自动化任务可以在同一个应用中回顾。同时，本版本加入终端粘贴编辑，完善本地会话管理和快捷命令分组，提供 Linux Nix 安装方式，并修复云同步闪退、Windows 终端输出和 Linux 录制恢复等问题。
+
+#### 📋 通知与审计工作区
+
+- 通知中心扩展为“通知与审计”，提供通知、审计记录、会话汇总和会话录制入口。审计开关直接显示在页面顶部，**默认关闭**；开启后记录后续操作，关闭后仍可查看已经保存的记录。
+- 审计记录可以按时间、类别、级别、事件来源和结果筛选，并按内容、连接、会话、本机账号或远程账号等字段搜索。记录详情展示操作过程、耗时、结果依据，以及可获得的退出码或传输字节数。
+- 会话视图汇总命令、文件操作、其他操作和连接次数，支持继续查看该会话的相关记录。操作详情可沿父子关系查看子操作，方便追踪一次请求触发的后续任务。
+- 事件来源区分用户、命令栏、快捷命令、广播、AI、MCP、插件、命令行和系统。操作结果区分已发送、成功、失败、取消、部分完成、中断和未知，保留判断结果所依据的协议响应、退出码或生命周期事件。
+- 操作记录的默认保留策略为 **90 天、512 MiB**。保留天数和容量均可直接输入，支持 1–3650 天和 1 MiB–64 GiB；达到保留条件后自动清理，也可手动清除记录。
+- 支持按当前筛选范围导出 JSON 或 CSV 摘要。需要命令、路径、账号和端点等详情时，可单独选择“导出受保护详情”，确认后生成明文文件。
+
+使用方法：打开侧栏的“通知与审计”，在顶部启用审计，再通过筛选和会话汇总查看操作。审计数据在本机保存，敏感详情加密存储。
+
+#### 🔎 覆盖连接、文件和自动化操作
+
+- SSH 审计覆盖主机密钥验证、认证尝试、交互式认证、连接状态、共享连接使用关系和重连阶段。终端与文件浏览等功能共用连接时，记录仍保留各自的会话、通道和实际连接代次。
+- 本地终端、Telnet、Mosh、串口以及远程桌面的连接和退出过程接入审计；串口控制、Telnet 控制、远程桌面剪贴板与文件传输等操作也有相应记录。
+- 终端命令、快捷命令、广播发送和 tmux 操作可以追溯到发起入口。命令完成状态使用可获得的 Shell 集成或退出码信息，单纯发送输入会保留“已发送”这一结果。
+- 文件审计覆盖本地和远程文件浏览、搜索、预览、打开、创建目录、复制、移动、重命名、删除、上传下载及编辑器保存，也记录传输的暂停、恢复、取消和中断，以及文件冲突处理。
+- 端口转发的创建、启动、停止、暂停、恢复和规则变更接入审计；主机面板中的进程、服务、容器、计划任务及日志查询等操作保留对应目标和结果。
+- 设置、连接配置、密钥与凭据管理、云同步、备份恢复、应用锁、便携保险库、更新和诊断报告等操作接入记录。凭据管理记录操作及结果，省略密码、私钥和令牌内容。
+- AI 工具调用、后台任务、MCP 请求及权限变更、插件操作和知识库管理可以关联到具体请求。授权、拒绝、取消和执行结果保留各自状态，便于了解自动化任务执行到了哪一步。
+
+#### 🎞️ 加密会话录制与回放
+
+- 新增本地终端、SSH、Telnet、Mosh 和串口的审计录制，保存终端显示的输出与尺寸变化。**输出录制默认关闭**，首次开启时会单独确认。
+- 录制内容在本地加密保存，不参与云同步；不采集键盘输入和终端文件传输载荷。终端显示出的敏感内容仍可能进入录制，开启时会明确提示。
+- 录制页面支持播放、暂停、从头播放、时间定位和倍速播放，并显示录制中、已结束、已中断、不完整或已过期等状态。回放按需读取内容，长录制无需一次载入全部输出。
+- 录制使用有容量上限的队列与后台写入。存储处理不及时会向终端读取路径传递背压，输入、取消和关闭继续获得处理；输出及尺寸变化保持原有顺序，采集缺口会明确标记。
+- 修复 Linux 在录制队列恢复容量后，PTY 读取未重新启用、持续输出停住的问题。
+- 录制内容默认保留 **7 天、2 GiB**，可独立于操作记录设置保留时间和容量。
+
+使用方法：先启用审计，再进入“会话录制”开启“记录终端输出”。需要回顾时，从录制列表打开对应会话。
+
+#### 🔐 可复用的 TOTP 验证码凭据
+
+- “设置 → 凭据”统一放置提权凭据和动态验证码凭据。TOTP 支持 Base32 密钥及 `otpauth://` 链接，并支持 SHA-1、SHA-256、SHA-512、6 位或 8 位验证码和自定义更新周期。
+- 一个验证码凭据可以供多个 SSH 连接使用，目标主机和各级跳板分别选择自己的凭据。它可以配合已有密码、密钥或交互式认证使用。
+- 自动填写仅处理 SSH 认证阶段的提示。默认识别 `MFA CODE`、`Verification code`、`OTP` 等验证码提示，也支持自定义正则表达式；只有一个明确匹配的隐藏输入项时才自动填写。
+- 同一轮认证包含其他问题时，先收集人工回答，再生成当前验证码。每次认证只自动提交一次，服务器继续追问时转为人工输入；多个连接需要人工验证时会排队显示。
+- 密钥存入受保护存储，连接配置只保存凭据引用。凭据可编辑、停用并被多个连接共用，仍有连接绑定时会阻止删除。
+- 加密连接文件和云同步保留凭据及连接之间的关系，仅在选择包含敏感凭据时携带密钥。接收端将密钥存入自己的受保护存储；仅同步元数据时，不会把旧密钥当成已经更新的新密钥。
+
+使用方法：在“设置 → 凭据”中添加动态验证码凭据，然后在 SSH 连接或跳板的编辑页面选择它。
+
+#### ✍️ 终端粘贴前编辑
+
+- 新增“编辑后粘贴”，使用应用现有编辑器修改剪贴板中的命令或脚本，支持多行编辑、选择和撤销。多行粘贴确认流程也可以进入编辑，确认后才发送到终端。
+- 提供明确的代码围栏移除操作，方便处理从 Markdown 文档或对话中复制的代码块。仅在用户选择该操作时移除包裹代码的围栏。
+- 打开编辑器后未修改内容，或撤销全部修改时，保留原始粘贴内容及换行；编辑后的内容保留来源的 CRLF 换行约定。
+
+#### 💻 本地会话与远程终端管理
+
+- 已保存的本地终端配置在侧栏拥有独立的会话条目，按配置组织正在运行的终端；可以折叠、展开，并从该配置继续新建终端。（PR [#631](https://github.com/AnalyseDeCircuit/oxideterm/pull/631)）
+- 选择本地会话时可以聚焦其运行中的终端，移除会话会关闭该配置对应的终端并记住侧栏隐藏状态；从会话管理器重新打开配置后，会再次显示并获得焦点。（PR [#631](https://github.com/AnalyseDeCircuit/oxideterm/pull/631)）
+- 修复 Windows 将暂时没有输出的 PTY 读取误判为结束，导致后续终端输出不再显示的问题。（PR [#631](https://github.com/AnalyseDeCircuit/oxideterm/pull/631)）
+- SSH、Telnet、Mosh 和串口会话结束后保留终端窗格与已有输出，便于查看退出原因或最后的错误信息；本地命令行环境保留原有退出自动关闭行为。
+- 打开会话不再改变用户选择的侧栏可见状态，退出专注模式时恢复原有侧栏选择。
+
+#### 🗂️ 快捷命令分组
+
+- 支持删除“系统”“网络”“文件”“Docker”等预设分组，组内命令会移动到“自定义”分组。“自定义”作为接收命令的默认分组保留。
+- 在快捷命令管理页拖动分组左侧的手柄即可调整顺序，重启后保持排序。
+- 删除和排序在保存成功后生效；保存失败时保留原有分组及命令状态。
+
+#### 🛠️ 界面、输入与同步修复
+
+- 修复云同步预览渲染中的状态借用冲突，解决相关同步及本地导出流程可能触发的闪退。
+- 修复终端视口短暂改变后恢复原尺寸，仍应用过期尺寸请求的问题，避免侧栏动画等操作留下错误的终端行列数。
+- 修复相邻滚动区域共用交互状态导致滚动异常的问题，让各区域保持独立滚动。
+- 终端右键菜单和串口传输菜单会随焦点离开而关闭，打开串口传输菜单时先聚焦对应窗格。
+- 手动 X/Y/ZMODEM 操作集中到串口控制栏的“二进制传输”；SSH 等终端继续在检测到远端传输程序后提示选择文件或目录。传输失败提示区分超时、协议错误、文件读写和文件过大等原因。
+- 修复替换已保存密码时首个字符与光标位置不同步的问题，以及会话日志遇到连续回车或跨数据块回车时产生多余空行的问题。
+- 终端与 IDE 的中文／CJK 字体设置均支持手动填写自定义字体名称。笔记页面未使用背景图片时恢复不透明背景。
+- 审计事件、会话和录制列表的行背景及分隔线铺满可用宽度，搜索与保留策略字段使用现有输入框交互。
+- Windows 安装脚本明确采用 UTF-8 编码，修复本地化安装提示在系统代码页下显示异常的问题。
+
+#### 🐧 Linux Nix 支持与项目文档
+
+- 新增 Linux x86_64 和 aarch64 的 Nix Flake，提供应用包、命令行入口、开发环境、overlay 与 NixOS 模块，可使用 `nix build .#oxideterm`、`nix run .#oxideterm` 或 `nix develop`。（PR [#623](https://github.com/AnalyseDeCircuit/oxideterm/pull/623)）
+- Nix 安装由应用识别，更新交由 Nix 管理；包内包含运行所需资源、辅助程序和桌面集成，并完善 Linux 视频预览依赖处理。（PR [#623](https://github.com/AnalyseDeCircuit/oxideterm/pull/623)）
+- 更新 Nix 使用的 SSH 依赖哈希，加入打包校验，并补充 Nix 构建、开发及依赖维护文档。（PR [#632](https://github.com/AnalyseDeCircuit/oxideterm/pull/632)）
+- Nix 校验现由独立工作流执行，按相关文件变更触发，也可手动运行。
+- 各语言 README 增加贡献者墙及内存占用对比说明，更新了相关用户指南。
+
+#### 👥 贡献者
+
+感谢以下外部贡献者参与本次更新：
+
+- @dzzzc：完善已保存本地会话的侧栏管理、移除与聚焦行为，并修复 Windows PTY 后续输出丢失的问题。（PR [#631](https://github.com/AnalyseDeCircuit/oxideterm/pull/631)）
+- @sgnay：引入 Linux Nix 打包、NixOS 集成及 Nix 更新识别，并完善依赖哈希、打包校验和维护文档。（PR [#623](https://github.com/AnalyseDeCircuit/oxideterm/pull/623)、PR [#632](https://github.com/AnalyseDeCircuit/oxideterm/pull/632)）
+
+#### 📌 使用与升级说明
+
+- 审计与会话输出录制均需主动开启。操作记录和输出录制的保留策略分别管理，关闭审计不会删除已有记录。
+- 审计记录反映 OxideTerm 能观察到的操作及结果；本机账号表示操作系统会话，命令退出状态取决于对应协议或 Shell 集成提供的信息。
+- 选择导出受保护详情会生成明文文件；会话录制则继续在本机加密保存，不随云同步上传。
+- Nix 安装请通过 Nix 更新；其他安装方式继续使用对应平台的安装包或应用内更新。
+
+### English
+
+OxideTerm 2.2.0 introduces a Notification & Audit workspace, encrypted session recordings, and reusable TOTP credentials, bringing connection history, commands, file operations, and automated tasks into one place. This release also adds editing before terminal paste, improves local session management and quick-command groups, introduces Linux Nix packaging, and fixes cloud-sync crashes, Windows terminal output, and Linux recording recovery.
+
+#### 📋 Notification & Audit Workspace
+
+- Expanded the notification center into Notification & Audit, with views for notifications, audit records, session summaries, and session recordings. The audit switch is visible at the top of the page and is **off by default**. Enabling it captures subsequent operations; existing records remain readable after it is turned off.
+- Added filtering by time, category, severity, source, and outcome, plus searches for content, connections, sessions, local accounts, and remote accounts. Record details show operation history, duration, the basis for an outcome, and exit codes or transferred bytes when available.
+- Added session summaries with command, file-operation, other-operation, and connection counts. Open a session's related records or follow parent and child operations to trace the work triggered by a request.
+- Distinguished user actions, the command bar, quick commands, broadcasts, AI, MCP, plugins, CLI commands, and system activity. Outcomes distinguish sent, succeeded, failed, cancelled, partially completed, interrupted, and unknown, with their supporting protocol response, exit code, or lifecycle event.
+- Set default operation retention to **90 days and 512 MiB**. Days and capacity accept direct numeric input, from 1–3650 days and 1 MiB–64 GiB. Records are pruned according to these limits and can also be cleared manually.
+- Added JSON and CSV summary export for the current filters. A separate protected-details export includes commands, paths, accounts, and endpoints in a plaintext file after confirmation.
+
+To use it, open Notification & Audit from the sidebar, enable auditing at the top, and use filters or session summaries to review activity. Audit data stays on the device, with sensitive details stored encrypted.
+
+#### 🔎 Connection, File, and Automation Coverage
+
+- Added SSH auditing for host-key verification, authentication attempts, interactive authentication, connection state, shared-connection consumers, and reconnect stages. Terminals and file browsers sharing a connection retain their own session, channel, and physical-connection identities.
+- Added connection and exit records for local terminals, Telnet, Mosh, serial sessions, and remote desktops, along with serial controls, Telnet controls, and remote-desktop clipboard and file transfers.
+- Traced terminal commands, quick commands, broadcasts, and tmux operations back to their entry point. Command completion uses available shell integration or exit-code evidence; sending input alone retains a sent outcome.
+- Covered local and remote file browsing, search, preview, opening, directory creation, copying, moving, renaming, deletion, uploads, downloads, and editor saves. Records also include transfer pause, resume, cancellation, interruption, and file-conflict decisions.
+- Added auditing for port-forward creation, start, stop, suspension, restoration, and rule changes, plus host-panel operations involving processes, services, containers, scheduled tasks, and log queries.
+- Added records for settings, connection profiles, keys and credentials, cloud sync, backup and restore, app lock, the portable vault, updates, and support reports. Credential management records actions and outcomes while omitting passwords, private keys, and tokens.
+- Associated AI tool calls, background tasks, MCP requests and permission changes, plugin operations, and knowledge-base management with their originating requests. Authorization, denial, cancellation, and execution outcomes retain distinct states.
+
+#### 🎞️ Encrypted Session Recording and Playback
+
+- Added audit recordings for local terminals, SSH, Telnet, Mosh, and serial sessions, capturing displayed terminal output and size changes. **Output recording is off by default** and requires a separate confirmation when enabled.
+- Stored recordings locally with encryption and excluded them from cloud sync. Keyboard input and terminal file-transfer payloads are not captured. Sensitive information displayed in terminal output can appear in recordings, as explained when recording is enabled.
+- Added play, pause, restart, seeking, and playback-speed controls, with active, finished, interrupted, partial, and expired states. Playback reads content as needed instead of loading an entire long recording at once.
+- Used bounded recording queues and background writes. Slow storage applies backpressure to terminal reads while input, cancellation, and closure continue to be serviced. Output and resize events retain their order, and capture gaps are identified explicitly.
+- Fixed Linux PTY reads remaining disabled after recording capacity became available again, which could leave sustained output stalled.
+- Set default recording retention to **7 days and 2 GiB**, configurable independently of operation-record retention.
+
+To use it, enable auditing, open Session Recordings, and enable Record Terminal Output. Open a recorded session from the list to review it.
+
+#### 🔐 Reusable TOTP Credentials
+
+- Brought privilege credentials and TOTP credentials together under Settings → Credentials. TOTP accepts Base32 secrets and `otpauth://` URIs, with SHA-1, SHA-256, SHA-512, six or eight digits, and a configurable period.
+- Allowed multiple SSH connections to share one TOTP credential, with an explicit selection for the target host and each jump host. TOTP works alongside existing password, key, or interactive authentication.
+- Limited autofill to SSH authentication prompts. Defaults recognize prompts such as `MFA CODE`, `Verification code`, and `OTP`; custom regular expressions are supported. Autofill requires exactly one matching hidden input.
+- Collected manual answers to other questions before generating a current code. Each authentication attempt submits a code automatically once, then uses manual input for further challenges. Concurrent manual authentication prompts are queued.
+- Stored secrets in protected storage and kept credential references in connection profiles. Credentials can be edited, disabled, and shared, with deletion blocked while a saved connection still uses them.
+- Preserved credential bindings in encrypted connection archives and cloud sync. Secrets are included only when sensitive credentials are selected and are restored into the receiving device's protected storage. Metadata-only synchronization does not reuse an old seed as though it were a newly rotated one.
+
+To use it, add a TOTP credential under Settings → Credentials, then select it when editing an SSH connection or jump host.
+
+#### ✍️ Edit Before Terminal Paste
+
+- Added Edit Before Paste using the existing editor, with multiline editing, selection, and undo. The multiline paste-confirmation flow can also open the editor; content is sent only after confirmation.
+- Added an explicit code-fence removal action for code copied from Markdown documents or conversations. Surrounding fences are removed only when that action is selected.
+- Preserved original clipboard content and line endings when no edits remain, including after undoing all changes. Edited content retains the source's CRLF convention.
+
+#### 💻 Local Sessions and Remote Terminal Management
+
+- Gave saved local terminal profiles persistent sidebar session entries that group their running terminals, support expand and collapse, and can open additional terminals with the same startup configuration. (PR [#631](https://github.com/AnalyseDeCircuit/oxideterm/pull/631))
+- Focused a running terminal when selecting its local session. Removing a session closes that profile's terminals and remembers its hidden sidebar state; reopening the profile from the session manager restores visibility and focus. (PR [#631](https://github.com/AnalyseDeCircuit/oxideterm/pull/631))
+- Fixed Windows treating a temporarily empty PTY read as end-of-file, which prevented later terminal output from appearing. (PR [#631](https://github.com/AnalyseDeCircuit/oxideterm/pull/631))
+- Kept SSH, Telnet, Mosh, and serial terminal panes and their output available after a session ends, making final errors and exit messages readable. Local shells retain their existing automatic close-on-exit behavior.
+- Preserved the chosen sidebar visibility when opening sessions and restored that choice when leaving Zen mode.
+
+#### 🗂️ Quick-Command Groups
+
+- Allowed removal of preset groups such as System, Network, Files, and Docker. Their commands move into Custom, which remains the default destination group.
+- Added drag handles for reordering groups in the quick-command manager, with the order retained after restart.
+- Applied deletion and reordering only after saving succeeds. A failed save preserves the previous groups and commands.
+
+#### 🛠️ Interface, Input, and Sync Fixes
+
+- Fixed a state-borrow conflict while rendering cloud-sync previews that could crash related synchronization and local-export flows.
+- Cancelled obsolete terminal resize requests when the viewport returned to its original size, preventing sidebar animations and similar changes from leaving the terminal with incorrect dimensions.
+- Fixed adjacent scroll areas sharing interaction state, keeping their scrolling independent.
+- Dismissed terminal context menus and serial-transfer menus when focus leaves the pane, and focused the relevant serial pane before opening its transfer menu.
+- Consolidated manual X/Y/ZMODEM actions under Binary Transfer in the serial toolbar. SSH and other terminals continue to prompt for files or directories after detecting a remote transfer program. Failure notices now distinguish timeouts, protocol errors, file I/O, and oversized files.
+- Fixed first-character caret positioning when replacing saved passwords, and extra session-log lines caused by repeated or chunk-split carriage returns.
+- Added custom Chinese/CJK font names to both terminal and IDE settings. Restored an opaque notes background when no background image is configured.
+- Made audit-event, session, and recording rows and separators fill the available width, and used the existing input controls for audit search and retention settings.
+- Explicitly encoded Windows installer scripts as UTF-8 to preserve localized prompts across system code pages.
+
+#### 🐧 Linux Nix Support and Documentation
+
+- Added a Linux x86_64 and aarch64 Nix flake with application packages, a CLI entry point, a development shell, an overlay, and a NixOS module. Use `nix build .#oxideterm`, `nix run .#oxideterm`, or `nix develop`. (PR [#623](https://github.com/AnalyseDeCircuit/oxideterm/pull/623))
+- Recognized Nix installations and delegated updates to Nix. Packages include runtime resources, helpers, and desktop integration, with improved Linux video-preview dependency handling. (PR [#623](https://github.com/AnalyseDeCircuit/oxideterm/pull/623))
+- Updated the Nix SSH dependency hash, added package verification, and documented Nix builds, development, and dependency maintenance. (PR [#632](https://github.com/AnalyseDeCircuit/oxideterm/pull/632))
+- Moved Nix validation into a dedicated workflow triggered by relevant file changes or manual dispatch.
+- Added contributor walls and idle-memory comparisons to the localized READMEs and updated related user guides.
+
+#### 👥 Contributors
+
+Thank you to the external contributors to this release:
+
+- @dzzzc: Improved saved local-session sidebar management, removal, and focus, and fixed missing Windows PTY output after an empty read. (PR [#631](https://github.com/AnalyseDeCircuit/oxideterm/pull/631))
+- @sgnay: Introduced Linux Nix packaging, NixOS integration, and Nix update detection, then improved dependency hashes, package verification, and maintenance documentation. (PR [#623](https://github.com/AnalyseDeCircuit/oxideterm/pull/623), PR [#632](https://github.com/AnalyseDeCircuit/oxideterm/pull/632))
+
+#### 📌 Usage and Upgrade Notes
+
+- Auditing and session-output recording require explicit activation. Operation records and recordings have separate retention settings; turning auditing off preserves existing records.
+- Audit records describe operations and outcomes observable by OxideTerm. The local account identifies the operating-system session, and command completion depends on information available from the protocol or shell integration.
+- Exporting protected details creates a plaintext file. Session recordings remain encrypted on the device and are excluded from cloud sync.
+- Update Nix installations through Nix. Other installations continue to use their platform packages or the in-app updater.
+
+## 2.1.0
+
+### 中文
+
+OxideTerm 2.1.0 带来了跨主机混合分屏、可重复使用的本地终端配置、更直观的主题预览，以及可折叠的串口和 tmux 控制栏，同时改善了持续输出处理、AI 消息编辑和原生窗口体验。祝大家中秋节快乐！感谢你让 OxideTerm 成为日常工作的一部分。
+
+![OxideTerm 2.1.0 中秋更新海报](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/d7f50e8b633fc0c01cd0ad600e4c2279a16e36db/docs/media/releases/oxideterm-2.1.0-mid-autumn.png)
+
+#### 🪟 跨主机、跨窗口的混合工作区
+
+- 一个标签页现在最多可以容纳四个窗格。本地、SSH、Mosh 终端可以与 SFTP、编辑器、端口转发页面组合，也可以来自不同主机。例如，本地开发终端、远程终端、远程文件和编辑器可以放在同一个布局中协作。
+- 新增按边缘放置标签页的交互。将一个标签拖入另一个页面的内容区域，在左、右、上、下边缘松开，即可放到目标窗格旁边。拖动过程中会显示落点预览，组合后的分隔线仍可调整。
+- 组合工作区可以整体移到独立窗口，也可以返回主窗口，保留正在运行的会话和分屏布局。移动页面时保留原有会话与页面身份，无需重新建立连接。
+- 文件浏览、传输对话框、端口转发操作、键盘焦点和输入路由都与发起操作的窗格及窗口关联。多个文件或转发页面可以保留各自的工作状态；已关闭页面的延迟操作不会误作用到其他页面。
+- 窗格相关命令、文件操作和 AI 上下文会跟随混合工作区中当前聚焦的页面。读取多个终端的上下文时，会区分各窗格对应的会话、目标主机和运行环境。
+- 串口终端因设备独占访问继续使用独立标签页。混合工作区支持上述终端与工具页面，本次没有将所有应用页面都开放为可分屏窗格。
+
+使用方法：先打开需要的终端或工具页面，将其中一个标签拖到另一个页面的边缘，再按需要继续组合。希望将整组工作放到另一块屏幕上时，可以把组合标签移到新窗口。
+
+#### 💻 可保存的本地终端配置
+
+- 本地终端现在也可以像远程连接一样保存配置，记录名称、命令行环境、起始目录、分组、图标、图标颜色和背景色，方便重新打开常用项目。
+- 支持仅连接、仅保存、保存并连接三种操作。仅保存时不要求当前机器已经具备对应环境或目录；实际打开时会先检查启动目标，明确提示环境或目录不可用，避免先创建一个注定失败的会话。
+- 本地终端配置已接入会话管理器的搜索、分组、编辑、删除和批量分组操作。打开保存的配置时，也会记录其使用情况。
+- 云同步的选择与预览已包含本地终端配置，支持字段差异、冲突合并和删除记录处理。同步的是启动配置，打开它的机器仍需具备对应的命令行环境和目录。
+- 新建本地分屏会继承来源终端的启动环境，并在能够取得当前目录时使用该目录。WSL 的起始目录通过其启动参数传入，包含空格的路径也会作为完整参数处理。
+- 活动会话侧栏将本地终端集中到一个“本地终端”分组中，数量按正在运行的本地会话统计。每个子项保留自身标题和图标，“新建终端”入口放在现有终端列表底部。
+
+使用方法：在新建连接中选择本地终端，设置命令行环境和工作目录，填写名称并保存。以后即可从会话管理器重新打开，不必每次重复选择。
+
+#### 🎨 主题预览与连接图标
+
+- 主题列表新增配色色板，并与终端示例预览联动。鼠标悬停时可以先查看主题效果，点击或确认后才应用到工作区。
+- 支持使用上下方向键、Home、End 浏览并预览主题；Enter 或空格确认，Escape 或 Tab 关闭列表而不应用预览。打开列表时会定位到当前主题。
+- 自定义主题预览读取实际配置的背景、前景、光标及所展示的 ANSI 颜色。预览标签与操作提示也会跟随应用语言。
+- 新增保留原始色彩的 Ubuntu、Debian、Arch Linux、Linux Mint、Gentoo、Rocky Linux 和 NixOS 发行版图标。SSH 会话可以根据识别到的远程发行版选择图标；明确指定的自定义图标优先显示。
+- SSH 连接属性中的“自动”和“自定义”图标选项更加明确。选择后自动收起图标列表，自动模式会解释图标与远程系统的关系。发行版图标的来源说明与许可文件已包含在安装包中。
+
+#### 🎛️ 更清爽、可折叠的串口与 tmux 控制栏
+
+- 将密集的胶囊按钮改为轻量文字控件与短竖线分隔，与终端命令栏的风格保持一致。已开启的设置、当前会话和当前窗口使用主题强调色，不可用操作保持淡化显示。
+- 工具栏分为信息行和操作行。串口上行显示连接名称、设备参数、连接状态和端口状态，下行提供发送模式、显示模式、收发换行、回显、刷新、Break、DTR、RTS。tmux 控制模式上行显示会话、窗口和状态，下行提供重命名、命令、切换、新建、分屏、尺寸调整、关闭及分离操作。
+- 信息行最左侧新增固定折叠箭头，可隐藏或恢复下方操作行，并始终保留连接信息。每个窗格在本次运行期间独立保留展开状态，终端可用高度随工具栏同步调整。
+- 两行可以独立横向滚动，折叠箭头保持可见。终端内容边界和 tmux 消息位置也会跟随当前工具栏高度更新。
+- 修复侧栏终端子项的选中与悬停背景在右侧超出父级的问题。各连接类型共用的终端条目现在保留左侧树形缩进，并在不同侧栏宽度下与父级右边缘对齐。
+
+#### ⚡ 终端输出与画面快照性能
+
+- 对长 CSI 参数序列、DEC 线条字符和 OSC 内容采用批量处理，减少重复的逐字节操作。
+- macOS 新增有容量上限的 PTY 预读，改善持续大量输出；构建画面快照时复用对比度计算结果及共享元数据。
+- 修复 SSH 解析器忙碌时，界面读取 tmux 状态仍需等待解析锁的问题。延后的输出会继续安排重绘，最后一段输出无需等待下一个数据包才能显示。
+
+**OxideTerm 2.1.0 实测结果：**每项测试处理 **16 MiB** 数据，**预热 1 次，正式测量 3 次**，下表列出耗时和吞吐量各自的中位数。测试时间：**2026-09-25 17:35:10 UTC**。
+
+| 测试场景 | 耗时中位数（ms） | 吞吐量中位数（MiB/s） |
+| --- | ---: | ---: |
+| 纯文本（`plain`） | 111.104 | 144.009 |
+| ANSI（`ansi`） | 131.939 | 121.268 |
+| Unicode（`unicode`） | 146.536 | 109.188 |
+| 长 CSI 序列（`long-csi`） | 124.260 | 128.763 |
+
+下图与此前发布的基准结果并列展示，金色为 2.1.0。本测试测量进程到伪终端的吞吐量，不代表画面帧率或 GPU 呈现速度。
+
+![OxideTerm 历次版本终端吞吐量对比 · 中秋版](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/34657ab9a2ffc0975660283c72f6a9618ab4ef42/.github/release-notes/assets/terminal-performance-2.1.0-comparison.png)
+
+#### 🤖 AI 消息编辑与输入
+
+- 历史消息支持多行编辑，包括主动换行、自动折行和有高度上限的纵向编辑区域。长消息编辑时会保持光标可见。
+- 鼠标定位、文本选择、上下移动光标和输入法候选位置与实际显示的文本行保持一致，已通过针对 Unicode、空行、自动折行及主动换行边界的检查。
+- 修正 AI 侧栏输入框按实际折行定位鼠标的问题。在混合工作区中，AI 上下文和工具目标跟随当前内容页面，并区分各终端的运行环境。
+
+#### 🛠️ 原生窗口与安装修复
+
+- 启动阶段尚未获得显示器信息时，保留有效的已保存窗口尺寸，包括 Wayland 启动路径。临时启动尺寸不会再提前裁小保存的窗口；已知显示器边界限制和首次启动默认值继续生效。
+- Windows 从托盘恢复时仅对最小化窗口执行还原。隐藏前处于最大化或全屏的窗口重新显示时，会保留原有尺寸和状态。
+- Windows 安装器会在覆盖所选安装目录前检查占用文件的应用，先询问是否请求正常关闭，再确认文件已释放。关闭失败可重试，取消操作或静默安装发生占用冲突时会停止；分阶段自动更新流程保持原有行为。
+- 安装提示及新增界面文案已同步维护现有 11 种语言。
+
+#### 🧪 验证与平台范围
+
+- 开发验证覆盖终端解析、网格行为、真实本地 PTY 协议回复与退出清理、SSH 输出绘制、tmux 交互、工具栏折叠与恢复、主题预览数据和侧栏行布局。最终终端视图测试通过 221 项，另有 1 项手动测试未纳入常规执行；应用全目标检查通过。此前性能验证还通过了终端和网格测试、VTE 全特性及固定缓冲区配置测试，以及原生应用构建。
+- 本次性能测量来自 Apple M5 上的 macOS 环境。Windows 原生运行和 Ubuntu Wayland 环境下的平台专项实机验证仍待完成，自动化与无界面检查不能替代这些平台验证。
+
+### English
+
+OxideTerm 2.1.0 expands the workspace with mixed panes across hosts, reusable local terminal profiles, richer theme previews, and collapsible serial and tmux control bars. It also improves sustained terminal output processing, AI message editing, and native window behavior. Happy Mid-Autumn Festival! Thank you for making OxideTerm part of your everyday work.
+
+#### 🪟 Mixed Workspaces Across Hosts and Windows
+
+- Added mixed workspaces with up to four panes in one tab. Local, SSH, and Mosh terminals can sit alongside SFTP, IDE, and port-forwarding pages, including pages connected to different hosts. A local development shell, a remote shell, remote files, and an editor can now share one working layout.
+- Added edge-based tab placement. Drag a tab into another tab's content and drop it near the left, right, top, or bottom edge to place it beside the destination pane. A placement preview shows where it will land, and existing split dividers remain adjustable.
+- Allowed a combined workspace to move into a separate native window and return to the main window while retaining its live sessions and split layout. Moving a page preserves its session and page identity rather than creating another connection.
+- Kept file browsing, transfer dialogs, forwarding controls, keyboard focus, and input routing associated with their originating pane and window. Multiple SFTP or forwarding pages can retain their own working state, and a delayed action from a closed page does not fall through to another page.
+- Updated pane-aware commands, file actions, and AI context to follow the focused content page within a mixed workspace. Multi-terminal context distinguishes each pane's session, target, and environment.
+- Serial terminals remain separate tabs because their device access is exclusive. Mixed workspaces support the terminal and page types listed above; this release does not turn every application page into a splittable pane.
+
+To try it: open the terminals or tool pages you need, drag one tab to an edge of another page, then repeat until the layout contains the desired panes. Move the combined tab to a new window when you want that workspace on another display.
+
+#### 💻 Reusable Local Terminal Profiles
+
+- Added saved local terminal profiles alongside saved remote connections. Profiles retain a name, command-line environment, starting directory, group, icon, foreground color, and icon background, making frequently used projects easier to reopen.
+- Added connect-only, save-only, and save-and-connect flows. Saving a profile does not require its selected environment or directory to exist on the current machine; opening it validates the launch target and reports an unavailable environment or directory before registering a failed session.
+- Integrated local profiles with session-manager search, groups, editing, deletion, and batch group operations. Opening a saved profile also records its usage through the existing profile store.
+- Included local profiles in cloud-sync selection and previews, including field-level changes, conflict merging, and deletion records. A synchronized profile remains a launch configuration; the required command-line environment and directory must be available on the machine that opens it.
+- Made new local splits inherit the source terminal's launch environment and use its known current directory when available. WSL starting directories are passed through the WSL launch arguments, including paths containing spaces.
+- Grouped running local terminals under one Local Terminal entry in the active-session sidebar. The count reflects running local sessions, each child keeps its own title and icon, and New Terminal appears below the existing terminals.
+
+To create a reusable entry, choose Local Terminal in the connection form, select the environment and working directory, give it a name, and save it. Open it later from the session manager like other saved configurations.
+
+#### 🎨 Theme Discovery and Connection Icons
+
+- Added palette swatches to the theme selector and a live terminal preview. Hovering a theme previews its colors without applying it to the workspace; clicking or confirming the selection applies it.
+- Added keyboard preview navigation with Up, Down, Home, and End. Enter or Space confirms the previewed theme; Escape or Tab closes the selector without applying the preview. Opening the selector brings the current selection into view.
+- Made custom-theme previews use their configured background, foreground, cursor, and displayed ANSI colors. Preview labels and guidance now follow the selected application language.
+- Added color-preserving Linux distribution icons for Ubuntu, Debian, Arch Linux, Linux Mint, Gentoo, Rocky Linux, and NixOS. SSH sessions can select an icon from the detected remote distribution, while an explicitly chosen custom icon takes precedence.
+- Clarified Automatic and Custom icon choices in SSH connection properties. Selecting either mode closes the icon picker, and the automatic mode explains how the remote system determines the icon. Distribution artwork attribution and licenses are included in packaged builds.
+
+#### 🎛️ Clearer Serial and tmux Control Bars
+
+- Replaced the dense capsule-button presentation with lightweight text controls and short vertical separators, matching the terminal command bar's visual style. Active settings, sessions, and windows use the theme's accent color; unavailable operations remain visually disabled.
+- Split each toolbar into two rows. Serial connection details, device parameters, connection state, and port presence appear above the send/display modes, line-ending settings, local echo, refresh, Break, DTR, and RTS controls. In tmux control mode, sessions, windows, and status appear above rename, command, navigation, creation, split, resize, close, and detach actions.
+- Added a fixed disclosure arrow at the far left of the information row. It hides or restores the lower action row while keeping connection information visible. Each pane retains its own expanded state during its lifetime, and the terminal viewport grows or shrinks with the toolbar.
+- Gave the two rows independent horizontal scrolling, with the disclosure arrow staying reachable. Updated the terminal's content bounds and tmux message placement to account for the current toolbar height.
+- Aligned child-terminal selection and hover backgrounds with their parent row's right edge across connection types, retaining the left tree indentation at narrow and wide sidebar sizes.
+
+#### ⚡ Terminal Output and Snapshot Performance
+
+- Batched long CSI parameter sequences, DEC line-drawing character runs, and OSC payload collection to reduce repeated per-byte work.
+- Added bounded PTY read-ahead on macOS for sustained output, and reused contrast-adjusted styles and shared metadata when building terminal snapshots.
+- Fixed an SSH rendering stall caused by reading tmux state while the parser was busy. Deferred output continues to schedule a redraw so the final received output can appear without waiting for another packet.
+
+**OxideTerm 2.1.0 benchmark:** each workload processes **16 MiB**, with **1 warm-up and 3 measured runs**. The table reports the median elapsed time and median throughput. Run time: **2026-09-25 17:35:10 UTC**.
+
+| Workload | Median elapsed time (ms) | Median throughput (MiB/s) |
+| --- | ---: | ---: |
+| Plain text (`plain`) | 111.104 | 144.009 |
+| ANSI (`ansi`) | 131.939 | 121.268 |
+| Unicode (`unicode`) | 146.536 | 109.188 |
+| Long CSI (`long-csi`) | 124.260 | 128.763 |
+
+The chart places these results alongside the previously published benchmarks, with 2.1.0 highlighted in gold. These measurements cover process-to-PTY throughput, not frame rate or GPU presentation.
+
+![OxideTerm terminal throughput across releases — Mid-Autumn edition](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/34657ab9a2ffc0975660283c72f6a9618ab4ef42/.github/release-notes/assets/terminal-performance-2.1.0-comparison.png)
+
+#### 🤖 AI Message Editing and Input
+
+- Added multiline editing for historical messages, including explicit newlines, visual wrapping, and a bounded vertical editing area. Long edits keep the caret visible instead of being squeezed into a single-line field.
+- Aligned mouse placement, selection, vertical caret navigation, and IME candidate positioning with the displayed text rows. Unicode text, empty lines, and both soft-wrap and explicit-newline boundaries are covered by focused checks.
+- Corrected the AI sidebar composer's hit testing to use its visual wrapped lines. In mixed workspaces, AI context and tool targeting follow the active content page and identify individual terminal environments.
+
+#### 🛠️ Native Window and Installer Fixes
+
+- Preserved valid saved window dimensions when display information is not yet available during startup, including the Wayland startup path. A temporary bootstrap size no longer prematurely clips the saved size; known-display constraints and first-launch defaults remain in place.
+- Updated Windows tray restoration to restore only minimized windows. A hidden maximized or fullscreen window keeps its existing size and state when shown again.
+- Added a Windows installer preflight for applications holding files in the selected installation directory. The installer asks before requesting a normal shutdown, verifies that files are released before overwriting, offers retry when needed, and stops on cancellation or a silent-mode conflict. The staged automatic-update path remains unchanged.
+- Localized the installer prompts and all new application labels across the existing 11 languages.
+
+#### 🧪 Validation and Platform Scope
+
+- Development validation covered terminal parsing, grid behavior, real local PTY replies and shutdown, SSH output rendering, tmux interaction, toolbar collapse/restore, theme preview data, and sidebar row geometry. The final terminal-view suite passed 221 tests with one manual test excluded; application all-target checks passed. Earlier performance validation also passed the terminal and grid suites, VTE all-feature and fixed-buffer configurations, and the native application build.
+- The reported performance measurements were collected on macOS with an Apple M5. Native Windows execution and Ubuntu Wayland runtime validation for the platform-specific fixes remain pending. Automated and headless checks do not replace those platform checks.
+
+## 2.0.31
+
+### English
+
+OxideTerm 2.0.31 adds independent terminal sync groups and standalone FTP/explicit FTPS connections, moves quick commands into a resizable bottom panel, and improves terminal history, AI interaction, and native window behavior.
+
+#### ⌨️ Terminal Sync Groups and Commands
+
+- Replaced global interactive broadcasting with groups of individual terminal panes. Multiple groups can run or pause independently, and input from a pane outside an enabled group no longer broadcasts to that group's members. Separate terminals connected to the same host can belong to different groups; each pane belongs to at most one group.
+- Added per-pane isolation and resume controls, with the group name and syncing, paused, or isolated state shown above member terminals, including detached windows. Isolation stops both outgoing and incoming synchronized input without removing membership or replaying input afterward.
+- Kept saved connection groups as templates for initial pane selection. Selecting a template does not start synchronization; new panes are not automatically recruited into an initialized group. Reconnected panes retain their group but remain isolated until manually resumed, and closing the last member disables the group.
+- Routed quick commands through the invoking pane's active sync group while retaining per-target parameter expansion. The batch sender keeps its explicit target selection; its saved connection groups still select matching terminals independently of interactive isolation, with an explanatory hint in the interface.
+- Moved quick commands from a floating card into a resizable panel below the terminal toolbar. Preserved categories, search, management, pinning, and parameter entry while keeping the terminal visible above; quick commands and the batch sender retain separate panel state.
+- Added fuzzy history suggestions, match highlighting, a scrollable candidate list, and visible navigation hints. Selecting candidates keeps them in view; clicking fills the command line without executing, and accepting a fuzzy match replaces the query while handling Unicode input.
+- Isolated terminal search state and focus per pane so searches in split or detached terminals do not share the wrong query or input target.
+
+#### 📁 FTP, FTPS, and File Transfers
+
+- Added standalone FTP and explicit FTPS connection creation, saving, editing, and opening through the existing file-transfer interface. Supported directory browsing, file and directory upload/download, file preview and editing, directory creation, renaming, and deletion.
+- Added direct, global-proxy, and custom-proxy routing for FTP control and passive data connections. Used EPSV with a supported-server fallback to PASV, and kept data connections directed to the configured host. This release supports plain FTP and explicit TLS, not implicit FTPS or active-mode transfers.
+- Validated FTPS certificates against system trust. Saved passwords use the existing credential store; FTP profiles and selected credentials participate in cloud synchronization and encrypted `.oxide` import/export under file-transfer connections.
+- Added cancellation and timeout handling for FTP operations. Uploads use temporary remote files before renaming, downloads stage local data before replacement, and a failed remote rename does not delete the existing destination.
+- Updated the SFTP dependency to `russh-sftp` 3.0.0 while retaining OxideTerm's maintained transport patches.
+
+#### 🤖 OxideSens and AI Interaction
+
+- Made the AI sidebar honor the configured AI submit shortcut, including custom modifier bindings. Plain Enter remains available for newlines when another send binding is selected; composition and visible completion selection do not accidentally submit a message.
+- Added a sticky question header with a “Back to question” action while reading long conversations. Expanding or collapsing reasoning and tool details preserves the reading position; chat, model-selection, and tool-call controls received more consistent spacing and styling.
+- Made command approval previews readable and clarified execution guidance to continue authorized work while respecting requests for diagnosis only and the existing approval policy.
+- Bounded each visible-terminal observation to 30 seconds so missing completion signals no longer hold a single observation open for an extended period. Returning a shell prompt or captured output is distinguished from a confirmed command exit; observation does not interrupt the running command.
+- Distinguished the local application's operating system from the selected terminal's environment, including SSH, Mosh, Telnet, and serial targets, to avoid treating remote devices as the local machine.
+
+#### 🪟 Navigation and Native Interface
+
+- Added command-palette searches using multiple keywords in any order, with matching across connection details. Widened the palette as space permits and added a full connection preview for identifying similar entries.
+- Refined active-session navigation, session-manager search and actions, the welcome screen and shortcut hints, and plugin-manager spacing. Simplified batch-sender controls and improved panel transitions.
+- Unified floating surfaces and added theme-aware transitions for sidebars, disclosures, menus, tooltips, and segmented controls, respecting reduced-motion settings. Kept connection forms opaque for readability over background images and rendered Markdown blockquotes as one rounded surface.
+- Fixed detached-window input and window styling, including routing RDP/VNC keyboard and clipboard shortcuts to the window's own session. Fixed an entity re-entry failure while detaching tabs.
+- Fixed scrolling in the terminal-trigger connection picker.
+
+#### 🛠️ Platform Fixes and Validation
+
+- Fixed Wayland startup sizing to preserve restored floating-window dimensions while respecting compositor-controlled maximized, fullscreen, and tiled states; state changes are recorded even when pixel dimensions stay the same.
+- Stopped macOS frame callbacks during window teardown to avoid late rendering against a closed window.
+- Compressed bundled MapleMono fonts with Zstd and reused application font assets for SVG rendering. Improved missing-character fallback and reduced diagnostics for successful font fallback.
+- Updated affected interface text across all 11 supported languages. The maintainer ran the GUI before approving release. Before the version bump, application tests passed 775 cases with 7 ignored, and terminal tests passed 218 with 1 ignored; formatting, locale consistency, application checks, and the build also passed. These checks do not establish a complete cross-platform or multi-host runtime matrix.
+
+### 中文
+
+OxideTerm 2.0.31 新增独立终端同步组及独立 FTP／显式 FTPS 连接，将快捷命令移至可调整高度的底部面板，并改善终端历史建议、AI 交互和原生窗口行为。
+
+#### ⌨️ 终端同步组与命令
+
+- 将全局交互广播改为按具体终端窗格组成的同步组。多个组可独立启用或暂停，组外窗格输入不再广播给该组成员。同一主机的不同终端可加入不同组，每个窗格最多属于一个组。
+- 新增单窗格隔离与恢复操作，成员终端上方显示组名及同步中、已暂停或已隔离状态，分离窗口同样适用。隔离同时停止发送和接收同步输入，保留成员归属，恢复后不补发隔离期间的输入。
+- 保留已保存的连接分组作为首次选择窗格的模板。选择模板不会立即开始同步，已初始化的组不会自动吸收新窗格。重连后的窗格保留分组但先隔离，需手动恢复；最后一个成员关闭后停用该组。
+- 快捷命令按发起窗格所属的活动同步组分发，保留每个目标独立的参数展开。批量发送器继续使用显式目标选择，其已保存连接分组仍匹配对应终端，不受交互同步隔离影响，界面增加了说明。
+- 快捷命令由悬浮卡片改为终端工具栏下方可调整高度的面板，保留分类、搜索、管理、固定及参数填写，终端内容在上方保持可见；快捷命令与批量发送器分别保留面板状态。
+- 新增模糊历史建议、匹配高亮、可滚动候选列表和操作提示。键盘选择时保持候选可见，点击只填入命令而不执行；接受模糊匹配时替换查询内容，并处理 Unicode 输入。
+- 按窗格隔离终端搜索状态与焦点，避免分屏或分离终端共用错误的查询内容或输入目标。
+
+#### 📁 FTP、FTPS 与文件传输
+
+- 新增独立 FTP 和显式 FTPS 连接的创建、保存、编辑及打开，复用现有文件传输界面。支持目录浏览、文件和目录上传下载、文件预览与编辑、创建目录、重命名及删除。
+- FTP 控制连接与被动数据连接支持直连、全局代理及自定义代理。优先使用 EPSV，在服务器明确不支持时回退到 PASV，数据连接仍指向配置的主机。本版支持普通 FTP 和显式 TLS，不支持隐式 FTPS 或主动模式传输。
+- FTPS 使用系统信任验证证书。保存的密码进入现有凭据存储；FTP 配置及选定凭据通过“文件传输连接”参与云同步和加密 `.oxide` 导入导出。
+- FTP 操作接入取消及超时处理。上传先写远端临时文件再重命名，下载先写本地临时文件再替换目标；远端重命名失败时不会删除已有目标文件。
+- 将 SFTP 依赖升级至 `russh-sftp` 3.0.0，并保留 OxideTerm 维护的传输补丁。
+
+#### 🤖 OxideSens 与 AI 交互
+
+- AI 侧栏遵循配置的 AI 发送快捷键，支持自定义修饰键组合。选择其他发送组合后，普通回车可用于换行；输入法组字和可见补全项选择不会误发消息。
+- 阅读长对话时新增问题吸顶栏及“返回问题”操作。展开或折叠思考过程、工具详情时保持阅读位置，并统一聊天、模型选择和工具调用控件的间距与样式。
+- 改善命令审批预览的可读性，调整执行指引，使 AI 在已有授权范围内继续完成工作，同时遵守仅诊断的请求和现有审批策略。
+- 将每次可见终端观察限制在 30 秒内，避免缺少完成信号时单次观察长时间不返回。区分提示符恢复、已取得输出和已确认命令退出；观察操作不会中断运行中的命令。
+- 区分本地应用的操作系统与所选终端环境，包括 SSH、Mosh、Telnet 和串口目标，避免把远端设备当作本机。
+
+#### 🪟 导航与原生界面
+
+- 命令面板支持任意顺序的多关键词搜索，并匹配连接详情。根据可用空间加宽面板，新增完整连接预览，便于区分相似条目。
+- 调整活动会话导航、会话管理器搜索与操作、欢迎页和快捷键提示，以及插件管理器间距。简化批量发送器控件并改善面板切换动画。
+- 统一浮动界面材质，为侧栏、折叠区、菜单、提示和分段控件加入遵循主题及减少动态效果设置的过渡。连接表单保持不透明，改善背景图片上的可读性；Markdown 引用块按完整圆角区域渲染。
+- 修复分离窗口的输入与窗口样式，包括将 RDP／VNC 键盘及剪贴板快捷键发送到该窗口自身的会话；修复分离标签时的实体重入错误。
+- 修复终端触发器连接选择器的滚动问题。
+
+#### 🛠️ 平台修复与验证
+
+- 修复 Wayland 启动时浮动窗口恢复尺寸的问题，同时遵循合成器对最大化、全屏和平铺窗口的尺寸控制；即使像素尺寸不变，也记录窗口状态变化。
+- macOS 窗口销毁时停止帧回调，避免窗口关闭后继续渲染。
+- 使用 Zstd 压缩内置 MapleMono 字体，并让 SVG 渲染复用应用字体资源；改善缺字回退，减少成功字体回退产生的诊断信息。
+- 同步更新涉及的全部 11 种语言文案。维护者已运行 GUI 并批准发布。版本升级前，应用测试通过 775 项、忽略 7 项，终端测试通过 218 项、忽略 1 项；格式、语言一致性、应用检查及构建亦通过。这些检查不代表完成了全部平台及多主机运行场景验证。
+
 ## 2.0.30
 
 ### English

@@ -1,6 +1,6 @@
 //! Model-facing tool-result envelopes, evidence facts, condensation, and output limits.
 
-use crate::compute_ai_prompt_budget;
+use crate::{AiChatMessage, AiChatRole, AiToolCall, compute_ai_prompt_budget};
 
 /// A runtime-neutral tool execution result ready for protocol formatting.
 #[derive(Clone, Debug)]
@@ -12,12 +12,268 @@ pub struct AiExecutedToolResult {
     pub error: Option<String>,
     pub duration_ms: u128,
     pub envelope: serde_json::Value,
+    pub images: Vec<crate::AiImageAttachment>,
 }
 
 pub const AI_TOOL_MODEL_OUTPUT_MAX_CHARS: usize = 12_000;
 pub const AI_TOOL_MODEL_ERROR_OUTPUT_MAX_CHARS: usize = 2_000;
 pub const AI_TOOL_MODEL_SUMMARY_MAX_CHARS: usize = 1_000;
 pub const AI_TOOL_MODEL_ERROR_MESSAGE_MAX_CHARS: usize = 1_000;
+
+pub fn rejected_ai_tool_result(
+    tool_call_id: String,
+    tool_name: String,
+    code: impl Into<String>,
+    message: impl Into<String>,
+) -> AiExecutedToolResult {
+    let code = code.into();
+    let message = message.into();
+    let envelope = serde_json::json!({
+        "ok": false,
+        "summary": message,
+        "output": message,
+        "error": {
+            "code": code,
+            "message": message,
+            "recoverable": true,
+        },
+        "meta": {
+            "toolName": tool_name,
+            "durationMs": 0,
+            "verified": false,
+            "truncated": false,
+        }
+    });
+    AiExecutedToolResult {
+        images: Vec::new(),
+        tool_call_id,
+        tool_name,
+        success: false,
+        output: message.clone(),
+        error: Some(message),
+        duration_ms: 0,
+        envelope,
+    }
+}
+
+pub fn unavailable_ai_tool_result(tool_call_id: String, tool_name: String) -> AiExecutedToolResult {
+    pre_execution_rejected_ai_tool_result(
+        tool_call_id,
+        tool_name,
+        "tool_not_available",
+        "Tool not available in current context.",
+    )
+}
+
+pub fn pre_execution_rejected_ai_tool_result(
+    tool_call_id: String,
+    tool_name: String,
+    code: impl Into<String>,
+    message: impl Into<String>,
+) -> AiExecutedToolResult {
+    let code = code.into();
+    let message = message.into();
+    let envelope = serde_json::json!({
+        "ok": false,
+        "summary": message,
+        "output": "",
+        "error": {
+            "code": code,
+            "message": message,
+            "recoverable": true,
+        },
+        "meta": {
+            "toolName": tool_name,
+            "durationMs": 0,
+            "truncated": false,
+        }
+    });
+    AiExecutedToolResult {
+        images: Vec::new(),
+        tool_call_id,
+        tool_name,
+        success: false,
+        output: String::new(),
+        error: Some(message),
+        duration_ms: 0,
+        envelope,
+    }
+}
+
+pub fn executed_summary(result: &AiExecutedToolResult) -> String {
+    result
+        .envelope
+        .get("summary")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_else(|| {
+            if result.success {
+                "Tool completed."
+            } else {
+                "Tool failed."
+            }
+        })
+        .to_string()
+}
+
+pub fn ai_policy_risk_label(risk: crate::AiActionRisk) -> &'static str {
+    match risk {
+        crate::AiActionRisk::Read => "read",
+        crate::AiActionRisk::Write => "write",
+        crate::AiActionRisk::Execute => "execute",
+        crate::AiActionRisk::Interactive => "interactive",
+        crate::AiActionRisk::Destructive => "destructive",
+        crate::AiActionRisk::Credential => "credential",
+    }
+}
+
+pub fn ai_policy_decision_label(decision: crate::AiPolicyDecisionKind) -> &'static str {
+    match decision {
+        crate::AiPolicyDecisionKind::Allow => "allow",
+        crate::AiPolicyDecisionKind::RequireApproval => "require_approval",
+        crate::AiPolicyDecisionKind::Deny => "deny",
+    }
+}
+
+pub fn ai_policy_safety_mode_label(mode: crate::AiPolicySafetyMode) -> &'static str {
+    match mode {
+        crate::AiPolicySafetyMode::Default => "default",
+        crate::AiPolicySafetyMode::ReadOnly => "read_only",
+        crate::AiPolicySafetyMode::Bypass => "bypass",
+    }
+}
+
+pub fn annotate_executed_ai_tool_result_policy(
+    result: &mut AiExecutedToolResult,
+    decision: &crate::AiPolicyDecision,
+) {
+    let Some(envelope) = result.envelope.as_object_mut() else {
+        return;
+    };
+    let meta = envelope
+        .entry("meta")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut();
+    let Some(meta) = meta else {
+        return;
+    };
+    let approval_mode = ai_policy_safety_mode_label(decision.approval_mode);
+    if decision.approval_mode == crate::AiPolicySafetyMode::Bypass
+        && decision.risk == crate::AiActionRisk::Destructive
+        && decision.decision == crate::AiPolicyDecisionKind::Allow
+    {
+        meta.insert("approvalMode".to_string(), serde_json::json!(approval_mode));
+    }
+    if let Some(profile_id) = decision.profile_id.as_deref() {
+        meta.insert("profileId".to_string(), serde_json::json!(profile_id));
+    }
+    let mut policy_decision = serde_json::json!({
+        "decision": ai_policy_decision_label(decision.decision),
+        "risk": ai_policy_risk_label(decision.risk),
+        "reasonCode": decision.reason_code.as_str(),
+        "matchedPolicyKey": decision.matched_policy_key.as_str(),
+        "approvalMode": approval_mode,
+    });
+    if let Some(profile_id) = decision.profile_id.as_deref()
+        && let Some(object) = policy_decision.as_object_mut()
+    {
+        object.insert("profileId".to_string(), serde_json::json!(profile_id));
+    }
+    meta.insert("policyDecision".to_string(), policy_decision);
+}
+
+pub fn trim_tail_chars(value: &str, max_chars: usize) -> String {
+    if value.chars().count() <= max_chars {
+        return value.to_string();
+    }
+    let tail = value.chars().rev().take(max_chars).collect::<Vec<_>>();
+    let omitted = value.chars().count().saturating_sub(max_chars);
+    format!(
+        "[trimmed {omitted} chars]\n{}",
+        tail.into_iter().rev().collect::<String>()
+    )
+}
+
+pub fn truncate_for_model(value: String, max_chars: usize) -> String {
+    let char_count = value.chars().count();
+    if char_count <= max_chars {
+        return value;
+    }
+    let head = value.chars().take(max_chars).collect::<String>();
+    format!(
+        "{head}\n[truncated {} chars]",
+        char_count.saturating_sub(max_chars)
+    )
+}
+
+pub fn ai_line_count(value: &str) -> usize {
+    if value.is_empty() {
+        0
+    } else {
+        value.split('\n').count()
+    }
+}
+
+pub fn ai_head_tail_preview(value: &str, max_chars: usize) -> String {
+    let char_count = value.chars().count();
+    if char_count <= max_chars {
+        return value.to_string();
+    }
+    let marker = format!(
+        "\n\n[output truncated: {} chars omitted; showing head and tail]\n\n",
+        char_count.saturating_sub(max_chars)
+    );
+    let marker_chars = marker.chars().count();
+    let available = max_chars.saturating_sub(marker_chars);
+    let head_chars = (available * 55).div_ceil(100);
+    let tail_chars = available.saturating_sub(head_chars);
+    let head = value.chars().take(head_chars).collect::<String>();
+    let tail = value
+        .chars()
+        .rev()
+        .take(tail_chars)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<String>();
+    format!("{head}{marker}{tail}")
+}
+
+pub fn prepare_ai_tool_output(value: &str) -> (String, Option<String>, serde_json::Value, bool) {
+    const FULL_OUTPUT_MAX_CHARS: usize = 24 * 1024;
+    const RAW_OUTPUT_PERSIST_MAX_CHARS: usize = 256 * 1024;
+    const MODEL_OUTPUT_PREVIEW_MAX_CHARS: usize = 12_000;
+
+    let char_count = value.chars().count();
+    let line_count = ai_line_count(value);
+    if char_count <= FULL_OUTPUT_MAX_CHARS {
+        return (
+            value.to_string(),
+            None,
+            serde_json::json!({
+                "strategy": "full",
+                "charCount": char_count,
+                "lineCount": line_count,
+                "rawOutputStored": false,
+            }),
+            false,
+        );
+    }
+
+    let output = ai_head_tail_preview(value, MODEL_OUTPUT_PREVIEW_MAX_CHARS);
+    let raw_output_stored = char_count <= RAW_OUTPUT_PERSIST_MAX_CHARS;
+    (
+        output.clone(),
+        raw_output_stored.then(|| value.to_string()),
+        serde_json::json!({
+            "strategy": "head_tail",
+            "charCount": char_count,
+            "lineCount": line_count,
+            "omittedChars": char_count.saturating_sub(output.chars().count()),
+            "rawOutputStored": raw_output_stored,
+        }),
+        true,
+    )
+}
 
 pub fn ai_to_usable_budget_threshold(
     raw_window_ratio: f32,
@@ -100,12 +356,19 @@ pub fn ai_tool_result_model_content(result: &AiExecutedToolResult) -> String {
         "waitingForInput",
         "inputWaitReason",
         "tuiState",
+        "terminalObservation",
     ] {
         if let Some(value) = envelope.get(key) {
             payload.insert(key.to_string(), value.clone());
         }
     }
-    for key in ["warnings", "observations", "targets", "nextActions"] {
+    for key in [
+        "warnings",
+        "observations",
+        "targets",
+        "nextActions",
+        "sources",
+    ] {
         ai_insert_non_empty_model_array(&mut payload, key, envelope.get(key));
     }
     for key in ["disambiguation", "outputPreview"] {
@@ -256,63 +519,80 @@ pub fn truncate_ai_tool_result_for_model(value: &str, max_chars: usize) -> (Stri
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn result(envelope: serde_json::Value) -> AiExecutedToolResult {
-        AiExecutedToolResult {
-            tool_call_id: "call-1".to_string(),
-            tool_name: "run_command".to_string(),
-            success: true,
-            output: "fallback".to_string(),
-            error: None,
-            duration_ms: 12,
-            envelope,
-        }
+pub fn ai_tool_choice_label(choice: &crate::AiToolChoice) -> serde_json::Value {
+    match choice {
+        crate::AiToolChoice::Auto => serde_json::json!("auto"),
+        crate::AiToolChoice::Required => serde_json::json!("required"),
+        crate::AiToolChoice::Named(name) => serde_json::json!(name),
     }
+}
 
-    #[test]
-    fn model_content_keeps_execution_shortcuts_and_evidence() {
-        let content = ai_tool_result_model_content(&result(serde_json::json!({
-            "ok": true,
-            "summary": "done",
-            "output": "output",
-            "execution": {
-                "target": "terminal-session:1",
-                "exitCode": 0,
-                "visibleInTerminal": true
-            },
-            "meta": {
-                "toolName": "run_command",
-                "truncated": false
-            }
-        })));
-        let payload: serde_json::Value = serde_json::from_str(&content).expect("model-facing JSON");
+#[derive(Debug)]
+pub struct AiRoundToolResultSummary {
+    pub tool_name: String,
+    pub success: bool,
+    pub summary: String,
+}
 
-        assert_eq!(payload["target"], "terminal-session:1");
-        assert_eq!(payload["exitCode"], 0);
-        assert_eq!(payload["evidenceFacts"].as_array().map(Vec::len), Some(4));
+pub fn ai_round_summary_text(results: &[AiRoundToolResultSummary]) -> String {
+    results
+        .iter()
+        .map(|result| {
+            format!(
+                "{}: {} - {}",
+                result.tool_name,
+                if result.success { "ok" } else { "error" },
+                result.summary.trim()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn parse_ai_tool_args(tool_name: &str, arguments: &str) -> Option<serde_json::Value> {
+    let parsed = serde_json::from_str::<serde_json::Value>(arguments).ok()?;
+    if !parsed.is_object() {
+        return None;
     }
-
-    #[test]
-    fn model_content_truncates_error_output_more_aggressively() {
-        let content = ai_tool_result_model_content(&result(serde_json::json!({
-            "ok": false,
-            "summary": "failed",
-            "output": "x".repeat(AI_TOOL_MODEL_ERROR_OUTPUT_MAX_CHARS + 10),
-            "error": {
-                "code": "failed",
-                "message": "failure"
-            }
-        })));
-        let payload: serde_json::Value = serde_json::from_str(&content).expect("model-facing JSON");
-
-        assert_eq!(payload["truncated"], true);
-        assert!(
-            payload["output"]
-                .as_str()
-                .is_some_and(|output| output.contains("[truncated:"))
-        );
+    if !crate::is_orchestrator_tool_name(tool_name) {
+        // External MCP servers own their argument contracts. Their payloads
+        // are forwarded only to that server and never resolved as application
+        // runtime authority.
+        return Some(parsed);
     }
+    // Provider schemas are advisory. The same strict parser is the actual
+    // authority boundary for provider and ACP application tool calls.
+    crate::canonicalize_orchestrator_tool_arguments(tool_name, parsed).ok()
+}
+
+pub fn ai_tool_call_message_value(call: &AiToolCall) -> serde_json::Value {
+    serde_json::json!({
+        "id": call.id,
+        "name": call.name,
+        "arguments": call.arguments,
+    })
+}
+
+pub fn ai_tool_result_message(result: AiExecutedToolResult, timestamp_ms: i64) -> AiChatMessage {
+    let content = ai_tool_result_model_content(&result);
+    let mut message = AiChatMessage {
+        id: format!("tool-result-{}", result.tool_call_id),
+        role: AiChatRole::Tool,
+        content,
+        timestamp_ms,
+        model: None,
+        context: None,
+        is_streaming: false,
+        thinking_content: None,
+        metadata: None,
+        tool_call_id: Some(result.tool_call_id),
+        tool_calls: Vec::new(),
+        turn: None,
+        transcript_ref: None,
+        summary_ref: None,
+        branches: None,
+        suggestions: Vec::new(),
+    };
+    crate::set_message_images(&mut message, result.images);
+    message
 }

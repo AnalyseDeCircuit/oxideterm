@@ -96,7 +96,6 @@ actions!(
 );
 
 fn main() {
-    oxideterm_acp_adapter::run_from_env_if_requested();
     let native_launch_args = native_launch_args().unwrap_or_else(|error| {
         eprintln!("failed to read native connection launch argument: {error}");
         std::process::exit(2);
@@ -155,19 +154,26 @@ fn main() {
         .as_ref()
         .map(|store| store.settings().clone())
         .unwrap_or_default();
-    if startup_launch.is_some()
-        && handoff_launch.is_none()
+    if startup_launch.as_ref().is_some_and(|launch| {
+        !matches!(
+            launch,
+            oxideterm_ssh_launch::NativeConnectionLaunch::Local(_)
+        )
+    }) && handoff_launch.is_none()
         && !startup_settings.general.external_connection_uris_enabled
     {
         // A disabled external URI must not open an unrelated workspace window.
         return;
     }
     let native_connection_launch = handoff_launch.or_else(|| {
-        startup_settings
-            .general
-            .external_connection_uris_enabled
-            .then_some(startup_launch)
-            .flatten()
+        startup_launch
+            .filter(|launch| {
+                matches!(
+                    launch,
+                    oxideterm_ssh_launch::NativeConnectionLaunch::Local(_)
+                ) || startup_settings.general.external_connection_uris_enabled
+            })
+            .map(Into::into)
     });
     let _log_guard = match logging::init_file_logging(
         &startup_settings,
@@ -205,7 +211,7 @@ fn main() {
             && !launches.is_empty()
             && let Err(error) = open_primary_window(
                 cx,
-                Some(launches.remove(0)),
+                Some(launches.remove(0).into()),
                 desktop_presence_menu_from_settings(),
                 Some(url_event_receiver.clone()),
                 SettingsStore::load_default()
@@ -267,6 +273,8 @@ fn main() {
         }
         cx.activate(true);
         cx.on_action(quit);
+        #[cfg(target_os = "macos")]
+        platform::install_window_actions(cx);
         cx.bind_keys(platform::app_key_bindings(&startup_settings));
         keybindings::install_context_keybindings(&startup_settings.keybindings.overrides, cx);
         cx.set_menus(platform::app_menus(&startup_settings));
@@ -325,7 +333,7 @@ fn confirm_update_after_initial_workspace() -> std::io::Result<()> {
 
 fn open_main_workspace_window(
     cx: &mut App,
-    native_connection_launch: Option<oxideterm_ssh_launch::NativeConnectionLaunch>,
+    native_connection_launch: Option<oxideterm_ssh_launch::NativeConnectionHandoff>,
     desktop_presence_menu: oxideterm_desktop_presence::DesktopPresenceMenu,
     single_instance_rx: Option<single_instance::SingleInstanceReceiver>,
     window_ui: WindowUiState,
@@ -361,7 +369,7 @@ fn open_main_workspace_window(
             });
             if let Some(launch) = native_connection_launch
                 && let Err(error) = session.update(cx, |session, cx| {
-                    session.open_native_connection_launch(launch, window, cx)
+                    session.open_native_connection_handoff(launch, window, cx)
                 })
             {
                 eprintln!("failed to open native connection launch: {error}");
@@ -371,9 +379,9 @@ fn open_main_workspace_window(
                 window,
                 cx,
                 move |_window, cx| {
-                    close_session.update(cx, |workspace, cx| {
-                        !workspace.guard_dirty_knowledge_app_quit(cx)
-                    })
+                    close_session
+                        .update(cx, |workspace, cx| workspace.request_application_quit(cx));
+                    false
                 },
             );
             cx.new(|cx| WorkspaceWindowShell::new(session, window, cx))
@@ -384,7 +392,7 @@ fn open_main_workspace_window(
 
 fn open_primary_window(
     cx: &mut App,
-    native_connection_launch: Option<oxideterm_ssh_launch::NativeConnectionLaunch>,
+    native_connection_launch: Option<oxideterm_ssh_launch::NativeConnectionHandoff>,
     desktop_presence_menu: oxideterm_desktop_presence::DesktopPresenceMenu,
     single_instance_rx: Option<single_instance::SingleInstanceReceiver>,
     settings: oxideterm_settings::PersistedSettings,
@@ -424,6 +432,16 @@ fn native_launch_args() -> Result<NativeLaunchArgs, String> {
     let mut connection_launch = None;
     let default_username = whoami::username();
     while let Some(arg) = args.next() {
+        if arg == "--local-launch-stdin" {
+            if handoff_path.is_some() || connection_launch.is_some() {
+                return Err("only one native launch may be supplied".into());
+            }
+            connection_launch = Some(oxideterm_ssh_launch::NativeConnectionLaunch::Local(
+                oxideterm_ssh_launch::LocalTerminalLaunch::read_from(std::io::stdin().lock())
+                    .map_err(str::to_owned)?,
+            ));
+            continue;
+        }
         if arg == "--ssh-launch-file" || arg == "--connection-launch-file" {
             if handoff_path.is_some() || connection_launch.is_some() {
                 return Err("only one native connection launch may be supplied".to_string());
@@ -467,7 +485,18 @@ fn looks_like_connection_uri(value: &str) -> bool {
 }
 
 fn quit(_: &Quit, cx: &mut App) {
-    workspace::request_app_quit(cx);
+    cx.defer(|cx| {
+        let session = cx.windows().into_iter().find_map(|window| {
+            window
+                .downcast::<WorkspaceWindowShell>()
+                .and_then(|window| window.read(cx).ok().map(|shell| shell.session_entity()))
+        });
+        if let Some(session) = session {
+            session.update(cx, |workspace, cx| workspace.request_application_quit(cx));
+        } else {
+            workspace::request_app_quit(cx);
+        }
+    });
 }
 
 fn desktop_presence_menu(i18n: &I18n) -> oxideterm_desktop_presence::DesktopPresenceMenu {

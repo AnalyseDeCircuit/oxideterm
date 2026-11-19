@@ -15,6 +15,7 @@ use tracing::{debug, info, warn};
 use crate::{RemoteRelayDisposition, SftpError};
 
 const REMOTE_RELAY_PROGRESS_VERSION: u8 = 1;
+const PROGRESS_PAGE_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteRelayProgressContext {
@@ -241,6 +242,42 @@ pub trait ProgressStore: Send + Sync {
     async fn delete_for_session(&self, session_id: &str) -> Result<(), SftpError>;
 }
 
+pub async fn list_incomplete_browser_transfers(
+    store: &dyn ProgressStore,
+    connection_id: &str,
+    relay_endpoint: Option<&str>,
+) -> Result<Vec<StoredTransferProgress>, SftpError> {
+    let mut transfers = store.list_incomplete(connection_id).await?;
+    if let Some(endpoint_id) = relay_endpoint {
+        // Relay progress is saved under its profile, not either connection generation.
+        for progress in store.list_all_incomplete().await? {
+            if progress
+                .remote_relay
+                .as_ref()
+                .is_some_and(|relay| relay.contains_endpoint(endpoint_id))
+                && !transfers
+                    .iter()
+                    .any(|item| item.transfer_id == progress.transfer_id)
+            {
+                transfers.push(progress);
+            }
+        }
+    }
+    Ok(transfers)
+}
+
+pub async fn update_stored_transfer_progress(
+    store: &dyn ProgressStore,
+    transfer_id: &str,
+    update: impl FnOnce(&mut StoredTransferProgress),
+) -> Result<(), SftpError> {
+    if let Some(mut progress) = store.load(transfer_id).await? {
+        update(&mut progress);
+        store.save(&progress).await?;
+    }
+    Ok(())
+}
+
 pub struct DummyProgressStore;
 
 #[async_trait]
@@ -361,7 +398,9 @@ impl RedbProgressStore {
             })?;
         }
         info!("Creating SFTP progress store at: {:?}", db_path);
-        let db = redb::Database::create(db_path)
+        let db = redb::Database::builder()
+            .set_cache_size(PROGRESS_PAGE_CACHE_BYTES)
+            .create(db_path)
             .map(Arc::new)
             .map_err(|error| {
                 SftpError::StorageError(format!("Failed to create progress database: {error}"))
@@ -838,7 +877,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_progress_defaults_to_a_non_relay_transfer() {
+    fn legacy_progress_defaults_to_sftp_without_relay_metadata() {
         let progress: StoredTransferProgress = serde_json::from_value(serde_json::json!({
             "transfer_id": "legacy-transfer",
             "transfer_type": "Download",
@@ -854,6 +893,7 @@ mod tests {
         .expect("deserialize legacy progress");
 
         assert!(progress.remote_relay.is_none());
+        assert_eq!(progress.protocol, TransferProtocol::Sftp);
     }
 
     #[test]

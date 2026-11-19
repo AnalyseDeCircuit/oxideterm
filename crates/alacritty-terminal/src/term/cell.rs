@@ -9,6 +9,9 @@ use crate::grid::{self, GridCell};
 use crate::index::Column;
 use crate::vte::ansi::{Color, Hyperlink as VteHyperlink, NamedColor};
 
+mod history;
+pub use history::{CellRef, PackedHistory};
+
 bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -38,6 +41,10 @@ bitflags! {
 
 /// Counter for hyperlinks without explicit ID.
 static HYPERLINK_ID_SUFFIX: AtomicU32 = AtomicU32::new(0);
+
+// Combining input does not advance the cursor, so neither screen size nor the
+// scrollback limit bounds its allocation. Retain the first 1 KiB of scalars.
+const MAX_ZEROWIDTH_CHARS: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -162,6 +169,13 @@ impl Cell {
     /// Write a new zerowidth character to this cell.
     #[inline]
     pub fn push_zerowidth(&mut self, character: char) {
+        if self
+            .extra
+            .as_ref()
+            .is_some_and(|extra| extra.zerowidth.len() >= MAX_ZEROWIDTH_CHARS)
+        {
+            return;
+        }
         let extra = self.extra.get_or_insert(Default::default());
         Arc::make_mut(extra).zerowidth.push(character);
     }
@@ -222,6 +236,12 @@ impl Cell {
 }
 
 impl GridCell for Cell {
+    type View<'a> = CellRef<'a>;
+    type History = PackedHistory;
+    #[inline]
+    fn view(&self) -> CellRef<'_> {
+        CellRef { c: self.c, fg: self.fg, bg: self.bg, flags: self.flags, extra: self.extra.as_ref() }
+    }
     #[inline]
     fn is_empty(&self) -> bool {
         (self.c == ' ' || self.c == '\t')
@@ -271,11 +291,11 @@ impl LineLength for grid::Row<Cell> {
     fn line_length(&self) -> Column {
         let mut length = Column(0);
 
-        if self[Column(self.len() - 1)].flags.contains(Flags::WRAPLINE) {
+        if self.cell(Column(self.len() - 1)).flags.contains(Flags::WRAPLINE) {
             return Column(self.len());
         }
 
-        for (index, cell) in self[..].iter().rev().enumerate() {
+        for (index, cell) in self.iter().rev().enumerate() {
             if cell.c != ' '
                 || cell.extra.as_ref().map(|extra| extra.zerowidth.is_empty()) == Some(false)
             {
@@ -307,9 +327,25 @@ mod tests {
     }
 
     #[test]
+    fn combining_input_is_bounded_without_changing_shared_cells() {
+        let mut cell = Cell { c: 'e', ..Cell::default() };
+        cell.push_zerowidth('\u{301}');
+        let previous = cell.clone();
+        for _ in 0..4096 {
+            cell.push_zerowidth('\u{308}');
+        }
+        let expected: Vec<_> = std::iter::once('\u{301}')
+            .chain(std::iter::repeat_n('\u{308}', 255))
+            .collect();
+        assert_eq!(cell.zerowidth(), Some(expected.as_slice()));
+        assert_eq!(previous.zerowidth(), Some(&['\u{301}'][..]));
+        assert_eq!(cell.c, 'e');
+    }
+
+    #[test]
     fn line_length_works() {
         let mut row = Row::<Cell>::new(10);
-        row[Column(5)].c = 'a';
+        row.cell_mut(Column(5)).c = 'a';
 
         assert_eq!(row.line_length(), Column(6));
     }
@@ -317,7 +353,7 @@ mod tests {
     #[test]
     fn line_length_works_with_wrapline() {
         let mut row = Row::<Cell>::new(10);
-        row[Column(9)].flags.insert(super::Flags::WRAPLINE);
+        row.cell_mut(Column(9)).flags.insert(super::Flags::WRAPLINE);
 
         assert_eq!(row.line_length(), Column(10));
     }

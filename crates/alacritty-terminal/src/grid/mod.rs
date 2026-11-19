@@ -11,15 +11,20 @@ use crate::term::cell::{Flags, ResetDiscriminant};
 use crate::vte::ansi::{CharsetIndex, StandardCharset};
 
 pub mod resize;
+mod history;
 mod row;
 mod storage;
 #[cfg(test)]
 mod tests;
 
 pub use self::row::Row;
+pub use self::history::{CellView, HistoryCursor, HistoryStorage};
 use self::storage::Storage;
 
-pub trait GridCell: Sized {
+pub trait GridCell: Sized + Clone + PartialEq + std::fmt::Debug {
+    type View<'a>: CellView<Self> where Self: 'a;
+    type History: HistoryStorage<Self>;
+    fn view(&self) -> Self::View<'_>;
     /// Check if the cell contains any content.
     fn is_empty(&self) -> bool;
 
@@ -107,7 +112,7 @@ pub enum Scroll {
 /// ```
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct Grid<T> {
+pub struct Grid<T: GridCell> {
     /// Current cursor for writing data.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub cursor: Cursor<T>,
@@ -139,14 +144,21 @@ pub struct Grid<T> {
     /// Rows evicted by scrolling, independent of the bounded history size.
     #[cfg_attr(feature = "serde", serde(skip))]
     scrolled_out_lines: usize,
+    // Independent of viewport damage: read-only history observers never consume this state.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    history_revision: u64,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    history_cleared: u64,
 }
 
-impl<T: GridCell + Default + PartialEq> Grid<T> {
+impl<T: GridCell + Default> Grid<T> {
     pub fn new(lines: usize, columns: usize, max_scroll_limit: usize) -> Grid<T> {
         Grid {
             raw: Storage::with_capacity(lines, columns),
             max_scroll_limit,
             scrolled_out_lines: 0,
+            history_revision: 0,
+            history_cleared: 0,
             display_offset: 0,
             saved_cursor: Cursor::default(),
             cursor: Cursor::default(),
@@ -157,8 +169,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
     /// Update the size of the scrollback history.
     pub fn update_history(&mut self, history_size: usize) {
+        self.history_revision = self.history_revision.wrapping_add(1);
         let current_history_size = self.history_size();
         if current_history_size > history_size {
+            self.scrolled_out_lines = self.scrolled_out_lines
+                .wrapping_add(current_history_size - history_size);
             self.raw.shrink_lines(current_history_size - history_size);
         }
         self.display_offset = min(self.display_offset, history_size);
@@ -178,7 +193,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     }
 
     fn increase_scroll_limit(&mut self, count: usize) {
-        let count = min(count, self.max_scroll_limit - self.history_size());
+        let count = min(count, self.max_scroll_limit.saturating_sub(self.history_size()));
         if count != 0 {
             self.raw.initialize(count, self.columns);
         }
@@ -198,6 +213,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         T: ResetDiscriminant<D>,
         D: PartialEq,
     {
+        self.history_revision = self.history_revision.wrapping_add(1);
+        if positions != 0 {
+            // Downward rotation discards the region's bottom rows instead of retaining them.
+            self.history_cleared = self.history_cleared.wrapping_add(1);
+        }
         // When rotating the entire region, just reset everything.
         if region.end - region.start <= positions {
             for i in (region.start.0..region.end.0).map(Line::from) {
@@ -259,6 +279,28 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         T: ResetDiscriminant<D>,
         D: PartialEq,
     {
+        self.history_revision = self.history_revision.wrapping_add(1);
+        // Reflow may temporarily exceed the row limit. Reclaim excess rows when scrolling
+        // moves content into history, counting every eviction for command anchors.
+        if region.start == 0 && positions != 0 {
+            let excess = self.history_size().saturating_sub(self.max_scroll_limit);
+            self.decrease_scroll_limit(excess);
+            self.scrolled_out_lines = self.scrolled_out_lines.wrapping_add(excess);
+        }
+
+        self.scroll_up_region(region, positions);
+    }
+
+    // Resize rotates rows without ending the temporary reflow allowance.
+    fn scroll_up_region<D>(&mut self, region: &Range<Line>, positions: usize)
+    where
+        T: ResetDiscriminant<D>,
+        D: PartialEq,
+    {
+        if positions != 0 && region.start != 0 {
+            // A partial region cannot move its discarded top rows into scrollback.
+            self.history_cleared = self.history_cleared.wrapping_add(1);
+        }
         // When rotating the entire region with fixed lines at the top, just reset everything.
         if region.end - region.start <= positions && region.start != 0 {
             for i in (region.start.0..region.end.0).map(Line::from) {
@@ -268,15 +310,22 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             return;
         }
 
-        // Update display offset when not pinned to active area.
+        // Update display offset when not pinned to active area. Reflow can leave history above
+        // the configured limit, so never clamp the viewport below the lines that exist.
         if self.display_offset != 0 {
-            self.display_offset = min(self.display_offset + positions, self.max_scroll_limit);
+            let limit = max(self.max_scroll_limit, self.history_size());
+            self.display_offset = min(self.display_offset + positions, limit);
         }
 
         // Only rotate the entire history if the active region starts at the top.
         if region.start == 0 {
+            // Wide-character repair may have expanded the immediately preceding history row.
+            // Recompact it before it moves deeper into history, without scanning older rows.
+            if self.history_size() != 0 {
+                drop(self.raw[Line(-1)].compact());
+            }
             // Create scrollback for the new lines.
-            let history_available = self.max_scroll_limit - self.history_size();
+            let history_available = self.max_scroll_limit.saturating_sub(self.history_size());
             self.scrolled_out_lines = self
                 .scrolled_out_lines
                 .wrapping_add(positions.saturating_sub(history_available));
@@ -311,15 +360,24 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         // Ensure all new lines are fully cleared.
         for i in (region.end.0 - positions as i32..region.end.0).map(Line::from) {
+            // Compact only rows crossing into retained history. Hand their dense allocations
+            // directly to the exposed screen rows instead of reallocating full rows per scroll.
+            let history_line = i - region.end.0;
+            if region.start == 0 && history_line >= self.topmost_line() {
+                self.raw.compact_history(history_line, i, &self.cursor.template);
+                continue;
+            }
             self.raw[i].reset(&self.cursor.template);
         }
     }
 
-    pub fn clear_viewport<D>(&mut self)
+    pub fn clear_viewport<D>(&mut self) -> usize
     where
         T: ResetDiscriminant<D>,
         D: PartialEq,
     {
+        self.history_revision = self.history_revision.wrapping_add(1);
+        // Preserve cleared screen rows in scrollback; scroll_up reports any actual eviction.
         // Determine how many lines to scroll up by.
         let end = Point::new(Line(self.lines as i32 - 1), Column(self.columns()));
         let mut iter = self.iter_from(end);
@@ -339,6 +397,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         for line in (0..(self.lines - positions)).map(Line::from) {
             self.raw[line].reset(&self.cursor.template);
         }
+        positions
     }
 
     /// Completely reset the grid state.
@@ -347,6 +406,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         T: ResetDiscriminant<D>,
         D: PartialEq,
     {
+        self.history_revision = self.history_revision.wrapping_add(1);
         self.clear_history();
 
         self.saved_cursor = Cursor::default();
@@ -361,7 +421,15 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     }
 }
 
-impl<T> Grid<T> {
+impl<T: GridCell> Grid<T> {
+    pub fn history_revision(&self) -> u64 {
+        self.history_revision
+    }
+
+    pub fn history_cleared(&self) -> u64 {
+        self.history_cleared
+    }
+
     pub fn scrolled_out_lines(&self) -> usize {
         self.scrolled_out_lines
     }
@@ -372,6 +440,8 @@ impl<T> Grid<T> {
         T: ResetDiscriminant<D> + GridCell + Default,
         D: PartialEq,
     {
+        self.history_revision = self.history_revision.wrapping_add(1);
+        self.history_cleared = self.history_cleared.wrapping_add(1);
         let start = match bounds.start_bound() {
             Bound::Included(line) => *line,
             Bound::Excluded(line) => *line + 1,
@@ -394,6 +464,8 @@ impl<T> Grid<T> {
 
     #[inline]
     pub fn clear_history(&mut self) {
+        self.history_revision = self.history_revision.wrapping_add(1);
+        self.history_cleared = self.history_cleared.wrapping_add(1);
         // Explicitly purge all lines from history.
         self.raw.shrink_lines(self.history_size());
 
@@ -411,7 +483,7 @@ impl<T> Grid<T> {
         self.truncate();
 
         // Initialize everything with empty new lines.
-        self.raw.initialize(self.max_scroll_limit - self.history_size(), self.columns);
+        self.raw.initialize(self.max_scroll_limit.saturating_sub(self.history_size()), self.columns);
     }
 
     /// This is used only for truncating before saving ref-tests.
@@ -424,7 +496,7 @@ impl<T> Grid<T> {
     #[inline]
     pub fn iter_from(&self, point: Point) -> GridIterator<'_, T> {
         let end = Point::new(self.bottommost_line(), self.last_column());
-        GridIterator { grid: self, point, end }
+        GridIterator { grid: self, point, end, cursor: HistoryCursor::default(), cached: None }
     }
 
     /// Iterate over all visible cells.
@@ -438,7 +510,7 @@ impl<T> Grid<T> {
         let end_line = min(start.line + self.screen_lines(), self.bottommost_line());
         let end = Point::new(end_line, last_column);
 
-        GridIterator { grid: self, point: start, end }
+        GridIterator { grid: self, point: start, end, cursor: HistoryCursor::default(), cached: None }
     }
 
     #[inline]
@@ -447,13 +519,13 @@ impl<T> Grid<T> {
     }
 
     #[inline]
-    pub fn cursor_cell(&mut self) -> &mut T {
+    pub fn cursor_cell(&mut self) -> &mut T where T: Clone {
         let point = self.cursor.point;
-        &mut self[point.line][point.column]
+        self[point.line].cell_mut(point.column)
     }
 }
 
-impl<T: PartialEq> PartialEq for Grid<T> {
+impl<T: GridCell> PartialEq for Grid<T> {
     fn eq(&self, other: &Self) -> bool {
         // Compare struct fields and check result of grid comparison.
         self.raw.eq(&other.raw)
@@ -463,7 +535,7 @@ impl<T: PartialEq> PartialEq for Grid<T> {
     }
 }
 
-impl<T> Index<Line> for Grid<T> {
+impl<T: GridCell> Index<Line> for Grid<T> {
     type Output = Row<T>;
 
     #[inline]
@@ -472,26 +544,22 @@ impl<T> Index<Line> for Grid<T> {
     }
 }
 
-impl<T> IndexMut<Line> for Grid<T> {
+impl<T: GridCell> IndexMut<Line> for Grid<T> {
     #[inline]
     fn index_mut(&mut self, index: Line) -> &mut Row<T> {
+        self.history_revision = self.history_revision.wrapping_add(1);
         &mut self.raw[index]
     }
 }
 
-impl<T> Index<Point> for Grid<T> {
-    type Output = T;
-
+impl<T: GridCell> Grid<T> {
     #[inline]
-    fn index(&self, point: Point) -> &T {
-        &self[point.line][point.column]
+    pub fn cell(&self, point: Point) -> T::View<'_> {
+        self[point.line].cell(point.column)
     }
-}
-
-impl<T> IndexMut<Point> for Grid<T> {
     #[inline]
-    fn index_mut(&mut self, point: Point) -> &mut T {
-        &mut self[point.line][point.column]
+    pub fn cell_mut(&mut self, point: Point) -> &mut T {
+        self[point.line].cell_mut(point.column)
     }
 }
 
@@ -531,7 +599,7 @@ pub trait Dimensions {
     }
 }
 
-impl<G> Dimensions for Grid<G> {
+impl<G: GridCell> Dimensions for Grid<G> {
     #[inline]
     fn total_lines(&self) -> usize {
         self.raw.len()
@@ -579,7 +647,7 @@ impl<T> Deref for Indexed<T> {
 }
 
 /// Grid cell iterator.
-pub struct GridIterator<'a, T> {
+pub struct GridIterator<'a, T: GridCell> {
     /// Immutable grid reference.
     grid: &'a Grid<T>,
 
@@ -588,23 +656,29 @@ pub struct GridIterator<'a, T> {
 
     /// Last cell included in the iterator.
     end: Point,
+    cursor: HistoryCursor,
+    cached: Option<T::View<'a>>,
 }
 
-impl<'a, T> GridIterator<'a, T> {
+impl<'a, T: GridCell> GridIterator<'a, T> {
     /// Current iterator position.
     pub fn point(&self) -> Point {
         self.point
     }
 
     /// Cell at the current iterator position.
-    pub fn cell(&self) -> &'a T {
-        &self.grid[self.point]
+    #[inline]
+    pub fn cell(&self) -> T::View<'a> {
+        if let Some(cell) = self.cached { return cell; }
+        let mut cursor = self.cursor;
+        self.grid[self.point.line].cell_with_cursor(self.point.column, &mut cursor)
     }
 }
 
-impl<'a, T> Iterator for GridIterator<'a, T> {
-    type Item = Indexed<&'a T>;
+impl<'a, T: GridCell> Iterator for GridIterator<'a, T> {
+    type Item = Indexed<T::View<'a>>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         // Stop once we've reached the end of the grid.
         if self.point >= self.end {
@@ -615,11 +689,14 @@ impl<'a, T> Iterator for GridIterator<'a, T> {
             Point { column, .. } if column >= self.grid.last_column() => {
                 self.point.column = Column(0);
                 self.point.line += 1;
+                self.cursor = HistoryCursor::default();
             },
             _ => self.point.column += Column(1),
         }
 
-        Some(Indexed { cell: &self.grid[self.point], point: self.point })
+        let cell = self.grid[self.point.line].cell_with_cursor(self.point.column, &mut self.cursor);
+        self.cached = Some(cell);
+        Some(Indexed { cell, point: self.point })
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -646,7 +723,8 @@ pub trait BidirectionalIterator: Iterator {
     fn prev(&mut self) -> Option<Self::Item>;
 }
 
-impl<T> BidirectionalIterator for GridIterator<'_, T> {
+impl<T: GridCell> BidirectionalIterator for GridIterator<'_, T> {
+    #[inline]
     fn prev(&mut self) -> Option<Self::Item> {
         let topmost_line = self.grid.topmost_line();
         let last_column = self.grid.last_column();
@@ -660,10 +738,13 @@ impl<T> BidirectionalIterator for GridIterator<'_, T> {
             Point { column: Column(0), .. } => {
                 self.point.column = last_column;
                 self.point.line -= 1;
+                self.cursor = HistoryCursor::default();
             },
             _ => self.point.column -= Column(1),
         }
 
-        Some(Indexed { cell: &self.grid[self.point], point: self.point })
+        let cell = self.grid[self.point.line].cell_with_cursor(self.point.column, &mut self.cursor);
+        self.cached = Some(cell);
+        Some(Indexed { cell, point: self.point })
     }
 }

@@ -23,37 +23,6 @@ const REMOTE_DESKTOP_TUNNEL_DESCRIPTION_PREFIX: &str =
     "__oxideterm_internal_remote_desktop_tunnel_v1__:";
 const WORKSPACE_SESSION_SERVICE_SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(5);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::workspace) enum ForwardingQuickAction {
-    Jupyter,
-    Tensorboard,
-    Vscode,
-}
-
-pub(in crate::workspace) enum ForwardingRuntimeOperation {
-    Create {
-        rule: ForwardRule,
-        check_health: bool,
-    },
-    Update {
-        forward_id: String,
-        update: ForwardUpdate,
-    },
-    Delete {
-        forward_id: String,
-    },
-    Stop {
-        forward_id: String,
-    },
-    Restart {
-        forward_id: String,
-    },
-    Quick {
-        action: ForwardingQuickAction,
-        port: u16,
-    },
-}
-
 pub(in crate::workspace) struct ReconnectForwardRestoreRequest {
     pub(in crate::workspace) root_node_id: NodeId,
     pub(in crate::workspace) snapshots: Vec<ReconnectForwardRuleSnapshot>,
@@ -61,12 +30,6 @@ pub(in crate::workspace) struct ReconnectForwardRestoreRequest {
     pub(in crate::workspace) owner_connection_ids: HashMap<String, Option<String>>,
     pub(in crate::workspace) cancellation: Arc<AtomicBool>,
     pub(in crate::workspace) job_id: String,
-}
-
-#[derive(Clone, Default, Eq, PartialEq)]
-pub(super) struct ForwardingRuntimeSnapshot {
-    pub(super) rules: Vec<ForwardRule>,
-    pub(super) stats_by_forward_id: HashMap<String, ForwardStats>,
 }
 
 pub(in crate::workspace) struct PublicMcpForwardMutation {
@@ -81,7 +44,13 @@ struct ForwardingBindingState {
 
 #[derive(Default)]
 struct RemoteDesktopTunnelState {
-    leases: HashMap<String, (NodeId, String)>,
+    leases: HashMap<String, RemoteDesktopTunnelBinding>,
+}
+
+struct RemoteDesktopTunnelBinding {
+    node_id: NodeId,
+    forward_id: String,
+    audit: Option<oxideterm_audit::AuditContext>,
 }
 
 impl ForwardingBindingState {
@@ -154,6 +123,7 @@ pub(in crate::workspace) struct ForwardingRuntimeService {
     single_channel_forwarding_error: Arc<String>,
     bindings: Arc<Mutex<ForwardingBindingState>>,
     remote_desktop_tunnels: Arc<Mutex<RemoteDesktopTunnelState>>,
+    suppressed_tunnel_restores: Arc<Mutex<HashSet<String>>>,
 }
 
 impl ForwardingRuntimeService {
@@ -172,11 +142,12 @@ impl ForwardingRuntimeService {
             single_channel_forwarding_error: Arc::new(single_channel_forwarding_error),
             bindings: Arc::new(Mutex::new(ForwardingBindingState::default())),
             remote_desktop_tunnels: Arc::new(Mutex::new(RemoteDesktopTunnelState::default())),
+            suppressed_tunnel_restores: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
     #[cfg(test)]
-    pub(super) fn test_fixture() -> Self {
+    pub(in crate::workspace) fn test_fixture() -> Self {
         let ssh_registry = SshConnectionRegistry::new(ConnectionPoolConfig::default());
         let node_router = NodeRouter::new(ssh_registry.clone());
         let task_runtime = Arc::new(
@@ -196,6 +167,104 @@ impl ForwardingRuntimeService {
 
     pub(in crate::workspace) fn registry(&self) -> &ForwardingRegistry {
         &self.registry
+    }
+
+    pub(in crate::workspace) fn set_tunnel_start_requested(&self, id: &str, running: bool) {
+        let mut stopped = self
+            .suppressed_tunnel_restores
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if running {
+            stopped.remove(id);
+        } else {
+            stopped.insert(id.to_string());
+        }
+    }
+
+    fn tunnel_restore_allowed(&self, id: &str) -> bool {
+        !self
+            .suppressed_tunnel_restores
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(id)
+    }
+
+    fn persist_started_rule(
+        &self,
+        session: &str,
+        owner: Option<String>,
+        rule: ForwardRule,
+    ) -> Result<bool, String> {
+        // Serialize the final durable write with a user's stop/delete intent.
+        // A reconnect snapshot captured earlier cannot recreate the saved entry.
+        let stopped = self
+            .suppressed_tunnel_restores
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if stopped.contains(&rule.id) {
+            return Ok(false);
+        }
+        self.persist_rule(session, owner, rule)?;
+        Ok(true)
+    }
+
+    pub(in crate::workspace) async fn stop_saved_tunnel(
+        &self,
+        id: &str,
+        delete: bool,
+    ) -> Result<(), String> {
+        self.set_tunnel_start_requested(id, false);
+        // Stopping a saved entry must not connect its host or disturb sibling consumers.
+        for session in self.registry.session_ids() {
+            if let Some(manager) = self.registry.get(&session)
+                && manager.has_rule(id)
+            {
+                if delete {
+                    manager
+                        .delete_forward(id)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                } else {
+                    manager.stop_forward(id).await.map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        if delete {
+            self.registry
+                .delete_persisted_forward(id)
+                .map_err(|e| e.to_string())
+        } else if self
+            .registry
+            .list_all_saved_forwards()
+            .iter()
+            .any(|rule| rule.id == id)
+        {
+            self.registry
+                .update_auto_start(id, false)
+                .map_err(|e| e.to_string())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(in crate::workspace) async fn start_saved_tunnel(
+        &self,
+        node: NodeId,
+        owner: String,
+        id: String,
+    ) -> Result<(), String> {
+        if !self.tunnel_restore_allowed(&id) {
+            return Ok(());
+        }
+        let (binding, result) = self
+            .execute_operation(
+                node,
+                Some(owner),
+                ForwardingRuntimeOperation::Restart { forward_id: id },
+            )
+            .await;
+        self.remember_binding(binding, false);
+        result
     }
 
     async fn shutdown_session_runtime(
@@ -297,9 +366,14 @@ impl ForwardingRuntimeService {
             .create_forward_with_health_check(rule, true)
             .await
             .map_err(|error| error.to_string())?;
-        self.remote_desktop_tunnel_state()
-            .leases
-            .insert(lease_id, (node_id.clone(), rule.id.clone()));
+        self.remote_desktop_tunnel_state().leases.insert(
+            lease_id,
+            RemoteDesktopTunnelBinding {
+                node_id: node_id.clone(),
+                forward_id: rule.id.clone(),
+                audit: oxideterm_audit::AuditContext::current_request(),
+            },
+        );
         Ok(RemoteDesktopEndpoint::new(
             rule.bind_address,
             rule.bind_port,
@@ -307,19 +381,20 @@ impl ForwardingRuntimeService {
     }
 
     pub(in crate::workspace) fn close_remote_desktop_tunnel(&self, lease_id: String) {
-        let Some((node_id, forward_id)) =
-            self.remote_desktop_tunnel_state().leases.remove(&lease_id)
-        else {
+        let Some(binding) = self.remote_desktop_tunnel_state().leases.remove(&lease_id) else {
             return;
         };
         let service = self.clone();
-        self.task_runtime.spawn(async move {
-            if let Some(manager) = service.manager_for_node(&node_id) {
-                // The remote desktop lease owns only this hidden listener; the
-                // forwarding service and NodeRouter continue owning SSH liveness.
-                let _ = manager.delete_forward(&forward_id).await;
-            }
-        });
+        self.task_runtime
+            .spawn(oxideterm_audit::AuditContext::scope_optional(
+                binding.audit,
+                async move {
+                    if let Some(manager) = service.manager_for_node(&binding.node_id) {
+                        // The desktop lease owns this listener, not the shared SSH node.
+                        let _ = manager.delete_forward(&binding.forward_id).await;
+                    }
+                },
+            ));
     }
 
     pub(in crate::workspace) fn public_mcp_forward_is_persisted(&self, forward_id: &str) -> bool {
@@ -615,31 +690,70 @@ impl ForwardingRuntimeService {
     }
 
     pub(super) fn snapshot_for_node(&self, node_id: &NodeId) -> ForwardingRuntimeSnapshot {
-        let Some(manager) = self.manager_for_node(node_id) else {
-            return ForwardingRuntimeSnapshot::default();
-        };
+        let manager = self.manager_for_node(node_id);
         let hidden_forward_ids = self.remote_desktop_tunnel_forward_ids();
-        let rules = manager
-            .list_forwards()
+        let mut names = HashMap::new();
+        let mut rules: Vec<_> = self
+            .saved_records_for_node(node_id)
+            .into_iter()
+            .map(|saved| {
+                if let Some(profile) = saved.tunnel {
+                    names.insert(saved.rule.id.clone(), profile.name);
+                }
+                saved.rule
+            })
+            .collect();
+        // Runtime state wins, but a stopped saved rule does not need a live SSH manager.
+        for rule in manager.iter().flat_map(|manager| manager.list_forwards()) {
+            rules.retain(|saved| saved.id != rule.id);
+            rules.push(rule);
+        }
+        let mut rules = rules
             .into_iter()
             .filter(|rule| {
                 !hidden_forward_ids.contains(&rule.id)
                     && Self::remote_desktop_tunnel_lease_id(rule).is_none()
             })
             .collect::<Vec<_>>();
+        rules.sort_by(|left, right| left.id.cmp(&right.id));
         let stats_by_forward_id = rules
             .iter()
             .filter(|rule| matches!(rule.status, ForwardStatus::Active))
             .filter_map(|rule| {
                 manager
+                    .as_ref()?
                     .get_stats(&rule.id)
                     .ok()
                     .map(|stats| (rule.id.clone(), stats))
             })
             .collect();
         ForwardingRuntimeSnapshot {
+            names,
             rules,
             stats_by_forward_id,
+        }
+    }
+
+    fn saved_rules_for_node(&self, node_id: &NodeId) -> Vec<ForwardRule> {
+        self.saved_records_for_node(node_id)
+            .into_iter()
+            .map(|saved| saved.rule)
+            .collect()
+    }
+
+    fn saved_records_for_node(
+        &self,
+        node_id: &NodeId,
+    ) -> Vec<oxideterm_forwarding::PersistedForward> {
+        let owner = self
+            .node_router
+            .node_metadata(node_id)
+            .and_then(|node| node.origin.saved_connection_id().map(str::to_owned));
+        match owner {
+            Some(owner) => self.registry.load_owned_forwards(&owner),
+            None => self
+                .registry
+                .load_persisted_forwards(&Self::session_id_for_node(node_id)),
         }
     }
 
@@ -653,7 +767,7 @@ impl ForwardingRuntimeService {
         self.remote_desktop_tunnel_state()
             .leases
             .values()
-            .map(|(_, forward_id)| forward_id.clone())
+            .map(|binding| binding.forward_id.clone())
             .collect()
     }
 
@@ -678,7 +792,8 @@ impl ForwardingRuntimeService {
         let Some(binding) = state.leases.get_mut(lease_id) else {
             return false;
         };
-        *binding = (node_id, forward_id);
+        binding.node_id = node_id;
+        binding.forward_id = forward_id;
         true
     }
 
@@ -701,6 +816,22 @@ impl ForwardingRuntimeService {
         operation: ForwardingRuntimeOperation,
         worker_tx: delivery::ActiveDeliverySender<ForwardingWorkerResult>,
     ) {
+        let intent = match &operation {
+            ForwardingRuntimeOperation::Create { rule, .. } => Some((&rule.id, true)),
+            ForwardingRuntimeOperation::Restart { forward_id } => Some((forward_id, true)),
+            ForwardingRuntimeOperation::Stop { forward_id }
+            | ForwardingRuntimeOperation::Delete { forward_id } => Some((forward_id, false)),
+            _ => None,
+        };
+        if let Some((id, running)) = intent
+            && self
+                .registry
+                .list_all_saved_forwards()
+                .iter()
+                .any(|saved| &saved.id == id && saved.tunnel.is_some())
+        {
+            self.set_tunnel_start_requested(id, running);
+        }
         let service = self.clone();
         self.task_runtime.spawn(async move {
             let (binding, result) = service
@@ -761,6 +892,13 @@ impl ForwardingRuntimeService {
                         .registry
                         .restore_session(&session_id, resolved.handle)
                         .await;
+                    if let Some(manager) = service.registry.get(&session_id) {
+                        for rule in manager.list_forwards() {
+                            if !service.tunnel_restore_allowed(&rule.id) {
+                                let _ = manager.stop_forward(&rule.id).await;
+                            }
+                        }
+                    }
                     Some((session_id, connection_id, consumer))
                 }
                 Err(_) => None,
@@ -787,11 +925,11 @@ impl ForwardingRuntimeService {
             let mut restored = 0_u32;
             let mut failures = 0_u32;
             let mut failure_details = Vec::<String>::new();
-            let mut created_forwards = Vec::<(String, String)>::new();
+            let mut created_forwards = Vec::<(Arc<ForwardingManager>, String)>::new();
             let mut bindings = Vec::<(String, String, ConnectionConsumer)>::new();
             for entry in snapshots {
                 if !cancellation.load(Ordering::Acquire) {
-                    cleanup_reconnect_created_forwards(&service.registry, &created_forwards).await;
+                    cleanup_reconnect_created_forwards(&created_forwards).await;
                     release_reconnect_forward_bindings(&service.node_router, &bindings);
                     return;
                 }
@@ -829,7 +967,7 @@ impl ForwardingRuntimeService {
                     service
                         .node_router
                         .release_consumer(&resolved.connection_id, &consumer);
-                    cleanup_reconnect_created_forwards(&service.registry, &created_forwards).await;
+                    cleanup_reconnect_created_forwards(&created_forwards).await;
                     release_reconnect_forward_bindings(&service.node_router, &bindings);
                     return;
                 }
@@ -850,6 +988,9 @@ impl ForwardingRuntimeService {
                     .map(|rule| forward_restore_key_for_rule(&rule))
                     .collect::<HashSet<_>>();
                 for snapshot_rule in entry.rules {
+                    if !service.tunnel_restore_allowed(&snapshot_rule.id) {
+                        continue;
+                    }
                     let remote_desktop_lease_id = snapshot_rule
                         .description
                         .strip_prefix(REMOTE_DESKTOP_TUNNEL_DESCRIPTION_PREFIX)
@@ -869,8 +1010,7 @@ impl ForwardingRuntimeService {
                         continue;
                     }
                     if !cancellation.load(Ordering::Acquire) {
-                        cleanup_reconnect_created_forwards(&service.registry, &created_forwards)
-                            .await;
+                        cleanup_reconnect_created_forwards(&created_forwards).await;
                         release_reconnect_forward_bindings(&service.node_router, &bindings);
                         return;
                     }
@@ -885,6 +1025,10 @@ impl ForwardingRuntimeService {
                     };
                     match manager.create_forward_with_health_check(rule, true).await {
                         Ok(created) => {
+                            if !service.tunnel_restore_allowed(&created.id) {
+                                let _ = manager.delete_forward(&created.id).await;
+                                continue;
+                            }
                             live_keys.insert(forward_restore_key_for_rule(&created));
                             if let Some(lease_id) = remote_desktop_lease_id {
                                 if !service.restore_remote_desktop_tunnel_binding(
@@ -899,15 +1043,24 @@ impl ForwardingRuntimeService {
                                 owner_connection_ids.get(&entry.node_id).cloned().flatten()
                             {
                                 let created_id = created.id.clone();
-                                let _ = service.registry.sync_persisted_forward_rule(
-                                    &created_id,
+                                match service.persist_started_rule(
                                     &session_id,
                                     Some(owner_connection_id),
                                     created.clone(),
-                                );
+                                ) {
+                                    Ok(true) => {}
+                                    Ok(false) => {
+                                        let _ = manager.delete_forward(&created_id).await;
+                                        continue;
+                                    }
+                                    Err(error) => {
+                                        failures += 1;
+                                        failure_details.push(format!("{failure_label}: {error}"));
+                                    }
+                                }
                             }
                             restored += 1;
-                            created_forwards.push((session_id.clone(), created.id.clone()));
+                            created_forwards.push((manager.clone(), created.id.clone()));
                         }
                         Err(error) => {
                             failures += 1;
@@ -1046,6 +1199,81 @@ impl ForwardingRuntimeService {
         Result<(), String>,
     ) {
         let session_id = Self::session_id_for_node(&node_id);
+        // Configuration changes and stopping a listener must never acquire SSH.
+        let manager = self.manager_for_node(&node_id);
+        let result = match &operation {
+            ForwardingRuntimeOperation::Save { rule } => {
+                Some(self.persist_rule(&session_id, owner_connection_id.clone(), rule.clone()))
+            }
+            ForwardingRuntimeOperation::Update { forward_id, update } => {
+                let updated =
+                    if let Some(manager) = manager.as_ref().filter(|m| m.has_rule(forward_id)) {
+                        manager
+                            .update_forward(forward_id, update.clone())
+                            .map_err(|e| e.to_string())
+                    } else {
+                        self.saved_rules_for_node(&node_id)
+                            .into_iter()
+                            .find(|rule| &rule.id == forward_id)
+                            .ok_or_else(|| {
+                                oxideterm_forwarding::ForwardingError::NotFound(forward_id.clone())
+                                    .to_string()
+                            })
+                            .map(|mut rule| {
+                                rule.apply_update(update.clone());
+                                rule
+                            })
+                    };
+                Some(updated.and_then(|rule| {
+                    self.persist_rule(&session_id, owner_connection_id.clone(), rule)
+                }))
+            }
+            ForwardingRuntimeOperation::Delete { forward_id } => {
+                let stopped =
+                    if let Some(manager) = manager.as_ref().filter(|m| m.has_rule(forward_id)) {
+                        manager
+                            .delete_forward(forward_id)
+                            .await
+                            .map_err(|e| e.to_string())
+                    } else {
+                        Ok(())
+                    };
+                Some(stopped.and_then(|_| {
+                    self.registry
+                        .delete_persisted_forward(forward_id)
+                        .map_err(|e| e.to_string())
+                }))
+            }
+            ForwardingRuntimeOperation::Stop { forward_id } => {
+                let stopped =
+                    if let Some(manager) = manager.as_ref().filter(|m| m.has_rule(forward_id)) {
+                        manager
+                            .stop_forward(forward_id)
+                            .await
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
+                    } else {
+                        Ok(())
+                    };
+                Some(stopped.and_then(|_| {
+                    if self
+                        .saved_rules_for_node(&node_id)
+                        .iter()
+                        .any(|rule| &rule.id == forward_id)
+                    {
+                        self.registry
+                            .update_auto_start(forward_id, false)
+                            .map_err(|e| e.to_string())
+                    } else {
+                        Ok(())
+                    }
+                }))
+            }
+            _ => None,
+        };
+        if let Some(result) = result {
+            return (None, result);
+        }
         let (manager, binding) = match self
             .manager_for_node_async(&node_id, owner_connection_id.as_deref())
             .await
@@ -1057,26 +1285,31 @@ impl ForwardingRuntimeService {
             ForwardingRuntimeOperation::Create { rule, check_health } => manager
                 .create_forward_with_health_check(rule, check_health)
                 .await
-                .map(|created| {
-                    self.persist_rule(&session_id, owner_connection_id.clone(), created);
-                }),
-            ForwardingRuntimeOperation::Update { forward_id, update } => {
-                manager.update_forward(&forward_id, update).map(|updated| {
-                    self.persist_rule(&session_id, owner_connection_id.clone(), updated);
-                })
-            }
-            ForwardingRuntimeOperation::Delete { forward_id } => {
-                manager.delete_forward(&forward_id).await.map(|_| {
-                    let _ = self.registry.delete_persisted_forward(&forward_id);
-                })
-            }
-            ForwardingRuntimeOperation::Stop { forward_id } => {
-                manager.stop_forward(&forward_id).await.map(|_| ())
-            }
+                .map_err(|e| e.to_string()),
             ForwardingRuntimeOperation::Restart { forward_id } => {
-                manager.restart_forward(&forward_id).await.map(|restarted| {
-                    self.persist_rule(&session_id, owner_connection_id.clone(), restarted);
-                })
+                if let Some(rule) = manager
+                    .list_forwards()
+                    .into_iter()
+                    .find(|rule| rule.id == forward_id && rule.status == ForwardStatus::Active)
+                {
+                    Ok(rule)
+                } else if manager.has_rule(&forward_id) {
+                    manager
+                        .restart_forward(&forward_id)
+                        .await
+                        .map_err(|e| e.to_string())
+                } else if let Some(rule) = self
+                    .saved_rules_for_node(&node_id)
+                    .into_iter()
+                    .find(|rule| rule.id == forward_id)
+                {
+                    manager
+                        .create_forward(rule)
+                        .await
+                        .map_err(|e| e.to_string())
+                } else {
+                    Err(oxideterm_forwarding::ForwardingError::NotFound(forward_id).to_string())
+                }
             }
             ForwardingRuntimeOperation::Quick { action, port } => {
                 let created = match action {
@@ -1086,12 +1319,32 @@ impl ForwardingRuntimeService {
                     }
                     ForwardingQuickAction::Vscode => manager.forward_vscode(port, port).await,
                 };
-                created.map(|created| {
-                    self.persist_rule(&session_id, owner_connection_id.clone(), created);
-                })
+                created.map_err(|e| e.to_string())
             }
-        }
-        .map_err(|error| error.to_string());
+            _ => unreachable!("configuration operations were handled without SSH"),
+        };
+        let result = match result {
+            Ok(rule) => {
+                let result =
+                    self.persist_started_rule(&session_id, owner_connection_id, rule.clone());
+                if matches!(result, Ok(false)) {
+                    let result = manager
+                        .stop_forward(&rule.id)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| e.to_string());
+                    return (binding, result);
+                }
+                if let Err(save_error) = &result {
+                    // Do not leave an unrecorded listener running after a failed durable save.
+                    if let Err(stop_error) = manager.stop_forward(&rule.id).await {
+                        return (binding, Err(format!("{save_error}; {stop_error}")));
+                    }
+                }
+                result.map(|_| ())
+            }
+            Err(error) => Err(error),
+        };
         (binding, result)
     }
 
@@ -1206,7 +1459,7 @@ impl ForwardingRuntimeService {
         };
         for mut rule in saved_forwards
             .into_iter()
-            .filter(|forward| forward.auto_start)
+            .filter(|forward| forward.auto_start && forward.tunnel.is_none())
             .map(|forward| forward.rule)
         {
             rule.status = ForwardStatus::Starting;
@@ -1221,14 +1474,17 @@ impl ForwardingRuntimeService {
         session_id: &str,
         owner_connection_id: Option<String>,
         rule: ForwardRule,
-    ) {
+    ) -> Result<(), String> {
         let forward_id = rule.id.clone();
-        let _ = self.registry.sync_persisted_forward_rule(
-            &forward_id,
-            session_id,
-            owner_connection_id,
-            rule,
-        );
+        let durable = owner_connection_id.is_some();
+        let saved = self
+            .registry
+            .sync_persisted_forward_rule(&forward_id, session_id, owner_connection_id, rule)
+            .map_err(|error| error.to_string())?;
+        if durable && saved.is_none() {
+            return Err("Saved forward storage is unavailable".to_string());
+        }
+        Ok(())
     }
 
     fn binding_state(&self) -> MutexGuard<'_, ForwardingBindingState> {
@@ -1307,6 +1563,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn saved_rules_remain_visible_without_a_runtime_manager() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("forwards.json");
+        let store = oxideterm_forwarding::SavedForwardStore::load(&path).unwrap();
+        let mut rule = ForwardRule::local("127.0.0.1", 8080, "localhost", 80);
+        rule.id = "saved-rule".into();
+        store
+            .sync_persisted_forward_rule(
+                &rule.id,
+                "old-session",
+                Some("saved-host".into()),
+                rule.clone(),
+            )
+            .unwrap();
+        let mut service = ForwardingRuntimeService::test_fixture();
+        service.registry = ForwardingRegistry::new_with_store(
+            oxideterm_forwarding::SavedForwardStore::load(&path).unwrap(),
+        );
+        let node = NodeId::new("new-node");
+        service.node_router.upsert_node_with_origin(
+            node.clone(),
+            oxideterm_ssh::SshConfig::default(),
+            oxideterm_ssh::NodeOrigin::Restored {
+                saved_connection_id: "saved-host".into(),
+            },
+        );
+        rule.status = ForwardStatus::Stopped;
+        assert!(service.snapshot_for_node(&node).names.is_empty());
+        service
+            .registry
+            .saved_store()
+            .unwrap()
+            .update_tunnel_profile(
+                &rule.id,
+                oxideterm_forwarding::SshTunnelProfile {
+                    name: "PROD MySQL".into(),
+                    group: None,
+                    connect_on_startup: false,
+                },
+            )
+            .unwrap();
+        let snapshot = service.snapshot_for_node(&node);
+        assert_eq!(
+            snapshot.names,
+            HashMap::from([(rule.id.clone(), "PROD MySQL".into())])
+        );
+        assert_eq!(snapshot.rules, vec![rule]);
+        assert!(
+            service
+                .snapshot_for_node(&NodeId::new("other-node"))
+                .rules
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn single_channel_nodes_reject_forwarding_before_connection_acquisition() {
         let service = ForwardingRuntimeService::test_fixture();
         let node_id = NodeId::new("single-channel-node");
@@ -1327,6 +1639,97 @@ mod tests {
             result.err().as_deref(),
             Some("single-channel forwarding unavailable")
         );
+    }
+
+    #[test]
+    fn offline_rule_edits_are_durable_and_report_save_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("forwards.json");
+        let mut service = ForwardingRuntimeService::test_fixture();
+        service.registry = ForwardingRegistry::new_with_store(
+            oxideterm_forwarding::SavedForwardStore::load(&path).unwrap(),
+        );
+        let node = NodeId::new("offline-node");
+        service.node_router.upsert_node_with_origin(
+            node.clone(),
+            oxideterm_ssh::SshConfig::default(),
+            oxideterm_ssh::NodeOrigin::Restored {
+                saved_connection_id: "saved-host".into(),
+            },
+        );
+        let mut rule = ForwardRule::local("127.0.0.1", 8080, "localhost", 80);
+        rule.id = "offline-rule".into();
+        let run = |operation| {
+            let (binding, result) = service.task_runtime.block_on(service.execute_operation(
+                node.clone(),
+                Some("saved-host".into()),
+                operation,
+            ));
+            assert!(
+                binding.is_none(),
+                "editing must not acquire an SSH consumer"
+            );
+            result.unwrap();
+        };
+        run(ForwardingRuntimeOperation::Save { rule: rule.clone() });
+        run(ForwardingRuntimeOperation::Update {
+            forward_id: rule.id.clone(),
+            update: ForwardUpdate {
+                target_port: Some(443),
+                ..Default::default()
+            },
+        });
+        rule.target_port = 443;
+        rule.status = ForwardStatus::Stopped;
+        let reloaded = oxideterm_forwarding::SavedForwardStore::load(&path).unwrap();
+        assert_eq!(reloaded.load_owned_forwards("saved-host")[0].rule, rule);
+        service.registry.update_auto_start(&rule.id, true).unwrap();
+        run(ForwardingRuntimeOperation::Stop {
+            forward_id: rule.id.clone(),
+        });
+        assert!(
+            !oxideterm_forwarding::SavedForwardStore::load(&path)
+                .unwrap()
+                .load_owned_forwards("saved-host")[0]
+                .auto_start
+        );
+        run(ForwardingRuntimeOperation::Delete {
+            forward_id: rule.id.clone(),
+        });
+        service.set_tunnel_start_requested(&rule.id, false);
+        assert!(
+            !service
+                .persist_started_rule(
+                    &ForwardingRuntimeService::session_id_for_node(&node),
+                    Some("saved-host".into()),
+                    rule.clone(),
+                )
+                .unwrap()
+        );
+        assert!(
+            oxideterm_forwarding::SavedForwardStore::load(&path)
+                .unwrap()
+                .load_owned_forwards("saved-host")
+                .is_empty()
+        );
+        assert!(service.node_router.connection_id_for_node(&node).is_none());
+
+        let blocked_parent = dir.path().join("blocked");
+        service.registry = ForwardingRegistry::new_with_store(
+            oxideterm_forwarding::SavedForwardStore::load(blocked_parent.join("forwards.json"))
+                .unwrap(),
+        );
+        std::fs::write(&blocked_parent, "not a directory").unwrap();
+        let (_, result) = service.task_runtime.block_on(service.execute_operation(
+            node.clone(),
+            Some("saved-host".into()),
+            ForwardingRuntimeOperation::Save { rule },
+        ));
+        assert!(
+            result.is_err(),
+            "failed durable save must reach the UI error path"
+        );
+        assert!(service.snapshot_for_node(&node).rules.is_empty());
     }
 
     #[test]
@@ -1360,28 +1763,14 @@ mod tests {
             state.node_for_connection_id("connection-b"),
             Some(NodeId::new("node-a"))
         );
+        state.remove_exact(&session_id, "connection-a", &second_consumer);
+        assert_eq!(
+            state.connection_id(&session_id).as_deref(),
+            Some("connection-b")
+        );
         assert_eq!(
             state.remove(&session_id),
             Some(("connection-b".to_string(), second_consumer))
-        );
-    }
-
-    #[test]
-    fn stale_exact_removal_does_not_delete_reconnected_binding() {
-        let mut state = ForwardingBindingState::default();
-        let session_id = ForwardingRuntimeService::session_id_for_node(&NodeId::new("node-b"));
-        let consumer = ConnectionConsumer::PortForward(session_id.clone());
-        state.replace(
-            session_id.clone(),
-            "connection-new".to_string(),
-            consumer.clone(),
-        );
-
-        state.remove_exact(&session_id, "connection-old", &consumer);
-
-        assert_eq!(
-            state.connection_id(&session_id).as_deref(),
-            Some("connection-new")
         );
     }
 

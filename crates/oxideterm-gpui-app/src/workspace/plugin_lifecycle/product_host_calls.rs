@@ -4,6 +4,7 @@
 //! Workspace-owned side effects for stable product plugin APIs.
 
 use gpui::{Context, Window};
+use oxideterm_gpui_ai::conversation::actions::AiChatActions as _;
 use oxideterm_quick_commands::{
     QuickCommandConfirmationPolicy, QuickCommandDraft, QuickCommandParameter,
     QuickCommandTargetProtocol,
@@ -25,13 +26,15 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> bool {
         match (namespace, method) {
-            ("connections", "connect" | "reconnect" | "disconnect")
+            ("connections", "connect" | "reconnect" | "disconnect" | "openForm")
+            | ("ui", "openWorkspace")
             | ("quickCommands", "execute") => {
                 // These effects require a live GPUI Window, so the Entity keeps
                 // them until its reliable delivery event reaches the adapter.
                 self.plugin_entity.update(cx, |plugins, _cx| {
                     plugins.enqueue_product_ui_effect(NativePluginProductUiEffect {
                         plugin_id: plugin_id.to_string(),
+                        audit_context: oxideterm_audit::AuditContext::current_request(),
                         namespace: namespace.to_string(),
                         method: method.to_string(),
                         args,
@@ -63,52 +66,106 @@ impl WorkspaceApp {
             .plugin_entity
             .update(cx, |plugins, _cx| plugins.take_product_ui_effects());
         for effect in effects {
-            match (effect.namespace.as_str(), effect.method.as_str()) {
-                ("connections", "connect") => {
-                    if let Some(connection_id) = string_arg(&effect.args, "connectionId") {
-                        self.open_saved_connection(connection_id, window, cx);
+            let audit_context = effect.audit_context.clone();
+            oxideterm_audit::AuditContext::with_sync_request(audit_context.as_ref(), || {
+                match (effect.namespace.as_str(), effect.method.as_str()) {
+                    ("pluginConnection", "opened") => self.apply_plugin_connection_opened(
+                        &effect.plugin_id,
+                        &effect.args,
+                        window,
+                        cx,
+                    ),
+                    ("connections", "openForm") => {
+                        if let Ok(host) =
+                            oxideterm_plugin_host_api::workspace::discovered_ssh_host(&effect.args)
+                        {
+                            // A queued plugin action must not discard an in-progress credential draft.
+                            if self.connection_form_state(cx).form.is_some() {
+                                let message = self.i18n.t("plugin.connection_form_open");
+                                self.plugin_entity.update(cx, |plugins, _| {
+                                    plugins
+                                        .registry_mut()
+                                        .record_manager_error(effect.plugin_id.clone(), message);
+                                });
+                                return;
+                            }
+                            self.prepare_modal_interaction_boundary(cx);
+                            let mut form = super::super::NewConnectionForm::default();
+                            form.name = host.name;
+                            form.host = host.host;
+                            form.port = host.port.to_string();
+                            form.username = host.username;
+                            form.group = if host.group.is_empty() {
+                                self.i18n.t("ssh.form.ungrouped")
+                            } else {
+                                host.group
+                            };
+                            self.update_connection_form_state(cx, |state| {
+                                state.replace_with_new_form(form)
+                            });
+                            self.show_active_input_caret(cx);
+                            self.needs_active_pane_focus = false;
+                            window.focus(&self.focus_handle, cx);
+                            cx.notify();
+                        }
                     }
-                }
-                ("connections", "reconnect") => {
-                    if let Some(node_id) = string_arg(&effect.args, "nodeId") {
-                        self.ensure_node_connection_started(&NodeId::new(node_id.to_string()), cx);
-                        cx.notify();
-                    }
-                }
-                ("connections", "disconnect") => {
-                    if let Some(node_id) = string_arg(&effect.args, "nodeId") {
-                        // User-facing disconnect policy is resolved before NodeRouter cleanup.
-                        self.request_disconnect_ssh_node(
-                            &NodeId::new(node_id.to_string()),
+                    ("ui", "openWorkspace") => {
+                        self.open_native_plugin_workspace_destination(
+                            &effect.plugin_id,
+                            &effect.args,
                             window,
                             cx,
                         );
                     }
-                }
-                ("quickCommands", "execute") => {
-                    if let Some(command_id) = string_arg(&effect.args, "id")
-                        && let Some(command) = self
-                            .terminal
-                            .read(cx)
-                            .quick_commands
-                            .store
-                            .commands
-                            .iter()
-                            .find(|command| command.id == command_id)
-                            .cloned()
-                    {
-                        self.run_quick_command_model(&command, window, cx);
+                    ("connections", "connect") => {
+                        if let Some(connection_id) = string_arg(&effect.args, "connectionId") {
+                            self.open_saved_connection(connection_id, window, cx);
+                        }
+                    }
+                    ("connections", "reconnect") => {
+                        if let Some(node_id) = string_arg(&effect.args, "nodeId") {
+                            self.ensure_node_connection_started(
+                                &NodeId::new(node_id.to_string()),
+                                cx,
+                            );
+                            cx.notify();
+                        }
+                    }
+                    ("connections", "disconnect") => {
+                        if let Some(node_id) = string_arg(&effect.args, "nodeId") {
+                            // User-facing disconnect policy is resolved before NodeRouter cleanup.
+                            self.request_disconnect_ssh_node(
+                                &NodeId::new(node_id.to_string()),
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                    ("quickCommands", "execute") => {
+                        if let Some(command_id) = string_arg(&effect.args, "id")
+                            && let Some(command) = self
+                                .terminal
+                                .read(cx)
+                                .quick_commands
+                                .store
+                                .commands
+                                .iter()
+                                .find(|command| command.id == command_id)
+                                .cloned()
+                        {
+                            self.run_quick_command_model(&command, window, cx);
+                        }
+                    }
+                    _ => {
+                        self.plugin_entity.update(cx, |plugins, _cx| {
+                            plugins.registry_mut().record_manager_error(
+                                effect.plugin_id,
+                                "Unsupported queued product plugin effect".to_string(),
+                            );
+                        });
                     }
                 }
-                _ => {
-                    self.plugin_entity.update(cx, |plugins, _cx| {
-                        plugins.registry_mut().record_manager_error(
-                            effect.plugin_id,
-                            "Unsupported queued product plugin effect".to_string(),
-                        );
-                    });
-                }
-            }
+            });
         }
         backlog_remaining
     }
@@ -198,6 +255,7 @@ impl WorkspaceApp {
                             parameters,
                             protocols,
                             host_patterns,
+                            match_field: None,
                             confirmation,
                         });
                 });
@@ -230,7 +288,15 @@ impl WorkspaceApp {
             return;
         }
         let theme_id = theme_id.to_string();
-        self.edit_settings(|settings| settings.terminal.theme = theme_id, cx);
+        self.edit_settings(
+            |settings| {
+                settings.appearance.theme = theme_id.clone();
+                settings.appearance.follow_system_appearance = false;
+                settings.appearance.manual_scheme = None;
+                settings.terminal.theme = theme_id;
+            },
+            cx,
+        );
     }
 
     fn apply_native_plugin_ide_effect(
@@ -289,7 +355,7 @@ impl WorkspaceApp {
                     // material before the existing AI workflow builds model context.
                     let content = Zeroizing::new(content.to_string());
                     let sanitized = oxideterm_ai::sanitize_for_ai(content.as_str());
-                    self.ai_entity.update(cx, |ai, _cx| {
+                    self.ai.state.update(cx, |ai, _cx| {
                         ai.set_chat_draft(sanitized);
                     });
                     self.send_ai_chat_draft(cx);

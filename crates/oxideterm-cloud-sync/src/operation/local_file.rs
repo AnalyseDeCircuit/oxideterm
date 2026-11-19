@@ -29,6 +29,19 @@ impl CloudSyncOperationService {
                         .is_none_or(|ids| ids.contains(&connection.id))
             })
             .map(|connection| connection.id.clone())
+            .chain(
+                connections
+                    .plugin_profiles()
+                    .iter()
+                    .filter(|profile| {
+                        scope.sync_connections
+                            && filter
+                                .connection_ids
+                                .as_ref()
+                                .is_none_or(|ids| ids.contains(&profile.id))
+                    })
+                    .map(|profile| profile.id.clone()),
+            )
             .collect::<Vec<_>>();
         let mut options = OxideExportOptions {
             include_passwords: scope.sync_sensitive_credentials,
@@ -85,15 +98,20 @@ impl CloudSyncOperationService {
             filter_telnet_profiles_snapshot(&mut snapshot, filter.telnet_profile_ids.as_ref());
             options.telnet_profiles_json = Some(serde_json::to_string(&snapshot)?);
         }
+        if scope.sync_ble_profiles {
+            let mut snapshot = connections.export_ble_profiles_snapshot()?;
+            filter_ble_profiles_snapshot(&mut snapshot, filter.ble_profile_ids.as_ref());
+            options.ble_profiles_json = Some(serde_json::to_string(&snapshot)?);
+        }
         if scope.sync_mosh_profiles {
             let mut snapshot = connections.export_mosh_profiles_snapshot()?;
             filter_mosh_profiles_snapshot(&mut snapshot, filter.mosh_profile_ids.as_ref());
             options.mosh_profiles_json = Some(serde_json::to_string(&snapshot)?);
         }
         if scope.sync_connections {
-            options.standalone_sftp_profiles_json = Some(serde_json::to_string(
-                &connections.export_standalone_sftp_profiles_snapshot()?,
-            )?);
+            let mut snapshot = connections.export_standalone_sftp_profiles_snapshot()?;
+            filter_standalone_sftp_deletions(&mut snapshot, filter.connection_ids.as_ref());
+            options.standalone_sftp_profiles_json = Some(serde_json::to_string(&snapshot)?);
         }
         if scope.sync_remote_desktop_profiles {
             let mut snapshot = connections.export_remote_desktop_profiles_snapshot()?;
@@ -145,6 +163,13 @@ impl CloudSyncOperationService {
                         target_port: forward.rule.target_port,
                         description: Some(forward.rule.description),
                         auto_start: forward.auto_start,
+                        tunnel: forward.tunnel.map(|profile| {
+                            oxideterm_connections::oxide_file::OxideTunnelProfile {
+                                name: profile.name,
+                                group: profile.group,
+                                connect_on_startup: profile.connect_on_startup,
+                            }
+                        }),
                     })
                 })
                 .collect();
@@ -168,9 +193,6 @@ impl CloudSyncOperationService {
         let Some(_permit) = self.guard.begin(CloudSyncOperationKind::Pull, false)? else {
             unreachable!()
         };
-        let metadata = OxideFile::from_bytes(&bytes)
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?
-            .metadata;
         let preview = preview_oxide_import_with_progress(
             connections,
             &bytes,
@@ -179,6 +201,7 @@ impl CloudSyncOperationService {
             |_, _, _| {},
         )
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let metadata = preview.metadata.clone();
         Ok(LegacyPreview {
             bytes,
             metadata,
@@ -198,6 +221,23 @@ mod tests {
             std::env::temp_dir().join(format!("oxide-local-file-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let mut source = ConnectionStore::load(directory.join("source.json")).unwrap();
+        let now = Utc::now();
+        for id in ["plugin-kept", "plugin-excluded"] {
+            source
+                .save_plugin_profile(oxideterm_connections::PluginConnectionProfile {
+                    id: id.into(),
+                    plugin_id: "not.installed".into(),
+                    type_id: "custom".into(),
+                    name: id.into(),
+                    group: None,
+                    config: [("future/options".into(), serde_json::json!({"enabled":true}))].into(),
+                    credential_refs: Default::default(),
+                    created_at: now,
+                    updated_at: now,
+                    last_used_at: None,
+                })
+                .unwrap();
+        }
         let sftp = oxideterm_connections::StandaloneSftpProfile::new(
             "Files",
             "files.test",
@@ -210,6 +250,7 @@ mod tests {
                 revision: "files".into(),
                 exported_at: Utc::now().to_rfc3339(),
                 records: vec![sftp],
+                tombstones: Vec::new(),
                 ftp: None,
             })
             .unwrap();
@@ -226,6 +267,7 @@ mod tests {
             5900,
         );
         let filter = StructuredUploadItemFilter {
+            connection_ids: Some(["plugin-kept".into()].into()),
             remote_desktop_profile_ids: Some([first.id.clone()].into_iter().collect()),
             ..Default::default()
         };
@@ -234,6 +276,7 @@ mod tests {
                 revision: "desktops".into(),
                 exported_at: Utc::now().to_rfc3339(),
                 records: vec![first, second],
+                tombstones: Vec::new(),
             })
             .unwrap();
         let settings = SettingsStore::load_from_path(directory.join("settings.json")).unwrap();
@@ -282,6 +325,14 @@ mod tests {
                 2 * usize::from(include_connections)
             );
             assert!(!preview.preview.has_app_settings);
+            assert_eq!(
+                preview.metadata.connection_names,
+                if include_connections {
+                    vec!["plugin-kept"]
+                } else {
+                    vec![]
+                }
+            );
             let mut target =
                 ConnectionStore::load(directory.join(format!("target-{include_connections}.json")))
                     .unwrap();
@@ -292,6 +343,24 @@ mod tests {
                 OxideImportOptions::default(),
             )
             .unwrap();
+            assert_eq!(
+                target
+                    .plugin_profiles()
+                    .iter()
+                    .map(|p| p.name.as_str())
+                    .collect::<Vec<_>>(),
+                if include_connections {
+                    vec!["plugin-kept"]
+                } else {
+                    vec![]
+                }
+            );
+            if include_connections {
+                assert_eq!(
+                    target.plugin_profiles()[0].config["future/options"],
+                    serde_json::json!({"enabled":true})
+                );
+            }
             assert_eq!(
                 target
                     .remote_desktop_profiles()

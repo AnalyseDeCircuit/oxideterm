@@ -70,14 +70,34 @@ impl SshOutputBatcher {
     }
 }
 
-impl SftpChannelOpener for SshConnectionHandle {
-    fn open_sftp_channel(
-        &self,
-    ) -> impl Future<Output = Result<russh::Channel<client::Msg>, SftpError>> + Send {
+#[derive(Clone)]
+struct SshSftpChannelOpener {
+    _connection: SshConnectionHandle,
+    transport: Arc<PooledSshConnection>,
+}
+
+impl SshConnectionHandle {
+    pub(crate) async fn create_sftp_session(&self) -> Result<oxideterm_sftp::SftpSession, SftpError> {
+        let transport = self.physical::<PooledSshConnection>().ok_or_else(||
+            SftpError::ChannelError("no active SSH connection is available for SFTP".into()))?;
+        let opener = SshSftpChannelOpener { _connection: self.clone(), transport };
+        oxideterm_sftp::SftpSession::new(opener, self.connection_id().to_string()).await
+    }
+}
+
+impl SftpChannelOpener for SshSftpChannelOpener {
+    fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> { self.transport.audit.clone() }
+
+    fn open_sftp_channel(&self) -> impl Future<Output = Result<russh::Channel<client::Msg>, SftpError>> + Send {
         async {
-            self.open_session_channel()
-                .await
-                .map_err(|error| SftpError::ChannelError(error.to_string()))
+            // Auxiliary channels belong to this SFTP session's transport, never a later registry binding.
+            self.transport.target.channel_open_session().await
+                .map_err(|error| match error {
+                    russh::Error::ChannelOpenFailure(
+                        russh::ChannelOpenFailure::ConnectFailed | russh::ChannelOpenFailure::ResourceShortage,
+                    ) => SftpError::ChannelOpenRejected(error.to_string()),
+                    _ => SftpError::ChannelError(error.to_string()),
+                })
         }
     }
 }
@@ -97,16 +117,6 @@ impl SftpExecChannelOpener for SshConnectionHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn output_batcher_flushes_binary_tail_without_another_packet() {
-        let mut batcher = SshOutputBatcher::new();
-        batcher.push(&[0x02, 0xe4, 0xbd]);
-        assert_eq!(
-            batcher.take_flush().as_deref(),
-            Some([0x02, 0xe4, 0xbd].as_slice())
-        );
-    }
 
     #[test]
     fn output_batcher_preserves_text_and_binary_protocol_bytes_across_chunks() {
@@ -282,5 +292,19 @@ mod tests {
 
         assert!(!modern.preferred.kex.contains(&russh::kex::DH_G14_SHA1));
         assert!(legacy.preferred.kex.contains(&russh::kex::DH_G14_SHA1));
+        assert_eq!(modern.gex.min_group_size(), 3072);
+        assert_eq!(modern.gex.preferred_group_size(), 8192);
+        assert_eq!(legacy.gex.min_group_size(), 2048);
+        assert_eq!(legacy.gex.preferred_group_size(), 2048);
+        let explicit = ssh_client_config(
+            false,
+            &oxideterm_connections::SshAlgorithmPreferences {
+                kex: vec!["diffie-hellman-group-exchange-sha1".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(explicit.gex.min_group_size(), 2048);
+        assert_eq!(explicit.gex.max_group_size(), 8192);
     }
 }

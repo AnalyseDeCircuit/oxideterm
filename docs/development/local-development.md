@@ -2,14 +2,13 @@
 
 ## Baseline
 
-CI uses Rust `1.94.1`. Install that toolchain before diagnosing compiler differences:
+Local builds and CI use Rust `1.97.0`, pinned in `rust-toolchain.toml`:
 
 ```sh
-rustup toolchain install 1.94.1
-cargo +1.94.1 run
+rustup toolchain install 1.97.0
 ```
 
-The workspace default member is the native application, so the normal local loop is:
+The workspace default member is the native application. Finish a coherent set of changes before building or launching it:
 
 ```sh
 cargo run
@@ -18,7 +17,7 @@ cargo run
 If rendering is unavailable on the current machine, use the supported compatibility profile:
 
 ```sh
-OXIDETERM_RENDER_PROFILE=compatibility cargo run
+OXIDETERM_RENDER_PROFILE=compatibility target/debug/oxideterm-native
 ```
 
 The compatibility profile is a diagnostic tool, not a renderer fix. Record whether a bug changes under it, then investigate the renderer or platform boundary with that evidence.
@@ -34,19 +33,48 @@ Build the CLI or optional Linux agent only when the change needs them:
 
 ### macOS
 
-Use a supported macOS release with Xcode Command Line Tools available. Native window and Metal changes should be checked with `cargo check -p gpui_macos` before the application check. Test real window behavior locally; a compile check cannot prove titlebar, input, cursor, or accessibility behavior.
+The packaged application requires macOS 13.0 or later. Release packaging uses Xcode 26.3 with SDK 26.2 and explicitly sets `MACOSX_DEPLOYMENT_TARGET=13.0` for both Apple architectures, including the CLI and updater helper. The SDK controls available build APIs; the deployment target controls the oldest supported system. Keep local Xcode Command Line Tools available. For native window or Metal changes, select the affected platform or application check without compiling the same dependency chain twice. Test real window behavior locally; compilation cannot prove titlebar, input, cursor, or accessibility behavior.
 
 ### Windows
 
-Use the MSVC Rust target and a Visual Studio C++ build environment with a Windows SDK. Run the application from a Developer PowerShell when diagnosing linker or SDK problems. The CI platform check compiles `gpui_windows` and `oxideterm-gpui-app`; it does not replace manual validation of IME, pointer capture, DirectWrite, titlebar, or Direct3D behavior.
+Use the MSVC Rust target and a Visual Studio C++ build environment with a Windows SDK. Run the application from a Developer PowerShell when diagnosing linker or SDK problems. The CI platform check compiles `gpui-pre-windows` and `oxideterm-gpui-app`; it does not replace manual validation of IME, pointer capture, DirectWrite, titlebar, or Direct3D behavior.
+
+Before opening local shells in a development build, stage the pinned ConPTY runtime beside the executable:
+
+```sh
+python scripts/release/conpty_runtime.py --target x86_64-pc-windows-msvc --destination target/debug
+```
+
+Use `aarch64-pc-windows-msvc` for ARM64 and adjust the destination when using `--target` or `--release`. The script downloads Microsoft ConPTY `1.24.260710001` from NuGet and verifies its SHA-256 digest. Windows installers and portable packages include this runtime automatically under `resources/conpty`; the application loads that exact path. A missing runtime is an error, so an unrelated DLL on `PATH` cannot change local shell behavior.
+
+The Windows keyboard integration test launches an isolated console reader. Stage the runtime beside the test executable before running it:
+
+```sh
+python scripts/release/conpty_runtime.py --target x86_64-pc-windows-msvc --destination target/debug/deps
+cargo test -p oxideterm-gpui-terminal bundled_conpty_delivers_distinct_ctrl_j_and_enter_events -- --ignored
+```
 
 ### Linux
 
 The CI dependency list is maintained in [`scripts/ci/install-linux-deps.sh`](../../scripts/ci/install-linux-deps.sh). On an Ubuntu-like development machine, review that list and install the matching packages before building. Test the compositor path that is affected: Wayland and X11 have separate native code paths.
 
-Linux CI uses Ubuntu 22.04. A distribution with different package names may need equivalent development packages for X11/XKB, font rendering, GStreamer, audio, Kerberos, OpenSSL, and Vulkan. Keep package substitutions local; do not edit the CI installer merely to match one workstation.
+Linux packaging and the main workspace CI job use Ubuntu 22.04. That workspace job compiles the Linux backend and application; the separate native platform workflow checks Windows and macOS. See the [verification matrix](verification.md#ci-mapping) and the workflow files for current targets. A distribution with different package names may need equivalent development packages for X11/XKB, font rendering, GStreamer, audio, Kerberos, OpenSSL, and Vulkan. Keep package substitutions local; do not edit the CI installer merely to match one workstation.
+
+### Nix and Git Dependency Hashes
+
+When building via Nix (`nix build .#oxideterm -L --show-trace`) or Nix Flake checks (`nix flake check -L`), `rustPlatform.buildRustPackage` builds inside an isolated sandbox and requires fixed-output hashes in [`nix/package.nix`](../../nix/package.nix) for Git dependencies such as `russh`. RDP/VNC engines are built in the separate `oxideterm-plugins` repository. Standard crates from crates.io do not need entries in `cargoLock.outputHashes` because their checksums are already recorded in `Cargo.lock`.
+
+Whenever adding or bumping a Git dependency in `Cargo.toml`:
+1. Update `Cargo.toml` and update `Cargo.lock` (`cargo check` or `cargo update -p <crate>`).
+2. Run `nix build .#oxideterm -L --show-trace`.
+3. If a hash mismatch error occurs, verify the locked Git revision in `Cargo.lock`, then copy the `got:` SHA-256 value into `nix/package.nix` under `cargoLock.outputHashes`.
+4. Re-run `nix build .#oxideterm -L --show-trace` and `nix flake check -L` to confirm the package builds cleanly.
+
+For detailed documentation, see [`nix/README.md`](../../nix/README.md).
 
 ## Common Commands
+
+The development profile uses `debug = "line-tables-only"`, incremental compilation, and unpacked debug information. Selected UI/layout/image crates use higher optimization levels to keep interactive development usable; see the `[profile.dev]` sections in `Cargo.toml`. Keep these shared settings rather than adding local profile overrides that invalidate the dependency cache.
 
 ```sh
 # Run the desktop application from the workspace default member.
@@ -63,6 +91,8 @@ cargo tree -p oxideterm-gpui-app
 ```
 
 Use `cargo test -p <crate>` for the crate that owns a stable regression. Use a workspace test run only after the change crosses several layers or before merging a broad change.
+
+Reuse valid results when source, dependencies, configuration, and environment have not changed. To repeat a manual scenario without rebuilding, run the existing executable directly. Avoid routine `cargo clean`: deleting reusable artifacts forces another full compilation and disk write. Documentation-only changes need documentation checks, not a Rust build.
 
 ## Data And Secrets During Development
 

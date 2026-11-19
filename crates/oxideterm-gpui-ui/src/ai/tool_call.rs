@@ -1,20 +1,19 @@
 use gpui::{
-    Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
-    ScrollWheelEvent, SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::*,
-    px, rgb, rgba,
+    Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, ScrollEvent,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    rgb,
 };
 use oxideterm_theme::ThemeTokens;
-
-use crate::modal::rounded_shell_child_radius;
 
 use super::tokens::*;
 
 pub fn ai_tool_block(tokens: &ThemeTokens) -> Div {
     div()
-        .my(px(tokens.spacing.two))
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(tokens.spacing.one))
+        .gap(px(tokens.spacing.one / 2.0))
 }
 
 pub fn ai_tool_heading(tokens: &ThemeTokens, label: impl Into<String>) -> Div {
@@ -70,18 +69,14 @@ pub fn ai_tool_item(tokens: &ThemeTokens, call: &AiToolCallView) -> Div {
         AiTone::Amber
     };
     div()
+        .min_w_0()
         .overflow_hidden()
-        .rounded(px(tokens.radii.md))
-        .border_1()
-        .border_color(if pending {
-            tone_border(tokens, pending_tone, 0x66)
-        } else {
-            bg_alpha(tokens, tokens.ui.border, 0x33)
-        })
-        .bg(if pending {
-            tone_bg(tokens, pending_tone, AI_TOOL_BG_ALPHA)
-        } else {
-            rgba(0x00000000)
+        .rounded(px(tokens.radii.sm))
+        // Approval remains distinct; ordinary calls share the message surface.
+        .when(pending, |item| {
+            item.border_1()
+                .border_color(tone_border(tokens, pending_tone, 0x66))
+                .bg(tone_bg(tokens, pending_tone, AI_TOOL_BG_ALPHA))
         })
 }
 
@@ -90,7 +85,6 @@ pub fn ai_tool_item_header(
     call: &AiToolCallView,
     expanded: bool,
     status_icon: impl IntoElement,
-    tool_icon: impl IntoElement,
     chevron_icon: impl IntoElement,
 ) -> Div {
     div()
@@ -98,34 +92,40 @@ pub fn ai_tool_item_header(
         .flex()
         .items_center()
         .gap(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        .px(px(tokens.spacing.two))
-        .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-        // The header hover background touches the tool-call card edge. When
-        // collapsed it is the whole card; when expanded it only owns the top
-        // edge, matching browser overflow clipping without square remnants.
+        .px(px(tokens.spacing.one))
+        .py(px(tokens.spacing.one))
+        .rounded(px(tokens.radii.sm))
         .when(expanded, |header| {
-            header.rounded_t(px(rounded_shell_child_radius(tokens.radii.md)))
+            header.bg(bg_alpha(tokens, tokens.ui.bg_hover, AI_CHIP_BG_ALPHA))
         })
-        .when(!expanded, |header| {
-            header.rounded(px(rounded_shell_child_radius(tokens.radii.md)))
-        })
-        .text_size(px(AI_TEXT_11))
+        .text_size(px(AI_TEXT_12))
         .cursor_pointer()
         .hover(|style| style.bg(bg_alpha(tokens, tokens.ui.bg_hover, AI_HOVER_BG_ALPHA)))
-        .child(status_icon)
-        .child(tool_icon)
+        .child(chevron_icon)
+        .when(call.status != AiToolStatus::Completed, |header| {
+            header.child(status_icon)
+        })
         .child(
             div()
-                .flex_none()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(muted_text(tokens, AI_MUTED_TEXT_70_ALPHA))
+                .min_w_0()
+                .flex_1()
+                .max_w_full()
+                .truncate()
+                .font_weight(if call.status == AiToolStatus::Completed {
+                    FontWeight::NORMAL
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(rgb(tokens.ui.text_muted))
                 .child(call.name.clone()),
         )
-        .child(ai_tool_badge(
-            tokens,
-            risk_tone(call.risk),
-            call.risk_label.clone(),
-        ))
+        .when(call.status != AiToolStatus::Completed, |header| {
+            header.child(ai_tool_badge(
+                tokens,
+                risk_tone(call.risk),
+                call.risk_label.clone(),
+            ))
+        })
         .when(call.bypass_approval, |header| {
             header.child(ai_tool_badge(
                 tokens,
@@ -133,29 +133,18 @@ pub fn ai_tool_item_header(
                 call.bypass_label.clone(),
             ))
         })
-        .when_some(call.capability.clone(), |header, capability| {
-            header.child(ai_tool_neutral_badge(tokens, capability))
-        })
-        .child(
-            div()
-                .ml(px(tokens.spacing.one))
-                .min_w_0()
-                .flex_1()
-                .truncate()
-                .text_size(px(AI_TEXT_10))
-                .text_color(muted_text(tokens, AI_MUTED_TEXT_50_ALPHA))
-                .child(call.summary.clone()),
+        .when_some(
+            call.duration.clone().filter(|_| expanded),
+            |header, duration| {
+                header.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(AI_TEXT_10))
+                        .text_color(rgb(tokens.ui.text_muted))
+                        .child(duration),
+                )
+            },
         )
-        .when_some(call.duration.clone(), |header, duration| {
-            header.child(
-                div()
-                    .flex_none()
-                    .text_size(px(AI_TEXT_9))
-                    .text_color(muted_text(tokens, AI_MUTED_TEXT_30_ALPHA))
-                    .child(duration),
-            )
-        })
-        .child(chevron_icon)
 }
 
 pub fn ai_tool_badge(tokens: &ThemeTokens, tone: AiTone, label: impl Into<String>) -> Div {
@@ -163,32 +152,11 @@ pub fn ai_tool_badge(tokens: &ThemeTokens, tone: AiTone, label: impl Into<String
         .flex()
         .items_center()
         .flex_none()
-        .rounded(px(tokens.radii.xs))
-        .border_1()
-        .border_color(tone_border(tokens, tone, AI_CHIP_BORDER_ALPHA))
-        .bg(tone_bg(tokens, tone, AI_CHIP_BG_ALPHA))
-        .px(px(tokens.spacing.one))
-        .py(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_9))
+        .min_w_0()
+        .max_w_full()
+        .text_size(px(AI_TEXT_10))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(tone_color(tokens, tone)))
-        .child(label.into())
-}
-
-pub fn ai_tool_neutral_badge(tokens: &ThemeTokens, label: impl Into<String>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .flex_none()
-        .rounded(px(tokens.radii.xs))
-        .border_1()
-        .border_color(bg_alpha(tokens, tokens.ui.border, AI_HEADER_BORDER_ALPHA))
-        .bg(bg_alpha(tokens, tokens.ui.bg, AI_HEADER_BORDER_ALPHA))
-        .px(px(tokens.spacing.one))
-        .py(px(tokens.spacing.one / 2.0))
-        .text_size(px(AI_TEXT_9))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(muted_text(tokens, AI_MUTED_TEXT_60_ALPHA))
         .child(label.into())
 }
 
@@ -284,9 +252,9 @@ pub fn ai_tool_pre(
         .font_family(mono_font_family)
         .text_color(muted_text(tokens, AI_MUTED_TEXT_60_ALPHA))
         .whitespace_normal()
-        .on_scroll_wheel({
+        .on_scroll({
             let scroll_handle = scroll_handle.clone();
-            move |event: &ScrollWheelEvent, window, cx| {
+            move |event: &ScrollEvent, window, cx| {
                 let old_offset = scroll_handle.offset();
                 let max_offset = scroll_handle.max_offset();
                 let delta = event.delta.pixel_delta(window.line_height());

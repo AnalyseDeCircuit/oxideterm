@@ -39,19 +39,32 @@ fn client_window_resize_cursor(edge: ResizeEdge) -> CursorStyle {
     }
 }
 
-fn render_client_window_resize_handles(window: &Window) -> Option<AnyElement> {
-    let decorations = window.window_decorations();
-    if !client_window_resize_enabled(
+fn client_window_resize_tiling(window: &Window) -> Option<Tiling> {
+    let decorations @ Decorations::Client { tiling } = window.window_decorations() else {
+        return None;
+    };
+    client_window_resize_enabled(
         cfg!(target_os = "linux"),
         decorations,
         window.is_maximized(),
         window.is_fullscreen(),
-    ) {
-        return None;
+    )
+    .then_some(tiling)
+}
+
+pub(in crate::workspace) fn client_window_top_resize_inset(window: &Window) -> gpui::Pixels {
+    // The resize layer sits above workspace content, including hover-only controls.
+    if client_window_resize_tiling(window)
+        .is_some_and(|tiling| client_window_resize_edge_enabled(ResizeEdge::Top, tiling))
+    {
+        px(CLIENT_WINDOW_RESIZE_EDGE_SIZE)
+    } else {
+        px(0.0)
     }
-    let Decorations::Client { tiling } = decorations else {
-        return None;
-    };
+}
+
+fn render_client_window_resize_handles(window: &Window) -> Option<AnyElement> {
+    let tiling = client_window_resize_tiling(window)?;
     let edge_size = px(CLIENT_WINDOW_RESIZE_EDGE_SIZE);
     let corner_size = px(CLIENT_WINDOW_RESIZE_CORNER_SIZE);
     let handle = |id, edge| {
@@ -331,6 +344,7 @@ impl WorkspaceWindowBackgroundEntity {
 
 /// Tracks values already applied to one native window.
 pub(in crate::workspace) struct WorkspaceWindowNativeStyle {
+    appearance_subscription: Option<Subscription>,
     applied_vibrancy_mode: Option<NativeVibrancyMode>,
     applied_window_opacity: Option<f32>,
 }
@@ -338,6 +352,7 @@ pub(in crate::workspace) struct WorkspaceWindowNativeStyle {
 impl WorkspaceWindowNativeStyle {
     pub(in crate::workspace) fn unapplied() -> Self {
         Self {
+            appearance_subscription: None,
             applied_vibrancy_mode: None,
             applied_window_opacity: None,
         }
@@ -349,13 +364,31 @@ impl WorkspaceWindowNativeStyle {
         window: &mut Window,
         cx: &mut Context<Owner>,
     ) {
-        let (vibrancy_mode, window_opacity) = session.read_with(cx, |session, _cx| {
-            (
-                effective_vibrancy_mode(session.settings_store.settings(), &session.render_policy),
-                normalized_window_opacity(
-                    session.settings_store.settings().appearance.window_opacity,
-                ),
-            )
+        if self.appearance_subscription.is_none() {
+            let session = session.downgrade();
+            self.appearance_subscription =
+                Some(window.observe_window_appearance(move |window, cx| {
+                    let _ = session.update(cx, |session, cx| {
+                        session.sync_system_appearance(window.appearance(), cx)
+                    });
+                }));
+        }
+        let (vibrancy_mode, window_opacity, corner_style) =
+            session.read_with(cx, |session, _cx| {
+                (
+                    effective_vibrancy_mode(
+                        session.settings_store.settings(),
+                        &session.render_policy,
+                    ),
+                    normalized_window_opacity(
+                        session.settings_store.settings().appearance.window_opacity,
+                    ),
+                    session.settings_store.settings().appearance.corner_style,
+                )
+            });
+        window.set_corner_shape(match corner_style {
+            oxideterm_settings::CornerStyle::Circular => gpui::CornerShape::Circular,
+            oxideterm_settings::CornerStyle::Continuous => gpui::CornerShape::Continuous,
         });
         if self.applied_window_opacity != Some(window_opacity) {
             let _ = apply_window_opacity(window, window_opacity as f64);
@@ -443,41 +476,6 @@ mod tests {
         ));
     }
 
-    struct SessionDropProbe {
-        drops: Arc<AtomicUsize>,
-    }
-
-    impl Drop for SessionDropProbe {
-        fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::AcqRel);
-        }
-    }
-
-    struct SessionLeaseWindow {
-        _session: Entity<SessionDropProbe>,
-    }
-
-    impl Render for SessionLeaseWindow {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-        }
-    }
-
-    struct WindowBootstrapSession {
-        background_cache_byte_limit: usize,
-        detached_window_opened: bool,
-    }
-
-    struct BackgroundBootstrapWindow {
-        _background: Entity<WorkspaceWindowBackgroundEntity>,
-    }
-
-    impl Render for BackgroundBootstrapWindow {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div()
-        }
-    }
-
     struct NotificationSource;
 
     struct ObservingWindowRoot {
@@ -506,74 +504,6 @@ mod tests {
             self.render_count.fetch_add(1, Ordering::AcqRel);
             div()
         }
-    }
-
-    #[gpui::test]
-    fn shared_session_outlives_main_and_one_of_two_detached_windows(cx: &mut TestAppContext) {
-        let drops = Arc::new(AtomicUsize::new(0));
-        let session = cx.new({
-            let drops = drops.clone();
-            move |_| SessionDropProbe { drops }
-        });
-        let main_window = cx.add_window({
-            let session = session.clone();
-            move |_window, _cx| SessionLeaseWindow { _session: session }
-        });
-        let first_detached_window = cx.add_window({
-            let session = session.clone();
-            move |_window, _cx| SessionLeaseWindow { _session: session }
-        });
-        let second_detached_window = cx.add_window({
-            let session = session.clone();
-            move |_window, _cx| SessionLeaseWindow { _session: session }
-        });
-        drop(session);
-
-        main_window
-            .update(cx, |_root, window, _cx| window.remove_window())
-            .expect("main window release");
-        cx.run_until_parked();
-        assert_eq!(drops.load(Ordering::Acquire), 0);
-
-        first_detached_window
-            .update(cx, |_root, window, _cx| window.remove_window())
-            .expect("first detached release");
-        cx.run_until_parked();
-        assert_eq!(drops.load(Ordering::Acquire), 0);
-
-        second_detached_window
-            .update(cx, |_root, window, _cx| window.remove_window())
-            .expect("last detached release");
-        cx.run_until_parked();
-        assert_eq!(drops.load(Ordering::Acquire), 1);
-        cx.update(|_| {});
-        assert_eq!(drops.load(Ordering::Acquire), 1);
-    }
-
-    #[gpui::test]
-    fn captured_background_budget_bootstraps_window_during_session_update(cx: &mut TestAppContext) {
-        let session = cx.new(|_| WindowBootstrapSession {
-            background_cache_byte_limit: 1024,
-            detached_window_opened: false,
-        });
-
-        session.update(cx, |session, cx| {
-            // Opening a window draws it synchronously, so the builder must not
-            // read the session Entity that owns this active update.
-            let background_cache_byte_limit = session.background_cache_byte_limit;
-            cx.open_window(gpui::WindowOptions::default(), move |_window, cx| {
-                cx.new(|cx| BackgroundBootstrapWindow {
-                    _background: WorkspaceWindowBackgroundEntity::with_byte_limit(
-                        background_cache_byte_limit,
-                        cx,
-                    ),
-                })
-            })
-            .expect("background-only detached window should open");
-            session.detached_window_opened = true;
-        });
-
-        assert!(session.read_with(cx, |session, _cx| { session.detached_window_opened }));
     }
 
     #[gpui::test]

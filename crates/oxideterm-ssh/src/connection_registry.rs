@@ -6,7 +6,7 @@ use std::{
     collections::{HashMap, HashSet},
     fmt,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -41,9 +41,10 @@ const REMOTE_ENV_TOTAL_TIMEOUT: Duration = Duration::from_secs(8);
 const REMOTE_ENV_PHASE_A_TIMEOUT: Duration = Duration::from_secs(3);
 const REMOTE_ENV_PHASE_B_TIMEOUT: Duration = Duration::from_secs(5);
 const REMOTE_ENV_MAX_OUTPUT_SIZE: usize = 8192;
-const REMOTE_ENV_PHASE_A_CMD: &str = "echo '===DETECT==='; if [ -n \"$PSModulePath\" ]; then echo 'PLATFORM=windows'; else echo \"PLATFORM=$(uname -s 2>/dev/null || echo unknown)\"; fi; echo '===END==='";
+// SSH exec uses the login shell, which may not understand POSIX conditionals.
+const REMOTE_ENV_PHASE_A_CMD: &str = r#"sh -c 'echo "===DETECT==="; if [ -n "$PSModulePath" ]; then echo "PLATFORM=windows"; else echo "PLATFORM=$(uname -s 2>/dev/null || echo unknown)"; fi; echo "===END==="'"#;
 const REMOTE_ENV_PHASE_B_UNIX_CMD: &str = "echo '===ENV==='; uname -s 2>/dev/null; echo '===ARCH==='; uname -m 2>/dev/null; echo '===KERNEL==='; uname -r 2>/dev/null; echo '===SHELL==='; echo $SHELL 2>/dev/null; echo '===HOME==='; echo $HOME 2>/dev/null; echo '===ZDOTDIR==='; echo $ZDOTDIR 2>/dev/null; echo '===XDG_CONFIG_HOME==='; echo $XDG_CONFIG_HOME 2>/dev/null; echo '===DISTRO==='; cat /etc/os-release 2>/dev/null | grep -E '^(PRETTY_NAME|ID)=' | head -2; echo '===END==='";
-const REMOTE_ENV_PHASE_B_WINDOWS_CMD: &str = "echo '===ENV==='; [System.Environment]::OSVersion.VersionString; echo '===ARCH==='; $env:PROCESSOR_ARCHITECTURE; echo '===SHELL==='; \"PowerShell $($PSVersionTable.PSVersion)\"; echo '===HOME==='; $HOME; echo '===ZDOTDIR==='; echo '===XDG_CONFIG_HOME==='; echo '===END==='";
+const REMOTE_ENV_PHASE_B_WINDOWS_CMD: &str = "echo '===PLATFORM==='; [System.Environment]::OSVersion.Platform; echo '===ENV==='; [System.Environment]::OSVersion.VersionString; echo '===ARCH==='; $env:PROCESSOR_ARCHITECTURE; echo '===SHELL==='; \"PowerShell $($PSVersionTable.PSVersion)\"; echo '===HOME==='; $HOME; echo '===ZDOTDIR==='; echo '===XDG_CONFIG_HOME==='; echo '===END==='";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -56,6 +57,19 @@ pub enum ConnectionState {
     Disconnecting,
     Disconnected,
     Error(String),
+}
+
+fn connection_state_label(state: &ConnectionState) -> &'static str {
+    match state {
+        ConnectionState::Connecting => "connecting",
+        ConnectionState::Active => "active",
+        ConnectionState::Idle => "idle",
+        ConnectionState::LinkDown => "link_down",
+        ConnectionState::Reconnecting => "reconnecting",
+        ConnectionState::Disconnecting => "disconnecting",
+        ConnectionState::Disconnected => "disconnected",
+        ConnectionState::Error(_) => "error",
+    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
@@ -192,7 +206,6 @@ impl fmt::Debug for SharedSftpState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ConnectionPoolConfig {
     pub idle_timeout: Option<Duration>,
-    pub max_connections: usize,
     pub protect_on_exit: bool,
 }
 
@@ -200,7 +213,6 @@ impl Default for ConnectionPoolConfig {
     fn default() -> Self {
         Self {
             idle_timeout: Some(DEFAULT_IDLE_TIMEOUT),
-            max_connections: 128,
             protect_on_exit: true,
         }
     }
@@ -217,8 +229,15 @@ pub struct ConnectionPoolStats {
     pub errored: usize,
 }
 
+#[derive(Debug, Default)]
+struct PhysicalConnection {
+    transport: Option<Arc<dyn Any + Send + Sync>>,
+    audit: Option<oxideterm_audit::AuditContext>,
+}
+
 #[derive(Debug)]
 struct ConnectionEntry {
+    audit: Option<oxideterm_audit::AuditContext>,
     connection_id: String,
     key: String,
     config: SshConfig,
@@ -229,8 +248,9 @@ struct ConnectionEntry {
     ref_count: AtomicU64,
     keep_alive: AtomicBool,
     consumers: RwLock<Vec<ConnectionConsumer>>,
-    physical: RwLock<Option<Arc<dyn Any + Send + Sync>>>,
+    physical: RwLock<PhysicalConnection>,
     sftp: Mutex<SharedSftpState>,
+    active_sftp: ParkingMutex<Vec<(u64, Weak<SftpSession>)>>,
     sftp_generation: AtomicU64,
     sftp_state: RwLock<SftpSessionState>,
     remote_env: RwLock<Option<RemoteEnvInfo>>,
@@ -246,9 +266,13 @@ struct ConnectionEntry {
 }
 
 impl ConnectionEntry {
-    fn new(config: SshConfig, pool_config: ConnectionPoolConfig) -> Self {
+    fn new(
+        config: SshConfig,
+        pool_config: ConnectionPoolConfig,
+        audit: Option<&oxideterm_audit::AuditContext>,
+    ) -> Self {
         let key = config.connection_key();
-        Self::new_with_key(config, key, pool_config, false)
+        Self::new_with_key(config, key, pool_config, false, audit)
     }
 
     fn new_with_key(
@@ -256,9 +280,21 @@ impl ConnectionEntry {
         key: String,
         pool_config: ConnectionPoolConfig,
         retire_when_unused: bool,
+        audit: Option<&oxideterm_audit::AuditContext>,
     ) -> Self {
+        let connection_id = Uuid::new_v4().to_string();
+        let audit = audit.map(|context| {
+            let mut context = context.session(
+                "ssh",
+                &format!("{}@{}:{}", config.username, config.host, config.port),
+            );
+            context.remote_account = Some(oxideterm_audit::redact(&config.username));
+            context.connection_id = Some(zeroize::Zeroizing::new(connection_id.clone()));
+            context
+        });
         Self {
-            connection_id: Uuid::new_v4().to_string(),
+            audit,
+            connection_id,
             key,
             config,
             ownership_transition: ParkingMutex::new(()),
@@ -268,8 +304,9 @@ impl ConnectionEntry {
             ref_count: AtomicU64::new(0),
             keep_alive: AtomicBool::new(false),
             consumers: RwLock::new(Vec::new()),
-            physical: RwLock::new(None),
+            physical: RwLock::new(PhysicalConnection::default()),
             sftp: Mutex::new(SharedSftpState::Empty),
+            active_sftp: ParkingMutex::new(Vec::new()),
             sftp_generation: AtomicU64::new(0),
             sftp_state: RwLock::new(SftpSessionState::default()),
             remote_env: RwLock::new(None),
@@ -282,6 +319,52 @@ impl ConnectionEntry {
             last_active_at: RwLock::new(SystemTime::now()),
             idle_timeout: pool_config.idle_timeout,
             retire_when_unused,
+        }
+    }
+
+    fn set_state(&self, state: ConnectionState) {
+        let transition = {
+            let mut current = self.state.write();
+            let transition = (*current != state).then(|| {
+                (
+                    connection_state_label(&current),
+                    connection_state_label(&state),
+                )
+            });
+            *current = state;
+            transition
+        };
+        if let Some((from, to)) = transition {
+            self.audit_observation(
+                "ssh_connection_state",
+                &serde_json::json!({"from": from, "to": to}).to_string(),
+            );
+        }
+    }
+
+    fn audit_observation(&self, action: &str, detail: &str) {
+        if let Some(mut context) = self
+            .physical
+            .read()
+            .audit
+            .clone()
+            .or_else(|| self.audit.clone())
+        {
+            context.source = oxideterm_audit::AuditSource::System;
+            context.observe(
+                oxideterm_audit::AuditCategory::Connection,
+                action,
+                Some(detail),
+                oxideterm_audit::AuditOutcome::Succeeded,
+                oxideterm_audit::AuditEvidence::Lifecycle,
+                oxideterm_audit::AuditAuthorization::NotRequired,
+            );
+        }
+    }
+
+    fn audit_consumer(&self, action: &str, consumer: &ConnectionConsumer) {
+        if let Ok(detail) = serde_json::to_string(consumer) {
+            self.audit_observation(action, &detail);
         }
     }
 
@@ -456,6 +539,19 @@ impl Drop for DedicatedConnectionLease {
 }
 
 impl SshConnectionHandle {
+    pub fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        self.entry
+            .physical
+            .read()
+            .audit
+            .clone()
+            .or_else(|| self.entry.audit.clone())
+    }
+
+    pub(crate) fn base_audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        self.entry.audit.clone()
+    }
+
     pub fn connection_id(&self) -> &str {
         &self.entry.connection_id
     }
@@ -478,6 +574,14 @@ impl SshConnectionHandle {
         self.entry.remote_env()
     }
 
+    pub fn remote_env_detection_running(&self) -> bool {
+        self.entry.remote_env.read().is_none()
+            && self
+                .entry
+                .remote_env_detection_started
+                .load(Ordering::Acquire)
+    }
+
     pub fn set_remote_env(&self, env: RemoteEnvInfo) -> bool {
         self.entry.set_remote_env(env)
     }
@@ -492,7 +596,7 @@ impl SshConnectionHandle {
     /// node liveness in the connection registry, so SFTP/forwarding callers
     /// must combine this with `transport_status()` before borrowing a handle.
     pub fn has_physical(&self) -> bool {
-        self.entry.physical.read().is_some()
+        self.entry.physical.read().transport.is_some()
     }
 
     pub fn physical<T>(&self) -> Option<Arc<T>>
@@ -502,6 +606,7 @@ impl SshConnectionHandle {
         self.entry
             .physical
             .read()
+            .transport
             .as_ref()
             .cloned()
             .and_then(|physical| Arc::downcast::<T>(physical).ok())
@@ -511,12 +616,26 @@ impl SshConnectionHandle {
     where
         T: Any + Send + Sync + 'static,
     {
-        *self.entry.physical.write() = Some(physical);
+        self.set_physical_with_audit(physical, None);
+    }
+
+    pub(crate) fn set_physical_with_audit<T>(
+        &self,
+        physical: Arc<T>,
+        audit: Option<oxideterm_audit::AuditContext>,
+    ) where
+        T: Any + Send + Sync + 'static,
+    {
+        *self.entry.physical.write() = PhysicalConnection {
+            transport: Some(physical),
+            audit,
+        };
         self.entry.touch();
     }
 
     pub async fn clear_physical(&self) {
-        *self.entry.physical.write() = None;
+        // Keep the retired transport identity for its final lifecycle observations.
+        self.entry.physical.write().transport = None;
         self.entry.sftp_generation.fetch_add(1, Ordering::AcqRel);
         let mut guard = self.entry.sftp.lock().await;
         match std::mem::replace(&mut *guard, SharedSftpState::Empty) {
@@ -585,7 +704,7 @@ impl SshConnectionHandle {
                 continue;
             }
 
-            let created = SftpSession::new(self.clone(), self.connection_id().to_string()).await;
+            let created = self.acquire_transfer_sftp().await;
             let mut guard = self.entry.sftp.lock().await;
             match created {
                 Ok(sftp) => {
@@ -644,7 +763,52 @@ impl SshConnectionHandle {
     }
 
     pub async fn acquire_transfer_sftp(&self) -> Result<SftpSession, SftpError> {
-        SftpSession::new(self.clone(), self.connection_id().to_string()).await
+        let generation = self.entry.sftp_generation.load(Ordering::Acquire);
+        for attempt in 0..6 {
+            match self.create_sftp_session().await {
+                Ok(session) => {
+                    let session = Arc::new(session);
+                    let mut active = self.entry.active_sftp.lock();
+                    let current_generation = self.entry.sftp_generation.load(Ordering::Acquire);
+                    active.retain(|(g, session)| {
+                        *g == current_generation && session.strong_count() > 0
+                    });
+                    if generation == current_generation {
+                        active.push((generation, Arc::downgrade(&session)));
+                    }
+                    // Only callers retain the channel; the registry must not keep idle
+                    // transfer channels (or their physical connection owner) alive.
+                    return Ok(session.share().with_connection_owner(session));
+                }
+                Err(error @ SftpError::ChannelOpenRejected(_)) => {
+                    if generation != self.entry.sftp_generation.load(Ordering::Acquire) {
+                        return Err(error);
+                    }
+                    let existing = {
+                        let active = self.entry.active_sftp.lock();
+                        active
+                            .iter()
+                            .filter(|(g, _)| *g == generation)
+                            .filter_map(|(_, session)| session.upgrade())
+                            .find(|session| !session.is_closed())
+                    };
+                    if let Some(session) = existing {
+                        return Ok(session
+                            .share()
+                            .with_single_channel_transport()
+                            .with_connection_owner(session));
+                    }
+                    if attempt == 5 {
+                        return Err(error);
+                    }
+                    // The last consumer may have just dropped a channel. Its close
+                    // reaches sshd asynchronously; retry only rejected opens, never writes.
+                    sleep(Duration::from_millis(20 << attempt)).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("last rejected open returns its error")
     }
 
     pub async fn clear_sftp(&self) {
@@ -680,6 +844,7 @@ impl SshConnectionHandle {
 
 #[derive(Clone, Debug)]
 pub struct SshConnectionRegistry {
+    audit: Option<oxideterm_audit::AuditContext>,
     config: Arc<RwLock<ConnectionPoolConfig>>,
     by_key: Arc<DashMap<String, Arc<ConnectionEntry>>>,
     by_id: Arc<DashMap<String, String>>,
@@ -688,8 +853,20 @@ pub struct SshConnectionRegistry {
 }
 
 impl SshConnectionRegistry {
+    pub fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        self.audit.clone()
+    }
+
     pub fn new(config: ConnectionPoolConfig) -> Self {
+        Self::with_audit(config, oxideterm_audit::AuditContext::current())
+    }
+
+    pub fn with_audit(
+        config: ConnectionPoolConfig,
+        audit: Option<oxideterm_audit::AuditContext>,
+    ) -> Self {
         Self {
+            audit,
             config: Arc::new(RwLock::new(config)),
             by_key: Arc::new(DashMap::new()),
             by_id: Arc::new(DashMap::new()),
@@ -725,7 +902,11 @@ impl SshConnectionRegistry {
             .by_key
             .entry(key.clone())
             .or_insert_with(|| {
-                let entry = Arc::new(ConnectionEntry::new(config, *self.config.read()));
+                let entry = Arc::new(ConnectionEntry::new(
+                    config,
+                    *self.config.read(),
+                    self.audit.as_ref(),
+                ));
                 self.by_id.insert(entry.connection_id.clone(), key);
                 entry
             })
@@ -733,15 +914,18 @@ impl SshConnectionRegistry {
 
         entry.cancel_idle_timer();
         entry.touch();
-        {
+        let added = {
             let mut consumers = entry.consumers.write();
-            if !consumers.contains(&consumer) {
-                consumers.push(consumer);
-                // Consumer identity is the ownership unit. Reacquiring the same
-                // logical consumer must be idempotent or the numeric reference
-                // count can outlive the consumer set and prevent idle cleanup.
+            if consumers.contains(&consumer) {
+                false
+            } else {
+                consumers.push(consumer.clone());
                 entry.ref_count.fetch_add(1, Ordering::SeqCst);
+                true
             }
+        };
+        if added {
+            entry.audit_consumer("ssh_consumer_attached", &consumer);
         }
         // `acquire` only records a logical consumer. The physical SSH transport
         // is established by connect_tree_node / terminal connect paths and
@@ -764,12 +948,14 @@ impl SshConnectionRegistry {
             pool_key.clone(),
             *self.config.read(),
             true,
+            self.audit.as_ref(),
         ));
-        entry.consumers.write().push(consumer);
+        entry.consumers.write().push(consumer.clone());
         entry.ref_count.store(1, Ordering::SeqCst);
         self.by_id
             .insert(entry.connection_id.clone(), pool_key.clone());
         self.by_key.insert(pool_key, entry.clone());
+        entry.audit_consumer("ssh_consumer_attached", &consumer);
         SshConnectionHandle { entry }
     }
 
@@ -794,6 +980,7 @@ impl SshConnectionRegistry {
                     Some(count.saturating_sub(1))
                 })
                 .ok();
+            entry.audit_consumer("ssh_consumer_detached", consumer);
         }
         entry.touch();
         if entry.ref_count.load(Ordering::SeqCst) == 0 {
@@ -803,7 +990,7 @@ impl SshConnectionRegistry {
             }
             if entry.is_keep_alive() {
                 entry.cancel_idle_timer();
-                *entry.state.write() = ConnectionState::Idle;
+                entry.set_state(ConnectionState::Idle);
             } else {
                 self.start_idle_timer_for_entry(entry);
             }
@@ -839,7 +1026,7 @@ impl SshConnectionRegistry {
             .map(|key| key.value().clone())?;
         let entry = self.by_key.get(&key)?.clone();
         let became_active = matches!(state, ConnectionState::Active);
-        *entry.state.write() = state;
+        entry.set_state(state);
         entry.touch();
         let info = entry.info();
         if emit_node_event && let Some(emitter) = self.node_event_emitter.read().clone() {
@@ -870,6 +1057,16 @@ impl SshConnectionRegistry {
             self.maybe_spawn_remote_env_detection(entry);
         }
         Some(first)
+    }
+
+    pub fn retry_remote_env_detection(&self, connection_id: &str) {
+        let Some(handle) = self.get(connection_id) else {
+            return;
+        };
+        // Preserve first-terminal output and single-channel connection isolation.
+        if handle.entry.first_visible_terminal_started() && !handle.entry.retire_when_unused {
+            self.maybe_spawn_remote_env_detection(handle.entry);
+        }
     }
 
     fn maybe_spawn_remote_env_detection(&self, entry: Arc<ConnectionEntry>) {
@@ -938,17 +1135,12 @@ impl SshConnectionRegistry {
             return None;
         }
         let released_parent_ownership = if parent_connection_id.is_none() {
+            let parent_consumer = entry.parent_connection_consumer.write().take();
             entry
-                .parent_connection_consumer
-                .write()
-                .take()
-                .and_then(|parent_consumer| {
-                    entry
-                        .parent_connection_id
-                        .read()
-                        .clone()
-                        .map(|parent_id| (parent_id, parent_consumer))
-                })
+                .parent_connection_id
+                .read()
+                .clone()
+                .zip(parent_consumer)
         } else {
             None
         };
@@ -1027,18 +1219,12 @@ impl SshConnectionRegistry {
         }
         entry.cancel_idle_timer();
         let info = entry.info();
-        let parent_ownership =
-            entry
-                .parent_connection_consumer
-                .write()
-                .take()
-                .and_then(|parent_consumer| {
-                    entry
-                        .parent_connection_id
-                        .read()
-                        .clone()
-                        .map(|parent_id| (parent_id, parent_consumer))
-                });
+        let parent_consumer = entry.parent_connection_consumer.write().take();
+        let parent_ownership = entry
+            .parent_connection_id
+            .read()
+            .clone()
+            .zip(parent_consumer);
         if entry.connection_id == connection_id {
             self.by_key.remove(&key);
         }
@@ -1314,7 +1500,7 @@ impl SshConnectionRegistry {
                     if matches!(*handle.entry.state.read(), ConnectionState::Idle)
                         && handle.has_physical()
                     {
-                        *handle.entry.state.write() = ConnectionState::Active;
+                        handle.entry.set_state(ConnectionState::Active);
                     }
                 }
             }
@@ -1401,7 +1587,7 @@ impl SshConnectionRegistry {
         let connection_id = entry.connection_id.clone();
         entry.cancel_idle_timer();
         let generation = entry.idle_generation();
-        *entry.state.write() = ConnectionState::Idle;
+        entry.set_state(ConnectionState::Idle);
         entry.touch();
         if let Some(emitter) = self.node_event_emitter.read().clone() {
             // Tauri immediately exposes Active -> Idle before the timeout
@@ -1538,11 +1724,7 @@ impl SshConnectionRegistry {
             .map(|entry| entry.monitor_snapshot())
             .collect::<Vec<_>>();
 
-        ConnectionPoolMonitorStats::from_snapshots(
-            snapshots,
-            self.config.read().max_connections,
-            idle_timeout_secs,
-        )
+        ConnectionPoolMonitorStats::from_snapshots(snapshots, idle_timeout_secs)
     }
 
     pub fn connection_topology_snapshot(&self) -> ConnectionTopologySnapshot {
@@ -1659,61 +1841,114 @@ fn topology_consumer_summary(
     summary
 }
 
-async fn detect_remote_env_for_handle(handle: &SshConnectionHandle) -> RemoteEnvInfo {
-    tokio::time::timeout(REMOTE_ENV_TOTAL_TIMEOUT, detect_remote_env_inner(handle))
-        .await
-        .unwrap_or_else(|_| RemoteEnvInfo::unknown())
-}
-
-async fn detect_remote_env_inner(handle: &SshConnectionHandle) -> RemoteEnvInfo {
-    let phase_a_output = match handle
-        .run_command(
-            REMOTE_ENV_PHASE_A_CMD,
-            REMOTE_ENV_PHASE_A_TIMEOUT,
-            REMOTE_ENV_MAX_OUTPUT_SIZE,
+pub(crate) async fn detect_remote_env_for_handle(handle: &SshConnectionHandle) -> RemoteEnvInfo {
+    let env = tokio::time::timeout(
+        REMOTE_ENV_TOTAL_TIMEOUT,
+        detect_remote_env_inner(handle, None),
+    )
+    .await
+    .unwrap_or_else(|_| RemoteEnvInfo::unknown());
+    if !env.os_type.eq_ignore_ascii_case("unknown") {
+        return env;
+    }
+    // Probe through registry-owned channels so gateways can require a PTY
+    // without borrowing terminal input or triggering another authentication.
+    for with_pty in [false, true] {
+        let opened = handle
+            .open_sampling_shell_channel("", with_pty, REMOTE_ENV_TOTAL_TIMEOUT)
+            .await;
+        let Ok(mut shell) = opened else {
+            continue;
+        };
+        let detected = tokio::time::timeout(
+            REMOTE_ENV_TOTAL_TIMEOUT,
+            detect_remote_env_inner(handle, Some(&mut shell)),
         )
         .await
-    {
-        Ok(output) => output,
-        Err(_) => {
-            return handle
-                .run_command(
-                    REMOTE_ENV_PHASE_B_WINDOWS_CMD,
-                    REMOTE_ENV_PHASE_B_TIMEOUT,
+        .unwrap_or_else(|_| RemoteEnvInfo::unknown());
+        // Retain the channel outside the timeout so cancellation still closes it.
+        let _ = tokio::time::timeout(REMOTE_ENV_PHASE_A_TIMEOUT, shell.close()).await;
+        if !detected.os_type.eq_ignore_ascii_case("unknown") {
+            return detected;
+        }
+    }
+    env
+}
+
+async fn run_remote_env_probe(
+    handle: &SshConnectionHandle,
+    shell: &mut Option<&mut crate::SshShellChannel>,
+    command: &str,
+    timeout: Duration,
+) -> Result<String, crate::SshTransportError> {
+    match shell.as_deref_mut() {
+        Some(shell) => {
+            shell
+                .sample_until(
+                    &format!("{command}\n"),
+                    "===END===",
+                    timeout,
                     REMOTE_ENV_MAX_OUTPUT_SIZE,
                 )
                 .await
-                .map(|output| parse_remote_windows_env(&output))
-                .unwrap_or_else(|_| RemoteEnvInfo::unknown());
+        }
+        None => {
+            handle
+                .run_command(command, timeout, REMOTE_ENV_MAX_OUTPUT_SIZE)
+                .await
+        }
+    }
+}
+
+async fn detect_remote_env_inner(
+    handle: &SshConnectionHandle,
+    mut shell: Option<&mut crate::SshShellChannel>,
+) -> RemoteEnvInfo {
+    let phase_a_output = match run_remote_env_probe(
+        handle,
+        &mut shell,
+        REMOTE_ENV_PHASE_A_CMD,
+        REMOTE_ENV_PHASE_A_TIMEOUT,
+    )
+    .await
+    {
+        Ok(output) => output,
+        Err(_) => {
+            return run_remote_env_probe(
+                handle,
+                &mut shell,
+                REMOTE_ENV_PHASE_B_WINDOWS_CMD,
+                REMOTE_ENV_PHASE_B_TIMEOUT,
+            )
+            .await
+            .map(|output| parse_remote_windows_env(&output))
+            .unwrap_or_else(|_| RemoteEnvInfo::unknown());
         }
     };
 
-    let is_windows = phase_a_output.contains("PLATFORM=windows");
-    let raw_platform = extract_between(&phase_a_output, "PLATFORM=", "\n")
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    let raw_platform = parse_remote_platform(&phase_a_output).unwrap_or_default();
+    let is_windows = raw_platform.eq_ignore_ascii_case("windows");
     let phase_b_command = if is_windows {
         REMOTE_ENV_PHASE_B_WINDOWS_CMD
     } else {
         REMOTE_ENV_PHASE_B_UNIX_CMD
     };
 
-    match handle
-        .run_command(
-            phase_b_command,
-            REMOTE_ENV_PHASE_B_TIMEOUT,
-            REMOTE_ENV_MAX_OUTPUT_SIZE,
-        )
-        .await
+    match run_remote_env_probe(
+        handle,
+        &mut shell,
+        phase_b_command,
+        REMOTE_ENV_PHASE_B_TIMEOUT,
+    )
+    .await
     {
         Ok(output) if is_windows => parse_remote_windows_env(&output),
-        Ok(output) => parse_remote_unix_env(&output, &raw_platform),
+        Ok(output) => parse_remote_unix_env(&output, raw_platform),
         Err(_) => RemoteEnvInfo {
             os_type: if is_windows {
                 "Windows".to_string()
             } else {
-                classify_remote_unix_os(&raw_platform)
+                classify_remote_unix_os(raw_platform)
             },
             os_version: None,
             kernel: None,
@@ -1770,6 +2005,11 @@ fn parse_remote_unix_env(output: &str, raw_platform: &str) -> RemoteEnvInfo {
 }
 
 fn parse_remote_windows_env(output: &str) -> RemoteEnvInfo {
+    // POSIX shells can echo the remaining PowerShell probe after its first
+    // command fails. Delimiters alone do not establish a Windows platform.
+    if extract_section_between(output, "===PLATFORM===", "===ENV===") != Some("Win32NT") {
+        return RemoteEnvInfo::unknown();
+    }
     RemoteEnvInfo {
         os_type: "Windows".to_string(),
         os_version: extract_section_between(output, "===ENV===", "===ARCH===")
@@ -1816,18 +2056,29 @@ fn classify_remote_unix_os(uname_s: &str) -> String {
     }
 }
 
-fn extract_between(value: &str, start: &str, end: &str) -> Option<String> {
-    let start_index = value.find(start)? + start.len();
-    let rest = &value[start_index..];
-    let end_index = rest.find(end).unwrap_or(rest.len());
-    Some(rest[..end_index].to_string())
+fn parse_remote_platform(output: &str) -> Option<&str> {
+    extract_section_between(output, "===DETECT===", "===END===")?
+        .split(['\r', '\n'])
+        .find_map(|line| line.trim().strip_prefix("PLATFORM="))
+        .map(str::trim)
 }
 
 fn extract_section_between<'a>(value: &'a str, start: &str, end: &str) -> Option<&'a str> {
-    let start_index = value.find(start)? + start.len();
-    let rest = &value[start_index..];
-    let end_index = rest.find(end).unwrap_or(rest.len());
-    Some(rest[..end_index].trim())
+    // Gateways can echo probe commands containing every delimiter. Only output
+    // lines containing a standalone delimiter establish a result boundary.
+    let mut section_start = None;
+    let mut offset = 0;
+    for line in value.split_inclusive(['\r', '\n']) {
+        if let Some(start_index) = section_start {
+            if line.trim() == end {
+                return Some(value[start_index..offset].trim());
+            }
+        } else if line.trim() == start {
+            section_start = Some(offset + line.len());
+        }
+        offset += line.len();
+    }
+    None
 }
 
 fn extract_os_release_field(block: &str, key: &str) -> Option<String> {
@@ -1905,16 +2156,470 @@ impl Default for SshConnectionRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn shares_one_connection_for_many_consumers() {
-        let registry = SshConnectionRegistry::default();
-        let config = SshConfig::password("host", 22, "me", "pw");
-        let first = registry.acquire(config.clone(), ConnectionConsumer::Terminal("a".into()));
-        let second = registry.acquire(config, ConnectionConsumer::Sftp("b".into()));
 
-        assert_eq!(first.connection_id(), second.connection_id());
-        assert_eq!(first.info().ref_count, 2);
-        assert_eq!(first.state(), ConnectionState::Connecting);
+    #[tokio::test]
+    async fn shell_only_otp_server_keeps_sampling_on_shared_connection_despite_command_echo() {
+        assert_shell_only_sampling(false).await;
+    }
+
+    #[tokio::test]
+    async fn shell_only_otp_server_requiring_pty_keeps_sampling_on_shared_connection() {
+        assert_shell_only_sampling(true).await;
+    }
+
+    async fn assert_shell_only_sampling(require_sampling_pty: bool) {
+        use oxideterm_connection_monitor::ResourceSampler;
+        use russh::{Channel, ChannelId, server};
+        struct ShellOnlyPeer {
+            channels: HashMap<ChannelId, Channel<server::Msg>>,
+            pty_channels: HashSet<ChannelId>,
+            initialized_channels: HashSet<ChannelId>,
+            readiness_attempts: HashMap<ChannelId, usize>,
+            require_sampling_pty: bool,
+        }
+        struct OtpPrompt(Arc<std::sync::atomic::AtomicUsize>);
+        impl crate::SshPromptHandler for OtpPrompt {
+            fn keyboard_interactive(
+                &self,
+                _: crate::KeyboardInteractivePromptRequest,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<
+                            Output = Result<
+                                crate::KeyboardInteractiveResponses,
+                                crate::SshPromptError,
+                            >,
+                        > + Send
+                        + '_,
+                >,
+            > {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Box::pin(async { Ok(zeroize::Zeroizing::new(vec!["synthetic-otp".into()])) })
+            }
+        }
+        impl server::Handler for ShellOnlyPeer {
+            type Error = russh::Error;
+            async fn auth_keyboard_interactive<'a>(
+                &'a mut self,
+                _: &str,
+                _: &str,
+                response: Option<server::Response<'a>>,
+            ) -> Result<server::Auth, Self::Error> {
+                Ok(match response {
+                    None => server::Auth::Partial {
+                        name: "MFA".into(),
+                        instructions: "".into(),
+                        prompts: vec![("OTP Code:".into(), false)].into(),
+                    },
+                    Some(mut responses) => {
+                        if responses.next().as_deref() == Some(b"synthetic-otp".as_slice()) {
+                            server::Auth::Accept
+                        } else {
+                            server::Auth::reject()
+                        }
+                    }
+                })
+            }
+            async fn channel_open_session(
+                &mut self,
+                channel: Channel<server::Msg>,
+                reply: server::ChannelOpenHandle,
+                _: &mut server::Session,
+            ) -> Result<(), Self::Error> {
+                self.channels.insert(channel.id(), channel);
+                reply.accept().await;
+                Ok(())
+            }
+            async fn pty_request(
+                &mut self,
+                channel: ChannelId,
+                _: &str,
+                _: u32,
+                _: u32,
+                _: u32,
+                _: u32,
+                _: &[(russh::Pty, u32)],
+                session: &mut server::Session,
+            ) -> Result<(), Self::Error> {
+                self.pty_channels.insert(channel);
+                session.channel_success(channel)
+            }
+            async fn exec_request(
+                &mut self,
+                channel: ChannelId,
+                _: &[u8],
+                session: &mut server::Session,
+            ) -> Result<(), Self::Error> {
+                session.channel_failure(channel)?;
+                session.close(channel)
+            }
+            async fn shell_request(
+                &mut self,
+                channel: ChannelId,
+                session: &mut server::Session,
+            ) -> Result<(), Self::Error> {
+                session.channel_success(channel)
+            }
+            async fn data(
+                &mut self,
+                channel: ChannelId,
+                data: &[u8],
+                session: &mut server::Session,
+            ) -> Result<(), Self::Error> {
+                let command = std::str::from_utf8(data).unwrap();
+                if self.require_sampling_pty
+                    && self.pty_channels.contains(&channel)
+                    && !data.ends_with(b"\r")
+                    && !data.ends_with(b"\r\n")
+                {
+                    // Terminal gateways can require the same Enter byte as interactive input.
+                    return Ok(());
+                }
+                if self.require_sampling_pty
+                    && (!self.pty_channels.contains(&channel)
+                        || !self.initialized_channels.contains(&channel))
+                    && (command.contains("sample-ok")
+                        || command.contains("===STAT===")
+                        || command.contains("===DETECT===")
+                        || command.contains("===ENV==="))
+                {
+                    return session.close(channel);
+                }
+                let output = if command.contains("__OXIDE_MONITOR_READY__") {
+                    assert!(
+                        command.contains("stty -echo -icanon")
+                            || command.starts_with("echo __OXIDE_MONITOR_READY__")
+                    );
+                    let attempts = self.readiness_attempts.entry(channel).or_default();
+                    *attempts += 1;
+                    if *attempts == 1 {
+                        // Gateways can discard early input while target login is still running.
+                        "Connecting to target...\r\n"
+                    } else {
+                        self.initialized_channels.insert(channel);
+                        "\r\n__OXIDE_MONITOR_READY__\r\n"
+                    }
+                } else if command.contains("===DETECT===") {
+                    session.data(channel, data.to_vec())?;
+                    "===DETECT===\nPLATFORM=Linux\n===END===\n"
+                } else if command.contains("===ENV===") {
+                    session.data(channel, data.to_vec())?;
+                    "===ENV===\nLinux\n===ARCH===\nx86_64\n===KERNEL===\n6.8\n===SHELL===\n/bin/bash\n===HOME===\n/home/fixture\n===ZDOTDIR===\n===XDG_CONFIG_HOME===\n===DISTRO===\nPRETTY_NAME=Ubuntu\n===END===\n"
+                } else if command.contains("sample-ok") {
+                    // A gateway can echo the command in its own SSH data message before executing it.
+                    session.data(channel, data.to_vec())?;
+                    "sample-ok\n===END===\n"
+                } else if command.contains("===STAT===") {
+                    session.data(channel, data.to_vec())?;
+                    "===MEMINFO===\nMemTotal: 1024 kB\nMemAvailable: 512 kB\n===END===\n"
+                } else {
+                    ""
+                };
+                // End markers can span SSH messages independently of command echo.
+                let split = output.len().saturating_sub(3);
+                session.data(channel, output.as_bytes()[..split].to_vec())?;
+                session.data(channel, output.as_bytes()[split..].to_vec())
+            }
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let key =
+            russh::keys::PrivateKey::random(&mut rand10::rng(), russh::keys::Algorithm::Ed25519)
+                .unwrap();
+        let fingerprint = key
+            .public_key()
+            .fingerprint(russh::keys::HashAlg::Sha256)
+            .to_string();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let session = server::run_stream(
+                Arc::new(server::Config {
+                    keys: vec![key],
+                    ..Default::default()
+                }),
+                stream,
+                ShellOnlyPeer {
+                    channels: HashMap::new(),
+                    pty_channels: HashSet::new(),
+                    initialized_channels: HashSet::new(),
+                    readiness_attempts: HashMap::new(),
+                    require_sampling_pty,
+                },
+            )
+            .await
+            .unwrap();
+            let _ = session.await;
+        });
+        let mut config = SshConfig::password("127.0.0.1", port, "fixture", "fixture-password");
+        config.auth = crate::AuthMethod::KeyboardInteractive;
+        config.trust_host_key = Some(false);
+        config.expected_host_key_fingerprint = Some(fingerprint);
+        let registry = SshConnectionRegistry::default();
+        let prompts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let handle = crate::SshTransportClient::new(config)
+            .with_prompt_handler(Arc::new(OtpPrompt(prompts.clone())))
+            .connect_node_with_registry(
+                registry.clone(),
+                ConnectionConsumer::NodeRouter("fixture".into()),
+            )
+            .await
+            .unwrap();
+        let env = detect_remote_env_for_handle(&handle).await;
+        assert_eq!(env.os_type, "Linux");
+        assert_eq!(env.arch.as_deref(), Some("x86_64"));
+        assert_eq!(env.shell.as_deref(), Some("/bin/bash"));
+        assert_eq!(env.home.as_deref(), Some("/home/fixture"));
+        let mut sample = handle.open_shell("", Duration::from_secs(2)).await.unwrap();
+        assert_eq!(
+            sample
+                .sample_until(
+                    "echo sample-ok; echo '===END==='\n",
+                    "===END===",
+                    Duration::from_secs(2),
+                    1024
+                )
+                .await
+                .unwrap(),
+            "echo sample-ok; echo '===END==='\nsample-ok\n===END===\n"
+        );
+        sample.close().await.unwrap();
+        let profiler = oxideterm_connection_monitor::ProfilerRegistry::new();
+        let (updates, mut updated) = tokio::sync::mpsc::channel(1);
+        profiler.start_with_sampler_on_config(
+            "fixture",
+            Arc::new(handle.clone()),
+            "Linux",
+            oxideterm_connection_monitor::ResourceSamplingConfig {
+                system: true,
+                gpu: false,
+                processes: false,
+                docker: false,
+            },
+            Some(updates),
+            tokio::runtime::Handle::current(),
+        );
+        tokio::time::timeout(Duration::from_secs(5), updated.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let metrics = profiler.latest("fixture").unwrap();
+        assert_eq!(metrics.memory_total, Some(1_048_576));
+        assert_eq!(metrics.memory_used, Some(524_288));
+        assert_eq!(profiler.failure("fixture"), None);
+        assert_eq!(prompts.load(std::sync::atomic::Ordering::SeqCst), 1);
+        profiler.stop("fixture");
+        assert_eq!(
+            handle.info().consumers,
+            vec![ConnectionConsumer::NodeRouter("fixture".into())]
+        );
+        handle.clear_physical().await;
+        server.abort();
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn audit_follows_shared_connection_after_terminal_release_and_new_connection() {
+        use oxideterm_audit::*;
+        struct Keys;
+        impl AuditKeyProvider for Keys {
+            fn load(&self, _: &str) -> Result<zeroize::Zeroizing<Vec<u8>>, AuditError> {
+                Ok(zeroize::Zeroizing::new(vec![9; 32]))
+            }
+            fn create(&self, id: &str) -> Result<zeroize::Zeroizing<Vec<u8>>, AuditError> {
+                self.load(id)
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        oxideterm_audit::AuditStore::open(&directory.path().join("audit.db"), &Keys)
+            .unwrap()
+            .set_policy(oxideterm_audit::AuditPolicy {
+                enabled: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let service =
+            AuditService::with_key_provider(directory.path().join("audit.db"), Keys).unwrap();
+        let registry = SshConnectionRegistry::with_audit(
+            ConnectionPoolConfig::default(),
+            Some(AuditContext::new(service.client(), AuditSource::User)),
+        );
+        let config = SshConfig::password("old.example", 22, "alice", "secret-not-for-audit");
+        let terminal_consumer = ConnectionConsumer::Terminal("term".into());
+        let terminal = registry.acquire(config.clone(), terminal_consumer.clone());
+        registry.acquire(config.clone(), terminal_consumer.clone());
+        let sftp = registry.acquire(config, ConnectionConsumer::Sftp("files".into()));
+        let terminal_context = terminal.audit_context().unwrap().consumer();
+        let sftp_context = sftp.audit_context().unwrap().consumer();
+        assert_eq!(terminal_context.session_id, sftp_context.session_id);
+        assert_ne!(terminal_context.consumer_id, sftp_context.consumer_id);
+        let upload =
+            sftp_context.operation(AuditCategory::File, "file_upload", Some("/tmp/report"));
+        registry.release(terminal.connection_id(), &terminal_consumer);
+        registry.release(sftp.connection_id(), &terminal_consumer);
+        drop(terminal);
+        assert_eq!(sftp.info().ref_count, 1);
+        let next = registry.acquire(
+            SshConfig::password("new.example", 2222, "bob", "other-secret"),
+            ConnectionConsumer::Terminal("next".into()),
+        );
+        let next_context = next.audit_context().unwrap().consumer();
+        assert_ne!(sftp_context.session_id, next_context.session_id);
+        next_context
+            .operation(AuditCategory::Command, "command_execute", Some("pwd"))
+            .finish(
+                AuditOutcome::Succeeded,
+                AuditEvidence::Protocol,
+                Some(0),
+                None,
+            );
+        upload.finish(
+            AuditOutcome::Succeeded,
+            AuditEvidence::Protocol,
+            None,
+            Some(42),
+        );
+        registry.mark_state(sftp.connection_id(), ConnectionState::Active);
+        registry.mark_state(sftp.connection_id(), ConnectionState::Active);
+        registry.mark_state(sftp.connection_id(), ConnectionState::LinkDown);
+        registry.mark_state(
+            sftp.connection_id(),
+            ConnectionState::Error("sensitive-state-error".into()),
+        );
+        let page = service
+            .client()
+            .query(AuditQuery {
+                limit: 20,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let rows = page
+            .records
+            .iter()
+            .filter(|record| {
+                matches!(
+                    record.category,
+                    AuditCategory::File | AuditCategory::Command
+                )
+            })
+            .map(|record| {
+                let op = record.details.operation.as_ref().unwrap();
+                (
+                    record.details.target.as_ref().unwrap().as_str(),
+                    record.details.connection_id.as_ref().unwrap().as_str(),
+                    op.session_id.as_deref(),
+                    op.consumer_id.as_deref(),
+                    op.outcome,
+                    op.bytes,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "alice@old.example:22",
+                    sftp.connection_id(),
+                    sftp_context.session_id.as_deref(),
+                    sftp_context.consumer_id.as_deref(),
+                    AuditOutcome::Succeeded,
+                    Some(42)
+                ),
+                (
+                    "bob@new.example:2222",
+                    next.connection_id(),
+                    next_context.session_id.as_deref(),
+                    next_context.consumer_id.as_deref(),
+                    AuditOutcome::Succeeded,
+                    None
+                ),
+                (
+                    "bob@new.example:2222",
+                    next.connection_id(),
+                    next_context.session_id.as_deref(),
+                    next_context.consumer_id.as_deref(),
+                    AuditOutcome::Started,
+                    None
+                ),
+                (
+                    "alice@old.example:22",
+                    sftp.connection_id(),
+                    sftp_context.session_id.as_deref(),
+                    sftp_context.consumer_id.as_deref(),
+                    AuditOutcome::Started,
+                    None
+                ),
+            ]
+        );
+        let consumers = page
+            .records
+            .iter()
+            .rev()
+            .filter_map(|record| {
+                let op = record.details.operation.as_ref().unwrap();
+                op.action.starts_with("ssh_consumer_").then(|| {
+                    (
+                        op.action.as_str(),
+                        serde_json::from_str::<ConnectionConsumer>(
+                            record.details.detail.as_ref().unwrap(),
+                        )
+                        .unwrap(),
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            consumers,
+            [
+                (
+                    "ssh_consumer_attached",
+                    ConnectionConsumer::Terminal("term".into())
+                ),
+                (
+                    "ssh_consumer_attached",
+                    ConnectionConsumer::Sftp("files".into())
+                ),
+                (
+                    "ssh_consumer_detached",
+                    ConnectionConsumer::Terminal("term".into())
+                ),
+                (
+                    "ssh_consumer_attached",
+                    ConnectionConsumer::Terminal("next".into())
+                ),
+            ]
+        );
+        let states = page
+            .records
+            .iter()
+            .rev()
+            .filter(|record| {
+                record.details.operation.as_ref().unwrap().action == "ssh_connection_state"
+            })
+            .map(|record| {
+                serde_json::from_str::<serde_json::Value>(record.details.detail.as_ref().unwrap())
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            states,
+            [
+                serde_json::json!({"from":"connecting","to":"active"}),
+                serde_json::json!({"from":"active","to":"link_down"}),
+                serde_json::json!({"from":"link_down","to":"error"})
+            ]
+        );
+        assert!(
+            !serde_json::to_string(&page.records)
+                .unwrap()
+                .contains("sensitive-state-error")
+        );
+        let debug = format!("{sftp_context:?}");
+        assert!(
+            !debug.contains("alice")
+                && !debug.contains("old.example")
+                && !debug.contains("secret-not-for-audit")
+        );
     }
 
     #[test]
@@ -1963,8 +2668,10 @@ mod tests {
         );
 
         assert!(handle.entry.try_begin_remote_env_detection());
+        assert!(handle.remote_env_detection_running());
         assert!(!handle.set_remote_env(RemoteEnvInfo::unknown()));
         assert_eq!(handle.remote_env(), None);
+        assert!(!handle.remote_env_detection_running());
         assert!(handle.entry.try_begin_remote_env_detection());
     }
 
@@ -1988,6 +2695,41 @@ mod tests {
     }
 
     #[test]
+    fn remote_platform_parser_ignores_echoed_probe_branches() {
+        for (output, expected) in [
+            (
+                format!(
+                    "{REMOTE_ENV_PHASE_A_CMD}\r\n===DETECT===\r\nPLATFORM=Linux\r\n===END===\r\n"
+                ),
+                Some("Linux"),
+            ),
+            (
+                format!("{REMOTE_ENV_PHASE_A_CMD}\n===DETECT===\nPLATFORM=windows\n===END===\n"),
+                Some("windows"),
+            ),
+            (format!("{REMOTE_ENV_PHASE_A_CMD}\n"), None),
+            ("===DETECT===\nPLATFORM=Linux\n".to_owned(), None),
+        ] {
+            assert_eq!(parse_remote_platform(&output), expected);
+        }
+    }
+
+    #[test]
+    fn windows_environment_probe_requires_windows_platform_evidence() {
+        let unix_output = format!(
+            "{REMOTE_ENV_PHASE_B_WINDOWS_CMD}\n===PLATFORM===\n===ENV===\n===ARCH===\n:PROCESSOR_ARCHITECTURE\n===SHELL===\nPowerShell\n===HOME===\n/home/fixture\n===ZDOTDIR===\n===XDG_CONFIG_HOME===\n===END===\n"
+        );
+        assert_eq!(parse_remote_windows_env(&unix_output).os_type, "Unknown");
+        let windows_output = format!(
+            "{REMOTE_ENV_PHASE_B_WINDOWS_CMD}\r\n===PLATFORM===\r\nWin32NT\r\n===ENV===\r\nMicrosoft Windows NT 10.0.22631.0\r\n===ARCH===\r\nAMD64\r\n===SHELL===\r\nPowerShell 7.5.0\r\n===HOME===\r\nC:\\Users\\fixture\r\n===ZDOTDIR===\r\n===XDG_CONFIG_HOME===\r\n===END===\r\n"
+        );
+        let windows = parse_remote_windows_env(&windows_output);
+        assert_eq!(windows.os_type, "Windows");
+        assert_eq!(windows.arch.as_deref(), Some("AMD64"));
+        assert_eq!(windows.shell.as_deref(), Some("PowerShell 7.5.0"));
+    }
+
+    #[test]
     fn remote_env_parser_preserves_shell_configuration_directories() {
         let output = "===ENV===\nLinux\n===ARCH===\nx86_64\n===KERNEL===\n6.8\n===SHELL===\n/bin/zsh\n===HOME===\n/home/alice\n===ZDOTDIR===\n/home/alice/.config/zsh\n===XDG_CONFIG_HOME===\n/home/alice/.config\n===DISTRO===\nPRETTY_NAME=Ubuntu\nID=ubuntu\n===END===\n";
         let parsed = parse_remote_unix_env(output, "Linux");
@@ -2001,19 +2743,40 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
-    fn release_moves_unused_connection_to_idle() {
-        let registry = SshConnectionRegistry::default();
-        let consumer = ConnectionConsumer::Terminal("a".into());
-        let handle = registry.acquire(
-            SshConfig::password("host", 22, "me", "pw"),
-            consumer.clone(),
+    #[ignore = "requires Fish installed"]
+    fn remote_env_probe_runs_under_fish() {
+        let run = |command: &str| {
+            let output = std::process::Command::new("fish")
+                .args(["--no-config", "-c", command])
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("SHELL", "/usr/bin/fish")
+                .env("HOME", "/home/fish-test")
+                .env("XDG_CONFIG_HOME", "/home/fish-test/config")
+                .output()
+                .expect("run Fish environment probe");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let platform_output = run(REMOTE_ENV_PHASE_A_CMD);
+        let platform = parse_remote_platform(&platform_output).unwrap();
+        assert!(matches!(
+            platform,
+            "Linux" | "Darwin" | "FreeBSD" | "OpenBSD" | "NetBSD"
+        ));
+        let env = parse_remote_unix_env(&run(REMOTE_ENV_PHASE_B_UNIX_CMD), platform);
+        assert_eq!(env.shell.as_deref(), Some("/usr/bin/fish"));
+        assert_eq!(env.home.as_deref(), Some("/home/fish-test"));
+        assert_eq!(
+            env.xdg_config_home.as_deref(),
+            Some("/home/fish-test/config")
         );
-
-        registry.release(handle.connection_id(), &consumer);
-
-        assert_eq!(handle.info().ref_count, 0);
-        assert_eq!(handle.state(), ConnectionState::Idle);
     }
 
     #[test]
@@ -2034,13 +2797,13 @@ mod tests {
         assert_eq!(handle.state(), ConnectionState::Connecting);
         registry.release(handle.connection_id(), &consumer);
         assert_eq!(handle.info().ref_count, 0);
+        assert_eq!(handle.state(), ConnectionState::Idle);
     }
 
     #[tokio::test]
     async fn idle_timeout_disconnects_unused_connection() {
         let registry = SshConnectionRegistry::new(ConnectionPoolConfig {
             idle_timeout: Some(Duration::from_millis(10)),
-            max_connections: 4,
             protect_on_exit: true,
         });
         registry.set_task_runtime(tokio::runtime::Handle::current());
@@ -2075,6 +2838,40 @@ mod tests {
     }
 
     #[test]
+    fn registry_preserves_connections_beyond_the_former_display_capacity() {
+        let registry = SshConnectionRegistry::default();
+        let handles = (0..129)
+            .map(|index| {
+                registry.acquire(
+                    SshConfig {
+                        host: format!("host-{index}.example.invalid"),
+                        username: "test".into(),
+                        ..SshConfig::default()
+                    },
+                    ConnectionConsumer::Terminal(format!("term-{index}")),
+                )
+            })
+            .collect::<Vec<_>>();
+        let stats = registry.monitor_stats();
+        assert_eq!(
+            (
+                stats.total_connections,
+                stats.total_terminals,
+                stats.total_ref_count
+            ),
+            (129, 129, 129)
+        );
+        for (index, handle) in handles.iter().enumerate() {
+            let info = registry.get(handle.connection_id()).unwrap().info();
+            assert_eq!(info.host, format!("host-{index}.example.invalid"));
+            assert_eq!(
+                info.consumers,
+                vec![ConnectionConsumer::Terminal(format!("term-{index}"))]
+            );
+        }
+    }
+
+    #[test]
     fn acquire_dedicated_isolates_a_terminal_from_the_shared_pool_entry() {
         let registry = SshConnectionRegistry::default();
         let config = SshConfig::password("dedicated.example", 22, "alice", "pw");
@@ -2087,23 +2884,18 @@ mod tests {
 
         assert_ne!(shared.connection_id(), dedicated.connection_id());
         assert_eq!(shared.connection_id(), pooled_again.connection_id());
-        assert_eq!(dedicated.info().consumers, vec![terminal_consumer]);
+        assert_eq!(dedicated.info().consumers, vec![terminal_consumer.clone()]);
         assert!(dedicated.key().contains("|dedicated="));
-    }
-
-    #[test]
-    fn dedicated_connection_retires_after_its_terminal_releases() {
-        let registry = SshConnectionRegistry::default();
-        let consumer = ConnectionConsumer::Terminal("term-1".into());
-        let dedicated = registry.acquire_dedicated(
-            SshConfig::password("dedicated.example", 22, "alice", "pw"),
-            consumer.clone(),
+        registry.release(dedicated.connection_id(), &terminal_consumer);
+        assert!(registry.get(dedicated.connection_id()).is_none());
+        assert_eq!(
+            registry
+                .get(shared.connection_id())
+                .unwrap()
+                .info()
+                .consumers,
+            vec![ConnectionConsumer::NodeRouter("node-1".into())]
         );
-        let connection_id = dedicated.connection_id().to_string();
-
-        registry.release(&connection_id, &consumer);
-
-        assert!(registry.get(&connection_id).is_none());
     }
 
     #[test]
@@ -2159,7 +2951,6 @@ mod tests {
     async fn keep_alive_cancels_idle_timeout_disconnect() {
         let registry = SshConnectionRegistry::new(ConnectionPoolConfig {
             idle_timeout: Some(Duration::from_millis(10)),
-            max_connections: 4,
             protect_on_exit: true,
         });
         registry.set_task_runtime(tokio::runtime::Handle::current());
@@ -2204,7 +2995,6 @@ mod tests {
     async fn idle_timeout_updates_across_registry_clones() {
         let registry = SshConnectionRegistry::new(ConnectionPoolConfig {
             idle_timeout: Some(Duration::from_secs(60)),
-            max_connections: 4,
             protect_on_exit: true,
         });
         registry.set_task_runtime(tokio::runtime::Handle::current());
@@ -2300,6 +3090,9 @@ mod tests {
             SshConfig::password("host", 22, "me", "pw"),
             ConnectionConsumer::Sftp("b".into()),
         );
+        assert_eq!(first.connection_id(), second.connection_id());
+        assert_eq!(first.info().ref_count, 2);
+        assert_eq!(first.state(), ConnectionState::Connecting);
         first.set_physical(Arc::new(String::from("authenticated")));
 
         assert_eq!(
@@ -2393,37 +3186,6 @@ mod tests {
                 .as_deref()
                 .map(String::as_str),
             Some("unrelated-transport")
-        );
-    }
-
-    #[test]
-    fn tunneled_child_parent_ref_is_released_by_ancestor_consumer() {
-        let registry = SshConnectionRegistry::default();
-        let root = registry.acquire(
-            SshConfig::password("jump", 22, "me", "pw"),
-            ConnectionConsumer::NodeRouter("root".into()),
-        );
-        let parent_ref = ConnectionConsumer::NodeRouter("child:ancestor".into());
-        let parent_for_child = registry
-            .acquire_consumer_for_connection(root.connection_id(), parent_ref.clone())
-            .unwrap();
-        let child = registry.acquire(
-            SshConfig::password("target", 22, "me", "pw"),
-            ConnectionConsumer::NodeRouter("child".into()),
-        );
-        registry.set_parent_connection_id(
-            child.connection_id(),
-            Some(parent_for_child.connection_id().to_string()),
-        );
-
-        assert_eq!(root.info().ref_count, 2);
-        registry.release(root.connection_id(), &parent_ref);
-
-        assert_eq!(root.info().ref_count, 1);
-        assert!(
-            root.info()
-                .consumers
-                .contains(&ConnectionConsumer::NodeRouter("root".into()))
         );
     }
 

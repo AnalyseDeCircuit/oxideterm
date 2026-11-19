@@ -1,7 +1,10 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{cell::Cell, ops::Range};
+use std::{
+    cell::Cell,
+    ops::{ControlFlow, Range},
+};
 
 use oxideterm_editor_core::{BufferOffset, TextRange};
 use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator, Tree};
@@ -9,11 +12,11 @@ use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator,
 use crate::{HighlightSpan, LanguageId, SyntaxScope};
 
 pub(crate) fn highlight_spans(
-    language_id: LanguageId,
+    language_id: &LanguageId,
     tree: &Tree,
     highlight_query: &Query,
     markdown_inline_query: Option<&Query>,
-    source: &str,
+    source: &(impl crate::TextSource + ?Sized),
     requested: Range<usize>,
     work: Option<&crate::SyntaxWork>,
 ) -> Result<Vec<HighlightSpan>, crate::SyntaxError> {
@@ -28,12 +31,16 @@ pub(crate) fn highlight_spans(
     let mut pause = |_: &tree_sitter::QueryCursorState| {
         let stop = work.is_some_and(crate::SyntaxWork::should_pause);
         paused.set(stop);
-        stop
+        if stop {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
     };
     let mut captures = cursor.captures_with_options(
         highlight_query,
         tree.root_node(),
-        source.as_bytes(),
+        crate::source::QuerySource(source),
         tree_sitter::QueryCursorOptions::new().progress_callback(&mut pause),
     );
     let names = highlight_query.capture_names();
@@ -51,7 +58,7 @@ pub(crate) fn highlight_spans(
         let Some((query_match, capture_index)) = captures.get() else {
             continue;
         };
-        let Some(capture) = query_match.captures.get(*capture_index).copied() else {
+        let Some(capture) = query_match.captures().get(*capture_index).copied() else {
             continue;
         };
         let Some(capture_name) = names.get(capture.index as usize).copied() else {
@@ -60,7 +67,7 @@ pub(crate) fn highlight_spans(
         let Some(scope) = scope_for_capture(capture_name, capture.node.kind()) else {
             continue;
         };
-        let range = if language_id == LanguageId::Markdown {
+        let range = if language_id == &LanguageId::Markdown {
             markdown_delimited_content_range(capture_name, capture.node)
                 .unwrap_or_else(|| capture.node.byte_range())
         } else {
@@ -78,7 +85,7 @@ pub(crate) fn highlight_spans(
         }
     }
 
-    if language_id == LanguageId::Markdown
+    if language_id == &LanguageId::Markdown
         && let Some(inline_query) = markdown_inline_query
     {
         collect_markdown_inline_highlights(
@@ -110,6 +117,8 @@ fn scope_for_capture(capture: &str, node_kind: &str) -> Option<SyntaxScope> {
         return Some(SyntaxScope::String);
     }
     match capture {
+        "tag.attribute" => return Some(SyntaxScope::Attribute),
+        "tag.delimiter" => return Some(SyntaxScope::Punctuation),
         // Tauri loads `@codemirror/lang-markdown`, whose Lezer tags include
         // heading/link/literal punctuation. The native editor maps those
         // Markdown-specific captures onto the existing syntax palette so `.md`
@@ -127,6 +136,7 @@ fn scope_for_capture(capture: &str, node_kind: &str) -> Option<SyntaxScope> {
         "attribute" => Some(SyntaxScope::Attribute),
         "comment" => Some(SyntaxScope::Comment),
         "constant" => Some(SyntaxScope::Constant),
+        "boolean" => Some(SyntaxScope::Constant),
         "function" => Some(SyntaxScope::Function),
         "keyword" => Some(SyntaxScope::Keyword),
         "module" | "namespace" => Some(SyntaxScope::Namespace),
@@ -135,7 +145,7 @@ fn scope_for_capture(capture: &str, node_kind: &str) -> Option<SyntaxScope> {
         "property" | "field" => Some(SyntaxScope::Property),
         "punctuation" => Some(SyntaxScope::Punctuation),
         "string" | "character" => Some(SyntaxScope::String),
-        "type" | "constructor" => Some(SyntaxScope::Type),
+        "type" | "constructor" | "tag" => Some(SyntaxScope::Type),
         "variable" | "parameter" => Some(SyntaxScope::Variable),
         _ => None,
     }
@@ -143,7 +153,7 @@ fn scope_for_capture(capture: &str, node_kind: &str) -> Option<SyntaxScope> {
 
 fn collect_markdown_inline_highlights(
     node: Node<'_>,
-    source: &str,
+    source: &(impl crate::TextSource + ?Sized),
     inline_query: &Query,
     requested: &Range<usize>,
     spans: &mut Vec<HighlightSpan>,
@@ -174,7 +184,7 @@ fn collect_markdown_inline_highlights(
 
 fn collect_markdown_inline_node_highlights(
     node: Node<'_>,
-    source: &str,
+    source: &(impl crate::TextSource + ?Sized),
     inline_query: &Query,
     requested: &Range<usize>,
     spans: &mut Vec<HighlightSpan>,
@@ -188,7 +198,8 @@ fn collect_markdown_inline_node_highlights(
     let inline_language: Language = tree_sitter_md::INLINE_LANGUAGE.into();
     let mut parser = Parser::new();
     parser.set_language(&inline_language)?;
-    let tree = crate::work::parse(&mut parser, &source[range.clone()], None, work)?;
+    let inline_source = crate::source::SourceSlice::new(source, range.clone());
+    let tree = crate::work::parse(&mut parser, &inline_source, None, work)?;
 
     let mut query_cursor = QueryCursor::new();
     query_cursor.set_byte_range(
@@ -198,12 +209,16 @@ fn collect_markdown_inline_node_highlights(
     let mut pause = |_: &tree_sitter::QueryCursorState| {
         let stop = work.is_some_and(crate::SyntaxWork::should_pause);
         paused.set(stop);
-        stop
+        if stop {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
     };
     let mut captures = query_cursor.captures_with_options(
         inline_query,
         tree.root_node(),
-        source[range.clone()].as_bytes(),
+        crate::source::QuerySource(&inline_source),
         tree_sitter::QueryCursorOptions::new().progress_callback(&mut pause),
     );
     let names = inline_query.capture_names();
@@ -220,7 +235,7 @@ fn collect_markdown_inline_node_highlights(
         let Some((query_match, capture_index)) = captures.get() else {
             continue;
         };
-        let Some(capture) = query_match.captures.get(*capture_index).copied() else {
+        let Some(capture) = query_match.captures().get(*capture_index).copied() else {
             continue;
         };
         let Some(capture_name) = names.get(capture.index as usize).copied() else {
@@ -274,7 +289,7 @@ fn markdown_delimited_content_range(
     (content_start <= content_end).then_some(content_start..content_end)
 }
 
-fn normalize_highlight_spans(mut spans: Vec<HighlightSpan>) -> Vec<HighlightSpan> {
+pub(crate) fn normalize_highlight_spans(mut spans: Vec<HighlightSpan>) -> Vec<HighlightSpan> {
     spans.sort_by(|left, right| {
         left.range
             .start

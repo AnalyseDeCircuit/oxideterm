@@ -93,8 +93,8 @@ struct GammaParams {
 
 @group(0) @binding(0) var<uniform> globals: GlobalParams;
 @group(0) @binding(1) var<uniform> gamma_params: GammaParams;
-@group(1) @binding(1) var t_sprite: texture_2d<f32>;
-@group(1) @binding(2) var s_sprite: sampler;
+@group(2) @binding(0) var t_sprite: texture_2d<f32>;
+@group(2) @binding(1) var s_sprite: sampler;
 
 const M_PI_F: f32 = 3.1415926;
 const GRAYSCALE_FACTORS: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
@@ -330,9 +330,61 @@ fn erf(v: vec2<f32>) -> vec2<f32> {
     return s - s / (r2 * r2);
 }
 
-fn blur_along_x(x: f32, y: f32, sigma: f32, corner: f32, half_size: vec2<f32>) -> f32 {
-  let delta = min(half_size.y - corner - abs(y), 0.0);
-  let curved = half_size.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+// Two mirrored cubics join at (0.78, 0.78). The first half has control points
+// (0,1), (0.5,1), (0.56,1), (0.78,0.78), giving zero curvature at the edge.
+fn safe_pow(x: f32, e: f32) -> f32 {
+    return select(0.0, pow(max(x, 1e-6), e), x > 1e-6);
+}
+
+// Resolve effective corner box extension and superellipse exponent so continuous
+// corners ease in from the straight edge and smoothly converge back to a circle
+// as the available straight span approaches zero.
+fn continuous_corner_spec(corner_radius: f32, half_size: vec2<f32>, corner_shape: u32) -> vec2<f32> {
+    if (corner_shape == 0u || corner_radius <= 0.0) {
+        return vec2<f32>(corner_radius, 2.0);
+    }
+    let max_radius = min(half_size.x, half_size.y);
+    let scale = max_radius / corner_radius;
+    let blend = clamp((scale - 1.0) / 0.5, 0.0, 1.0);
+    let extension = mix(1.0, 1.5, blend);
+    let exponent = mix(2.0, 4.0, blend);
+    return vec2<f32>(corner_radius * extension, exponent);
+}
+
+// Gradient-normalized superellipse signed distance in the positive corner quadrant.
+fn superellipse_corner_sdf(p: vec2<f32>, radii: vec2<f32>, exponent: f32) -> f32 {
+    if (radii.x <= 0.0001 || radii.y <= 0.0001) {
+        let d_box = p - max(radii, vec2<f32>(0.0));
+        return length(max(d_box, vec2<f32>(0.0))) + min(0.0, max(d_box.x, d_box.y));
+    }
+    let u = p / radii;
+    let m = max(u.x, u.y);
+    if (m <= 1e-5) {
+        return -min(radii.x, radii.y);
+    }
+    let w = u / m;
+    let sum = safe_pow(w.x, exponent) + safe_pow(w.y, exponent);
+    let s = m * pow(max(sum, 1.0), 1.0 / exponent);
+    let ratio = u / max(s, 1e-5);
+    let grad = vec2<f32>(
+        safe_pow(ratio.x, exponent - 1.0) / radii.x,
+        safe_pow(ratio.y, exponent - 1.0) / radii.y,
+    );
+    let grad_len = max(length(grad), 1e-5);
+    return (s - 1.0) / grad_len;
+}
+
+fn blur_along_x(x: f32, y: f32, sigma: f32, corner: f32, half_size: vec2<f32>, corner_shape: u32) -> f32 {
+  let corner_spec = continuous_corner_spec(corner, half_size, corner_shape);
+  let eff_corner = corner_spec.x;
+  let n = corner_spec.y;
+  let delta = min(half_size.y - eff_corner - abs(y), 0.0);
+  var curved = half_size.x - eff_corner + sqrt(max(0.0, eff_corner * eff_corner - delta * delta));
+  if (corner_shape != 0u && eff_corner > 0.0 && n > 2.001) {
+      let u = clamp(-delta / eff_corner, 0.0, 1.0);
+      let rem = max(1.0 - safe_pow(u, n), 0.0);
+      curved = half_size.x - eff_corner + eff_corner * safe_pow(rem, 1.0 / n);
+  }
   let integral = 0.5 + 0.5 * erf((x + vec2<f32>(-curved, curved)) * (sqrt(0.5) / sigma));
   return integral.y - integral.x;
 }
@@ -359,17 +411,23 @@ fn pick_corner_radius(center_to_point: vec2<f32>, radii: Corners) -> f32 {
 //
 // See comments on similar code using `quad_sdf_impl` in `fs_quad` for
 // explanation.
-fn quad_sdf(point: vec2<f32>, bounds: Bounds, corner_radii: Corners) -> f32 {
+fn quad_sdf(point: vec2<f32>, bounds: Bounds, corner_radii: Corners, corner_shape: u32) -> f32 {
     let half_size = bounds.size / 2.0;
     let center = bounds.origin + half_size;
     let center_to_point = point - center;
     let corner_radius = pick_corner_radius(center_to_point, corner_radii);
+    let corner_spec = continuous_corner_spec(corner_radius, half_size, corner_shape);
+    let eff_corner_radius = corner_spec.x;
+    let corner_exponent = corner_spec.y;
     let corner_to_point = abs(center_to_point) - half_size;
-    let corner_center_to_point = corner_to_point + corner_radius;
-    return quad_sdf_impl(corner_center_to_point, corner_radius);
+    let corner_center_to_point = corner_to_point + eff_corner_radius;
+    return quad_sdf_impl(corner_center_to_point, eff_corner_radius, corner_shape, corner_exponent);
 }
 
-fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
+fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32, corner_shape: u32, exponent: f32) -> f32 {
+    if (corner_shape != 0u && exponent > 2.001 && corner_radius > 0.0 && min(corner_center_to_point.x, corner_center_to_point.y) > 0.0) {
+        return superellipse_corner_sdf(corner_center_to_point, vec2<f32>(corner_radius), exponent);
+    }
     if (corner_radius == 0.0) {
         // Fast path for unrounded corners.
         return max(corner_center_to_point.x, corner_center_to_point.y);
@@ -407,7 +465,7 @@ fn prepare_gradient_color(tag: u32, color_space: u32,
 
     if (tag == 0u || tag == 2u || tag == 3u) {
         result.solid = hsla_to_rgba(solid);
-    } else if (tag == 1u) {
+    } else if (tag == 1u || tag == 4u) {
         // The hsla_to_rgba is returns a linear sRGB color
         result.color0 = hsla_to_rgba(colors[0].color);
         result.color1 = hsla_to_rgba(colors[1].color);
@@ -426,6 +484,15 @@ fn prepare_gradient_color(tag: u32, color_space: u32,
     }
 
     return result;
+}
+
+fn mineral_noise(cell: vec2<f32>) -> f32 {
+    let p = vec2<u32>(floor(cell));
+    var h = p.x * 0x9e3779b9u ^ p.y * 0x85ebca6bu;
+    h ^= h >> 16u;
+    h *= 0x7feb352du;
+    h ^= h >> 15u;
+    return f32(h & 0xffffu) / 65535.0;
 }
 
 fn gradient_color(background: Background, position: vec2<f32>, bounds: Bounds,
@@ -509,6 +576,23 @@ fn gradient_color(background: Background, position: vec2<f32>, bounds: Bounds,
             background_color = solid_color;
             background_color.a *= saturate(should_be_colored);
         }
+        case 4u: {
+            let local = position - bounds.origin;
+            let uv = local / bounds.size;
+            let grain_size = background.gradient_angle_or_pattern_height;
+            let roughness = background.colors[0].percentage;
+            let phase = background.colors[1].percentage;
+            let grain = mineral_noise(local / grain_size);
+            let field = mineral_noise(local / (grain_size * 12.0));
+            let sheen = pow(sin(uv.x * 3.0 + uv.y * 1.7 + phase) * 0.5 + 0.5, 5.0);
+            let mixed = mix(color0, color1, field * 0.7 + grain * 0.3);
+            if (background.color_space == 1u) {
+                background_color = oklab_to_linear_srgb(mixed);
+            } else {
+                background_color = srgba_to_linear(mixed);
+            }
+            background_color.a *= min(1.0, 0.08 + grain * roughness * 0.80 + sheen * background.solid.h * 0.38);
+        }
     }
 
     return background_color;
@@ -525,8 +609,9 @@ struct Quad {
     border_color: Hsla,
     corner_radii: Corners,
     border_widths: Edges,
+    corner_shape: u32,
+    pad: array<u32, 3>,
 }
-@group(1) @binding(0) var<storage, read> b_quads: array<Quad>;
 
 struct QuadVarying {
     @builtin(position) position: vec4<f32>,
@@ -542,7 +627,7 @@ struct QuadVarying {
 @vertex
 fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> QuadVarying {
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
-    let quad = b_quads[instance_id];
+    let quad = load_quad(instance_id);
 
     var out = QuadVarying();
     out.position = to_device_position(unit_vertex, quad.bounds);
@@ -569,7 +654,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
-    let quad = b_quads[input.quad_id];
+    let quad = load_quad(input.quad_id);
 
     let background_color = gradient_color(quad.background, input.position.xy, quad.bounds,
         input.background_solid, input.background_color0, input.background_color1);
@@ -625,10 +710,20 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     // mirrored into bottom right quadrant.
     let corner_center_to_point = corner_to_point + corner_radius;
 
-    // Whether the nearest point on the border is rounded
+    // Whether the nearest point on the circular border is rounded (also used by dashed borders).
     let is_near_rounded_corner =
             corner_center_to_point.x >= 0 &&
             corner_center_to_point.y >= 0;
+
+    // Continuous superellipse corners extend smoothly along the straight edge so curvature
+    // eases in without shrinking the diagonal corner profile.
+    let corner_spec = continuous_corner_spec(corner_radius, half_size, quad.corner_shape);
+    let eff_corner_radius = corner_spec.x;
+    let corner_exponent = corner_spec.y;
+    let corner_sdf_point = corner_to_point + eff_corner_radius;
+    let is_near_contour_corner =
+            corner_sdf_point.x >= 0 &&
+            corner_sdf_point.y >= 0;
 
     // Vector from straight border inner corner to point.
     let straight_border_inner_corner_to_point = corner_to_point + reduced_border;
@@ -650,13 +745,13 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     // points in an inscribed rectangle, or some other quick linear check.
     // However, that might negatively impact performance in the case of
     // reasonable sizes for rounded corners.
-    if (is_within_inner_straight_border && !is_near_rounded_corner) {
+    if (is_within_inner_straight_border && !is_near_contour_corner) {
         return blend_color(background_color, 1.0);
     }
 
     // Signed distance of the point to the outside edge of the quad's border. It
     // is positive outside this edge, and negative inside.
-    let outer_sdf = quad_sdf_impl(corner_center_to_point, corner_radius);
+    let outer_sdf = quad_sdf_impl(corner_sdf_point, eff_corner_radius, quad.corner_shape, corner_exponent);
 
     // Approximate signed distance of the point to the inside edge of the quad's
     // border. It is negative outside this edge (within the border), and
@@ -667,7 +762,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     //   nearest-point-on-ellipse.
     // * When it is quickly known to be outside the edge, -1.0 is used.
     var inner_sdf = 0.0;
-    if (corner_center_to_point.x <= 0 || corner_center_to_point.y <= 0) {
+    if (corner_sdf_point.x <= 0 || corner_sdf_point.y <= 0) {
         // Fast paths for straight borders.
         inner_sdf = -max(straight_border_inner_corner_to_point.x,
                          straight_border_inner_corner_to_point.y);
@@ -678,8 +773,12 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
         // Fast path for circular inner edge.
         inner_sdf = -(outer_sdf + reduced_border.x);
     } else {
-        let ellipse_radii = max(vec2<f32>(0.0), corner_radius - reduced_border);
-        inner_sdf = quarter_ellipse_sdf(corner_center_to_point, ellipse_radii);
+        let ellipse_radii = max(vec2<f32>(0.0), eff_corner_radius - reduced_border);
+        if (quad.corner_shape != 0u && corner_exponent > 2.001) {
+            inner_sdf = -superellipse_corner_sdf(corner_sdf_point, ellipse_radii, corner_exponent);
+        } else {
+            inner_sdf = quarter_ellipse_sdf(corner_sdf_point, ellipse_radii);
+        }
     }
 
     // Negative when inside the border
@@ -962,9 +1061,8 @@ struct Shadow {
     element_corner_radii: Corners,
     // 0 = drop shadow, 1 = inset shadow.
     inset: u32,
-    pad: u32, // align to 8 bytes
+    corner_shape: u32,
 }
-@group(1) @binding(0) var<storage, read> b_shadows: array<Shadow>;
 
 struct ShadowVarying {
     @builtin(position) position: vec4<f32>,
@@ -977,7 +1075,7 @@ struct ShadowVarying {
 @vertex
 fn vs_shadow(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> ShadowVarying {
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
-    var shadow = b_shadows[instance_id];
+    var shadow = load_shadow(instance_id);
 
     var geometry: Bounds;
     if (shadow.inset != 0u) {
@@ -1005,7 +1103,7 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
-    let shadow = b_shadows[input.shadow_id];
+    let shadow = load_shadow(input.shadow_id);
     let half_size = shadow.bounds.size / 2.0;
     let center = shadow.bounds.origin + half_size;
     let center_to_point = input.position.xy - center;
@@ -1014,7 +1112,7 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
 
     var alpha: f32;
     if (shadow.blur_radius == 0.0) {
-        let distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
+        let distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii, shadow.corner_shape);
         alpha = saturate(0.5 - distance);
     } else {
         // The signal is only non-zero in a limited range, so don't waste samples
@@ -1029,7 +1127,7 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
         alpha = 0.0;
         for (var i = 0; i < 4; i += 1) {
             let blur = blur_along_x(center_to_point.x, center_to_point.y - y,
-                shadow.blur_radius, corner_radius, half_size);
+                shadow.blur_radius, corner_radius, half_size, shadow.corner_shape);
             alpha +=  blur * gaussian(y, shadow.blur_radius) * step;
             y += step;
         }
@@ -1040,7 +1138,7 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
         // `saturate(0.5 - d)` gives a 1-pixel antialiased edge: d <= -0.5 -> 1, d >= 0.5 -> 0.
         alpha = 1.0 - alpha;
         let element_distance = quad_sdf(input.position.xy, shadow.element_bounds,
-                                        shadow.element_corner_radii);
+                                        shadow.element_corner_radii, shadow.corner_shape);
         alpha *= saturate(0.5 - element_distance);
     }
 
@@ -1056,7 +1154,6 @@ struct PathRasterizationVertex {
     bounds: Bounds,
 }
 
-@group(1) @binding(0) var<storage, read> b_path_vertices: array<PathRasterizationVertex>;
 
 struct PathRasterizationVarying {
     @builtin(position) position: vec4<f32>,
@@ -1068,7 +1165,7 @@ struct PathRasterizationVarying {
 
 @vertex
 fn vs_path_rasterization(@builtin(vertex_index) vertex_id: u32) -> PathRasterizationVarying {
-    let v = b_path_vertices[vertex_id];
+    let v = load_path_vertex(vertex_id);
 
     var out = PathRasterizationVarying();
     out.position = to_device_position_impl(v.xy_position);
@@ -1086,7 +1183,7 @@ fn fs_path_rasterization(input: PathRasterizationVarying) -> @location(0) vec4<f
         return vec4<f32>(0.0);
     }
 
-    let v = b_path_vertices[input.vertex_id];
+    let v = load_path_vertex(input.vertex_id);
     let background = v.color;
     let bounds = v.bounds;
 
@@ -1116,7 +1213,6 @@ fn fs_path_rasterization(input: PathRasterizationVarying) -> @location(0) vec4<f
 struct PathSprite {
     bounds: Bounds,
 }
-@group(1) @binding(0) var<storage, read> b_path_sprites: array<PathSprite>;
 
 struct PathVarying {
     @builtin(position) position: vec4<f32>,
@@ -1126,7 +1222,7 @@ struct PathVarying {
 @vertex
 fn vs_path(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> PathVarying {
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
-    let sprite = b_path_sprites[instance_id];
+    let sprite = load_path_sprite(instance_id);
     // Don't apply content mask because it was already accounted for when rasterizing the path.
     let device_position = to_device_position(unit_vertex, sprite.bounds);
     // For screen-space intermediate texture, convert screen position to texture coordinates
@@ -1157,7 +1253,6 @@ struct Underline {
     thickness: f32,
     wavy: u32,
 }
-@group(1) @binding(0) var<storage, read> b_underlines: array<Underline>;
 
 struct UnderlineVarying {
     @builtin(position) position: vec4<f32>,
@@ -1170,7 +1265,7 @@ struct UnderlineVarying {
 @vertex
 fn vs_underline(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> UnderlineVarying {
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
-    let underline = b_underlines[instance_id];
+    let underline = load_underline(instance_id);
 
     var out = UnderlineVarying();
     out.position = to_device_position(unit_vertex, underline.bounds);
@@ -1190,7 +1285,7 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
-    let underline = b_underlines[input.underline_id];
+    let underline = load_underline(input.underline_id);
     if ((underline.wavy & 0xFFu) == 0u)
     {
         return blend_color(input.color, input.color.a);
@@ -1217,13 +1312,12 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
 struct MonochromeSprite {
     order: u32,
     pad: u32,
+    tile: AtlasTile,
     bounds: Bounds,
     content_mask: Bounds,
     color: Hsla,
-    tile: AtlasTile,
     transformation: TransformationMatrix,
 }
-@group(1) @binding(0) var<storage, read> b_mono_sprites: array<MonochromeSprite>;
 
 struct MonoSpriteVarying {
     @builtin(position) position: vec4<f32>,
@@ -1235,7 +1329,7 @@ struct MonoSpriteVarying {
 @vertex
 fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> MonoSpriteVarying {
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
-    let sprite = b_mono_sprites[instance_id];
+    let sprite = load_mono_sprite(instance_id);
 
     var out = MonoSpriteVarying();
     out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
@@ -1263,15 +1357,14 @@ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
 
 struct PolychromeSprite {
     order: u32,
-    pad: u32,
+    corner_shape: u32,
+    tile: AtlasTile,
     grayscale: u32,
     opacity: f32,
     bounds: Bounds,
     content_mask: Bounds,
     corner_radii: Corners,
-    tile: AtlasTile,
 }
-@group(1) @binding(0) var<storage, read> b_poly_sprites: array<PolychromeSprite>;
 
 struct PolySpriteVarying {
     @builtin(position) position: vec4<f32>,
@@ -1283,7 +1376,7 @@ struct PolySpriteVarying {
 @vertex
 fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> PolySpriteVarying {
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
-    let sprite = b_poly_sprites[instance_id];
+    let sprite = load_poly_sprite(instance_id);
 
     var out = PolySpriteVarying();
     out.position = to_device_position(unit_vertex, sprite.bounds);
@@ -1301,8 +1394,8 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
-    let sprite = b_poly_sprites[input.sprite_id];
-    let distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+    let sprite = load_poly_sprite(input.sprite_id);
+    let distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii, sprite.corner_shape);
 
     var color = sample;
     if (sprite.grayscale != 0u) {
@@ -1317,6 +1410,9 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
 struct SurfaceParams {
     bounds: Bounds,
     content_mask: Bounds,
+    opacity: f32,
+    rotation: u32,
+    sample_size: vec2<f32>,
 }
 
 @group(1) @binding(0) var<uniform> surface_locals: SurfaceParams;
@@ -1336,6 +1432,9 @@ fn vs_surface(@builtin(vertex_index) vertex_id: u32) -> SurfaceVarying {
     var out = SurfaceVarying();
     out.position = to_device_position(unit_vertex, surface_locals.bounds);
     out.texture_position = unit_vertex;
+    if (surface_locals.rotation == 90u) { out.texture_position = vec2<f32>(unit_vertex.y, 1.0 - unit_vertex.x); }
+    else if (surface_locals.rotation == 180u) { out.texture_position = 1.0 - unit_vertex; }
+    else if (surface_locals.rotation == 270u) { out.texture_position = vec2<f32>(1.0 - unit_vertex.y, unit_vertex.x); }
     out.clip_distances = distance_from_clip_rect(unit_vertex, surface_locals.bounds, surface_locals.content_mask);
     return out;
 }
@@ -1346,7 +1445,15 @@ fn fs_surface(input: SurfaceVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
-    return textureSampleLevel(t_surface, s_surface, input.texture_position, 0.0);
+    var grid = surface_locals.sample_size;
+    if (surface_locals.rotation == 90u || surface_locals.rotation == 270u) { grid = grid.yx; }
+    let position = input.texture_position * grid - 0.5;
+    let base = (floor(position) + 0.5) / grid;
+    let step = 1.0 / grid;
+    let weight = fract(position);
+    let top = mix(textureSampleLevel(t_surface, s_surface, base, 0.0), textureSampleLevel(t_surface, s_surface, base + vec2<f32>(step.x, 0.0), 0.0), weight.x);
+    let bottom = mix(textureSampleLevel(t_surface, s_surface, base + vec2<f32>(0.0, step.y), 0.0), textureSampleLevel(t_surface, s_surface, base + step, 0.0), weight.x);
+    return blend_color(mix(top, bottom, weight.y), surface_locals.opacity);
 }
 
 // --- blur --- //
@@ -1382,6 +1489,10 @@ struct BlurParams {
     // 1.0 = snapped 2:1 box downsample (anchor the half-res grid to a fixed 2px grid at the origin
     // so a stationary element blurs identically at every window size); 0.0 = 1:1 copy (scene blit).
     downsample: f32,
+    corner_shape: u32,
+    corner_shape_padding_0: u32,
+    corner_shape_padding_1: u32,
+    corner_shape_padding_2: u32,
 }
 
 @group(1) @binding(0) var<uniform> blur_locals: BlurParams;
@@ -1458,7 +1569,8 @@ fn fs_blur_composite(input: BlurVarying) -> @location(0) vec4<f32> {
     // downsample wrote (anchored at the origin, independent of viewport parity). `2*floor(W/2)` is
     // the source span the half-res texture covers; dividing by it maps screen pixel p to half-res
     // texel p/2 at every window size, so the composite stays put rather than wobbling on resize.
-    let blur_span = 2.0 * floor(globals.viewport_size * 0.5);
+    // Clip-only groups retain full resolution; blurred groups use the fixed 2:1 grid.
+    let blur_span = select(globals.viewport_size, 2.0 * floor(globals.viewport_size * 0.5), blur_locals.downsample > 0.5);
     let uv = input.position.xy / blur_span;
     let blurred = textureSampleLevel(t_blur, s_blur, uv, 0.0);
 
@@ -1471,7 +1583,7 @@ fn fs_blur_composite(input: BlurVarying) -> @location(0) vec4<f32> {
     // Backdrop blur clips to the rounded rect (the frosted panel has a defined shape). Content
     // blur does not — it bleeds past the element box like CSS `filter: blur`, so the soft fade
     // isn't sharply truncated at the edge; its shape comes from the blurred group's own alpha.
-    let distance = quad_sdf(input.position.xy, blur_locals.bounds, corner_radii);
+    let distance = quad_sdf(input.position.xy, blur_locals.bounds, corner_radii, blur_locals.corner_shape);
     let coverage = select(1.0, saturate(0.5 - distance), blur_locals.clip_rounded > 0.5);
 
     // The blurred sample is premultiplied (blurring against the transparent, rgb=0 surround scales

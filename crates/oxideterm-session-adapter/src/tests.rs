@@ -64,6 +64,63 @@ fn saved_connection(auth: SavedAuth) -> SavedConnection {
 }
 
 #[test]
+fn missing_referenced_password_uses_runtime_prompt_with_kerberos_and_proxy_hops_preserved() {
+    // This is the only test in this binary that reads a keychain reference. Use an
+    // empty store so headless hosts exercise a missing entry, not an unavailable service.
+    #[cfg(not(target_os = "macos"))]
+    keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+
+    let (store, path) = temp_connection_store("missing-referenced-password");
+    let password = SavedAuth::Password {
+        empty_password: false,
+        keychain_id: Some(format!(
+            "oxideterm-missing-password-regression-{}",
+            std::process::id()
+        )),
+        plaintext_password: None,
+    };
+    let mut connection = saved_connection(SavedAuth::KerberosPreferred {
+        server_identity: Some("host/target.example.com".into()),
+        delegate_credentials: false,
+        fallback: Box::new(password.clone()),
+    });
+    connection.proxy_chain.push(SavedProxyHop {
+        totp_credential_id: None,
+        host: "jump.example.com".into(),
+        port: 2222,
+        username: "jump-user".into(),
+        auth: password,
+        agent_forwarding: false,
+        identity_agent: None,
+        agent_forwarding_socket: None,
+        legacy_ssh_compatibility: false,
+        ssh_algorithms: Default::default(),
+    });
+    let config =
+        ssh_config_from_saved_connection(&store, &PersistedSettings::default(), &connection)
+            .unwrap();
+    assert_eq!(
+        config.auth,
+        AuthMethod::kerberos_preferred(
+            AuthMethod::password_prompt(),
+            Some("host/target.example.com".into()),
+            false
+        )
+    );
+    let hop = &config.proxy_chain.as_ref().unwrap()[0];
+    assert_eq!(
+        (&*hop.host, hop.port, &*hop.username, &hop.auth),
+        (
+            "jump.example.com",
+            2222,
+            "jump-user",
+            &AuthMethod::password_prompt()
+        )
+    );
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn runtime_settings_conversion_clamps_persisted_values() {
     let mut settings = PersistedSettings::default();
     settings.sftp.max_concurrent_transfers = 0;
@@ -105,6 +162,25 @@ fn saved_connection_terminal_options_map_to_runtime_sequences() {
 }
 
 #[test]
+fn password_auth_prompts_only_when_no_explicit_empty_value_is_saved() {
+    let (store, path) = temp_connection_store("empty-password-auth");
+    for (empty_password, expected_prompt) in [(false, true), (true, false)] {
+        let saved = SavedAuth::Password {
+            empty_password,
+            keychain_id: None,
+            plaintext_password: None,
+        };
+        let auth = crate::auth_method_from_saved_auth(&store, &saved).unwrap();
+        let AuthMethod::Password { password, prompt } = auth else {
+            panic!("expected password authentication");
+        };
+        assert_eq!(prompt, expected_prompt);
+        assert_eq!(password.as_str(), "");
+    }
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn proxy_command_requires_authorization_before_runtime_hydration() {
     let words = || {
         Some(vec![
@@ -131,6 +207,7 @@ fn manual_proxy_command_uses_runtime_secret_and_overrides_other_routes() {
         plaintext_command: None,
     });
     connection.proxy_chain.push(SavedProxyHop {
+        totp_credential_id: None,
         host: "unused-jump.example.com".to_string(),
         port: 22,
         username: "jump".to_string(),
@@ -178,44 +255,6 @@ fn manual_proxy_command_uses_runtime_secret_and_overrides_other_routes() {
 }
 
 #[test]
-fn saved_proxy_chain_becomes_ssh_config_chain() {
-    let (store, path) = temp_connection_store("proxy-chain");
-    let mut conn = saved_connection(SavedAuth::Agent);
-    conn.proxy_chain = vec![SavedProxyHop {
-        host: "jump.example.com".to_string(),
-        port: 2222,
-        username: "ops".to_string(),
-        auth: SavedAuth::Agent,
-        agent_forwarding: true,
-        identity_agent: Some("/tmp/jump-agent.sock".to_string()),
-        agent_forwarding_socket: Some("/tmp/jump-forward.sock".to_string()),
-        legacy_ssh_compatibility: true,
-        ssh_algorithms: oxideterm_connections::SshAlgorithmPreferences::default(),
-    }];
-
-    let settings = PersistedSettings::default();
-    let config = ssh_config_from_saved_connection(&store, &settings, &conn).unwrap();
-
-    assert!(config.strict_host_key_checking);
-    let chain = config.proxy_chain.unwrap();
-    assert_eq!(chain.len(), 1);
-    assert_eq!(chain[0].host, "jump.example.com");
-    assert_eq!(chain[0].port, 2222);
-    assert_eq!(chain[0].username, "ops");
-    assert!(chain[0].agent_forwarding);
-    assert_eq!(
-        chain[0].identity_agent.as_deref(),
-        Some("/tmp/jump-agent.sock")
-    );
-    assert_eq!(
-        chain[0].agent_forwarding_socket.as_deref(),
-        Some("/tmp/jump-forward.sock")
-    );
-    assert!(chain[0].legacy_ssh_compatibility);
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
 fn legacy_jump_host_becomes_runtime_proxy_chain() {
     let (mut store, path) = temp_connection_store("legacy-jump-host");
     let mut jump = saved_connection(SavedAuth::Agent);
@@ -235,15 +274,27 @@ fn legacy_jump_host_becomes_runtime_proxy_chain() {
     assert_eq!(chain[0].host, "jump.example.com");
     assert_eq!(chain[0].port, 2200);
     assert_eq!(chain[0].username, "jump");
+    let settings = PersistedSettings::default();
+    let restored_jump = ssh_config_for_saved_connection_hop(&store, &settings, &target, 0)
+        .expect("restore the referenced jump");
+    assert_eq!(restored_jump.host, "jump.example.com");
+    assert_eq!(restored_jump.port, 2200);
+    let restored_target = ssh_config_for_saved_connection_hop(&store, &settings, &target, 1)
+        .expect("restore the destination after the referenced jump");
+    assert_eq!(restored_target.host, "target.example.com");
+    assert!(restored_target.proxy_chain.is_none());
+    assert!(ssh_config_for_saved_connection_hop(&store, &settings, &target, 2).is_none());
     let _ = std::fs::remove_file(path);
 }
 
 #[test]
-fn saved_connection_hops_become_independent_runtime_configs() {
+fn saved_proxy_chain_maps_to_shared_and_independent_runtime_configs() {
     let (store, path) = temp_connection_store("materialized-hops");
     let mut connection = saved_connection(SavedAuth::Agent);
     connection.options.connect_timeout_seconds = Some(180);
+    connection.options.totp_credential_id = Some("target-mfa".into());
     connection.proxy_chain = vec![SavedProxyHop {
+        totp_credential_id: Some("jump-mfa".into()),
         host: "jump.example.com".to_string(),
         port: 2222,
         username: "ops".to_string(),
@@ -256,12 +307,35 @@ fn saved_connection_hops_become_independent_runtime_configs() {
     }];
     let settings = PersistedSettings::default();
 
+    let config = ssh_config_from_saved_connection(&store, &settings, &connection).unwrap();
+
+    assert!(config.strict_host_key_checking);
+    let chain = config.proxy_chain.unwrap();
+    assert_eq!(chain.len(), 1);
+    assert_eq!(chain[0].host, "jump.example.com");
+    assert_eq!(chain[0].port, 2222);
+    assert_eq!(chain[0].username, "ops");
+    assert!(chain[0].agent_forwarding);
+    assert_eq!(
+        chain[0].identity_agent.as_deref(),
+        Some("/tmp/jump-agent.sock")
+    );
+    assert_eq!(
+        chain[0].agent_forwarding_socket.as_deref(),
+        Some("/tmp/jump-forward.sock")
+    );
+    assert!(chain[0].legacy_ssh_compatibility);
+
     let jump = ssh_config_for_saved_connection_hop(&store, &settings, &connection, 0)
         .expect("saved jump should become a runtime config");
     let target = ssh_config_for_saved_connection_hop(&store, &settings, &connection, 1)
         .expect("target should follow the materialized jumps");
 
     assert_eq!(jump.host, "jump.example.com");
+    assert_eq!(
+        jump.totp.as_ref().map(|p| p.credential_id.as_str()),
+        Some("jump-mfa")
+    );
     assert_eq!(jump.timeout_secs, 180);
     assert!(jump.proxy_chain.is_none());
     assert_eq!(jump.identity_agent.as_deref(), Some("/tmp/jump-agent.sock"));
@@ -270,6 +344,18 @@ fn saved_connection_hops_become_independent_runtime_configs() {
         Some("/tmp/jump-forward.sock")
     );
     assert_eq!(target.host, "target.example.com");
+    assert_eq!(
+        target.totp.as_ref().map(|p| p.credential_id.as_str()),
+        Some("target-mfa")
+    );
+    let bound_key = target.connection_key();
+    let mut unbound = target.clone();
+    unbound.totp = None;
+    assert_ne!(
+        bound_key,
+        unbound.connection_key(),
+        "different MFA bindings cannot share a pooled transport"
+    );
     assert_eq!(target.timeout_secs, 180);
     assert!(target.proxy_chain.is_none());
     assert!(ssh_config_for_saved_connection_hop(&store, &settings, &connection, 2).is_none());
@@ -297,9 +383,17 @@ fn saved_managed_key_becomes_reference_only_ssh_config() {
 }
 
 #[test]
-fn custom_upstream_proxy_hydrates_plaintext_secret_without_keychain() {
+fn saved_upstream_proxy_policy_overrides_global_proxy_and_hydrates_custom_secret() {
     let (store, path) = temp_connection_store("custom-proxy");
-    let settings = PersistedSettings::default();
+    let mut settings = PersistedSettings::default();
+    settings.network.upstream_proxy = Some(SettingsUpstreamProxyConfig {
+        protocol: SettingsUpstreamProxyProtocol::Socks5,
+        host: "global-proxy.local".to_string(),
+        port: 1080,
+        auth: SettingsUpstreamProxyAuth::None,
+        remote_dns: true,
+        no_proxy: String::new(),
+    });
     let policy = SavedUpstreamProxyPolicy::Custom {
         proxy: SavedUpstreamProxyConfig {
             protocol: SavedUpstreamProxyProtocol::Socks5,
@@ -328,33 +422,20 @@ fn custom_upstream_proxy_hydrates_plaintext_secret_without_keychain() {
         }
         UpstreamProxyAuth::None => panic!("expected password auth"),
     }
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn direct_upstream_proxy_policy_ignores_global_proxy() {
-    let (store, path) = temp_connection_store("direct-proxy");
-    let mut settings = PersistedSettings::default();
-    settings.network.upstream_proxy = Some(SettingsUpstreamProxyConfig {
-        protocol: SettingsUpstreamProxyProtocol::Socks5,
-        host: "global-proxy.local".to_string(),
-        port: 1080,
-        auth: SettingsUpstreamProxyAuth::None,
-        remote_dns: true,
-        no_proxy: String::new(),
-    });
-    let policy = SavedUpstreamProxyPolicy::Direct;
-
     assert!(
-        upstream_proxy_config_from_saved_policy(&store, &settings, &policy)
-            .unwrap()
-            .is_none()
+        upstream_proxy_config_from_saved_policy(
+            &store,
+            &settings,
+            &SavedUpstreamProxyPolicy::Direct
+        )
+        .unwrap()
+        .is_none()
     );
     let _ = std::fs::remove_file(path);
 }
 
 #[test]
-fn use_global_upstream_proxy_prefers_global_settings_over_env_fallback() {
+fn global_upstream_proxy_overrides_environment_and_requires_saved_credentials() {
     let _socks_env = EnvVarGuard::set("OXIDETERM_SOCKS5_PROXY", "env-proxy.local:1080");
     let _http_env = EnvVarGuard::set("OXIDETERM_HTTP_PROXY", "http://env-http.local:8080");
     let (store, path) = temp_connection_store("global-proxy-priority");
@@ -375,24 +456,13 @@ fn use_global_upstream_proxy_prefers_global_settings_over_env_fallback() {
 
     assert_eq!(proxy.host, "global-proxy.local");
     assert!(matches!(proxy.auth, UpstreamProxyAuth::None));
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn use_global_upstream_proxy_fails_when_saved_password_is_missing() {
-    let (store, path) = temp_connection_store("missing-global-proxy-password");
-    let mut settings = PersistedSettings::default();
-    settings.network.upstream_proxy = Some(SettingsUpstreamProxyConfig {
-        protocol: SettingsUpstreamProxyProtocol::HttpConnect,
-        host: "global-proxy.local".to_string(),
-        port: 8080,
-        auth: SettingsUpstreamProxyAuth::Password {
-            username: "proxy-user".to_string(),
-            keychain_id: None,
-        },
-        remote_dns: true,
-        no_proxy: String::new(),
-    });
+    let global_proxy = settings.network.upstream_proxy.as_mut().unwrap();
+    global_proxy.protocol = SettingsUpstreamProxyProtocol::HttpConnect;
+    global_proxy.port = 8080;
+    global_proxy.auth = SettingsUpstreamProxyAuth::Password {
+        username: "proxy-user".to_string(),
+        keychain_id: None,
+    };
 
     let error = upstream_proxy_config_from_saved_policy(
         &store,

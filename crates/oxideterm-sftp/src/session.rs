@@ -53,6 +53,9 @@ const SFTP_SINGLE_FILE_MAX_INFLIGHT_BYTES: usize = 16 * 1024 * 1024;
 const SFTP_PROGRESS_PERSIST_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub trait SftpChannelOpener: Clone + Send + Sync + 'static {
+    fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        None
+    }
     fn open_sftp_channel(
         &self,
     ) -> impl Future<Output = Result<russh::Channel<russh::client::Msg>, SftpError>> + Send;
@@ -64,9 +67,17 @@ type SftpChannelFactory = Arc<dyn Fn() -> BoxedSftpChannelFuture + Send + Sync>;
 
 pub struct WriteContentResult {
     pub atomic_write: bool,
+    pub backup_path: Option<String>,
+    pub version: String,
+}
+
+/// Fingerprint of the bytes read by an editor, before decoding or newline conversion.
+pub fn content_version(bytes: &[u8]) -> String {
+    format!("sftp-sha256:{:x}", Sha256::digest(bytes))
 }
 
 pub struct SftpSession {
+    audit: Option<oxideterm_audit::AuditContext>,
     sftp: Arc<RusshSftpSession>,
     channel_factory: SftpChannelFactory,
     _connection_owner: Option<Arc<dyn Send + Sync>>,
@@ -128,3 +139,7 @@ include!("session/transfers.rs");
 include!("session/relay.rs");
 include!("session/preview_helpers.rs");
 include!("session/helpers.rs");
+
+#[cfg(test)]
+#[path = "session/save_tests.rs"]
+mod save_tests;

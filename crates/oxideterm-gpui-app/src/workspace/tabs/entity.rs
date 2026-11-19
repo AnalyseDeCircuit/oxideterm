@@ -9,6 +9,12 @@ const RECORDING_ELAPSED_TICK_INTERVAL: Duration = Duration::from_millis(530);
 /// Owns workspace-wide tab identity, terminal mounts, navigation, and close lifecycle.
 pub(in crate::workspace) struct WorkspaceTabHostEntity {
     tabs: Vec<Tab>,
+    scope: TabScope,
+    affinities: HashMap<TabId, Vec<TabAffinity>>,
+    scope_selections: HashMap<TabScope, TabId>,
+    // Utility descriptors retain their IDs while only their container appears in the tab strip.
+    embedded_pages: HashMap<TabId, TabId>,
+    zoomed_panes: HashMap<TabId, PaneId>,
     active_tab_id: Option<TabId>,
     active_tab_index_cache: Cell<Option<(TabId, usize)>>,
     next_tab_id: u64,
@@ -21,6 +27,8 @@ pub(in crate::workspace) struct WorkspaceTabHostEntity {
     pending_detach_mounts: HashMap<TabId, TabMountId>,
     next_tab_mount_id: u64,
     terminal_locations: HashMap<TerminalSessionId, TerminalLocation>,
+    pub(in crate::workspace) local_sessions:
+        HashMap<TerminalSessionId, super::super::local_sessions::LocalTerminalInstance>,
     terminal_output_highlight_enabled: bool,
     tabs_with_unread_terminal_output: HashSet<TabId>,
     navigation_history: Vec<TabId>,
@@ -102,7 +110,9 @@ struct TerminalPaneWindowAffinity {
     current: AnyWindowHandle,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+// TerminalPaneDelivery forwards the pane event payload, which is Clone but
+// not Copy (ToolbarActionInvoked carries an owned id).
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::workspace) enum WorkspaceTabHostEvent {
     CloseProcessCheckReady,
     RecordingElapsedTick {
@@ -147,7 +157,12 @@ impl WorkspaceTabHostEntity {
     pub(in crate::workspace) fn new() -> Self {
         Self {
             tabs: Vec::new(),
+            embedded_pages: HashMap::new(),
+            zoomed_panes: HashMap::new(),
             active_tab_id: None,
+            scope: TabScope::All,
+            affinities: HashMap::new(),
+            scope_selections: HashMap::new(),
             active_tab_index_cache: Cell::new(None),
             next_tab_id: 1,
             next_pane_id: 1,
@@ -159,6 +174,7 @@ impl WorkspaceTabHostEntity {
             pending_detach_mounts: HashMap::new(),
             next_tab_mount_id: 1,
             terminal_locations: HashMap::new(),
+            local_sessions: HashMap::new(),
             terminal_output_highlight_enabled: true,
             tabs_with_unread_terminal_output: HashSet::new(),
             navigation_history: Vec::new(),
@@ -180,6 +196,85 @@ impl WorkspaceTabHostEntity {
 
     pub(in crate::workspace) fn tabs(&self) -> &[Tab] {
         &self.tabs
+    }
+
+    /// The strip, navigation, and batch actions share this ordered window-local list.
+    /// Indices still address the canonical collection used by tab lifecycle operations.
+    pub(in crate::workspace) fn main_tabs(&self) -> impl DoubleEndedIterator<Item = (usize, &Tab)> {
+        self.unfiltered_main_tabs()
+            .filter(|(_, tab)| self.matches_scope(tab.id))
+    }
+
+    pub(in crate::workspace) fn unfiltered_main_tabs(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (usize, &Tab)> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| !self.is_outside_main_window(tab.id))
+    }
+
+    pub(in crate::workspace) fn scope(&self) -> &TabScope {
+        &self.scope
+    }
+
+    fn matches_scope(&self, tab: TabId) -> bool {
+        match &self.scope {
+            TabScope::All => true,
+            TabScope::Affinity(affinity) => self
+                .affinities
+                .get(&tab)
+                .is_some_and(|values| values.contains(affinity)),
+        }
+    }
+
+    pub(in crate::workspace) fn update_affinities(
+        &mut self,
+        affinities: HashMap<TabId, Vec<TabAffinity>>,
+    ) {
+        self.affinities = affinities;
+        self.scope_selections
+            .retain(|_, id| self.tabs.iter().any(|tab| tab.id == *id));
+    }
+
+    pub(in crate::workspace) fn prepare_scope(&mut self, scope: TabScope) {
+        if let Some(active) = self.active_tab_id.filter(|id| self.matches_scope(*id)) {
+            self.scope_selections.insert(self.scope.clone(), active);
+        }
+        self.scope = scope;
+    }
+
+    pub(in crate::workspace) fn switch_scope(&mut self, scope: TabScope) -> Option<TabId> {
+        // Clearing a filter reveals other tabs without leaving the current page.
+        // Empty scopes still fall back to the remembered selection.
+        let keep_active = (scope == TabScope::All)
+            .then_some(self.active_tab_id)
+            .flatten();
+        self.prepare_scope(scope);
+        let remembered = self.scope_selections.get(&self.scope).copied();
+        let next = keep_active
+            .filter(|id| self.main_tabs().any(|(_, tab)| tab.id == *id))
+            .or(remembered.filter(|id| self.main_tabs().any(|(_, tab)| tab.id == *id)))
+            .or_else(|| self.main_tabs().next().map(|(_, tab)| tab.id));
+        self.select_main_tab(next)
+    }
+
+    pub(in crate::workspace) fn reconcile_scope_selection(&mut self) -> Option<TabId> {
+        if self
+            .active_tab_id
+            .is_some_and(|id| self.main_tabs().any(|(_, tab)| tab.id == id))
+        {
+            return self.active_tab_id;
+        }
+        let next = self.main_tabs().next().map(|(_, tab)| tab.id);
+        self.select_main_tab(next)
+    }
+
+    pub(in crate::workspace) fn other_main_tab_ids(&self, tab_id: TabId) -> Vec<TabId> {
+        self.main_tabs()
+            .filter(|(_, tab)| tab.id != tab_id)
+            .map(|(_, tab)| tab.id)
+            .collect()
     }
 
     pub(in crate::workspace) fn active_tab_id(&self) -> Option<TabId> {
@@ -269,6 +364,25 @@ impl WorkspaceTabHostEntity {
         &mut self,
         index: usize,
     ) -> Option<TabRemovalTransition> {
+        let page_id = self.tabs.get(index)?.id;
+        if let Some(container) = self.embedded_pages.remove(&page_id) {
+            if let Some(tab) = self.tab_mut_by_id(container) {
+                if tab
+                    .root_pane
+                    .as_ref()
+                    .is_some_and(|root| root.pane_count() == 1)
+                {
+                    tab.root_pane = None;
+                    tab.active_pane_id = None;
+                } else if let Some(pane) = tab
+                    .root_pane
+                    .as_ref()
+                    .and_then(|root| root.page_pane(page_id))
+                {
+                    self.close_pane(container, pane);
+                }
+            }
+        }
         let previous_active_tab_id = self.active_tab_id;
         let tab = self.tabs.get(index)?;
         let removed_was_active = Some(tab.id) == previous_active_tab_id;
@@ -282,19 +396,9 @@ impl WorkspaceTabHostEntity {
             }) {
             previous_active_tab_id
         } else {
-            self.tabs
-                .iter()
-                .enumerate()
-                .skip(index.min(self.tabs.len().saturating_sub(1)))
-                .find(|(_, tab)| !self.is_outside_main_window(tab.id))
-                .or_else(|| {
-                    self.tabs
-                        .iter()
-                        .enumerate()
-                        .take(index)
-                        .rev()
-                        .find(|(_, tab)| !self.is_outside_main_window(tab.id))
-                })
+            self.main_tabs()
+                .find(|(i, _)| *i >= index.min(self.tabs.len().saturating_sub(1)))
+                .or_else(|| self.main_tabs().rev().find(|(i, _)| *i < index))
                 .map(|(_, tab)| tab.id)
         };
         self.select_main_tab(next_active_tab_id);
@@ -312,15 +416,35 @@ impl WorkspaceTabHostEntity {
         tab_id: TabId,
         target_visible_index: usize,
     ) -> bool {
-        let Some(source_index) = self.tab_index_by_id(tab_id) else {
+        let Some(source_index) = self
+            .main_tabs()
+            .find(|(_, tab)| tab.id == tab_id)
+            .map(|(i, _)| i)
+        else {
             return false;
         };
-        let visible_tab_ids = self
-            .tabs
-            .iter()
-            .filter(|tab| tab.id != tab_id && !self.is_outside_main_window(tab.id))
-            .map(|tab| tab.id)
-            .collect::<Vec<_>>();
+        let visible_slots = self.main_tabs().map(|(index, _)| index).collect::<Vec<_>>();
+        let mut visible_tab_ids = self.main_tabs().map(|(_, tab)| tab.id).collect::<Vec<_>>();
+        if self.scope != TabScope::All {
+            let source = visible_slots
+                .iter()
+                .position(|index| *index == source_index)
+                .unwrap();
+            let target = target_visible_index.min(visible_slots.len().saturating_sub(1));
+            if source == target {
+                return false;
+            }
+            let moved = visible_tab_ids.remove(source);
+            visible_tab_ids.insert(target, moved);
+            // Rotate only visible slots: hidden and detached tabs keep their positions.
+            for (slot, id) in visible_slots.into_iter().zip(visible_tab_ids) {
+                let index = self.tab_index_by_id(id).unwrap();
+                self.tabs.swap(slot, index);
+            }
+            self.active_tab_index_cache.set(None);
+            return true;
+        }
+        visible_tab_ids.retain(|id| *id != tab_id);
         let target_visible_index = target_visible_index.min(visible_tab_ids.len());
         let anchor_tab_id = visible_tab_ids.get(target_visible_index).copied();
         let trailing_tab_id = target_visible_index
@@ -355,10 +479,30 @@ impl WorkspaceTabHostEntity {
         let Some(tab) = tab else {
             return false;
         };
+        if !tab
+            .root_pane
+            .as_ref()
+            .is_some_and(|root| root.contains_pane(pane_id))
+        {
+            return false;
+        }
         if tab.active_pane_id == Some(pane_id) {
             return false;
         }
         tab.active_pane_id = Some(pane_id);
+        let id = tab.id;
+        let terminal = tab
+            .root_pane
+            .as_ref()
+            .and_then(|root| root.session_id_for_pane(pane_id))
+            .is_some();
+        if self.zoomed_panes.contains_key(&id) {
+            if terminal {
+                self.zoomed_panes.insert(id, pane_id);
+            } else {
+                self.zoomed_panes.remove(&id);
+            }
+        }
         true
     }
 
@@ -374,99 +518,414 @@ impl WorkspaceTabHostEntity {
         let Some(tab) = self.tab_mut_by_id(tab_id) else {
             return false;
         };
+        if tab
+            .root_pane
+            .as_ref()
+            .is_some_and(|root| root.pane_count() >= MAX_PANES_PER_TAB)
+        {
+            return false;
+        }
         let split = tab.root_pane.as_mut().is_some_and(|root_pane| {
             root_pane.split_active(active_pane_id, group_id, direction, pane_id, session_id)
         });
         if split {
             tab.active_pane_id = Some(pane_id);
+            self.zoomed_panes.remove(&tab_id);
         }
         split
     }
 
-    /// Checks structural constraints before moving a live terminal subtree between tabs.
-    pub(in crate::workspace) fn can_merge_terminal_tab_as_split(
-        &self,
-        source_tab_id: TabId,
-        target_tab_id: TabId,
-    ) -> bool {
-        if source_tab_id == target_tab_id
-            || self.is_outside_main_window(source_tab_id)
-            || self.is_outside_main_window(target_tab_id)
-            || self.pending_detach_mounts.contains_key(&source_tab_id)
-            || self.pending_detach_mounts.contains_key(&target_tab_id)
+    /// Page identities remain stable when their containing layout changes.
+    pub(in crate::workspace) fn container_tab_id(&self, page: TabId) -> TabId {
+        self.embedded_pages.get(&page).copied().unwrap_or(page)
+    }
+
+    pub(in crate::workspace) fn focused_page_id(&self, container: TabId) -> TabId {
+        self.tab_by_id(container)
+            .and_then(|tab| {
+                tab.root_pane
+                    .as_ref()?
+                    .page_id_for_pane(tab.active_pane_id?)
+            })
+            .unwrap_or(container)
+    }
+
+    pub(in crate::workspace) fn tab_contents(&self, tab_id: TabId) -> Vec<TabContent> {
+        fn collect(root: &PaneNode, contents: &mut Vec<TabContent>) {
+            match root {
+                PaneNode::Page { tab_id, .. } => contents.push(TabContent::Page(*tab_id)),
+                PaneNode::Leaf { session_id, .. } => {
+                    contents.push(TabContent::Terminal(*session_id))
+                }
+                PaneNode::Group { children, .. } => {
+                    for child in children {
+                        collect(&child.node, contents);
+                    }
+                }
+            }
+        }
+        let Some(tab) = self.tab_by_id(tab_id) else {
+            return Vec::new();
+        };
+        let mut contents = Vec::new();
+        if let Some(root) = &tab.root_pane {
+            collect(root, &mut contents);
+        } else {
+            contents.push(TabContent::Page(tab.id));
+        }
+        contents
+    }
+
+    pub(in crate::workspace) fn surface_is_visible(&self, page: TabId) -> bool {
+        let container = self.container_tab_id(page);
+        (self.active_tab_id == Some(container) || self.is_detached(container))
+            && (page == container || self.zoomed_pane(container).is_none())
+    }
+
+    pub(in crate::workspace) fn unembed_page(&mut self, page: TabId) -> Option<TabId> {
+        let container = self.embedded_pages.remove(&page)?;
+        let tab = self.tab_mut_by_id(container)?;
+        let root = tab.root_pane.as_ref()?;
+        let pane = root.page_pane(page)?;
+        if root.pane_count() == 1 {
+            tab.root_pane = None;
+            tab.active_pane_id = None;
+        } else {
+            self.close_pane(container, pane);
+        }
+        Some(container)
+    }
+
+    pub(in crate::workspace) fn focus_content_page(&mut self, page: TabId) {
+        let container = self.container_tab_id(page);
+        self.zoomed_panes.remove(&container);
+        if let Some(tab) = self.tab_mut_by_id(container) {
+            if let Some(pane) = tab.root_pane.as_ref().and_then(|root| root.page_pane(page)) {
+                tab.active_pane_id = Some(pane);
+            }
+        }
+    }
+
+    pub(in crate::workspace) fn can_combine_pages(&self, source: TabId, target: TabId) -> bool {
+        if source == target
+            || self.is_outside_main_window(source)
+            || self.is_outside_main_window(target)
         {
             return false;
         }
-        let Some(source) = self.tab_by_id(source_tab_id) else {
-            return false;
-        };
-        let Some(target) = self.tab_by_id(target_tab_id) else {
-            return false;
-        };
-        let terminal_kind =
-            |tab: &Tab| matches!(tab.kind, TabKind::LocalTerminal | TabKind::SshTerminal);
-        terminal_kind(source)
-            && terminal_kind(target)
-            && source.kind == target.kind
-            && source.root_pane.is_some()
-            && target.root_pane.is_some()
-            && target.active_pane_id.is_some()
-            && source
-                .root_pane
-                .as_ref()
-                .zip(target.root_pane.as_ref())
-                .is_some_and(|(source_root, target_root)| {
-                    source_root.pane_count() + target_root.pane_count() <= MAX_PANES_PER_TAB
-                })
+        self.pages_fit_together(source, target)
     }
 
-    /// Moves panes into the target tab while their sessions and backend owners stay alive.
-    pub(in crate::workspace) fn merge_terminal_tab_as_split(
+    pub(in crate::workspace) fn can_receive_tab_drop(&self, source: TabId, target: TabId) -> bool {
+        source != target
+            && self.container_tab_id(source) == source
+            && !self.pending_detach_mounts.contains_key(&source)
+            && !self.is_outside_main_window(target)
+            && self.active_tab_id == Some(target)
+            && self.pages_fit_together(source, target)
+    }
+
+    fn pages_fit_together(&self, source: TabId, target: TabId) -> bool {
+        self.tab_by_id(source)
+            .zip(self.tab_by_id(target))
+            .is_some_and(|(a, b)| {
+                a.kind != TabKind::Onboarding
+                    && b.kind != TabKind::Onboarding
+                    && a.root_pane.as_ref().map_or(1, PaneNode::pane_count)
+                        + b.root_pane.as_ref().map_or(1, PaneNode::pane_count)
+                        <= MAX_PANES_PER_TAB
+            })
+    }
+
+    /// Page owners keep their IDs; only layout and terminal mount indexes change.
+    pub(in crate::workspace) fn combine_pages(
         &mut self,
-        source_tab_id: TabId,
-        target_tab_id: TabId,
-        group_id: PaneId,
+        source: TabId,
+        target: TabId,
         direction: SplitDirection,
-    ) -> Option<PaneId> {
-        if !self.can_merge_terminal_tab_as_split(source_tab_id, target_tab_id) {
+    ) -> Option<(Tab, Vec<TabId>)> {
+        self.combine_pages_at(source, target, None, direction, false)
+    }
+
+    pub(in crate::workspace) fn combine_pages_at(
+        &mut self,
+        source: TabId,
+        target: TabId,
+        target_pane: Option<PaneId>,
+        direction: SplitDirection,
+        before: bool,
+    ) -> Option<(Tab, Vec<TabId>)> {
+        if !self.can_combine_pages(source, target) {
             return None;
         }
-        let source = self.tab_by_id(source_tab_id)?;
-        let source_root = source.root_pane.clone()?;
-        let source_active_pane_id = source
+        let source_tab = self.tab_by_id(source)?.clone();
+        let target_tab = self.tab_by_id(target)?.clone();
+        if target_pane.is_some_and(|pane| {
+            target_tab
+                .root_pane
+                .as_ref()
+                .is_none_or(|root| !root.contains_pane(pane))
+        }) {
+            return None;
+        }
+        let source_root = source_tab
+            .root_pane
+            .clone()
+            .unwrap_or_else(|| PaneNode::Page {
+                pane_id: self.alloc_pane_id(),
+                tab_id: source,
+            });
+        let mut root = target_tab
+            .root_pane
+            .clone()
+            .unwrap_or_else(|| PaneNode::Page {
+                pane_id: self.alloc_pane_id(),
+                tab_id: target,
+            });
+        let focus = source_tab
             .active_pane_id
             .unwrap_or_else(|| source_root.first_pane_id());
-        let mut source_session_ids = Vec::new();
-        source_root.collect_session_ids(&mut source_session_ids);
-        let target = self.tab_by_id(target_tab_id)?;
-        let target_active_pane_id = target.active_pane_id?;
-        let mut merged_root = target.root_pane.clone()?;
-        if !merged_root.split_active_with_node(
-            target_active_pane_id,
-            group_id,
-            direction,
-            source_root,
-        ) {
+        let target_pane = target_pane
+            .or(target_tab.active_pane_id)
+            .unwrap_or_else(|| root.first_pane_id());
+        let group = self.alloc_pane_id();
+        if !root.insert_beside(target_pane, group, direction, source_root, before) {
             return None;
         }
-
-        let source_index = self.tab_index_by_id(source_tab_id)?;
-        self.tabs.remove(source_index);
-        let target = self.tab_mut_by_id(target_tab_id)?;
-        target.root_pane = Some(merged_root);
-        target.active_pane_id = Some(source_active_pane_id);
-        for session_id in source_session_ids {
-            if let Some(location) = self.terminal_locations.get_mut(&session_id) {
-                debug_assert_eq!(location.tab_id, source_tab_id);
-                location.tab_id = target_tab_id;
+        let id = self.alloc_tab_id();
+        let mut pages = Vec::new();
+        root.collect_page_ids(&mut pages);
+        for page in &pages {
+            self.embedded_pages.insert(*page, id);
+        }
+        let removed = [source, target]
+            .into_iter()
+            .filter(|id| !pages.contains(id))
+            .collect::<Vec<_>>();
+        self.tabs.retain(|tab| !removed.contains(&tab.id));
+        for old in &removed {
+            self.zoomed_panes.remove(old);
+            self.tabs_with_unread_terminal_output.remove(old);
+        }
+        let mut sessions = Vec::new();
+        root.collect_session_ids(&mut sessions);
+        for session in sessions {
+            if let Some(location) = self.terminal_locations.get_mut(&session) {
+                location.tab_id = id;
             }
         }
-        self.tabs_with_unread_terminal_output.remove(&source_tab_id);
-        if self.navigation_observed_tab == Some(source_tab_id) {
-            self.navigation_observed_tab = Some(target_tab_id);
+        let tab = Tab {
+            id,
+            kind: TabKind::Workspace,
+            title: target_tab.title,
+            title_source: TabTitleSource::Static,
+            root_pane: Some(root),
+            active_pane_id: Some(focus),
+        };
+        self.insert_and_select_main_tab(tab.clone());
+        Some((tab, removed))
+    }
+
+    pub(in crate::workspace) fn can_tile_terminal_panes(&self, panes: &[PaneId]) -> bool {
+        let unique = panes.iter().copied().collect::<HashSet<_>>();
+        (2..=MAX_PANES_PER_TAB).contains(&panes.len())
+            && unique.len() == panes.len()
+            && panes.iter().all(|pane| {
+                self.panes.contains_key(pane)
+                    && self.terminal_locations.iter().any(|(session, location)| {
+                        location.pane_id == *pane
+                            && !self.is_outside_main_window(location.tab_id)
+                            && self
+                                .tab_by_id(location.tab_id)
+                                .and_then(|tab| tab.root_pane.as_ref())
+                                .and_then(|root| root.session_id_for_pane(*pane))
+                                == Some(*session)
+                    })
+            })
+    }
+
+    /// Validate and prepare every source tree before committing the layout change.
+    /// Terminal entities, subscriptions, and connection consumers stay owned here.
+    pub(in crate::workspace) fn tile_terminal_panes(
+        &mut self,
+        panes: &[PaneId],
+        title: String,
+        landscape: bool,
+    ) -> Option<(Tab, Vec<TabId>)> {
+        if !self.can_tile_terminal_panes(panes) {
+            return None;
         }
-        self.active_tab_index_cache.set(None);
-        Some(source_active_pane_id)
+        let selected = panes.iter().copied().collect::<HashSet<_>>();
+        let mut sources = Vec::new();
+        let mut leaves = HashMap::new();
+        for tab in &self.tabs {
+            let Some(mut root) = tab.root_pane.clone() else {
+                continue;
+            };
+            let mut ids = Vec::new();
+            root.collect_pane_ids(&mut ids);
+            let moving = ids
+                .into_iter()
+                .filter(|id| selected.contains(id))
+                .collect::<Vec<_>>();
+            if moving.is_empty() {
+                continue;
+            }
+            let mut empty = false;
+            for pane in moving {
+                let session = root.session_id_for_pane(pane)?;
+                leaves.insert(pane, PaneNode::leaf(pane, session));
+                if root.pane_count() == 1 {
+                    empty = true;
+                } else {
+                    root.close_pane(pane)?;
+                    if let Some(only) = root.single_child_replacement() {
+                        root = only;
+                    }
+                }
+            }
+            let next_active = tab
+                .active_pane_id
+                .filter(|id| !selected.contains(id))
+                .unwrap_or_else(|| root.first_pane_id());
+            sources.push((tab.id, (!empty).then_some(root), next_active));
+        }
+        let nodes = panes
+            .iter()
+            .map(|id| leaves.remove(id))
+            .collect::<Option<Vec<_>>>()?;
+        let root = PaneNode::tiled(nodes, landscape, || self.alloc_pane_id())?;
+        let active = self
+            .active_tab()
+            .and_then(|tab| tab.active_pane_id)
+            .filter(|id| selected.contains(id))
+            .unwrap_or(panes[0]);
+        let id = self.alloc_tab_id();
+        let mut removed = Vec::new();
+        for (source, root, active) in sources {
+            self.zoomed_panes.remove(&source);
+            if let Some(root) = root {
+                let page_title = match &root {
+                    PaneNode::Page { tab_id, .. } => self
+                        .tab_by_id(*tab_id)
+                        .map(|page| (page.title.clone(), page.title_source.clone())),
+                    _ => None,
+                };
+                let tab = self.tab_mut_by_id(source).unwrap();
+                if let Some((title, title_source)) = page_title {
+                    tab.title = title;
+                    tab.title_source = title_source;
+                }
+                tab.root_pane = Some(root);
+                tab.active_pane_id = Some(active);
+            } else {
+                removed.push(source);
+            }
+        }
+        self.tabs.retain(|tab| !removed.contains(&tab.id));
+        for old in &removed {
+            self.tabs_with_unread_terminal_output.remove(old);
+            self.affinities.remove(old);
+        }
+        for location in self.terminal_locations.values_mut() {
+            if selected.contains(&location.pane_id) {
+                location.tab_id = id;
+            }
+        }
+        let tab = Tab {
+            id,
+            kind: TabKind::Workspace,
+            title,
+            title_source: TabTitleSource::Static,
+            root_pane: Some(root),
+            active_pane_id: Some(active),
+        };
+        self.insert_and_select_main_tab(tab.clone());
+        Some((tab, removed))
+    }
+
+    pub(in crate::workspace) fn zoomed_pane(&self, tab: TabId) -> Option<PaneId> {
+        self.zoomed_panes.get(&tab).copied().filter(|pane| {
+            self.tab_by_id(tab)
+                .and_then(|tab| tab.root_pane.as_ref())
+                .is_some_and(|root| root.pane_count() > 1 && root.contains_pane(*pane))
+        })
+    }
+
+    pub(in crate::workspace) fn toggle_pane_zoom(
+        &mut self,
+        tab_id: TabId,
+        pane_id: PaneId,
+    ) -> bool {
+        let Some(root) = self
+            .tab_by_id(tab_id)
+            .and_then(|tab| tab.root_pane.as_ref())
+        else {
+            return false;
+        };
+        if root.pane_count() < 2 || root.session_id_for_pane(pane_id).is_none() {
+            return false;
+        }
+        if self.zoomed_pane(tab_id) == Some(pane_id) {
+            self.zoomed_panes.remove(&tab_id);
+        } else {
+            self.zoomed_panes.insert(tab_id, pane_id);
+        }
+        self.tab_mut_by_id(tab_id).unwrap().active_pane_id = Some(pane_id);
+        true
+    }
+
+    /// Moving a pane preserves its Entity, session, subscriptions, and runtime consumers.
+    pub(in crate::workspace) fn move_terminal_pane_to_tab(
+        &mut self,
+        source_id: TabId,
+        pane_id: PaneId,
+        new_tab: Tab,
+        main_window: AnyWindowHandle,
+    ) -> bool {
+        if self.tab_by_id(new_tab.id).is_some()
+            || self.pending_detach_mounts.contains_key(&source_id)
+        {
+            return false;
+        }
+        let Some(source) = self.tab_by_id(source_id) else {
+            return false;
+        };
+        let Some(root) = source.root_pane.as_ref() else {
+            return false;
+        };
+        let Some(session_id) = root.session_id_for_pane(pane_id) else {
+            return false;
+        };
+        if root.pane_count() <= 1
+            || new_tab.root_pane.as_ref() != Some(&PaneNode::leaf(pane_id, session_id))
+        {
+            return false;
+        }
+        if self.close_pane(source_id, pane_id).is_none() {
+            return false;
+        }
+        if let Some(location) = self.terminal_locations.get_mut(&session_id) {
+            location.tab_id = new_tab.id;
+        }
+        // A pane moved from a detached window is mounted in the main window until detached again.
+        if let Some(affinity) = self.pane_window_affinities.get_mut(&pane_id) {
+            affinity.home = main_window;
+            affinity.current = main_window;
+        }
+        self.insert_tab(new_tab);
+        true
+    }
+
+    pub(in crate::workspace) fn terminal_pane_for_target(
+        &self,
+        pane_id: PaneId,
+        session_id: TerminalSessionId,
+    ) -> Option<Entity<TerminalPane>> {
+        let location = self.terminal_location(session_id)?;
+        (location.pane_id == pane_id)
+            .then(|| self.panes.get(&pane_id).cloned())
+            .flatten()
     }
 
     pub(in crate::workspace) fn close_pane(
@@ -474,28 +933,32 @@ impl WorkspaceTabHostEntity {
         tab_id: TabId,
         pane_id: PaneId,
     ) -> Option<PaneId> {
+        if self.zoomed_panes.get(&tab_id) == Some(&pane_id) {
+            self.zoomed_panes.remove(&tab_id);
+        }
         let tab = self.tab_mut_by_id(tab_id)?;
+        let previous_active = tab.active_pane_id;
         let root_pane = tab.root_pane.as_mut()?;
         let next_active_pane_id = root_pane.close_pane(pane_id)?;
         if let Some(replacement) = root_pane.single_child_replacement() {
             tab.root_pane = Some(replacement);
         }
-        tab.active_pane_id = Some(next_active_pane_id);
-        Some(next_active_pane_id)
-    }
-
-    pub(in crate::workspace) fn reset_to_single_pane(
-        &mut self,
-        tab_id: TabId,
-        pane_id: PaneId,
-        session_id: TerminalSessionId,
-    ) -> bool {
-        let Some(tab) = self.tab_mut_by_id(tab_id) else {
-            return false;
+        tab.active_pane_id = previous_active
+            .filter(|id| *id != pane_id)
+            .or(Some(next_active_pane_id));
+        let remaining_page = match &tab.root_pane {
+            Some(PaneNode::Page { tab_id, .. }) => Some(*tab_id),
+            _ => None,
         };
-        tab.root_pane = Some(PaneNode::leaf(pane_id, session_id));
-        tab.active_pane_id = Some(pane_id);
-        true
+        if let Some((title, title_source)) = remaining_page
+            .and_then(|id| self.tab_by_id(id))
+            .map(|page| (page.title.clone(), page.title_source.clone()))
+        {
+            let tab = self.tab_mut_by_id(tab_id)?;
+            tab.title = title;
+            tab.title_source = title_source;
+        }
+        Some(next_active_pane_id)
     }
 
     pub(in crate::workspace) fn update_group_sizes(
@@ -525,25 +988,6 @@ impl WorkspaceTabHostEntity {
             .is_some_and(|root_pane| root_pane.reset_group_sizes(group_id))
     }
 
-    pub(in crate::workspace) fn replace_terminal_session(
-        &mut self,
-        tab_id: TabId,
-        old_session_id: TerminalSessionId,
-        old_pane_id: PaneId,
-        new_pane_id: PaneId,
-        new_session_id: TerminalSessionId,
-    ) -> Option<PaneId> {
-        let tab = self.tab_mut_by_id(tab_id)?;
-        let replaced_pane_id =
-            tab.root_pane
-                .as_mut()?
-                .replace_session(old_session_id, new_pane_id, new_session_id)?;
-        if tab.active_pane_id == Some(old_pane_id) {
-            tab.active_pane_id = Some(new_pane_id);
-        }
-        Some(replaced_pane_id)
-    }
-
     pub(in crate::workspace) fn sync_tab_titles(
         &mut self,
         mut title_for_key: impl FnMut(&'static str) -> String,
@@ -560,6 +1004,17 @@ impl WorkspaceTabHostEntity {
         &mut self,
         active_tab_id: Option<TabId>,
     ) -> Option<TabId> {
+        let active_tab_id = active_tab_id.map(|page| {
+            let container = self.container_tab_id(page);
+            if container != page
+                && let Some(tab) = self.tab_mut_by_id(container)
+            {
+                if let Some(pane) = tab.root_pane.as_ref().and_then(|root| root.page_pane(page)) {
+                    tab.active_pane_id = Some(pane);
+                }
+            }
+            container
+        });
         debug_assert!(
             active_tab_id.is_none_or(|tab_id| self.tab_by_id(tab_id).is_some()),
             "main-window selection must reference a canonical tab"
@@ -571,6 +1026,9 @@ impl WorkspaceTabHostEntity {
         }
         self.active_tab_index_cache.set(None);
         self.observe_active_tab(active_tab_id);
+        if let Some(id) = active_tab_id.filter(|id| self.matches_scope(*id)) {
+            self.scope_selections.insert(self.scope.clone(), id);
+        }
         previous_active_tab_id
     }
 
@@ -672,11 +1130,10 @@ impl WorkspaceTabHostEntity {
             },
         );
         let subscription = cx.subscribe(&pane, move |tab_host, _pane, event, cx| {
-            if *event == TerminalPaneEvent::OutputActivity {
-                if tab_host.mark_terminal_output_unread(session_id).is_some() {
-                    cx.emit(WorkspaceTabHostEvent::TerminalOutputUnread);
-                }
-                return;
+            if *event == TerminalPaneEvent::OutputActivity
+                && tab_host.mark_terminal_output_unread(session_id).is_some()
+            {
+                cx.emit(WorkspaceTabHostEvent::TerminalOutputUnread);
             }
             let Some(window_handle) = tab_host
                 .pane_window_affinities
@@ -689,7 +1146,7 @@ impl WorkspaceTabHostEntity {
                 pane_id,
                 session_id,
                 window_handle,
-                event: *event,
+                event: event.clone(),
             });
         });
         self.pane_subscriptions.insert(pane_id, subscription);
@@ -702,12 +1159,47 @@ impl WorkspaceTabHostEntity {
     ) -> Option<Entity<TerminalPane>> {
         self.pane_subscriptions.remove(&pane_id);
         self.pane_window_affinities.remove(&pane_id);
-        self.unbind_terminal_location_for_pane(pane_id);
+        if let Some(session_id) = self.unbind_terminal_location_for_pane(pane_id) {
+            self.local_sessions.remove(&session_id);
+        }
         self.panes.remove(&pane_id)
     }
 
     pub(in crate::workspace) fn panes(&self) -> &HashMap<PaneId, Entity<TerminalPane>> {
         &self.panes
+    }
+
+    pub(in crate::workspace) fn sync_terminal_render_caches(&self, unlocked: bool, cx: &mut App) {
+        let mut visible = Vec::new();
+        if unlocked {
+            for tab in &self.tabs {
+                if self.surface_is_visible(tab.id)
+                    && let Some(root) = &tab.root_pane
+                {
+                    if let Some(pane) = self.zoomed_pane(tab.id) {
+                        visible.push(pane);
+                    } else {
+                        root.collect_pane_ids(&mut visible);
+                    }
+                }
+            }
+        }
+        // Zoom hides sibling rendering without releasing their terminal sessions.
+        for (id, pane) in &self.panes {
+            let active = visible.contains(id);
+            if pane.read(cx).render_cache_visible() != active {
+                pane.update(cx, |pane, cx| pane.set_render_cache_visible(active, cx));
+            }
+        }
+    }
+
+    pub(in crate::workspace) fn terminal_session_id_for_pane(
+        &self,
+        pane_id: PaneId,
+    ) -> Option<TerminalSessionId> {
+        self.terminal_locations
+            .iter()
+            .find_map(|(session_id, location)| (location.pane_id == pane_id).then_some(*session_id))
     }
 
     pub(in crate::workspace) fn unbind_terminal_location_for_pane(
@@ -911,6 +1403,7 @@ impl WorkspaceTabHostEntity {
     }
 
     pub(in crate::workspace) fn close_tab_mount(&mut self, tab_id: TabId) -> TabMountCleanupPlan {
+        self.zoomed_panes.remove(&tab_id);
         self.pending_detach_mounts.remove(&tab_id);
         let detached_window = match self.tab_mounts.remove(&tab_id) {
             Some(TabMount::Detached { handle, .. }) => Some(handle),
@@ -943,7 +1436,8 @@ impl WorkspaceTabHostEntity {
     }
 
     pub(in crate::workspace) fn is_outside_main_window(&self, tab_id: TabId) -> bool {
-        self.pending_detach_mounts.contains_key(&tab_id)
+        self.embedded_pages.contains_key(&tab_id)
+            || self.pending_detach_mounts.contains_key(&tab_id)
             || matches!(
                 self.tab_mounts.get(&tab_id),
                 Some(TabMount::Detached { .. })
@@ -951,45 +1445,25 @@ impl WorkspaceTabHostEntity {
     }
 
     fn nearest_main_tab(&self, index: usize) -> Option<TabId> {
-        self.tabs
-            .iter()
-            .enumerate()
-            .skip(index + 1)
-            .find(|(_, tab)| !self.is_outside_main_window(tab.id))
-            .or_else(|| {
-                self.tabs
-                    .iter()
-                    .enumerate()
-                    .take(index)
-                    .rev()
-                    .find(|(_, tab)| !self.is_outside_main_window(tab.id))
-            })
+        self.main_tabs()
+            .find(|(i, _)| *i > index)
+            .or_else(|| self.main_tabs().rev().find(|(i, _)| *i < index))
             .map(|(_, tab)| tab.id)
     }
 
     pub(in crate::workspace) fn is_detached(&self, tab_id: TabId) -> bool {
+        let tab_id = self.container_tab_id(tab_id);
         matches!(
             self.tab_mounts.get(&tab_id),
             Some(TabMount::Detached { .. })
         )
     }
 
-    pub(in crate::workspace) fn outside_main_tab_ids(&self) -> HashSet<TabId> {
-        // Renderers need to release the Entity borrow before mutating GPUI.
-        // Copy only stable IDs, never tab contents, panes, or session state.
-        self.tab_mounts
-            .iter()
-            .filter_map(|(tab_id, mount)| {
-                matches!(mount, TabMount::Detached { .. }).then_some(*tab_id)
-            })
-            .chain(self.pending_detach_mounts.keys().copied())
-            .collect()
-    }
-
     pub(in crate::workspace) fn detached_window_handle(
         &self,
         tab_id: TabId,
     ) -> Option<AnyWindowHandle> {
+        let tab_id = self.container_tab_id(tab_id);
         match self.tab_mounts.get(&tab_id).copied() {
             Some(TabMount::Detached { handle, .. }) => Some(handle),
             _ => None,
@@ -1301,6 +1775,459 @@ mod tests {
         _subscription: Option<Subscription>,
     }
 
+    #[gpui::test]
+    fn tiling_live_terminals_preserves_content_and_supports_zoom_and_extraction(
+        cx: &mut TestAppContext,
+    ) {
+        let main = cx.add_window(|_, _| TabHostTestRoot);
+        let panes = main
+            .update(cx, |_, window, cx| {
+                (0..17)
+                    .map(|index| {
+                        cx.new(|cx| {
+                            let mut pane = TerminalPane::new_recording_playback(
+                                80,
+                                24,
+                                Default::default(),
+                                window,
+                                cx,
+                            )
+                            .unwrap();
+                            pane.feed_recording_output(format!("server-{index}").as_bytes(), cx);
+                            pane
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        let host = cx.new(|_| WorkspaceTabHostEntity::new());
+        host.update(cx, |host, cx| {
+            let pane_ids = (0..17).map(|_| host.alloc_pane_id()).collect::<Vec<_>>();
+            let sessions = (0..17).map(|_| host.alloc_session_id()).collect::<Vec<_>>();
+            let tabs = (0..17).map(|_| host.alloc_tab_id()).collect::<Vec<_>>();
+            for index in 0..17 {
+                if index == 10 {
+                    continue;
+                }
+                host.insert_tab(test_tab(
+                    tabs[index],
+                    Some(PaneNode::leaf(pane_ids[index], sessions[index])),
+                ));
+            }
+            let group = host.alloc_pane_id();
+            assert!(host.split_pane(
+                tabs[0],
+                pane_ids[0],
+                group,
+                SplitDirection::Horizontal,
+                pane_ids[10],
+                sessions[10]
+            ));
+            for index in 0..17 {
+                host.register_terminal_pane(
+                    pane_ids[index],
+                    sessions[index],
+                    panes[index].clone(),
+                    main.into(),
+                    cx,
+                );
+                host.bind_terminal_location(
+                    sessions[index],
+                    TerminalLocation {
+                        tab_id: if index == 10 { tabs[0] } else { tabs[index] },
+                        pane_id: pane_ids[index],
+                    },
+                );
+            }
+            host.select_main_tab(Some(tabs[0]));
+            host.set_active_pane(Some(tabs[0]), pane_ids[0]);
+            let original_roots = host
+                .tabs
+                .iter()
+                .map(|tab| (tab.id, tab.root_pane.clone()))
+                .collect::<Vec<_>>();
+            for selection in [
+                vec![pane_ids[0]],
+                vec![pane_ids[0], pane_ids[0]],
+                vec![pane_ids[0], PaneId(9999)],
+                pane_ids.clone(),
+            ] {
+                assert!(
+                    host.tile_terminal_panes(&selection, "Tiled".into(), true)
+                        .is_none()
+                );
+                assert_eq!(
+                    host.tabs
+                        .iter()
+                        .map(|tab| (tab.id, tab.root_pane.clone()))
+                        .collect::<Vec<_>>(),
+                    original_roots
+                );
+            }
+            let mount = host.begin_detach(tabs[9]).unwrap();
+            assert!(
+                host.tile_terminal_panes(&pane_ids[..10], "Tiled".into(), true)
+                    .is_none()
+            );
+            assert_eq!(
+                host.tabs
+                    .iter()
+                    .map(|tab| (tab.id, tab.root_pane.clone()))
+                    .collect::<Vec<_>>(),
+                original_roots
+            );
+            assert!(host.rollback_detach(tabs[9], mount));
+
+            let (tiled, removed) = host
+                .tile_terminal_panes(&pane_ids[..10], "Tiled".into(), true)
+                .unwrap();
+            assert_eq!(removed, tabs[1..10]);
+            assert_eq!(tiled.active_pane_id, Some(pane_ids[0]));
+            assert_eq!(
+                host.tab_by_id(tabs[0]).unwrap().root_pane,
+                Some(PaneNode::leaf(pane_ids[10], sessions[10]))
+            );
+            let mut tiled_ids = Vec::new();
+            tiled
+                .root_pane
+                .as_ref()
+                .unwrap()
+                .collect_pane_ids(&mut tiled_ids);
+            assert_eq!(tiled_ids, pane_ids[..10]);
+            for index in 0..17 {
+                assert_eq!(
+                    host.terminal_pane_for_target(pane_ids[index], sessions[index]),
+                    Some(panes[index].clone())
+                );
+                assert_eq!(
+                    panes[index].read(cx).ai_buffer_snapshot().trim(),
+                    format!("server-{index}")
+                );
+                assert_eq!(
+                    host.terminal_location(sessions[index]).unwrap().tab_id,
+                    if index < 10 {
+                        tiled.id
+                    } else if index == 10 {
+                        tabs[0]
+                    } else {
+                        tabs[index]
+                    }
+                );
+            }
+
+            assert!(host.toggle_pane_zoom(tiled.id, pane_ids[0]));
+            host.sync_terminal_render_caches(true, cx);
+            assert_eq!(
+                panes
+                    .iter()
+                    .map(|pane| pane.read(cx).render_cache_visible())
+                    .collect::<Vec<_>>(),
+                (0..17).map(|index| index == 0).collect::<Vec<_>>()
+            );
+            assert_eq!(host.tab_by_id(tiled.id).unwrap().root_pane, tiled.root_pane);
+            assert!(host.set_active_pane(Some(tiled.id), pane_ids[1]));
+            assert_eq!(host.zoomed_pane(tiled.id), Some(pane_ids[1]));
+            assert!(host.toggle_pane_zoom(tiled.id, pane_ids[1]));
+            host.sync_terminal_render_caches(true, cx);
+            assert_eq!(
+                panes
+                    .iter()
+                    .map(|pane| pane.read(cx).render_cache_visible())
+                    .collect::<Vec<_>>(),
+                (0..17).map(|index| index < 10).collect::<Vec<_>>()
+            );
+
+            let extracted = host.alloc_tab_id();
+            assert!(host.move_terminal_pane_to_tab(
+                tiled.id,
+                pane_ids[2],
+                test_tab(extracted, Some(PaneNode::leaf(pane_ids[2], sessions[2]))),
+                main.into()
+            ));
+            assert_eq!(
+                host.terminal_location(sessions[2]),
+                Some(TerminalLocation {
+                    tab_id: extracted,
+                    pane_id: pane_ids[2]
+                })
+            );
+            assert_eq!(
+                host.terminal_pane_for_target(pane_ids[2], sessions[2]),
+                Some(panes[2].clone())
+            );
+            assert!(host.toggle_pane_zoom(tiled.id, pane_ids[3]));
+            host.close_pane(tiled.id, pane_ids[3]).unwrap();
+            host.remove_terminal_pane(pane_ids[3]);
+            assert_eq!(host.zoomed_pane(tiled.id), None);
+            let mut remaining = Vec::new();
+            host.tab_by_id(tiled.id)
+                .unwrap()
+                .root_pane
+                .as_ref()
+                .unwrap()
+                .collect_pane_ids(&mut remaining);
+            assert_eq!(
+                remaining,
+                [0, 1, 4, 5, 6, 7, 8, 9].map(|index| pane_ids[index])
+            );
+            for index in [0, 1, 4, 5, 6, 7, 8, 9] {
+                assert_eq!(
+                    host.terminal_pane_for_target(pane_ids[index], sessions[index]),
+                    Some(panes[index].clone())
+                );
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn moved_terminal_keeps_ai_target_and_content_across_window_handoffs(cx: &mut TestAppContext) {
+        let main = cx.add_window(|_, _| TabHostTestRoot);
+        let detached = cx.add_window(|_, _| TabHostTestRoot);
+        let panes = main
+            .update(cx, |_, window, cx| {
+                ["local-a", "remote-b"].map(|text| {
+                    cx.new(|cx| {
+                        let mut pane = TerminalPane::new_recording_playback(
+                            80,
+                            24,
+                            Default::default(),
+                            window,
+                            cx,
+                        )
+                        .unwrap();
+                        pane.feed_recording_output(text.as_bytes(), cx);
+                        pane
+                    })
+                })
+            })
+            .unwrap();
+        let host = cx.new(|_| WorkspaceTabHostEntity::new());
+        let [a, b] = [PaneId(1), PaneId(2)];
+        let [sa, sb] = [TerminalSessionId(1), TerminalSessionId(2)];
+        let mut ai = crate::workspace::ai_runtime_context::AiRuntimeContextEntity::new();
+        ai.register_terminal_session(sb, "remote-b".into());
+        let tools = ai.begin_tool_session(1);
+        let handle = ai.issue_terminal_handle(&tools, sb).unwrap();
+        host.update(cx, |host, cx| {
+            host.insert_and_select_main_tab(test_tab(TabId(1), Some(PaneNode::leaf(a, sa))));
+            assert!(host.split_pane(TabId(1), a, PaneId(3), SplitDirection::Horizontal, b, sb));
+            for ((id, session), pane) in [(a, sa), (b, sb)].into_iter().zip(&panes) {
+                host.register_terminal_pane(id, session, pane.clone(), main.into(), cx);
+                host.bind_terminal_location(
+                    session,
+                    TerminalLocation {
+                        tab_id: TabId(1),
+                        pane_id: id,
+                    },
+                );
+            }
+            host.sync_terminal_render_caches(true, cx);
+            assert!(
+                panes
+                    .iter()
+                    .all(|pane| pane.read(cx).render_cache_visible())
+            );
+            for session in [sa, sb] {
+                let mut instance = crate::workspace::local_sessions::LocalTerminalInstance::new(
+                    &LocalPtyConfig::default(),
+                    "Project".into(),
+                );
+                instance.profile_id = Some("same-saved-profile".into());
+                host.local_sessions.insert(session, instance);
+            }
+            assert!(host.move_terminal_pane_to_tab(
+                TabId(1),
+                b,
+                test_tab(TabId(2), Some(PaneNode::leaf(b, sb))),
+                main.into()
+            ));
+            assert_eq!(
+                host.tab_by_id(TabId(1)).unwrap().root_pane,
+                Some(PaneNode::leaf(a, sa))
+            );
+            assert_eq!(
+                host.terminal_location(sb),
+                Some(TerminalLocation {
+                    tab_id: TabId(2),
+                    pane_id: b
+                })
+            );
+            // Selection changes cannot redirect an already-issued terminal handle.
+            host.select_main_tab(Some(TabId(1)));
+            host.sync_terminal_render_caches(true, cx);
+            assert!(panes[0].read(cx).render_cache_visible());
+            assert!(!panes[1].read(cx).render_cache_visible());
+            let mount = host.begin_detach(TabId(2)).unwrap();
+            assert!(host.commit_detach(TabId(2), mount, detached.into()));
+            host.sync_terminal_render_caches(true, cx);
+            assert!(
+                panes
+                    .iter()
+                    .all(|pane| pane.read(cx).render_cache_visible())
+            );
+            assert_eq!(host.pane_window_affinities[&b].current, detached.into());
+            assert_eq!(host.terminal_pane_for_target(b, sb), Some(panes[1].clone()));
+            assert!(host.terminal_pane_for_target(a, sb).is_none());
+            let target = host.terminal_pane_for_target(b, sb).unwrap();
+            assert_eq!(target.read(cx).ai_buffer_snapshot().trim(), "remote-b");
+            for capability in [
+                oxideterm_ai::RuntimeCapability::TerminalObserve,
+                oxideterm_ai::RuntimeCapability::TerminalRunCommand,
+                oxideterm_ai::RuntimeCapability::TerminalSendInput,
+            ] {
+                assert_eq!(
+                    ai.validate_terminal_handle(
+                        &tools,
+                        Some(handle.handle_id.as_str()),
+                        capability
+                    )
+                    .unwrap(),
+                    sb
+                );
+            }
+            host.return_to_main(TabId(2), TabMountCloseReason::ReturnToMain)
+                .unwrap();
+            host.sync_terminal_render_caches(true, cx);
+            assert!(!panes[1].read(cx).render_cache_visible());
+            host.sync_terminal_render_caches(false, cx);
+            assert!(
+                panes
+                    .iter()
+                    .all(|pane| !pane.read(cx).render_cache_visible())
+            );
+            assert_eq!(host.pane_window_affinities[&b].current, main.into());
+            assert_eq!(host.terminal_pane_for_target(b, sb), Some(panes[1].clone()));
+            assert_eq!(
+                host.local_sessions[&sb].profile_id.as_deref(),
+                Some("same-saved-profile")
+            );
+            host.remove_terminal_pane(b);
+            assert_eq!(host.terminal_location(sb), None);
+            assert_eq!(
+                host.terminal_location(sa),
+                Some(TerminalLocation {
+                    tab_id: TabId(1),
+                    pane_id: a
+                })
+            );
+            assert!(!host.local_sessions.contains_key(&sb));
+            assert_eq!(
+                host.local_sessions[&sa].profile_id.as_deref(),
+                Some("same-saved-profile")
+            );
+            assert!(host.terminal_pane_for_target(b, sb).is_none());
+            assert_eq!(host.terminal_pane_for_target(a, sa), Some(panes[0].clone()));
+        });
+    }
+
+    #[test]
+    fn clearing_tab_scope_preserves_the_current_page() {
+        let mut host = WorkspaceTabHostEntity::new();
+        for id in 1..=3 {
+            host.insert_tab(test_tab(TabId(id), None));
+        }
+        let connection = TabAffinity::Ssh(NodeId::new("server"));
+        host.update_affinities(HashMap::from([
+            (TabId(1), vec![TabAffinity::Global]),
+            (TabId(2), vec![connection.clone()]),
+            (TabId(3), vec![connection.clone()]),
+        ]));
+        host.select_main_tab(Some(TabId(1)));
+        host.switch_scope(TabScope::Affinity(connection));
+        host.select_main_tab(Some(TabId(3)));
+        host.switch_scope(TabScope::All);
+        assert_eq!(host.active_tab_id(), Some(TabId(3)));
+        assert_eq!(
+            host.main_tabs().map(|(_, tab)| tab.id).collect::<Vec<_>>(),
+            vec![TabId(1), TabId(2), TabId(3)]
+        );
+    }
+
+    #[test]
+    fn tab_scopes_remember_selection_and_keep_empty_scopes_empty() {
+        let mut host = WorkspaceTabHostEntity::new();
+        for id in 1..=4 {
+            host.insert_tab(test_tab(TabId(id), None));
+        }
+        let first = TabAffinity::Ssh(NodeId::new("first"));
+        let second = TabAffinity::Ssh(NodeId::new("second"));
+        host.update_affinities(HashMap::from([
+            (TabId(1), vec![first.clone()]),
+            (TabId(2), vec![second]),
+            (TabId(3), vec![first.clone(), TabAffinity::Global]),
+            (TabId(4), vec![TabAffinity::Global]),
+        ]));
+        host.select_main_tab(Some(TabId(2)));
+        host.switch_scope(TabScope::Affinity(first.clone()));
+        assert_eq!(
+            host.main_tabs().map(|(_, tab)| tab.id).collect::<Vec<_>>(),
+            vec![TabId(1), TabId(3)]
+        );
+        host.select_main_tab(Some(TabId(3)));
+        host.switch_scope(TabScope::Affinity(TabAffinity::Global));
+        assert_eq!(
+            host.main_tabs().map(|(_, tab)| tab.id).collect::<Vec<_>>(),
+            vec![TabId(3), TabId(4)]
+        );
+        host.select_main_tab(Some(TabId(4)));
+        host.switch_scope(TabScope::Affinity(first.clone()));
+        assert_eq!(host.active_tab_id(), Some(TabId(3)));
+        let index = host.tab_index_by_id(TabId(3)).unwrap();
+        let removed = host.remove_tab_at(index).unwrap();
+        assert_eq!(removed.next_active_tab_id, Some(TabId(1)));
+        host.switch_scope(TabScope::Affinity(TabAffinity::LocalTerminal));
+        assert_eq!(host.active_tab_id(), None);
+        assert_eq!(
+            host.scope(),
+            &TabScope::Affinity(TabAffinity::LocalTerminal)
+        );
+        host.switch_scope(TabScope::All);
+        assert_eq!(host.active_tab_id(), Some(TabId(2)));
+        assert_eq!(
+            host.tabs().iter().map(|tab| tab.id).collect::<Vec<_>>(),
+            vec![TabId(1), TabId(2), TabId(4)]
+        );
+    }
+
+    #[test]
+    fn tab_scopes_reorder_only_visible_slots_and_exclude_detached_tabs() {
+        let mut host = WorkspaceTabHostEntity::new();
+        for id in 1..=6 {
+            host.insert_tab(test_tab(TabId(id), None));
+        }
+        host.update_affinities(
+            (1..=6)
+                .map(|id| {
+                    (
+                        TabId(id),
+                        vec![if id % 2 == 1 {
+                            TabAffinity::LocalTerminal
+                        } else {
+                            TabAffinity::Global
+                        }],
+                    )
+                })
+                .collect(),
+        );
+        host.switch_scope(TabScope::Affinity(TabAffinity::LocalTerminal));
+        host.select_main_tab(Some(TabId(1)));
+        assert!(host.move_main_tab_to_visible_index(TabId(1), 2));
+        assert_eq!(
+            host.tabs().iter().map(|tab| tab.id).collect::<Vec<_>>(),
+            vec![TabId(3), TabId(2), TabId(5), TabId(4), TabId(1), TabId(6)]
+        );
+        assert_eq!(host.active_tab_id(), Some(TabId(1)));
+        let reservation = host.begin_detach(TabId(5)).unwrap();
+        assert_eq!(host.other_main_tab_ids(TabId(1)), vec![TabId(3)]);
+        assert!(host.rollback_detach(TabId(5), reservation));
+        assert_eq!(host.other_main_tab_ids(TabId(1)), vec![TabId(3), TabId(5)]);
+        host.switch_scope(TabScope::Affinity(TabAffinity::Global));
+        assert_eq!(
+            host.main_tabs().map(|(_, tab)| tab.id).collect::<Vec<_>>(),
+            vec![TabId(2), TabId(4), TabId(6)]
+        );
+    }
+
     #[test]
     fn canonical_tabs_keep_selection_reorder_and_removal_atomic() {
         let mut tab_host = WorkspaceTabHostEntity::new();
@@ -1334,122 +2261,44 @@ mod tests {
         assert_eq!(removed.mount_cleanup.reason, TabMountCloseReason::TabClosed);
         assert_eq!(tab_host.active_tab_id(), Some(first));
         assert!(tab_host.tab_by_id(second).is_none());
-    }
 
-    #[test]
-    fn pane_tree_transitions_remain_inside_the_canonical_tab_owner() {
-        let mut tab_host = WorkspaceTabHostEntity::new();
-        let tab_id = TabId(1);
-        let first_pane = PaneId(1);
-        let first_session = TerminalSessionId(1);
-        let split_group = PaneId(3);
-        let second_pane = PaneId(2);
-        let second_session = TerminalSessionId(2);
-        tab_host.insert_and_select_main_tab(test_tab(
-            tab_id,
-            Some(PaneNode::leaf(first_pane, first_session)),
-        ));
-
-        // Split, focus, resize, close, and reconnect replacement mutate one tree.
-        assert!(tab_host.split_pane(
-            tab_id,
-            first_pane,
-            split_group,
-            SplitDirection::Horizontal,
-            second_pane,
-            second_session,
-        ));
-        assert_eq!(
-            tab_host.active_tab().and_then(|tab| tab.active_pane_id),
-            Some(second_pane)
-        );
+        let pending = TabId(4);
+        let last = TabId(5);
+        tab_host.insert_tab(test_tab(pending, None));
+        tab_host.insert_tab(test_tab(last, None));
+        let mount = tab_host.begin_detach(pending).unwrap();
+        assert_eq!(tab_host.other_main_tab_ids(first), vec![third, last]);
+        assert!(!tab_host.move_main_tab_to_visible_index(pending, 0));
+        assert!(tab_host.move_main_tab_to_visible_index(last, 0));
         assert_eq!(
             tab_host
-                .active_tab()
-                .and_then(|tab| tab.root_pane.as_ref())
-                .map(PaneNode::pane_count),
-            Some(2)
+                .main_tabs()
+                .map(|(_, tab)| tab.id)
+                .collect::<Vec<_>>(),
+            vec![last, third, first]
         );
-        assert!(tab_host.set_active_pane(Some(tab_id), first_pane));
-        assert!(tab_host.update_group_sizes(Some(tab_id), split_group, &[35.0, 65.0]));
-        assert!(tab_host.reset_group_sizes(Some(tab_id), split_group));
-        assert_eq!(tab_host.close_pane(tab_id, second_pane), Some(first_pane));
-
-        let replacement_pane = PaneId(4);
-        let replacement_session = TerminalSessionId(4);
+        tab_host.select_main_tab(Some(first));
+        let removed = tab_host
+            .remove_tab_at(tab_host.tab_index_by_id(first).unwrap())
+            .unwrap();
+        assert_eq!(removed.next_active_tab_id, Some(third));
+        assert!(tab_host.rollback_detach(pending, mount));
         assert_eq!(
-            tab_host.replace_terminal_session(
-                tab_id,
-                first_session,
-                first_pane,
-                replacement_pane,
-                replacement_session,
-            ),
-            Some(first_pane)
+            tab_host
+                .main_tabs()
+                .map(|(_, tab)| tab.id)
+                .collect::<Vec<_>>(),
+            vec![last, third, pending]
         );
-        let tab = tab_host.active_tab().expect("active terminal tab");
-        assert_eq!(tab.active_pane_id, Some(replacement_pane));
-        assert_eq!(
-            tab.root_pane
-                .as_ref()
-                .and_then(|root| root.session_id_for_pane(replacement_pane)),
-            Some(replacement_session)
-        );
-    }
-
-    #[test]
-    fn reconnect_replacement_preserves_the_sibling_split_session() {
-        let mut tab_host = WorkspaceTabHostEntity::new();
-        let tab_id = TabId(1);
-        let first_pane = PaneId(1);
-        let first_session = TerminalSessionId(1);
-        let second_pane = PaneId(2);
-        let second_session = TerminalSessionId(2);
-        tab_host.insert_and_select_main_tab(test_tab(
-            tab_id,
-            Some(PaneNode::leaf(first_pane, first_session)),
-        ));
-        assert!(tab_host.split_pane(
-            tab_id,
-            first_pane,
-            PaneId(3),
-            SplitDirection::Horizontal,
-            second_pane,
-            second_session,
-        ));
-        assert!(tab_host.set_active_pane(Some(tab_id), first_pane));
-
-        let replacement_pane = PaneId(4);
-        let replacement_session = TerminalSessionId(4);
-        assert_eq!(
-            tab_host.replace_terminal_session(
-                tab_id,
-                first_session,
-                first_pane,
-                replacement_pane,
-                replacement_session,
-            ),
-            Some(first_pane)
-        );
-
-        let tab = tab_host.active_tab().expect("split terminal tab");
-        let root = tab.root_pane.as_ref().expect("split pane tree");
-        assert_eq!(root.pane_count(), 2);
-        assert_eq!(
-            root.session_id_for_pane(replacement_pane),
-            Some(replacement_session)
-        );
-        assert_eq!(root.session_id_for_pane(second_pane), Some(second_session));
-        assert_eq!(tab.active_pane_id, Some(replacement_pane));
     }
 
     #[test]
     fn merging_terminal_tabs_preserves_sessions_and_rebinds_locations() {
         let mut tab_host = WorkspaceTabHostEntity::new();
-        let target_tab_id = TabId(1);
-        let source_tab_id = TabId(2);
-        let target_pane_id = PaneId(1);
-        let source_pane_id = PaneId(2);
+        let target_tab_id = tab_host.alloc_tab_id();
+        let source_tab_id = tab_host.alloc_tab_id();
+        let target_pane_id = tab_host.alloc_pane_id();
+        let source_pane_id = tab_host.alloc_pane_id();
         let target_session_id = TerminalSessionId(1);
         let source_session_id = TerminalSessionId(2);
         tab_host.insert_and_select_main_tab(test_tab(
@@ -1475,28 +2324,403 @@ mod tests {
             },
         );
 
-        assert!(tab_host.can_merge_terminal_tab_as_split(source_tab_id, target_tab_id));
-        assert_eq!(
-            tab_host.merge_terminal_tab_as_split(
-                source_tab_id,
-                target_tab_id,
-                PaneId(3),
-                SplitDirection::Horizontal,
-            ),
-            Some(source_pane_id)
-        );
-
+        tab_host.tab_mut_by_id(source_tab_id).unwrap().kind = TabKind::SshTerminal;
+        assert!(tab_host.can_combine_pages(source_tab_id, target_tab_id));
+        let (combined, removed) = tab_host
+            .combine_pages(source_tab_id, target_tab_id, SplitDirection::Horizontal)
+            .unwrap();
+        assert_eq!(removed, vec![source_tab_id, target_tab_id]);
         assert!(tab_host.tab_by_id(source_tab_id).is_none());
-        let target = tab_host.tab_by_id(target_tab_id).expect("target tab");
+        let target = tab_host.tab_by_id(combined.id).expect("combined tab");
         assert_eq!(target.active_pane_id, Some(source_pane_id));
         assert_eq!(target.root_pane.as_ref().map(PaneNode::pane_count), Some(2));
         assert_eq!(
             tab_host.terminal_location(source_session_id),
             Some(TerminalLocation {
-                tab_id: target_tab_id,
+                tab_id: combined.id,
                 pane_id: source_pane_id,
             })
         );
+    }
+
+    #[gpui::test]
+    fn mixed_pages_keep_identity_focus_and_window_ownership_when_recombined(
+        cx: &mut TestAppContext,
+    ) {
+        let detached = cx.add_window(|_, _| TabHostTestRoot);
+        let mut host = WorkspaceTabHostEntity::new();
+        let ids = [TabKind::Sftp, TabKind::Ide, TabKind::Forwards].map(|kind| {
+            let id = host.alloc_tab_id();
+            let mut tab = test_tab(id, None);
+            tab.kind = kind;
+            host.insert_tab(tab);
+            id
+        });
+        let [sftp, ide, forwards] = ids;
+        let mut ai = crate::workspace::ai_runtime_context::AiRuntimeContextEntity::new();
+        let tools = ai.begin_tool_session(1);
+        let handles = ids.map(|id| {
+            ai.register_app_surface(id, format!("page-{}", id.0), None);
+            ai.issue_app_surface_handle(&tools, id).unwrap()
+        });
+        let (first, _) = host
+            .combine_pages(sftp, ide, SplitDirection::Horizontal)
+            .unwrap();
+        let (combined, removed) = host
+            .combine_pages(forwards, first.id, SplitDirection::Vertical)
+            .unwrap();
+        assert_eq!(removed, vec![first.id]);
+        let terminal = host.alloc_tab_id();
+        let pane = host.alloc_pane_id();
+        let session = host.alloc_session_id();
+        host.insert_tab(test_tab(terminal, Some(PaneNode::leaf(pane, session))));
+        host.bind_terminal_location(
+            session,
+            TerminalLocation {
+                tab_id: terminal,
+                pane_id: pane,
+            },
+        );
+        let (combined, _) = host
+            .combine_pages(terminal, combined.id, SplitDirection::Horizontal)
+            .unwrap();
+        assert_eq!(
+            host.tab_contents(combined.id),
+            vec![
+                TabContent::Page(ide),
+                TabContent::Page(sftp),
+                TabContent::Page(forwards),
+                TabContent::Terminal(session),
+            ]
+        );
+        assert_eq!(host.tab_contents(sftp), vec![TabContent::Page(sftp)]);
+        assert_eq!(
+            host.main_tabs().map(|(_, tab)| tab.id).collect::<Vec<_>>(),
+            vec![combined.id]
+        );
+        for id in ids {
+            assert_eq!(host.container_tab_id(id), combined.id);
+            assert!(host.surface_is_visible(id));
+        }
+        assert_eq!(host.tab_by_id(sftp).unwrap().kind, TabKind::Sftp);
+        assert_eq!(host.tab_by_id(ide).unwrap().kind, TabKind::Ide);
+        host.select_main_tab(Some(ide));
+        assert_eq!(host.active_tab_id(), Some(combined.id));
+        assert_eq!(host.focused_page_id(combined.id), ide);
+        let mount = host.begin_detach(combined.id).unwrap();
+        assert!(host.commit_detach(combined.id, mount, detached.into()));
+        host.select_main_tab(None);
+        assert_eq!(host.other_main_tab_ids(sftp), Vec::<TabId>::new());
+        for (id, handle) in ids.into_iter().zip(&handles) {
+            let target = ai
+                .validate_app_surface_handle(&tools, Some(handle.handle_id.as_str()))
+                .unwrap();
+            assert_eq!(target, id);
+            host.focus_content_page(target);
+            assert_eq!(host.focused_page_id(combined.id), id);
+            assert_eq!(host.detached_window_handle(target), Some(detached.into()));
+            assert!(host.surface_is_visible(target));
+        }
+        host.return_to_main(combined.id, TabMountCloseReason::ReturnToMain)
+            .unwrap();
+        host.select_main_tab(Some(forwards));
+        assert_eq!(host.focused_page_id(combined.id), forwards);
+        assert_eq!(host.unembed_page(sftp), Some(combined.id));
+        assert_eq!(host.container_tab_id(sftp), sftp);
+        assert!(!host.is_outside_main_window(sftp));
+        let removed = host
+            .remove_tab_at(host.tab_index_by_id(ide).unwrap())
+            .unwrap();
+        assert_eq!(removed.tab.id, ide);
+        let mut remaining = Vec::new();
+        host.tab_by_id(combined.id)
+            .unwrap()
+            .root_pane
+            .as_ref()
+            .unwrap()
+            .collect_page_ids(&mut remaining);
+        assert_eq!(remaining, vec![forwards]);
+        assert_eq!(host.focused_page_id(combined.id), forwards);
+        assert_eq!(host.tab_by_id(sftp).unwrap().kind, TabKind::Sftp);
+        assert_eq!(
+            host.tab_contents(combined.id),
+            vec![TabContent::Page(forwards), TabContent::Terminal(session)]
+        );
+        assert_eq!(host.other_main_tab_ids(combined.id), vec![sftp]);
+        assert_eq!(
+            host.terminal_location(session),
+            Some(TerminalLocation {
+                tab_id: combined.id,
+                pane_id: pane
+            })
+        );
+        assert_eq!(
+            host.tab_by_id(combined.id)
+                .unwrap()
+                .root_pane
+                .as_ref()
+                .unwrap()
+                .session_id_for_pane(pane),
+            Some(session)
+        );
+    }
+
+    #[test]
+    fn utility_pages_keep_their_identity_and_title_when_groups_shrink() {
+        for kind in [
+            TabKind::Settings,
+            TabKind::Knowledge,
+            TabKind::CloudSync,
+            TabKind::NotificationCenter,
+            TabKind::SessionManager,
+            TabKind::FileManager,
+            TabKind::Graphics,
+            TabKind::Runtime,
+            TabKind::ConnectionPool,
+            TabKind::Topology,
+            TabKind::PluginManager,
+            TabKind::RemoteDesktop,
+            TabKind::Plugin {
+                plugin_id: "example".into(),
+                tab_id: "tools".into(),
+            },
+        ] {
+            let mut host = WorkspaceTabHostEntity::new();
+            let source = host.alloc_tab_id();
+            let target = host.alloc_tab_id();
+            let mut source_tab = test_tab(source, None);
+            source_tab.kind = kind.clone();
+            source_tab.title = "Remaining page".into();
+            let mut target_tab = test_tab(target, None);
+            target_tab.kind = TabKind::Knowledge;
+            host.insert_tab(source_tab);
+            host.insert_and_select_main_tab(target_tab);
+            assert!(host.can_receive_tab_drop(source, target), "{kind:?}");
+            let (combined, removed) = host
+                .combine_pages(source, target, SplitDirection::Horizontal)
+                .unwrap();
+            assert_eq!(removed, Vec::<TabId>::new());
+            let mut pages = Vec::new();
+            combined
+                .root_pane
+                .as_ref()
+                .unwrap()
+                .collect_page_ids(&mut pages);
+            assert_eq!(pages, vec![target, source]);
+            assert_eq!(host.tab_by_id(source).unwrap().kind, kind);
+            host.select_main_tab(Some(source));
+            assert_eq!(host.active_tab_id(), Some(combined.id));
+            assert_eq!(host.focused_page_id(combined.id), source);
+            assert_eq!(host.unembed_page(source), Some(combined.id));
+            assert_eq!(host.container_tab_id(source), source);
+            assert_eq!(host.focused_page_id(combined.id), target);
+            assert_eq!(host.tab_by_id(source).unwrap().kind, kind);
+
+            let (combined, _) = host
+                .combine_pages(source, combined.id, SplitDirection::Vertical)
+                .unwrap();
+            host.remove_tab_at(host.tab_index_by_id(target).unwrap())
+                .unwrap();
+            let remaining = host.tab_by_id(combined.id).unwrap();
+            assert!(
+                matches!(remaining.root_pane, Some(PaneNode::Page { tab_id, .. }) if tab_id == source)
+            );
+            assert_eq!(remaining.title, "Remaining page");
+            assert_eq!(host.focused_page_id(combined.id), source);
+            assert_eq!(host.tab_by_id(source).unwrap().kind, kind);
+        }
+    }
+
+    #[gpui::test]
+    fn detached_page_drop_uses_the_destination_leaf_and_preserves_owners(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| TabHostTestRoot);
+        let mut host = WorkspaceTabHostEntity::new();
+        let target = host.alloc_tab_id();
+        let source = host.alloc_tab_id();
+        let a = host.alloc_pane_id();
+        let b = host.alloc_pane_id();
+        let group = host.alloc_pane_id();
+        host.insert_and_select_main_tab(test_tab(
+            target,
+            Some(PaneNode::leaf(a, TerminalSessionId(1))),
+        ));
+        host.split_pane(
+            target,
+            a,
+            group,
+            SplitDirection::Horizontal,
+            b,
+            TerminalSessionId(2),
+        );
+        host.set_active_pane(Some(target), a);
+        for (session_id, pane_id) in [(TerminalSessionId(1), a), (TerminalSessionId(2), b)] {
+            host.bind_terminal_location(
+                session_id,
+                TerminalLocation {
+                    tab_id: target,
+                    pane_id,
+                },
+            );
+        }
+        let mut page = test_tab(source, None);
+        page.kind = TabKind::Sftp;
+        host.insert_tab(page);
+        let mut ai = crate::workspace::ai_runtime_context::AiRuntimeContextEntity::new();
+        ai.register_app_surface(source, "Files".into(), None);
+        let tools = ai.begin_tool_session(1);
+        let handle = ai.issue_app_surface_handle(&tools, source).unwrap();
+        let mount = host.begin_detach(source).unwrap();
+        assert!(!host.can_receive_tab_drop(source, target));
+        host.commit_detach(source, mount, window.into());
+        assert!(host.can_receive_tab_drop(source, target));
+        assert!(!host.can_combine_pages(source, target));
+        host.return_to_main(source, TabMountCloseReason::ReturnToMain)
+            .unwrap();
+        assert!(
+            host.combine_pages_at(
+                source,
+                target,
+                Some(PaneId(999)),
+                SplitDirection::Vertical,
+                true
+            )
+            .is_none()
+        );
+        assert_eq!(host.container_tab_id(source), source);
+        assert_eq!(
+            host.terminal_location(TerminalSessionId(2)),
+            Some(TerminalLocation {
+                tab_id: target,
+                pane_id: b
+            })
+        );
+        let (combined, _) = host
+            .combine_pages_at(source, target, Some(b), SplitDirection::Vertical, true)
+            .unwrap();
+        let root = host
+            .tab_by_id(combined.id)
+            .unwrap()
+            .root_pane
+            .as_ref()
+            .unwrap();
+        let source_pane = root.page_pane(source).unwrap();
+        let mut panes = Vec::new();
+        root.collect_pane_ids(&mut panes);
+        assert_eq!(panes, vec![a, source_pane, b]);
+        assert_eq!(
+            host.terminal_location(TerminalSessionId(1)),
+            Some(TerminalLocation {
+                tab_id: combined.id,
+                pane_id: a
+            })
+        );
+        assert_eq!(
+            host.terminal_location(TerminalSessionId(2)),
+            Some(TerminalLocation {
+                tab_id: combined.id,
+                pane_id: b
+            })
+        );
+        assert_eq!(
+            ai.validate_app_surface_handle(&tools, Some(handle.handle_id.as_str()))
+                .unwrap(),
+            source
+        );
+        assert_eq!(host.container_tab_id(source), combined.id);
+        assert!(!host.can_receive_tab_drop(combined.id, combined.id));
+        assert!(!host.can_receive_tab_drop(source, combined.id));
+        let extra = host.alloc_tab_id();
+        let c = host.alloc_pane_id();
+        let d = host.alloc_pane_id();
+        let extra_group = host.alloc_pane_id();
+        host.insert_tab(test_tab(
+            extra,
+            Some(PaneNode::leaf(c, TerminalSessionId(3))),
+        ));
+        assert!(host.split_pane(
+            extra,
+            c,
+            extra_group,
+            SplitDirection::Horizontal,
+            d,
+            TerminalSessionId(4),
+        ));
+        // Exercise the configured boundary rather than assuming the former four-pane limit.
+        for index in 2..MAX_PANES_PER_TAB - panes.len() {
+            let pane = host.alloc_pane_id();
+            let group = host.alloc_pane_id();
+            assert!(host.split_pane(
+                extra,
+                c,
+                group,
+                SplitDirection::Horizontal,
+                pane,
+                TerminalSessionId(index as u64 + 3),
+            ));
+        }
+        assert!(host.can_receive_tab_drop(extra, combined.id));
+        let overflow = host.alloc_pane_id();
+        let overflow_group = host.alloc_pane_id();
+        assert!(host.split_pane(
+            extra,
+            c,
+            overflow_group,
+            SplitDirection::Horizontal,
+            overflow,
+            TerminalSessionId(MAX_PANES_PER_TAB as u64 + 1),
+        ));
+        let roots_before_drop =
+            [extra, combined.id].map(|id| host.tab_by_id(id).unwrap().root_pane.clone());
+        assert!(!host.can_receive_tab_drop(extra, combined.id));
+        assert!(
+            host.combine_pages_at(
+                extra,
+                combined.id,
+                Some(a),
+                SplitDirection::Horizontal,
+                false
+            )
+            .is_none()
+        );
+        assert_eq!(host.active_tab_id(), Some(combined.id));
+        assert_eq!(
+            [extra, combined.id].map(|id| host.tab_by_id(id).unwrap().root_pane.clone()),
+            roots_before_drop
+        );
+        assert_eq!(host.container_tab_id(source), combined.id);
+        for (session, pane) in [(TerminalSessionId(1), a), (TerminalSessionId(2), b)] {
+            assert_eq!(
+                host.terminal_location(session),
+                Some(TerminalLocation {
+                    tab_id: combined.id,
+                    pane_id: pane
+                })
+            );
+        }
+        host.close_pane(extra, overflow).unwrap();
+        let (at_limit, _) = host
+            .combine_pages_at(
+                extra,
+                combined.id,
+                Some(a),
+                SplitDirection::Horizontal,
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            at_limit.root_pane.as_ref().unwrap().pane_count(),
+            MAX_PANES_PER_TAB
+        );
+        assert_eq!(host.container_tab_id(source), at_limit.id);
+        for (session, pane) in [(TerminalSessionId(1), a), (TerminalSessionId(2), b)] {
+            assert_eq!(
+                host.terminal_location(session),
+                Some(TerminalLocation {
+                    tab_id: at_limit.id,
+                    pane_id: pane
+                })
+            );
+        }
     }
 
     #[test]
@@ -1524,37 +2748,6 @@ mod tests {
             Some(session_id)
         );
         assert_eq!(tab_host.terminal_location(session_id), Some(location));
-    }
-
-    #[test]
-    fn terminal_location_lifecycle_is_owned_by_tab_host() {
-        let mut tab_host = WorkspaceTabHostEntity::new();
-        let first_session = TerminalSessionId(1);
-        let second_session = TerminalSessionId(2);
-        let first_location = TerminalLocation {
-            tab_id: TabId(3),
-            pane_id: PaneId(4),
-        };
-        let second_location = TerminalLocation {
-            tab_id: TabId(3),
-            pane_id: PaneId(5),
-        };
-
-        tab_host.bind_terminal_location(first_session, first_location);
-        tab_host.bind_terminal_location(second_session, second_location);
-        assert_eq!(
-            tab_host.terminal_location(first_session),
-            Some(first_location)
-        );
-        assert_eq!(
-            tab_host.unbind_terminal_location_for_pane(first_location.pane_id),
-            Some(first_session)
-        );
-        assert!(tab_host.terminal_location(first_session).is_none());
-        assert_eq!(
-            tab_host.terminal_location(second_session),
-            Some(second_location)
-        );
     }
 
     #[test]
@@ -1614,82 +2807,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn removing_pane_drops_delivery_subscription_and_terminal_location(cx: &mut TestAppContext) {
-        let (_, cx) = cx.add_window_view(|_window, _cx| TabHostTestRoot);
-        let pane = cx.update(|window, cx| {
-            cx.new(|cx| {
-                TerminalPane::new_recording_playback(
-                    80,
-                    24,
-                    oxideterm_gpui_terminal::TerminalUiPreferences::default(),
-                    window,
-                    cx,
-                )
-                .expect("recording pane")
-            })
-        });
-        let window_handle = cx.window_handle();
-        let tab_host = cx.new(|_| WorkspaceTabHostEntity::new());
-        let event_recorder = cx.new(|_| TabHostEventRecorder {
-            events: Vec::new(),
-            _subscription: None,
-        });
-        event_recorder.update(cx, |event_recorder, cx| {
-            event_recorder._subscription = Some(cx.subscribe(
-                &tab_host,
-                |event_recorder, _tab_host, event, _cx| {
-                    event_recorder.events.push(*event);
-                },
-            ));
-        });
-        let pane_id = PaneId(4);
-        let session_id = TerminalSessionId(5);
-
-        tab_host.update(cx, |tab_host, cx| {
-            tab_host.register_terminal_pane(pane_id, session_id, pane.clone(), window_handle, cx);
-            tab_host.bind_terminal_location(
-                session_id,
-                TerminalLocation {
-                    tab_id: TabId(3),
-                    pane_id,
-                },
-            );
-            assert_eq!(tab_host.panes().len(), 1);
-            assert_eq!(tab_host.pane_subscriptions.len(), 1);
-            assert_eq!(tab_host.pane_window_affinities.len(), 1);
-        });
-        pane.update(cx, |_pane, cx| {
-            cx.emit(TerminalPaneEvent::Exited { exit_code: Some(0) });
-        });
-        cx.run_until_parked();
-        assert_eq!(
-            event_recorder.read_with(cx, |event_recorder, _cx| event_recorder.events.clone()),
-            vec![WorkspaceTabHostEvent::TerminalPaneDelivery {
-                pane_id,
-                session_id,
-                window_handle,
-                event: TerminalPaneEvent::Exited { exit_code: Some(0) },
-            }]
-        );
-
-        tab_host.update(cx, |tab_host, _cx| {
-            assert!(tab_host.remove_terminal_pane(pane_id).is_some());
-            assert!(tab_host.panes().is_empty());
-            assert!(tab_host.pane_subscriptions.is_empty());
-            assert!(tab_host.pane_window_affinities.is_empty());
-            assert!(tab_host.terminal_location(session_id).is_none());
-        });
-        pane.update(cx, |_pane, cx| {
-            cx.emit(TerminalPaneEvent::ContextActionRequested);
-        });
-        cx.run_until_parked();
-        assert_eq!(
-            event_recorder.read_with(cx, |event_recorder, _cx| event_recorder.events.len()),
-            1
-        );
-    }
-
-    #[gpui::test]
     fn pane_delivery_tracks_detach_reconnect_and_return_window(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_window, _cx| TabHostTestRoot);
         let first_pane = cx.update(|window, cx| {
@@ -1726,7 +2843,7 @@ mod tests {
             event_recorder._subscription = Some(cx.subscribe(
                 &tab_host,
                 |event_recorder, _tab_host, event, _cx| {
-                    event_recorder.events.push(*event);
+                    event_recorder.events.push(event.clone());
                 },
             ));
         });
@@ -1818,6 +2935,9 @@ mod tests {
                 cx,
             );
             assert!(tab_host.remove_terminal_pane(first_pane_id).is_some());
+            assert!(!tab_host.pane_subscriptions.contains_key(&first_pane_id));
+            assert!(!tab_host.pane_window_affinities.contains_key(&first_pane_id));
+            assert_eq!(tab_host.terminal_location(first_session_id), None);
             tab_host.bind_terminal_location(
                 replacement_session_id,
                 TerminalLocation {
@@ -1884,10 +3004,25 @@ mod tests {
                 },
             ]
         );
+        tab_host.update(cx, |tab_host, _cx| {
+            assert!(tab_host.remove_terminal_pane(replacement_pane_id).is_some());
+            assert!(tab_host.panes().is_empty());
+            assert!(tab_host.pane_subscriptions.is_empty());
+            assert!(tab_host.pane_window_affinities.is_empty());
+            assert_eq!(tab_host.terminal_location(replacement_session_id), None);
+        });
+        replacement_pane.update(cx, |_pane, cx| {
+            cx.emit(TerminalPaneEvent::ContextActionRequested);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            event_recorder.read_with(cx, |recorder, _cx| recorder.events.len()),
+            4
+        );
     }
 
     #[test]
-    fn navigation_replay_does_not_create_a_new_history_branch() {
+    fn navigation_replays_prunes_closed_tabs_and_branches_only_on_new_selection() {
         let mut tab_host = WorkspaceTabHostEntity::new();
         let first = TabId(1);
         let second = TabId(2);
@@ -1904,19 +3039,8 @@ mod tests {
         assert_eq!(tab_host.navigate_history(true, &existing), Some(second));
         tab_host.observe_active_tab(Some(second));
         assert_eq!(tab_host.navigate_history(true, &existing), Some(third));
-    }
-
-    #[test]
-    fn navigation_prunes_closed_tabs_and_new_selection_replaces_forward_history() {
-        let mut tab_host = WorkspaceTabHostEntity::new();
-        let first = TabId(1);
-        let second = TabId(2);
-        let third = TabId(3);
-        let replacement = TabId(4);
-
-        tab_host.observe_active_tab(Some(first));
-        tab_host.observe_active_tab(Some(second));
         tab_host.observe_active_tab(Some(third));
+        let replacement = TabId(4);
         assert_eq!(
             tab_host.navigate_history(false, &HashSet::from([first, third])),
             Some(first)
@@ -1973,8 +3097,22 @@ mod tests {
     }
 
     #[gpui::test]
-    fn newer_close_process_check_cancels_and_replaces_the_previous_task(cx: &mut TestAppContext) {
+    fn close_process_check_replacement_completion_and_release_preserve_delivery(
+        cx: &mut TestAppContext,
+    ) {
         let tab_host = cx.new(|_| WorkspaceTabHostEntity::new());
+        let event_recorder = cx.new(|_| TabHostEventRecorder {
+            events: Vec::new(),
+            _subscription: None,
+        });
+        event_recorder.update(cx, |event_recorder, cx| {
+            event_recorder._subscription = Some(cx.subscribe(
+                &tab_host,
+                |event_recorder, _tab_host, event, _cx| {
+                    event_recorder.events.push(event.clone());
+                },
+            ));
+        });
         let (first_sender, first_receiver) = tokio::sync::oneshot::channel();
         let (replacement_sender, replacement_receiver) = tokio::sync::oneshot::channel();
         tab_host.update(cx, |tab_host, cx| {
@@ -2008,23 +3146,57 @@ mod tests {
             .send(())
             .expect("current task remains retained");
         cx.run_until_parked();
-
-        let completion = tab_host
-            .update(cx, |tab_host, _| tab_host.take_close_process_completion())
-            .expect("latest close process completion");
+        tab_host.update(cx, |tab_host, _| {
+            let completion = tab_host
+                .take_close_process_completion()
+                .expect("latest close process completion");
+            assert_eq!(
+                completion.request,
+                LocalTerminalCloseCheck::Batch {
+                    tab_ids: vec![TabId(2), TabId(3)]
+                }
+            );
+            assert!(completion.results.is_empty());
+            assert!(!completion.has_foreground_child);
+            assert!(tab_host.take_close_process_completion().is_none());
+        });
         assert_eq!(
-            completion.request,
-            LocalTerminalCloseCheck::Batch {
-                tab_ids: vec![TabId(2), TabId(3)]
-            }
+            event_recorder.read_with(cx, |recorder, _| recorder.events.clone()),
+            vec![WorkspaceTabHostEvent::CloseProcessCheckReady]
         );
-        assert!(completion.results.is_empty());
-        assert!(!completion.has_foreground_child);
-    }
 
-    #[gpui::test]
-    fn entity_release_cancels_close_process_check_without_completion(cx: &mut TestAppContext) {
-        let tab_host = cx.new(|_| WorkspaceTabHostEntity::new());
+        let (result_sender, result_receiver) = tokio::sync::oneshot::channel();
+        tab_host.update(cx, |tab_host, cx| {
+            tab_host.start_close_process_check_with_future(
+                LocalTerminalCloseCheck::Single { tab_id: TabId(7) },
+                async move {
+                    result_receiver.await.expect("single result released");
+                    Vec::new()
+                },
+                cx,
+            );
+        });
+        result_sender.send(()).expect("current task retained");
+        cx.run_until_parked();
+        tab_host.update(cx, |tab_host, _| {
+            let completion = tab_host
+                .take_close_process_completion()
+                .expect("single completion");
+            assert_eq!(
+                completion.request,
+                LocalTerminalCloseCheck::Single { tab_id: TabId(7) }
+            );
+            assert!(tab_host.take_close_process_completion().is_none());
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            event_recorder.read_with(cx, |recorder, _| recorder.events.clone()),
+            vec![
+                WorkspaceTabHostEvent::CloseProcessCheckReady,
+                WorkspaceTabHostEvent::CloseProcessCheckReady,
+            ]
+        );
+
         let completion_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let completion_count_for_task = completion_count.clone();
         let (result_sender, result_receiver) = tokio::sync::oneshot::channel();
@@ -2039,11 +3211,9 @@ mod tests {
                 cx,
             );
         });
-
         drop(tab_host);
         cx.update(|_cx| {});
         cx.run_until_parked();
-
         assert!(
             result_sender.send(()).is_err(),
             "releasing the Entity must cancel its retained check"
@@ -2052,56 +3222,9 @@ mod tests {
             completion_count.load(std::sync::atomic::Ordering::SeqCst),
             0
         );
-    }
-
-    #[gpui::test]
-    fn current_close_process_check_completes_and_notifies_exactly_once(cx: &mut TestAppContext) {
-        let tab_host = cx.new(|_| WorkspaceTabHostEntity::new());
-        let event_recorder = cx.new(|_| TabHostEventRecorder {
-            events: Vec::new(),
-            _subscription: None,
-        });
-        event_recorder.update(cx, |event_recorder, cx| {
-            event_recorder._subscription = Some(cx.subscribe(
-                &tab_host,
-                |event_recorder, _tab_host, event, _cx| {
-                    event_recorder.events.push(*event);
-                },
-            ));
-        });
-        let (result_sender, result_receiver) = tokio::sync::oneshot::channel();
-        tab_host.update(cx, |tab_host, cx| {
-            tab_host.start_close_process_check_with_future(
-                LocalTerminalCloseCheck::Single { tab_id: TabId(7) },
-                async move {
-                    result_receiver.await.expect("test result released");
-                    Vec::new()
-                },
-                cx,
-            );
-        });
-
-        result_sender.send(()).expect("current task retained");
-        cx.run_until_parked();
-
         assert_eq!(
-            event_recorder.read_with(cx, |event_recorder, _cx| event_recorder.events.clone()),
-            vec![WorkspaceTabHostEvent::CloseProcessCheckReady]
-        );
-        tab_host.update(cx, |tab_host, _cx| {
-            let completion = tab_host
-                .take_close_process_completion()
-                .expect("current completion");
-            assert_eq!(
-                completion.request,
-                LocalTerminalCloseCheck::Single { tab_id: TabId(7) }
-            );
-            assert!(tab_host.take_close_process_completion().is_none());
-        });
-        cx.run_until_parked();
-        assert_eq!(
-            event_recorder.read_with(cx, |event_recorder, _cx| event_recorder.events.len()),
-            1
+            event_recorder.read_with(cx, |recorder, _| recorder.events.len()),
+            2
         );
     }
 
@@ -2166,26 +3289,6 @@ mod tests {
                 (false, None)
             );
         });
-    }
-
-    #[gpui::test]
-    fn entity_release_cancels_retained_close_confirmation_exit(cx: &mut TestAppContext) {
-        let tab_host = cx.new(|_| WorkspaceTabHostEntity::new());
-        let (release_sender, release_receiver) = tokio::sync::oneshot::channel();
-        tab_host.update(cx, |tab_host, cx| {
-            // The confirmation owner retains the exit task and therefore
-            // cancels it when its Entity is released.
-            tab_host.close_confirm_exit_task = Some(cx.spawn(async move |_, _| {
-                let _ = release_receiver.await;
-            }));
-        });
-        cx.run_until_parked();
-
-        drop(tab_host);
-        cx.update(|_| {});
-        cx.run_until_parked();
-
-        assert!(release_sender.send(()).is_err());
     }
 
     #[test]
@@ -2359,87 +3462,5 @@ mod tests {
                 detached_window
             );
         });
-    }
-
-    #[gpui::test]
-    fn detached_sftp_and_forward_mount_release_preserves_runtime_owners(cx: &mut TestAppContext) {
-        let sftp_window: AnyWindowHandle = cx.add_window(|_window, _cx| TabHostTestRoot).into();
-        let forwards_window: AnyWindowHandle = cx.add_window(|_window, _cx| TabHostTestRoot).into();
-        let tab_host = cx.new(|_| WorkspaceTabHostEntity::new());
-        let (sftp_tab_id, forwards_tab_id) = tab_host.update(cx, |tab_host, _cx| {
-            let sftp_tab_id = tab_host.alloc_tab_id();
-            let forwards_tab_id = tab_host.alloc_tab_id();
-            tab_host.insert_tab(test_tab(sftp_tab_id, None));
-            tab_host.insert_tab(test_tab(forwards_tab_id, None));
-            (sftp_tab_id, forwards_tab_id)
-        });
-
-        let ssh_registry = SshConnectionRegistry::new(ConnectionPoolConfig::default());
-        let node_router = NodeRouter::new(ssh_registry.clone());
-        let node_id = NodeId::new("shared-runtime-node");
-        let config = SshConfig::default();
-        node_router.upsert_node(node_id.clone(), config.clone());
-        let node_consumer = ConnectionConsumer::NodeRouter(node_id.0.clone());
-        let node_handle = ssh_registry.acquire(config.clone(), node_consumer.clone());
-        node_router
-            .bind_connection(&node_id, node_handle.connection_id().to_string())
-            .expect("node binding");
-
-        let sftp_consumer = ConnectionConsumer::Sftp(node_id.0.clone());
-        let sftp_handle = ssh_registry.acquire(config.clone(), sftp_consumer.clone());
-        let forwarding_session = forwards::ForwardingRuntimeService::session_id_for_node(&node_id);
-        let forwarding_consumer = ConnectionConsumer::PortForward(forwarding_session.clone());
-        let forwarding_handle = ssh_registry.acquire(config, forwarding_consumer.clone());
-        let forwarding_registry = ForwardingRegistry::new();
-        forwarding_registry.register(forwarding_session.clone(), forwarding_handle.clone());
-
-        tab_host.update(cx, |tab_host, _cx| {
-            let sftp_mount = tab_host
-                .begin_detach(sftp_tab_id)
-                .expect("SFTP detach reservation");
-            assert!(tab_host.commit_detach(sftp_tab_id, sftp_mount, sftp_window));
-            let forwards_mount = tab_host
-                .begin_detach(forwards_tab_id)
-                .expect("forwards detach reservation");
-            assert!(tab_host.commit_detach(forwards_tab_id, forwards_mount, forwards_window));
-
-            assert!(
-                tab_host
-                    .remove_tab_for_detached_window_release(
-                        sftp_tab_id,
-                        sftp_mount,
-                        sftp_window.window_id(),
-                    )
-                    .is_some()
-            );
-            let forwards_cleanup = tab_host.close_tab_mount(forwards_tab_id);
-            assert_eq!(forwards_cleanup.detached_window, Some(forwards_window));
-        });
-
-        // Native mount cleanup does not own node, transfer, or tunnel teardown.
-        assert_eq!(
-            node_router.connection_id_for_node(&node_id).as_deref(),
-            Some(node_handle.connection_id())
-        );
-        let connection_info = ssh_registry
-            .get(node_handle.connection_id())
-            .expect("shared SSH connection remains registered")
-            .info();
-        assert!(connection_info.consumers.contains(&node_consumer));
-        assert!(connection_info.consumers.contains(&sftp_consumer));
-        assert!(connection_info.consumers.contains(&forwarding_consumer));
-        assert_eq!(sftp_handle.connection_id(), node_handle.connection_id());
-        assert_eq!(
-            forwarding_handle.connection_id(),
-            node_handle.connection_id()
-        );
-        assert_eq!(
-            forwarding_registry
-                .get(&forwarding_session)
-                .expect("forwarding manager survives UI mount release")
-                .ssh_connection_handle()
-                .connection_id(),
-            node_handle.connection_id()
-        );
     }
 }

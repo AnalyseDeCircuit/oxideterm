@@ -82,7 +82,12 @@ impl HighlightCache {
             })
     }
 
-    pub fn update(&mut self, session: &SyntaxSession, source: &str, change: Option<&SyntaxChange>) {
+    pub fn update(
+        &mut self,
+        session: &SyntaxSession,
+        source: &(impl crate::TextSource + ?Sized),
+        change: Option<&SyntaxChange>,
+    ) {
         self.update_controlled(session, source, change, None)
             .expect("uncontrolled cache updates cannot be cancelled");
     }
@@ -90,7 +95,7 @@ impl HighlightCache {
     pub fn update_controlled(
         &mut self,
         session: &SyntaxSession,
-        source: &str,
+        source: &(impl crate::TextSource + ?Sized),
         change: Option<&SyntaxChange>,
         work: Option<&crate::SyntaxWork>,
     ) -> Result<(), crate::SyntaxError> {
@@ -107,6 +112,7 @@ impl HighlightCache {
         // The bundled Rust query has no source_file or cross-root patterns.
         // Other grammars retain full queries until their context rules are verified.
         let partitioned = session.language_id == LanguageId::Rust
+            && session.queries.injections.is_empty()
             && (0..session.queries.highlight.pattern_count()).all(|i| {
                 session.queries.highlight.is_pattern_rooted(i)
                     && !session.queries.highlight.is_pattern_non_local(i)
@@ -159,7 +165,7 @@ impl HighlightCache {
         } else {
             let root = session.tree.root_node();
             let mut cursor = root.walk();
-            let mut blocks = Vec::with_capacity(root.child_count());
+            let mut blocks = Vec::with_capacity(root.child_count() as usize);
             // Initial/full refresh uses one query rather than one query per node.
             let mut full = if reusable {
                 None
@@ -290,12 +296,23 @@ mod tests {
             unsafe { malloc_zone_statistics(std::ptr::null_mut(), &mut stats) };
             stats.live
         }
-        for language in [LanguageId::Rust, LanguageId::Python] {
-            let source = match language {
-                LanguageId::Rust => "fn sample() { let value = 42; }\n".repeat(34000),
-                _ => "value = 42 # sample\n".repeat(56000),
+        for (name, language) in [
+            ("rust", LanguageId::Rust),
+            ("python", LanguageId::Python),
+            ("editor-rust", LanguageId::Rust),
+        ] {
+            let source = if name == "editor-rust" {
+                let pattern = "// memory benchmark\nfn example() { let value = 42; }\n";
+                let mut source = pattern.repeat((1024usize * 1024).div_ceil(pattern.len()));
+                source.insert_str(3, &"z".repeat(32));
+                source
+            } else {
+                match language {
+                    LanguageId::Rust => "fn sample() { let value = 42; }\n".repeat(34000),
+                    _ => "value = 42 # sample\n".repeat(56000),
+                }
             };
-            let mut session = SyntaxSession::parse(language, &source).unwrap();
+            let mut session = crate::grammar_fixture::parse(language.clone(), &source).unwrap();
             let mut cache = HighlightCache::default();
             cache.update(&session, &source, None);
             for run in 0..4 {
@@ -325,6 +342,21 @@ mod tests {
                     session.highlight_spans(&source)
                 );
             }
+            let before = allocated();
+            drop(std::mem::replace(
+                &mut session.parser,
+                tree_sitter::Parser::new(),
+            ));
+            let without_parser = allocated();
+            drop(session);
+            let without_session = allocated();
+            drop(cache);
+            eprintln!(
+                "SYNTAX_OWNERS name={name} language={language:?} parser_store={} tree_and_session={} highlights={}",
+                before.saturating_sub(without_parser),
+                without_parser.saturating_sub(without_session),
+                without_session.saturating_sub(allocated()),
+            );
         }
     }
 
@@ -337,7 +369,7 @@ mod tests {
             ),
             (LanguageId::Python, "value = \"中文🙂\"\n".repeat(128)),
         ] {
-            let session = SyntaxSession::parse(language, &source).unwrap();
+            let session = crate::grammar_fixture::parse(language.clone(), &source).unwrap();
             let full = session.highlight_spans(&source);
             let mut cache = HighlightCache::default();
             cache.update(&session, &source, None);
@@ -365,7 +397,7 @@ mod tests {
     fn edits_reuse_distant_blocks_without_moving_their_relative_spans() {
         let mut source =
             "fn first() { let value = foo; }\nfn second() {}\nfn third() {}\n".to_string();
-        let mut session = SyntaxSession::parse(LanguageId::Rust, &source).unwrap();
+        let mut session = crate::grammar_fixture::parse(LanguageId::Rust, &source).unwrap();
         let mut cache = HighlightCache::default();
         cache.update(&session, &source, None);
         assert_eq!(cache.blocks.len(), 3);
@@ -414,7 +446,7 @@ mod tests {
     fn boundary_edits_and_stale_changes_match_a_fresh_query() {
         let initial = "fn first() { let value = \"中文🙂\"; }\nfn second() {}\n";
         let mut source = initial.to_string();
-        let mut session = SyntaxSession::parse(LanguageId::Rust, &source).unwrap();
+        let mut session = crate::grammar_fixture::parse(LanguageId::Rust, &source).unwrap();
         let mut cache = HighlightCache::default();
         cache.update(&session, &source, None);
         let mut stale = None;
@@ -433,7 +465,7 @@ mod tests {
             source.replace_range(start..end, replacement);
             let change = session.apply_edit(&source, edit).unwrap();
             cache.update(&session, &source, Some(&change));
-            let expected = SyntaxSession::parse(LanguageId::Rust, &source)
+            let expected = crate::grammar_fixture::parse(LanguageId::Rust, &source)
                 .unwrap()
                 .highlight_spans(&source);
             assert_eq!(
@@ -452,7 +484,7 @@ mod tests {
         }
         assert_eq!(source, initial);
         let markdown = "**中文** and `code`\n";
-        let session = SyntaxSession::parse(LanguageId::Markdown, markdown).unwrap();
+        let session = crate::grammar_fixture::parse(LanguageId::Markdown, markdown).unwrap();
         cache.update(&session, markdown, stale.as_ref());
         assert_eq!(
             cache.spans_in_range(0..markdown.len()).collect::<Vec<_>>(),

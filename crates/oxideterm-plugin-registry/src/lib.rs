@@ -22,14 +22,16 @@ use zip::ZipArchive;
 pub use oxideterm_plugin_manifest::{
     NativePluginActivityBarItemContribution, NativePluginActivityBarItemDef,
     NativePluginAiToolContribution, NativePluginAiToolDef, NativePluginApiCommandContribution,
-    NativePluginConfigEntry, NativePluginConnectionHookContribution, NativePluginContributes,
-    NativePluginDeclarativeUiColumn, NativePluginDeclarativeUiControl,
-    NativePluginDeclarativeUiSchema, NativePluginDeclarativeUiSection, NativePluginDiagnostic,
-    NativePluginGlobalConfig, NativePluginHostMonitorContribution, NativePluginHostMonitorDef,
+    NativePluginConfigEntry, NativePluginConnectionDef, NativePluginConnectionHookContribution,
+    NativePluginContributes, NativePluginDeclarativeUiColumn, NativePluginDeclarativeUiControl,
+    NativePluginDeclarativeUiOption, NativePluginDeclarativeUiSchema,
+    NativePluginDeclarativeUiSection, NativePluginDiagnostic, NativePluginGlobalConfig,
+    NativePluginHelperDef, NativePluginHostMonitorContribution, NativePluginHostMonitorDef,
     NativePluginHostMonitorOutputDef, NativePluginHostMonitorOutputFormat, NativePluginInfo,
-    NativePluginInstalledInfo, NativePluginManifest, NativePluginPermissions,
-    NativePluginProcessActivationPlan, NativePluginRegistryEntry, NativePluginRegistryIndex,
-    NativePluginRegistryPackage, NativePluginRuntime,
+    NativePluginInstalledInfo, NativePluginLanguageDefinition, NativePluginManifest,
+    NativePluginPermissions, NativePluginProcessActivationPlan, NativePluginRegistryEntry,
+    NativePluginRegistryHistory, NativePluginRegistryIndex, NativePluginRegistryPackage,
+    NativePluginRegistryRelease, NativePluginRemoteDesktopDef, NativePluginRuntime,
     NativePluginRuntimeActivityBarItemContribution, NativePluginRuntimeCommandContribution,
     NativePluginRuntimeContextMenuContribution, NativePluginRuntimeContextMenuItem,
     NativePluginRuntimeEventSubscriptionContribution, NativePluginRuntimeKeybindingContribution,
@@ -39,13 +41,17 @@ pub use oxideterm_plugin_manifest::{
     NativePluginSettingDef, NativePluginSettingOption, NativePluginShortcutContribution,
     NativePluginShortcutDef, NativePluginSidebarContribution, NativePluginSidebarDef,
     NativePluginState, NativePluginTabContribution, NativePluginTabDef,
-    NativePluginTerminalHooksDef, NativePluginTransportContribution, NativePluginUrlInstallResult,
+    NativePluginTerminalHooksDef, NativePluginTerminalToolbarActionContribution,
+    NativePluginTerminalToolbarActionDef, NativePluginTerminalToolbarStateDef,
+    NativePluginTransportContribution, NativePluginUrlInstallResult,
     NativePluginWasmActivationPlan,
 };
 use oxideterm_plugin_protocol::{
     PluginOutboundMessage, PluginRegistration, PluginRegistrationKind, PluginRuntimeLogLevel,
 };
 
+mod catalog;
+mod compatibility;
 mod constants;
 mod contributions;
 mod discovery;
@@ -59,16 +65,20 @@ mod validation;
 #[cfg(test)]
 mod tests;
 
+pub use compatibility::validate_native_plugin_host;
 pub use constants::{
     NATIVE_PLUGIN_AI_MESSAGE_EVENT, NATIVE_PLUGIN_APP_SETTINGS_CHANGED_EVENT,
-    NATIVE_PLUGIN_APP_THEME_CHANGED_EVENT, NATIVE_PLUGIN_EVENT_LOG_ENTRY_EVENT,
-    NATIVE_PLUGIN_FORWARD_SAVED_FORWARDS_CHANGED_EVENT, NATIVE_PLUGIN_I18N_LANGUAGE_CHANGED_EVENT,
-    NATIVE_PLUGIN_IDE_ACTIVE_FILE_CHANGED_EVENT, NATIVE_PLUGIN_IDE_FILE_CLOSE_EVENT,
-    NATIVE_PLUGIN_IDE_FILE_OPEN_EVENT, NATIVE_PLUGIN_LIFECYCLE_CONNECT_EVENT,
-    NATIVE_PLUGIN_LIFECYCLE_DISCONNECT_EVENT, NATIVE_PLUGIN_LIFECYCLE_LINK_DOWN_EVENT,
-    NATIVE_PLUGIN_LIFECYCLE_RECONNECT_EVENT, NATIVE_PLUGIN_PROFILER_METRICS_EVENT,
-    NATIVE_PLUGIN_SESSION_NODE_STATE_CHANGED_EVENT, NATIVE_PLUGIN_SESSION_TREE_CHANGED_EVENT,
-    NATIVE_PLUGIN_SETTING_CHANGED_EVENT, NATIVE_PLUGIN_TRANSFER_COMPLETE_EVENT,
+    NATIVE_PLUGIN_APP_THEME_CHANGED_EVENT, NATIVE_PLUGIN_BLE_NOTIFICATION_EVENT,
+    NATIVE_PLUGIN_EVENT_LOG_ENTRY_EVENT, NATIVE_PLUGIN_FORWARD_SAVED_FORWARDS_CHANGED_EVENT,
+    NATIVE_PLUGIN_I18N_LANGUAGE_CHANGED_EVENT, NATIVE_PLUGIN_IDE_ACTIVE_FILE_CHANGED_EVENT,
+    NATIVE_PLUGIN_IDE_FILE_CLOSE_EVENT, NATIVE_PLUGIN_IDE_FILE_OPEN_EVENT,
+    NATIVE_PLUGIN_LIFECYCLE_CONNECT_EVENT, NATIVE_PLUGIN_LIFECYCLE_DISCONNECT_EVENT,
+    NATIVE_PLUGIN_LIFECYCLE_LINK_DOWN_EVENT, NATIVE_PLUGIN_LIFECYCLE_RECONNECT_EVENT,
+    NATIVE_PLUGIN_PROFILER_METRICS_EVENT, NATIVE_PLUGIN_SESSION_NODE_STATE_CHANGED_EVENT,
+    NATIVE_PLUGIN_SESSION_TREE_CHANGED_EVENT, NATIVE_PLUGIN_SETTING_CHANGED_EVENT,
+    NATIVE_PLUGIN_TOOLBAR_ACTION_CLICKED_EVENT, NATIVE_PLUGIN_TOOLBAR_OVERLAY_CLOSED_EVENT,
+    NATIVE_PLUGIN_TOOLBAR_OVERLAY_OPENED_EVENT,
+    NATIVE_PLUGIN_TOOLBAR_OVERLAY_VISIBILITY_CHANGED_EVENT, NATIVE_PLUGIN_TRANSFER_COMPLETE_EVENT,
     NATIVE_PLUGIN_TRANSFER_ERROR_EVENT, NATIVE_PLUGIN_TRANSFER_PROGRESS_EVENT,
     NATIVE_PLUGIN_UI_EVENT, NATIVE_PLUGIN_UI_LAYOUT_CHANGED_EVENT,
 };
@@ -82,23 +92,37 @@ pub use permissions::{
     native_plugin_capability_approval_matches, native_plugin_requested_capabilities,
     native_plugin_requires_permission_review, normalize_native_plugin_capabilities,
 };
-pub use registry::{NativePluginRegistry, OFFICIAL_NATIVE_PLUGIN_REGISTRY_URL};
+pub use registry::{
+    NativePluginRegistry, OFFICIAL_NATIVE_PLUGIN_REGISTRY_URL,
+    OFFICIAL_NATIVE_PLUGIN_REGISTRY_V2_URL,
+};
 pub use state_semantics::{
     PLUGIN_ID_CONFLICT_ERROR_PREFIX, native_plugin_conflict_id, native_plugin_error_has_code,
-    native_plugin_state_is_active_like, native_plugin_state_is_error_like,
+    native_plugin_process_activatable, native_plugin_state_is_active_like,
+    native_plugin_state_is_error_like,
 };
 pub use validation::{
     native_plugin_custom_event_key, native_plugin_declarative_control_is_actionable,
     native_plugin_runtime_subscription_event, native_plugin_state_for,
     native_plugin_state_for_manifest, native_runtime_kind_label, native_runtime_plan_for_manifest,
-    validate_native_plugin_id, validate_plugin_relative_path,
+    validate_native_plugin_declarative_ui_schema, validate_native_plugin_id,
+    validate_plugin_relative_path,
 };
 
 /// Maximum package size accepted by every managed plugin install path.
 pub const NATIVE_PLUGIN_PACKAGE_MAX_BYTES: u64 = PLUGIN_PACKAGE_MAX_BYTES;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativePluginAcpAgent {
+    pub plugin_id: String,
+    pub name: String,
+    pub version: String,
+    pub command: PathBuf,
+}
+
 // Internal modules intentionally share helper functions through the crate root;
 // that keeps the split mechanical while the public API remains explicit above.
+pub(crate) use compatibility::*;
 pub(crate) use constants::*;
 pub(crate) use discovery::*;
 pub(crate) use install::*;

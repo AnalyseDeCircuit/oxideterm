@@ -1,14 +1,11 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
-use crate::filesystem::{AsyncIdeFileSystem, IdeFileError, IdeFileSystem, WriteMode};
+use crate::filesystem::{AsyncIdeFileSystem, IdeFileError, WriteMode};
 use crate::model::{
     BufferSnapshot, CloseRequestId, DirtyCloseDecision, DirtyCloseRequest, EditorBuffer, EditorTab,
     EditorTabId, FileTreeEntry, IdeLocation, OpenFileOutcome, ProjectId, ProjectSnapshot,
@@ -163,6 +160,18 @@ impl IdeWorkspace {
         Ok(())
     }
 
+    pub fn select_tree_entries(
+        &mut self,
+        location: IdeLocation,
+        visible: &[IdeLocation],
+        additive: bool,
+        range: bool,
+    ) -> Result<(), WorkspaceError> {
+        self.ensure_project()?;
+        self.tree.select_entry(location, visible, additive, range);
+        Ok(())
+    }
+
     pub fn buffer(&self, tab_id: EditorTabId) -> Option<&EditorBuffer> {
         self.buffers.get(&tab_id)
     }
@@ -294,9 +303,9 @@ impl IdeWorkspace {
     pub fn replace_buffer_text(
         &mut self,
         tab_id: EditorTabId,
-        text: impl Into<Arc<str>>,
+        text: impl Into<crate::SharedText>,
     ) -> Result<(), WorkspaceError> {
-        let text: Arc<str> = text.into();
+        let text: crate::SharedText = text.into();
         let buffer = self
             .buffers
             .get_mut(&tab_id)
@@ -343,7 +352,7 @@ impl IdeWorkspace {
     pub fn complete_save_at_revision(
         &mut self,
         tab_id: EditorTabId,
-        saved_text: impl Into<Arc<str>>,
+        saved_text: impl Into<crate::SharedText>,
         saved_revision: u64,
         saved_format: crate::TextFileFormat,
         version: SavedFileVersion,
@@ -357,32 +366,6 @@ impl IdeWorkspace {
         buffer.saved_format = saved_format;
         buffer.version = version;
         Ok(!buffer.is_dirty())
-    }
-
-    pub fn save_tab_with(
-        &mut self,
-        fs: &dyn IdeFileSystem,
-        tab_id: EditorTabId,
-    ) -> Result<SavedFileVersion, SaveError> {
-        let (location, text, format, revision, expected_version) = {
-            let buffer = self.buffers.get(&tab_id).ok_or(SaveError::UnknownTab)?;
-            (
-                buffer.location.clone(),
-                buffer.text.clone(),
-                buffer.format.clone(),
-                buffer.revision,
-                buffer.version.clone(),
-            )
-        };
-        let mode = if fs.capabilities().atomic_write {
-            WriteMode::AtomicReplace
-        } else {
-            WriteMode::CreateOrReplace
-        };
-        let version = fs.write_file(&location, &text, &format, Some(&expected_version), mode)?;
-        self.complete_save_at_revision(tab_id, text, revision, format, version.clone())
-            .map_err(|_| SaveError::UnknownTab)?;
-        Ok(version)
     }
 
     pub async fn save_tab_with_async(
@@ -416,7 +399,7 @@ impl IdeWorkspace {
     pub fn reload_clean_buffer(
         &mut self,
         tab_id: EditorTabId,
-        text: impl Into<Arc<str>>,
+        text: impl Into<crate::SharedText>,
         version: SavedFileVersion,
     ) -> Result<(), ReloadError> {
         let Some(buffer) = self.buffers.get_mut(&tab_id) else {
@@ -425,43 +408,11 @@ impl IdeWorkspace {
         if buffer.is_dirty() {
             return Err(ReloadError::DirtyBuffer);
         }
-        let text: Arc<str> = text.into();
+        let text: crate::SharedText = text.into();
         buffer.text = text.clone();
         buffer.saved_text = text;
         buffer.version = version;
         buffer.revision += 1;
-        buffer.saved_revision = buffer.revision;
-        buffer.saved_format = buffer.format.clone();
-        Ok(())
-    }
-
-    pub fn reload_tab_with(
-        &mut self,
-        fs: &dyn IdeFileSystem,
-        tab_id: EditorTabId,
-    ) -> Result<(), ReloadError> {
-        let (location, encoding) = self
-            .buffers
-            .get(&tab_id)
-            .map(|buffer| (buffer.location.clone(), buffer.format.encoding.clone()))
-            .ok_or(ReloadError::UnknownTab)?;
-        if self
-            .buffers
-            .get(&tab_id)
-            .is_some_and(EditorBuffer::is_dirty)
-        {
-            return Err(ReloadError::DirtyBuffer);
-        }
-        let data = fs
-            .read_file(&location, Some(&encoding))
-            .map_err(ReloadError::File)?;
-        self.reload_clean_buffer(tab_id, data.text, data.version)?;
-        self.set_file_format(tab_id, data.format)
-            .map_err(|_| ReloadError::UnknownTab)?;
-        let buffer = self
-            .buffers
-            .get_mut(&tab_id)
-            .ok_or(ReloadError::UnknownTab)?;
         buffer.saved_revision = buffer.revision;
         buffer.saved_format = buffer.format.clone();
         Ok(())
@@ -582,27 +533,6 @@ impl IdeWorkspace {
         Ok(())
     }
 
-    pub fn request_close_all_tabs(&mut self) -> Result<Option<DirtyCloseRequest>, WorkspaceError> {
-        if let Some(tab) = self
-            .tabs
-            .iter()
-            .find(|tab| {
-                self.buffers
-                    .get(&tab.id)
-                    .is_some_and(EditorBuffer::is_dirty)
-            })
-            .cloned()
-        {
-            return self.request_close_tab(tab.id);
-        }
-        self.tabs.clear();
-        self.buffers.clear();
-        self.tab_by_location.clear();
-        self.active_tab = None;
-        self.pending_close = None;
-        Ok(None)
-    }
-
     pub fn resolve_dirty_close(
         &mut self,
         request_id: CloseRequestId,
@@ -647,7 +577,7 @@ impl IdeWorkspace {
     pub fn complete_dirty_close_after_save_at_revision(
         &mut self,
         request_id: CloseRequestId,
-        saved_text: impl Into<Arc<str>>,
+        saved_text: impl Into<crate::SharedText>,
         saved_revision: u64,
         saved_format: crate::TextFileFormat,
         version: SavedFileVersion,

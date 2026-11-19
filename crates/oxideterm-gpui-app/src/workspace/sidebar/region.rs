@@ -1,7 +1,8 @@
 use super::*;
 
-pub(in crate::workspace) const SIDEBAR_RESIZE_DIVIDER_WIDTH: f32 = 1.0;
-pub(in crate::workspace) const SIDEBAR_RESIZE_HOTZONE_WIDTH: f32 = 9.0;
+pub(in crate::workspace) use oxideterm_gpui_ui::separator::{
+    SIDEBAR_RESIZE_HOTZONE_WIDTH, sidebar_resize_hotzone_chrome,
+};
 const EMBEDDED_SFTP_SPLIT_HANDLE_SIZE: f32 = 7.0;
 const EMBEDDED_SFTP_SPLIT_LINE_SIZE: f32 = 1.0;
 const EMBEDDED_SFTP_SPLIT_HOVER_ALPHA: u32 = 0x1f;
@@ -30,36 +31,23 @@ pub(in crate::workspace) fn context_sidebar_region_chrome() -> gpui::Div {
     div().relative().flex_1().min_w(px(0.0)).h_full().min_h_0()
 }
 
-pub(in crate::workspace) fn sidebar_resize_hotzone_chrome(
-    element_id: &'static str,
-    line_color: gpui::Rgba,
-    divider_at_right: bool,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(element_id)
-        .absolute()
-        .w(px(SIDEBAR_RESIZE_HOTZONE_WIDTH))
-        .cursor_col_resize()
-        // Keep the full drag target inside the sidebar so terminal column zero
-        // remains selectable even when the terminal has no padding.
-        .occlude()
-        .bg(rgba(0x00000000))
-        .child(
-            div()
-                .absolute()
-                .when(divider_at_right, |divider| divider.right_0())
-                .when(!divider_at_right, |divider| divider.left_0())
-                .top_0()
-                .bottom_0()
-                .w(px(SIDEBAR_RESIZE_DIVIDER_WIDTH))
-                // Keep the resize cursor when the pointer lands on the painted line itself.
-                .cursor_col_resize()
-                .bg(line_color),
-        )
-}
-
 pub(in crate::workspace) fn sidebar_resize_hotzone_origin(seam: f32) -> f32 {
     seam - SIDEBAR_RESIZE_HOTZONE_WIDTH
+}
+
+fn workspace_sidebar_resize_cursor() -> impl IntoElement {
+    // The handle is above terminal cursors, but its override must end at the
+    // hitbox rather than depend on a mouse-leave arriving during capture.
+    gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        |_, hitbox, window, _| {
+            window.set_cursor_style_override(gpui::CursorStyle::ResizeColumn, &hitbox);
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 impl WorkspaceApp {
@@ -69,18 +57,22 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let expanded_width = self.sidebar_panel_width();
-        let expanded = !self.sidebar_collapsed;
+        self.sidebar_motion.retarget(if self.sidebar_collapsed {
+            0.0
+        } else {
+            expanded_width
+        });
         let content = div()
             .flex_none()
             .w(px(expanded_width))
             .h_full()
             .child(self.render_sidebar_region(window, cx));
-        oxideterm_gpui_ui::motion::horizontal_reveal(
+        self.sidebar_motion.animate_drawer(
             &self.tokens,
             "workspace-left-sidebar-motion",
-            content,
             expanded_width,
-            expanded,
+            oxideterm_gpui_ui::motion::DrawerEdge::Left,
+            content.into_any_element(),
         )
     }
 
@@ -88,19 +80,24 @@ impl WorkspaceApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let expanded_width = self.ai_entity.read(cx).chat_ui().sidebar_width;
-        let expanded = self.context_sidebar_visible();
+        let expanded_width = self.ai.state.read(cx).chat_ui().sidebar_width;
+        self.context_sidebar_motion
+            .retarget(if self.context_sidebar_visible() {
+                expanded_width
+            } else {
+                0.0
+            });
         let content = div()
             .flex_none()
             .w(px(expanded_width))
             .h_full()
             .child(self.render_context_right_sidebar_frame(cx));
-        oxideterm_gpui_ui::motion::horizontal_reveal(
+        self.context_sidebar_motion.animate_drawer(
             &self.tokens,
             "workspace-right-sidebar-motion",
-            content,
             expanded_width,
-            expanded,
+            oxideterm_gpui_ui::motion::DrawerEdge::Right,
+            content.into_any_element(),
         )
     }
 
@@ -121,8 +118,14 @@ impl WorkspaceApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        context_sidebar_frame_chrome(self.ai_entity.read(cx).chat_ui().sidebar_width)
+        context_sidebar_frame_chrome(self.ai.state.read(cx).chat_ui().sidebar_width)
             .child(self.render_context_right_sidebar_region(cx))
+            .child(oxideterm_gpui_ui::surface::panel_edge_highlight(
+                &self.tokens,
+                self.workspace_sidebar_background(self.tokens.ui.shell_bg())
+                    .a,
+                0.0,
+            ))
             .into_any_element()
     }
 
@@ -135,11 +138,14 @@ impl WorkspaceApp {
             ContextSidebarPanel::Assistant => {
                 ("sidebar.panels.ai", "assistant", LucideIcon::Sparkles)
             }
-            ContextSidebarPanel::HostTools => (
-                "sidebar.panels.host_tools",
-                "host-tools",
-                LucideIcon::Wrench,
-            ),
+            ContextSidebarPanel::HostTools => {
+                let tool = self.host_tools.read(cx).active_tool();
+                (
+                    tool.label_key(),
+                    "host-tools",
+                    super::tools::context_sidebar_tool_icon(tool),
+                )
+            }
         };
         context_sidebar_region_chrome()
             .child(
@@ -161,67 +167,22 @@ impl WorkspaceApp {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
                             .px_3()
                             // Match the center tab bar's chrome opacity instead
                             // of inheriting the more transparent sidebar body.
-                            .bg(self.workspace_chrome_background(theme.bg))
+                            .bg(self.workspace_chrome_background(theme.shell_bg()))
                             // The context-sidebar titlebar is fixed chrome.
                             // Give it its own hitbox so wheel/drag events
                             // cannot fall through to a scrollable tool body.
                             .occlude()
                             .border_b_1()
-                            .border_color(rgb(theme.border))
-                            // Keep the title and collapse button in one real
-                            // horizontal flex row. The region width is owned by
-                            // the parent frame, so this row must never infer a
-                            // smaller hand-derived width from the title text.
+                            .border_color(self.workspace_chrome_divider())
                             .child(self.render_context_sidebar_panel_title(
                                 title_key, title_role, icon, cx,
                             ))
-                            .child(
-                                div()
-                                    .id("context-sidebar-collapse")
-                                    .flex_none()
-                                    .size(px(28.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(self.tokens.radii.md))
-                                    .cursor_pointer()
-                                    .hover(move |button| button.bg(rgb(theme.bg_hover)))
-                                    .child(Self::render_lucide_icon(
-                                        LucideIcon::PanelRightClose,
-                                        self.tokens.metrics.sidebar_collapse_icon_size,
-                                        rgb(theme.text_muted),
-                                    ))
-                                    .on_mouse_move(cx.listener({
-                                        let label = self.i18n.t("sidebar.tooltips.collapse");
-                                        move |this, event: &MouseMoveEvent, _window, cx| {
-                                            this.queue_workspace_tooltip(
-                                                "context-sidebar-collapse",
-                                                label.clone(),
-                                                f32::from(event.position.x) + 12.0,
-                                                f32::from(event.position.y) + 16.0,
-                                                cx,
-                                            );
-                                        }
-                                    }))
-                                    .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
-                                        if !*hovered {
-                                            this.clear_workspace_tooltip(
-                                                "context-sidebar-collapse",
-                                                cx,
-                                            );
-                                        }
-                                    }))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _event, _window, cx| {
-                                            this.collapse_context_sidebar(cx);
-                                        }),
-                                    ),
+                            .when(
+                                self.active_context_sidebar_panel == ContextSidebarPanel::HostTools,
+                                |header| header.child(self.render_host_tool_monitoring_toggle(cx)),
                             ),
                     )
                     .child(
@@ -235,14 +196,19 @@ impl WorkspaceApp {
                             .overflow_hidden()
                             // Keep the sidebar tint below the titlebar so the
                             // translucent chrome is composited exactly once.
-                            .bg(self.workspace_sidebar_background(theme.bg))
-                            .child(match self.active_context_sidebar_panel {
-                                ContextSidebarPanel::Assistant => {
-                                    self.render_ai_sidebar_content(cx)
-                                }
-                                ContextSidebarPanel::HostTools => {
-                                    self.render_host_tools_context_panel(cx)
-                                }
+                            .bg(self.workspace_sidebar_background(theme.shell_bg()))
+                            .child({
+                                let content = match self.active_context_sidebar_panel {
+                                    ContextSidebarPanel::Assistant => {
+                                        self.ai.transcript.clone().into_any_element()
+                                    }
+                                    ContextSidebarPanel::HostTools => {
+                                        self.render_host_tools_context_panel(cx)
+                                    }
+                                };
+                                // Content refreshes and virtual-list remounts are not panel
+                                // entrances. The frame owns explicit open/close motion.
+                                div().size_full().child(content)
                             }),
                     ),
             )
@@ -255,17 +221,16 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let seam = self.tokens.metrics.activity_bar_width + self.sidebar_panel_width();
-        sidebar_resize_hotzone_chrome(
+        let activity_width = self.tokens.metrics.activity_bar_width;
+        let hotzone = sidebar_resize_hotzone_chrome(
             "workspace-left-sidebar-resize-hotzone",
             if self.sidebar_resizing {
                 rgb(theme.accent)
             } else {
-                rgba(0x00000000)
+                self.workspace_divider_color(theme.border, 0x40)
             },
             true,
         )
-        .left(px(sidebar_resize_hotzone_origin(seam)))
         .top(px(top_offset))
         .bottom_0()
         .on_mouse_down(
@@ -276,13 +241,13 @@ impl WorkspaceApp {
                 cx.stop_propagation();
             }),
         )
-        .on_hover(cx.listener(|this, hovered, _window, cx| {
-            if this.sidebar_resize_hotzone_hovered != *hovered {
-                this.sidebar_resize_hotzone_hovered = *hovered;
-                cx.notify();
-            }
-        }))
-        .into_any_element()
+        .child(workspace_sidebar_resize_cursor());
+        self.sidebar_motion.animate(
+            &self.tokens,
+            "left-sidebar-edge-motion",
+            hotzone,
+            move |edge, width| edge.left(px(sidebar_resize_hotzone_origin(activity_width + width))),
+        )
     }
 
     pub(in crate::workspace) fn render_context_right_sidebar_resize_hotzone(
@@ -291,18 +256,16 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        sidebar_resize_hotzone_chrome(
+        let activity_width = self.tokens.metrics.activity_bar_width;
+        let hotzone = sidebar_resize_hotzone_chrome(
             "context-right-sidebar-resize-hotzone",
-            if self.ai_entity.read(cx).chat_ui().sidebar_resizing {
+            if self.ai.state.read(cx).chat_ui().sidebar_resizing {
                 rgb(theme.accent)
             } else {
-                rgb(theme.border)
+                self.workspace_chrome_divider()
             },
             false,
         )
-        .right(px(sidebar_resize_hotzone_origin(
-            self.ai_entity.read(cx).chat_ui().sidebar_width,
-        )))
         .top(px(top_offset))
         .bottom_0()
         .on_mouse_down(
@@ -313,13 +276,15 @@ impl WorkspaceApp {
                 cx.stop_propagation();
             }),
         )
-        .on_hover(cx.listener(|this, hovered, _window, cx| {
-            if this.sidebar_resize_hotzone_hovered != *hovered {
-                this.sidebar_resize_hotzone_hovered = *hovered;
-                cx.notify();
-            }
-        }))
-        .into_any_element()
+        .child(workspace_sidebar_resize_cursor());
+        self.context_sidebar_motion.animate(
+            &self.tokens,
+            "right-sidebar-edge-motion",
+            hotzone,
+            move |edge, width| {
+                edge.right(px(sidebar_resize_hotzone_origin(activity_width + width)))
+            },
+        )
     }
 
     pub(in crate::workspace) fn render_context_sidebar_panel_title(
@@ -338,14 +303,18 @@ impl WorkspaceApp {
                 .min_w(px(0.0))
                 .flex()
                 .items_center()
-                .gap(px(8.0))
-                .child(Self::render_lucide_icon(icon, 16.0, rgb(theme.accent)))
+                .gap(px(self.tokens.spacing.two))
+                .child(Self::render_lucide_icon(
+                    icon,
+                    self.tokens.metrics.tab_icon_size,
+                    rgb(theme.text_secondary),
+                ))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
                         .truncate()
-                        .text_size(px(13.0))
+                        .text_size(px(self.tokens.metrics.titlebar_label_font_size))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgb(theme.text))
                         .child(self.render_display_text_with_role(
@@ -368,18 +337,81 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let panel_section = self.effective_sidebar_panel_section();
+        let transition_gen = self
+            .sidebar_section_transition
+            .filter(|(section, _)| *section == panel_section)
+            .map(|(_, generation)| generation);
+        let sidebar_content = self.render_sidebar_content(window, cx);
+        let body_content = {
+            let body = div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(sidebar_content);
+            if let Some(transition_gen) = transition_gen {
+                oxideterm_gpui_ui::motion::slide_fade_in_x(
+                    &self.tokens,
+                    ("sidebar-section-body", transition_gen as usize),
+                    body,
+                    -10.0,
+                    oxideterm_gpui_ui::motion::MotionDuration::Micro,
+                )
+            } else {
+                body.into_any_element()
+            }
+        };
         div()
             .w_full()
             .h_full()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(rgb(theme.border))
+            // The overlaid resize hotzone owns the seam without reserving an
+            // untinted layout border between the sidebar and main content.
             .child(self.render_sidebar_header(cx))
             .when(
-                self.effective_sidebar_panel_section() == SidebarSection::Sessions
-                    && self.session_search_open,
-                |panel| panel.child(self.render_session_search_input(cx)),
+                panel_section == SidebarSection::Sessions
+                    && self
+                        .disclosure_motions
+                        .retained("session-search", self.session_search_open),
+                |panel| {
+                    panel.child(
+                        self.disclosure_motions.render(
+                            "session-search",
+                            &self.tokens,
+                            div()
+                                .flex_none()
+                                .overflow_hidden()
+                                .child(self.render_session_search_input(cx)),
+                            Some(36.0),
+                        ),
+                    )
+                },
+            )
+            .when(
+                panel_section == SidebarSection::Connections
+                    && self.disclosure_motions.retained(
+                        "session-manager-search",
+                        self.connections
+                            .session_manager
+                            .read(cx)
+                            .sidebar_search_open,
+                    ),
+                |panel| {
+                    panel.child(
+                        self.disclosure_motions.render(
+                            "session-manager-search",
+                            &self.tokens,
+                            div()
+                                .flex_none()
+                                .overflow_hidden()
+                                .child(self.render_session_manager_search_input(cx)),
+                            Some(36.0),
+                        ),
+                    )
+                },
             )
             .child(
                 div()
@@ -388,11 +420,15 @@ impl WorkspaceApp {
                     .w_full()
                     .flex()
                     .flex_col()
-                    // Keep the body on the lighter sidebar tint while the
-                    // fixed header independently matches workspace chrome.
-                    .bg(self.workspace_sidebar_background(theme.bg_panel))
-                    .child(self.render_sidebar_content(window, cx)),
+                    .overflow_hidden()
+                    // Match the activity bar and context sidebar base surface
+                    // so the full-height navigation body does not read as a card.
+                    .bg(self.workspace_sidebar_background(theme.shell_bg()))
+                    .child(body_content),
             )
+            .when(panel_section == SidebarSection::Sessions, |sidebar| {
+                sidebar.child(self.render_active_sessions_footer(cx))
+            })
             .into_any_element()
     }
 
@@ -424,9 +460,41 @@ impl WorkspaceApp {
             SidebarSection::Extensions => "sidebar.panels.plugins",
             SidebarSection::CloudSync => "plugin.cloud_sync.panel_title",
             SidebarSection::Notifications => "sidebar.panels.event_log",
+            SidebarSection::Connections => "sidebar.panels.session_manager",
             _ => "sidebar.panels.sessions",
         };
-        let title = plugin_panel_title.unwrap_or_else(|| self.i18n.t(title_key).to_uppercase());
+        let title = plugin_panel_title.unwrap_or_else(|| self.i18n.t(title_key));
+        let transition_gen = self
+            .sidebar_section_transition
+            .filter(|(section, _)| *section == panel_section)
+            .map(|(_, generation)| generation);
+        let title_inner = div()
+            .flex()
+            .items_center()
+            .truncate()
+            .text_size(px(self.tokens.metrics.sidebar_title_font_size))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(rgb(theme.text_secondary))
+            // A title inside the native drag region must never start
+            // read-only text selection or retain pointer ownership.
+            .child(self.render_display_text_with_role(
+                SelectableTextRole::NonSelectable,
+                "sidebar-header-title",
+                title_key,
+                title,
+                theme.text_muted,
+                cx,
+            ));
+        let title_element = if let Some(transition_gen) = transition_gen {
+            oxideterm_gpui_ui::motion::fade_in(
+                &self.tokens,
+                ("sidebar-header-title", transition_gen as usize),
+                title_inner,
+                oxideterm_gpui_ui::motion::MotionDuration::Micro,
+            )
+        } else {
+            title_inner.into_any_element()
+        };
         let mut header = div()
             // Align sidebar titles with the neighboring workspace tab bar.
             .h(px(self.tokens.metrics.tabbar_height))
@@ -436,52 +504,113 @@ impl WorkspaceApp {
             .items_center()
             // Use the same image-background opacity as the adjacent tab bar
             // without stacking it over the sidebar body's translucent tint.
-            .bg(self.workspace_chrome_background(theme.bg))
+            .bg(self.workspace_chrome_background(theme.shell_bg()))
             .border_b_1()
-            .border_color(rgb(theme.border))
-            .px_2()
-            .child(
-                self.render_window_drag_content_region(
-                    "sidebar-header-title-drag-region",
-                    div()
-                        .flex()
-                        .items_center()
-                        .truncate()
-                        .text_size(px(self.tokens.metrics.sidebar_title_font_size))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme.text_muted))
-                        // A title inside the native drag region must never start
-                        // read-only text selection or retain pointer ownership.
-                        .child(self.render_display_text_with_role(
-                            SelectableTextRole::NonSelectable,
-                            "sidebar-header-title",
-                            title_key,
-                            title,
-                            theme.text_muted,
-                            cx,
-                        ))
-                        .into_any_element(),
-                    cx,
-                ),
-            );
+            .border_color(self.workspace_chrome_divider())
+            .px_3()
+            .child(self.render_window_drag_content_region(
+                "sidebar-header-title-drag-region",
+                title_element,
+                cx,
+            ));
         if panel_section == SidebarSection::Sessions {
-            let (view_icon, view_action) = match self.active_session_sidebar_view_mode {
-                ActiveSessionSidebarViewMode::Tree => {
-                    (LucideIcon::Folder, SidebarActionKind::ToggleSessionView)
-                }
-                ActiveSessionSidebarViewMode::Focus => {
-                    (LucideIcon::ListChecks, SidebarActionKind::ToggleSessionView)
-                }
+            let view_icon = match self.active_session_sidebar_view_mode {
+                ActiveSessionSidebarViewMode::Tree => LucideIcon::Folder,
+                ActiveSessionSidebarViewMode::Host => LucideIcon::Server,
             };
-            header = header
-                .child(self.render_session_search_button(cx))
-                .child(self.render_session_sort_button(cx))
-                .child(self.render_sidebar_action(view_icon, view_action, cx))
+            // Selection mode owns the header: five actions do not fit the 200px
+            // minimum sidebar width, and its search/sort/view/new commands are
+            // not usable while rows are being checked.
+            let selecting = self.session_node_selection.is_active();
+            let mut actions = div().flex().items_center();
+            if !selecting {
+                actions = actions
+                    .child(self.render_session_search_button(cx))
+                    .child(self.render_session_sort_button(cx));
+            }
+            if self.active_session_sidebar_view_mode == ActiveSessionSidebarViewMode::Tree {
+                actions = actions.child(self.render_sidebar_action(
+                    LucideIcon::ListChecks,
+                    SidebarActionKind::ToggleSessionNodeSelection,
+                    cx,
+                ));
+            }
+            if !selecting {
+                actions = actions
+                    .child(self.render_sidebar_action(
+                        view_icon,
+                        SidebarActionKind::ToggleSessionView,
+                        cx,
+                    ))
+                    .child(self.render_sidebar_action(
+                        LucideIcon::Plus,
+                        SidebarActionKind::NewConnection,
+                        cx,
+                    ));
+            }
+            header = header.child(if let Some(transition_gen) = transition_gen {
+                oxideterm_gpui_ui::motion::fade_in(
+                    &self.tokens,
+                    ("sidebar-header-actions", transition_gen as usize),
+                    actions,
+                    oxideterm_gpui_ui::motion::MotionDuration::Micro,
+                )
+            } else {
+                actions.into_any_element()
+            });
+        }
+        if panel_section == SidebarSection::Connections {
+            let workspace = cx.entity();
+            // Match the tab form's sort trigger, which reflects the current
+            // sort direction instead of a static glyph.
+            let sort_direction = self.connections.session_manager.read(cx).sort_direction;
+            let sort_action = self.render_sidebar_action(
+                sort_direction.icon(),
+                SidebarActionKind::ToggleSessionSort,
+                cx,
+            );
+            let actions = div()
+                .flex()
+                .items_center()
+                .child(self.connections.session_manager_sidebar_search_button())
+                .child(
+                    div()
+                        .id("sidebar-session-manager-sort")
+                        .child(select_anchor_probe(
+                            SelectAnchorId::SessionManagerSidebarSort,
+                            sort_action,
+                            move |anchor, _window, cx| {
+                                let _ = workspace.update(cx, |this, cx| {
+                                    this.update_select_anchor(anchor, cx);
+                                });
+                            },
+                        )),
+                )
+                .child(self.render_sidebar_action(
+                    LucideIcon::ListChecks,
+                    SidebarActionKind::ToggleSessionManagerSelection,
+                    cx,
+                ))
+                .child(self.render_sidebar_action(
+                    LucideIcon::ExternalLink,
+                    SidebarActionKind::OpenSessionManagerTab,
+                    cx,
+                ))
                 .child(self.render_sidebar_action(
                     LucideIcon::Plus,
                     SidebarActionKind::NewConnection,
                     cx,
                 ));
+            header = header.child(if let Some(transition_gen) = transition_gen {
+                oxideterm_gpui_ui::motion::fade_in(
+                    &self.tokens,
+                    ("sidebar-header-actions", transition_gen as usize),
+                    actions,
+                    oxideterm_gpui_ui::motion::MotionDuration::Micro,
+                )
+            } else {
+                actions.into_any_element()
+            });
         }
         header.into_any_element()
     }
@@ -495,27 +624,40 @@ impl WorkspaceApp {
         let theme = self.tokens.ui;
         let label = match action {
             SidebarActionKind::ToggleSessionView => match self.active_session_sidebar_view_mode {
-                ActiveSessionSidebarViewMode::Tree => self.i18n.t("sidebar.tooltips.switch_focus"),
-                ActiveSessionSidebarViewMode::Focus => self.i18n.t("sidebar.tooltips.switch_tree"),
+                ActiveSessionSidebarViewMode::Tree => self.i18n.t("sidebar.tooltips.switch_host"),
+                ActiveSessionSidebarViewMode::Host => self.i18n.t("sidebar.tooltips.switch_tree"),
             },
             SidebarActionKind::NewConnection => self.i18n.t("sidebar.tooltips.new_connection"),
+            SidebarActionKind::OpenSessionManagerTab => self.i18n.t("sidebar.tooltips.open_in_tab"),
+            SidebarActionKind::ToggleSessionSort => self.i18n.t("sidebar.tooltips.sort"),
+            SidebarActionKind::ToggleSessionNodeSelection => {
+                self.i18n.t("sidebar.tooltips.select_sessions")
+            }
+            SidebarActionKind::ToggleSessionManagerSelection => {
+                self.i18n.t("sidebar.tooltips.select_connections")
+            }
         };
 
-        let toggle_focus_active = action == SidebarActionKind::ToggleSessionView
-            && self.active_session_sidebar_view_mode == ActiveSessionSidebarViewMode::Focus;
+        let host_view_active = action == SidebarActionKind::ToggleSessionView
+            && self.active_session_sidebar_view_mode == ActiveSessionSidebarViewMode::Host;
+        let sort_active = action == SidebarActionKind::ToggleSessionSort
+            && self.connections.session_manager.read(cx).sidebar_sort_open;
+        let selection_active = action == SidebarActionKind::ToggleSessionNodeSelection
+            && self.session_node_selection.is_active();
+        let manager_selection_active = action == SidebarActionKind::ToggleSessionManagerSelection
+            && self.connections.session_manager.read(cx).selection_mode;
+        let active =
+            host_view_active || sort_active || selection_active || manager_selection_active;
 
-        // Tauri sidebar header actions are icon buttons with title tooltips.
-        // The view-mode action is the old Folder/ListChecks toggle from
-        // Sidebar.tsx; keep its active "secondary" chrome only in focus mode.
         div()
             .ml_1()
             .child(self.workspace_tooltip_icon_button(
                 icon,
                 self.tokens.metrics.sidebar_action_icon_size,
-                rgb(theme.text),
+                rgb(if active { theme.text } else { theme.text_muted }),
                 IconButtonOptions {
-                    has_background: toggle_focus_active,
-                    background: toggle_focus_active.then_some(rgb(theme.bg_hover)),
+                    has_background: active,
+                    background: active.then_some(rgb(theme.bg_active)),
                     hover_background: Some(rgb(theme.bg_hover)),
                     ..IconButtonOptions::opaque_toolbar(
                         self.tokens.metrics.sidebar_action_size,
@@ -533,6 +675,27 @@ impl WorkspaceApp {
                         SidebarActionKind::NewConnection => {
                             this.open_new_connection_form(window, cx)
                         }
+                        SidebarActionKind::OpenSessionManagerTab => {
+                            // Jump to the tab form: move the sidebar body off the
+                            // session manager so the two views stay mutually exclusive.
+                            this.set_sidebar_section(SidebarSection::Sessions, cx);
+                            this.open_session_manager_tab(window, cx);
+                        }
+                        SidebarActionKind::ToggleSessionSort => {
+                            this.connections.session_manager.update(cx, |manager, cx| {
+                                manager.set_sidebar_sort_open(!manager.sidebar_sort_open, cx);
+                            });
+                            cx.notify();
+                        }
+                        SidebarActionKind::ToggleSessionNodeSelection => {
+                            this.toggle_session_node_selection_mode(cx)
+                        }
+                        SidebarActionKind::ToggleSessionManagerSelection => {
+                            this.connections.session_manager.update(cx, |manager, cx| {
+                                manager.toggle_session_selection_mode(cx);
+                            });
+                            cx.notify();
+                        }
                     }
                     cx.stop_propagation();
                 }),
@@ -541,16 +704,30 @@ impl WorkspaceApp {
             .into_any_element()
     }
 
+    pub(in crate::workspace) fn render_session_manager_search_input(
+        &self,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.connections.session_manager_sidebar_search()
+    }
+
     pub(in crate::workspace) fn render_sidebar_content(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let panel_section = self.effective_sidebar_panel_section();
-        if panel_section == SidebarSection::Sessions {
-            let sessions = self.render_active_sessions_sidebar_content(cx);
+        if matches!(
+            panel_section,
+            SidebarSection::Sessions | SidebarSection::Connections
+        ) {
+            let navigator = if panel_section == SidebarSection::Sessions {
+                self.render_active_sessions_sidebar_content(cx)
+            } else {
+                self.render_session_manager_sidebar_surface(window, cx)
+            };
             if self.embedded_sftp_node_id.is_none() {
-                return sessions;
+                return navigator;
             }
             let sftp = self.render_sftp_sidebar_surface(window, cx);
             let session_fraction = self
@@ -572,7 +749,8 @@ impl WorkspaceApp {
             };
             let split_hover_bg =
                 rgba((self.tokens.ui.accent << 8) | EMBEDDED_SFTP_SPLIT_HOVER_ALPHA);
-            // Embedded SFTP is a subordinate surface of Active Sessions. The
+            // Embedded SFTP is a subordinate surface of the visible navigator
+            // panel (Active Sessions or the Session Manager sidebar form). The
             // upper navigator and lower file browser scroll independently,
             // while the divider keeps them visually in one sidebar shell.
             return div()
@@ -591,7 +769,7 @@ impl WorkspaceApp {
                         .flex()
                         .flex_col()
                         .overflow_hidden()
-                        .child(sessions),
+                        .child(navigator),
                 )
                 .child(
                     div()
@@ -807,198 +985,6 @@ impl WorkspaceApp {
             .into_any_element()
     }
 
-    pub(in crate::workspace) fn render_event_log_center_content(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let filtered = self
-            .notification_center
-            .event_log
-            .entries
-            .iter()
-            .filter(|entry| self.event_log_entry_matches_filter(entry))
-            .cloned()
-            .collect::<Vec<_>>();
-        let row_count = filtered.len();
-        let event_log_scroll = self.event_log_sidebar_scroll_handle.clone();
-        let event_log_spec = TauriVirtualListSpec::new(
-            px(EVENT_LOG_SIDEBAR_ROW_HEIGHT),
-            EVENT_LOG_SIDEBAR_VIRTUAL_OVERSCAN,
-        );
-        if row_count > 0 {
-            self.schedule_event_log_virtual_scroll_to_bottom_if_sticky(
-                event_log_scroll.clone(),
-                row_count - 1,
-                event_log_spec,
-                cx,
-            );
-        }
-        let event_log_rows = Arc::new(filtered);
-        let workspace = cx.entity();
-
-        div()
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(self.render_event_log_toolbar(cx))
-            .child(
-                div()
-                    .id("event-log-sidebar-scroll")
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .overflow_hidden()
-                    .when(row_count == 0, |content| {
-                        content.child(self.render_activity_empty_state(
-                            LucideIcon::History,
-                            self.i18n.t("event_log.empty"),
-                        ))
-                    })
-                    .when(row_count > 0, |content| {
-                        content.child(tauri_virtual_uniform_list(
-                            "event-log-sidebar-virtual",
-                            row_count,
-                            event_log_scroll,
-                            event_log_spec,
-                            move |range, _window, app| {
-                                let mut rendered = Vec::new();
-                                let rows = event_log_rows.clone();
-                                let _ = workspace.update(app, |this, cx| {
-                                    for index in range {
-                                        let Some(entry) = rows.get(index) else {
-                                            continue;
-                                        };
-                                        rendered.push(this.render_event_log_row(entry, cx));
-                                    }
-                                });
-                                rendered
-                            },
-                        ))
-                    }),
-            )
-            .into_any_element()
-    }
-
-    pub(in crate::workspace) fn schedule_event_log_virtual_scroll_to_bottom_if_sticky(
-        &self,
-        handle: UniformListScrollHandle,
-        last_index: usize,
-        spec: TauriVirtualListSpec,
-        cx: &mut Context<Self>,
-    ) {
-        if !tauri_virtual_list_is_near_bottom(&handle, px(EVENT_LOG_STICKY_BOTTOM_THRESHOLD_PX)) {
-            return;
-        }
-        // Tauri defers the bottom scroll until after React commits the new row.
-        // GPUI likewise needs a post-layout turn before the uniform-list extent
-        // is current, otherwise the newest event can remain just below view.
-        cx.spawn(async move |weak, cx| {
-            Timer::after(Duration::from_millis(16)).await;
-            let _ = weak.update(cx, move |_this, cx| {
-                scroll_tauri_virtual_list_to_index(
-                    &handle,
-                    last_index,
-                    spec,
-                    TauriVirtualScrollAlign::End,
-                );
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn render_event_log_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.tokens.ui;
-        let counts = self.filtered_event_log_counts();
-        self.activity_toolbar_shell()
-            .flex()
-            .items_center()
-            .child(
-                self.activity_toolbar_group().child(
-                    div()
-                        .px(px(self.tokens.spacing.one))
-                        .flex()
-                        .items_center()
-                        .gap(px(self.tokens.spacing.two))
-                        .text_size(px(self.tokens.metrics.ui_text_xs))
-                        .child(self.render_count_chip(
-                            LucideIcon::AlertCircle,
-                            theme.error,
-                            counts.2,
-                            cx,
-                        ))
-                        .child(self.render_count_chip(
-                            LucideIcon::AlertTriangle,
-                            theme.warning,
-                            counts.1,
-                            cx,
-                        ))
-                        .child(self.render_count_chip(
-                            LucideIcon::Info,
-                            theme.accent,
-                            counts.0,
-                            cx,
-                        )),
-                ),
-            )
-            .child(div().flex_1())
-            .when(self.notification_center.event_log.dnd_enabled, |toolbar| {
-                toolbar.child(oxideterm_gpui_ui::status_pill(
-                    &self.tokens,
-                    self.i18n.t("event_log.dnd.on"),
-                    oxideterm_gpui_ui::StatusPillOptions::new(
-                        oxideterm_gpui_ui::StatusTone::Warning,
-                    )
-                    .compact(),
-                ))
-            })
-            .child(
-                self.activity_toolbar_group()
-                    .child(self.render_activity_icon_button(
-                        LucideIcon::Bell,
-                        self.notification_center.event_log.dnd_enabled,
-                        |this, _event, _window, cx| {
-                            this.notification_center.event_log.dnd_enabled =
-                                !this.notification_center.event_log.dnd_enabled;
-                            cx.notify();
-                        },
-                        cx,
-                    ))
-                    .child(self.render_activity_icon_button(
-                        LucideIcon::ListTree,
-                        self.notification_center.event_log.filter.severity
-                            != WorkspaceEventSeverityFilter::All,
-                        |this, _event, _window, cx| {
-                            this.cycle_event_log_severity_filter();
-                            cx.notify();
-                        },
-                        cx,
-                    ))
-                    .child(self.render_activity_icon_button(
-                        LucideIcon::Search,
-                        self.notification_center.event_log.filter.category
-                            != WorkspaceEventCategoryFilter::All,
-                        |this, _event, _window, cx| {
-                            this.cycle_event_log_category_filter();
-                            cx.notify();
-                        },
-                        cx,
-                    ))
-                    .child(self.render_activity_icon_button(
-                        LucideIcon::Trash2,
-                        false,
-                        |this, _event, _window, cx| {
-                            this.clear_event_log();
-                            cx.notify();
-                        },
-                        cx,
-                    )),
-            )
-            .into_any_element()
-    }
-
     fn render_activity_icon_button(
         &self,
         icon: LucideIcon,
@@ -1070,75 +1056,6 @@ impl WorkspaceApp {
         .into_any_element()
     }
 
-    pub(in crate::workspace) fn render_count_chip(
-        &self,
-        icon: LucideIcon,
-        color: u32,
-        count: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .text_color(rgb(color))
-            .child(Self::render_lucide_icon(icon, 11.0, rgb(color)))
-            .child(self.render_display_text_with_role(
-                SelectableTextRole::NonSelectable,
-                "event-log-count-chip",
-                (icon as u8, color),
-                count.to_string(),
-                color,
-                cx,
-            ))
-            .into_any_element()
-    }
-
-    pub(in crate::workspace) fn filtered_event_log_counts(&self) -> (usize, usize, usize) {
-        let mut info = 0;
-        let mut warn = 0;
-        let mut error = 0;
-        for entry in self
-            .notification_center
-            .event_log
-            .entries
-            .iter()
-            .filter(|entry| self.event_log_entry_matches_filter(entry))
-        {
-            match entry.severity {
-                WorkspaceEventSeverity::Info => info += 1,
-                WorkspaceEventSeverity::Warn => warn += 1,
-                WorkspaceEventSeverity::Error => error += 1,
-            }
-        }
-        (info, warn, error)
-    }
-
-    pub(in crate::workspace) fn resolve_event_log_title(
-        &self,
-        entry: &WorkspaceEventLogEntry,
-    ) -> String {
-        resolve_event_log_text(&self.i18n, &entry.title).unwrap_or_else(|| entry.title.clone())
-    }
-
-    pub(in crate::workspace) fn resolve_event_log_detail(
-        &self,
-        entry: &WorkspaceEventLogEntry,
-    ) -> Option<String> {
-        let detail = entry.detail.as_ref()?;
-        if let Some(resolved) = resolve_event_log_text(&self.i18n, detail) {
-            return Some(resolved);
-        }
-        if entry.source == "reconnect_orchestrator" {
-            let phase_key = format!("event_log.phase.{detail}");
-            let translated = self.i18n.t(&phase_key);
-            if translated != phase_key {
-                return Some(translated);
-            }
-        }
-        Some(detail.clone())
-    }
-
     pub(in crate::workspace) fn render_notification_row(
         &self,
         entry: &WorkspaceNotificationEntry,
@@ -1164,6 +1081,13 @@ impl WorkspaceApp {
             WorkspaceNotificationScope::Node(node_id) => node_id.clone(),
             WorkspaceNotificationScope::Connection(connection_id) => connection_id.clone(),
         };
+
+        let audit_entry = entry.clone();
+        let show_audit = entry.kind == WorkspaceNotificationKind::Security
+            || matches!(
+                entry.severity,
+                WorkspaceNotificationSeverity::Error | WorkspaceNotificationSeverity::Critical
+            );
 
         div()
             .w_full()
@@ -1262,6 +1186,17 @@ impl WorkspaceApp {
                                     )),
                             ),
                     )
+                    .when(show_audit, |row| {
+                        row.child(self.workspace_toolbar_action_button(
+                            self.i18n.t("event_log.actions.audit_view"),
+                            None,
+                            oxideterm_gpui_ui::button::ToolbarButtonOptions::default(),
+                            cx.listener(move |this, _, window, cx| {
+                                this.open_notification_audit(&audit_entry, window, cx);
+                                cx.stop_propagation();
+                            }),
+                        ))
+                    })
                     .child(
                         div()
                             .size(px(20.0))
@@ -1305,143 +1240,12 @@ impl WorkspaceApp {
             .into_any_element()
     }
 
-    pub(in crate::workspace) fn render_event_log_row(
+    pub(in crate::workspace) fn render_sidebar_empty_state(
         &self,
-        entry: &WorkspaceEventLogEntry,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let (icon, accent) = match entry.severity {
-            WorkspaceEventSeverity::Info => (LucideIcon::Info, theme.accent),
-            WorkspaceEventSeverity::Warn => (LucideIcon::AlertTriangle, theme.warning),
-            WorkspaceEventSeverity::Error => (LucideIcon::AlertCircle, theme.error),
-        };
-        let category = match entry.category {
-            WorkspaceEventCategory::Connection => "connection",
-            WorkspaceEventCategory::Reconnect => "reconnect",
-            WorkspaceEventCategory::Node => "node",
-        };
-        let timestamp = entry
-            .timestamp
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map(|duration| duration.as_secs().to_string())
-            .unwrap_or_else(|_| "0".to_string());
-        let node_label = entry
-            .node_id
-            .as_ref()
-            .or(entry.connection_id.as_ref())
-            .cloned();
-
-        div()
-            .w_full()
-            .h(px(EVENT_LOG_SIDEBAR_ROW_HEIGHT))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .px_3()
-            .py_1()
-            .overflow_hidden()
-            .text_size(px(12.0))
-            .font_family(settings_mono_font_family(self.settings_store.settings()))
-            .bg(rgb(theme.bg))
-            .hover(move |row| row.bg(rgb(theme.bg_hover)))
-            .child(
-                div()
-                    .w(px(60.0))
-                    .flex_none()
-                    .truncate()
-                    .text_color(rgb(theme.text_muted))
-                    .child(self.render_selectable_text_scoped(
-                        "event-log-timestamp",
-                        entry.id,
-                        timestamp,
-                        theme.text_muted,
-                        cx,
-                    )),
-            )
-            .child(Self::render_lucide_icon(icon, 14.0, rgb(accent)))
-            .child(self.render_event_log_category_badge(category, cx))
-            .when_some(node_label, |row, node| {
-                row.child(
-                    div()
-                        .max_w(px(120.0))
-                        .flex_none()
-                        .truncate()
-                        .text_color(rgb(theme.accent))
-                        .child(self.render_selectable_text_scoped(
-                            "event-log-node",
-                            entry.id,
-                            node,
-                            theme.accent,
-                            cx,
-                        )),
-                )
-            })
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .flex_1()
-                    .truncate()
-                    .text_color(rgb(theme.text))
-                    .child(self.render_selectable_text_scoped(
-                        "event-log-title",
-                        entry.id,
-                        self.resolve_event_log_title(entry),
-                        theme.text,
-                        cx,
-                    )),
-            )
-            .when_some(self.resolve_event_log_detail(entry), |row, detail| {
-                row.child(
-                    div()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .truncate()
-                        .text_color(rgb(theme.text_muted))
-                        .child(self.render_selectable_text_scoped(
-                            "event-log-detail",
-                            entry.id,
-                            format!("- {detail}"),
-                            theme.text_muted,
-                            cx,
-                        )),
-                )
-            })
-            .into_any_element()
-    }
-
-    pub(in crate::workspace) fn render_event_log_category_badge(
-        &self,
-        category: &str,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (bg, text) = match category {
-            "connection" => (0x10b981, 0x34d399),
-            "reconnect" => (0xf59e0b, 0xfbbf24),
-            _ => (0x3b82f6, 0x60a5fa),
-        };
-        div()
-            .flex_none()
-            .px(px(6.0))
-            .py(px(2.0))
-            .rounded(px(self.tokens.radii.md))
-            .bg(rgba((bg << 8) | 0x26))
-            .text_size(px(10.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(rgb(text))
-            .child(self.render_display_text_with_role(
-                SelectableTextRole::PlainDocument,
-                "event-log-category",
-                category,
-                self.i18n.t(&format!("event_log.category.{category}")),
-                text,
-                cx,
-            ))
-            .into_any_element()
-    }
-
-    pub(in crate::workspace) fn render_empty_sessions_sidebar_content(
-        &self,
+        icon: LucideIcon,
+        title_id: &'static str,
+        title: String,
+        subtitle: Option<(&'static str, String)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
@@ -1462,7 +1266,7 @@ impl WorkspaceApp {
                     .items_center()
                     .justify_center()
                     .child(div().mb_3().child(Self::render_lucide_icon(
-                        LucideIcon::Server,
+                        icon,
                         self.tokens.metrics.empty_sidebar_icon_size,
                         rgba((theme.text_muted << 8) | 0x4d),
                     )))
@@ -1476,31 +1280,49 @@ impl WorkspaceApp {
                             // user data that should start a text selection.
                             .child(self.render_display_text_with_role(
                                 SelectableTextRole::NonSelectable,
-                                "sessions-sidebar-empty-title",
+                                title_id,
                                 (),
-                                self.i18n.t("sessions.tree.no_sessions"),
+                                title,
                                 theme.text_muted,
                                 cx,
                             )),
                     )
-                    .child(
-                        div()
-                            .mt_1()
-                            .w_full()
-                            .text_center()
-                            .text_size(px(self.tokens.metrics.empty_sidebar_subtitle_font_size))
-                            .text_color(rgb(theme.text_muted))
-                            .child(self.render_display_text_with_role(
-                                SelectableTextRole::NonSelectable,
-                                "sessions-sidebar-empty-subtitle",
-                                (),
-                                self.i18n.t("sessions.tree.click_to_add"),
-                                theme.text_muted,
-                                cx,
-                            )),
-                    ),
+                    .when_some(subtitle, |empty, (subtitle_id, subtitle)| {
+                        empty.child(
+                            div()
+                                .mt_1()
+                                .w_full()
+                                .text_center()
+                                .text_size(px(self.tokens.metrics.empty_sidebar_subtitle_font_size))
+                                .text_color(rgb(theme.text_muted))
+                                .child(self.render_display_text_with_role(
+                                    SelectableTextRole::NonSelectable,
+                                    subtitle_id,
+                                    (),
+                                    subtitle,
+                                    theme.text_muted,
+                                    cx,
+                                )),
+                        )
+                    }),
             )
             .into_any_element()
+    }
+
+    pub(in crate::workspace) fn render_empty_sessions_sidebar_content(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.render_sidebar_empty_state(
+            LucideIcon::Server,
+            "sessions-sidebar-empty-title",
+            self.i18n.t("sessions.tree.no_sessions"),
+            Some((
+                "sessions-sidebar-empty-subtitle",
+                self.i18n.t("sessions.tree.click_to_add"),
+            )),
+            cx,
+        )
     }
 }
 
@@ -1516,24 +1338,6 @@ pub(in crate::workspace) fn notification_kind_label(
         WorkspaceNotificationKind::Plugin => "plugin",
         WorkspaceNotificationKind::Agent => "agent",
     }
-}
-
-pub(in crate::workspace) fn resolve_event_log_text(i18n: &I18n, raw: &str) -> Option<String> {
-    if !raw.starts_with("event_log.") {
-        return None;
-    }
-    let (key, count) = raw
-        .split_once(':')
-        .map(|(key, value)| (key, value.parse::<usize>().ok()))
-        .unwrap_or((raw, None));
-    let mut translated = i18n.t(key);
-    if translated == key {
-        return Some(raw.to_string());
-    }
-    if let Some(count) = count {
-        translated = translated.replace("{{count}}", &count.to_string());
-    }
-    Some(translated)
 }
 
 pub(in crate::workspace) fn notification_sidebar_row_signatures(
@@ -1574,6 +1378,10 @@ pub(in crate::workspace) fn notification_sidebar_row_signatures(
 pub(in crate::workspace) enum SidebarActionKind {
     ToggleSessionView,
     NewConnection,
+    OpenSessionManagerTab,
+    ToggleSessionSort,
+    ToggleSessionNodeSelection,
+    ToggleSessionManagerSelection,
 }
 
 #[cfg(test)]
@@ -1586,6 +1394,217 @@ mod sidebar_resize_region_tests {
         Styled, TestAppContext, Window, canvas, div, px, size,
     };
 
+    struct SidebarSurfaceView(Entity<WorkspaceApp>);
+
+    impl Render for SidebarSurfaceView {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.0.update(cx, |workspace, cx| {
+                div()
+                    .size_full()
+                    .flex()
+                    .child(workspace.render_activity_bar(cx))
+                    .child(workspace.render_sidebar_region(window, cx))
+            })
+        }
+    }
+
+    fn isolated_sidebar_settings(cx: &mut TestAppContext) -> Option<SettingsStore> {
+        let executable = std::env::current_exe().unwrap();
+        let fixture_key = "OXIDETERM_SIDEBAR_SEAM_TEST_DIR";
+        let Some(fixture_dir) = std::env::var_os(fixture_key) else {
+            // Portable storage isolates the real workspace from user settings and plugins.
+            let directory = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
+            let child = directory.path().join(executable.file_name().unwrap());
+            fs::hard_link(&executable, &child).unwrap();
+            fs::write(directory.path().join("portable"), []).unwrap();
+            let output = std::process::Command::new(child)
+                .arg(cx.test_function_name().unwrap())
+                .arg("--nocapture")
+                .env(fixture_key, directory.path())
+                .env_remove("APPIMAGE")
+                .current_dir(directory.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return None;
+        };
+        let settings_path = default_settings_path();
+        assert!(settings_path.starts_with(PathBuf::from(fixture_dir)));
+        let mut settings = SettingsStore::load_from_path(settings_path).unwrap();
+        settings.settings_mut().ssh_config.auto_load_hosts = false;
+        settings.settings_mut().onboarding_completed = true;
+        cx.executor().allow_parking();
+        Some(settings)
+    }
+
+    #[gpui::test]
+    fn sidebar_tints_reach_the_seams_without_exposing_wallpaper(cx: &mut TestAppContext) {
+        let Some(mut settings) = isolated_sidebar_settings(cx) else {
+            return;
+        };
+        settings.save().unwrap();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            SidebarSurfaceView(cx.new(|cx| {
+                let mut workspace = WorkspaceApp::new(window, cx, None, None).unwrap();
+                workspace.active_background.enabled = true;
+                workspace.active_background.image = Some("seam-fixture.png".into());
+                workspace.active_background.scope = oxideterm_settings::BackgroundScope::Window;
+                workspace.render_policy.allow_background_images = true;
+                // Dark shell chrome uses the panel surface, distinct from the canvas.
+                workspace.tokens.ui.bg = 0x050607;
+                workspace.tokens.ui.bg_panel = 0x102030;
+                workspace.tokens.metrics.sidebar_vibrancy_alpha = 0.5;
+                workspace.sidebar_width = 300.0;
+                workspace
+            }))
+        });
+        cx.simulate_resize(size(px(800.0), px(600.0)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let activity_width = view.read_with(cx, |view, cx| {
+            view.0.read(cx).tokens.metrics.activity_bar_width
+        });
+        cx.update(|window, _| {
+            let tint: gpui::Hsla = rgba(0x10203080).into();
+            let scale = window.scale_factor();
+            let quads = window.painted_quads();
+            for (left, right) in [(0.0, activity_width), (activity_width, 300.0)] {
+                let body = quads
+                    .iter()
+                    .filter(|quad| {
+                        quad.background.as_solid() == Some(tint)
+                            && (quad.bounds.left().0 / scale - left).abs() < 0.01
+                    })
+                    .max_by(|a, b| {
+                        a.bounds
+                            .size
+                            .height
+                            .partial_cmp(&b.bounds.size.height)
+                            .unwrap()
+                    })
+                    .expect("sidebar body tint");
+                assert_eq!(
+                    body.bounds.right().0 / scale,
+                    right,
+                    "the body must cover the border slot, not expose a bright wallpaper strip"
+                );
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn sidebar_resize_cursor_follows_the_handle_after_release(cx: &mut TestAppContext) {
+        let Some(mut settings) = isolated_sidebar_settings(cx) else {
+            return;
+        };
+        let config = settings.settings_mut();
+        config.appearance.animation_speed = oxideterm_settings::AnimationSpeed::Off;
+        config.ai.enabled = true;
+        config.sidebar_ui.collapsed = false;
+        config.sidebar_ui.ai_sidebar_collapsed = false;
+        config.sidebar_ui.width = 280;
+        config.sidebar_ui.ai_sidebar_width = 300;
+        settings.save().unwrap();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            super::super::window_shell::WorkspaceWindowShell::new(workspace, window, cx)
+        });
+        let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
+        let viewport_width = 1200.0;
+        cx.simulate_resize(size(px(viewport_width), px(700.0)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        for right in [false, true] {
+            let seam = |cx: &gpui::VisualTestContext| {
+                workspace.read_with(cx, |workspace, cx| {
+                    if right {
+                        viewport_width
+                            - workspace.tokens.metrics.activity_bar_width
+                            - workspace.ai.state.read(cx).chat_ui().sidebar_width
+                    } else {
+                        workspace.sidebar_width
+                    }
+                })
+            };
+            let handle = |cx: &gpui::VisualTestContext| {
+                gpui::point(px(seam(cx) + if right { 3.0 } else { -3.0 }), px(180.0))
+            };
+            let modifiers = Modifiers::default();
+            let before = seam(cx);
+            let grip = handle(cx);
+            cx.simulate_mouse_move(grip, None, modifiers);
+            assert_eq!(
+                cx.update(|window, _| window.cursor_style_for_test()),
+                CursorStyle::ResizeColumn
+            );
+            cx.simulate_mouse_down(grip, MouseButton::Left, modifiers);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let moved = gpui::point(grip.x + px(if right { -48.0 } else { 48.0 }), grip.y);
+            cx.simulate_mouse_move(moved, Some(MouseButton::Left), modifiers);
+            assert!((seam(cx) - before).abs() > 30.0);
+            assert_eq!(
+                cx.update(|window, _| window.cursor_style_for_test()),
+                CursorStyle::ResizeColumn
+            );
+
+            // Release without sending a final move to the captured resize overlay.
+            let outside = gpui::point(moved.x, px(-12.0));
+            cx.simulate_mouse_up(outside, MouseButton::Left, modifiers);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(
+                cx.update(|window, _| window.cursor_style_for_test()),
+                CursorStyle::Arrow,
+                "sidebar {right} held the cursor after releasing outside the window"
+            );
+            let released = seam(cx);
+            cx.simulate_mouse_move(gpui::point(px(600.0), px(180.0)), None, modifiers);
+            assert_eq!(seam(cx), released);
+
+            let grip = handle(cx);
+            cx.simulate_mouse_move(grip, None, modifiers);
+            assert_eq!(
+                cx.update(|window, _| window.cursor_style_for_test()),
+                CursorStyle::ResizeColumn
+            );
+            cx.simulate_mouse_down(grip, MouseButton::Left, modifiers);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            // The initial press moves the seam to the pointer.
+            cx.simulate_mouse_up(handle(cx), MouseButton::Left, modifiers);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(
+                cx.update(|window, _| window.cursor_style_for_test()),
+                CursorStyle::ResizeColumn,
+                "the cursor should still show resize while over the released handle"
+            );
+            cx.simulate_mouse_move(gpui::point(px(600.0), px(180.0)), None, modifiers);
+            assert_eq!(
+                cx.update(|window, _| window.cursor_style_for_test()),
+                CursorStyle::Arrow
+            );
+
+            cx.update(|window, _| window.activate_window());
+            let grip = handle(cx);
+            cx.simulate_mouse_move(grip, None, modifiers);
+            cx.simulate_mouse_down(grip, MouseButton::Left, modifiers);
+            let resizing = |cx: &gpui::VisualTestContext| {
+                workspace.read_with(cx, |workspace, cx| {
+                    workspace.sidebar_resizing
+                        || workspace.ai.state.read(cx).chat_ui().sidebar_resizing
+                })
+            };
+            assert!(resizing(cx));
+            cx.deactivate_window();
+            assert!(
+                !resizing(cx),
+                "sidebar {right} kept the drag after focus loss"
+            );
+        }
+    }
+
     struct TestContextSidebarChrome {
         total_width: f32,
         resize_started: Rc<Cell<bool>>,
@@ -1596,7 +1615,6 @@ mod sidebar_resize_region_tests {
     struct TestLeftSidebarChrome {
         total_width: f32,
         resize_started: Rc<Cell<bool>>,
-        hotzone_hovered: bool,
     }
 
     impl Render for TestLeftSidebarChrome {
@@ -1632,22 +1650,8 @@ mod sidebar_resize_region_tests {
                                 resize_started.set(true);
                             }),
                         )
-                        .on_hover(cx.listener(|this, hovered, _window, cx| {
-                            if this.hotzone_hovered != *hovered {
-                                this.hotzone_hovered = *hovered;
-                                cx.notify();
-                            }
-                        })),
+                        .child(workspace_sidebar_resize_cursor()),
                 )
-                .when(self.hotzone_hovered, |root| {
-                    root.child(canvas(
-                        |_, _, _| (),
-                        |_, _, window, _| {
-                            // The resize handle must beat earlier window-wide cursor requests.
-                            window.set_window_cursor_style(CursorStyle::ResizeColumn);
-                        },
-                    ))
-                })
         }
     }
 
@@ -1684,8 +1688,6 @@ mod sidebar_resize_region_tests {
                                                 .flex()
                                                 .flex_row()
                                                 .items_center()
-                                                .justify_between()
-                                                .gap(px(8.0))
                                                 .px_3()
                                                 .debug_selector(|| "context-titlebar".to_string())
                                                 .child(
@@ -1695,14 +1697,6 @@ mod sidebar_resize_region_tests {
                                                         .min_w(px(0.0))
                                                         .debug_selector(|| {
                                                             "context-title-drag".to_string()
-                                                        }),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex_none()
-                                                        .size(px(28.0))
-                                                        .debug_selector(|| {
-                                                            "context-collapse".to_string()
                                                         }),
                                                 ),
                                         ),
@@ -1769,7 +1763,6 @@ mod sidebar_resize_region_tests {
         let (_, cx) = cx.add_window_view(|_, _| TestLeftSidebarChrome {
             total_width,
             resize_started: resize_started.clone(),
-            hotzone_hovered: false,
         });
         cx.simulate_resize(size(px(700.0), px(180.0)));
         cx.update(|window, cx| {
@@ -1855,9 +1848,6 @@ mod sidebar_resize_region_tests {
         let titlebar = cx
             .debug_bounds("context-titlebar")
             .expect("titlebar bounds");
-        let collapse = cx
-            .debug_bounds("context-collapse")
-            .expect("collapse bounds");
         let hotzone = cx.debug_bounds("context-hotzone").expect("hotzone bounds");
 
         assert_close("frame width", f32::from(frame.size.width), total_width);
@@ -1872,12 +1862,6 @@ mod sidebar_resize_region_tests {
             f32::from(titlebar.size.width),
             f32::from(region.size.width),
         );
-
-        // The collapse control should be at the right chrome edge, allowing for
-        // the titlebar padding. This catches regressions where the titlebar row
-        // shrinks to the intrinsic "OxideSens" title width.
-        let right_padding = right_edge(&titlebar) - right_edge(&collapse);
-        assert_close("collapse right padding", right_padding, 12.0);
 
         assert_close(
             "hotzone origin",

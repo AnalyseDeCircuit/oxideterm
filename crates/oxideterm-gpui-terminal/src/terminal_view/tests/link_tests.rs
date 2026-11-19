@@ -1,33 +1,95 @@
 use super::*;
 
 #[test]
-fn link_detection_finds_urls_and_trims_trailing_punctuation() {
-    let snapshot = selection_snapshot("open https://example.com/docs).");
-    let links = super::super::links::detect_link_ranges_for_rows_with_path_detection(
-        &snapshot,
-        0..snapshot.lines.len(),
-        true,
+fn link_ranges_preserve_wide_combining_and_quoted_archive_columns() {
+    let mut snapshot = selection_snapshot("");
+    snapshot.lines = vec![row_from_text_with_wide_spacers(
+        "e 中文 https://example.com/文). '报告 备份.TAR.GZ' noise",
+    )];
+    snapshot.cols = snapshot.lines[0].cells.len();
+    snapshot.lines[0].cells_mut()[0].set_zerowidth("\u{301}".into());
+    snapshot.lines[0].refresh_signature();
+    let links = display_link_ranges_with_path_detection(&snapshot, true);
+    assert_eq!(
+        links
+            .iter()
+            .map(|link| (
+                link.start_col,
+                link.end_col,
+                link.kind,
+                link.target.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (7, 29, TerminalLinkKind::Url, "https://example.com/文"),
+            (32, 50, TerminalLinkKind::Path, "'报告 备份.TAR.GZ'"),
+        ]
     );
-
-    assert_eq!(links.len(), 1);
-    assert_eq!(links[0].kind, TerminalLinkKind::Url);
-    assert_eq!(links[0].start_col, 5);
-    assert_eq!(links[0].end_col, 29);
-    assert_eq!(links[0].target, "https://example.com/docs");
 }
 
 #[test]
-fn link_detection_finds_path_like_targets() {
-    let snapshot = selection_snapshot("see ./crates/oxideterm-gpui-app/src/main.rs");
-    let links = super::super::links::detect_link_ranges_for_rows_with_path_detection(
-        &snapshot,
-        0..snapshot.lines.len(),
-        true,
-    );
-
-    assert_eq!(links.len(), 1);
-    assert_eq!(links[0].kind, TerminalLinkKind::Path);
-    assert_eq!(links[0].target, "./crates/oxideterm-gpui-app/src/main.rs");
+fn link_detection_preserves_ranges_and_prefers_explicit_targets() {
+    for (source, explicit, kind, start, end, target) in [
+        (
+            "open https://example.com/docs).",
+            None,
+            TerminalLinkKind::Url,
+            5,
+            29,
+            "https://example.com/docs",
+        ),
+        (
+            "see ./crates/oxideterm-gpui-app/src/main.rs",
+            None,
+            TerminalLinkKind::Path,
+            4,
+            43,
+            "./crates/oxideterm-gpui-app/src/main.rs",
+        ),
+        (
+            "click",
+            Some("https://example.com/osc8"),
+            TerminalLinkKind::Url,
+            0,
+            5,
+            "https://example.com/osc8",
+        ),
+        (
+            "https://example.com",
+            Some("https://example.com/osc8"),
+            TerminalLinkKind::Url,
+            0,
+            19,
+            "https://example.com/osc8",
+        ),
+    ] {
+        let mut snapshot = selection_snapshot(source);
+        if let Some(uri) = explicit {
+            for cell in &mut snapshot.lines[0].cells_mut()[..source.len()] {
+                cell.set_hyperlink(Some(uri.to_string()));
+            }
+            snapshot.lines[0].refresh_signature();
+        }
+        let links = super::super::links::detect_link_ranges_for_rows_with_path_detection(
+            &snapshot,
+            0..snapshot.lines.len(),
+            true,
+        );
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| (
+                    link.row,
+                    link.kind,
+                    link.start_col,
+                    link.end_col,
+                    link.target.as_ref(),
+                ))
+                .collect::<Vec<_>>(),
+            [(0, kind, start, end, target)],
+            "{source}"
+        );
+    }
 }
 
 #[test]
@@ -86,147 +148,101 @@ fn active_input_paths_are_hidden_while_completed_output_paths_remain_visible() {
 }
 
 #[test]
-fn osc8_targets_take_precedence_over_visible_labels_and_detected_urls() {
-    for label in ["click", "https://example.com"] {
-        let mut snapshot = selection_snapshot(label);
-        for cell in &mut snapshot.lines[0].cells_mut()[..label.len()] {
-            cell.set_hyperlink(Some("https://example.com/osc8".to_string()));
-        }
-        snapshot.lines[0].refresh_signature();
-        let links = super::super::links::detect_link_ranges_for_rows_with_path_detection(
-            &snapshot,
-            0..snapshot.lines.len(),
-            true,
-        );
-        assert_eq!(links.len(), 1);
-        assert_eq!(links[0].kind, TerminalLinkKind::Url);
-        assert_eq!(links[0].start_col, 0);
-        assert_eq!(links[0].end_col, label.len());
-        assert_eq!(links[0].target, "https://example.com/osc8");
-    }
-}
-
-#[test]
-fn terminal_element_underlines_osc8_links_even_on_colored_cells() {
-    let mut snapshot = selection_snapshot("click");
-    for cell in &mut snapshot.lines[0].cells_mut()[..5] {
+fn link_styling_respects_explicit_links_application_colors_and_hover() {
+    let mut explicit = selection_snapshot("click");
+    for cell in &mut explicit.lines[0].cells_mut()[..5] {
         cell.bg = TerminalColor::rgb(0x61, 0xaf, 0xef);
         cell.set_hyperlink(Some("https://example.com/osc8".to_string()));
     }
-    snapshot.lines[0].refresh_signature();
-
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .layout();
-
-    let link_run = layout
-        .text_runs
-        .iter()
-        .find(|run| run.text.contains("click"))
-        .expect("osc8 link run");
-    assert!(link_run.style.underline.is_some());
-}
-
-#[test]
-fn path_links_resolve_and_percent_encode_file_urls() {
-    for (path, expected) in [
-        ("./src/main.rs", "file:///tmp/Oxide%20Term/./src/main.rs"),
-        (
-            "/tmp/a b/中文.rs",
-            "file:///tmp/a%20b/%E4%B8%AD%E6%96%87.rs",
-        ),
-    ] {
-        assert_eq!(
-            path_link_to_file_url(path, Path::new("/tmp/Oxide Term")).unwrap(),
-            expected
-        );
-    }
-}
-
-#[test]
-fn terminal_element_underlines_detected_links() {
-    let snapshot = selection_snapshot("open https://example.com");
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .layout();
-    let link_run = layout
-        .text_runs
-        .iter()
-        .find(|run| run.text.contains("https"))
-        .expect("link run");
-
-    assert!(link_run.style.underline.is_some());
-}
-
-#[test]
-fn terminal_element_preserves_explicit_foreground_for_detected_urls() {
-    let suggestion = "https://example.com";
-    let mut snapshot = selection_snapshot(suggestion);
-    let suggestion_color = TerminalColor::rgb(0x68, 0x70, 0x78);
-    for cell in snapshot.lines[0]
-        .cells_mut()
-        .iter_mut()
-        .take(suggestion.chars().count())
-    {
-        cell.fg = suggestion_color;
+    explicit.lines[0].refresh_signature();
+    let mut suggestion = selection_snapshot("https://example.com");
+    for cell in &mut suggestion.lines[0].cells_mut()[..19] {
+        cell.fg = TerminalColor::rgb(0x68, 0x70, 0x78);
         cell.style_origin = oxideterm_terminal::TerminalStyleOrigin::new(true, false);
     }
-    snapshot.lines[0].active_input = true;
-    snapshot.lines[0].refresh_signature();
-
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .layout();
-    let suggestion_run = layout
-        .text_runs
-        .iter()
-        .find(|run| run.text.contains("https"))
-        .expect("suggestion URL run");
-
-    assert_eq!(suggestion_run.style.color, rgb(0x687078).into_color());
-    assert!(suggestion_run.style.underline.is_none());
-}
-
-#[test]
-fn terminal_element_underlines_detected_paths_only_while_hovered() {
-    let snapshot = selection_snapshot("open ./crates/oxideterm-gpui-app/src/main.rs");
-    let hovered_link = display_link_ranges_with_path_detection(&snapshot, true)
+    suggestion.lines[0].active_input = true;
+    suggestion.lines[0].refresh_signature();
+    let mut prompt = selection_snapshot("~/Documents/OxideTerm");
+    for cell in &mut prompt.lines[0].cells_mut()[..21] {
+        cell.bg = TerminalColor::rgb(0x61, 0xaf, 0xef);
+        cell.fg = TerminalColor::rgb(0xff, 0xff, 0xff);
+    }
+    prompt.lines[0].refresh_signature();
+    let path = selection_snapshot("open ./crates/oxideterm-gpui-app/src/main.rs");
+    let path_hover = display_link_ranges_with_path_detection(&path, true)
         .into_iter()
         .next()
-        .expect("detected path");
-    let layout = |hovered_link| {
-        TerminalElement::new(
-            snapshot.clone(),
+        .expect("path link");
+
+    for (case, snapshot, hover, paths_enabled, text, color, underline) in [
+        ("OSC8 on color", explicit, false, false, "click", None, true),
+        (
+            "detected URL",
+            selection_snapshot("open https://example.com"),
+            false,
+            false,
+            "https://example.com",
+            None,
+            true,
+        ),
+        (
+            "application foreground",
+            suggestion,
+            false,
+            true,
+            "https://example.com",
+            Some(0x687078),
+            false,
+        ),
+        (
+            "path without hover",
+            path.clone(),
+            false,
+            true,
+            "./crates/oxideterm-gpui-app/src/main.rs",
+            None,
+            false,
+        ),
+        (
+            "hovered path",
+            path.clone(),
+            true,
+            true,
+            "./crates/oxideterm-gpui-app/src/main.rs",
+            None,
+            true,
+        ),
+        (
+            "path disabled after hover",
+            path,
+            true,
+            false,
+            "./crates/oxideterm-gpui-app/src/main.rs",
+            None,
+            false,
+        ),
+        (
+            "row changed after hover",
+            selection_snapshot("open ./crates/oxideterm-gpui-app/src/test.rs"),
+            true,
+            true,
+            "./crates/oxideterm-gpui-app/src/test.rs",
+            None,
+            false,
+        ),
+        (
+            "painted prompt",
+            prompt,
+            false,
+            true,
+            "~/Documents/OxideTerm",
+            Some(0xffffff),
+            false,
+        ),
+    ] {
+        let hovered = hover.then(|| path_hover.clone());
+        let layout = TerminalElement::new(
+            snapshot,
             None,
             test_metrics(),
             true,
@@ -234,59 +250,69 @@ fn terminal_element_underlines_detected_paths_only_while_hovered() {
             None,
             Vec::new(),
             None,
-            hovered_link,
+            hovered,
             None,
         )
-        .layout()
-    };
-
-    let unhovered = layout(None);
-    let unhovered_path = unhovered
-        .text_runs
-        .iter()
-        .find(|run| run.text.contains("crates"))
-        .expect("unhovered path run");
-    assert!(unhovered_path.style.underline.is_none());
-
-    let hovered = layout(Some(hovered_link));
-    let hovered_path = hovered
-        .text_runs
-        .iter()
-        .find(|run| run.text.contains("crates"))
-        .expect("hovered path run");
-    assert!(hovered_path.style.underline.is_some());
+        .detect_file_paths_as_links(paths_enabled)
+        .layout();
+        let run = layout
+            .text_runs
+            .iter()
+            .find(|run| run.text == text)
+            .unwrap_or_else(|| panic!("{case}: missing {text}"));
+        assert_eq!(run.style.underline.is_some(), underline, "{case}");
+        if let Some(color) = color {
+            assert_eq!(run.style.color, rgb(color).into(), "{case}");
+        }
+    }
 }
 
 #[test]
-fn terminal_element_does_not_recolor_path_like_prompt_segments() {
-    let mut snapshot = selection_snapshot("~/Documents/OxideTerm");
-    for cell in &mut snapshot.lines[0].cells_mut()[..21] {
-        cell.bg = TerminalColor::rgb(0x61, 0xaf, 0xef);
-        cell.fg = TerminalColor::rgb(0xff, 0xff, 0xff);
+fn path_links_resolve_and_percent_encode_file_urls() {
+    #[cfg(windows)]
+    let (base_dir, cases) = (
+        Path::new(r"C:\tmp\Oxide Term"),
+        vec![
+            ("./src/main.rs", "file:///C:/tmp/Oxide%20Term/src/main.rs"),
+            (r".\src\main.rs", "file:///C:/tmp/Oxide%20Term/src/main.rs"),
+            (r"D:\a b\中文.rs", "file:///D:/a%20b/%E4%B8%AD%E6%96%87.rs"),
+            ("/tmp/report.txt", "file:///C:/tmp/report.txt"),
+            (
+                r"\\server\share\a b\中文.rs",
+                "file://server/share/a%20b/%E4%B8%AD%E6%96%87.rs",
+            ),
+            (r"\\?\C:\tmp\report.txt", "file:///C:/tmp/report.txt"),
+            (
+                "'./100%#report.txt'",
+                "file:///C:/tmp/Oxide%20Term/100%25%23report.txt",
+            ),
+        ],
+    );
+    #[cfg(not(windows))]
+    let (base_dir, cases) = (
+        Path::new("/tmp/Oxide Term"),
+        vec![
+            ("./src/main.rs", "file:///tmp/Oxide%20Term/src/main.rs"),
+            (
+                "/tmp/a b/中文.rs",
+                "file:///tmp/a%20b/%E4%B8%AD%E6%96%87.rs",
+            ),
+            (
+                "'./100%#report.txt'",
+                "file:///tmp/Oxide%20Term/100%25%23report.txt",
+            ),
+            (r"./a\b.txt", "file:///tmp/Oxide%20Term/a%5Cb.txt"),
+        ],
+    );
+    for (path, expected) in cases {
+        assert_eq!(
+            path_link_to_file_url(path, base_dir).as_deref(),
+            Some(expected),
+            "{path}"
+        );
     }
-    snapshot.lines[0].refresh_signature();
-
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .layout();
-
-    assert!(
-        layout
-            .text_runs
-            .iter()
-            .filter(|run| run.text.contains("Documents") || run.text.contains("OxideTerm"))
-            .all(|run| {
-                run.style.underline.is_none() && run.style.color == rgb(0xffffff).into_color()
-            })
+    assert_eq!(
+        path_link_to_file_url("./src/main.rs", Path::new("relative")),
+        None
     );
 }

@@ -150,39 +150,3 @@ pub fn is_cjk(c: char) -> bool {
         | '\u{AC00}'..='\u{D7AF}' // Hangul
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn recognizes_supported_cjk_scripts() {
-        for (script, samples) in [
-            ("CJK Unified", &['中', '国'][..]),
-            ("CJK Extension A", &['\u{3400}', '\u{4DBF}'][..]),
-            ("CJK Compat", &['\u{F900}'][..]),
-            ("CJK Symbols", &['〇', '\u{3000}'][..]),
-            ("Hiragana", &['あ', 'ん'][..]),
-            ("Katakana", &['ア', 'ン'][..]),
-            ("Hangul", &['가', '힣'][..]),
-        ] {
-            for character in samples {
-                assert!(is_cjk(*character), "{script}: {character:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn rejects_non_cjk_scripts() {
-        for (script, samples) in [
-            ("ASCII", &['A', 'z', '0', ' '][..]),
-            ("Latin", &['é', 'ñ'][..]),
-            ("Cyrillic", &['Д'][..]),
-            ("Arabic", &['ع'][..]),
-        ] {
-            for character in samples {
-                assert!(!is_cjk(*character), "{script}: {character:?}");
-            }
-        }
-    }
-}

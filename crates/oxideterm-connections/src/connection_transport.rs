@@ -8,7 +8,6 @@ pub const MOSH_DEFAULT_PORT_TEXT: &str = "22";
 pub const TELNET_DEFAULT_PORT_TEXT: &str = "23";
 pub const RDP_DEFAULT_PORT_TEXT: &str = "3389";
 pub const VNC_DEFAULT_PORT_TEXT: &str = "5900";
-pub const SPICE_DEFAULT_PORT_TEXT: &str = "5900";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectionTransport {
@@ -19,9 +18,9 @@ pub enum ConnectionTransport {
     Mosh,
     Telnet,
     Serial,
+    Ble,
     Rdp,
     Vnc,
-    Spice,
     WslGraphics,
 }
 
@@ -41,8 +40,9 @@ pub fn transport_default_port(transport: ConnectionTransport) -> Option<&'static
         ConnectionTransport::Telnet => Some(TELNET_DEFAULT_PORT_TEXT),
         ConnectionTransport::Rdp => Some(RDP_DEFAULT_PORT_TEXT),
         ConnectionTransport::Vnc => Some(VNC_DEFAULT_PORT_TEXT),
-        ConnectionTransport::Spice => Some(SPICE_DEFAULT_PORT_TEXT),
-        ConnectionTransport::Serial | ConnectionTransport::WslGraphics => None,
+        ConnectionTransport::Serial
+        | ConnectionTransport::Ble
+        | ConnectionTransport::WslGraphics => None,
     }
 }
 
@@ -77,7 +77,7 @@ pub fn transport_username_transition(
         {
             Some(TransportUsernameTransition::Set("Administrator"))
         }
-        ConnectionTransport::Vnc | ConnectionTransport::Spice
+        ConnectionTransport::Vnc
             if matches!(
                 previous_transport,
                 ConnectionTransport::Ssh
@@ -107,10 +107,10 @@ pub fn transport_username_transition(
 }
 
 pub fn transport_is_persistable(transport: ConnectionTransport) -> bool {
-    // One-shot local surfaces are launch targets, not saved connection assets.
+    // WSL graphics and BLE discovery is a launch surface without saved connection metadata.
     !matches!(
         transport,
-        ConnectionTransport::LocalTerminal | ConnectionTransport::WslGraphics
+        ConnectionTransport::WslGraphics | ConnectionTransport::Ble
     )
 }
 
@@ -122,7 +122,6 @@ fn is_known_transport_default_port(port: &str) -> bool {
         TELNET_DEFAULT_PORT_TEXT,
         RDP_DEFAULT_PORT_TEXT,
         VNC_DEFAULT_PORT_TEXT,
-        SPICE_DEFAULT_PORT_TEXT,
     ]
     .contains(&port)
 }
@@ -169,9 +168,7 @@ mod tests {
             ),
             Some(TransportUsernameTransition::Clear)
         );
-        assert!(!transport_is_persistable(
-            ConnectionTransport::LocalTerminal
-        ));
+        assert!(transport_is_persistable(ConnectionTransport::LocalTerminal));
         assert_eq!(
             transport_default_port(ConnectionTransport::LocalTerminal),
             None

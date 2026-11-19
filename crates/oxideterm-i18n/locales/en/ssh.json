@@ -1,5 +1,36 @@
 {
   "ssh": {
+    "x11": {
+      "accepted": "X11 forwarding accepted",
+      "accepted_description": "The SSH server accepted X11 forwarding for this terminal. The remote DISPLAY is assigned by the server.",
+      "unavailable": "X11 forwarding unavailable",
+      "local_display_unavailable": "No valid local display address was found. Start a local X server and configure DISPLAY before starting OxideTerm.",
+      "local_authorization_unavailable": "Local X11 authorization could not be prepared. Check XAUTHORITY, the authorization file and xauth availability.",
+      "server_rejected": "The SSH server rejected X11 forwarding. Check the server forwarding policy and xauth installation.",
+      "request_timed_out": "The SSH server did not respond to the X11 forwarding request in time.",
+      "channel_unavailable": "The SSH channel could not complete X11 forwarding negotiation.",
+      "windows_requirement": "Windows requires a running local X server. Set DISPLAY to its address before starting OxideTerm. The remote DISPLAY is assigned separately by the SSH server."
+    },
+    "fido": {
+      "touch_title": "Security key",
+      "touch_instructions": "Touch your security key or complete verification on the device.",
+      "pin_title": "Security-key PIN",
+      "pin_instructions": "Enter your security-key PIN. It will not be saved.",
+      "pin_retry": "Incorrect PIN. Check it before trying again.",
+      "pin_label": "PIN",
+      "errors": {
+        "unavailable": "Install and enable the FIDO Security Key plugin to use this SSH key.",
+        "cancelled": "Security-key authentication cancelled.",
+        "timeout": "Security-key authentication timed out.",
+        "invalid_request": "Invalid security-key signing request.",
+        "incompatible": "The security-key plugin protocol is incompatible.",
+        "no_device": "No FIDO security key found. Connect your device and try again.",
+        "credential_not_found": "This SSH credential was not found on the connected security key.",
+        "pin_blocked": "Security-key PIN is blocked. Follow the device vendor’s recovery instructions.",
+        "device_failure": "The security-key operation failed.",
+        "invalid_signature": "The security-key signature could not be verified."
+      }
+    },
     "form": {
       "title": "New Connection",
       "subtitle": "Configure an SSH host for terminals, SFTP, port forwarding, and remote file editing.",
@@ -33,6 +64,9 @@
       "password": "Password",
       "use_empty_password": "Use an empty password",
       "save_password": "Save password to keychain",
+      "save_credentials_after_login": "Save authentication information after successful login",
+      "credentials_saved": "Authentication information saved",
+      "save_credentials_failed": "Failed to save authentication information",
       "group": "Group",
       "notes": "Notes",
       "notes_placeholder": "Add optional context for this connection",
@@ -75,6 +109,9 @@
       "post_connect_command": "Run after connect",
       "post_connect_command_placeholder": "cd /srv/app",
       "post_connect_command_hint": "Optional. Runs once after the interactive shell opens.",
+      "pre_connect_command": "Run before connect (this device only)",
+      "pre_connect_command_placeholder": "~/.config/vpn/up.sh",
+      "pre_connect_command_hint": "Optional. Runs locally in your default shell before the connection starts; a non-zero exit stops it.",
       "proxy_command_enable": "Use ProxyCommand",
       "proxy_command": "ProxyCommand",
       "proxy_command_placeholder": "ssh -W %h:%p bastion",
@@ -170,7 +207,9 @@
       "ssh_algorithms_negotiation_order_hint": "The list order is the client preference used during SSH negotiation.",
       "save": "Save",
       "save_and_connect": "Save & Connect",
-      "runtime_node_missing": "Runtime SSH node is no longer available"
+      "runtime_node_missing": "Runtime SSH node is no longer available",
+      "open_sftp_on_connect": "Open SFTP panel with the connection",
+      "open_sftp_on_connect_hint": "Automatically opens the SFTP browser for this connection. Ctrl-click Connect or New Terminal to force it for one session."
     },
     "auth": {
       "password": "Password",
@@ -198,15 +237,17 @@
       "expected_fingerprint": "Expected fingerprint",
       "actual_fingerprint": "Actual fingerprint",
       "cancelled": "SSH host key confirmation was cancelled.",
-      "changed_requires_remove": "Changed host keys are blocked until the saved key is removed.",
       "actions": {
         "cancel": "Cancel",
         "trust_once": "Trust Once",
         "trust_save": "Trust and Save",
-        "remove_saved": "Remove Saved Key"
+        "replace_saved": "Replace key and connect"
       }
     },
     "kbi": {
+      "save_password_after_login": "Save password after successful login",
+      "password_saved": "SSH password saved",
+      "save_password_failed": "Unable to save the SSH password. The connection remains open.",
       "title": "Keyboard-Interactive Authentication",
       "continue": "Continue",
       "cancelled": "Keyboard-interactive authentication was cancelled."
@@ -308,7 +349,13 @@
         "fallback_authentication": "Trying fallback authentication",
         "pty": "Allocating PTY",
         "shell_ready": "Starting shell",
-        "ready": "Ready"
+        "ready": "Ready",
+        "ble_opening_adapter": "Opening Bluetooth adapter",
+        "ble_direct_connect": "Connecting directly (scan skipped)",
+        "ble_scanning": "Scanning Bluetooth devices",
+        "ble_matching": "Matching device",
+        "ble_verifying_service": "Verifying service",
+        "ble_ready": "Ready"
       }
     }
   }

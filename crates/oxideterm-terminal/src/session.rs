@@ -8,8 +8,8 @@ use std::{
 
 use alacritty_terminal::{
     event::{Event as AlacEvent, EventListener},
-    grid::{Dimensions, Scroll},
-    index::Line,
+    grid::{Dimensions, Row, Scroll},
+    index::{Column, Line, Point},
     sync::FairMutex,
     term::{Config, Term},
     vte::ansi::{self, Handler, Processor},
@@ -41,12 +41,12 @@ use crate::{
     LocalEventListener, LocalEventReceiver, LocalPtyConfig, LocalPtySession, TermMode,
     TerminalActivityReceiver, TerminalCommandMark, TerminalCwdIntegrationLaunchState,
     TerminalEvent, TerminalGraphicsState, TerminalLifecycle, TerminalModemTransferRequest,
-    TerminalProcessInfo, TerminalProcessProbe, TerminalSearchMatch, TerminalSize, TerminalSnapshot,
-    append_grid_line_text, backpressure::MagicScanWindow, focus_report_sequence,
-    graphics_cursor_from_term, incremental_snapshot_from_term, interactive_terminal_config,
-    local_event_channel, privilege_prompt::TerminalPrivilegePromptStream,
-    scroll_snapshot_from_term, search_matches_from_term,
-    shell_integration::TerminalShellIntegration, snapshot_from_term,
+    TerminalPalette, TerminalProcessInfo, TerminalProcessProbe, TerminalSearchMatch, TerminalSize,
+    TerminalSnapshot, append_grid_line_text, apply_graphics_terminal_event,
+    backpressure::MagicScanWindow, focus_report_sequence, graphics_cursor_from_term,
+    incremental_snapshot_from_term, interactive_terminal_config, local_event_channel,
+    privilege_prompt::TerminalPrivilegePromptStream, scroll_snapshot_from_term,
+    search_matches_from_term, shell_integration::TerminalShellIntegration, snapshot_from_term,
     snapshot_from_term_with_display_offset,
 };
 
@@ -69,7 +69,7 @@ fn terminal_buffer_text_from_term<T: EventListener>(term: &Term<T>, max_cols: us
         let row = &grid[Line(line)];
         let mut text = String::new();
         let mut cell_map = Vec::new();
-        append_grid_line_text(row[..].iter(), line, max_cols, &mut text, &mut cell_map);
+        append_grid_line_text(row.iter(), line, max_cols, &mut text, &mut cell_map);
         lines.push(text.trim_end().to_string());
     }
 
@@ -80,6 +80,27 @@ fn command_output_text_from_term<T: EventListener>(
     term: &Term<T>,
     mark: &TerminalCommandMark,
 ) -> String {
+    if mark.stale {
+        return String::new();
+    }
+    if let Some(start) = mark.output_start {
+        if mark.is_closed && mark.output_end.is_none() {
+            return String::new();
+        }
+        let end = mark
+            .output_end
+            .unwrap_or_else(|| crate::shell_integration::cursor_position(term));
+        return crate::shell_integration::text_between_positions(
+            term,
+            start,
+            end,
+            MAX_COMMAND_OUTPUT_LINES,
+            MAX_COMMAND_OUTPUT_CHARS,
+        );
+    }
+    if mark.detection_source == crate::TerminalCommandMarkDetectionSource::ShellIntegration {
+        return String::new();
+    }
     let start = mark.output_start_line();
     let end = mark.end_line.unwrap_or_else(|| {
         let scrollback = term.total_lines().saturating_sub(term.screen_lines());
@@ -122,12 +143,79 @@ fn command_output_text_from_term<T: EventListener>(
     text
 }
 
+struct KeptCursorLine {
+    rows: Vec<Row<alacritty_terminal::term::cell::Cell>>,
+    cursor_row: i32,
+    cursor_column: usize,
+    input_needs_wrap: bool,
+}
+
+/// Copy the logical line under the cursor, which is the shell prompt when the shell is idle.
+/// Full-screen programs repaint their own screen, so nothing is kept on the alternate screen.
+fn kept_cursor_line<T: EventListener>(term: &Term<T>) -> Option<KeptCursorLine> {
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return None;
+    }
+    let grid = term.grid();
+    let cursor = grid.cursor.point;
+    let last_column = Column(grid.columns() - 1);
+    let wraps = |line: i32| {
+        grid[Line(line)]
+            .cell(last_column)
+            .flags
+            .contains(Flags::WRAPLINE)
+    };
+    let mut start = cursor.line.0;
+    while start > grid.topmost_line().0 && wraps(start - 1) {
+        start -= 1;
+    }
+    let mut end = cursor.line.0;
+    while end + 1 < grid.screen_lines() as i32 && wraps(end) {
+        end += 1;
+    }
+    let rows: Vec<_> = (start..=end).map(|line| grid[Line(line)].clone()).collect();
+    if rows
+        .iter()
+        .all(|row| row.into_iter().all(|cell| cell.c == ' '))
+    {
+        return None;
+    }
+    Some(KeptCursorLine {
+        rows,
+        cursor_row: cursor.line.0 - start,
+        cursor_column: cursor.column.0,
+        input_needs_wrap: grid.cursor.input_needs_wrap,
+    })
+}
+
 pub(crate) fn clear_terminal_buffer<T: EventListener>(term: &mut Term<T>) {
     // Clear host-owned emulator state without sending control bytes to the process or device.
-    // New output must start at the cleared origin after viewport and scrollback removal.
+    // New output must continue from the kept prompt, or from the cleared origin without one.
+    let kept = kept_cursor_line(term);
     Handler::clear_screen(term, ansi::ClearMode::All);
     Handler::clear_screen(term, ansi::ClearMode::Saved);
-    Handler::goto(term, 0, 0);
+    let grid = term.grid_mut();
+    // Host-side placement uses absolute coordinates even when the process enabled DECOM.
+    grid.cursor.point = Point::default();
+    grid.cursor.input_needs_wrap = false;
+    let Some(kept) = kept else {
+        return;
+    };
+
+    // Only the retained input may occupy history when it cannot fit in the viewport.
+    let screen_lines = grid.screen_lines();
+    let history_rows = kept.rows.len().saturating_sub(screen_lines);
+    if history_rows > 0 {
+        grid.scroll_up(&(Line(0)..Line(screen_lines as i32)), history_rows);
+    }
+    for (line, row) in kept.rows.into_iter().enumerate() {
+        grid[Line(line as i32 - history_rows as i32)] = row;
+    }
+    grid.cursor.point = Point::new(
+        Line(kept.cursor_row - history_rows as i32),
+        Column(kept.cursor_column),
+    );
+    grid.cursor.input_needs_wrap = kept.input_needs_wrap;
 }
 
 fn apply_terminal_output_processor<'a>(
@@ -144,6 +232,7 @@ fn apply_terminal_output_processor<'a>(
 // facade, local PTY adapter, and SSH PTY owner keep their existing API and
 // private access while avoiding another thousand-line implementation file.
 include!("session/types.rs");
+include!("session/line_endings.rs");
 include!("session/facade.rs");
 include!("session/playback.rs");
 include!("session/local_backend.rs");
@@ -155,7 +244,9 @@ mod ssh_worker;
 pub use ssh_worker::SshPtySession;
 include!("session/telnet.rs");
 include!("session/mosh.rs");
+include!("session/raw_stream.rs");
 include!("session/serial.rs");
+include!("session/ble.rs");
 
 #[cfg(test)]
 mod tests {
@@ -178,6 +269,8 @@ mod tests {
         let (worker_tx, events) = crate::backpressure::byte_bounded_channel(1024);
         let worker = run_telnet_worker(
             TelnetSessionConfig {
+                pre_connect_command: None,
+                line_endings: Default::default(),
                 host: "telnet.invalid".into(),
                 port: 2323,
             },
@@ -311,55 +404,139 @@ mod tests {
 
     #[test]
     fn clear_terminal_buffer_homes_cursor_for_followup_output() {
+        for setup in [
+            &b"\x1b[3;5Hbefore\x1b[4;1H"[..],
+            &b"\x1b[2;4r\x1b[?6h\x1b[2;5Hbefore\x1b[3;1H"[..],
+        ] {
+            let mut term = clear_fixture_term();
+            let mut parser = Processor::<StdSyncHandler>::new();
+            parser.advance(&mut term, setup);
+
+            clear_terminal_buffer(&mut term);
+
+            assert_eq!(term.grid().cursor.point, Point::new(Line(0), Column(0)));
+            parser.advance(&mut term, b"next");
+            assert_eq!(screen_lines(&term), ["next", "", "", ""]);
+        }
+    }
+
+    fn clear_fixture_term() -> Term<VoidListener> {
         let size = TerminalSize {
             cols: 12,
             rows: 4,
             cell_width: 8,
             cell_height: 17,
         };
-        let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
-        parser.advance(&mut term, b"\x1b[3;5Hbefore");
+        Term::new(Config::default(), &size, VoidListener)
+    }
 
-        clear_terminal_buffer(&mut term);
-
-        assert_eq!(term.grid().cursor.point, Point::new(Line(0), Column(0)));
-        parser.advance(&mut term, b"next");
-        assert_eq!(term.grid()[Line(0)][Column(0)].c, 'n');
+    fn screen_lines(term: &Term<VoidListener>) -> Vec<String> {
+        (0..term.screen_lines() as i32)
+            .map(|line| {
+                let text: String = (0..term.columns())
+                    .map(|column| term.grid()[Line(line)].cell(Column(column)).c)
+                    .collect();
+                text.trim_end().to_string()
+            })
+            .collect()
     }
 
     #[test]
-    fn ssh_output_events_are_emitted_only_when_enabled() {
-        let mut session = SshPtyCore::new_disconnected_for_test(
-            SshSessionConfig::new("127.0.0.1", 9, "nobody"),
-            80,
-            24,
-            GraphicsOptions::default(),
-            TerminalEncoding::Utf8,
-            1000,
-        );
+    fn clear_terminal_buffer_keeps_the_prompt_line_and_its_cursor() {
+        for origin_mode in [&b""[..], &b"\x1b[2;4r\x1b[?6h"[..]] {
+            let mut term = clear_fixture_term();
+            let mut parser = Processor::<StdSyncHandler>::new();
+            parser.advance(&mut term, b"a\r\nb\r\nc\r\nd\r\ne\r\n");
+            parser.advance(&mut term, origin_mode);
+            parser.advance(&mut term, b"$ ls");
 
-        // TerminalEvent::Output duplicates decoded display bytes for recording,
-        // so SSH keeps it disabled on the normal render path.
-        session
-            .parser_state
-            .feed_utf8_terminal_output(b"not recorded");
-        assert!(
-            session
-                .take_events()
-                .into_iter()
-                .all(|event| !matches!(event, TerminalEvent::Output(_)))
-        );
+            clear_terminal_buffer(&mut term);
 
-        TerminalSessionBackend::set_output_events_enabled(&mut session, true);
-        session.parser_state.feed_utf8_terminal_output(b"recorded");
+            assert_eq!(screen_lines(&term), ["$ ls", "", "", ""]);
+            assert_eq!(term.grid().history_size(), 0);
+            assert_eq!(
+                term.mode().contains(TermMode::ORIGIN),
+                !origin_mode.is_empty()
+            );
+            parser.advance(&mut term, b"x");
+            assert_eq!(screen_lines(&term), ["$ lsx", "", "", ""]);
+        }
+    }
 
-        assert!(
-            session
-                .take_events()
-                .into_iter()
-                .any(|event| matches!(event, TerminalEvent::Output(bytes) if bytes == b"recorded"))
-        );
+    #[test]
+    fn clear_terminal_buffer_keeps_every_row_of_a_wrapped_prompt() {
+        for (cursor_keys, expected_cursor) in [
+            (&b""[..], Point::new(Line(1), Column(2))),
+            (&b"\x1b[A"[..], Point::new(Line(0), Column(2))),
+        ] {
+            let mut term = clear_fixture_term();
+            let mut parser = Processor::<StdSyncHandler>::new();
+            parser.advance(&mut term, b"old\r\n0123456789abXY");
+            parser.advance(&mut term, cursor_keys);
+
+            clear_terminal_buffer(&mut term);
+
+            assert_eq!(screen_lines(&term), ["0123456789ab", "XY", "", ""]);
+            assert_eq!(term.grid().cursor.point, expected_cursor);
+        }
+    }
+
+    #[test]
+    fn clear_terminal_buffer_keeps_wrapped_input_from_history() {
+        let expected_rows = [
+            "$ 0123456789",
+            "abcdefghijkl",
+            "ABCDEFGHIJKL",
+            "mnopqrstuvwx",
+            "MNOPQRSTUVWX",
+            "yz0123456789",
+            "YZ0123456789",
+            "row-seven---",
+            "row-eight---",
+            "tail",
+        ];
+        for (cursor_keys, expected_cursor) in [
+            (&b""[..], Point::new(Line(3), Column(4))),
+            (&b"\x1b[3A"[..], Point::new(Line(0), Column(4))),
+        ] {
+            let mut term = clear_fixture_term();
+            let mut parser = Processor::<StdSyncHandler>::new();
+            parser.advance(&mut term, b"old output\r\n");
+            parser.advance(&mut term, expected_rows.join("").as_bytes());
+            parser.advance(&mut term, cursor_keys);
+
+            clear_terminal_buffer(&mut term);
+
+            assert_eq!(
+                terminal_buffer_text_from_term(&term, term.columns()),
+                expected_rows.join("\n")
+            );
+            assert_eq!(term.grid().cursor.point, expected_cursor);
+        }
+    }
+
+    #[test]
+    fn clear_terminal_buffer_keeps_a_pending_wrap_at_the_last_column() {
+        let mut term = clear_fixture_term();
+        let mut parser = Processor::<StdSyncHandler>::new();
+        parser.advance(&mut term, b"old\r\n0123456789ab");
+
+        clear_terminal_buffer(&mut term);
+        parser.advance(&mut term, b"Z");
+
+        assert_eq!(screen_lines(&term), ["0123456789ab", "Z", "", ""]);
+    }
+
+    #[test]
+    fn clear_terminal_buffer_empties_the_alternate_screen() {
+        let mut term = clear_fixture_term();
+        let mut parser = Processor::<StdSyncHandler>::new();
+        parser.advance(&mut term, b"\x1b[?1049h\x1b[2;1Heditor");
+
+        clear_terminal_buffer(&mut term);
+
+        assert_eq!(screen_lines(&term), ["", "", "", ""]);
+        assert_eq!(term.grid().cursor.point, Point::new(Line(0), Column(0)));
     }
 
     #[test]

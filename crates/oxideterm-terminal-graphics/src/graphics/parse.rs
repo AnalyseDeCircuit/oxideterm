@@ -1,13 +1,31 @@
 fn parser_state_len(state: &ParserState) -> usize {
     match state {
-        ParserState::Osc(data)
+        ParserState::SyncStart(data)
+        | ParserState::Osc(data)
         | ParserState::OscEsc(data)
         | ParserState::Dcs(data)
         | ParserState::DcsEsc(data)
         | ParserState::Apc(data)
         | ParserState::ApcEsc(data) => data.len(),
-        ParserState::Ground | ParserState::Esc => 0,
+        ParserState::Ground | ParserState::Esc | ParserState::DiscardString { .. } => 0,
     }
+}
+
+// Only a raw C1 DCS introduces graphics; 0x90 inside UTF-8 must remain text,
+// including when the leading byte arrived in the preceding input packet.
+fn utf8_tail_pending(bytes: &[u8], pending: u8) -> u8 {
+    let start = bytes.len().saturating_sub(4);
+    let mut left = if start == 0 { pending } else { 0 };
+    for byte in &bytes[start..] {
+        left = match *byte {
+            0x80..=0xbf => left.saturating_sub(1),
+            0xc2..=0xdf => 1,
+            0xe0..=0xef => 2,
+            0xf0..=0xf4 => 3,
+            _ => 0,
+        };
+    }
+    left
 }
 
 fn parse_semicolon_params(data: &[u8]) -> HashMap<String, String> {
@@ -18,14 +36,6 @@ fn parse_comma_params(data: &[u8]) -> HashMap<String, String> {
     split_params(data, b',')
 }
 
-fn parse_kitty_params_and_payload(data: &[u8]) -> Option<(HashMap<String, String>, &[u8])> {
-    let separator = data.iter().position(|byte| *byte == b';')?;
-    Some((
-        parse_comma_params(&data[..separator]),
-        &data[separator + 1..],
-    ))
-}
-
 fn parse_kitty_command(data: &[u8]) -> (HashMap<String, String>, Option<&[u8]>) {
     match data.iter().position(|byte| *byte == b';') {
         Some(separator) => (
@@ -34,10 +44,6 @@ fn parse_kitty_command(data: &[u8]) -> (HashMap<String, String>, Option<&[u8]>) 
         ),
         None => (parse_comma_params(data), None),
     }
-}
-
-fn kitty_query_response(id: u64) -> Vec<u8> {
-    format!("\x1b_Gi={id};OK\x1b\\").into_bytes()
 }
 
 fn split_params(data: &[u8], separator: u8) -> HashMap<String, String> {
@@ -87,4 +93,3 @@ fn advance_bytes(
     }
     bytes
 }
-

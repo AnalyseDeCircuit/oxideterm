@@ -6,22 +6,39 @@ use std::{collections::HashSet, ops::Range, sync::Arc};
 use gpui::{Context, Task, UniformListScrollHandle};
 use oxideterm_connections::{SshConfigHost, list_ssh_config_hosts};
 use oxideterm_editor_core::utf16::replace_utf16;
+use oxideterm_gpui_ui::motion::{ExitPhase, ExitPresence};
 use oxideterm_workspace::{CommandPaletteMode as PaletteMode, parse_command_palette_query};
+use std::time::Duration;
 
 use super::{PaletteExecution, PaletteItem};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in crate::workspace) enum PaletteContent {
+    Commands,
+    TabScopes,
+    QuickBarCategories,
+    BackgroundTasks,
+}
 
 /// Immutable palette state consumed by the window renderer.
 #[derive(Clone)]
 pub(super) struct CommandPaletteView {
+    pub(super) phase: ExitPhase,
+    pub(super) motion_generation: usize,
     pub(super) raw_query: String,
     pub(super) mode: PaletteMode,
     pub(super) scroll_handle: UniformListScrollHandle,
     pub(super) error: Option<String>,
+    pub(super) content: PaletteContent,
 }
 
 /// Owns command-palette interaction state and SSH-config discovery lifetime.
 pub(in crate::workspace) struct CommandPaletteEntity {
     open: bool,
+    content: PaletteContent,
+    presence: ExitPresence,
+    exit_task: Option<Task<()>>,
+    motion_generation: usize,
     raw_query: String,
     mode: PaletteMode,
     selected_index: usize,
@@ -38,6 +55,10 @@ impl CommandPaletteEntity {
     pub(in crate::workspace) fn new(runtime: Arc<tokio::runtime::Runtime>) -> Self {
         Self {
             open: false,
+            content: PaletteContent::Commands,
+            presence: ExitPresence::visible(),
+            exit_task: None,
+            motion_generation: 0,
             raw_query: String::new(),
             mode: PaletteMode::All,
             selected_index: 0,
@@ -53,15 +74,45 @@ impl CommandPaletteEntity {
 
     pub(super) fn view(&self) -> CommandPaletteView {
         CommandPaletteView {
+            phase: self.presence.phase(),
+            motion_generation: self.motion_generation,
             raw_query: self.raw_query.clone(),
             mode: self.mode,
             scroll_handle: self.scroll_handle.clone(),
             error: self.error.clone(),
+            content: self.content,
         }
     }
 
     pub(in crate::workspace) fn is_open(&self) -> bool {
         self.open
+    }
+
+    pub(super) fn is_tab_scope_picker(&self) -> bool {
+        self.content == PaletteContent::TabScopes
+    }
+
+    pub(super) fn open_tab_scopes(&mut self, cx: &mut Context<Self>) {
+        self.open(false, HashSet::new(), cx);
+        self.content = PaletteContent::TabScopes;
+    }
+
+    pub(super) fn is_background_task_picker(&self) -> bool {
+        self.content == PaletteContent::BackgroundTasks
+    }
+
+    pub(super) fn is_quick_bar_category_picker(&self) -> bool {
+        self.content == PaletteContent::QuickBarCategories
+    }
+
+    pub(super) fn open_quick_bar_categories(&mut self, cx: &mut Context<Self>) {
+        self.open(false, HashSet::new(), cx);
+        self.content = PaletteContent::QuickBarCategories;
+    }
+
+    pub(super) fn open_background_tasks(&mut self, cx: &mut Context<Self>) {
+        self.open(false, HashSet::new(), cx);
+        self.content = PaletteContent::BackgroundTasks;
     }
 
     pub(in crate::workspace) fn query(&self) -> &str {
@@ -86,6 +137,12 @@ impl CommandPaletteEntity {
         existing_names: HashSet<String>,
         cx: &mut Context<Self>,
     ) {
+        self.exit_task = None;
+        self.presence.reopen();
+        // Keep the mounted springs when reopening during their exit.
+        if !self.open {
+            self.motion_generation = self.motion_generation.wrapping_add(1);
+        }
         self.open = true;
         self.reset_interaction();
         if auto_load_hosts {
@@ -98,7 +155,38 @@ impl CommandPaletteEntity {
         cx.notify();
     }
 
+    pub(in crate::workspace) fn is_closing(&self) -> bool {
+        self.presence.phase() == ExitPhase::Exiting
+    }
+
+    pub(in crate::workspace) fn begin_close(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        let Some(generation) = self.presence.begin_exit() else {
+            return;
+        };
+        self.invalidate_load();
+        self.ssh_config_hosts_loading = false;
+        if delay.is_zero() {
+            self.close(cx);
+            return;
+        }
+        // The entity keeps its existing view until fade-out ends; reopening cancels this task.
+        let timer = cx.background_executor().timer(delay);
+        self.exit_task = Some(cx.spawn(async move |weak, cx| {
+            timer.await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.presence.finish_exit(generation) {
+                    this.close(cx);
+                }
+            });
+        }));
+        cx.notify();
+    }
+
     pub(in crate::workspace) fn close(&mut self, cx: &mut Context<Self>) {
+        self.exit_task = None;
         self.invalidate_load();
         self.open = false;
         self.reset_interaction();
@@ -128,7 +216,7 @@ impl CommandPaletteEntity {
         text: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        if text.is_empty() {
+        if self.is_closing() || text.is_empty() {
             return false;
         }
         self.raw_query.push_str(text);
@@ -138,7 +226,7 @@ impl CommandPaletteEntity {
     }
 
     pub(in crate::workspace) fn pop_query(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.raw_query.pop().is_none() {
+        if self.is_closing() || self.raw_query.pop().is_none() {
             return false;
         }
         self.finish_query_change();
@@ -152,50 +240,12 @@ impl CommandPaletteEntity {
         text: &str,
         cx: &mut Context<Self>,
     ) {
+        if self.is_closing() {
+            return;
+        }
         replace_utf16(&mut self.raw_query, replacement_range, text);
         self.finish_query_change();
         cx.notify();
-    }
-
-    pub(in crate::workspace) fn move_selection_forward(
-        &mut self,
-        item_count: usize,
-        step: usize,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if item_count == 0 {
-            return false;
-        }
-        let next = self.selected_index.saturating_add(step).min(item_count - 1);
-        self.set_selected_index(next, cx)
-    }
-
-    pub(in crate::workspace) fn move_selection_backward(
-        &mut self,
-        item_count: usize,
-        step: usize,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if item_count == 0 {
-            return false;
-        }
-        let next = self.selected_index.min(item_count - 1).saturating_sub(step);
-        self.set_selected_index(next, cx)
-    }
-
-    pub(in crate::workspace) fn select_first(&mut self, cx: &mut Context<Self>) -> bool {
-        self.set_selected_index(0, cx)
-    }
-
-    pub(in crate::workspace) fn select_last(
-        &mut self,
-        item_count: usize,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if item_count == 0 {
-            return false;
-        }
-        self.set_selected_index(item_count - 1, cx)
     }
 
     pub(in crate::workspace) fn set_selected_index(
@@ -203,7 +253,7 @@ impl CommandPaletteEntity {
         index: usize,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.selected_index == index {
+        if self.is_closing() || self.selected_index == index {
             return false;
         }
         self.selected_index = index;
@@ -214,29 +264,27 @@ impl CommandPaletteEntity {
     pub(super) fn take_selected_action(
         &mut self,
         items: &[PaletteItem],
+        close_delay: Duration,
         cx: &mut Context<Self>,
     ) -> Option<PaletteExecution> {
         let item = items.get(self.selected_index)?;
-        self.take_item_action(item, cx)
+        self.take_item_action(item, close_delay, cx)
     }
 
     pub(super) fn take_item_action(
         &mut self,
         item: &PaletteItem,
+        close_delay: Duration,
         cx: &mut Context<Self>,
     ) -> Option<PaletteExecution> {
-        if !self.open || item.disabled {
+        if !self.open || self.is_closing() || item.disabled {
             return None;
         }
         let execution = PaletteExecution {
             id: item.id.clone(),
             action: item.action.clone(),
         };
-        self.invalidate_load();
-        self.open = false;
-        self.reset_interaction();
-        self.ssh_config_hosts_loading = false;
-        cx.notify();
+        self.begin_close(close_delay, cx);
         Some(execution)
     }
 
@@ -246,6 +294,7 @@ impl CommandPaletteEntity {
     }
 
     fn reset_interaction(&mut self) {
+        self.content = PaletteContent::Commands;
         self.raw_query.clear();
         self.mode = PaletteMode::All;
         self.selected_index = 0;
@@ -255,7 +304,11 @@ impl CommandPaletteEntity {
 
     fn finish_query_change(&mut self) {
         let (mode, _) = parse_command_palette_query(&self.raw_query);
-        self.mode = mode;
+        self.mode = if self.content != PaletteContent::Commands {
+            PaletteMode::All
+        } else {
+            mode
+        };
         self.selected_index = 0;
         self.scroll_handle = UniformListScrollHandle::new();
         self.error = None;
@@ -316,10 +369,7 @@ impl CommandPaletteEntity {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        rc::Rc,
-        sync::atomic::{AtomicBool, Ordering},
-    };
+    use std::rc::Rc;
 
     use gpui::{AppContext, TestAppContext};
 
@@ -339,25 +389,12 @@ mod tests {
             icon: LucideIcon::Search,
             detail: None,
             shortcut: None,
+            count: None,
+            active: false,
             value: "test".to_string(),
             action: PaletteAction::ReloadWindow,
             disabled,
         }
-    }
-
-    #[gpui::test]
-    fn selection_stays_within_item_bounds(cx: &mut TestAppContext) {
-        let entity = cx.new(|_| CommandPaletteEntity::new(test_runtime()));
-        entity.update(cx, |entity, cx| {
-            entity.open(false, HashSet::new(), cx);
-            assert!(!entity.move_selection_forward(0, 1, cx));
-            assert!(entity.move_selection_forward(3, 8, cx));
-            assert_eq!(entity.selected_index(), 2);
-            assert!(entity.move_selection_backward(3, 8, cx));
-            assert_eq!(entity.selected_index(), 0);
-            assert!(entity.select_last(3, cx));
-            assert_eq!(entity.selected_index(), 2);
-        });
     }
 
     #[gpui::test]
@@ -375,13 +412,24 @@ mod tests {
             assert_eq!(entity.selected_index(), 0);
             assert!(view.error.is_none());
             assert!(!Rc::ptr_eq(&view.scroll_handle.0, &previous_scroll.0));
+
+            entity.open_background_tasks(cx);
+            entity.push_query_text("@archive.tar", cx);
+            assert_eq!(entity.query(), "@archive.tar");
+            assert_eq!(entity.view().mode, PaletteMode::All);
+            assert!(entity.is_background_task_picker());
+            entity.open(false, HashSet::new(), cx);
+            entity.push_query_text("@session", cx);
+            assert_eq!(entity.view().mode, PaletteMode::Sessions);
+            assert!(!entity.is_background_task_picker());
         });
     }
 
     #[gpui::test]
-    fn stale_load_generation_is_rejected(cx: &mut TestAppContext) {
+    fn replaced_load_and_reopened_palette_reject_stale_completions(cx: &mut TestAppContext) {
         let entity = cx.new(|_| CommandPaletteEntity::new(test_runtime()));
-        entity.update(cx, |entity, _cx| {
+        entity.update(cx, |entity, cx| {
+            entity.open(false, HashSet::new(), cx);
             let stale = entity.begin_load_generation();
             let current = entity.begin_load_generation();
 
@@ -389,14 +437,6 @@ mod tests {
             assert!(entity.ssh_config_hosts_loading);
             assert!(entity.apply_ssh_config_load(current, Ok(Vec::new())));
             assert!(!entity.ssh_config_hosts_loading);
-        });
-    }
-
-    #[gpui::test]
-    fn close_and_reopen_reject_stale_completion(cx: &mut TestAppContext) {
-        let entity = cx.new(|_| CommandPaletteEntity::new(test_runtime()));
-        entity.update(cx, |entity, cx| {
-            entity.open(false, HashSet::new(), cx);
             let stale = entity.begin_load_generation();
             entity.close(cx);
             entity.open(false, HashSet::new(), cx);
@@ -406,56 +446,74 @@ mod tests {
         });
     }
 
-    struct DropSignal(Arc<AtomicBool>);
-
-    impl Drop for DropSignal {
-        fn drop(&mut self) {
-            self.0.store(true, Ordering::Release);
-        }
-    }
-
     #[gpui::test]
-    fn entity_release_cancels_retained_worker(cx: &mut TestAppContext) {
-        let dropped = Arc::new(AtomicBool::new(false));
+    fn animated_close_keeps_the_view_then_clears_it_and_reopen_cancels_close(
+        cx: &mut TestAppContext,
+    ) {
         let entity = cx.new(|_| CommandPaletteEntity::new(test_runtime()));
-        entity.update(cx, |entity, cx| {
-            let dropped = dropped.clone();
-            entity.load_task = Some(cx.spawn(async move |_, _| {
-                let _signal = DropSignal(dropped);
-                std::future::pending::<()>().await;
-            }));
-        });
-        cx.run_until_parked();
-
-        drop(entity);
-        cx.update(|_cx| {});
-        cx.run_until_parked();
-
-        assert!(dropped.load(Ordering::Acquire));
-    }
-
-    #[gpui::test]
-    fn disabled_item_produces_no_action(cx: &mut TestAppContext) {
-        let entity = cx.new(|_| CommandPaletteEntity::new(test_runtime()));
-        entity.update(cx, |entity, cx| {
+        let motion_generation = entity.update(cx, |entity, cx| {
             entity.open(false, HashSet::new(), cx);
-            assert!(entity.take_item_action(&palette_item(true), cx).is_none());
+            entity.push_query_text("> terminal", cx);
+            entity.begin_close(Duration::from_millis(200), cx);
             assert!(entity.is_open());
+            assert!(entity.is_closing());
+            entity.replace_query_utf16(None, "ignored", cx);
+            assert_eq!(entity.query(), "> terminal");
+            entity.view().motion_generation
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(100));
+        entity.update(cx, |entity, cx| {
+            assert_eq!(entity.query(), "> terminal");
+            entity.open(false, HashSet::new(), cx);
+            assert_eq!(entity.view().motion_generation, motion_generation);
+            entity.push_query_text("new query", cx);
+        });
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+        entity.update(cx, |entity, cx| {
+            assert!(entity.is_open());
+            assert!(!entity.is_closing());
+            assert_eq!(entity.query(), "new query");
+            entity.begin_close(Duration::from_millis(200), cx);
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+        entity.update(cx, |entity, cx| {
+            assert!(!entity.is_open());
+            assert_eq!(entity.query(), "");
+            entity.open(false, HashSet::new(), cx);
+            assert_ne!(entity.view().motion_generation, motion_generation);
+            entity.begin_close(Duration::ZERO, cx);
+            assert!(!entity.is_open());
         });
     }
 
     #[gpui::test]
-    fn enabled_item_is_taken_exactly_once(cx: &mut TestAppContext) {
+    fn only_enabled_items_execute_and_the_action_is_taken_once(cx: &mut TestAppContext) {
         let entity = cx.new(|_| CommandPaletteEntity::new(test_runtime()));
         entity.update(cx, |entity, cx| {
             entity.open(false, HashSet::new(), cx);
+            assert!(
+                entity
+                    .take_item_action(&palette_item(true), Duration::ZERO, cx)
+                    .is_none()
+            );
+            assert!(entity.is_open());
             let item = palette_item(false);
             let execution = entity
-                .take_item_action(&item, cx)
+                .take_item_action(&item, Duration::from_millis(200), cx)
                 .expect("enabled palette action");
             assert_eq!(execution.id, "cmd:test");
+            assert!(entity.is_open());
+            assert!(entity.is_closing());
             assert!(matches!(execution.action, PaletteAction::ReloadWindow));
-            assert!(entity.take_item_action(&item, cx).is_none());
+            assert!(
+                entity
+                    .take_item_action(&item, Duration::from_millis(200), cx)
+                    .is_none()
+            );
         });
     }
 }

@@ -19,13 +19,12 @@ const MODEL_SELECTOR_REFRESH_ICON_SIZE: f32 = 10.0; // Tauri refresh w-2.5 h-2.5
 const MODEL_SELECTOR_STATUS_DOT_SIZE: f32 = 8.0; // Tauri local status w-2 h-2.
 const MODEL_SELECTOR_ACTIVE_CHECK_SIZE: f32 = 12.0; // Tauri Check w-3 h-3.
 const MODEL_SELECTOR_PROVIDER_TOP_RULE_HEIGHT: f32 = 2.0; // Tauri h-[2px].
-const MODEL_SELECTOR_SEARCH_BG_ALPHA: u32 = 0x80; // Tauri bg-theme-bg/50.
 const MODEL_SELECTOR_SEARCH_BORDER_ALPHA: u32 = 0x80; // Tauri border-theme-border/50.
 const MODEL_SELECTOR_OPEN_BG_ALPHA: u32 = 0x1a; // Tauri bg-theme-accent/10.
 const MODEL_SELECTOR_PROVIDER_BORDER_ALPHA: u32 = 0x33; // Tauri border-theme-border/20.
 const MODEL_SELECTOR_ACTIVE_CHIP_BG_ALPHA: u32 = 0x66; // Tauri bg-theme-bg-hover/40.
 const MODEL_SELECTOR_ACTIVE_CHIP_TEXT_ALPHA: f32 = 0.80; // Tauri text-theme-text-muted/80.
-const MODEL_SELECTOR_MODELS_BG_ALPHA: u32 = 0xe6; // Tauri bg-theme-bg-panel/90.
+const MODEL_SELECTOR_MODELS_BG_ALPHA: u32 = 0x26; // Group tint stays below the shared popover material.
 const MODEL_SELECTOR_MODEL_ACTIVE_TEXT_ALPHA: f32 = 0.85; // Tauri text-theme-text/85.
 const MODEL_SELECTOR_MODEL_INACTIVE_TEXT_ALPHA: f32 = 0.70; // Tauri text-theme-text-muted/70.
 const MODEL_SELECTOR_NO_KEY_TEXT_ALPHA: u32 = 0xcc; // Tauri text-amber-400/80.
@@ -137,24 +136,24 @@ pub fn ai_model_selector_dropdown(
     tokens: &ThemeTokens,
     placement: AiModelSelectorPlacement,
 ) -> Div {
-    let panel = div()
-        .w(px(MODEL_SELECTOR_DROPDOWN_WIDTH))
-        .overflow_hidden()
-        .rounded(px(tokens.radii.lg))
-        .border_1()
-        .border_color(rgb(tokens.ui.border))
-        .bg(rgb(tokens.ui.bg_elevated))
-        // Tauri dropdown menus are wheel boundaries: scrolling over the model
-        // selector must never move the chat/sidebar underneath the overlay.
-        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-        .when(placement == AiModelSelectorPlacement::Down, |panel| panel)
-        .when(placement == AiModelSelectorPlacement::Up, |panel| panel);
+    let panel =
+        crate::surface::material_surface(tokens, div(), crate::surface::MaterialRole::Popover)
+            .w(px(MODEL_SELECTOR_DROPDOWN_WIDTH))
+            .overflow_hidden()
+            .rounded(px(tokens.radii.lg))
+            .border_1()
+            .border_color(rgb(tokens.ui.border))
+            // Tauri dropdown menus are wheel boundaries: scrolling over the model
+            // selector must never move the chat/sidebar underneath the overlay.
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .when(placement == AiModelSelectorPlacement::Down, |panel| panel)
+            .when(placement == AiModelSelectorPlacement::Up, |panel| panel);
     crate::surface::theme_overlay_surface_shadow(panel, tokens)
 }
 
 pub fn ai_model_selector_search_bar(
     tokens: &ThemeTokens,
-    search_icon: impl IntoElement,
+    focused: bool,
     input: impl IntoElement,
     clear_button: Option<AnyElement>,
 ) -> Div {
@@ -167,27 +166,16 @@ pub fn ai_model_selector_search_bar(
                 .flex()
                 .items_center()
                 .gap(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-                .rounded(px(tokens.radii.md))
+                .rounded(px(tokens.radii.xs))
                 .border_1()
-                .border_color(bg_alpha(
-                    tokens,
-                    tokens.ui.border,
-                    MODEL_SELECTOR_SEARCH_BORDER_ALPHA,
-                ))
-                .bg(bg_alpha(
-                    tokens,
-                    tokens.ui.bg,
-                    MODEL_SELECTOR_SEARCH_BG_ALPHA,
-                ))
+                .border_color(if focused {
+                    rgb(tokens.ui.accent)
+                } else {
+                    rgba(0x00000000)
+                })
+                .bg(rgba(0x00000000))
                 .px(px(tokens.spacing.two))
                 .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(MODEL_SELECTOR_SEARCH_ICON_SIZE))
-                        .text_color(rgb(tokens.ui.text_muted))
-                        .child(search_icon),
-                )
                 .child(div().min_w_0().flex_1().child(input))
                 .when_some(clear_button, |bar, clear_button| {
                     bar.child(
@@ -207,7 +195,7 @@ pub fn ai_model_selector_list(id: impl Into<ElementId>) -> Stateful<Div> {
         .max_h(px(MODEL_SELECTOR_LIST_MAX_HEIGHT))
         .overflow_y_scroll()
         .py(px(4.0))
-        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+        .on_scroll(|_, _, cx| cx.stop_propagation())
 }
 
 pub fn ai_model_selector_empty_search(tokens: &ThemeTokens, label: impl Into<String>) -> Div {
@@ -242,7 +230,6 @@ pub fn ai_model_selector_provider_header(
             tokens.ui.border,
             MODEL_SELECTOR_PROVIDER_BORDER_ALPHA,
         ))
-        .bg(rgb(tokens.ui.bg_elevated))
         .px(px(tokens.spacing.three))
         .py(px(tokens.spacing.one + tokens.spacing.one / 2.0))
         .when(first, |header| {

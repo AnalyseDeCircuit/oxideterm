@@ -12,7 +12,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tokio::{
     runtime::Handle,
-    sync::{mpsc, oneshot},
+    sync::{Notify, mpsc, oneshot},
     task::JoinHandle,
 };
 
@@ -23,7 +23,10 @@ use crate::{
 };
 
 pub const RESOURCE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
-pub const RESOURCE_SAMPLE_TIMEOUT: Duration = Duration::from_secs(5);
+// A full Windows sample measures around eight seconds (CIM system info,
+// formatted GPU counter classes, two process passes); the timeout only bounds
+// hung reads, so it needs headroom for cold-start CIM schema loads.
+pub const RESOURCE_SAMPLE_TIMEOUT: Duration = Duration::from_secs(15);
 pub const RESOURCE_CHANNEL_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 // Host Tools samples include process and Docker tables. Keep enough room for
 // normal inventories so SSH capture truncation does not look like a parser failure.
@@ -60,12 +63,14 @@ const SYSTEM_INFO_COMMAND_UNIX: &str = concat!(
 );
 
 const METRICS_COMMAND_LINUX_SYSTEM: &str = concat!(
-    "echo '===STAT==='; grep -E '^cpu[0-9]* ' /proc/stat 2>/dev/null; ",
+    "echo '===STAT==='; awk '/^cpu[0-9]* / && NF>=9 {print $1,$2,$3,$4,$5,$6,$7,$8,$9}' /proc/stat 2>/dev/null; ",
     "echo '===MEMINFO==='; grep -E '^(MemTotal|MemAvailable|MemFree|Buffers|Cached|SReclaimable|SwapTotal|SwapFree):' /proc/meminfo 2>/dev/null; ",
-    "echo '===LOADAVG==='; cat /proc/loadavg 2>/dev/null; ",
-    "echo '===NETDEV==='; cat /proc/net/dev 2>/dev/null; ",
+    "echo '===LOADAVG==='; awk '{print $1,$2,$3}' /proc/loadavg 2>/dev/null; ",
+    // Match the parser's interface exclusions and retain only byte counters in its wire layout.
+    "echo '===NETDEV==='; awk -F: 'NF==2 {name=$1;gsub(/^[[:space:]]+|[[:space:]]+$/,\"\",name);if(name==\"lo\" || name~/^(veth|docker|br-|virbr|cni|flannel)/)next;data=$2;sub(/^[[:space:]]+/,\"\",data);n=split(data,v,/[[:space:]]+/);if(n>=9)printf \"%s: %s 0 0 0 0 0 0 0 %s\\n\",name,v[1],v[9]}' /proc/net/dev 2>/dev/null; ",
     "echo '===NPROC==='; (nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null || true); ",
-    "echo '===DISKS==='; df -P -k 2>/dev/null | awk 'NR>1 && $1 ~ /^\\/dev/ {p=$5; gsub(/%/,\"\",p); printf \"%s\\t%d\\t%d\\t%s\\n\", $6, $3*1024, $2*1024, p}'"
+    // Decimal float formatting avoids mawk's 32-bit integer printf limit.
+    "echo '===DISKS==='; df -P -k 2>/dev/null | awk 'NR>1 && $1 ~ /^\\/dev/ {p=$5; gsub(/%/,\"\",p); printf \"%s\\t%.0f\\t%.0f\\t%s\\n\", $6, $3*1024, $2*1024, p}'"
 );
 // Keep process sampling on short, machine-readable `ps` output. A previous
 // `/proc` walker could emit a non-empty but unusable table, preventing fallback
@@ -110,6 +115,12 @@ const METRICS_COMMAND_LINUX_GPU: &str = concat!(
     "if command -v intel_gpu_top >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then ",
     "timeout 3 intel_gpu_top -J -s 1000 -n 2 -o - 2>/dev/null || true; ",
     "fi"
+);
+const METRICS_COMMAND_MACOS_DISK_IO: &str = concat!(
+    "echo '===DISK_IO==='; ",
+    "ioreg -r -c IOBlockStorageDriver -d 1 -l -w 0 2>/dev/null | awk '",
+    "/^\\+-o/ {id=$0; sub(/^.* id /,\"\",id); sub(/,.*/,\"\",id)} ",
+    "/\"Statistics\" = / {read=\"\"; written=\"\"; n=split($0,fields,\",\"); for(i=1;i<=n;i++) {v=fields[i]; sub(/^.*=/,\"\",v); gsub(/[^0-9]/,\"\",v); if(fields[i] ~ /\"Bytes \\(Read\\)\"=/)read=v; if(fields[i] ~ /\"Bytes \\(Write\\)\"=/)written=v} if(id!=\"\" && read!=\"\" && written!=\"\")printf \"%s\\t%s\\t%s\\n\",id,read,written}'"
 );
 const METRICS_COMMAND_MACOS_SYSTEM: &str = "echo '===CPU_DIRECT==='; cpuline=$(top -l 1 -s 0 -n 0 2>/dev/null | grep 'CPU usage:' | head -1); echo \"$cpuline\" | awk '{for(i=1;i<=NF;i++){if($(i+1)~/^idle/){v=$i;gsub(/%/,\"\",v);printf \"%.1f\\n\",100-v}}}'; echo '===MEMINFO==='; pagesize=$(sysctl -n hw.pagesize 2>/dev/null || echo 4096); memtotal=$(sysctl -n hw.memsize 2>/dev/null | awk '{printf \"%d\",$1/1024}'); vm_stat 2>/dev/null | awk -v ps=\"$pagesize\" -v total=\"$memtotal\" 'BEGIN{free=0;spec=0;inactive=0;purgeable=0} /^Pages free:/{gsub(/[^0-9]/,\"\",$NF);free=$NF} /^Pages speculative:/{gsub(/[^0-9]/,\"\",$NF);spec=$NF} /^Pages inactive:/{gsub(/[^0-9]/,\"\",$NF);inactive=$NF} /^Pages purgeable:/{gsub(/[^0-9]/,\"\",$NF);purgeable=$NF} END{avail=int((free+spec+inactive+purgeable)*ps/1024); printf \"MemTotal: %d kB\\nMemAvailable: %d kB\\n\",total,avail}'; sysctl vm.swapusage 2>/dev/null | awk '{for(i=1;i<=NF;i++){if($i==\"total\"&&$(i+1)==\"=\"){v=$(i+2);m=1024;if(v~/G/)m=1048576;gsub(/[MmGg]/,\"\",v);total=v*m} if($i==\"used\"&&$(i+1)==\"=\"){v=$(i+2);m=1024;if(v~/G/)m=1048576;gsub(/[MmGg]/,\"\",v);used=v*m}} printf \"SwapTotal: %.0f kB\\nSwapFree: %.0f kB\\n\",total,total-used}'; echo '===LOADAVG==='; sysctl -n vm.loadavg 2>/dev/null | tr -d '{}'; echo '===NETDEV==='; netstat -ib 2>/dev/null | awk '/^[a-z]/&&$3~/Link/&&$1!~/^lo/{if($4~/:/){rx=$7;tx=$10}else{rx=$6;tx=$9};if((rx+0)>0){gsub(/[\\*]/,\"\",$1);printf \"%s: %s 0 0 0 0 0 0 0 %s\\n\",$1,rx,tx}}'; echo '===NPROC==='; sysctl -n hw.logicalcpu 2>/dev/null; echo '===DISKS==='; df -P -k 2>/dev/null | awk 'NR>1 && $1 ~ /^\\/dev/ && ($6==\"/\" || $6 ~ /^\\/Volumes\\//) {p=$5; gsub(/%/,\"\",p); printf \"%s\\t%d\\t%d\\t%s\\n\", $6, $3*1024, $2*1024, p}'";
 const METRICS_COMMAND_MACOS_PROCESSES: &str = "echo '===TOPPROCS==='; ps axww -o pid=,ppid=,user=,stat=,pcpu=,pmem=,rss=,vsz=,etime=,comm=,command= 2>/dev/null | sort -k6 -rn | awk 'NR<=200 {pid=$1;ppid=$2;user=$3;stat=$4;cpu=$5;mem=$6;rss=$7;vsz=$8;etime=$9;comm=$10;$1=$2=$3=$4=$5=$6=$7=$8=$9=$10=\"\";sub(/^ +/,\"\");gsub(/\\t/,\" \");printf \"%s\\t%s\\t%s\\t%s\\t%.1f\\t%.1f\\t%s\\t%s\\t%s\\t%s\\t%s\\n\",pid,ppid,user,stat,cpu,mem,rss,vsz,etime,comm,$0}'";
@@ -163,9 +174,49 @@ pub struct ConnectionProfilerSnapshot {
     pub metrics: Option<ResourceMetrics>,
     pub history: Vec<ResourceMetrics>,
     pub state: ProfilerState,
+    pub failure: Option<ProfilerFailure>,
+}
+
+/// Keep failure stages without retaining commands, output, or authentication prompts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProfilerFailure {
+    OpenSession,
+    ReadSample,
+    NoMetrics,
+}
+
+impl ProfilerFailure {
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::OpenSession => "profiler.panel.session_failed",
+            Self::ReadSample => "profiler.panel.sample_read_failed",
+            Self::NoMetrics => "profiler.panel.sample_unrecognized",
+        }
+    }
 }
 
 pub type ResourceSamplerFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+#[derive(Debug)]
+pub enum ResourceSampleError {
+    OutputLimit { channel_reusable: bool },
+    Failed(String),
+}
+
+impl From<String> for ResourceSampleError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl std::fmt::Display for ResourceSampleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OutputLimit { .. } => f.write_str("Sample output exceeded the size limit"),
+            Self::Failed(message) => f.write_str(message),
+        }
+    }
+}
 
 pub trait ResourceSampleShell: Send {
     fn sample_until<'a>(
@@ -174,7 +225,7 @@ pub trait ResourceSampleShell: Send {
         end_marker: &'a str,
         timeout: Duration,
         max_output_size: usize,
-    ) -> ResourceSamplerFuture<'a, Result<String, String>>;
+    ) -> ResourceSamplerFuture<'a, Result<String, ResourceSampleError>>;
 
     fn close<'a>(&'a mut self) -> ResourceSamplerFuture<'a, Result<(), String>>;
 }
@@ -191,6 +242,7 @@ struct ConnectionProfilerEntry {
     snapshot: ConnectionProfilerSnapshot,
     config: ResourceSamplingConfig,
     stop_tx: Option<oneshot::Sender<()>>,
+    refresh: Option<Arc<Notify>>,
     task: Option<JoinHandle<()>>,
 }
 
@@ -241,6 +293,7 @@ impl ProfilerRegistry {
                 snapshot: running_snapshot(),
                 config: ResourceSamplingConfig::default(),
                 stop_tx: None,
+                refresh: None,
                 task: None,
             },
         );
@@ -315,6 +368,7 @@ impl ProfilerRegistry {
         let connection_id = connection_id.into();
         let os_type = os_type.into();
         let (stop_tx, stop_rx) = oneshot::channel();
+        let refresh = Arc::new(Notify::new());
         {
             let mut profilers = lock(&self.profilers);
             if matches!(
@@ -336,6 +390,7 @@ impl ProfilerRegistry {
                     snapshot: running_snapshot(),
                     config,
                     stop_tx: Some(stop_tx),
+                    refresh: Some(refresh.clone()),
                     task: None,
                 },
             );
@@ -352,6 +407,7 @@ impl ProfilerRegistry {
                 config,
                 update_tx,
                 stop_rx,
+                refresh,
             )
             .await;
         };
@@ -364,6 +420,23 @@ impl ProfilerRegistry {
         } else {
             spawn_profiler_thread(task_future);
         }
+        true
+    }
+
+    /// Wake the existing sampler without replacing its shell, snapshot, or history.
+    pub fn request_refresh(&self, connection_id: &str) -> bool {
+        let profilers = lock(&self.profilers);
+        let Some(entry) = profilers.get(connection_id) else {
+            return false;
+        };
+        if entry.snapshot.state != ProfilerState::Running {
+            return false;
+        }
+        let Some(refresh) = &entry.refresh else {
+            return false;
+        };
+        // Repeated requests during an in-flight sample coalesce into one follow-up.
+        refresh.notify_one();
         true
     }
 
@@ -402,6 +475,12 @@ impl ProfilerRegistry {
         let Some(entry) = profilers.get_mut(&update.connection_id) else {
             return false;
         };
+        if matches!(
+            update.metrics.source,
+            MetricsSource::Full | MetricsSource::Partial
+        ) {
+            entry.snapshot.failure = None;
+        }
         entry.snapshot.metrics = Some(update.metrics.clone());
         push_history(&mut entry.snapshot.history, update.metrics);
         true
@@ -411,6 +490,18 @@ impl ProfilerRegistry {
         lock(&self.profilers)
             .get(connection_id)
             .and_then(|entry| entry.snapshot.metrics.clone())
+    }
+
+    fn record_failure(&self, connection_id: &str, failure: ProfilerFailure) {
+        if let Some(entry) = lock(&self.profilers).get_mut(connection_id) {
+            entry.snapshot.failure = Some(failure);
+        }
+    }
+
+    pub fn failure(&self, connection_id: &str) -> Option<ProfilerFailure> {
+        lock(&self.profilers)
+            .get(connection_id)
+            .and_then(|entry| entry.snapshot.failure)
     }
 
     pub fn history(&self, connection_id: &str) -> Vec<ResourceMetrics> {
@@ -507,6 +598,9 @@ fn build_sample_command_with_system_info(
             _ => METRICS_COMMAND_UNSUPPORTED,
         };
         commands.push(metrics.to_string());
+        if matches!(os_type, "macOS" | "macos" | "Darwin") {
+            commands.push(METRICS_COMMAND_MACOS_DISK_IO.to_string());
+        }
     }
     if config.gpu
         && matches!(
@@ -535,13 +629,43 @@ fn build_sample_command_with_system_info(
     format!("{}\n", commands.join("; "))
 }
 
+// Total CPU rate from the raw PerfOS counters. `Win32_Processor.LoadPercentage`
+// costs about 1.2s per call; the raw `_Total` instance is ~10x cheaper and the
+// measurement window is borrowed from the process pass's own 300ms sleep when
+// process sampling is enabled. `PercentProcessorTime` is a 100ns inverse timer,
+// so busy% = (1 - Δraw / Δtime) × 100.
+const WINDOWS_CPU_RATE_READ_FIRST: &str = "$cpuRaw1=Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter \"Name='_Total'\" -Property PercentProcessorTime,Timestamp_Sys100NS;";
+const WINDOWS_CPU_RATE_READ_SECOND: &str = "$cpuRaw2=Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter \"Name='_Total'\" -Property PercentProcessorTime,Timestamp_Sys100NS;";
+const WINDOWS_CPU_RATE_EMIT: &str = concat!(
+    "$cpuPct=$null;",
+    "if($cpuRaw1 -and $cpuRaw2){",
+    "$cpuDt=[double]($cpuRaw2.Timestamp_Sys100NS-$cpuRaw1.Timestamp_Sys100NS);",
+    "$cpuDr=[double]($cpuRaw2.PercentProcessorTime-$cpuRaw1.PercentProcessorTime);",
+    "if($cpuDt -gt 0){$cpuPct=[Math]::Max(0,[Math]::Min(100,[Math]::Round((1-$cpuDr/$cpuDt)*100,1)))};",
+    "};",
+    "Write-Output '===CPU_DIRECT===';",
+    "if($cpuPct -ne $null){$cpuPct};"
+);
+
 fn build_windows_sample_command(
     config: ResourceSamplingConfig,
     include_system_info: bool,
 ) -> String {
-    let mut script = String::from("$ErrorActionPreference='SilentlyContinue';");
-    if config.system || config.processes {
-        script.push_str("$os=Get-CimInstance Win32_OperatingSystem;");
+    let mut script = String::from(
+        // Metric text (OS name, process names) is localized; the capture and
+        // the SSH channel decode UTF-8, so the console writer must emit UTF-8.
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;$OutputEncoding=[System.Text.Encoding]::UTF8;$ErrorActionPreference='SilentlyContinue';",
+    );
+    if config.system {
+        script.push_str("$os=Get-CimInstance Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory,TotalVirtualMemorySize,FreeVirtualMemory");
+        if include_system_info {
+            script.push_str(",Caption,Version,BuildNumber,OSArchitecture,LastBootUpTime");
+        }
+        script.push(';');
+    } else if config.processes {
+        script.push_str(
+            "$os=Get-CimInstance Win32_OperatingSystem -Property TotalVisibleMemorySize;",
+        );
     }
     if include_system_info && config.system {
         script.push_str(concat!(
@@ -559,9 +683,6 @@ fn build_windows_sample_command(
     }
     if config.system {
         script.push_str(concat!(
-            "Write-Output '===CPU_DIRECT===';",
-            "$cpu=(Get-CimInstance Win32_Processor|Measure-Object -Property LoadPercentage -Average).Average;",
-            "if($cpu -ne $null){[Math]::Round($cpu,1)};",
             "Write-Output '===MEMINFO===';",
             "if($os){",
             "Write-Output ('MemTotal: '+$os.TotalVisibleMemorySize+' kB');",
@@ -572,41 +693,52 @@ fn build_windows_sample_command(
             "Write-Output ('SwapFree: '+$sf+' kB');",
             "};",
             "Write-Output '===NPROC===';",
-            "$cores=(Get-CimInstance Win32_Processor|Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum;",
+            "$cores=[int]$env:NUMBER_OF_PROCESSORS;",
             "if($cores){$cores};",
             "Write-Output '===DISKS===';",
-            "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3'|ForEach-Object{",
+            "Get-CimInstance Win32_LogicalDisk -Property DeviceID,Size,FreeSpace -Filter 'DriveType=3'|ForEach-Object{",
             "$total=[UInt64]$_.Size;$free=[UInt64]$_.FreeSpace;$used=$total-$free;",
             "$pct=if($total -gt 0){[Math]::Round(($used*100)/$total,1)}else{0};",
             "Write-Output ($_.DeviceID+[char]9+$used+[char]9+$total+[char]9+$pct)",
             "};",
             "Write-Output '===NETDEV===';",
-            "Get-NetAdapterStatistics|ForEach-Object{",
-            "Write-Output ($_.Name+': '+$_.ReceivedBytes+' 0 0 0 0 0 0 0 '+$_.SentBytes)",
+            // Raw perf counters are cumulative totals like /proc/net/dev, so
+            // the existing delta-based rate parser stays unchanged. The raw
+            // class also avoids the ~5s cold provider activation that
+            // Get-NetAdapterStatistics pays on every new shell.
+            "Get-CimInstance Win32_PerfRawData_Tcpip_NetworkInterface -Property Name,BytesReceivedPersec,BytesSentPersec|ForEach-Object{",
+            "Write-Output ($_.Name+': '+$_.BytesReceivedPersec+' 0 0 0 0 0 0 0 '+$_.BytesSentPersec)",
             "};"
         ));
+    }
+    if config.system && !config.processes {
+        // No process pass to borrow a measurement window from, so the total
+        // CPU rate takes its own two raw reads around a short sleep.
+        script.push_str(WINDOWS_CPU_RATE_READ_FIRST);
+        script.push_str("Start-Sleep -Milliseconds 300;");
+        script.push_str(WINDOWS_CPU_RATE_READ_SECOND);
+        script.push_str(WINDOWS_CPU_RATE_EMIT);
     }
     if config.gpu {
         script.push_str(concat!(
             "Write-Output '===GPUS===';",
-            "$gpuControllers=@(Get-CimInstance Win32_VideoController);",
-            "$gpuUtil=@{};$gpuMem=@{};",
+            "$gpuControllers=@(Get-CimInstance Win32_VideoController -Property Name,AdapterRAM);",
+            "$gpuMem=@{};$gpuUtil=@{};",
+            // Missing or unsupported counters stay absent, rather than reporting an idle GPU.
             "try{",
-            "$samples=(Get-Counter '\\GPU Engine(*)\\Utilization Percentage').CounterSamples;",
+            "$samples=(Get-Counter '\\GPU Engine(*)\\Utilization Percentage' -ErrorAction Stop).CounterSamples;",
             "foreach($sample in $samples){",
-            "$instance=$sample.InstanceName;",
             "$phys=0;",
-            "if($instance -match 'phys_([0-9]+)'){$phys=[int]$matches[1]};",
+            "if($sample.InstanceName -match 'phys_([0-9]+)'){$phys=[int]$matches[1]};",
             "$gpuUtil[$phys]=[double]($gpuUtil[$phys])+[double]$sample.CookedValue",
             "}",
             "}catch{};",
             "try{",
-            "$memSamples=(Get-Counter '\\GPU Adapter Memory(*)\\Dedicated Usage').CounterSamples;",
-            "foreach($sample in $memSamples){",
-            "$instance=$sample.InstanceName;",
+            "$memories=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory -Property Name,DedicatedUsage);",
+            "foreach($sample in $memories){",
             "$phys=0;",
-            "if($instance -match 'phys_([0-9]+)'){$phys=[int]$matches[1]};",
-            "$gpuMem[$phys]=[double]($gpuMem[$phys])+[double]$sample.CookedValue",
+            "if($sample.Name -match 'phys_([0-9]+)'){$phys=[int]$matches[1]};",
+            "$gpuMem[$phys]=[double]($gpuMem[$phys])+[double]$sample.DedicatedUsage",
             "}",
             "}catch{};",
             "for($i=0;$i -lt $gpuControllers.Count;$i++){",
@@ -614,21 +746,60 @@ fn build_windows_sample_command(
             "$name=($gpu.Name -replace ',', ' ');",
             "$total=if($gpu.AdapterRAM){[Math]::Round(([double]$gpu.AdapterRAM)/1MB)}else{''};",
             "$used=if($gpuMem.ContainsKey($i)){[Math]::Round(([double]$gpuMem[$i])/1MB)}else{''};",
-            "$util=if($gpuUtil.ContainsKey($i)){[Math]::Min(100,[Math]::Round([double]$gpuUtil[$i],1))}else{''};",
-            "Write-Output ($i+','+$name+','+$util+','+$used+','+$total)",
+            "$util=if($gpuUtil.ContainsKey($i)){[Math]::Min(100.0,[Math]::Round([double]$gpuUtil[$i],1))}else{''};",
+            "Write-Output (''+$i+','+$name+','+$util+','+$used+','+$total)",
             "};"
         ));
     }
     if config.processes {
         script.push_str(concat!(
-            "Write-Output '===TOPPROCS===';",
             "$memTotal=if($os){[double]$os.TotalVisibleMemorySize*1024}else{0};",
-            "Get-Process|Sort-Object WorkingSet64 -Descending|Select-Object -First 200|ForEach-Object{",
+            // `Get-Process` exposes total CPU seconds, not a rate. Sample each
+            // process twice and report the delta over the measured window as a
+            // percentage of one core, matching `ps %cpu` (multi-core sums can
+            // exceed 100). `-IncludeUserName` fills the user column but
+            // PowerShell 5.1 needs elevation for it; pwsh 7 fills user names
+            // for the caller's own processes without elevation, and the local
+            // runner prefers pwsh when installed. Without any of the two the
+            // call yields nothing and the plain enumeration keeps the list
+            // alive, only without owners.
+            "$procs=Get-Process -IncludeUserName;if(-not $procs){$procs=Get-Process;};",
+            "$cpuStart=Get-Date;$cpuFirst=@{};",
+            "$procs|ForEach-Object{if($null -ne $_.CPU){$cpuFirst[[string]$_.Id]=$_.CPU}};",
+        ));
+        if config.system {
+            // The process pass already sleeps for its CPU window; the total
+            // CPU rate reuses that window instead of paying its own query.
+            script.push_str(WINDOWS_CPU_RATE_READ_FIRST);
+        }
+        script.push_str(concat!(
+            "Start-Sleep -Milliseconds 300;",
+            "$cpuSpan=[Math]::Max(1,((Get-Date)-$cpuStart).TotalMilliseconds);",
+        ));
+        if config.system {
+            script.push_str(WINDOWS_CPU_RATE_READ_SECOND);
+            script.push_str(WINDOWS_CPU_RATE_EMIT);
+        }
+        // The CPU_DIRECT section is emitted before this marker: a metrics
+        // section ends at the next `===MARKER===` line, so a nested marker
+        // inside TOPPROCS would cut the process rows off.
+        script.push_str(concat!(
+            "Write-Output '===TOPPROCS===';",
+            "$procs=Get-Process -IncludeUserName;if(-not $procs){$procs=Get-Process;};",
+            "$procs|Sort-Object WorkingSet64 -Descending|Select-Object -First 200|ForEach-Object{",
+            "$user=if($_.UserName){[string]$_.UserName}else{''};",
             "$pct=if($memTotal -gt 0){[Math]::Round(($_.WorkingSet64*100)/$memTotal,1)}else{0};",
-            "$cpu=if($_.CPU -ne $null){[Math]::Round($_.CPU,1)}else{0};",
+            "$cpuPrev=$cpuFirst[[string]$_.Id];",
+            "$cpuDelta=if($null -ne $cpuPrev -and $null -ne $_.CPU){($_.CPU-$cpuPrev)*1000}else{0};",
+            "$cpu=if($cpuDelta -gt 0){[Math]::Round($cpuDelta/$cpuSpan*100,1)}else{0};",
             "$rss=[UInt64]$_.WorkingSet64;$vsz=[UInt64]$_.VirtualMemorySize64;",
             "$elapsed=if($_.StartTime){((Get-Date)-$_.StartTime).ToString()}else{''};",
-            "Write-Output ($_.Id+[char]9+''+[char]9+''+[char]9+''+[char]9+$cpu+[char]9+$pct+[char]9+[Math]::Round($rss/1024)+[char]9+[Math]::Round($vsz/1024)+[char]9+$elapsed+[char]9+$_.ProcessName+[char]9+$_.Path)",
+            // A numeric first operand keeps the whole `+` chain numeric in
+            // PowerShell, so the row must start as a string. `Get-Process`
+            // only lists live processes and Windows has no cheap per-process
+            // state, so every row reports running; Task Manager shows no
+            // state either.
+            "Write-Output (''+$_.Id+[char]9+''+[char]9+$user+[char]9+'R'+[char]9+$cpu+[char]9+$pct+[char]9+[Math]::Round($rss/1024)+[char]9+[Math]::Round($vsz/1024)+[char]9+$elapsed+[char]9+$_.ProcessName+[char]9+$_.Path)",
             "};"
         ));
     }
@@ -636,9 +807,18 @@ fn build_windows_sample_command(
         script.push_str(&docker_sample_command("Windows"));
     }
     script.push_str("Write-Output '===END===';");
-    // OpenSSH on Windows may start cmd.exe or PowerShell; invoking PowerShell
-    // explicitly keeps the sampler independent from the user's default shell.
-    format!("powershell -NoProfile -ExecutionPolicy Bypass -Command \"{script}\"\r\n")
+    // Keep quotes and variables intact through either cmd.exe or PowerShell. Encoding UTF-8
+    // instead of UTF-16 leaves the full probe below cmd.exe's 8191-character command limit.
+    use base64::Engine as _;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(script.as_bytes());
+    // One interpreter, one process start. The remote shell always has
+    // powershell; the local capture runner swaps in `pwsh` when installed so
+    // `-IncludeUserName` fills the user column without elevation (exec.rs).
+    // Encoding UTF-8 instead of UTF-16 leaves the full probe below cmd.exe's
+    // 8191-character command limit.
+    format!(
+        "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}'))))\"\r\n"
+    )
 }
 
 pub fn shell_init_command(os_type: &str) -> &'static str {
@@ -653,6 +833,7 @@ fn running_snapshot() -> ConnectionProfilerSnapshot {
         metrics: None,
         history: Vec::with_capacity(RESOURCE_HISTORY_CAPACITY),
         state: ProfilerState::Running,
+        failure: None,
     }
 }
 
@@ -681,6 +862,7 @@ async fn sample_loop(
     config: ResourceSamplingConfig,
     update_tx: Option<mpsc::Sender<()>>,
     mut stop_rx: oneshot::Receiver<()>,
+    refresh: Arc<Notify>,
 ) {
     let opened = tokio::select! {
         biased;
@@ -690,6 +872,7 @@ async fn sample_loop(
     let mut shell = match opened {
         Ok(shell) => shell,
         Err(_) => {
+            registry.record_failure(&connection_id, ProfilerFailure::OpenSession);
             registry.mark_degraded(&connection_id);
             record_and_emit(
                 &registry,
@@ -708,7 +891,9 @@ async fn sample_loop(
     let mut previous_sample: Option<PreviousResourceSample> = None;
     let mut consecutive_failures = 0_u32;
     let mut interval = tokio::time::interval(RESOURCE_SAMPLE_INTERVAL);
-    interval.tick().await;
+    // A Windows sample measures ten to sixteen seconds, longer than the
+    // interval. Catching up would run samples back to back forever.
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     loop {
         tokio::select! {
@@ -717,7 +902,12 @@ async fn sample_loop(
                 let _ = tokio::time::timeout(RESOURCE_SAMPLE_TIMEOUT, shell.close()).await;
                 break;
             }
-            _ = interval.tick() => {
+            _ = async {
+                tokio::select! {
+                    _ = interval.tick() => {}
+                    _ = refresh.notified() => interval.reset(),
+                }
+            } => {
                 if consecutive_failures >= RESOURCE_MAX_CONSECUTIVE_FAILURES {
                     registry.mark_degraded(&connection_id);
                     let timestamp_ms = now_ms();
@@ -759,6 +949,9 @@ async fn sample_loop(
                         let timestamp_ms = now_ms();
                         let mut metrics =
                             parse_resource_metrics(&output, previous_sample.as_ref(), timestamp_ms);
+                        if config.docker && matches!(metrics.docker.status, crate::ResourceDockerStatus::Unknown) {
+                            metrics.docker.status = crate::ResourceDockerStatus::Incomplete;
+                        }
                         if !system_info_sampled {
                             system_info_sampled = true;
                             if let Some(system_info) = metrics.system_info.clone() {
@@ -776,6 +969,7 @@ async fn sample_loop(
                             metrics.source,
                             MetricsSource::RttOnly | MetricsSource::Unsupported
                         ) {
+                            registry.record_failure(&connection_id, ProfilerFailure::NoMetrics);
                             consecutive_failures = consecutive_failures.saturating_add(1);
                         } else {
                             consecutive_failures = 0;
@@ -799,20 +993,26 @@ async fn sample_loop(
                         previous_sample = previous_sample_from_metrics(&metrics, &output);
                         record_and_emit(&registry, &update_tx, connection_id.clone(), metrics);
                     }
-                    Err(_) => {
+                    Err(error) => {
+                        let channel_reusable = matches!(error, ResourceSampleError::OutputLimit { channel_reusable: true });
+                        registry.record_failure(&connection_id, ProfilerFailure::ReadSample);
                         consecutive_failures = consecutive_failures.saturating_add(1);
+                        let mut failed_metrics = empty_metrics_with_cached_system_info(
+                            now_ms(), MetricsSource::Failed, cached_system_info.as_ref(),
+                        );
+                        if config.docker {
+                            failed_metrics.docker.status = match error {
+                                ResourceSampleError::OutputLimit { .. } => crate::ResourceDockerStatus::OutputLimit,
+                                ResourceSampleError::Failed(_) => crate::ResourceDockerStatus::Incomplete,
+                            };
+                        }
                         if consecutive_failures >= RESOURCE_MAX_CONSECUTIVE_FAILURES {
                             registry.mark_degraded(&connection_id);
-                            let timestamp_ms = now_ms();
                             record_and_emit(
                                 &registry,
                                 &update_tx,
                                 connection_id.clone(),
-                                empty_metrics_with_cached_system_info(
-                                    timestamp_ms,
-                                    MetricsSource::Unsupported,
-                                    cached_system_info.as_ref(),
-                                ),
+                                failed_metrics,
                             );
                             let _ = tokio::time::timeout(RESOURCE_SAMPLE_TIMEOUT, shell.close()).await;
                             break;
@@ -821,6 +1021,12 @@ async fn sample_loop(
                         // failure and then tries to reopen the persistent shell
                         // once. Without that update, the native UI can look
                         // inert until the profiler finally degrades.
+                        // Retire only this sampler's channel before acquiring its replacement.
+                        if channel_reusable {
+                            record_and_emit(&registry, &update_tx, connection_id.clone(), failed_metrics);
+                            continue;
+                        }
+                        let _ = tokio::time::timeout(RESOURCE_SAMPLE_TIMEOUT, shell.close()).await;
                         let reopened = tokio::select! {
                             biased;
                             _ = &mut stop_rx => {
@@ -836,11 +1042,7 @@ async fn sample_loop(
                             &registry,
                             &update_tx,
                             connection_id.clone(),
-                            empty_metrics_with_cached_system_info(
-                                now_ms(),
-                                MetricsSource::Failed,
-                                cached_system_info.as_ref(),
-                            ),
+                            failed_metrics,
                         );
                     }
                 }
@@ -906,70 +1108,71 @@ mod tests {
     use super::*;
     use crate::MetricsSource;
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn start_is_idempotent_while_running() {
-        let registry = ProfilerRegistry::new();
-
-        assert!(registry.start("conn-1"));
-        assert!(!registry.start("conn-1"));
-        assert_eq!(registry.state("conn-1"), Some(ProfilerState::Running));
+    fn native_disk_probe_reads_cumulative_byte_counters() {
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", METRICS_COMMAND_MACOS_DISK_IO])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let output = String::from_utf8(output.stdout).unwrap();
+        let metrics = parse_resource_metrics(&output, None, 1);
+        let baseline = previous_sample_from_metrics(&metrics, &output).unwrap();
+        assert!(baseline.disk_io.iter().any(|disk| disk.read_bytes > 0));
+        assert!(
+            baseline
+                .disk_io
+                .iter()
+                .all(|disk| disk.id.starts_with("0x"))
+        );
+        // Reusing the same counters at a later timestamp represents an idle disk.
+        let idle = parse_resource_metrics(&output, Some(&baseline), 1001);
+        assert_eq!(
+            (idle.disk_read_bytes_per_sec, idle.disk_write_bytes_per_sec),
+            (Some(0), Some(0))
+        );
     }
 
     #[test]
-    fn degraded_profiler_respawns_with_empty_history() {
-        let registry = ProfilerRegistry::new();
-        registry.start("conn-1");
-        registry.record_metrics(ProfilerUpdate {
-            connection_id: "conn-1".into(),
-            metrics: ResourceMetrics::empty(1, MetricsSource::Full),
-        });
-        registry.mark_degraded("conn-1");
-
-        assert!(registry.start("conn-1"));
-        assert_eq!(registry.state("conn-1"), Some(ProfilerState::Running));
-        assert!(registry.latest("conn-1").is_none());
-        assert!(registry.history("conn-1").is_empty());
-    }
-
-    #[test]
-    fn records_only_existing_profiler_updates() {
+    fn profiler_registry_records_registered_samples_and_resets_degraded_history() {
         let registry = ProfilerRegistry::new();
 
         assert!(!registry.record_metrics(ProfilerUpdate {
             connection_id: "missing".into(),
             metrics: ResourceMetrics::empty(1, MetricsSource::Full),
         }));
-
-        registry.start("conn-1");
+        assert!(registry.start("conn-1"));
+        assert!(!registry.start("conn-1"));
+        assert_eq!(registry.state("conn-1"), Some(ProfilerState::Running));
+        for timestamp_ms in 0..2 {
+            assert!(registry.record_metrics(ProfilerUpdate {
+                connection_id: "conn-1".into(),
+                metrics: ResourceMetrics::empty(timestamp_ms, MetricsSource::Full),
+            }));
+        }
         assert!(registry.record_metrics(ProfilerUpdate {
             connection_id: "conn-1".into(),
             metrics: ResourceMetrics::empty(2, MetricsSource::Partial),
         }));
         assert_eq!(
-            registry.latest("conn-1").map(|metrics| metrics.source),
-            Some(MetricsSource::Partial)
+            registry.latest("conn-1"),
+            Some(ResourceMetrics::empty(2, MetricsSource::Partial))
         );
-    }
-
-    #[test]
-    fn current_omits_history_for_lightweight_render_paths() {
-        let registry = ProfilerRegistry::new();
-        registry.start("conn-1");
-        for timestamp_ms in 0..3 {
-            registry.record_metrics(ProfilerUpdate {
-                connection_id: "conn-1".into(),
-                metrics: ResourceMetrics::empty(timestamp_ms, MetricsSource::Full),
-            });
-        }
-
         assert_eq!(
             registry.current("conn-1"),
             Some((
-                Some(ResourceMetrics::empty(2, MetricsSource::Full)),
+                Some(ResourceMetrics::empty(2, MetricsSource::Partial)),
                 ProfilerState::Running,
             ))
         );
         assert_eq!(registry.history("conn-1").len(), 3);
+        registry.mark_degraded("conn-1");
+
+        assert!(registry.start("conn-1"));
+        assert_eq!(registry.state("conn-1"), Some(ProfilerState::Running));
+        assert!(registry.latest("conn-1").is_none());
+        assert!(registry.history("conn-1").is_empty());
     }
 
     #[test]
@@ -1048,10 +1251,198 @@ mod tests {
                 docker: true,
             },
         );
-        assert!(docker_only.contains("===DOCKER==="));
-        assert!(!docker_only.contains("Win32_OperatingSystem"));
-        assert!(!docker_only.contains("===TOPPROCS==="));
-        assert!(!docker_only.contains("===PORTS==="));
+        use base64::Engine as _;
+        let encoded = docker_only
+            .split_once("FromBase64String('")
+            .unwrap()
+            .1
+            .split_once('\'')
+            .unwrap()
+            .0;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        let script = String::from_utf8(bytes).unwrap();
+        assert!(script.contains("===DOCKER==="));
+        assert!(script.contains("{{json `Image`}}:{{json .Config.Image}}"));
+        assert!(!script.contains("Win32_OperatingSystem"));
+        assert!(!script.contains("===TOPPROCS==="));
+        assert!(!script.contains("===PORTS==="));
+        assert!(
+            build_sample_command("Windows").len() <= 8191,
+            "cmd.exe must accept the full probe"
+        );
+        let full = build_sample_command("Windows");
+        let encoded = full
+            .split_once("FromBase64String('")
+            .unwrap()
+            .1
+            .split_once('\'')
+            .unwrap()
+            .0;
+        let full_script = String::from_utf8(
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .unwrap(),
+        )
+        .unwrap();
+        // A metrics section ends at the next `===MARKER===` line, so the
+        // CPU_DIRECT section must be emitted before TOPPROCS; a marker nested
+        // between the TOPPROCS marker and its rows empties the process table.
+        let cpu_direct = full_script.find("===CPU_DIRECT===").unwrap();
+        let topprocs = full_script.find("===TOPPROCS===").unwrap();
+        assert!(
+            cpu_direct < topprocs,
+            "CPU_DIRECT must precede TOPPROCS in the generated script"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(windows),
+        ignore = "Requires pwsh; run explicitly on non-Windows hosts"
+    )]
+    fn windows_gpu_probe_distinguishes_measured_and_unavailable_utilization() {
+        use base64::Engine as _;
+        let command = build_sample_command_for(
+            "Windows",
+            ResourceSamplingConfig {
+                system: false,
+                gpu: true,
+                processes: false,
+                docker: false,
+            },
+        );
+        let encoded = command
+            .split_once("FromBase64String('")
+            .unwrap()
+            .1
+            .split_once('\'')
+            .unwrap()
+            .0;
+        let script = String::from_utf8(
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .unwrap(),
+        )
+        .unwrap();
+        for (counter, expected) in [
+            (
+                "[pscustomobject]@{CounterSamples=@([pscustomobject]@{InstanceName='pid_42_phys_0_eng_0';CookedValue=42.5})}",
+                Some(42.5),
+            ),
+            ("throw 'Counter unavailable'", None),
+        ] {
+            let fixture = format!(
+                r#"
+function Get-CimInstance {{
+    param($ClassName, $Property)
+    if ($ClassName -eq 'Win32_VideoController') {{
+        [pscustomobject]@{{Name='Fixture GPU';AdapterRAM=1073741824}}
+    }} else {{
+        [pscustomobject]@{{Name='phys_0';DedicatedUsage=268435456}}
+    }}
+}}
+function Get-Counter {{ {counter} }}
+{script}
+"#
+            );
+            let output =
+                std::process::Command::new(if cfg!(windows) { "powershell" } else { "pwsh" })
+                    .args(["-NoProfile", "-NonInteractive", "-Command", &fixture])
+                    .output()
+                    .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let gpus = crate::metrics::parse_gpus(&String::from_utf8(output.stdout).unwrap());
+            assert_eq!(gpus.len(), 1);
+            assert_eq!(gpus[0].name, "Fixture GPU");
+            assert_eq!(gpus[0].utilization_percent, expected);
+            assert_eq!(gpus[0].memory_used, Some(268435456));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linux_field_filters_preserve_consumed_counters() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        for (section, args, input, expected) in [
+            (
+                "STAT",
+                vec![],
+                "cpu 10 20 30 40 50 60 70 80 900 1000\ncpu0 1 2 3 4 5 6 7 8 90 100\nintr 123\n",
+                "cpu 10 20 30 40 50 60 70 80\ncpu0 1 2 3 4 5 6 7 8\n",
+            ),
+            (
+                "LOADAVG",
+                vec![],
+                "0.25 0.50 0.75 2/500 12345\n",
+                "0.25 0.50 0.75\n",
+            ),
+            (
+                "NETDEV",
+                vec!["-F:"],
+                concat!(
+                    "Inter-| Receive | Transmit\n",
+                    " eth0: 100 1 2 3 4 5 6 7 200 8 9 10 11 12 13 14\n",
+                    " lo: 300 0 0 0 0 0 0 0 400\n",
+                    " veth123: 300 0 0 0 0 0 0 0 400\n",
+                    " docker0: 300 0 0 0 0 0 0 0 400\n",
+                    " br-123: 300 0 0 0 0 0 0 0 400\n",
+                    " virbr0: 300 0 0 0 0 0 0 0 400\n",
+                    " cni0: 300 0 0 0 0 0 0 0 400\n",
+                    " flannel.1: 300 0 0 0 0 0 0 0 400\n",
+                    " wlan0: 9007199254740993 0 0 0 0 0 0 0 8007199254740993\n",
+                ),
+                "eth0: 100 0 0 0 0 0 0 0 200\nwlan0: 9007199254740993 0 0 0 0 0 0 0 8007199254740993\n",
+            ),
+            (
+                "DISKS",
+                vec![],
+                concat!(
+                    "Filesystem 1024-blocks Used Available Capacity Mounted on\n",
+                    "/dev/vda1 41943040 10485760 31457280 25% /\n",
+                    "/dev/vdb1 8589934592 4294967296 4294967296 50% /data\n",
+                    "tmpfs 2097152 0 2097152 0% /run\n",
+                ),
+                "/\t10737418240\t42949672960\t25\n/data\t4398046511104\t8796093022208\t50\n",
+            ),
+        ] {
+            let marker = format!("echo '==={section}==='; ");
+            let command = METRICS_COMMAND_LINUX_SYSTEM.split_once(&marker).unwrap().1;
+            let program = command
+                .split_once('\'')
+                .unwrap()
+                .1
+                .split_once('\'')
+                .unwrap()
+                .0;
+            let mut child = Command::new("awk")
+                .args(args)
+                .arg(program)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(input.as_bytes())
+                .unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success());
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                expected,
+                "{section}"
+            );
+        }
     }
 
     #[cfg(unix)]
@@ -1104,9 +1495,15 @@ mod tests {
 
         assert_eq!(registry.state("conn-1"), Some(ProfilerState::Degraded));
         assert_eq!(
+            registry.failure("conn-1"),
+            Some(ProfilerFailure::OpenSession)
+        );
+        assert_eq!(
             registry.latest("conn-1").map(|metrics| metrics.source),
             Some(MetricsSource::RttOnly)
         );
+        registry.start("conn-1");
+        assert_eq!(registry.failure("conn-1"), None);
     }
 
     #[test]
@@ -1128,6 +1525,241 @@ mod tests {
     struct FailingSampler;
 
     #[tokio::test]
+    async fn refresh_reuses_shell_and_preserves_samples_until_replacement_arrives() {
+        let registry = ProfilerRegistry::new();
+        let (requests, mut samples) = mpsc::unbounded_channel();
+        let (updates, mut updated) = mpsc::channel(1);
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        registry.start_with_sampler(
+            "conn-1",
+            Arc::new(ControlledSampler {
+                requests,
+                opens: opens.clone(),
+            }),
+            "Darwin",
+            Some(updates),
+        );
+
+        for (index, cpu) in [12.5, 37.5, 62.5].into_iter().enumerate() {
+            let response = tokio::time::timeout(Duration::from_secs(1), samples.recv())
+                .await
+                .expect("initial and requested samples must not wait for the periodic tick")
+                .expect("sampler must stay alive");
+            if index == 1 {
+                assert_eq!(registry.latest("conn-1").unwrap().cpu_percent, Some(12.5));
+                assert_eq!(
+                    registry
+                        .history("conn-1")
+                        .iter()
+                        .map(|sample| sample.cpu_percent)
+                        .collect::<Vec<_>>(),
+                    vec![Some(12.5)],
+                );
+                // Requests during the blocked read must produce just one follow-up.
+                for _ in 0..3 {
+                    assert!(registry.request_refresh("conn-1"));
+                }
+            }
+            response
+                .send(Ok(format!("===CPU_DIRECT===\n{cpu}\n===END===")))
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(1), updated.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if index == 0 {
+                assert!(registry.request_refresh("conn-1"));
+            }
+        }
+        assert_eq!(
+            registry
+                .history("conn-1")
+                .iter()
+                .map(|sample| sample.cpu_percent)
+                .collect::<Vec<_>>(),
+            vec![Some(12.5), Some(37.5), Some(62.5)],
+        );
+        assert_eq!(registry.latest("conn-1").unwrap().cpu_percent, Some(62.5));
+        assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), samples.recv())
+                .await
+                .is_err()
+        );
+
+        // Manual refresh must leave periodic sampling active on the same shell.
+        let response = tokio::time::timeout(RESOURCE_SAMPLE_INTERVAL, samples.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        response
+            .send(Ok("===CPU_DIRECT===\n87.5\n===END===".into()))
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(1), updated.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(registry.latest("conn-1").unwrap().cpu_percent, Some(87.5));
+        assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 1);
+        registry.stop("conn-1");
+        assert!(!registry.request_refresh("conn-1"));
+    }
+
+    #[tokio::test]
+    async fn sampling_failures_identify_the_stage_and_clear_after_recovery() {
+        let registry = ProfilerRegistry::new();
+        let (requests, mut samples) = mpsc::unbounded_channel();
+        let (updates, mut updated) = mpsc::channel(1);
+        registry.start_with_sampler(
+            "failure-stages",
+            Arc::new(ControlledSampler {
+                requests,
+                opens: Default::default(),
+            }),
+            "Linux",
+            Some(updates),
+        );
+        for (output, failure, cpu) in [
+            (
+                Err(ResourceSampleError::Failed(
+                    "synthetic-private-error-content".into(),
+                )),
+                Some(ProfilerFailure::ReadSample),
+                None,
+            ),
+            (
+                Ok("===END===\n".into()),
+                Some(ProfilerFailure::NoMetrics),
+                None,
+            ),
+            (
+                Ok("===CPU_DIRECT===\n42.5\n===END===\n".into()),
+                None,
+                Some(42.5),
+            ),
+        ] {
+            let response = tokio::time::timeout(Duration::from_secs(1), samples.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            response.send(output).unwrap();
+            tokio::time::timeout(Duration::from_secs(1), updated.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let snapshot = registry.snapshot("failure-stages").unwrap();
+            assert_eq!(snapshot.failure, failure);
+            assert_eq!(snapshot.metrics.unwrap().cpu_percent, cpu);
+            assert_eq!(snapshot.state, ProfilerState::Running);
+            assert!(
+                !format!("{:?}", registry.snapshot("failure-stages"))
+                    .contains("synthetic-private-error-content")
+            );
+            registry.request_refresh("failure-stages");
+        }
+        registry.stop("failure-stages");
+    }
+
+    #[tokio::test]
+    async fn oversized_docker_samples_report_failure_and_recover() {
+        let registry = ProfilerRegistry::new();
+        let (requests, mut samples) = mpsc::unbounded_channel();
+        let (updates, mut updated) = mpsc::channel(1);
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        registry.start_with_sampler(
+            "docker-limit",
+            Arc::new(ControlledSampler {
+                requests,
+                opens: opens.clone(),
+            }),
+            "Linux",
+            Some(updates),
+        );
+        for (output, expected) in [
+            (
+                Err(ResourceSampleError::OutputLimit {
+                    channel_reusable: true,
+                }),
+                crate::ResourceDockerStatus::OutputLimit,
+            ),
+            (
+                Ok("===DOCKER===\n===DOCKER_END===\n===END===\n".into()),
+                crate::ResourceDockerStatus::Available,
+            ),
+        ] {
+            let response = tokio::time::timeout(Duration::from_secs(1), samples.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            response.send(output).unwrap();
+            tokio::time::timeout(Duration::from_secs(1), updated.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                registry
+                    .snapshot("docker-limit")
+                    .unwrap()
+                    .metrics
+                    .unwrap()
+                    .docker
+                    .status,
+                expected
+            );
+            registry.request_refresh("docker-limit");
+        }
+        registry.stop("docker-limit");
+        assert_eq!(
+            opens.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "a drained sample must reuse its channel"
+        );
+    }
+
+    struct ControlledSampler {
+        requests: mpsc::UnboundedSender<oneshot::Sender<Result<String, ResourceSampleError>>>,
+        opens: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl ResourceSampler for ControlledSampler {
+        fn open_shell<'a>(
+            &'a self,
+            _: &'a str,
+            _: Duration,
+        ) -> ResourceSamplerFuture<'a, Result<Box<dyn ResourceSampleShell>, String>> {
+            Box::pin(async move {
+                self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(Box::new(ControlledShell(self.requests.clone()))
+                    as Box<dyn ResourceSampleShell>)
+            })
+        }
+    }
+
+    struct ControlledShell(
+        mpsc::UnboundedSender<oneshot::Sender<Result<String, ResourceSampleError>>>,
+    );
+
+    impl ResourceSampleShell for ControlledShell {
+        fn sample_until<'a>(
+            &'a mut self,
+            _: &'a str,
+            _: &'a str,
+            _: Duration,
+            _: usize,
+        ) -> ResourceSamplerFuture<'a, Result<String, ResourceSampleError>> {
+            Box::pin(async move {
+                let (tx, rx) = oneshot::channel();
+                self.0.send(tx).unwrap();
+                rx.await.unwrap()
+            })
+        }
+
+        fn close<'a>(&'a mut self) -> ResourceSamplerFuture<'a, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
     async fn stopping_cancels_in_flight_open_and_sample_and_releases_the_owner() {
         for block_open in [true, false] {
             let registry = ProfilerRegistry::new();
@@ -1142,12 +1774,11 @@ mod tests {
             });
             let owner = Arc::downgrade(&sampler);
             registry.start_with_sampler("conn-1", sampler, "Linux", None);
-            tokio::time::timeout(
-                RESOURCE_SAMPLE_INTERVAL + Duration::from_secs(2),
-                entered.notified(),
-            )
-            .await
-            .expect("sampler must enter the blocked operation");
+            tokio::time::timeout(Duration::from_secs(1), entered.notified())
+                .await
+                .expect(
+                    "sampler must enter the blocked operation without waiting for a periodic tick",
+                );
             registry.stop("conn-1");
             tokio::time::timeout(Duration::from_secs(1), dropped_rx)
                 .await
@@ -1206,7 +1837,7 @@ mod tests {
             _: &'a str,
             _: Duration,
             _: usize,
-        ) -> ResourceSamplerFuture<'a, Result<String, String>> {
+        ) -> ResourceSamplerFuture<'a, Result<String, ResourceSampleError>> {
             Box::pin(async move {
                 self.entered.notify_one();
                 std::future::pending().await

@@ -1,5 +1,36 @@
 {
   "ssh": {
+    "x11": {
+      "accepted": "X11 전달이 승인됨",
+      "accepted_description": "SSH 서버가 이 터미널의 X11 전달을 승인했습니다. 원격 DISPLAY는 서버가 할당합니다.",
+      "unavailable": "X11 전달을 사용할 수 없음",
+      "local_display_unavailable": "유효한 로컬 표시 주소를 찾지 못했습니다. 로컬 X 서버를 시작하고 DISPLAY를 설정한 후 OxideTerm을 시작하세요.",
+      "local_authorization_unavailable": "로컬 X11 인증을 준비하지 못했습니다. XAUTHORITY, 인증 파일 및 xauth 사용 가능 여부를 확인하세요.",
+      "server_rejected": "SSH 서버가 X11 전달을 거부했습니다. 서버의 전달 정책과 xauth 설치 여부를 확인하세요.",
+      "request_timed_out": "SSH 서버가 X11 전달 요청에 제시간에 응답하지 않았습니다.",
+      "channel_unavailable": "SSH 채널에서 X11 전달 협상을 완료하지 못했습니다.",
+      "windows_requirement": "Windows에는 실행 중인 로컬 X 서버가 필요합니다. DISPLAY를 해당 주소로 설정한 후 OxideTerm을 시작하세요. 원격 DISPLAY는 SSH 서버가 별도로 할당합니다."
+    },
+    "fido": {
+      "touch_title": "보안 키",
+      "touch_instructions": "보안 키를 터치하거나 기기에서 인증을 완료하세요.",
+      "pin_title": "보안 키 PIN",
+      "pin_instructions": "보안 키의 PIN을 입력하세요. 저장되지 않습니다.",
+      "pin_retry": "PIN이 올바르지 않습니다. 확인한 후 다시 시도하세요.",
+      "pin_label": "PIN",
+      "errors": {
+        "unavailable": "이 SSH 키를 사용하려면 FIDO Security Key 플러그인을 설치하고 활성화하세요.",
+        "cancelled": "보안 키 인증이 취소되었습니다.",
+        "timeout": "보안 키 인증 시간이 초과되었습니다.",
+        "invalid_request": "보안 키 서명 요청이 유효하지 않습니다.",
+        "incompatible": "보안 키 플러그인의 프로토콜이 호환되지 않습니다.",
+        "no_device": "FIDO 보안 키를 찾을 수 없습니다. 기기를 연결하고 다시 시도하세요.",
+        "credential_not_found": "연결된 보안 키에서 이 SSH 자격 증명을 찾을 수 없습니다.",
+        "pin_blocked": "PIN이 잠겼습니다. 기기 제조사의 복구 지침을 따르세요.",
+        "device_failure": "보안 키 작업에 실패했습니다.",
+        "invalid_signature": "보안 키의 서명을 검증할 수 없습니다."
+      }
+    },
     "form": {
       "title": "새 연결",
       "subtitle": "터미널, SFTP, 포트 포워딩, 원격 파일 편집에 사용할 SSH 호스트를 설정합니다.",
@@ -20,6 +51,9 @@
       "password": "비밀번호",
       "use_empty_password": "빈 비밀번호 사용",
       "save_password": "비밀번호를 키체인에 저장",
+      "save_credentials_after_login": "로그인 성공 후 인증 정보 저장",
+      "credentials_saved": "인증 정보가 저장되었습니다",
+      "save_credentials_failed": "인증 정보를 저장하지 못했습니다",
       "group": "그룹",
       "notes": "메모",
       "notes_placeholder": "이 연결에 대한 선택적 정보 추가",
@@ -129,6 +163,9 @@
       "gssapi_delegation_warning": "신뢰할 수 있는 서버에만 위임하세요. 원격 호스트가 위임된 자격 증명으로 다른 Kerberos 서비스에 접근할 수 있습니다.",
       "post_connect_command": "연결 후 실행",
       "post_connect_command_hint": "선택 사항입니다. 대화형 셸이 열린 뒤 한 번 실행됩니다.",
+      "pre_connect_command": "연결 전 실행 (이 기기에서만)",
+      "pre_connect_command_placeholder": "~/.config/vpn/up.sh",
+      "pre_connect_command_hint": "선택 사항입니다. 연결이 시작되기 전에 로컬 기본 셸에서 실행되며, 종료 코드가 0이 아니면 연결을 중단합니다.",
       "post_connect_command_placeholder": "cd /srv/app",
       "proxy_command_enable": "ProxyCommand 사용",
       "proxy_command": "ProxyCommand",
@@ -170,7 +207,9 @@
       "ssh_algorithms_negotiation_order_hint": "목록 순서는 SSH 협상 중 클라이언트가 사용하는 우선순위입니다.",
       "save": "저장",
       "save_and_connect": "저장 후 연결",
-      "runtime_node_missing": "실행 중인 SSH 노드를 더 이상 사용할 수 없습니다"
+      "runtime_node_missing": "실행 중인 SSH 노드를 더 이상 사용할 수 없습니다",
+      "open_sftp_on_connect": "연결 시 SFTP 패널 열기",
+      "open_sftp_on_connect_hint": "이 연결의 터미널을 열 때 SFTP 브라우저도 함께 엽니다. Ctrl 키를 누른 채 \"연결\" 또는 \"새 터미널\"을 클릭하면 이번에만 강제로 엽니다."
     },
     "auth": {
       "password": "비밀번호",
@@ -198,15 +237,17 @@
       "expected_fingerprint": "예상 지문",
       "actual_fingerprint": "실제 지문",
       "cancelled": "SSH 호스트 키 확인이 취소되었습니다.",
-      "changed_requires_remove": "변경된 호스트 키는 저장된 키를 제거할 때까지 차단됩니다.",
       "actions": {
         "cancel": "취소",
         "trust_once": "이번만 신뢰",
         "trust_save": "신뢰하고 저장",
-        "remove_saved": "저장된 키 제거"
+        "replace_saved": "키 교체 후 연결"
       }
     },
     "kbi": {
+      "save_password_after_login": "로그인 성공 후 비밀번호 저장",
+      "password_saved": "SSH 비밀번호가 저장되었습니다",
+      "save_password_failed": "SSH 비밀번호를 저장할 수 없습니다. 연결은 유지됩니다.",
       "title": "키보드 대화형 인증",
       "continue": "계속",
       "cancelled": "키보드 대화형 인증이 취소되었습니다."

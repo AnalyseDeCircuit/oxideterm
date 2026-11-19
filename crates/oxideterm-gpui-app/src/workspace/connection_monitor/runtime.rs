@@ -1,6 +1,7 @@
 // Hallmark · pre-emit critique: P4 H5 E5 S5 R5 V5
 // Hallmark · macrostructure: Asymmetric Operations Bento · genre: modern-minimal · tone: technical and restrained
 use super::*;
+use oxideterm_connection_monitor::ConnectionPoolMonitorStats;
 
 const RUNTIME_CONTENT_PADDING: f32 = 20.0;
 const RUNTIME_PRIMARY_PANEL_MIN_WIDTH: f32 = 440.0;
@@ -31,14 +32,6 @@ fn connection_runtime_attention_rank(state: &ConnectionPoolEntryState) -> usize 
         ConnectionPoolEntryState::LinkDown | ConnectionPoolEntryState::Error(_) => 0,
         ConnectionPoolEntryState::Reconnecting => 1,
         _ => 2,
-    }
-}
-
-fn connection_runtime_pool_usage(total: usize, capacity: usize) -> f32 {
-    if capacity == 0 {
-        0.0
-    } else {
-        (total as f32 / capacity as f32).clamp(0.0, 1.0)
     }
 }
 
@@ -279,7 +272,8 @@ impl WorkspaceApp {
             .child(
                 div()
                     .w_full()
-                    .p(px(RUNTIME_CONTENT_PADDING))
+                    .px(px(self.tokens.metrics.settings_content_padding))
+                    .py(px(RUNTIME_CONTENT_PADDING))
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -337,8 +331,6 @@ impl WorkspaceApp {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let has_background = self.background_surface_active("runtime");
-        let pool_capacity = stats.pool_capacity;
-        let pool_usage = connection_runtime_pool_usage(stats.total_connections, pool_capacity);
         let timeout_minutes = stats.idle_timeout_secs.saturating_add(59) / 60;
         let timeout_label = if stats.idle_timeout_secs == 0 {
             self.i18n.t("connections.monitor.idle_timeout_never")
@@ -375,48 +367,19 @@ impl WorkspaceApp {
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap_2()
-                    .child(
-                        oxideterm_gpui_ui::monospace_datum(
-                            &self.tokens,
-                            stats.total_connections.to_string(),
-                            Some(settings_mono_font_family(self.settings_store.settings())),
-                            oxideterm_gpui_ui::MonospaceDatumOptions::new(
-                                oxideterm_gpui_ui::MonospaceDatumTone::Primary,
-                            )
-                            .text_size(30.0)
-                            .strong(),
+                div().flex().items_baseline().gap_2().child(
+                    oxideterm_gpui_ui::monospace_datum(
+                        &self.tokens,
+                        stats.total_connections.to_string(),
+                        Some(settings_mono_font_family(self.settings_store.settings())),
+                        oxideterm_gpui_ui::MonospaceDatumOptions::new(
+                            oxideterm_gpui_ui::MonospaceDatumTone::Primary,
                         )
-                        .text_color(rgb(theme.text_heading)),
+                        .text_size(30.0)
+                        .strong(),
                     )
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_sm))
-                            .text_color(rgb(theme.text_muted))
-                            .child(
-                                self.i18n
-                                    .t("connections.monitor.capacity")
-                                    .replace("{{capacity}}", &pool_capacity.to_string()),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .h(px(6.0))
-                    .rounded_full()
-                    .overflow_hidden()
-                    .bg(rgb(theme.bg_hover))
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(pool_usage))
-                            .rounded_full()
-                            .bg(rgb(theme.accent)),
-                    ),
+                    .text_color(rgb(theme.text_heading)),
+                ),
             )
             .child(
                 div()
@@ -513,7 +476,7 @@ impl WorkspaceApp {
     fn render_connection_runtime_consumer_panel(
         &self,
         stats: &ConnectionPoolMonitorStats,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let has_background = self.background_surface_active("runtime");
         self.connection_runtime_panel(has_background)
@@ -545,6 +508,13 @@ impl WorkspaceApp {
                 self.i18n.t("connections.monitor.forwards"),
                 stats.total_forwards,
                 LucideIcon::ArrowLeftRight,
+                MONITOR_BLUE,
+                true,
+            ))
+            .child(self.render_connection_runtime_consumer_row(
+                self.i18n.t("connections.monitor.ide"),
+                self.ide_workspace.read(cx).open_project_count(cx),
+                LucideIcon::Code2,
                 MONITOR_BLUE,
                 true,
             ))

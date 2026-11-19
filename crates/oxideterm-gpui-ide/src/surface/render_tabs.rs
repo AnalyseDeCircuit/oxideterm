@@ -14,11 +14,14 @@ fn tab_scroll_viewport(scroll_handle: &ScrollHandle) -> gpui::Stateful<gpui::Div
 
 impl IdeSurface {
     fn render_editor_area(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.sync_tab_render_caches(cx);
         let editor_content = div()
+            .debug_selector(|| "ide-editor-content".into())
             .relative()
             .flex_1()
             .min_h_0()
             .child(match self.active_editor() {
+                Some(_) if self.is_markdown_preview() => self.render_markdown_preview(cx),
                 Some(editor) => editor.into_any_element(),
                 None if self
                     .workspace
@@ -27,10 +30,22 @@ impl IdeSurface {
                 {
                     self.render_loading_file()
                 }
+                None if let Some(error) = self
+                    .workspace
+                    .active_tab()
+                    .and_then(|tab| self.file_open_errors.get(&tab)) =>
+                {
+                    oxideterm_gpui_ui::error_state(
+                        &self.tokens,
+                        self.icon("lucide/triangle-alert.svg", 32.0, self.tokens.ui.warning),
+                        self.file_error_message(error),
+                        None,
+                        None,
+                    )
+                    .debug_selector(|| "ide-file-open-error".into())
+                    .into_any_element()
+                }
                 None => self.render_empty_editor(cx),
-            })
-            .when(self.editor_search.open, |this| {
-                this.child(self.render_editor_search_bar(cx))
             });
 
         div()
@@ -206,11 +221,25 @@ impl IdeSurface {
             .border_b_1()
             .border_color(rgb(self.tokens.ui.border))
             .bg(self.ide_bg(self.tokens.ui.bg, IDE_BG_HALF_ALPHA))
-            .child(scroll_viewport)
+            .flex()
+            .items_center()
             .child(
-                Scrollbar::new(&self.tab_scroll_handle)
-                    .id("ide-tabs-horizontal-scrollbar")
-                    .axis(ScrollbarAxis::Horizontal),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    .child(scroll_viewport)
+                    .child(
+                        Scrollbar::new(&self.tab_scroll_handle)
+                            .id("ide-tabs-horizontal-scrollbar")
+                            .axis(ScrollbarAxis::Horizontal),
+                    ),
+            )
+            .when(
+                self.active_markdown_tab().is_some() && self.active_editor().is_some(),
+                |row| row.child(self.render_markdown_toggle(cx)),
             )
             .into_any_element()
     }
@@ -238,45 +267,37 @@ impl IdeSurface {
             .map(|tab| tab.is_pinned)
             .unwrap_or(false);
 
-        // Tauri `IdeEditorTabs.tsx` uses a fixed z-50 elevated menu with
-        // min-w-[140px], rounded-md, py-1, and two text-xs actions.
-        let popup = div()
-            .w(px(IDE_TAB_CONTEXT_MENU_WIDTH))
-            .py(px(IDE_TAB_CONTEXT_MENU_PADDING_Y))
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(rgb(self.tokens.ui.border))
-            .bg(rgb(self.tokens.ui.bg_elevated))
-            .shadow_lg()
-            .child(self.render_tab_context_menu_item(
-                "lucide/pin.svg",
-                if pinned {
-                    self.labels.unpin_tab.clone()
-                } else {
-                    self.labels.pin_tab.clone()
-                },
-                cx.listener(move |this, _event, _window, cx| {
-                    this.toggle_tab_pin(menu.tab_id, cx);
-                    this.tab_context_menu = None;
-                    cx.stop_propagation();
-                }),
-            ))
-            .child(self.render_tab_context_menu_item(
-                "lucide/x.svg",
-                self.labels.close_tab.clone(),
-                cx.listener(move |this, _event, _window, cx| {
-                    this.close_tab(menu.tab_id, cx);
-                    this.tab_context_menu = None;
-                    cx.stop_propagation();
-                }),
-            ))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_this, _event, _window, cx| {
-                    cx.stop_propagation();
-                }),
-            )
-            .into_any_element();
+        let popup = context_menu_event_boundary(
+            context_menu_content(&self.tokens)
+                .w(px(IDE_TAB_CONTEXT_MENU_WIDTH))
+                .min_w_0()
+                .child(self.render_tab_context_menu_item(
+                    "lucide/pin.svg",
+                    if pinned {
+                        self.labels.unpin_tab.clone()
+                    } else {
+                        self.labels.pin_tab.clone()
+                    },
+                    false,
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.toggle_tab_pin(menu.tab_id, cx);
+                        this.tab_context_menu = None;
+                        cx.stop_propagation();
+                    }),
+                ))
+                .child(context_menu_separator(&self.tokens))
+                .child(self.render_tab_context_menu_item(
+                    "lucide/x.svg",
+                    self.labels.close_tab.clone(),
+                    true,
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.close_tab(menu.tab_id, cx);
+                        this.tab_context_menu = None;
+                        cx.stop_propagation();
+                    }),
+                )),
+        )
+        .into_any_element();
 
         popover_backdrop()
             .on_mouse_down(
@@ -301,7 +322,13 @@ impl IdeSurface {
                         .anchor(Anchor::TopLeft)
                         .position(gpui::point(px(x), px(y)))
                         .position_mode(AnchoredPositionMode::Window)
-                        .child(popup),
+                        .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                            &self.tokens,
+                            "ide-context-menu-motion",
+                            div().child(popup),
+                            -4.0,
+                            gpui::point(0.0, 0.0),
+                        )),
                 )
                 .with_priority(IDE_TAB_CONTEXT_MENU_Z),
             )
@@ -312,23 +339,16 @@ impl IdeSurface {
         &self,
         icon: &'static str,
         label: String,
+        danger: bool,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        div()
-            .h(px(IDE_TAB_CONTEXT_MENU_ITEM_HEIGHT))
-            .w_full()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .text_size(px(self.tokens.metrics.ui_text_xs))
-            .text_color(rgb(self.tokens.ui.text))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(self.tokens.ui.bg_hover)))
-            .child(self.icon(icon, 12.0, self.tokens.ui.text))
-            .child(div().truncate().child(label))
-            .on_mouse_down(MouseButton::Left, listener)
-            .into_any_element()
+        context_menu_action(
+            context_menu_item_with_icon(&self.tokens, icon, label, danger, false).w_full(),
+            false,
+            false,
+            listener,
+        )
+        .into_any_element()
     }
 
     fn open_tree_context_menu(
@@ -340,6 +360,9 @@ impl IdeSurface {
         cx: &mut Context<Self>,
     ) {
         self.tab_context_menu = None;
+        if !self.workspace.file_tree().selection().contains(&location) {
+            let _ = self.workspace.select_tree_entry(Some(location.clone()));
+        }
         self.tree_context_menu = Some(TreeContextMenu {
             location,
             is_directory,
@@ -366,16 +389,14 @@ impl IdeSurface {
             .min(f32::from(viewport.height) - IDE_TREE_CONTEXT_MENU_MAX_HEIGHT - 8.0)
             .max(8.0);
         let remote_disabled = !self.remote_actions_ready();
+        let multiple = self.workspace.file_tree().selection().len() > 1;
         let paste_disabled = remote_disabled || self.tree_clipboard.is_none();
 
-        let popup = div()
-            .w(px(IDE_TREE_CONTEXT_MENU_WIDTH))
-            .py(px(IDE_TREE_CONTEXT_MENU_PADDING_Y))
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(rgb(self.tokens.ui.border))
-            .bg(rgb(self.tokens.ui.bg))
-            .shadow_lg()
+        let popup = context_menu_event_boundary(
+            context_menu_content(&self.tokens)
+                .w(px(IDE_TREE_CONTEXT_MENU_WIDTH))
+                .min_w_0(),
+        )
             .child(self.render_tree_context_menu_item(
                 "lucide/file-plus.svg",
                 self.labels.context_new_file.clone(),
@@ -428,7 +449,7 @@ impl IdeSurface {
                 self.labels.context_rename.clone(),
                 Some("F2"),
                 false,
-                remote_disabled,
+                remote_disabled || multiple,
                 cx.listener({
                     let location = menu.location.clone();
                     let name = menu.name.clone();
@@ -509,7 +530,7 @@ impl IdeSurface {
                 }),
             ))
             .child(self.render_tree_context_menu_item(
-                "lucide/clipboard-paste.svg",
+                "lucide/file-text.svg",
                 self.labels.context_paste.clone(),
                 None,
                 false,
@@ -532,7 +553,15 @@ impl IdeSurface {
                 false,
                 false,
                 cx.listener({
-                    let path = location_path(menu.location);
+                    let path = self
+                        .workspace
+                        .file_tree()
+                        .selection()
+                        .iter()
+                        .cloned()
+                        .map(location_path)
+                        .collect::<Vec<_>>()
+                        .join("\n");
                     move |this, _event, _window, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
                         this.tree_context_menu = None;
@@ -541,8 +570,6 @@ impl IdeSurface {
                     }
                 }),
             ))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .into_any_element();
 
         popover_backdrop()
@@ -568,7 +595,13 @@ impl IdeSurface {
                         .anchor(Anchor::TopLeft)
                         .position(gpui::point(px(x), px(y)))
                         .position_mode(AnchoredPositionMode::Window)
-                        .child(popup),
+                        .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                            &self.tokens,
+                            "ide-context-menu-motion",
+                            div().child(popup),
+                            -4.0,
+                            gpui::point(0.0, 0.0),
+                        )),
                 )
                 .with_priority(IDE_TREE_CONTEXT_MENU_Z),
             )
@@ -584,57 +617,24 @@ impl IdeSurface {
         disabled: bool,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let text_color = if danger {
-            TAILWIND_RED_400
-        } else {
-            self.tokens.ui.text
-        };
-        let hover_bg = if danger {
-            rgba((TAILWIND_RED_500 << 8) | IDE_TREE_CONTEXT_MENU_DANGER_BG_ALPHA)
-        } else {
-            rgb(self.tokens.ui.bg_hover)
-        };
-        div()
-            .h(px(IDE_TREE_CONTEXT_MENU_ITEM_HEIGHT))
-            .w_full()
-            .flex()
-            .items_center()
-            .px_3()
-            .text_size(px(self.tokens.metrics.ui_text_xs))
-            .text_color(rgb(text_color))
-            .opacity(if disabled { 0.5 } else { 1.0 })
-            .when(!disabled, |this| {
-                this.cursor_pointer().hover(move |style| style.bg(hover_bg))
-            })
-            .child(
-                svg()
-                    .path(icon)
-                    .size(px(12.0))
-                    .text_color(rgba((text_color << 8) | IDE_TREE_CONTEXT_MENU_ICON_ALPHA)),
+        let row = if let Some(shortcut) = shortcut {
+            context_menu_item_with_icon_and_shortcut(
+                &self.tokens,
+                icon,
+                label,
+                context_menu_shortcut(&self.tokens, shortcut),
+                danger,
+                disabled,
             )
-            .child(div().w(px(8.0)))
-            .child(div().flex_1().min_w_0().truncate().child(label))
-            .when_some(shortcut, |this, shortcut| {
-                this.child(
-                    div()
-                        .ml_4()
-                        .text_size(px(IDE_TREE_CONTEXT_MENU_SHORTCUT_SIZE))
-                        .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x99))
-                        .child(shortcut),
-                )
-            })
-            .when(!disabled, |this| {
-                this.on_mouse_down(MouseButton::Left, listener)
-            })
-            .into_any_element()
+        } else {
+            context_menu_item_with_icon(&self.tokens, icon, label, danger, disabled)
+        }
+        .w_full();
+        context_menu_action(row, disabled, false, listener).into_any_element()
     }
 
     fn render_tree_context_menu_divider(&self) -> AnyElement {
-        div()
-            .h(px(1.0))
-            .my(px(IDE_TREE_CONTEXT_MENU_PADDING_Y))
-            .bg(rgb(self.tokens.ui.border))
-            .into_any_element()
+        context_menu_separator(&self.tokens).into_any_element()
     }
 
     fn render_empty_editor(&self, _cx: &mut Context<Self>) -> AnyElement {

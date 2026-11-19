@@ -16,6 +16,8 @@ target/
 
 # Build artifacts
 dist/
+/result
+/result-*
 *.o
 *.a
 *.dylib
@@ -43,3 +45,9 @@ docs/remote-agent-terminal-awareness-design.md
 # Local implementation plans
 .planning/
 docs/development/benchmarks/mixed-text-2026-09-11.md
+docs/media/social/
+docs/development/kitty-graphics-compatibility.md
+.agents/skills/hallmark/*
+# Local agent skills
+/.agents/skills/impeccable/
+/skills-lock.json

@@ -11,10 +11,42 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{CompiledTriggerSet, TerminalTriggerDispatch};
 
-const MAX_LOGICAL_LINE_BYTES: usize = 16 * 1024;
+pub const MAX_LOGICAL_LINE_BYTES: usize = 16 * 1024;
 const RETAINED_LOGICAL_LINE_BYTES: usize = 8 * 1024;
 const MAX_RETAINED_MATCH_RANGES: usize = 512;
 const MAX_PENDING_MATCHES: usize = 128;
+
+// In validated UTF-8, controls are either single-byte ASCII or begin with C2
+// (U+0080..U+009F). Stopping at C2 also keeps each span on a code point boundary.
+fn plain_text_prefix(text: &str) -> usize {
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    const SPACE_TEST: u64 = 0x6060_6060_6060_6060;
+    const ONE: u64 = 0x0101_0101_0101_0101;
+    const DEL: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    const C2: u64 = 0xc2c2_c2c2_c2c2_c2c2;
+
+    let bytes = text.as_bytes();
+    let (words, tail) = bytes.as_chunks::<8>();
+    let scalar = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .position(|&byte| byte < b' ' || matches!(byte, 0x7f | 0xc2))
+            .unwrap_or(bytes.len())
+    };
+    for (index, word) in words.iter().enumerate() {
+        let word = u64::from_ne_bytes(*word);
+        let del = word ^ DEL;
+        let c2 = word ^ C2;
+        let low = (word & !HIGH).wrapping_add(SPACE_TEST);
+        if !(low | word) & HIGH != 0
+            || del.wrapping_sub(ONE) & !del & HIGH != 0
+            || c2.wrapping_sub(ONE) & !c2 & HIGH != 0
+        {
+            return index * 8 + scalar(&bytes[index * 8..index * 8 + 8]);
+        }
+    }
+    words.len() * 8 + scalar(tail)
+}
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 enum ControlSequenceState {
@@ -124,6 +156,11 @@ pub struct TerminalTriggerStream {
 }
 
 impl TerminalTriggerStream {
+    /// A new shell keeps the rules but cannot complete matches from the old stream.
+    pub fn reset_stream(&mut self) {
+        *self = Self::new(self.rules.clone());
+    }
+
     pub fn new(rules: Arc<CompiledTriggerSet>) -> Self {
         let trigger_count = rules.len();
         Self {
@@ -167,6 +204,9 @@ impl TerminalTriggerStream {
         now: Instant,
         mut sink: impl FnMut(TriggerMatched),
     ) {
+        if !self.rules.has_output_triggers() {
+            return;
+        }
         if self.utf8_pending.is_empty() {
             if let Ok(decoded) = std::str::from_utf8(output) {
                 self.observe_at(decoded, now, sink);
@@ -185,11 +225,68 @@ impl TerminalTriggerStream {
     }
 
     #[doc(hidden)]
-    pub fn observe_at(&mut self, output: &str, now: Instant, mut sink: impl FnMut(TriggerMatched)) {
-        for character in output.chars() {
+    pub fn observe_at(
+        &mut self,
+        mut output: &str,
+        now: Instant,
+        mut sink: impl FnMut(TriggerMatched),
+    ) {
+        if !self.rules.has_output_triggers() {
+            return;
+        }
+        while !output.is_empty() {
+            if self.control_state == ControlSequenceState::Ground {
+                let first = output.as_bytes()[0];
+                if first >= b' ' && !matches!(first, 0x7f | 0xc2) {
+                    let end = plain_text_prefix(output);
+                    if self.pending_carriage_return {
+                        self.reset_line();
+                        self.pending_carriage_return = false;
+                    }
+                    self.append_plain_text(&output[..end], now, &mut sink);
+                    output = &output[end..];
+                    continue;
+                }
+            } else if self.control_state == ControlSequenceState::Csi {
+                let Some(end) = output
+                    .as_bytes()
+                    .iter()
+                    .position(|byte| matches!(byte, b'@'..=b'~'))
+                else {
+                    break;
+                };
+                self.control_state = ControlSequenceState::Ground;
+                output = &output[end + 1..];
+                continue;
+            }
+            let character = output.chars().next().unwrap();
             self.observe_character(character, now, &mut sink);
+            output = &output[character.len_utf8()..];
         }
         self.scan_current_line(now, false, &mut sink);
+    }
+
+    fn append_plain_text(
+        &mut self,
+        mut span: &str,
+        now: Instant,
+        sink: &mut impl FnMut(TriggerMatched),
+    ) {
+        while !span.is_empty() {
+            let mut end = span
+                .len()
+                .min(MAX_LOGICAL_LINE_BYTES + 1 - self.current_line.len());
+            // Scan at exactly the same code point that would first exceed the limit.
+            while !span.is_char_boundary(end) {
+                end += 1;
+            }
+            self.current_line.push_str(&span[..end]);
+            if self.current_line.len() > MAX_LOGICAL_LINE_BYTES {
+                self.scan_current_line(now, false, sink);
+                self.bound_current_line();
+            }
+            span = &span[end..];
+        }
     }
 
     fn observe_utf8_slice(
@@ -478,6 +575,65 @@ impl TerminalTriggerStream {
     }
 }
 
+impl CompiledTriggerSet {
+    /// Pointer interactions inspect only the bounded visible logical line under the cursor.
+    pub fn interaction_at(
+        &self,
+        text: &str,
+        byte: usize,
+    ) -> Option<(
+        std::ops::Range<usize>,
+        TriggerMatched,
+        &crate::TerminalTriggerAction,
+    )> {
+        if text.len() > MAX_LOGICAL_LINE_BYTES {
+            return None;
+        }
+        for index in self.interactive_candidates.matches(text).iter() {
+            let rule = &self.interactions[index];
+            let Some(action) = rule.interaction.as_ref() else {
+                continue;
+            };
+            for captures in rule.matcher.captures_iter(text) {
+                let matched = captures.get(0)?;
+                if !(matched.start()..matched.end()).contains(&byte)
+                    || !whole_word_matches(
+                        text,
+                        matched.start(),
+                        matched.end(),
+                        true,
+                        rule.whole_word,
+                    )
+                {
+                    continue;
+                }
+                return Some((
+                    matched.range(),
+                    TriggerMatched {
+                        trigger_id: rule.id.clone(),
+                        generation: self.generation,
+                        delay_ms: 0,
+                        full_match: Zeroizing::new(matched.as_str().to_owned()),
+                        captures: Zeroizing::new(
+                            rule.capture_names
+                                .iter()
+                                .map(|name| TriggerCapture {
+                                    name: name.clone(),
+                                    value: captures.name(name).map_or_else(String::new, |value| {
+                                        value.as_str().to_owned()
+                                    }),
+                                })
+                                .collect(),
+                        ),
+                    },
+                    action,
+                ));
+            }
+        }
+        None
+    }
+}
+
 fn whole_word_matches(
     line: &str,
     start: usize,
@@ -568,6 +724,7 @@ mod tests {
     fn literal_matches_survive_every_ascii_and_utf8_chunk_split_exactly_once() {
         for (input, pattern) in [
             ("prefix READY suffix", "READY"),
+            ("prefix [ready] suffix", "[ready]"),
             ("prefix 密码 suffix", "密码"),
         ] {
             for split in 0..=input.len() {
@@ -616,7 +773,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_named_captures_and_split_unicode() {
+    fn preserves_named_captures_and_split_unicode_without_debug_disclosure() {
         let mut capture_rule = rule(
             "capture",
             r"用户=(?P<name>\p{Han}{2})",
@@ -634,6 +791,9 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].capture("name"), Some("张三"));
         assert_eq!(events[0].capture("match"), Some("用户=张三"));
+        let debug = format!("{:?}", events[0]);
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains("张三"));
     }
 
     #[test]
@@ -722,17 +882,19 @@ mod tests {
 
     #[test]
     fn keeps_long_lines_bounded_and_matches_the_retained_tail() {
-        let mut stream = make_stream(vec![rule(
-            "bounded",
-            "TAIL-MATCH",
-            TerminalTriggerMatchMode::Literal,
-        )]);
-        let mut input = "x".repeat(MAX_LOGICAL_LINE_BYTES * 3);
-        input.push_str("TAIL-MATCH");
+        let mut stream = make_stream(vec![
+            rule("head", "HEAD-MATCH", TerminalTriggerMatchMode::Literal),
+            rule("tail", "TAIL-MATCH", TerminalTriggerMatchMode::Literal),
+        ]);
+        let mut input = "HEAD-MATCH".to_owned();
+        input.push_str(&"x".repeat(MAX_LOGICAL_LINE_BYTES - input.len() - 1));
+        input.push('界'); // The first code point past the watermark straddles it in bytes.
+        input.push_str(&"x".repeat(MAX_LOGICAL_LINE_BYTES * 2));
+        input.push_str("TAIL-\u{9b}0mMATCH");
 
         let events = observe_at(&mut stream, &input, Instant::now());
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].capture("match"), Some("TAIL-MATCH"));
+        let matches: Vec<_> = events.iter().map(|event| event.capture("match")).collect();
+        assert_eq!(matches, [Some("HEAD-MATCH"), Some("TAIL-MATCH")]);
         assert!(stream.current_line.len() <= MAX_LOGICAL_LINE_BYTES);
     }
 
@@ -747,20 +909,6 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].trigger_id(), "literal");
         assert_eq!(events[1].trigger_id(), "regex");
-    }
-
-    #[test]
-    fn debug_output_redacts_terminal_content() {
-        let mut stream = make_stream(vec![rule(
-            "redacted",
-            "token-value",
-            TerminalTriggerMatchMode::Literal,
-        )]);
-        let events = observe_at(&mut stream, "token-value", Instant::now());
-        let debug = format!("{:?}", events[0]);
-
-        assert!(debug.contains("<redacted>"));
-        assert!(!debug.contains("token-value"));
     }
 
     #[test]

@@ -1,5 +1,41 @@
 {
   "ai": {
+    "web": {
+      "sources": "Sources",
+      "disabled": "Web access is off.",
+      "configuration": "Select an official DeepSeek configuration in AI settings.",
+      "authentication": "The DeepSeek key is missing or invalid. Check the selected configuration.",
+      "balance": "The DeepSeek account has insufficient balance.",
+      "rate_limit": "The search service is rate limited. Try again later.",
+      "unavailable": "The page is unavailable or its text could not be extracted.",
+      "invalid_arguments": "Use a public URL without credentials, or a query of at most 128 characters.",
+      "request": "The web request failed or timed out. Check your network and retry.",
+      "response": "The search service returned invalid or oversized data.",
+      "search_done": "Search complete",
+      "read_done": "Page retrieved"
+    },
+    "images": {
+      "tool_invalid": "The tool returned an unreadable, unsupported, or oversized image.",
+      "count": "{{count}} images",
+      "request_limit": "These images exceed the request size limit. Remove some images or start a new conversation.",
+      "add": "Add images",
+      "loading": "Reading images…",
+      "pasted": "Pasted image",
+      "remove": "Remove",
+      "tokens": "≈{{count}} tokens",
+      "tokens_uncertain": "≈{{count}} tokens · provisional",
+      "auto": "Images: Auto",
+      "enabled": "Images: Supported",
+      "disabled": "Images: Unsupported",
+      "model_unavailable": "Images are unavailable for this model. Switch to a model that supports images.",
+      "history_prompt": "{{model}} cannot read these historical images. Keep them in the conversation and continue with text only?",
+      "continue_text": "Continue with text only",
+      "invalid": "Use PNG, JPEG or WebP, up to 10 MB and 40 megapixels. Images are resized to 2000 px before sending.",
+      "limit": "Up to 8 images per message.",
+      "queue_only": "Send images as a new message or queue them for the next turn.",
+      "missing": "The saved image could not be loaded.",
+      "settings": "Image settings"
+    },
     "agents": {
       "parent": "Parent agent",
       "runs": "Task runs",
@@ -32,11 +68,7 @@
       "usage_unknown": "Token usage unavailable",
       "message_not_sent": "Could not send the additional instructions.",
       "supplement": "Additional instructions",
-      "current_conversation": "Current conversation: {{title}}",
-      "scope_hint": "Allow delegation only in this conversation. Off by default.",
-      "model_hint": "New tasks inherit the parent model unless a configured model is selected.",
-      "no_conversation": "Open a conversation to configure its subagents.",
-      "concurrency_hint": "Application-wide runnable tasks. Waiting tasks release their slot.",
+      "model_hint": "New subtasks in all conversations use this model, or inherit their parent task’s model.",
       "context": "Task context and history",
       "loading": "Loading task details…",
       "load_error": "Could not load task details."
@@ -62,6 +94,7 @@
       "notification_body": "Finished after {{count}} runs."
     },
     "chat": {
+      "back_to_question": "Back to question",
       "title": "OxideSens",
       "header": "Chat",
       "get_started": "Get Started with OxideSens",
@@ -168,6 +201,7 @@
       "total": "Total",
       "warning_limit": "Approaching context limit",
       "approaching_limit": "Context approaching limit. Consider summarizing or starting a new chat.",
+      "acp_approaching_limit": "Context approaching limit. Consider starting a new chat.",
       "summarize": "Summarize",
       "summarize_confirm": "Compress conversation history into a summary?",
       "summary_prefix": "Summary of {{count}} messages",
@@ -192,6 +226,9 @@
       "no_key_warning": "Please configure API Key first",
       "offline": "Offline",
       "manage_providers": "Manage Providers",
+      "manage_acp_agents": "Manage ACP agents",
+      "add_custom_acp_agent": "Add custom agent",
+      "custom_acp_agents": "Custom ACP agents",
       "no_provider": "No provider configured",
       "select_model": "Select model",
       "session_mode": "Session mode",
@@ -209,6 +246,8 @@
     },
     "tool_use": {
       "heading": "Tool Calls",
+      "group_heading": "Tool calls · {{count}}",
+      "total_duration": "Cumulative tool time: {{duration}} ms",
       "arguments": "Arguments",
       "output": "Output",
       "summary": "Summary",
@@ -246,6 +285,8 @@
       "approve": "Approve",
       "reject": "Reject",
       "tool_names": {
+        "search_web": "Search web",
+        "read_web_page": "Read web page",
         "delegate_task": "Delegate task",
         "send_agent_message": "Message subagent",
         "wait_agents": "Wait for subagents",
@@ -363,7 +404,7 @@
       "risk_labels": {
         "read": "Read",
         "write-file": "Write File",
-        "execute-command": "Execute Command",
+        "execute-command": "Execute",
         "interactive-input": "Interactive Input",
         "destructive": "Destructive",
         "network-expose": "Network Exposure",

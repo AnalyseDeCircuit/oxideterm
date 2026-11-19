@@ -2,6 +2,8 @@
 
 本文档介绍 OxideTerm Native 插件模型。它和 Tauri/Web 插件模型不同：Native 插件不运行 React 组件，不注入 CSS，也不会通过 WebView 执行 `main.js`。Native 插件通过 `plugin.json` 被发现，然后要么只提供清单声明的元数据，要么通过宿主拥有的进程/WASM 运行时桥接运行。
 
+专用包还支持 `language`、`acp`、`remote-desktop`、`terminal-transport` 和 `helper` 运行时。RDP、VNC 引擎由插件市场分发，保存配置和查看器由宿主管理。进程连接插件可提供独立连接实例和持续更新的工作台。
+
 ## 目录
 
 1. [写出一个可运行插件](#写出一个可运行插件)
@@ -13,20 +15,23 @@
 7. [Native 插件与 Tauri 插件的区别](#native-插件与-tauri-插件的区别)
 8. [插件目录](#插件目录)
 9. [最小清单插件](#最小清单插件)
-10. [进程运行时插件](#进程运行时插件)
-11. [协议帧](#协议帧)
-12. [运行时注册](#运行时注册)
-13. [声明式 Native 界面](#声明式-native-界面)
-14. [宿主 API 调用](#宿主-api-调用)
-15. [权限与能力](#权限与能力)
-16. [设置、存储与凭据](#设置存储与凭据)
-17. [终端、SFTP、转发、IDE 与 AI](#终端sftp转发ide-与-ai)
-18. [打包与安装](#打包与安装)
-19. [接口参考](#接口参考)
-20. [宿主 API 参考](#宿主-api-参考)
-21. [事件参考](#事件参考)
-22. [调试](#调试)
-23. [迁移说明](#迁移说明)
+10. [背景素材包](#背景素材包)
+11. [编辑器语言插件](#编辑器语言插件)
+12. [进程运行时插件](#进程运行时插件)
+13. [协议帧](#协议帧)
+14. [运行时注册](#运行时注册)
+15. [插件连接类型](#插件连接类型)
+16. [声明式 Native 界面](#声明式-native-界面)
+17. [宿主 API 调用](#宿主-api-调用)
+18. [权限与能力](#权限与能力)
+19. [设置、存储与凭据](#设置存储与凭据)
+20. [终端、SFTP、转发、IDE 与 AI](#终端sftp转发ide-与-ai)
+21. [打包与安装](#打包与安装)
+22. [接口参考](#接口参考)
+23. [宿主 API 参考](#宿主-api-参考)
+24. [事件参考](#事件参考)
+25. [调试](#调试)
+26. [迁移说明](#迁移说明)
 
 ---
 
@@ -43,7 +48,7 @@ hello-native/
     hello.js
 ```
 
-进程入口必须是插件目录内的真实可执行文件。macOS/Linux 上需要给脚本加可执行权限：
+下方 JavaScript 示例在 macOS/Linux 上要求已安装 Node.js，并使用插件目录内带 shebang 的可执行脚本。宿主通过管道直接启动 `runtime.entry`，不会自动调用 Node.js 或 Shell。Windows 包应提供真实的 `.exe` 入口，例如原生运行程序或打包后的 Node 应用，并在 Windows 包清单中指向它；仅有关联程序的 `.js` 文件不足以启动。在 macOS/Linux 上，给脚本执行权限：
 
 ```sh
 chmod +x hello-native/bin/hello.js
@@ -626,13 +631,13 @@ flowchart TB
 - 插件设置、存储和凭据。
 - 通过 Native GPUI 控件渲染界面。
 
-插件不会拿到原始 GPUI 元素、DOM 节点、React 实例、SSH 传输句柄，或越过宿主 API 的直接文件系统访问。
+宿主接口不暴露原始 GPUI 元素、DOM 节点、React 实例或 SSH 传输句柄。原生进程插件拥有其用户的操作系统权限，宿主接口检查不会隔离可执行程序自身的文件与网络访问。
 
 ## Native 插件与 Tauri 插件的区别
 
 | 区域 | Tauri/Web 插件 | Native 插件 |
 |---|---|---|
-| 运行时 | 通过动态导入加载 ESM `main.js` | `runtime.kind` 为 `process`、`wasm` 或 `manifest-only` |
+| 运行时 | 通过动态导入加载 ESM `main.js` | 通用扩展使用 `process`、`wasm`、`manifest-only`，专用运行时见上文 |
 | 界面 | React 组件和 CSS | GPUI 渲染的声明式 Native UI 结构 |
 | 共享模块 | `window.__OXIDE__` | 不可用 |
 | 样式 | CSS 和主题变量 | 只使用宿主拥有的 Native 控件 |
@@ -692,6 +697,61 @@ flowchart TB
 ```
 
 支持的设置类型是 `string`、`number`、`boolean` 和 `select`。`select` 设置必须提供 `options`，选项值必须是字符串或数字。
+
+## 背景素材包
+
+背景素材包复用现有安装器，只声明 `contributes.backgrounds`，列出素材相对于包根目录的路径：
+
+```json
+{
+  "id": "com.example.backgrounds",
+  "name": "背景素材",
+  "version": "1.0.0",
+  "engines": { "oxideterm": ">2.2.2" },
+  "tags": ["backgrounds"],
+  "contributes": { "backgrounds": ["assets/day.mp4", "assets/night.mp4"] }
+}
+```
+
+素材包不声明运行入口、权限或其他插件功能。已发布的 2.2.2 尚不支持此功能，需要后续包含背景素材包支持的主程序。
+安装时，素材复制到当前设置文件旁的 `backgrounds` 目录，便携版跟随自己的配置目录。
+安装不改变浅色或深色外观当前选择的背景；同版本重装复用已有副本，新版本添加独立素材。
+卸载素材包会保留已导入的文件，用户可以在外观素材库中删除。
+
+## 编辑器语言插件
+
+主程序保留 15 个内置语法条目：Bash、Zsh、Fish、PowerShell、JSON、YAML、TOML、Markdown、
+Dockerfile、Make、CMake、Diff、Python、Lua 和 SQL。
+另有 24 个语法条目通过语言插件提供：C、C++、C#、CSS、Common Lisp、Elixir、Go、HTML、Java、
+JavaScript、Objective-C、Perl、PHP、R、Ruby、Rust、Scala、Swift、TypeScript、TSX、Zig、Nginx、Terraform/HCL 和 Protobuf。
+Nginx 根据 `nginx.conf` 等专用文件名或 `.nginx` 扩展名识别，不覆盖通用 `.conf`。
+HCL 识别 `.tf`、`.tfvars` 和 `.hcl`，JSON 变体仍按 JSON 处理；Protobuf 识别 `.proto`。
+TypeScript 与 TSX 分别打包为独立插件。
+主程序结合内置关联与语言包声明解析文件类型。从宿主 2.2.2 起，包可为动态语言 ID 声明
+`displayName`、`grammarName`、`extensions` 和字面文件名 `fileNames`。精确文件名优先，
+扩展名选择最长匹配后缀；已有内置核心语言关联仍作为默认。已安装声明优先于兼容的市场提示。
+未安装或已禁用时，文档仍可编辑，并提供插件管理器入口。
+安装或启用后按需加载解析器；更新与禁用会刷新已打开文档的语法状态，保留文本和撤销历史。
+没有适用语言包声明覆盖时，已有 `.h` 回退关联仍选择 C++。
+
+语言包声明 `runtime.kind: "language"` 和 `contributes.language`，包含 Tree-sitter
+WebAssembly 解析器、高亮查询、各自的 SHA-256 校验值、宿主版本范围及上游许可证。
+它不使用通用 WASI 插件的宿主接口。市场仓库维护
+[固定版本的构建配方与发布流程](https://github.com/AnalyseDeCircuit/oxideterm-plugins/blob/main/docs/language-plugins.md)。
+每种语言在 `plugins/` 下有独立目录、版本和发布资产。
+语言插件自身采用 Apache-2.0，上游许可证单独保留；安装需要严格高于 2.2.0 且包含语言加载能力的主程序。
+
+动态声明字段与打包的嵌入语法要求宿主 2.2.2 或更高版本，使用时应在 `engines.oxideterm` 中声明该最低版本。此前已发布的语言包保留已有回退关联。
+
+`contributes.language.injections` 可在父包内打包最多八个嵌入语法。每项声明 `id`、可选的
+`grammarName`、解析器、高亮查询和父语法选择查询，并为三个文件分别提供 SHA-256。选择查询
+必须捕获 `injection.content`。子解析与高亮限定在所选区域内，编辑后仍使用原文档字节坐标。
+嵌入语法不注册独立文件关联，也不要求单独安装子语言包。每份文档管理自己的嵌入解析状态与取消。
+
+实现参考：[清单类型](../../../crates/oxideterm-plugin-manifest/src/manifest.rs)、
+[文件匹配](../../../crates/oxideterm-gpui-editor/src/languages.rs)与
+[校验后的语法加载](../../../crates/oxideterm-editor-syntax/src/plugin.rs)。
+
 
 ## 进程运行时插件
 
@@ -838,7 +898,121 @@ flowchart TB
 
 注册必须使用发出它的同一个插件 id。释放注册是幂等的，并由宿主执行。
 
+## 插件连接类型
+
+进程插件通过 `contributes.connections` 声明连接类型，直接进入现有的新建连接窗口和连接管理，
+支持搜索、编辑、删除、批量选择和分组。同一配置每次打开都会创建独立实例。
+此接口需要 OxideTerm 2.2.5 或更高版本；在 `engines.oxideterm` 中排除旧版本，并声明 `ui.write` 权限。
+
+```json
+{
+  "connections": [{
+    "id": "device",
+    "title": "设备",
+    "icon": "plug",
+    "terminalEntry": "bin/terminal",
+    "form": {
+      "controls": [
+        {"kind": "text", "id": "address", "label": "@address"},
+        {"kind": "password", "id": "token", "label": "@token"}
+      ],
+      "translations": {"zh-CN": {"address": "地址", "token": "令牌"}}
+    }
+  }]
+}
+```
+
+正式插件应提供完整的 11 语言词典。表单复用原生控件，支持 `text`、`password`、`number`、
+`checkbox`、`select`、`textarea`、`stack`、`row`、`columns` 和 `markdown`。
+名称和分组由宿主提供。区段、字段标识不得包含 `/`，`__profile` 为宿主保留区段。
+配置键采用 `sectionId/controlId`，顶层控件的区段为 `root`。数值输入框提交其文本表示。
+
+密码字段需要用户批准 `credentials.raw.read`。凭据存入宿主的安全存储，连接配置只保存引用。
+编辑时密码留空会保留原值；勾选“清除已保存的凭据”后，先移除旧凭据，再保存本次输入的新值。
+表单草稿不会发送给插件。停用或卸载插件后，配置仍然保留，名称、分组仍可编辑，也可以删除。
+插件连接纳入云同步的连接范围，也支持 `.oxide` 的选择、预览和冲突处理。
+同步按 `plugin_id` 和 `type_id` 识别提供方；接收配置不要求本机已安装对应插件。
+无法识别的配置字段会保留在存储和后续导出中，`connection.open` 只接收当前插件表单声明的字段，
+因此旧版插件编辑连接时不会删除新版设置。密码字段同样按当前表单筛选。
+
+凭据仅在开启敏感凭据同步，或加密导出时勾选包含密码后传输；导入文件还需勾选恢复已保存的凭据。
+本机安全存储引用不会跨设备复制，恢复后会生成新的本机引用。缺少插件的连接保持不可连接状态，
+安装并启用兼容插件后即可使用。两台设备的宿主都需支持插件连接。
+
+插件激活后，宿主发送 `connection.open` 命令，参数为：
+
+```json
+{
+  "instanceId": "host-generated-uuid",
+  "profileId": "saved-profile-uuid",
+  "typeId": "device",
+  "config": {"root/address": "device.local"},
+  "credentials": {"root/token": "user-provided-secret"}
+}
+```
+
+运行中的资源应按 `instanceId` 管理，不能按 `profileId` 共用。命令返回以下结果之一：
+
+- `{"kind":"workbench","schema":{...}}`：显示声明式工作台，可与终端分屏。
+  交互事件 `ui.event.surfaceId` 就是实例标识。持续刷新时发送 `tab` 注册，在元数据中提供
+  `connectionId: instanceId` 和 `schema`；每个实例使用独立的注册标识。
+- `{"kind":"terminal","args":[...]}`：用宿主原生终端直接启动声明的 `terminalEntry`。
+  可执行文件必须位于插件目录内，参数保持独立，不会在失败后改用命令解释器。
+  凭据应由插件进程持有并提供给其辅助进程，不得放入启动参数或环境变量。
+- `{"kind":"sshTerminal","shell":"posix","nodeId":"...","argv":["program","arg"]}`：
+  获得 `terminal.write` 授权后，在已连接的节点上打开终端消费者。宿主按明确选择的 POSIX
+  命令解释器逐个转义参数，拒绝能修改或提交命令行的控制字符，不另建脱离节点管理的 SSH 连接。
+
+断开连接或关闭对应工作台、终端时，宿主发送 `connection.close`，参数为
+`{"instanceId":"..."}`。此命令必须幂等，对未知实例和已取消的打开请求也应成功返回，
+回复前释放该实例的网络连接、订阅和后台任务。切换页面不会断开，移动或拆分终端也不改变其所有者。
+生命周期命令须在五秒内回复；传输超时或清理失败时，宿主停止整个提供方进程及其终端消费者。
+停用、更新插件同样会停止运行实例，但保留配置。迟到的结果和界面更新不能重新打开已关闭的实例。
+
 ## 声明式 Native 界面
+
+### 持续更新与消息工作台
+
+进程插件完成激活后，可以主动向 stdout 写入协议帧，无需等待用户操作。
+重新发送相同 `registrationId` 的 `tab` 或 `sidebar-panel` 注册即可更新界面；
+权限校验与首次注册一致。宿主持续读取输出，按有界批次交付界面更新。
+插件应合并短时间内的消息，只提交需要显示的有限数据，避免每条消息重发整个页面。
+stdout 仍只用于 JSON Lines 协议，后台任务不得混入诊断文本。
+
+切换或关闭普通注册标签页不会停止插件进程。插件负责自身网络连接和任务，提供明确的断开操作；
+停用插件、卸载或退出工作区时，宿主终止运行时及其输出读取任务，并丢弃旧运行实例的更新。
+这些能力需要 OxideTerm 2.2.5 或更高版本；依赖它们的插件应在 `engines.oxideterm` 中排除旧版本。
+
+表格声明 `id`、`selectable: true` 和 `rowKey` 后支持鼠标选择，以及获得焦点后的方向键、
+Home、End 选择。`rowKey` 指定行对象中的字段名，每行必须提供非空、唯一的字符串标识。
+`value` 可设置选中行的标识；用户选择通过 `ui.event` 返回，`type` 为 `change`，
+`value` 为该行标识。未声明选择能力的旧表格保持只读。
+
+```json
+{
+  "kind": "table",
+  "id": "messages",
+  "selectable": true,
+  "rowKey": "id",
+  "columns": ["topic", "preview"],
+  "rows": [{"id": "message-1", "topic": "devices/status", "preview": "ready"}]
+}
+```
+
+带稳定 `id` 的表格和列表在刷新时保留滚动位置。提供 `rowKey` 时，插入、删除或重排后
+继续显示原来的首个可见行；该行已删除时使用仍有效的邻近位置。选中行被删除时清除选择。
+保持插件、页面、区段和控件标识不变，才能沿用这些状态。
+
+使用 `textarea` 编辑多行消息正文：
+
+```json
+{"kind": "textarea", "id": "body", "label": "@payload", "value": "first line\nsecond line"}
+```
+
+它复用原生文本编辑器的输入法、选择、撤销、复制粘贴和滚动行为，编辑后发送
+`ui.event`（`type: "input"`，`value` 为完整文本）。无关界面刷新保留正在编辑的草稿；
+插件显式改变 `value` 时替换文本。`disabled` 禁止编辑。关闭所属页面后释放编辑器状态。
+`label`、`placeholder` 等文案继续使用插件的 11 语言翻译词典。
 
 Native 插件通过带版本的结构选择 OxideTerm 组件。插件提供数据并接收事件；
 宿主提供真正的共享组件、主题令牌、密度、字体、焦点、输入法行为、无障碍语义
@@ -885,6 +1059,8 @@ Native 插件通过带版本的结构选择 OxideTerm 组件。插件提供数�
 | 类型 | 说明 |
 |---|---|
 | `stack`, `row`, `card`, `toolbar` | 布局组件，以有界的宿主布局渲染嵌套 `children` |
+| `columns` | 等宽分栏，容器变窄时自动换行 |
+| `actionRow` | 首个子项占用剩余宽度，其余操作靠右对齐；首项为按钮时填满该区域 |
 | `text`, `password`, `number`, `checkbox`, `select` | 共享字段组件，需要稳定的 `id` |
 | `radioGroup`, `radio-group`, `segmentedControl`, `segmented-control`, `slider` | 共享选择/范围组件，需要稳定的 `id` |
 | `button`, `iconButton`, `icon-button` | 共享动作组件；有 `id`、未禁用且未加载时可操作；图标按钮还需要 `icon` 和 `label` |
@@ -928,6 +1104,79 @@ Native 插件通过带版本的结构选择 OxideTerm 组件。插件提供数�
 的上限是 2 MiB。
 
 ## 宿主 API 调用
+
+### 原生文本处理区
+
+WASM 插件可以注册带稳定 `id` 的 `textWorkbench` 控件。`options` 中每个工具采用
+`{ label, value: { command, group?, description?, parameterLabel?, parameterDefault? } }`。
+相同 `group` 的工具共用左侧分组入口，具体操作显示在编辑器上方。可选参数使用原生输入框；
+切换到不同参数时采用声明的默认值，相同参数名称的操作之间保留当前值。
+控件的 `value` 提供 `input`、`output`、`execute`、`working`、`copy`、`useInput`、
+`clear`、`limit`、`failed`、`line`、`column` 及插件错误码对应的翻译文案。
+界面结构可携带 `translations: { "en": { key: text }, "zh-CN": { key: text }, ... }`，
+以 `@` 开头的字符串会从该词典翻译，覆盖页面头部和工具选项。插件应包含全部 11 种语言，
+且键集合一致。此能力要求 2.2.0 之后的宿主。
+
+宿主持有输入和只读结果编辑器，处理选择、复制和草稿生命周期。点击执行时截取当前输入，
+在新的 WASM 实例中调用选中命令，参数为 `{ input, parameter }`；返回值为
+`{ output: string }` 或 `{ error: { code, line?, column? } }`。错误码对应控件提供的翻译，
+未知错误统一显示 `failed`。输入限制为 256 KiB，参数 4 KiB，输出 2 MiB，执行时限五秒。
+失败时保留输入和上次结果。输入不进入界面注册、设置或终端命令；关闭标签页释放编辑器并
+取消结果回传，已开始执行的 WASM 调用受时限约束。计算实例不提供宿主调用、文件目录或网络权限。
+
+运行时菜单注册 `contextMenu` 的 `target` 为 `terminal`，菜单项提供
+`{ label, tabId, controlId }`。宿主在点击时捕获选区，随后打开该插件声明的文本处理区。
+之后切换窗格或终端输出变化都不会改变已捕获的输入；`@` 菜单文案使用目标标签页的翻译。
+
+### 文件预览插件
+
+独立进程插件可以在现有文件预览窗口中提供分页文档预览，不需要注册标签页或侧边栏：
+
+```json
+{
+  "contributes": {
+    "filePreviews": [{"mimeTypes": ["application/pdf"], "command": "preview.render"}]
+  }
+}
+```
+
+宿主按精确的 MIME 类型选择已启用、版本兼容且已获信任的插件。本地及 SFTP
+下载的 PDF、SQLite、证书和二进制文件通过文档资源进入预览，第一版大小限制为 10 MiB。其他内置预览类型沿用原有实现。
+每次渲染启动独立进程实例，使用现有 `activate` 和 `dispatchCommand` 协议。
+命令接收 `{ path, page, width }`：`page` 从零开始，`width` 为 256 至 2048 像素的期望图片宽度。
+返回 `{ pageCount, page, png }`，其中 `png` 是 Base64 编码的 PNG 图片。
+宿主限制解码后的图片不超过 800 万像素，并通过 GPUI 显示。预览实例只返回页面结果，
+不要从中注册界面或调用宿主 API。
+
+SQLite 插件注册 `application/vnd.sqlite3`，也可注册 `application/x-sqlite3`。
+请求额外携带 `table: string | null` 和 `snapshot: boolean`。只有宿主管理的临时下载副本
+会设置 `snapshot: true`，插件将其作为不可变文件打开，避免生成 WAL/SHM 辅助文件；
+本地文件使用普通 SQLite 只读访问。返回结构为
+`{ kind: "table", tables: string[], selectedTable: string | null, columns: string[],
+rows: (string | null)[][], rowCount, page, pageCount }`。每页 50 行，末页可不足 50 行；
+空表或空数据库保留一页。宿主检查表名、行结构和大小后使用原生表格显示。
+限制为 256 个表名、64 列及每页 4 MiB 单元格文本。
+远程文件存在非空 WAL/回滚日志或下载期间发生变化时拒绝预览，应使用停止写入后的完整备份。
+
+证书插件注册 `application/pkix-cert`，二进制检查器注册 `application/x-oxideterm-binary`。
+宿主根据扩展名及文件头选择这些入口，优先于文本预览。检查器返回
+`{ kind, index, objects, fields }`，其中 `index` 对应请求的 `page`，`objects` 最多列出
+64 个证书或架构，`fields` 使用宿主已翻译的字段键，元素格式为 `{ key, value }`。
+证书返回 `kind: "certificate"`、详细字段 `details`，以及以秒计的时间戳 `notBefore`、
+`notAfter`。只返回证书的公开字段，混合 PEM 中的私钥块不得进入结果。界面单独判断有效期，
+不将其等同于系统信任、证书链、签名或吊销检查。
+
+二进制返回 `kind: "binary"`、完整文件大小 `size`，以及最多 1024 个节区 `sections`。
+节区格式为 `{ name, address, offset, size }`；文件偏移相对于整个源文件，包括通用 Mach-O
+文件。没有文件数据的节区使用 `offset: null`。宿主检查节区范围，并复用已有十六进制格式化
+和只读编辑器，每次显示 512 字节，支持偏移跳转。插件仅解释文件，不编辑、反汇编或注册额外界面。
+
+预览窗口持有取消句柄和源文件的生命周期。关闭窗口会取消渲染进程及待完成的 SFTP
+预览下载，最后一个文件使用者释放后删除远程临时副本，不会断开共享 SSH 节点。
+独立进程仍需用户确认信任；进程隔离用于防止解析器崩溃影响应用，不是文件系统沙箱。
+禁用或卸载插件后，宿主不再选择它，并取消其正在打开的预览。
+
+此能力在 2.2.0 之后新增。正式插件包必须排除旧宿主，本地试用版不得放宽正式发布包的兼容范围。
 
 运行时插件通过命名空间、方法和 JSON 参数调用宿主 API：
 
@@ -1006,6 +1255,8 @@ Native 插件通过带版本的结构选择 OxideTerm 组件。插件提供数�
 | `sessions.read` | 读取完整会话树、活动节点投影和事件日志 |
 | `terminal.content.read` | 读取终端目标、选区、回滚缓冲或搜索结果 |
 | `terminal.write` | 写入终端输入、清空缓冲区或打开 Telnet 传输 |
+| `ble.read` | 读取 BLE 终端会话的 GATT 特征值，并订阅 BLE 通知 |
+| `ble.write` | 写入 BLE 终端会话的 GATT 特征值 |
 | `credentials.raw.read` | 返回插件作用域凭据原文 |
 | `credentials.manage` | 通过宿主代理保存、检查或删除插件作用域凭据 |
 | `network.http` | 允许通过旧版请求适配器发送 HTTP/HTTPS 请求 |
@@ -1089,8 +1340,20 @@ com.example.native-dashboard/
 - 归档条目不能逃逸插件目录。
 - 包大小和条目数量应低于宿主限制。
 - 一个包优先只包含一个插件 id。
-- 使用类似 semver 的版本，便于更新检查比较。
+- 使用语义化版本，便于更新检查比较。
+- 根据实际兼容性测试，在 `engines.oxideterm` 中声明宿主范围，例如 `>=2.3.0, <3.0.0`。
 - 除非入口本身可移植，否则运行时二进制应按平台分发。
+
+插件市场保留每个发布版本的宿主范围和各平台安装包，选择当前可用的最高版本。
+更高版本不兼容时单独说明要求，保留当前插件。安装和启动都会检查清单中的兼容范围，
+应用升级和降级后同样生效。不兼容插件保留文件与设置，但停止加载。
+启动激活前会刷新官方目录并缓存，离线时读取缓存；有记录的兼容性纠错优先于包内声明，
+但不会改写安装包。未收录且未声明范围的旧安装包仍允许使用；旧版主应用不会因此自动获得兼容检查。
+目录格式和发布流程见[发布指南](https://github.com/AnalyseDeCircuit/oxideterm-plugins/blob/main/docs/PUBLISHING.md)。
+
+如果宿主范围只写了稳定版本，预发行版按主版本号、次版本号和修订号判断。
+例如，`2.3.4-beta.1` 满足 `>2.2.0`，但不满足 `<2.3.4`。
+如果范围明确写了预发行版本，就按语义化版本的预发行匹配规则比较完整版本号。
 
 开发时：
 
@@ -1137,11 +1400,32 @@ interface NativePluginPermissions {
 }
 
 interface NativePluginRuntime {
-  kind: 'wasm' | 'process' | 'manifest-only';
+  kind: 'wasm' | 'process' | 'manifest-only' | 'language' | 'acp' | 'remote-desktop' | 'terminal-transport' | 'helper';
   entry: string;
 }
 
 interface NativePluginContributes {
+  backgrounds?: string[];
+  language?: {
+    id: string;
+    displayName?: string;
+    grammarName?: string;
+    extensions?: string[];
+    fileNames?: string[];
+    highlights: string;
+    parserSha256: string;
+    highlightsSha256: string;
+    injections?: Array<{
+      id: string;
+      grammarName?: string;
+      parser: string;
+      highlights: string;
+      query: string;
+      parserSha256: string;
+      highlightsSha256: string;
+      querySha256: string;
+    }>;
+  };
   tabs?: NativePluginTabDef[];
   sidebarPanels?: NativePluginSidebarDef[];
   activityBarItems?: NativePluginActivityBarItemDef[];
@@ -1327,6 +1611,7 @@ interface PluginRegistration {
 
 ```ts
 interface NativePluginDeclarativeUiSchema {
+  translations?: Record<string, Record<string, string>>;
   componentVersion?: 1;
   kind?: 'form';
   title?: string;
@@ -1345,6 +1630,7 @@ interface NativePluginDeclarativeUiSection {
 interface NativePluginDeclarativeUiControl {
   kind:
     | 'text'
+    | 'textWorkbench'
     | 'password'
     | 'number'
     | 'checkbox'
@@ -1359,6 +1645,8 @@ interface NativePluginDeclarativeUiControl {
     | 'icon-button'
     | 'stack'
     | 'row'
+    | 'columns'
+    | 'actionRow'
     | 'card'
     | 'toolbar'
     | 'alert'
@@ -1501,6 +1789,18 @@ interface HostCall {
 
 ### 连接与会话
 
+2.2.0 之后的宿主新增工作概览接口：
+
+- `app.getWorkspaceSummary({})` 需要 `sessions.read`，返回打开标签的标识、标题、类型和录制状态，节点的标识、标题、状态和活动转发数量，以及存在问题的插件标识和名称；不返回终端内容、路径或诊断原文。
+- `ui.openWorkspace(destination)` 需要 `ui.write`，校验目标后返回 `{ queued: true }`，复用宿主原有的页面打开和独立窗口聚焦流程。
+
+目标格式为 `{ kind: "tab", id }`、`{ kind: "sftp", nodeId }`、
+`{ kind: "forwards", nodeId }` 或 `{ kind: "page", page }`。
+页面名称支持 `sessions`、`files`、`plugins`、`cloudSync`、
+`notifications` 和 `localTerminal`。已关闭的标签、已删除的节点及未知页面会被拒绝。
+该接口不执行任意命令；打开保存连接仍使用 `connections.connect` 及其独立权限。
+工作概览返回当前状态，不提供持久化的项目历史或工作区历史。
+
 | 宿主 API | 参数 | 返回 |
 |---|---|---|
 | `connections.getSummaries` | `{}` | 脱敏连接摘要；默认可用 |
@@ -1511,6 +1811,7 @@ interface HostCall {
 | `connections.getState` | `{ connectionId: string }` | 连接状态或 `null` |
 | `connections.getByNode` | `{ nodeId: string }` | 连接快照或 `null` |
 | `connections.connect` | `{ connectionId: string }` | `{ queued: true }`；使用现有保存连接和提示流程 |
+| `connections.openForm` | `{ name: string, host: string, port: number, username?: string, group?: string }` | `{ queued: true }`；打开原生 SSH 表单供用户检查，不保存或连接；需要 `connections.control` |
 | `connections.reconnect` | `{ nodeId: string }` | `{ queued: true }`；复用现有节点运行时 |
 | `connections.disconnect` | `{ nodeId: string }` | `{ queued: true }`；先打开常规级联确认，再断开 NodeRouter 拥有的子树 |
 | `sessions.getTree` | `{}` | 节点树快照 |
@@ -1520,6 +1821,11 @@ interface HostCall {
 | `eventLog.getEntries` | `{ severity?: string, category?: string, limit?: number }` | 事件日志条目 |
 
 ### 产品数据与控制
+
+`connections.openForm` 需要高于 2.2.0 的宿主版本。主机来源插件还应在启用时通过
+`app.getApiCatalog` 检查接口是否存在。接口只接受连接基本信息，拒绝凭据、密钥路径、
+命令及其他字段；认证和跳板机由用户在现有表单中设置。排队中的请求不会覆盖正在编辑的
+表单，执行失败会显示在插件管理器中。主机发现不拥有 SSH 连接，也不自动修改已保存连接。
 
 工作区修改操作在完成参数和权限预检后返回 `{ queued: true }`，随后由对应产品所有者执行，并反映到后续快照或事件中。Host Tools 因为需要返回类型化远端结果，所以采用同步返回。
 
@@ -1544,7 +1850,7 @@ interface HostCall {
 | `hostTools.capture` | `host_tools.read` | `{ nodeId, osType, resource, preset?, limit? }` | `docker`、`services`、`logs`、`tmux`、`ports`、`filesystems`、`packages` 或 `scheduledTasks` 的类型化快照 |
 | `hostTools.execute` | `host_tools.write` | `{ nodeId, osType, resource, action, target, ...actionArgs }` | `{ success, exitCode, truncated }` |
 
-| `hostTools.terminate` | `host_tools.destructive` | `{ nodeId, osType, resource: 'process' | 'tmux', action, target }` | `{ success, exitCode, truncated }` |
+| `hostTools.terminate` | `host_tools.destructive` | `{ nodeId, osType, resource: 'process' \| 'tmux', action, target }` | `{ success, exitCode, truncated }` |
 | `hostTools.runExtension` | `host_tools.custom.execute` | `{ nodeId, osType, monitorId }` | `{ monitorId, success, data, rowCount, exitCode, truncated }` |
 | `cloudSync.getSummary` | 默认 | `{}` | 安全状态、进度、脏状态和冲突元数据 |
 | `cloudSync.getHistory` | `cloud_sync.read` | `{}` | 不含错误、远端 revision、目标、凭据或载荷的历史 |
@@ -1606,6 +1912,25 @@ Host Tools 动作名称是封闭枚举：`process` 通过 `execute` 支持 `stop
 | `terminal.clearBuffer` | `{ nodeId: string }` | 清理结果 |
 | `terminal.openTelnet` | `{ host: string, port?: number }` | `{ sessionId, info }` |
 
+### BLE 设备
+
+BLE 宿主调用作用于 BLE 终端会话的 GATT 特征值。BLE 会话没有 SSH 节点，也不出现在会话树中，因此 `sessionId` 是 BLE 终端会话 id。重连会生成新的会话 id，旧 id 返回 `ble_session_not_found`，由插件通过 `ble.sessions` 重新获取当前 id（插件界面聚焦时活动终端为空，不能依赖 `terminal.getMetadata`）。依赖链路的调用在连接断开时返回 `ble_not_connected`。GATT 载荷不会进入日志、审计记录或错误文本。
+
+| 宿主 API | 能力 | 参数 | 返回 |
+|---|---|---|---|
+| `ble.sessions` | 默认可用 | `{}` | `{ sessions: [{ sessionId, deviceName, deviceAddress, serviceUuid, connected }] }` |
+| `ble.describe` | 默认可用 | `{ sessionId: string }` | `{ serviceUuid, negotiatedMtu, connected, services: [{ uuid, characteristics: [{ uuid, properties }] }] }` |
+| `ble.read` | `ble.read` | `{ sessionId: string, characteristicUuid: string, serviceUuid?: string, encoding?: 'hex' \| 'base64' \| 'utf8', timeoutMs?: number, maxLength?: number }` | `{ data, encoding, length }` |
+| `ble.write` | `ble.write` | `{ sessionId: string, characteristicUuid: string, data: string, dataEncoding?: 'hex' \| 'base64' \| 'utf8', writeType?: 'withResponse' \| 'withoutResponse', serviceUuid?: string, timeoutMs?: number }` | `null` |
+| `ble.onNotification` | `ble.read` | `{ sessionId: string, characteristicUuid: string, serviceUuid?: string }` | `null` |
+| `ble.offNotification` | `ble.read` | `{ sessionId: string, characteristicUuid: string }` | `null` |
+
+`data` 字符串按 `encoding` / `dataEncoding` 编码，默认 `hex`；`properties` 是 GATT 属性位掩码。设备身份（广播名称，无名称时为 `null`；MAC 地址）由 `ble.sessions` 独占提供；`describe` 只返回 GATT 表面：终端使用的服务及其全部特征、协商 MTU 与链路状态。`writeType` 缺省时沿用连接档案。`timeoutMs` 表示放弃等待（默认 5000，上限 60000），不会断开链路。读取超过 `maxLength` 时报 `ble_read_too_large`，不截断寄存器数据。
+
+通知订阅跟随调用而非 manifest 声明：`ble.onNotification` 替换同一特征的现有路由，`ble.offNotification` 是幂等移除，插件停用或会话关闭都会撤销路由。通知以 `ble.notification` 事件送达，载荷为 `{ sessionId, characteristicUuid, data, encoding, length }`，其中 `data` 固定为 hex；该事件不能通过 `event-subscription` 订阅。路由不跨重连保留——取得新会话 id 后需重新订阅。
+
+读写超时后，worker 会停止等待该操作，并跳过已过期的排队请求；已经提交给设备的写入无法撤回。通知订阅的设备操作超时为五秒。由于底层通知仅通过特征 UUID 标识来源，当同一个特征 UUID 出现在多个已发现的服务中时，即使提供了 `serviceUuid`，订阅也会返回 `ble_unsupported_characteristic`，避免错误分发通知。
+
 ### SFTP 与传输
 
 | 宿主 API | 能力 | 参数 | 返回 |
@@ -1646,7 +1971,7 @@ SCP 是面向 POSIX 主机的兼容传输，不是浏览接口。SFTP 可用时�
 | `forward.listSavedForwards` | 只读 | `{}` | 保存转发规则 |
 | `forward.exportSavedForwardsSnapshot` | 只读 | `{}` | 保存转发同步快照 |
 | `forward.applySavedForwardsSnapshot` | `network.forward` | `{ snapshot: object, strategy?: string }` | 应用结果 |
-| `forward.create` | `network.forward` | `{ nodeId: string, type: 'local' | 'remote' | 'dynamic', localPort?: number, remoteHost?: string, remotePort?: number }` | 创建的规则 |
+| `forward.create` | `network.forward` | `{ nodeId: string, type: 'local' \| 'remote' \| 'dynamic', localPort?: number, remoteHost?: string, remotePort?: number }` | 创建的规则 |
 | `forward.stop` | `network.forward` | `{ id: string }` | 停止结果 |
 | `forward.delete` | `network.forward` | `{ id: string }` | 删除结果 |
 | `forward.restart` | `network.forward` | `{ id: string }` | 重启结果 |
@@ -1669,7 +1994,7 @@ SCP 是面向 POSIX 主机的兼容传输，不是浏览接口。SFTP 可用时�
 | `sync.listSavedConnections` | `{}` | 保存连接快照 |
 | `sync.refreshSavedConnections` | `{}` | 刷新后的保存连接快照 |
 | `sync.exportSavedConnectionsSnapshot` | `{}` | 保存连接同步快照 |
-| `sync.applySavedConnectionsSnapshot` | `{ snapshot: object, conflictStrategy?: 'rename' | 'skip' | 'replace' | 'merge' }` | 应用结果 |
+| `sync.applySavedConnectionsSnapshot` | `{ snapshot: object, conflictStrategy?: 'rename' \| 'skip' \| 'replace' \| 'merge' }` | 应用结果 |
 | `sync.getLocalSyncMetadata` | `{}` | revision 元数据 |
 | `sync.preflightExport` | `{ connectionIds?: string[], embedKeys?: boolean, includeManagedKeys?: boolean }` | 导出预检查结果。插件驱动的同步默认不包含托管密钥。 |
 | `sync.exportOxide` | `{ connectionIds?: string[], password: string, embedKeys?: boolean, includeManagedKeys?: boolean, includeManagedKeyPassphrases?: boolean, includeAppSettings?: boolean, selectedAppSettingsSections?: string[], includePluginSettings?: boolean, selectedPluginIds?: string[], progressRegistrationId?: string }` | `.oxide` 字节/元数据结果。插件驱动的同步默认不包含托管密钥。 |

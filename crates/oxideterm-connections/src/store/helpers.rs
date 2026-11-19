@@ -103,14 +103,14 @@ fn rename_group_path(candidate: &str, old_group: &str, new_group: &str) -> Optio
     })
 }
 
+pub(crate) fn canonical_group_name(group: Option<&str>) -> Option<&str> {
+    group
+        .map(str::trim)
+        .filter(|group| !group.is_empty() && !matches!(*group, "Ungrouped" | "未分组"))
+}
+
 fn normalize_optional_group_name(group: Option<&str>) -> Result<Option<String>> {
-    let Some(group) = group.map(str::trim).filter(|group| !group.is_empty()) else {
-        return Ok(None);
-    };
-    if matches!(group, "Ungrouped" | "未分组") {
-        return Ok(None);
-    }
-    validate_group_name(group).map(Some)
+    canonical_group_name(group).map(validate_group_name).transpose()
 }
 
 fn non_empty<'a>(value: &'a str, label: &str) -> Result<&'a str> {
@@ -129,10 +129,6 @@ fn normalize_optional_text(value: Option<String>) -> Option<String> {
 
 fn remote_desktop_credential_ref(profile_id: &str) -> String {
     format!("remote-desktop:{profile_id}")
-}
-
-fn remote_desktop_sasl_credential_ref(profile_id: &str) -> String {
-    format!("remote-desktop:{profile_id}:sasl")
 }
 
 fn managed_key_display_name(name: Option<String>, fallback: &str) -> String {
@@ -184,12 +180,8 @@ fn recover_legacy_hex_managed_private_key(
 fn has_supported_private_key_container(private_key: &str) -> bool {
     let private_key = private_key.trim();
     if private_key.starts_with("PuTTY-User-Key-File-") {
-        return private_key
-            .lines()
-            .any(|line| line.starts_with("Private-Lines:"))
-            && private_key
-                .lines()
-                .any(|line| line.starts_with("Private-MAC:"));
+        return private_key.lines().any(|line| line.starts_with("Private-Lines:"))
+            && private_key.lines().any(|line| line.starts_with("Private-MAC:"));
     }
 
     [
@@ -238,6 +230,45 @@ fn decode_ascii_hex_digit(digit: u8) -> Option<u8> {
         b'A'..=b'F' => Some(digit - b'A' + 10),
         _ => None,
     }
+}
+
+pub(crate) fn prepare_managed_ssh_key(
+    secret: SecretString,
+    name: String,
+    passphrase: Option<&SecretString>,
+    origin: ManagedSshKeyOrigin,
+    allow_locked_openssh: bool,
+) -> Result<ImportedManagedSshKey> {
+    let locked_key = if allow_locked_openssh && passphrase.is_none() {
+        // OpenSSH stores the public key alongside the encrypted private data.
+        PrivateKey::from_openssh(secret.expose_secret())
+            .ok()
+            .filter(PrivateKey::is_encrypted)
+    } else {
+        None
+    };
+    let decoded_key = match locked_key {
+        Some(key) => key,
+        None => decode_managed_private_key(&secret, passphrase)?,
+    };
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now();
+    Ok(ImportedManagedSshKey {
+        key: ManagedSshKey {
+            certificate: None,
+            secret_id: format!("managed-key-{id}"),
+            id,
+            name,
+            fingerprint: fingerprint_public_key(decoded_key.public_key()),
+            public_key: public_key_line_from_private_key(&decoded_key),
+            requires_passphrase: decoded_key.is_encrypted()
+                || managed_key_requires_passphrase(&secret, passphrase),
+            origin,
+            created_at: now,
+            updated_at: now,
+        },
+        secret,
+    })
 }
 
 fn decode_managed_private_key(
@@ -398,7 +429,9 @@ fn existing_upstream_proxy_password_keychain_id(
     }
 }
 
-fn existing_proxy_command_keychain_id(proxy_command: Option<&SavedProxyCommand>) -> Option<String> {
+fn existing_proxy_command_keychain_id(
+    proxy_command: Option<&SavedProxyCommand>,
+) -> Option<String> {
     proxy_command.and_then(|command| command.keychain_id.clone())
 }
 
@@ -445,7 +478,22 @@ fn collect_privilege_keychain_ids(connection: &SavedConnection) -> Vec<String> {
         .collect()
 }
 
-fn collect_imported_privilege_keychain_ids(connections: &[SavedConnection]) -> HashSet<String> {
+fn collect_active_privilege_keychain_ids(data: &ConnectionStoreData) -> HashSet<String> {
+    data.connections
+        .iter()
+        .flat_map(collect_privilege_keychain_ids)
+        .chain(
+            data.local_privilege_credentials
+                .iter()
+                .chain(&data.ssh_common_privilege_credentials)
+                .filter_map(|credential| credential.keychain_id.clone()),
+        )
+        .collect()
+}
+
+fn collect_imported_privilege_keychain_ids(
+    connections: &[SavedConnection],
+) -> HashSet<String> {
     // Only imported plaintext values can overwrite the protected store. Existing
     // metadata without a secret leaves the local keychain entry unchanged.
     connections
@@ -456,15 +504,23 @@ fn collect_imported_privilege_keychain_ids(connections: &[SavedConnection]) -> H
                 .iter()
                 .filter(|credential| credential.plaintext_secret.is_some())
                 .map(|credential| {
-                    let connection_id = if credential.connection_id.trim().is_empty() {
-                        connection.id.as_str()
-                    } else {
-                        credential.connection_id.as_str()
-                    };
+                    let connection_id =
+                        privilege_credential_connection_id(&credential.connection_id, &connection.id);
                     privilege_keychain_id(connection_id, &credential.id)
                 })
         })
         .collect()
+}
+
+fn privilege_credential_connection_id<'a>(
+    credential_connection_id: &'a str,
+    owner_connection_id: &'a str,
+) -> &'a str {
+    if credential_connection_id.trim().is_empty() {
+        owner_connection_id
+    } else {
+        credential_connection_id
+    }
 }
 
 fn collect_keychain_ids_for_parts(
@@ -592,7 +648,11 @@ fn auth_with_protected_credential(auth: SavedAuth) -> Result<(SavedAuth, String)
         } => {
             let (fallback, reference) = auth_with_protected_credential(*fallback)?;
             Ok((
-                SavedAuth::with_kerberos_preferred(fallback, server_identity, delegate_credentials),
+                SavedAuth::with_kerberos_preferred(
+                    fallback,
+                    server_identity,
+                    delegate_credentials,
+                ),
                 reference,
             ))
         }
@@ -696,40 +756,40 @@ fn privilege_keychain_id(connection_id: &str, credential_id: &str) -> String {
     format!("privilege:v1:{connection_id}:{credential_id}")
 }
 
-fn default_privilege_prompt_patterns(kind: PrivilegeCredentialKind) -> Vec<String> {
-    match kind {
-        PrivilegeCredentialKind::SudoPassword => vec![
+fn default_privilege_prompt_patterns(prompt_type: PrivilegePromptType) -> Vec<String> {
+    match prompt_type {
+        PrivilegePromptType::Sudo => vec![
             "[sudo]".to_string(),
             "password for".to_string(),
             "的密码".to_string(),
             "sudo password".to_string(),
         ],
-        PrivilegeCredentialKind::SuPassword => {
+        PrivilegePromptType::Su => {
             vec![
                 "su: password".to_string(),
                 "password:".to_string(),
                 "密码：".to_string(),
             ]
         }
-        PrivilegeCredentialKind::CustomPrompt => Vec::new(),
+        PrivilegePromptType::Custom => Vec::new(),
     }
 }
 
-fn legacy_privilege_prompt_patterns(kind: PrivilegeCredentialKind) -> Vec<String> {
-    match kind {
-        PrivilegeCredentialKind::SudoPassword => vec![
+fn legacy_privilege_prompt_patterns(prompt_type: PrivilegePromptType) -> Vec<String> {
+    match prompt_type {
+        PrivilegePromptType::Sudo => vec![
             "[sudo] password for".to_string(),
             "sudo password".to_string(),
         ],
-        PrivilegeCredentialKind::SuPassword => {
+        PrivilegePromptType::Su => {
             vec!["Password:".to_string(), "su: Password:".to_string()]
         }
-        PrivilegeCredentialKind::CustomPrompt => Vec::new(),
+        PrivilegePromptType::Custom => Vec::new(),
     }
 }
 
 fn normalize_privilege_prompt_patterns(
-    kind: PrivilegeCredentialKind,
+    prompt_type: PrivilegePromptType,
     patterns: Vec<String>,
 ) -> Vec<String> {
     let patterns = patterns
@@ -738,23 +798,125 @@ fn normalize_privilege_prompt_patterns(
         .filter(|pattern| !pattern.is_empty())
         .collect::<Vec<_>>();
     if patterns.is_empty() {
-        return default_privilege_prompt_patterns(kind);
+        return default_privilege_prompt_patterns(prompt_type);
     }
     // Older builds stored narrow English-only defaults. Treat only that exact
     // generated shape as migratable so real custom prompt fragments survive.
-    if kind != PrivilegeCredentialKind::CustomPrompt
-        && patterns == legacy_privilege_prompt_patterns(kind)
+    if matches!(prompt_type, PrivilegePromptType::Sudo | PrivilegePromptType::Su)
+        && patterns == legacy_privilege_prompt_patterns(prompt_type)
     {
-        return default_privilege_prompt_patterns(kind);
+        return default_privilege_prompt_patterns(prompt_type);
     }
     patterns
+}
+
+fn normalize_privilege_second_factor_patterns(
+    response_mode: PrivilegeResponseMode,
+    patterns: Vec<String>,
+) -> Vec<String> {
+    if !response_mode.waits_for_totp() {
+        return Vec::new();
+    }
+    patterns
+        .into_iter()
+        .map(|pattern| pattern.trim().to_string())
+        .filter(|pattern| !pattern.is_empty())
+        .collect()
+}
+
+fn normalize_privilege_host_patterns(patterns: Vec<String>) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for pattern in patterns {
+        let pattern = pattern.trim();
+        if pattern.is_empty() {
+            continue;
+        }
+        // Host patterns are display metadata, so preserve the user's casing
+        // while deduplicating case-insensitively.
+        if normalized
+            .iter()
+            .any(|existing: &String| existing.eq_ignore_ascii_case(pattern))
+        {
+            continue;
+        }
+        normalized.push(pattern.to_string());
+    }
+    normalized
+}
+
+/// Matches a host against a single `*`/`?` glob without invoking a regex
+/// engine. Matching is case-insensitive and consumes the whole host.
+pub fn privilege_host_pattern_matches(host: &str, pattern: &str) -> bool {
+    let host = host.trim().to_ascii_lowercase();
+    let pattern = pattern.trim().to_ascii_lowercase();
+    if pattern.is_empty() {
+        return false;
+    }
+    let host = host.as_bytes();
+    let pattern = pattern.as_bytes();
+    let (mut host_index, mut pattern_index) = (0, 0);
+    let (mut star_index, mut star_host_index) = (None, 0);
+    while host_index < host.len() {
+        if pattern_index < pattern.len()
+            && (pattern[pattern_index] == b'?' || pattern[pattern_index] == host[host_index])
+        {
+            host_index += 1;
+            pattern_index += 1;
+        } else if pattern_index < pattern.len() && pattern[pattern_index] == b'*' {
+            star_index = Some(pattern_index);
+            star_host_index = host_index;
+            pattern_index += 1;
+        } else if let Some(star) = star_index {
+            // Backtrack to the last `*` and consume one more host byte.
+            star_host_index += 1;
+            host_index = star_host_index;
+            pattern_index = star + 1;
+        } else {
+            return false;
+        }
+    }
+    while pattern_index < pattern.len() && pattern[pattern_index] == b'*' {
+        pattern_index += 1;
+    }
+    pattern_index == pattern.len()
+}
+
+/// Whether a shared SSH credential's host restriction covers `host`. An empty
+/// pattern list and a bare `*` both mean "every SSH host".
+pub fn privilege_host_scope_matches(host: &str, patterns: &[String]) -> bool {
+    let has_specific_pattern = patterns.iter().any(|pattern| {
+        let pattern = pattern.trim();
+        !pattern.is_empty() && pattern != "*"
+    });
+    !has_specific_pattern
+        || patterns
+            .iter()
+            .any(|pattern| privilege_host_pattern_matches(host, pattern))
 }
 
 fn normalize_saved_privilege_credential_for_display(
     mut credential: SavedPrivilegeCredential,
 ) -> SavedPrivilegeCredential {
     credential.prompt_patterns =
-        normalize_privilege_prompt_patterns(credential.kind, credential.prompt_patterns);
+        normalize_privilege_prompt_patterns(credential.prompt_type, credential.prompt_patterns);
+    credential.host_patterns = normalize_privilege_host_patterns(credential.host_patterns);
+    credential.second_factor_patterns = normalize_privilege_second_factor_patterns(
+        credential.response_mode,
+        credential.second_factor_patterns,
+    );
+    credential.second_factor_user_hint = if credential.response_mode.waits_for_totp() {
+        credential
+            .second_factor_user_hint
+            .as_deref()
+            .map(str::trim)
+            .filter(|hint| !hint.is_empty())
+            .map(ToOwned::to_owned)
+    } else {
+        None
+    };
+    if !credential.response_mode.uses_totp() {
+        credential.totp_credential_id = None;
+    }
     credential
 }
 

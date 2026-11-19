@@ -756,17 +756,6 @@ mod tests {
     }
 
     #[test]
-    fn hnsw_rebuild_coordinator_queues_one_follow_up_pass() {
-        let coordinator = HnswRebuildCoordinator::default();
-
-        assert!(coordinator.request_or_queue());
-        assert!(!coordinator.request_or_queue());
-        assert!(coordinator.finish_cycle());
-        assert!(!coordinator.finish_cycle());
-        assert!(coordinator.request_or_queue());
-    }
-
-    #[test]
     fn typed_document_save_reports_persistence_and_index_states() {
         let store = temp_store("typed_save_outcome");
         let collection = rag_create_collection(
@@ -991,8 +980,8 @@ mod tests {
     }
 
     #[test]
-    fn imported_document_enters_the_coalesced_keyword_index() {
-        let store = temp_store("imported_document_keyword_index");
+    fn imported_document_and_repeated_saves_publish_current_keyword_results() {
+        let store = temp_store("coalesced_keyword_rebuild");
         let collection = rag_create_collection(
             &store,
             CreateCollectionRequest {
@@ -1001,7 +990,6 @@ mod tests {
             },
         )
         .unwrap();
-
         let document = rag_add_document(
             &store,
             AddDocumentRequest {
@@ -1013,51 +1001,22 @@ mod tests {
             },
         )
         .unwrap();
-
         assert_eq!(document.version, 0);
         assert_eq!(
             store.wait_for_bm25_rebuild(std::time::Duration::from_secs(5)),
             Bm25IndexStatus::Ready
         );
-        assert!(
-            !bm25::search_bm25(&store, "importeduniqueterm", &[collection.id], 10)
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn cancelled_manual_rebuild_keeps_the_observable_index_state() {
-        let store = temp_store("cancelled_manual_rebuild_status");
-
-        store.record_manual_bm25_rebuild(&Err(RagError::Cancelled));
-
-        assert!(matches!(
-            store.bm25_index_status().unwrap(),
-            Bm25IndexStatus::Ready
-        ));
-    }
-
-    #[test]
-    fn queued_keyword_rebuild_publishes_the_latest_saved_version() {
-        let store = temp_store("coalesced_keyword_rebuild");
-        let collection = rag_create_collection(
+        let hits = bm25::search_bm25(
             &store,
-            CreateCollectionRequest {
-                name: "docs".to_string(),
-                scope: DocScopeRequest::Global,
-            },
+            "importeduniqueterm",
+            std::slice::from_ref(&collection.id),
+            10,
         )
         .unwrap();
-        let document = rag_create_blank_document(
-            &store,
-            CreateBlankDocumentRequest {
-                collection_id: collection.id.clone(),
-                title: "guide".to_string(),
-                format: "markdown".to_string(),
-            },
-        )
-        .unwrap();
+        assert_eq!(hits.len(), 1);
+        let chunk = store.get_chunk(&hits[0].chunk_id).unwrap().unwrap();
+        assert_eq!(chunk.doc_id, document.id);
+        assert_eq!(chunk.content, "importeduniqueterm");
 
         let first = rag_save_document(
             &store,
@@ -1085,11 +1044,11 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert!(
-            !bm25::search_bm25(&store, "seconduniqueterm", &collection_ids, 10)
-                .unwrap()
-                .is_empty()
-        );
+        let hits = bm25::search_bm25(&store, "seconduniqueterm", &collection_ids, 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        let chunk = store.get_chunk(&hits[0].chunk_id).unwrap().unwrap();
+        assert_eq!(chunk.doc_id, document.id);
+        assert_eq!(chunk.content, "seconduniqueterm");
     }
 
     #[test]

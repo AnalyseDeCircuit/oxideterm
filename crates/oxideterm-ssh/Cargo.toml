@@ -8,6 +8,9 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+oxideterm-audit = { path = "../oxideterm-audit" }
+oxideterm-local-command = { path = "../oxideterm-local-command" }
+oxideterm-atomic-file = { path = "../oxideterm-atomic-file" }
 oxideterm-network-proxy = { path = "../oxideterm-network-proxy" }
 base64.workspace = true
 dashmap.workspace = true
@@ -17,14 +20,17 @@ oxideterm-connection-monitor = { path = "../oxideterm-connection-monitor" }
 oxideterm-connections = { path = "../oxideterm-connections" }
 oxideterm-portable-runtime = { path = "../oxideterm-portable-runtime" }
 oxideterm-sftp = { path = "../oxideterm-sftp" }
+oxideterm-security-key = { path = "../oxideterm-security-key" }
 oxideterm-topology = { path = "../oxideterm-topology" }
 oxideterm-x11-forwarding = { path = "../oxideterm-x11-forwarding" }
 parking_lot.workspace = true
 russh.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 signature.workspace = true
 ssh-encoding.workspace = true
+tempfile = "3.23"
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -38,5 +44,6 @@ libgssapi.workspace = true
 windows.workspace = true
 
 [dev-dependencies]
+russh-sftp = { path = "../russh-sftp" }
 tokio = { workspace = true, features = ["test-util"] }
 rand10.workspace = true

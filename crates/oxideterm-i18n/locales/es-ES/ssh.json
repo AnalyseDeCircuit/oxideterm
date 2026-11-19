@@ -1,5 +1,36 @@
 {
   "ssh": {
+    "x11": {
+      "accepted": "Reenvío X11 aceptado",
+      "accepted_description": "El servidor SSH aceptó el reenvío X11 para este terminal. El servidor asigna el DISPLAY remoto.",
+      "unavailable": "Reenvío X11 no disponible",
+      "local_display_unavailable": "No se encontró una dirección de pantalla local válida. Inicia un servidor X local y configura DISPLAY antes de iniciar OxideTerm.",
+      "local_authorization_unavailable": "No se pudo preparar la autorización X11 local. Comprueba XAUTHORITY, el archivo de autorización y la disponibilidad de xauth.",
+      "server_rejected": "El servidor SSH rechazó el reenvío X11. Comprueba su política de reenvío y la instalación de xauth.",
+      "request_timed_out": "El servidor SSH no respondió a tiempo a la solicitud de reenvío X11.",
+      "channel_unavailable": "El canal SSH no pudo completar la negociación del reenvío X11.",
+      "windows_requirement": "Windows necesita un servidor X local en ejecución. Configura DISPLAY con su dirección antes de iniciar OxideTerm. El servidor SSH asigna el DISPLAY remoto por separado."
+    },
+    "fido": {
+      "touch_title": "Llave de seguridad",
+      "touch_instructions": "Toque su llave de seguridad o complete la verificación en el dispositivo.",
+      "pin_title": "PIN de la llave de seguridad",
+      "pin_instructions": "Introduzca el PIN de su llave de seguridad. No se guardará.",
+      "pin_retry": "PIN incorrecto. Compruébelo antes de volver a intentarlo.",
+      "pin_label": "PIN",
+      "errors": {
+        "unavailable": "Instale y active el complemento FIDO Security Key para usar esta clave SSH.",
+        "cancelled": "Autenticación con llave de seguridad cancelada.",
+        "timeout": "La autenticación con llave de seguridad agotó el tiempo de espera.",
+        "invalid_request": "Solicitud de firma con llave de seguridad no válida.",
+        "incompatible": "El protocolo del complemento de llave de seguridad es incompatible.",
+        "no_device": "No se encontró ninguna llave FIDO. Conecte su dispositivo e inténtelo de nuevo.",
+        "credential_not_found": "No se encontró esta credencial SSH en la llave de seguridad conectada.",
+        "pin_blocked": "El PIN está bloqueado. Siga las instrucciones de recuperación del fabricante.",
+        "device_failure": "La operación de la llave de seguridad falló.",
+        "invalid_signature": "No se pudo verificar la firma de la llave de seguridad."
+      }
+    },
     "form": {
       "title": "Nueva conexión",
       "subtitle": "Configura un host SSH para terminales, SFTP, reenvío de puertos y edición de archivos remotos.",
@@ -20,6 +51,9 @@
       "password": "Contraseña",
       "use_empty_password": "Usar una contraseña vacía",
       "save_password": "Guardar contraseña en el llavero",
+      "save_credentials_after_login": "Guardar la información de autenticación tras iniciar sesión correctamente",
+      "credentials_saved": "Información de autenticación guardada",
+      "save_credentials_failed": "No se pudo guardar la información de autenticación",
       "group": "Grupo",
       "notes": "Notas",
       "notes_placeholder": "Añade información opcional sobre esta conexión",
@@ -129,6 +163,9 @@
       "gssapi_delegation_warning": "Delega solo en servidores de confianza. El host remoto puede usar las credenciales delegadas para acceder a otros servicios Kerberos.",
       "post_connect_command": "Ejecutar después de conectar",
       "post_connect_command_hint": "Opcional. Se ejecuta una vez cuando se abre la shell interactiva.",
+      "pre_connect_command": "Ejecutar antes de conectar (solo en este dispositivo)",
+      "pre_connect_command_placeholder": "~/.config/vpn/up.sh",
+      "pre_connect_command_hint": "Opcional. Se ejecuta localmente en tu shell predeterminada antes de iniciar la conexión; una salida distinta de cero la detiene.",
       "post_connect_command_placeholder": "cd /srv/app",
       "proxy_command_enable": "Usar ProxyCommand",
       "proxy_command": "ProxyCommand",
@@ -170,7 +207,9 @@
       "ssh_algorithms_negotiation_order_hint": "El orden de la lista es la preferencia del cliente durante la negociación SSH.",
       "save": "Guardar",
       "save_and_connect": "Guardar y conectar",
-      "runtime_node_missing": "El nodo SSH en ejecución ya no está disponible"
+      "runtime_node_missing": "El nodo SSH en ejecución ya no está disponible",
+      "open_sftp_on_connect": "Abrir el panel SFTP con la conexión",
+      "open_sftp_on_connect_hint": "Abre el explorador SFTP al abrir un terminal de esta conexión. Ctrl+clic en «Conectar» o «Nueva terminal» para forzarlo una vez."
     },
     "auth": {
       "password": "Contraseña",
@@ -198,15 +237,17 @@
       "expected_fingerprint": "Huella esperada",
       "actual_fingerprint": "Huella actual",
       "cancelled": "Se canceló la confirmación de la clave de host SSH.",
-      "changed_requires_remove": "Las claves de host cambiadas se bloquean hasta eliminar la clave guardada.",
       "actions": {
         "cancel": "Cancelar",
         "trust_once": "Confiar una vez",
         "trust_save": "Confiar y guardar",
-        "remove_saved": "Eliminar clave guardada"
+        "replace_saved": "Reemplazar clave y conectar"
       }
     },
     "kbi": {
+      "save_password_after_login": "Guardar la contraseña tras iniciar sesión correctamente",
+      "password_saved": "Contraseña SSH guardada",
+      "save_password_failed": "No se pudo guardar la contraseña SSH. La conexión permanece abierta.",
       "title": "Autenticación interactiva por teclado",
       "continue": "Continuar",
       "cancelled": "Se canceló la autenticación interactiva por teclado."

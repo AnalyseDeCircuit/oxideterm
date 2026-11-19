@@ -23,6 +23,7 @@ impl NodeRuntimeStore {
             }
             Entry::Vacant(entry) => {
                 entry.insert(NodeRuntimeEntry {
+                    audit_session_id: uuid::Uuid::new_v4().to_string(),
                     config,
                     parent_id: None,
                     children_ids: Vec::new(),
@@ -45,6 +46,26 @@ impl NodeRuntimeStore {
                 root_ids.push(node_id);
             }
         }
+    }
+
+    /// Clears the one-shot gate marker so the next attempt runs the command again.
+    ///
+    /// The flag never notifies observers: it changes no routing or readiness
+    /// state and exists only inside one attempt's config snapshot.
+    pub fn clear_pre_connect_completed(&self, node_id: &NodeId) {
+        if let Some(mut entry) = self.nodes.get_mut(node_id) {
+            entry.config.pre_connect_completed = false;
+        }
+    }
+
+    fn audit_context(&self, node_id: &NodeId, mut context: oxideterm_audit::AuditContext) -> Option<oxideterm_audit::AuditContext> {
+        let node = self.nodes.get(node_id)?;
+        context.session_id = Some(node.audit_session_id.clone());
+        context.node_id = Some(oxideterm_audit::redact(&node_id.0));
+        context.protocol = Some("ssh".into());
+        context.remote_account = Some(oxideterm_audit::redact(&node.config.username));
+        context.target = Some(oxideterm_audit::redact(&format!("{}@{}:{}", node.config.username, node.config.host, node.config.port)));
+        Some(context)
     }
 
     pub fn snapshot(&self, node_id: &NodeId) -> Option<NodeRuntimeSnapshot> {
@@ -120,6 +141,7 @@ impl NodeRuntimeStore {
             }
             Entry::Vacant(entry) => {
                 entry.insert(NodeRuntimeEntry {
+                    audit_session_id: uuid::Uuid::new_v4().to_string(),
                     config,
                     parent_id: Some(parent_id),
                     children_ids: Vec::new(),
@@ -632,6 +654,7 @@ impl NodeRuntimeStore {
         }
         let ordered_root_ids =
             ordered_snapshot_ids(&snapshot.root_ids, &root_ids_from_nodes(&snapshot.nodes));
+        let audit_sessions = self.nodes.iter().map(|entry| (entry.key().clone(), entry.audit_session_id.clone())).collect::<HashMap<_, _>>();
         self.nodes.clear();
         self.connection_nodes.clear();
         {
@@ -652,6 +675,7 @@ impl NodeRuntimeStore {
             self.nodes.insert(
                 node_id.clone(),
                 NodeRuntimeEntry {
+                    audit_session_id: audit_sessions.get(&node_id).cloned().unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
                     config: node.config,
                     parent_id: node.parent_id.clone(),
                     children_ids: children_by_parent.remove(&node_id).unwrap_or_default(),
@@ -1261,4 +1285,29 @@ fn snapshot_node_depth(
         current = parent_by_id.get(&parent_id).cloned().flatten();
     }
     depth
+}
+
+#[cfg(test)]
+mod pre_connect_tests {
+    use super::*;
+
+    #[test]
+    fn clearing_the_pre_connect_marker_keeps_the_command_for_the_next_attempt() {
+        let store = NodeRuntimeStore::default();
+        let node_id = NodeId::new("node-a");
+        let mut config = SshConfig::password("target.example.com", 22, "operator", "pw");
+        config.pre_connect_command = Some("~/.config/vpn/up.sh".to_string());
+        config.pre_connect_completed = true;
+        store.upsert_node(node_id.clone(), config);
+
+        store.clear_pre_connect_completed(&node_id);
+        let snapshot = store.snapshot(&node_id).expect("node runtime remains");
+
+        assert!(!snapshot.config.pre_connect_completed);
+        assert_eq!(
+            snapshot.config.pre_connect_command.as_deref(),
+            Some("~/.config/vpn/up.sh")
+        );
+        assert_eq!(snapshot.config.host, "target.example.com");
+    }
 }

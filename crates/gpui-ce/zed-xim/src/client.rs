@@ -192,12 +192,9 @@ pub fn handle_request<C: ClientCore>(
                 commited,
                 syncronous,
             } => {
-                handler.handle_commit(
-                    client,
-                    input_method_id,
-                    input_context_id,
-                    &decode_compound_text(&commited)?,
-                )?;
+                let result = decode_compound_text(&commited).and_then(|text| {
+                    handler.handle_commit(client, input_method_id, input_context_id, &text)
+                });
 
                 if syncronous {
                     client.send_req(Request::SyncReply {
@@ -206,7 +203,8 @@ pub fn handle_request<C: ClientCore>(
                     })?;
                 }
 
-                Ok(())
+                // The server must be released even when a commit cannot be decoded.
+                result
             }
             CommitData::Both { .. } => {
                 log::warn!("Both commit data is not supported");
@@ -621,7 +619,119 @@ pub trait ClientHandler<C: Client> {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_compound_text, ClientError};
+    use super::*;
+
+    #[derive(Default)]
+    struct TestClient {
+        attributes: AHashMap<AttributeName, u16>,
+        sent: Vec<Request>,
+    }
+
+    impl ClientCore for TestClient {
+        type XEvent = xim_parser::XEvent;
+        fn set_attrs(&mut self, _: Vec<Attr>, _: Vec<Attr>) {}
+        fn ic_attributes(&self) -> &AHashMap<AttributeName, u16> {
+            &self.attributes
+        }
+        fn im_attributes(&self) -> &AHashMap<AttributeName, u16> {
+            &self.attributes
+        }
+        fn serialize_event(&self, event: &Self::XEvent) -> xim_parser::XEvent {
+            event.clone()
+        }
+        fn deserialize_event(&self, event: &xim_parser::XEvent) -> Self::XEvent {
+            event.clone()
+        }
+        fn send_req(&mut self, request: Request) -> Result<(), ClientError> {
+            self.sent.push(request);
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct TextHandler {
+        commits: Vec<String>,
+        preedits: Vec<String>,
+    }
+    impl ClientHandler<TestClient> for TextHandler {
+        fn handle_commit(
+            &mut self,
+            _: &mut TestClient,
+            _: u16,
+            _: u16,
+            text: &str,
+        ) -> Result<(), ClientError> {
+            self.commits.push(text.into());
+            Ok(())
+        }
+        fn handle_preedit_draw(
+            &mut self,
+            _: &mut TestClient,
+            _: u16,
+            _: u16,
+            _: i32,
+            _: i32,
+            _: i32,
+            _: PreeditDrawStatus,
+            text: &str,
+            _: Vec<Feedback>,
+        ) -> Result<(), ClientError> {
+            self.preedits.push(text.into());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn commit_and_preedit_recover_after_invalid_compound_text() {
+        let mut client = TestClient::default();
+        let mut handler = TextHandler::default();
+        for preedit in [false, true] {
+            for (bytes, valid) in [
+                (&b"\x1b$(\x7fAB"[..], false),
+                (&b"\x1b$(AVPND\x1b%@"[..], true),
+            ] {
+                let request = if preedit {
+                    Request::PreeditDraw {
+                        input_method_id: 7,
+                        input_context_id: 9,
+                        caret: 2,
+                        chg_first: 0,
+                        chg_length: 0,
+                        preedit_string: bytes.to_vec(),
+                        status: PreeditDrawStatus::empty(),
+                        feedbacks: vec![],
+                    }
+                } else {
+                    Request::Commit {
+                        input_method_id: 7,
+                        input_context_id: 9,
+                        data: CommitData::Chars {
+                            commited: bytes.to_vec(),
+                            syncronous: true,
+                        },
+                    }
+                };
+                let result = handle_request(&mut client, &mut handler, request);
+                if valid {
+                    result.unwrap();
+                } else {
+                    assert!(matches!(result, Err(ClientError::InvalidCompoundText(_))));
+                }
+            }
+        }
+        assert_eq!(handler.commits, vec![String::from("中文")]);
+        assert_eq!(handler.preedits, vec![String::from("中文")]);
+        assert_eq!(client.sent.len(), 2);
+        for reply in client.sent {
+            assert!(matches!(
+                reply,
+                Request::SyncReply {
+                    input_method_id: 7,
+                    input_context_id: 9
+                }
+            ));
+        }
+    }
 
     #[test]
     fn unsupported_compound_text_is_returned_as_an_error() {

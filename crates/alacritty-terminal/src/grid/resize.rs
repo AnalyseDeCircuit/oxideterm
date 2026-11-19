@@ -8,6 +8,7 @@ use crate::term::cell::{Flags, ResetDiscriminant};
 
 use crate::grid::row::Row;
 use crate::grid::{Dimensions, Grid, GridCell};
+use crate::grid::CellView;
 
 impl<T: GridCell + Default + PartialEq> Grid<T> {
     /// Resize the grid's width and/or height.
@@ -16,6 +17,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         T: ResetDiscriminant<D>,
         D: PartialEq,
     {
+        self.history_revision = self.history_revision.wrapping_add(1);
         // Use empty template cell for resetting cells due to resize.
         let template = mem::take(&mut self.cursor.template);
 
@@ -29,6 +31,15 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             Ordering::Less => self.grow_columns(reflow, columns),
             Ordering::Greater => self.shrink_columns(reflow, columns),
             Ordering::Equal => (),
+        }
+
+        // Height changes can move history back into the writable screen. Reflow may also
+        // temporarily expand rows; finish with dense screen rows and compact retained history.
+        for line in self.topmost_line().0..0 {
+            drop(self.raw[Line(line)].compact());
+        }
+        for line in 0..self.lines as i32 {
+            self.raw[Line(line)].make_dense();
         }
 
         // Restore template cell.
@@ -57,7 +68,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // Move existing lines up for every line that couldn't be pulled from history.
         if from_history != lines_added {
             let delta = lines_added - from_history;
-            self.scroll_up(&(Line(0)..Line(target as i32)), delta);
+            self.scroll_up_region(&(Line(0)..Line(target as i32)), delta);
         }
 
         // Move cursor down for every line pulled from history.
@@ -83,7 +94,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // Scroll up to keep content inside the window.
         let required_scrolling = (self.cursor.point.line.0 as usize + 1).saturating_sub(target);
         if required_scrolling > 0 {
-            self.scroll_up(&(Line(0)..Line(self.lines as i32)), required_scrolling);
+            self.scroll_up_region(&(Line(0)..Line(self.lines as i32)), required_scrolling);
 
             // Clamp cursors to the new viewport size.
             self.cursor.point.line = min(self.cursor.point.line, Line(target as i32 - 1));
@@ -92,6 +103,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // Clamp saved cursor, since only primary cursor is scrolled into viewport.
         self.saved_cursor.point.line = min(self.saved_cursor.point.line, Line(target as i32 - 1));
 
+        // Scrolling preserves rows in history; only the remaining nonempty bottom rows are lost.
+        if (target..self.lines).any(|line| !self.raw[Line(line as i32)].is_clear()) {
+            self.history_cleared = self.history_cleared.wrapping_add(1);
+        }
         self.raw.rotate((self.lines - target) as isize);
         self.raw.shrink_visible_lines(target);
         self.lines = target;
@@ -102,7 +117,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         // Check if a row needs to be wrapped.
         let should_reflow = |row: &Row<T>| -> bool {
             let len = Column(row.len());
-            reflow && len.0 > 0 && len < columns && row[len - 1].flags().contains(Flags::WRAPLINE)
+            reflow && len.0 > 0 && len < columns && row.cell(len - 1).flags().contains(Flags::WRAPLINE)
         };
 
         self.columns = columns;
@@ -136,7 +151,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             // Remove leading spacers when reflowing wide char to the previous line.
             let mut last_len = last_row.len();
             if last_len >= 1
-                && last_row[Column(last_len - 1)].flags().contains(Flags::LEADING_WIDE_CHAR_SPACER)
+                && last_row.cell(Column(last_len - 1)).flags().contains(Flags::LEADING_WIDE_CHAR_SPACER)
             {
                 last_row.shrink(last_len - 1);
                 last_len -= 1;
@@ -147,7 +162,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             let len = min(row.len(), num_wrapped);
 
             // Insert leading spacer when there's not enough room for reflowing wide char.
-            let mut cells = if row[Column(len - 1)].flags().contains(Flags::WIDE_CHAR) {
+            let mut cells = if row.cell(Column(len - 1)).flags().contains(Flags::WIDE_CHAR) {
                 num_wrapped -= 1;
 
                 let mut cells = row.front_split_off(len - 1);
@@ -228,9 +243,13 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         // Reverse iterator and fill all rows that are still too short.
         let mut new_raw = Vec::with_capacity(reversed.len());
-        for mut row in reversed.drain(..).rev() {
+        let history = reversed.len().saturating_sub(self.lines);
+        for (index, mut row) in reversed.drain(..).rev().enumerate() {
             if row.len() < columns {
                 row.grow(columns);
+            }
+            if index < history {
+                drop(row.compact());
             }
             new_raw.push(row);
         }
@@ -270,7 +289,12 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
             loop {
                 // Remove all cells which require reflowing.
-                let mut wrapped = match row.shrink(columns) {
+                let removed = row.shrink(columns);
+                // Row::shrink returns only tails containing nonempty cells; reflow retains them.
+                if !reflow && removed.is_some() {
+                    self.history_cleared = self.history_cleared.wrapping_add(1);
+                }
+                let mut wrapped = match removed {
                     Some(wrapped) if reflow => wrapped,
                     _ => {
                         let cursor_buffer_line = self.lines - self.cursor.point.line.0 as usize - 1;
@@ -280,6 +304,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                             Vec::new()
                         } else {
                             // Since it fits, just push the existing line without any reflow.
+                            if new_raw.len() >= self.lines { drop(row.compact()); }
                             new_raw.push(row);
                             break;
                         }
@@ -288,12 +313,12 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
                 // Insert spacer if a wide char would be wrapped into the last column.
                 if row.len() >= columns
-                    && row[Column(columns - 1)].flags().contains(Flags::WIDE_CHAR)
+                    && row.cell(Column(columns - 1)).flags().contains(Flags::WIDE_CHAR)
                 {
                     let mut spacer = T::default();
                     spacer.flags_mut().insert(Flags::LEADING_WIDE_CHAR_SPACER);
 
-                    let wide_char = mem::replace(&mut row[Column(columns - 1)], spacer);
+                    let wide_char = mem::replace(row.cell_mut(Column(columns - 1)), spacer);
                     wrapped.insert(0, wide_char);
                 }
 
@@ -301,7 +326,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                 let len = wrapped.len();
                 if len > 0 && wrapped[len - 1].flags().contains(Flags::LEADING_WIDE_CHAR_SPACER) {
                     if len == 1 {
-                        row[Column(columns - 1)].flags_mut().insert(Flags::WRAPLINE);
+                        row.cell_mut(Column(columns - 1)).flags_mut().insert(Flags::WRAPLINE);
+                        if new_raw.len() >= self.lines { drop(row.compact()); }
                         new_raw.push(row);
                         break;
                     } else {
@@ -364,8 +390,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         }
 
         // Reverse iterator and use it as the new grid storage.
-        let mut reversed: Vec<Row<T>> = new_raw.drain(..).rev().collect();
-        reversed.truncate(self.max_scroll_limit + self.lines);
+        let reversed: Vec<Row<T>> = new_raw.drain(..).rev().collect();
+        // Reflow can turn one history row into several when narrowing. Truncating to the
+        // row-based limit here would permanently discard content that widening would merge
+        // back, so retain every reflowed row. The next history-producing scroll restores
+        // `max_scroll_limit`; see `Grid::scroll_up`.
         self.raw.replace_inner(reversed);
 
         // Clamp display offset in case some lines went off.
@@ -375,7 +404,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         if !reflow {
             self.cursor.point.column = min(self.cursor.point.column, Column(columns - 1));
         } else if self.cursor.point.column == columns
-            && !self[self.cursor.point.line][Column(columns - 1)].flags().contains(Flags::WRAPLINE)
+            && !self[self.cursor.point.line].cell(Column(columns - 1)).flags().contains(Flags::WRAPLINE)
         {
             self.cursor.input_needs_wrap = true;
             self.cursor.point.column -= 1;

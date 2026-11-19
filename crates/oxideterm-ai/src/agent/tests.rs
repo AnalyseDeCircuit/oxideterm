@@ -145,7 +145,6 @@ fn persisted_agents_are_descriptive_and_deleted_with_their_conversation() {
     assert_eq!(summaries.len(), 1);
     assert_eq!(summaries[0].snapshot.state, AgentState::Interrupted);
     assert!(summaries[0].snapshot.scope.targets.is_empty());
-    assert_eq!(state.conversations.len(), 1);
     let loaded = store
         .load_agent_record("conversation", &child.run_id)
         .unwrap()
@@ -657,6 +656,7 @@ fn progress_result(
     output: &str,
 ) -> crate::AiExecutedToolResult {
     crate::AiExecutedToolResult {
+        images: Vec::new(),
         tool_call_id: call.id.clone(),
         tool_name: call.name.clone(),
         success,

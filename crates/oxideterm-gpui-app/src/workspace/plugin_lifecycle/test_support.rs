@@ -100,6 +100,7 @@ pub(super) fn test_host_api_snapshot() -> NativePluginHostApiSnapshot {
         }),
         cloud_sync_history: serde_json::json!([]),
         host_tools_snapshots: serde_json::json!([]),
+        workspace_summary: serde_json::json!({ "tabs": [], "nodes": [], "pluginIssues": [] }),
     }
 }
 
@@ -178,6 +179,8 @@ pub(super) fn test_connection_store_with_agent_connection(
     let mut store = test_connection_store(name);
     store
         .upsert(oxideterm_connections::SaveConnectionRequest {
+            pre_connect_command: None,
+            totp_credential_id: None,
             id: Some("conn-1".to_string()),
             name: "Home".to_string(),
             group: None,
@@ -200,6 +203,7 @@ pub(super) fn test_connection_store_with_agent_connection(
             legacy_ssh_compatibility: false,
             ssh_algorithms: oxideterm_connections::SshAlgorithmPreferences::default(),
             dedicated_new_terminal_connection: false,
+            open_sftp_on_connect: false,
             ssh_channel_strategy: oxideterm_connections::SshChannelStrategy::default(),
             x11_forwarding: oxideterm_connections::ConnectionX11ForwardingOptions::default(),
             post_connect_command: None,

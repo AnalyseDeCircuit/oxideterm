@@ -122,10 +122,65 @@ impl Render for DetachedTabWindow {
         div()
             .id(("detached-tab-window", tab_id.0))
             .size_full()
+            .relative()
             .track_focus(&self.focus_handle)
+            .on_mouse_move(cx.listener(|detached, event: &MouseMoveEvent, window, cx| {
+                detached.session.update(cx, |session, cx| {
+                    session.update_file_manager_bookmarks_resize(event, window, cx);
+                    session.update_detached_tab_return_drag(detached.tab_id, event, window, cx);
+                    if session.split_drag_belongs_to_tab(detached.tab_id) {
+                        session.update_split_drag(event, window, cx);
+                    }
+                });
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|detached, event: &MouseUpEvent, window, cx| {
+                    detached.session.update(cx, |session, cx| {
+                        session.finish_file_manager_bookmarks_resize(
+                            window.window_handle().window_id(),
+                            cx,
+                        );
+                        session.finish_detached_tab_return_drag(detached.tab_id, event, window, cx);
+                        if session.split_drag_belongs_to_tab(detached.tab_id) {
+                            session.finish_split_drag(cx);
+                        }
+                    });
+                }),
+            )
             .capture_key_down(cx.listener(|detached, event: &KeyDownEvent, window, cx| {
                 let handled = detached.session.update(cx, |session, cx| {
+                    if event.keystroke.key == "escape"
+                        && session.cancel_file_manager_bookmarks_resize(
+                            window.window_handle().window_id(),
+                            cx,
+                        )
+                    {
+                        return true;
+                    }
+                    if event.keystroke.key == "escape" && session.cancel_tab_merge_drag(cx) {
+                        return true;
+                    }
                     let window_id = window.window_handle().window_id();
+                    if session.app_lock.locked {
+                        return false;
+                    }
+                    if session
+                        .tab_host
+                        .read(cx)
+                        .panes()
+                        .values()
+                        .any(|pane| pane.read(cx).paste_editor_focused(window, cx))
+                    {
+                        return false;
+                    }
+                    let page = session.tab_host.read(cx).focused_page_id(detached.tab_id);
+                    let kind = session.tab_by_id(page, cx).map(|tab| tab.kind.clone());
+                    let _sftp_scope = (kind == Some(TabKind::Sftp))
+                        .then(|| session.enter_sftp_surface(sftp::SftpSurfaceId::Tab(page)));
+                    let _forward_scope = (kind == Some(TabKind::Forwards))
+                        .then(|| session.enter_forwarding_page(page, cx));
+
                     if session
                         .mermaid_zoom
                         .as_ref()
@@ -137,58 +192,54 @@ impl Render for DetachedTabWindow {
                         }
                         return true;
                     }
+                    if session.audit.read(cx).owns_keyboard(window) {
+                        return false;
+                    }
+                    if session.search_editor_focused(window, cx) {
+                        return session.handle_search_editor_key(event, window, cx);
+                    }
                     if !session.app_lock.locked
                         && let Some(pane_id) = session
                             .tab_by_id(detached.tab_id, cx)
                             .and_then(|tab| tab.active_pane_id)
                     {
                         let input = session.active_ime_target_for_window(window_id, cx);
-                        if input.is_none_or(|target| {
-                            matches!(target, super::ime::WorkspaceImeTarget::Search(_))
-                        }) && crate::keybindings::keystroke_matches_action(
-                            &event.keystroke,
-                            "terminal.search",
-                            &session.settings_store.settings().keybindings.overrides,
-                        ) {
+                        if input.is_none()
+                            && crate::keybindings::keystroke_matches_action(
+                                &event.keystroke,
+                                "terminal.search",
+                                &session.settings_store.settings().keybindings.overrides,
+                            )
+                        {
                             session.open_search_for_pane(pane_id, window, cx);
                             return true;
                         }
-                        if matches!(
-                            session.active_ime_target_for_window(window_id, cx),
-                            Some(super::ime::WorkspaceImeTarget::Search(_))
-                        ) {
-                            if session.defer_active_ime_key(&event.keystroke, window, cx) {
-                                return false;
-                            }
-                            if session.handle_active_text_input_edit_shortcut(&event.keystroke, cx)
-                                || session
-                                    .handle_active_text_input_delete_selection(&event.keystroke, cx)
-                                || session.handle_active_text_input_transpose(&event.keystroke, cx)
-                                || session.handle_active_text_input_navigation(&event.keystroke, cx)
-                            {
-                                return true;
-                            }
-                            match event.keystroke.key.as_str() {
-                                "escape" => {
-                                    session.hide_search(pane_id, cx);
-                                    if let Some(pane) =
-                                        session.tab_host.read(cx).panes().get(&pane_id).cloned()
-                                    {
-                                        pane.update(cx, |pane, cx| pane.focus(window, cx));
-                                    }
-                                    return true;
-                                }
-                                "enter" => {
-                                    session.search_next_for_pane(
-                                        pane_id,
-                                        !event.keystroke.modifiers.shift,
-                                        cx,
-                                    );
-                                    return true;
-                                }
-                                _ => {}
-                            }
+                    }
+                    if !session.app_lock.locked
+                        && crate::keybindings::keystroke_matches_action(
+                            &event.keystroke,
+                            "terminal.aiPanel",
+                            &session.settings_store.settings().keybindings.overrides,
+                        )
+                    {
+                        session.toggle_terminal_ai_inline_panel(window, cx);
+                        return true;
+                    }
+                    if session.active_ime_target_for_window(window_id, cx)
+                        == Some(super::ime::WorkspaceImeTarget::AiInlinePrompt)
+                    {
+                        if session.defer_active_ime_key(&event.keystroke, window, cx) {
+                            return false;
                         }
+                        if session.handle_active_text_input_edit_shortcut(&event.keystroke, cx)
+                            || session
+                                .handle_active_text_input_delete_selection(&event.keystroke, cx)
+                            || session.handle_active_text_input_transpose(&event.keystroke, cx)
+                            || session.handle_active_text_input_navigation(&event.keystroke, cx)
+                        {
+                            return true;
+                        }
+                        return session.handle_ai_inline_panel_key(event, window, cx);
                     }
                     if matches!(
                         session.active_ime_target_for_window(window_id, cx),
@@ -213,7 +264,7 @@ impl Render for DetachedTabWindow {
                         return session.handle_knowledge_input_key(event, window, cx);
                     }
                     if session
-                        .ai_entity
+                        .knowledge_page(cx)
                         .read(cx)
                         .knowledge_document_dialog_owned_by(window_id)
                     {
@@ -231,10 +282,29 @@ impl Render for DetachedTabWindow {
                         }
                         return session.handle_knowledge_document_dialog_key(event, cx);
                     }
-                    let is_knowledge_window = session
-                        .tabs(cx)
-                        .iter()
-                        .any(|tab| tab.id == detached.tab_id && tab.kind == TabKind::Knowledge);
+                    if matches!(kind, Some(TabKind::Sftp | TabKind::Forwards)) {
+                        if session.defer_active_ime_key(&event.keystroke, window, cx) {
+                            return false;
+                        }
+                        if session.handle_active_text_input_edit_shortcut(&event.keystroke, cx)
+                            || session
+                                .handle_active_text_input_delete_selection(&event.keystroke, cx)
+                            || session.handle_active_text_input_transpose(&event.keystroke, cx)
+                            || session.handle_active_text_input_navigation(&event.keystroke, cx)
+                        {
+                            return true;
+                        }
+                        if kind == Some(TabKind::Sftp) {
+                            return session.handle_sftp_key(event, window, cx);
+                        }
+                        if session.handle_forward_delete_confirm_key(event, cx)
+                            || session.handle_forward_edit_modal_key(event, cx)
+                        {
+                            return true;
+                        }
+                        return session.handle_forwards_key(event, cx);
+                    }
+                    let is_knowledge_window = kind == Some(TabKind::Knowledge);
                     if is_knowledge_window && session.knowledge_leave_confirmation_open(cx) {
                         session.handle_knowledge_leave_confirmation_key(event, window, cx)
                     } else {
@@ -247,19 +317,62 @@ impl Render for DetachedTabWindow {
                 }
             }))
             .on_action(cx.listener(|detached, _: &Quit, _window, cx| {
-                let intercepted = detached
+                detached
                     .session
-                    .update(cx, |session, cx| session.guard_dirty_knowledge_app_quit(cx));
-                if intercepted {
-                    cx.stop_propagation();
-                } else {
-                    // Detached roots also stop actions during bubbling, so clean exits must reach
-                    // the application-level handler explicitly.
-                    cx.propagate();
-                }
+                    .update(cx, |session, cx| session.request_application_quit(cx));
+                cx.stop_propagation();
             }))
+            .map(|root| {
+                // Window creation can paint this root while its Workspace is leased.
+                // Check readiness before reading the shared keyboard-capture owner.
+                if !self.ready {
+                    return root;
+                }
+                let workspace = self.session.read(cx);
+                if workspace.app_lock.locked {
+                    return root;
+                }
+                let Some(session) = workspace.remote_desktop_session_entity(tab_id, cx) else {
+                    return root;
+                };
+                remote_desktop::remote_desktop_keyboard_capture(
+                    root,
+                    session,
+                    workspace
+                        .settings_store
+                        .settings()
+                        .keybindings
+                        .overrides
+                        .clone(),
+                )
+            })
             .child(window_shell::render_resizable_window_content(
                 content, window,
             ))
+            .when(
+                self.ready
+                    && self.session.read(cx).file_manager_bookmarks_resize_active(
+                        window.window_handle().window_id(),
+                        cx,
+                    ),
+                |root| {
+                    root.child(self.session.update(cx, |workspace, cx| {
+                        workspace.render_workspace_pointer_capture_overlay(cx)
+                    }))
+                },
+            )
+            .when(
+                self.ready
+                    && self
+                        .session
+                        .read(cx)
+                        .detached_tab_return_drag
+                        .is_some_and(|drag| drag.tab_id == tab_id),
+                |root| {
+                    root.child(self.session.update(cx, |workspace, cx| {
+                        workspace.render_tab_drag_capture(Some(tab_id), cx)
+                    }))
+                },
+            )
     }
 }

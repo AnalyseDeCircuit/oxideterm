@@ -1,5 +1,27 @@
 {
   "sidebar": {
+    "background_tasks": {
+      "summary": "Attività in background: {{count}}",
+      "search": "Cerca attività in background…",
+      "transferring": "Trasferimento in corso",
+      "reconnecting": "Riconnessione in corso"
+    },
+    "tab_scope": {
+      "show_all": "Mostra tutto",
+      "count_all": "· {{total}}",
+      "count_filtered": "· {{visible}}/{{total}}",
+      "all_tooltip": "Mostra tutte le {{total}} schede di questa finestra.",
+      "filtered_tooltip": "Sono visibili solo le schede di «{{scope}}» ({{visible}}/{{total}}). Le altre restano aperte.",
+      "all": "Tutte le schede",
+      "global": "Pagine globali",
+      "local": "Terminali locali",
+      "connection": "Connessione",
+      "empty": "Nessuna scheda in questo ambito",
+      "search": "Cerca ambiti delle schede…",
+      "categories": "Categorie",
+      "connections": "Connessioni",
+      "hint": "↑↓ Seleziona · Invio Applica · Esc Annulla"
+    },
     "search": {
       "title": "Cerca sessioni",
       "placeholder": "Cerca sessioni…",
@@ -13,6 +35,7 @@
       "connected_first": "Connesse per prime"
     },
     "actions": {
+      "enter_zen": "Attiva modalità Zen",
       "expand": "Espandi Barra Laterale",
       "collapse": "Comprimi Barra Laterale",
       "new_local_terminal": "Nuovo Terminale Locale",
@@ -41,22 +64,23 @@
       "import_tooltip": "Importa da file .oxide",
       "export_tooltip": "Esporta in file .oxide",
       "host_tools": "Strumenti host",
+      "more_tools": "Altri strumenti",
       "knowledge": "Base di conoscenza",
       "host_monitor": "Monitoraggio",
       "gpu": "GPU / NPU",
       "processes": "Processi",
       "services": "Servizi",
       "logs": "Log",
-      "tmux": "tmux",
+      "tmux": "Multiplexer di terminale",
       "docker": "Docker",
-      "tmux_management": "Gestione tmux",
+      "tmux_management": "Multiplexer di terminale",
       "docker_management": "Gestione Docker",
       "session_manager": "Gestore sessioni",
       "open_session_manager": "Apri gestore sessioni",
       "plugins": "Plugin",
       "activity": "Attività",
-      "event_log": "Registro eventi",
-      "notifications": "Notifiche",
+      "event_log": "Audit",
+      "notifications": "Notifiche e audit",
       "saved_connections": "Connessioni salvate",
       "forwarding": "Inoltro porte",
       "ports": "Porte",
@@ -65,18 +89,30 @@
       "packages": "Pacchetti"
     },
     "tooltips": {
+      "select_sessions": "Seleziona nodi sessione",
+      "switch_to_light": "Passa al tema chiaro",
+      "switch_to_dark": "Passa al tema scuro",
       "settings": "Impostazioni",
       "ai_hint": "OxideSens",
+      "ai_disabled": "OxideSens (disabilitato — clicca per le istruzioni)",
+      "host_tool_local_target": "{{tool}} ({{target}})",
       "switch_tree": "Vista ad albero",
-      "switch_focus": "Vista focus",
+      "switch_host": "Vista per host",
       "new_connection": "Nuova connessione",
+      "open_in_tab": "Apri in una scheda",
+      "sort": "Ordina",
       "lock_app": "Blocca OxideTerm",
       "setup_app_lock": "Configura blocco applicazione",
-      "collapse": "Comprimi"
+      "collapse": "Comprimi",
+      "select_connections": "Seleziona connessioni"
     },
     "active_sessions": "Sessioni attive",
+    "active_session_count": "Sessioni attive: {{count}}",
     "no_sessions": "Nessuna sessione",
     "add_new_connection": "Clicca + per aggiungere una connessione",
+    "host_connection": {
+      "local_machine": "Questo computer"
+    },
     "host_gpu": {
       "count_suffix": "acceleratori",
       "refresh_interval": "Aggiornamento ogni 2 secondi",
@@ -85,11 +121,35 @@
       "unsupported": "Il monitoraggio GPU / NPU non è supportato su questo sistema operativo.",
       "no_devices": "Nessun dispositivo GPU / NPU supportato trovato.",
       "error": "Query GPU / NPU non riuscita: {{error}}",
-      "actions": { "refresh": "Aggiorna dati GPU / NPU" },
-      "summary": { "utilization": "Utilizzo medio", "memory": "Memoria del dispositivo", "temperature": "Temperatura massima", "power": "Potenza totale" },
-      "columns": { "device": "Dispositivo", "utilization": "Utilizzo", "memory": "Memoria" },
-      "details": { "uuid": "UUID", "driver": "Driver", "performance_state": "Prestazioni", "health": "Stato", "temperature": "Temperatura", "power": "Potenza", "fan": "Ventola" },
-      "processes": { "title": "Processi di calcolo", "empty": "Nessun processo di calcolo usa questo dispositivo." }
+      "actions": {
+        "refresh": "Aggiorna dati GPU / NPU"
+      },
+      "summary": {
+        "utilization": "Utilizzo medio",
+        "memory": "Memoria del dispositivo",
+        "shared_memory": "Memoria condivisa in uso",
+        "temperature": "Temperatura massima",
+        "power": "Potenza totale"
+      },
+      "columns": {
+        "device": "Dispositivo",
+        "utilization": "Utilizzo",
+        "memory": "Memoria"
+      },
+      "details": {
+        "uuid": "UUID",
+        "driver": "Driver",
+        "performance_state": "Prestazioni",
+        "health": "Stato",
+        "temperature": "Temperatura",
+        "power": "Potenza",
+        "fan": "Ventola"
+      },
+      "processes": {
+        "unavailable": "I dati dei processi non sono disponibili per questo dispositivo.",
+        "title": "Processi di calcolo",
+        "empty": "Nessun processo di calcolo usa questo dispositivo."
+      }
     },
     "host_processes": {
       "search_placeholder": "Cerca processi...",
@@ -149,12 +209,15 @@
       }
     },
     "host_docker": {
+      "daemon_unavailable": "Docker non è in esecuzione o non è raggiungibile. Verifica che il servizio Docker sia in esecuzione e riprova.",
       "search_placeholder": "Cerca container...",
       "count_suffix": "container",
       "sampling": "Campionamento dei container Docker...",
       "empty": "Nessun container corrispondente",
       "unavailable": "Docker non è disponibile su questo host.",
       "error": "Comando Docker non riuscito: {{error}}",
+      "incomplete": "Impossibile ottenere l’elenco completo dei container. Aggiorna per riprovare.",
+      "output_limit": "La raccolta dei dati dell’host ha superato il limite di output. Impossibile caricare l’elenco dei container.",
       "columns": {
         "container": "Container / Immagine",
         "image": "Immagine",
@@ -334,8 +397,99 @@
         "unknown_error": "Errore sconosciuto"
       }
     },
+    "multiplexer": {
+      "refresh": "Aggiorna sessioni",
+      "open": "Apri terminale",
+      "focus": "Attiva",
+      "new_workspace": "Nuova area di lavoro",
+      "new_tab": "Nuova scheda",
+      "split": "Dividi riquadro",
+      "loading": "Caricamento…",
+      "empty": "Nessuna sessione corrispondente",
+      "unavailable": "Questo multiplexer non è installato sul computer selezionato.",
+      "failed": "Comando non riuscito. Controlla la versione installata e lo stato della sessione.",
+      "server_not_running": "Il server del multiplexer non è in esecuzione. Avvialo con il pulsante di collegamento.",
+      "sampling": "Caricamento delle sessioni del multiplexer…",
+      "error": "Il comando del multiplexer non è riuscito: {{error}}",
+      "sessions_title": "Sessioni",
+      "search_empty": "Nessuna corrispondenza",
+      "search_child_empty": "Nessun oggetto corrispondente in questa sessione",
+      "workspace_empty": "Nessuna area di lavoro in questa sessione",
+      "last_refreshed": "Aggiornato",
+      "attach_title": "Multiplexer",
+      "focused": "attivo",
+      "restore_error": "errore di ripristino",
+      "orphan_agent": "agente non collegato",
+      "row_space": "area di lavoro",
+      "row_tab": "scheda",
+      "row_pane": "riquadro",
+      "tabs_suffix": "schede",
+      "tabs_suffix_one": "scheda",
+      "panes_suffix": "riquadri",
+      "panes_suffix_one": "riquadro",
+      "status": {
+        "working": "in lavoro",
+        "blocked": "bloccato",
+        "idle": "inattivo",
+        "done": "completato",
+        "unknown": "sconosciuto"
+      },
+      "actions": {
+        "refresh": "Aggiorna",
+        "agent_attach": "Collegati all'agente",
+        "session_attach": "Collegati alla sessione",
+        "session_stop": "Fermare la sessione",
+        "session_delete": "Elimina la sessione",
+        "new_session": "Nuova sessione",
+        "new_workspace": "Nuova area di lavoro",
+        "rename": "Rinomina",
+        "close": "Chiudi",
+        "send": "Esegui comando",
+        "read": "Leggi output"
+      },
+      "confirm": {
+        "title": "Conferma azione del multiplexer",
+        "cancel": "Annulla",
+        "run": "Conferma",
+        "close_workspace": "Chiudere l’area di lavoro {{name}} ({{target}}) nella sessione {{session}}? Tutte le schede e i riquadri al suo interno verranno arrestati.",
+        "close_tab": "Chiudere la scheda {{name}} ({{target}}) nella sessione {{session}}? Tutti i riquadri al suo interno verranno arrestati.",
+        "close_pane": "Chiudere il riquadro {{name}} ({{target}}) nella sessione {{session}}? Il lavoro al suo interno verrà arrestato.",
+        "stop_session": "Arrestare la sessione {{name}}? Tutte le aree di lavoro e gli agenti della sessione verranno arrestati.",
+        "delete_session": "Eliminare la sessione ferma {{name}}? Il suo stato salvato viene rimosso."
+      },
+      "inputs": {
+        "new_session": "Nuova sessione",
+        "new_session_hint": "Nome della sessione",
+        "new_workspace": "Nuova area di lavoro",
+        "new_workspace_hint": "nome [/percorso/remoto]",
+        "rename_workspace": "Rinomina area di lavoro",
+        "rename_tab": "Rinomina scheda",
+        "rename_pane": "Rinomina riquadro",
+        "rename_hint": "Nuovo nome",
+        "run_pane": "Esegui comando nel riquadro",
+        "run_pane_hint": "Comando da digitare nel riquadro",
+        "error_required": "Inserisci prima un valore.",
+        "error_rejected": "Il multiplexer ha rifiutato questo valore."
+      },
+      "read": {
+        "title": "Output di {{pane}}",
+        "loading": "Caricamento output…",
+        "empty": "Nessun output.",
+        "close": "Chiudi"
+      },
+      "toast": {
+        "snapshot_already_running": "Uno snapshot del multiplexer è già in caricamento.",
+        "connection_missing": "La connessione selezionata non è più disponibile.",
+        "action_already_running": "Un'azione del multiplexer è già in corso.",
+        "action_failed": "Azione del multiplexer non riuscita.",
+        "action_succeeded": "Azione del multiplexer completata per {{target}}.",
+        "read_already_running": "L’output del riquadro è già in caricamento.",
+        "read_failed": "Impossibile leggere l'output del riquadro.",
+        "attach_opened": "Multiplexer aperto in una finestra di terminale."
+      }
+    },
     "host_tmux": {
-      "search_placeholder": "Cerca tmux...",
+      "search_placeholder": "Cerca sessioni…",
       "count_suffix": "sessioni",
       "loading": "Caricamento sessioni tmux...",
       "empty": "Nessuna sessione tmux corrispondente",
@@ -554,6 +708,8 @@
       "actions": {
         "refresh": "Aggiorna porte",
         "diagnostic": "Apri terminale diagnostico",
+        "kill_process": "Termina processo",
+        "copy_kill_command": "Copia comando di arresto",
         "copy_endpoint": "Copia indirizzo",
         "jump_process": "Trova processo"
       },
@@ -567,6 +723,7 @@
         "exec_terminal_missing": "Nessuna route terminale SSH attiva per la diagnostica.",
         "diagnostic_opened": "Diagnostica porte aperta.",
         "copied_endpoint": "{{endpoint}} copiato.",
+        "kill_command_copied": "Copiato: {{command}}",
         "partial_support": "L’ispezione porte è parziale su {{os}}.",
         "unknown_error": "Errore sconosciuto nella scansione porte."
       }
@@ -677,7 +834,8 @@
         "dnf": "dnf",
         "yum": "yum",
         "pacman": "pacman",
-        "brew": "Homebrew"
+        "brew": "Homebrew",
+        "winget": "winget"
       },
       "columns": {
         "package": "Pacchetto",
@@ -699,8 +857,16 @@
       },
       "actions": {
         "refresh": "Aggiorna pacchetti",
+        "uninstall": "Disinstalla pacchetto",
+        "upgrade": "Aggiorna pacchetto",
         "inspect": "Apri dettagli pacchetto",
+        "copy_id": "Copia ID pacchetto",
         "copy_name": "Copia nome pacchetto"
+      },
+      "confirm": {
+        "uninstall_title": "Disinstalla pacchetto",
+        "uninstall_description": "Disinstallare {{name}}? winget lo rimuove da questo host.",
+        "uninstall": "Disinstalla"
       },
       "inspect_title": "Dettagli pacchetto",
       "toast": {
@@ -713,16 +879,39 @@
         "inspect_unsupported": "I dettagli dei pacchetti non sono ancora supportati per {{manager}}.",
         "inspect_opened": "Dettagli aperti per {{name}}.",
         "copied_name": "{{name}} copiato.",
+        "copied_id": "{{id}} copiato.",
+        "uninstall_opened": "Disinstallazione di {{name}} in un terminale.",
+        "uninstall_unsupported": "La disinstallazione tramite {{manager}} non è supportata.",
+        "upgrade_opened": "Aggiornamento di {{name}}.",
+        "upgrade_unsupported": "L’aggiornamento dei pacchetti {{manager}} non è ancora supportato.",
         "partial_support": "L'ispezione dei pacchetti su {{os}} è in sola lettura.",
         "unknown_error": "Errore sconosciuto durante la scansione dei pacchetti."
       }
     }
   },
   "sessions": {
+    "selection": {
+      "count": "Selezionate: {{count}} / {{total}}",
+      "select_all": "Seleziona tutto",
+      "remove": "Rimuovi",
+      "exit": "Esci"
+    },
+    "remove": {
+      "title": "Rimuovi nodi sessione",
+      "body": "Verranno chiuse {{count}} sessioni attive.",
+      "warning": "Questa operazione non può essere annullata. Lo scrollback di queste sessioni andrà perso."
+    },
+    "menu": {
+      "remove_selected": "Rimuovi selezionate ({{count}})",
+      "remove_others": "Rimuovi altre ({{count}})",
+      "remove_inactive": "Rimuovi inattive ({{count}})"
+    },
     "tree": {
+      "terminal": "Terminale #{{number}}",
       "no_sessions": "Nessuna sessione",
       "click_to_add": "Clicca + per aggiungere una connessione",
       "actions": {
+        "open_session": "Apri sessione",
         "new_terminal": "Nuovo terminale",
         "sftp": "SFTP",
         "disconnect": "Disconnetti",
@@ -736,17 +925,6 @@
         "connect": "Connetti",
         "save_as_connection": "Salva come connessione..."
       }
-    },
-    "focused_list": {
-      "all_servers": "Tutti i Server",
-      "child": "figlio",
-      "children": "figli",
-      "no_child_nodes": "Questo nodo non ha nodi figli",
-      "no_servers": "Nessun server ancora",
-      "add_by_drilling": "Puoi aggiungere nodi figli tramite drill down",
-      "click_to_add": "Clicca + per aggiungere una nuova connessione",
-      "terminal": "Terminale #{{number}}",
-      "close_terminal": "Chiudi terminale"
     },
     "actions": {
       "connect": "Connetti",
@@ -769,10 +947,6 @@
       "not_found": "Connessione salvata non trovata.",
       "missing_credentials": "Questa connessione salvata non contiene le credenziali necessarie.",
       "materialize_failed": "Impossibile aggiungere la connessione salvata all'albero delle sessioni."
-    },
-    "breadcrumb": {
-      "back_to_root": "Torna alla vista radice",
-      "all_servers": "Tutti i Server"
     }
   }
 }

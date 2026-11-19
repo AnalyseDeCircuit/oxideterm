@@ -38,14 +38,48 @@ pub enum AppIconVariant {
     FilledRed,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppearanceScheme {
+    Light,
+    Dark,
+}
+
+impl AppearanceScheme {
+    pub fn is_dark(self) -> bool {
+        self == Self::Dark
+    }
+
+    pub fn from_dark(dark: bool) -> Self {
+        if dark { Self::Dark } else { Self::Light }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CornerStyle {
+    #[default]
+    Circular,
+    Continuous,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppearanceSettings {
+    pub theme: String,
+    #[serde(default)]
+    pub follow_system_appearance: bool,
+    #[serde(default)]
+    pub manual_scheme: Option<AppearanceScheme>,
+    #[serde(default)]
+    pub system_themes: SystemThemeSettings,
     #[serde(default)]
     pub app_icon: AppIconVariant,
     pub sidebar_collapsed_default: bool,
     pub ui_density: UiDensity,
     pub border_radius: i64,
+    #[serde(default)]
+    pub corner_style: CornerStyle,
     #[serde(default = "default_ui_font_size")]
     pub ui_font_size: i64,
     pub ui_font_family: String,
@@ -63,10 +97,15 @@ pub struct AppearanceSettings {
 impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
+            theme: DEFAULT_COLOR_THEME.to_string(),
+            follow_system_appearance: false,
+            manual_scheme: None,
+            system_themes: SystemThemeSettings::default(),
             app_icon: AppIconVariant::default(),
             sidebar_collapsed_default: false,
             ui_density: UiDensity::Comfortable,
             border_radius: 6,
+            corner_style: CornerStyle::default(),
             ui_font_size: default_ui_font_size(),
             ui_font_family: String::new(),
             show_window_titlebar: true,
@@ -75,6 +114,16 @@ impl Default for AppearanceSettings {
             frosted_glass: FrostedGlassMode::Off,
             render_profile: RenderProfile::Auto,
             extra: ExtraFields::new(),
+        }
+    }
+}
+
+impl AppearanceSettings {
+    pub fn active_scheme(&self, system_dark: bool) -> Option<AppearanceScheme> {
+        if self.follow_system_appearance {
+            Some(AppearanceScheme::from_dark(system_dark))
+        } else {
+            self.manual_scheme
         }
     }
 }
@@ -130,6 +179,14 @@ pub const AI_SIDEBAR_ABSOLUTE_MIN_WIDTH: f32 = 280.0;
 pub const AI_SIDEBAR_ABSOLUTE_MAX_WIDTH: f32 = 500.0;
 pub const AI_SIDEBAR_DEFAULT_WIDTH: i64 = 340;
 
+pub const FILE_MANAGER_SIDEBAR_DEFAULT_WIDTH: i64 = 184;
+pub const FILE_MANAGER_SIDEBAR_MIN_WIDTH: i64 = 160;
+pub const FILE_MANAGER_SIDEBAR_MAX_WIDTH: i64 = 480;
+
+fn default_file_manager_sidebar_width() -> i64 {
+    FILE_MANAGER_SIDEBAR_DEFAULT_WIDTH
+}
+
 fn default_show_app_lock_icon() -> bool {
     true
 }
@@ -144,16 +201,31 @@ pub enum SessionSortOrder {
     ConnectedFirst,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginMarketplaceSort {
+    #[default]
+    Name,
+    RecentUpdates,
+    NewestListings,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SidebarUiState {
     #[serde(default)]
     pub session_sort_order: SessionSortOrder,
+    #[serde(default)]
+    pub session_manual_order: Vec<String>,
+    #[serde(default)]
+    pub hidden_local_terminal_profile_ids: Vec<String>,
     pub collapsed: bool,
     pub active_section: String,
     pub width: i64,
     pub ai_sidebar_collapsed: bool,
     pub ai_sidebar_width: i64,
+    #[serde(default = "default_file_manager_sidebar_width")]
+    pub file_manager_sidebar_width: i64,
     pub zen_mode: bool,
     #[serde(default = "default_show_app_lock_icon")]
     pub show_app_lock_icon: bool,
@@ -167,9 +239,12 @@ impl Default for SidebarUiState {
             collapsed: false,
             active_section: "sessions".to_string(),
             session_sort_order: SessionSortOrder::Default,
+            session_manual_order: Vec::new(),
+            hidden_local_terminal_profile_ids: Vec::new(),
             width: 300,
             ai_sidebar_collapsed: true,
             ai_sidebar_width: AI_SIDEBAR_DEFAULT_WIDTH,
+            file_manager_sidebar_width: FILE_MANAGER_SIDEBAR_DEFAULT_WIDTH,
             zen_mode: false,
             show_app_lock_icon: true,
             extra: ExtraFields::new(),

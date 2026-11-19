@@ -3,9 +3,8 @@
 
 //! Cloud Sync operation delivery adapters.
 //!
-//! The GPUI app owns scheduling and rendering, while this module owns the
-//! request/response glue between the Cloud Sync service, local stores, rollback
-//! backup encoding, keychain hints, and UI delivery messages.
+//! Workers translate service results, rollback backups, and keychain hints
+//! into messages consumed by the panel controller.
 
 use std::{
     collections::BTreeMap,
@@ -32,7 +31,7 @@ use oxideterm_cloud_sync::{
 use oxideterm_connections::{
     ConnectionStore,
     oxide_file::{
-        ImportConflictStrategy, OxideExportOptions, OxideFile, OxideForwardRecord,
+        ImportConflictStrategy, OxideExportOptions, OxideForwardRecord,
         preview_oxide_import_with_progress,
     },
 };
@@ -51,6 +50,11 @@ use crate::{
 
 #[derive(Debug)]
 pub enum CloudSyncDelivery {
+    CausalPrepared {
+        action: CloudSyncActionResult<oxideterm_cloud_sync::operation::PreparedSync>,
+        automatic: bool,
+    },
+    CausalFinished(CloudSyncActionResult<oxideterm_cloud_sync::operation::SyncOutcome>),
     Progress(CloudSyncProgress),
     RollbackBackupCreated(CloudSyncRollbackBackup),
     CheckFinished(CloudSyncActionResult<Option<oxideterm_cloud_sync::backend::RemoteMetadata>>),
@@ -68,6 +72,47 @@ pub enum CloudSyncDelivery {
     MicrosoftOauthFinished(CloudSyncActionResult<()>),
     GoogleOauthUrl(CloudSyncOauthBrowserPrompt),
     GoogleOauthFinished(CloudSyncActionResult<()>),
+}
+
+pub async fn deliver_causal_sync(
+    tx: impl CloudSyncDeliverySink,
+    service: CloudSyncOperationService,
+    mut connections: ConnectionStore,
+    forwards: ForwardingRegistry,
+    mut settings_store: SettingsStore,
+    settings: CloudSyncSettings,
+    hints: BTreeMap<String, bool>,
+    scope: oxideterm_cloud_sync::SyncScope,
+    filter: oxideterm_cloud_sync::operation::StructuredUploadItemFilter,
+    automatic: bool,
+    direction: oxideterm_cloud_sync::operation::SyncDirection,
+) {
+    let mut provider = CloudSyncKeychainSecretProvider::new(hints);
+    let result = service
+        .prepare_sync_with_direction(
+            &mut connections,
+            &forwards,
+            &mut settings_store,
+            &settings,
+            &mut provider,
+            scope,
+            filter,
+            // The GUI offers directional previews, so it needs the complete remote view.
+            oxideterm_cloud_sync::operation::SyncDirection::Download,
+        )
+        .await
+        .map(|mut prepared| {
+            prepared.set_direction(direction);
+            prepared
+        })
+        .map_err(|error| error.to_string());
+    let _ = tx.send(CloudSyncDelivery::CausalPrepared {
+        action: CloudSyncActionResult {
+            result,
+            secret_hints: provider.hints().clone(),
+        },
+        automatic,
+    });
 }
 
 /// Sends Cloud Sync worker results without prescribing how the UI is woken.
@@ -112,11 +157,50 @@ pub struct CloudSyncUploadActionResult {
     pub secret_hints: BTreeMap<String, bool>,
 }
 
-#[derive(Debug)]
 pub struct CloudSyncApplyUiOutcome {
     pub connection_store: ConnectionStore,
     pub settings_store: SettingsStore,
     pub outcome: CloudSyncApplyOutcome,
+    pub legacy_import_audit: Option<PendingLegacyImportAudit>,
+}
+
+pub struct PendingLegacyImportAudit(Option<oxideterm_audit::AuditOperation>);
+
+impl PendingLegacyImportAudit {
+    pub fn finish(mut self, summary: &str, outcome: oxideterm_audit::AuditOutcome) {
+        if let Some(mut audit) = self.0.take() {
+            audit.summary(summary);
+            audit.finish(
+                outcome,
+                oxideterm_audit::AuditEvidence::Protocol,
+                None,
+                None,
+            );
+        }
+    }
+}
+
+impl Drop for PendingLegacyImportAudit {
+    fn drop(&mut self) {
+        if let Some(audit) = self.0.take() {
+            audit.finish(
+                oxideterm_audit::AuditOutcome::Partial,
+                oxideterm_audit::AuditEvidence::Lifecycle,
+                None,
+                None,
+            );
+        }
+    }
+}
+
+impl std::fmt::Debug for CloudSyncApplyUiOutcome {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CloudSyncApplyUiOutcome")
+            .field("outcome", &self.outcome)
+            .field("legacy_import_audit", &self.legacy_import_audit.is_some())
+            .finish()
+    }
 }
 
 #[derive(Debug)]
@@ -379,6 +463,16 @@ pub async fn deliver_cloud_sync_upload(
     options: UploadOptions,
     automatic: bool,
 ) {
+    let mut audit = oxideterm_audit::AuditOperation::begin(
+        oxideterm_audit::AuditCategory::Configuration,
+        "cloud_sync_upload",
+        None,
+        None,
+    );
+    audit.summary(&format!(
+        "provider={:?},automatic={automatic},direction=upload",
+        settings.backend_type
+    ));
     let mut provider = CloudSyncKeychainSecretProvider::new(hints);
     let progress_tx = tx.clone();
     let mut progress = move |progress| {
@@ -397,13 +491,52 @@ pub async fn deliver_cloud_sync_upload(
         .await
     {
         Ok(Some(outcome)) => (Ok(outcome), None, None),
-        Ok(None) => return,
+        Ok(None) => {
+            audit.finish(
+                oxideterm_audit::AuditOutcome::Unchanged,
+                oxideterm_audit::AuditEvidence::Protocol,
+                None,
+                None,
+            );
+            return;
+        }
         Err(error) => (
             Err(error.to_string()),
             error.remote_metadata,
             error.revision_sequence_consumed,
         ),
     };
+    if let Ok(outcome) = &result {
+        let scope = &outcome.local_snapshot.scope;
+        let selected_kinds = [
+            scope.sync_connections,
+            scope.sync_forwards,
+            scope.sync_quick_commands,
+            scope.sync_serial_profiles,
+            scope.sync_ble_profiles,
+            scope.sync_telnet_profiles,
+            scope.sync_mosh_profiles,
+            scope.sync_remote_desktop_profiles,
+            scope.sync_app_settings,
+            scope.sync_plugin_settings,
+        ]
+        .into_iter()
+        .filter(|selected| *selected)
+        .count();
+        audit.summary(&format!("provider={:?},automatic={automatic},direction=upload,scope_kinds={selected_kinds},sensitive_credentials={}", settings.backend_type, scope.sync_sensitive_credentials));
+    }
+    audit.finish(
+        if result.is_ok() {
+            oxideterm_audit::AuditOutcome::Succeeded
+        } else if revision_sequence_consumed.is_some() {
+            oxideterm_audit::AuditOutcome::Unknown
+        } else {
+            oxideterm_audit::AuditOutcome::Failed
+        },
+        oxideterm_audit::AuditEvidence::Protocol,
+        None,
+        None,
+    );
     let _ = tx.send(CloudSyncDelivery::UploadFinished {
         action: CloudSyncUploadActionResult {
             result,
@@ -471,6 +604,16 @@ pub async fn deliver_cloud_sync_pull_preview(
     hints: BTreeMap<String, bool>,
     previous_remote_sections: Option<StructuredSectionRevisions>,
 ) {
+    let mut audit = oxideterm_audit::AuditOperation::begin(
+        oxideterm_audit::AuditCategory::Configuration,
+        "cloud_sync_download",
+        None,
+        None,
+    );
+    audit.summary(&format!(
+        "provider={:?},direction=download",
+        settings.backend_type
+    ));
     let mut provider = CloudSyncKeychainSecretProvider::new(hints);
     let progress_tx = tx.clone();
     let mut progress = move |progress| {
@@ -503,6 +646,16 @@ pub async fn deliver_cloud_sync_pull_preview(
         Err(error) => Err(error),
     }
     .map_err(|error| error.to_string());
+    audit.finish(
+        if result.is_ok() {
+            oxideterm_audit::AuditOutcome::Succeeded
+        } else {
+            oxideterm_audit::AuditOutcome::Failed
+        },
+        oxideterm_audit::AuditEvidence::Protocol,
+        None,
+        None,
+    );
     send_action_result(
         tx,
         CloudSyncDelivery::PullPreviewFinished,
@@ -581,6 +734,35 @@ pub async fn deliver_cloud_sync_apply_preview(
     selection: CloudSyncPreviewSelection,
     create_rollback_backup: bool,
 ) {
+    let mut legacy_import_audit = match &preview {
+        CloudSyncPendingPreview::Legacy {
+            source: CloudSyncPreviewSource::Backup { .. },
+            ..
+        } => {
+            let mut audit = oxideterm_audit::AuditOperation::begin(
+                oxideterm_audit::AuditCategory::Configuration,
+                "backup_restore",
+                None,
+                Some("cloud_sync_rollback"),
+            );
+            audit.summary("mode=legacy_backup");
+            Some(audit)
+        }
+        CloudSyncPendingPreview::Legacy {
+            source: CloudSyncPreviewSource::LocalFile,
+            ..
+        } => {
+            let mut audit = oxideterm_audit::AuditOperation::begin(
+                oxideterm_audit::AuditCategory::Configuration,
+                "cloud_sync_local_import",
+                None,
+                Some("oxide_file"),
+            );
+            audit.summary("mode=legacy_local_file,direction=import");
+            Some(audit)
+        }
+        _ => None,
+    };
     let apply_total_units =
         cloud_sync_apply_total_units(&preview, &selection, create_rollback_backup);
     let mut provider = CloudSyncKeychainSecretProvider::new(hints);
@@ -596,6 +778,14 @@ pub async fn deliver_cloud_sync_apply_preview(
         &selection,
         create_rollback_backup,
     ) else {
+        if let Some(audit) = legacy_import_audit.take() {
+            audit.finish(
+                oxideterm_audit::AuditOutcome::Failed,
+                oxideterm_audit::AuditEvidence::Protocol,
+                None,
+                None,
+            );
+        }
         return;
     };
     if create_rollback_backup {
@@ -617,6 +807,14 @@ pub async fn deliver_cloud_sync_apply_preview(
             }
             Ok(None) => {}
             Err(error) => {
+                if let Some(audit) = legacy_import_audit.take() {
+                    audit.finish(
+                        oxideterm_audit::AuditOutcome::Failed,
+                        oxideterm_audit::AuditEvidence::Protocol,
+                        None,
+                        None,
+                    );
+                }
                 send_action_result(
                     tx,
                     CloudSyncDelivery::ApplyPreviewFinished,
@@ -690,8 +888,21 @@ pub async fn deliver_cloud_sync_apply_preview(
         connection_store,
         settings_store,
         outcome,
+        legacy_import_audit: legacy_import_audit
+            .take()
+            .map(|audit| PendingLegacyImportAudit(Some(audit))),
     })
     .map_err(|error| error.to_string());
+    if result.is_err() {
+        if let Some(audit) = legacy_import_audit.take() {
+            audit.finish(
+                oxideterm_audit::AuditOutcome::Failed,
+                oxideterm_audit::AuditEvidence::Protocol,
+                None,
+                None,
+            );
+        }
+    }
     send_action_result(
         tx,
         CloudSyncDelivery::ApplyPreviewFinished,
@@ -706,6 +917,18 @@ fn filter_structured_preview_for_selection(
 ) {
     // Apply only selected structured records while preserving the downloaded preview metadata.
     if let Some(snapshot) = preview.connections_snapshot.as_mut() {
+        snapshot
+            .plugin_profiles
+            .retain(|p| selection.selected_connection_ids.contains(&p.id));
+        snapshot
+            .plugin_tombstones
+            .retain(|p| selection.selected_connection_ids.contains(&p.id));
+        snapshot
+            .local_terminal_profiles
+            .retain(|p| selection.selected_connection_ids.contains(&p.id));
+        snapshot
+            .local_terminal_tombstones
+            .retain(|p| selection.selected_connection_ids.contains(&p.id));
         snapshot
             .records
             .retain(|record| selection.selected_connection_ids.contains(&record.id));
@@ -729,22 +952,53 @@ fn filter_structured_preview_for_selection(
         snapshot
             .records
             .retain(|profile| selection.selected_serial_profile_ids.contains(&profile.id));
+        snapshot.tombstones.retain(|tombstone| {
+            selection
+                .selected_serial_profile_ids
+                .contains(&tombstone.id)
+        });
+    }
+    if let Some(snapshot) = preview.standalone_sftp_profiles_snapshot.as_mut() {
+        snapshot
+            .tombstones
+            .retain(|tombstone| selection.selected_connection_ids.contains(&tombstone.id));
+    }
+    if let Some(snapshot) = preview.ble_profiles_snapshot.as_mut() {
+        snapshot
+            .records
+            .retain(|profile| selection.selected_ble_profile_ids.contains(&profile.id));
+        snapshot
+            .tombstones
+            .retain(|tombstone| selection.selected_ble_profile_ids.contains(&tombstone.id));
     }
     if let Some(snapshot) = preview.telnet_profiles_snapshot.as_mut() {
         snapshot
             .records
             .retain(|profile| selection.selected_telnet_profile_ids.contains(&profile.id));
+        snapshot.tombstones.retain(|tombstone| {
+            selection
+                .selected_telnet_profile_ids
+                .contains(&tombstone.id)
+        });
     }
     if let Some(snapshot) = preview.mosh_profiles_snapshot.as_mut() {
         snapshot
             .records
             .retain(|profile| selection.selected_mosh_profile_ids.contains(&profile.id));
+        snapshot
+            .tombstones
+            .retain(|tombstone| selection.selected_mosh_profile_ids.contains(&tombstone.id));
     }
     if let Some(snapshot) = preview.remote_desktop_profiles_snapshot.as_mut() {
         snapshot.records.retain(|profile| {
             selection
                 .selected_remote_desktop_profile_ids
                 .contains(&profile.id)
+        });
+        snapshot.tombstones.retain(|tombstone| {
+            selection
+                .selected_remote_desktop_profile_ids
+                .contains(&tombstone.id)
         });
     }
 }
@@ -961,6 +1215,14 @@ mod tests {
             remote_metadata: Default::default(),
             manifest,
             connections_snapshot: Some(SavedConnectionsSyncSnapshot {
+                plugin_profiles: ["kept", "excluded"].into_iter().map(|id| serde_json::from_value(serde_json::json!({
+                    "id":id, "plugin_id":"missing.provider", "type_id":"custom", "name":id, "group":null,
+                    "config":{}, "credential_refs":{}, "created_at":"2026-09-07T00:00:00Z", "updated_at":"2026-09-07T00:00:00Z", "last_used_at":null
+                })).unwrap()).collect(),
+                plugin_tombstones: ["delete-kept", "delete-excluded"].into_iter().map(|id| oxideterm_connections::DeletedConnectionTombstone { id:id.into(), deleted_at:chrono::Utc::now() }).collect(),
+                totp_credentials: Vec::new(),
+                local_terminal_profiles: Vec::new(),
+                local_terminal_tombstones: Vec::new(),
                 revision: "empty-connections".to_string(),
                 exported_at: "2026-08-21T00:00:00Z".to_string(),
                 records: Vec::new(),
@@ -968,6 +1230,7 @@ mod tests {
             forwards_snapshot: None,
             quick_commands_snapshot_json: None,
             serial_profiles_snapshot: None,
+            ble_profiles_snapshot: None,
             telnet_profiles_snapshot: None,
             mosh_profiles_snapshot: None,
             standalone_sftp_profiles_snapshot: None,
@@ -975,13 +1238,18 @@ mod tests {
                 oxideterm_connections::RemoteDesktopProfilesSyncSnapshot {
                     revision: "desktops".into(),
                     exported_at: "2026-09-07T00:00:00Z".into(),
-                    records: vec![first.clone(), second],
+                    records: vec![first.clone()],
+                    tombstones: vec![oxideterm_connections::DeletedConnectionTombstone {
+                        id: second.id.clone(),
+                        deleted_at: second.updated_at + chrono::Duration::seconds(1),
+                    }],
                 },
             ),
             base_connections_snapshot: None,
             base_forwards_snapshot: None,
             base_quick_commands_snapshot_json: None,
             base_serial_profiles_snapshot: None,
+            base_ble_profiles_snapshot: None,
             base_telnet_profiles_snapshot: None,
             base_mosh_profiles_snapshot: None,
             base_standalone_sftp_profiles_snapshot: None,
@@ -995,15 +1263,98 @@ mod tests {
         });
         let mut selection =
             CloudSyncPreviewSelection::from_preview(&preview, ConflictStrategy::Merge);
+        assert_eq!(
+            selection.selected_remote_desktop_profile_ids,
+            [first.id.clone(), second.id.clone()].into()
+        );
+        let path = std::env::temp_dir().join(format!(
+            "oxideterm-selected-deletions-{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        let mut store = oxideterm_connections::ConnectionStore::load(&path).unwrap();
+        let local = oxideterm_connections::RemoteDesktopProfilesSyncSnapshot {
+            revision: "local".into(),
+            exported_at: "2026-09-07T00:00:00Z".into(),
+            records: vec![second.clone()],
+            tombstones: Vec::new(),
+        };
+        store
+            .apply_remote_desktop_profiles_snapshot(local.clone())
+            .unwrap();
+        let differences = crate::cloud_sync_apply_field_diff_items(
+            &preview,
+            &selection,
+            &crate::CloudSyncLocalFieldDiffSnapshot {
+                remote_desktop_profiles: Some(local),
+                ..Default::default()
+            },
+        );
+        assert!(differences.iter().any(|item| item.item_key == second.id
+            && item.status == crate::CloudSyncFieldDiffStatus::Deleted));
+        let unfiltered_preview = preview.clone();
         selection.selected_remote_desktop_profile_ids =
             std::collections::BTreeSet::from([first.id.clone()]);
+        assert_eq!(
+            selection.selected_connection_ids,
+            ["kept", "excluded", "delete-kept", "delete-excluded"]
+                .map(str::to_string)
+                .into()
+        );
+        selection.selected_connection_ids = ["kept", "delete-kept"].map(str::to_string).into();
         let CloudSyncPendingPreview::Structured(mut preview) = preview else {
             unreachable!()
         };
         filter_structured_preview_for_selection(&mut preview, &selection);
-        let records = preview.remote_desktop_profiles_snapshot.unwrap().records;
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].id, first.id);
+        let snapshot = preview.connections_snapshot.unwrap();
+        assert_eq!(
+            snapshot
+                .plugin_profiles
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["kept"]
+        );
+        assert_eq!(
+            snapshot
+                .plugin_tombstones
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["delete-kept"]
+        );
+        store
+            .apply_remote_desktop_profiles_snapshot(
+                preview.remote_desktop_profiles_snapshot.unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .remote_desktop_profiles()
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<std::collections::BTreeSet<_>>(),
+            [second.id.as_str(), first.id.as_str()].into()
+        );
+
+        selection.selected_remote_desktop_profile_ids = [second.id.clone()].into();
+        let CloudSyncPendingPreview::Structured(mut preview) = unfiltered_preview else {
+            unreachable!()
+        };
+        filter_structured_preview_for_selection(&mut preview, &selection);
+        store
+            .apply_remote_desktop_profiles_snapshot(
+                preview.remote_desktop_profiles_snapshot.unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .remote_desktop_profiles()
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![first.id.as_str()]
+        );
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -1051,9 +1402,6 @@ fn preview_cloud_sync_rollback_backup(
     progress: Option<&mut dyn CloudSyncProgressSink>,
 ) -> anyhow::Result<LegacyPreview> {
     let bytes = BASE64.decode(backup.bytes_base64.as_bytes())?;
-    let metadata = OxideFile::from_bytes(&bytes)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?
-        .metadata;
     let mut noop = |_| {};
     let progress = progress.unwrap_or(&mut noop);
     let preview = preview_oxide_import_with_progress(
@@ -1076,6 +1424,7 @@ fn preview_cloud_sync_rollback_backup(
         },
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    let metadata = preview.metadata.clone();
     Ok(LegacyPreview {
         remote_metadata: oxideterm_cloud_sync::backend::RemoteMetadata::default(),
         bytes,
@@ -1140,9 +1489,24 @@ fn create_cloud_sync_rollback_backup(
                     target_port: forward.rule.target_port,
                     description: Some(forward.rule.description),
                     auto_start: forward.auto_start,
+                    tunnel: forward.tunnel.map(|profile| {
+                        oxideterm_connections::oxide_file::OxideTunnelProfile {
+                            name: profile.name,
+                            group: profile.group,
+                            connect_on_startup: profile.connect_on_startup,
+                        }
+                    }),
                 })
         })
         .collect::<Vec<_>>();
+    // Rollback backups must cover every profile family: after a bad pull
+    // replaces local data, BLE profiles have no source to recover from.
+    let ble_profiles_json = serde_json::to_string(
+        &connection_store
+            .export_ble_profiles_snapshot()
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?,
+    )
+    .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let bytes = oxideterm_connections::oxide_file::export_connections_to_oxide_with_progress(
         connection_store,
         &connection_ids,
@@ -1150,6 +1514,7 @@ fn create_cloud_sync_rollback_backup(
         OxideExportOptions {
             description: Some("Oxide Cloud Sync rollback backup".to_string()),
             embed_keys: false,
+            ble_profiles_json: Some(ble_profiles_json),
             app_settings_json: Some(app_settings_json),
             plugin_settings,
             forwards,
@@ -1165,9 +1530,6 @@ fn create_cloud_sync_rollback_backup(
             MAX_ROLLBACK_BACKUP_BYTES
         );
     }
-    let metadata = OxideFile::from_bytes(&bytes)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?
-        .metadata;
     let preview = preview_oxide_import_with_progress(
         connection_store,
         &bytes,
@@ -1176,6 +1538,7 @@ fn create_cloud_sync_rollback_backup(
         |_stage, _current, _total| {},
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    let metadata = preview.metadata.clone();
     Ok(Some(CloudSyncRollbackBackup {
         id: uuid::Uuid::new_v4().to_string(),
         created_at: Utc::now().to_rfc3339(),
@@ -1192,6 +1555,7 @@ fn create_cloud_sync_rollback_backup(
             forwards: preview.total_forwards,
             quick_commands: metadata.quick_commands_count.unwrap_or(0),
             serial_profiles: metadata.serial_profiles_count.unwrap_or(0),
+            ble_profiles: metadata.ble_profiles_count.unwrap_or(0),
             telnet_profiles: metadata.telnet_profiles_count.unwrap_or(0),
             mosh_profiles: metadata.mosh_profiles_count.unwrap_or(0),
             remote_desktop_profiles: metadata.remote_desktop_profiles_count.unwrap_or(0),

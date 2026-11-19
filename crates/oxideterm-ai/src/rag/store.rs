@@ -30,6 +30,7 @@ const BM25_META_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("bm25
 const BM25_CONTENT_REVISION_KEY: &str = "content_revision";
 const BM25_INDEXED_REVISION_KEY: &str = "indexed_revision";
 const EMBEDDINGS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("embeddings");
+const RAG_PAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const DOC_RAW_CONTENT_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("doc_raw_content");
 
 /// Compression threshold: compress chunks larger than 4 KB.
@@ -128,6 +129,7 @@ struct HnswRuntime {
     ready: Condvar,
     operation: Mutex<()>,
     generation: AtomicU64,
+    last_used: Mutex<Instant>,
 }
 
 impl HnswRuntime {
@@ -137,6 +139,7 @@ impl HnswRuntime {
             ready: Condvar::new(),
             operation: Mutex::new(()),
             generation: AtomicU64::new(0),
+            last_used: Mutex::new(Instant::now()),
         }
     }
 }
@@ -146,6 +149,7 @@ pub struct RagStore {
     data_dir: PathBuf,
     hnsw_index: Arc<HnswRuntime>,
     bm25_index: Arc<Bm25Runtime>,
+    collection_stats_revision: Arc<AtomicU64>,
 }
 
 impl Clone for RagStore {
@@ -155,6 +159,7 @@ impl Clone for RagStore {
             data_dir: self.data_dir.clone(),
             hnsw_index: self.hnsw_index.clone(),
             bm25_index: self.bm25_index.clone(),
+            collection_stats_revision: self.collection_stats_revision.clone(),
         }
     }
 }
@@ -216,10 +221,13 @@ impl RagStore {
         let db_path = data_dir.join("rag_index.redb");
         info!("Opening RAG index database at {:?}", db_path);
 
-        let db = Database::create(&db_path).map_err(|e| {
-            warn!("Failed to open RAG DB, attempting backup recovery: {}", e);
-            e
-        })?;
+        let db = Database::builder()
+            .set_cache_size(RAG_PAGE_CACHE_BYTES)
+            .create(&db_path)
+            .map_err(|e| {
+                warn!("Failed to open RAG DB, attempting backup recovery: {}", e);
+                e
+            })?;
 
         // Set restrictive permissions on Unix
         #[cfg(unix)]
@@ -248,6 +256,7 @@ impl RagStore {
             data_dir: data_dir.to_path_buf(),
             hnsw_index: Arc::new(HnswRuntime::new()),
             bm25_index: Arc::new(Bm25Runtime::new()),
+            collection_stats_revision: Arc::new(AtomicU64::new(0)),
         };
         if store.bm25_rebuild_required()?
             && let Err(error) = store.queue_bm25_rebuild()
@@ -258,6 +267,7 @@ impl RagStore {
     }
 
     pub fn ensure_hnsw_loaded(&self) -> Result<Option<Arc<PersistedHnswIndex>>, RagError> {
+        *lock_with_diagnostics(&self.hnsw_index.last_used, "hnsw.last_used")? = Instant::now();
         let load_generation;
         let mut state =
             lock_with_diagnostics(&self.hnsw_index.state, "hnsw.ensure_loaded.initial")?;
@@ -320,6 +330,22 @@ impl RagStore {
         Ok(resolved)
     }
 
+    /// Release an idle derived index without interrupting queries or invalidating its disk copy.
+    pub fn release_idle_hnsw(&self, idle: std::time::Duration) -> Result<bool, RagError> {
+        let mut state = lock_with_diagnostics(&self.hnsw_index.state, "hnsw.release_idle")?;
+        if let HnswRuntimeState::Ready(index) = &*state
+            && Arc::strong_count(index) == 1
+            && lock_with_diagnostics(&self.hnsw_index.last_used, "hnsw.last_used")?.elapsed()
+                >= idle
+        {
+            let retired = std::mem::replace(&mut *state, HnswRuntimeState::Unloaded);
+            drop(state);
+            drop(retired);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub fn hnsw_status(&self) -> HnswIndexStatus {
         match lock_with_diagnostics(&self.hnsw_index.state, "hnsw.status") {
             Ok(state) => match &*state {
@@ -356,6 +382,8 @@ impl RagStore {
             )?;
         }
         txn.commit()?;
+        self.collection_stats_revision
+            .fetch_add(1, Ordering::Release);
         debug!("Created collection: {}", collection.id);
         Ok(())
     }
@@ -378,6 +406,8 @@ impl RagStore {
             table.insert(collection_id, rmp_serde::to_vec(&collection)?.as_slice())?;
         }
         txn.commit()?;
+        self.collection_stats_revision
+            .fetch_add(1, Ordering::Release);
         Ok(())
     }
 
@@ -463,6 +493,8 @@ impl RagStore {
             updated = doc;
         }
         txn.commit()?;
+        self.collection_stats_revision
+            .fetch_add(1, Ordering::Release);
         if embeddings_changed && let Err(error) = self.invalidate_hnsw_index() {
             warn!("Note metadata saved but HNSW invalidation failed: {error}");
         }
@@ -545,6 +577,8 @@ impl RagStore {
             }
         }
         txn.commit()?;
+        self.collection_stats_revision
+            .fetch_add(1, Ordering::Release);
 
         // BM25 postings will be cleaned up via reindex
         info!(
@@ -562,6 +596,11 @@ impl RagStore {
         }
 
         Ok(())
+    }
+
+    /// Invalidates derived statistics after committed collection, document or embedding writes.
+    pub fn collection_stats_revision(&self) -> u64 {
+        self.collection_stats_revision.load(Ordering::Acquire)
     }
 
     pub fn get_collection_stats(&self, collection_id: &str) -> Result<CollectionStats, RagError> {
@@ -610,33 +649,6 @@ impl RagStore {
         let meta_t = txn.open_table(DOC_METADATA_TABLE)?;
 
         for doc_id in &doc_ids {
-            if let Some(guard) = meta_t.get(doc_id.as_str())? {
-                let meta: DocMetadata = rmp_serde::from_slice(guard.value())?;
-                if meta.content_hash == content_hash {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
-    }
-
-    /// Check whether a matching content hash exists in the collection, excluding
-    /// the provided document ID. Used when updating a document so the current
-    /// document does not trip the duplicate-content guard.
-    pub fn check_content_hash_exists_excluding_doc(
-        &self,
-        collection_id: &str,
-        content_hash: &str,
-        excluded_doc_id: &str,
-    ) -> Result<bool, RagError> {
-        let doc_ids = self.get_collection_doc_ids(collection_id)?;
-        let txn = self.db.begin_read()?;
-        let meta_t = txn.open_table(DOC_METADATA_TABLE)?;
-
-        for doc_id in &doc_ids {
-            if doc_id == excluded_doc_id {
-                continue;
-            }
             if let Some(guard) = meta_t.get(doc_id.as_str())? {
                 let meta: DocMetadata = rmp_serde::from_slice(guard.value())?;
                 if meta.content_hash == content_hash {
@@ -731,6 +743,8 @@ impl RagStore {
             }
         }
         txn.commit()?;
+        self.collection_stats_revision
+            .fetch_add(1, Ordering::Release);
         debug!(
             "Added document {} ({} chunks) to collection {}",
             metadata.id,
@@ -783,6 +797,8 @@ impl RagStore {
             }
         }
         txn.commit()?;
+        self.collection_stats_revision
+            .fetch_add(1, Ordering::Release);
         debug!("Removed document {}", doc_id);
 
         // Invalidate HNSW index since embeddings changed
@@ -901,6 +917,8 @@ impl RagStore {
             t.insert(record.chunk_id.as_str(), data.as_slice())?;
         }
         txn.commit()?;
+        self.collection_stats_revision
+            .fetch_add(1, Ordering::Release);
         Ok(())
     }
 
@@ -914,6 +932,8 @@ impl RagStore {
             }
         }
         txn.commit()?;
+        self.collection_stats_revision
+            .fetch_add(1, Ordering::Release);
         debug!("Stored {} embeddings", records.len());
         Ok(())
     }
@@ -1010,7 +1030,7 @@ impl RagStore {
         let rebuild_generation = self.hnsw_index.generation.load(Ordering::SeqCst);
         let embeddings = self.get_all_embeddings()?;
 
-        let new_index = PersistedHnswIndex::build(&embeddings);
+        let new_index = PersistedHnswIndex::build_owned(embeddings);
         let hnsw_path = hnsw_index_path(&self.data_dir);
         let _operation_guard = self.hnsw_operation_lock()?;
 
@@ -1156,12 +1176,13 @@ impl RagStore {
         Ok(())
     }
 
-    fn run_bm25_rebuild_worker(&self) {
+    fn run_bm25_rebuild_worker(self) {
+        let runtime = self.bm25_index.clone();
         loop {
-            let rebuild_generation = self.bm25_index.requested_generation.load(Ordering::SeqCst);
-            if let Ok(mut state) = self.bm25_index.state.lock() {
+            let rebuild_generation = runtime.requested_generation.load(Ordering::SeqCst);
+            if let Ok(mut state) = runtime.state.lock() {
                 state.status = Bm25IndexStatus::Rebuilding;
-                self.bm25_index.changed.notify_all();
+                runtime.changed.notify_all();
             } else {
                 return;
             }
@@ -1178,17 +1199,17 @@ impl RagStore {
                     "forced BM25 rebuild failure".to_string(),
                 ))
             } else {
-                crate::rag::bm25::reindex_all(self, None, None)
+                crate::rag::bm25::reindex_all(&self, None, None)
             };
-            let requested_generation = self.bm25_index.requested_generation.load(Ordering::SeqCst);
-            let Ok(mut state) = self.bm25_index.state.lock() else {
+            let requested_generation = runtime.requested_generation.load(Ordering::SeqCst);
+            let Ok(mut state) = runtime.state.lock() else {
                 return;
             };
             if requested_generation != rebuild_generation {
                 // A save landed while the snapshot was rebuilding. The stale result may have
                 // committed briefly, so immediately replace it with the newest database state.
                 state.status = Bm25IndexStatus::Pending;
-                self.bm25_index.changed.notify_all();
+                runtime.changed.notify_all();
                 drop(state);
                 continue;
             }
@@ -1196,8 +1217,11 @@ impl RagStore {
                 Ok(_) => Bm25IndexStatus::Ready,
                 Err(error) => Bm25IndexStatus::Failed(error.to_string()),
             };
+            // Release the worker's database handle before publishing completion so callers
+            // can drop their store and immediately reopen the committed database.
+            drop(self);
             state.worker_running = false;
-            self.bm25_index.changed.notify_all();
+            runtime.changed.notify_all();
             return;
         }
     }
@@ -1551,6 +1575,8 @@ impl RagStore {
             (updated_meta, old_chunk_ids.len())
         };
         txn.commit()?;
+        self.collection_stats_revision
+            .fetch_add(1, Ordering::Release);
         debug!(
             "Updated document {} ({} → {} chunks)",
             doc_id,
@@ -1612,62 +1638,7 @@ mod tests {
     }
 
     #[test]
-    fn check_content_hash_exists_excluding_doc_ignores_same_doc_and_detects_other_docs() {
-        let store = temp_store("content_hash_excluding_doc");
-        store.create_collection(&make_collection("col-1")).unwrap();
-        store
-            .add_document(&make_doc("doc-1", "col-1", "hash-a"), &[], Some("alpha"))
-            .unwrap();
-        store
-            .add_document(&make_doc("doc-2", "col-1", "hash-b"), &[], Some("beta"))
-            .unwrap();
-
-        assert!(
-            !store
-                .check_content_hash_exists_excluding_doc("col-1", "hash-a", "doc-1")
-                .unwrap()
-        );
-        assert!(
-            store
-                .check_content_hash_exists_excluding_doc("col-1", "hash-b", "doc-1")
-                .unwrap()
-        );
-    }
-
-    #[test]
-    fn stale_document_version_leaves_committed_content_unchanged() {
-        let store = temp_store("stale_document_version");
-        store.create_collection(&make_collection("col-1")).unwrap();
-        store
-            .add_document(&make_doc("doc-1", "col-1", "hash-0"), &[], Some("initial"))
-            .unwrap();
-
-        let updated = store
-            .update_document("doc-1", "first", &[], "hash-1", 10, Some(0))
-            .unwrap();
-        let error = store
-            .update_document("doc-1", "stale", &[], "hash-stale", 11, Some(0))
-            .unwrap_err();
-
-        assert!(matches!(
-            error,
-            RagError::VersionConflict {
-                expected: 0,
-                actual: 1
-            }
-        ));
-        assert_eq!(updated.version, 1);
-        assert_eq!(
-            store.get_raw_content("doc-1").unwrap().as_deref(),
-            Some("first")
-        );
-        let metadata = store.get_doc_metadata("doc-1").unwrap().unwrap();
-        assert_eq!(metadata.version, 1);
-        assert_eq!(metadata.content_hash, "hash-1");
-    }
-
-    #[test]
-    fn concurrent_same_version_document_updates_allow_only_one_commit() {
+    fn concurrent_same_version_updates_allow_one_commit_and_reject_later_stale_writes() {
         let store = temp_store("concurrent_document_version");
         store.create_collection(&make_collection("col-1")).unwrap();
         store
@@ -1703,6 +1674,26 @@ mod tests {
         let metadata = store.get_doc_metadata("doc-1").unwrap().unwrap();
         let content = store.get_raw_content("doc-1").unwrap().unwrap();
         assert_eq!(metadata.version, 1);
-        assert!(matches!(content.as_str(), "alpha" | "beta"));
+        let (expected_content, expected_hash) = if results[0].is_ok() {
+            ("alpha", "hash-alpha")
+        } else {
+            ("beta", "hash-beta")
+        };
+        assert_eq!(content, expected_content);
+        assert_eq!(metadata.content_hash, expected_hash);
+        assert!(matches!(
+            store.update_document("doc-1", "stale", &[], "hash-stale", 11, Some(0)),
+            Err(RagError::VersionConflict {
+                expected: 0,
+                actual: 1
+            })
+        ));
+        assert_eq!(
+            store.get_raw_content("doc-1").unwrap().as_deref(),
+            Some(expected_content)
+        );
+        let metadata = store.get_doc_metadata("doc-1").unwrap().unwrap();
+        assert_eq!(metadata.version, 1);
+        assert_eq!(metadata.content_hash, expected_hash);
     }
 }

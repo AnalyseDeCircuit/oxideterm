@@ -6,16 +6,15 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, DispatchPhase, ElementId, Entity,
-    HitboxBehavior, Hsla, InteractiveElement, IntoColor, IntoElement, MouseButton, ParentElement,
-    Pixels, Point, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledText,
-    TextAlign, TextLayout, TextRun, Timer, Window, canvas, div, font, point,
-    prelude::FluentBuilder, px, rgb, size,
+    AnyElement, App, Context, Entity, Hsla, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    StyledText, TextLayout, TextRun, Timer, Window, div, font, prelude::FluentBuilder, px, rgb,
 };
 use oxideterm_gpui_ui::{
-    scroll::{ScrollableElement, vertical_scrollbar_layer},
+    scroll::ScrollableElement,
     tauri_ui_font_family,
     text_input::{TextInputAnchor, text_input_anchor_probe},
+    text_selection::selectable_text_hit_target,
 };
 
 use super::ime::WorkspaceImeTarget;
@@ -30,29 +29,14 @@ pub(crate) trait SelectableTextScrollExt:
     fn selectable_overflow_y_scroll(self, handle: &ScrollHandle) -> Self {
         self.overflow_y_scroll().track_scroll(handle)
     }
-
-    fn selectable_overflow_y_scrollbar(self, handle: &ScrollHandle) -> Self {
-        self.overflow_y_scroll()
-            .track_scroll(handle)
-            .vertical_scrollbar(handle)
-    }
 }
 
 impl<T> SelectableTextScrollExt for T where T: StatefulInteractiveElement + ScrollableElement + Sized
 {}
 
-pub(crate) fn selectable_vertical_scrollbar_layer(
-    id: impl Into<ElementId>,
-    handle: &ScrollHandle,
-) -> AnyElement {
-    // Keep scrollbar chrome outside the scrolled content tree; otherwise the
-    // thumb is translated with the page and disappears while dragging down.
-    vertical_scrollbar_layer(id, handle)
-}
-
 #[derive(Clone)]
 pub(super) struct SelectableTextRenderState {
-    workspace: Entity<WorkspaceApp>,
+    workspace: gpui::WeakEntity<WorkspaceApp>,
     ui_font_family: SharedString,
     accent: u32,
     active_group_selection: Option<(u64, Range<usize>)>,
@@ -113,7 +97,7 @@ fn begin_selectable_text_frame_flush(flush_scheduled: &Cell<bool>) -> bool {
 }
 
 fn schedule_selectable_text_frame_flush(
-    workspace: Entity<WorkspaceApp>,
+    workspace: gpui::WeakEntity<WorkspaceApp>,
     pending_updates: Rc<RefCell<SelectableTextFrameUpdates>>,
     flush_scheduled: Rc<Cell<bool>>,
     window: &mut Window,
@@ -214,7 +198,8 @@ impl WorkspaceApp {
     ) -> bool {
         let mut scrolled = false;
         if let Some(delta) = self.selectable_text_ai_chat_autoscroll_delta(position, cx) {
-            self.ai_entity
+            self.ai
+                .state
                 .read(cx)
                 .chat_ui()
                 .message_list_state
@@ -231,17 +216,20 @@ impl WorkspaceApp {
         // borrows those handles only while applying a drag-autoscroll tick.
         let page_handles = {
             let file_manager = self.file_manager.read(cx);
-            let sftp = self.sftp_view.read(cx);
+            let sftp = self.sftp_view().read(cx);
             [
                 file_manager.preview_document_scroll.clone(),
                 file_manager.preview_metadata_scroll.clone(),
-                sftp.diff_document_scroll.clone(),
                 sftp.preview_document_scroll.clone(),
                 sftp.font_preview_scroll.clone(),
                 sftp.drives_scroll.clone(),
             ]
         };
-        for handle in handles.into_iter().chain(page_handles) {
+        let diff_scroll = match self.sftp_view().read(cx).dialog() {
+            Some(super::sftp::SftpDialog::Diff { view }) => Some(view.read(cx).document_scroll()),
+            _ => None,
+        };
+        for handle in handles.into_iter().chain(diff_scroll).chain(page_handles) {
             scrolled |= self.selectable_text_scroll_handle_autoscroll(&handle, position);
         }
         scrolled
@@ -256,7 +244,8 @@ impl WorkspaceApp {
             return None;
         }
         let bounds = self
-            .ai_entity
+            .ai
+            .state
             .read(cx)
             .chat_ui()
             .message_list_state
@@ -416,7 +405,7 @@ impl WorkspaceApp {
             })
             .unwrap_or_default();
         SelectableTextRenderState {
-            workspace,
+            workspace: workspace.downgrade(),
             ui_font_family: tauri_ui_font_family(
                 &self.settings_store.settings().appearance.ui_font_family,
             ),
@@ -506,28 +495,6 @@ impl WorkspaceApp {
         self.render_selectable_text_with_style(id, text, color, None, cx)
     }
 
-    pub(super) fn render_selectable_text_in_group(
-        &self,
-        group_id: u64,
-        fragment_id: u64,
-        order: usize,
-        text: impl Into<SharedString>,
-        color: u32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let text = text.into();
-        let value = text.to_string();
-        let run = self.selectable_plain_text_run(&value, color);
-        self.render_selectable_styled_text_in_group(
-            group_id,
-            fragment_id,
-            order,
-            text,
-            vec![run],
-            cx,
-        )
-    }
-
     pub(super) fn render_selectable_text_with_style(
         &self,
         id: u64,
@@ -610,7 +577,7 @@ impl WorkspaceApp {
                         anchor,
                     });
                 schedule_selectable_text_frame_flush(
-                    workspace,
+                    workspace.downgrade(),
                     pending_updates,
                     flush_scheduled,
                     window,
@@ -641,8 +608,8 @@ impl WorkspaceApp {
         font_family: Option<SharedString>,
         alpha: f32,
     ) -> TextRun {
-        let mut color: Hsla = rgb(color).into_color();
-        color.alpha = alpha.clamp(0.0, 1.0);
+        let mut color: Hsla = rgb(color).into();
+        color.a = alpha.clamp(0.0, 1.0);
         TextRun {
             len: value.len(),
             font: font(font_family.unwrap_or_else(|| {
@@ -758,7 +725,7 @@ impl WorkspaceApp {
                         anchor,
                     });
                 schedule_selectable_text_frame_flush(
-                    workspace,
+                    workspace.downgrade(),
                     pending_updates,
                     flush_scheduled,
                     window,
@@ -1033,78 +1000,6 @@ fn render_non_selectable_styled_text(
         .into_any_element()
 }
 
-fn selectable_text_hit_target(
-    layout: TextLayout,
-    on_mouse_down: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    canvas(
-        move |_bounds, window, _cx| {
-            let layout_bounds = layout.bounds();
-            let line_height = layout.line_height();
-            let text_align = window.text_style().text_align;
-            let mut line_y = layout_bounds.origin.y;
-            let mut hitboxes = Vec::new();
-
-            // TextLayout::bounds can be stretched by its flex parent. Build one
-            // hitbox per visual line from shaped glyph advances instead, matching
-            // the geometry used by GPUI's text painter.
-            for line in layout.line_layouts() {
-                let unwrapped = &line.unwrapped_layout;
-                let mut line_start_x = Pixels::ZERO;
-                let line_end_positions = line
-                    .wrap_boundaries()
-                    .iter()
-                    .map(|boundary| {
-                        unwrapped.runs[boundary.run_ix].glyphs[boundary.glyph_ix]
-                            .position
-                            .x
-                    })
-                    .chain(std::iter::once(unwrapped.width));
-
-                for line_end_x in line_end_positions {
-                    let visual_line_width = (line_end_x - line_start_x).max(Pixels::ZERO);
-                    let aligned_x = match text_align {
-                        TextAlign::Left => layout_bounds.origin.x,
-                        TextAlign::Center => {
-                            layout_bounds.origin.x
-                                + (layout_bounds.size.width - visual_line_width) / 2.0
-                        }
-                        TextAlign::Right => layout_bounds.right() - visual_line_width,
-                    };
-                    if visual_line_width > Pixels::ZERO && line_height > Pixels::ZERO {
-                        hitboxes.push(window.insert_hitbox(
-                            Bounds::new(
-                                point(aligned_x, line_y),
-                                size(visual_line_width, line_height),
-                            ),
-                            HitboxBehavior::Normal,
-                        ));
-                    }
-                    line_y += line_height;
-                    line_start_x = line_end_x;
-                }
-            }
-            hitboxes
-        },
-        move |_bounds, hitboxes, window, _cx| {
-            for hitbox in &hitboxes {
-                window.set_cursor_style(CursorStyle::IBeam, hitbox);
-            }
-            window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble
-                    && event.button == MouseButton::Left
-                    && hitboxes.iter().any(|hitbox| hitbox.is_hovered(window))
-                {
-                    on_mouse_down(event, window, cx);
-                }
-            });
-        },
-    )
-    .absolute()
-    .size_full()
-    .into_any_element()
-}
-
 impl SelectableTextRenderState {
     pub(super) fn render_display_text_with_role_in_group(
         &self,
@@ -1119,10 +1014,22 @@ impl SelectableTextRenderState {
     ) -> AnyElement {
         let text = text.into();
         let fragment_id = selectable_text_id(scope, (key, text.as_str()));
+        self.render_display_text_with_id_in_group(role, group_id, fragment_id, order, text, color)
+    }
+
+    pub(super) fn render_display_text_with_id_in_group(
+        &self,
+        role: SelectableTextRole,
+        group_id: u64,
+        fragment_id: u64,
+        order: usize,
+        text: String,
+        color: u32,
+    ) -> AnyElement {
         let run = TextRun {
             len: text.len(),
             font: font(self.ui_font_family.clone()),
-            color: rgb(color).into_color(),
+            color: rgb(color).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -1191,7 +1098,9 @@ impl SelectableTextRenderState {
                         .and_modify(|fragment| fragment.text = value.clone());
                     this.begin_selectable_text_group_from_mouse_down(group_id, event, window, cx)
                 });
-                if selection_started && selectable_text_should_stop_propagation(role) {
+                if selection_started.unwrap_or(false)
+                    && selectable_text_should_stop_propagation(role)
+                {
                     // Standalone document text owns a successful selection;
                     // row-safe cells continue bubbling to their parent row.
                     cx.stop_propagation();
@@ -1213,8 +1122,8 @@ impl SelectableTextRenderState {
                         return;
                     }
                     let selecting = link_workspace
-                        .read(cx)
-                        .ime_selected_range_for_target(target, cx)
+                        .upgrade()
+                        .and_then(|owner| owner.read(cx).ime_selected_range_for_target(target, cx))
                         .is_some_and(|range| range.start != range.end);
                     if selecting {
                         return;
@@ -1231,7 +1140,7 @@ impl SelectableTextRenderState {
                 .on_mouse_move(move |event: &gpui::MouseMoveEvent, window, cx| {
                     // Virtual-list rows observe an active drag without owning
                     // the cursor or mouse-down hitbox for their empty width.
-                    workspace_for_move.update(cx, |this, cx| {
+                    let _ = workspace_for_move.update(cx, |this, cx| {
                         this.update_ime_selection_drag_from_mouse_move(event, window, cx);
                     });
                 }),
@@ -1327,8 +1236,8 @@ impl SelectableTextRenderState {
 }
 
 fn selection_bg(accent: u32) -> Hsla {
-    let mut color: Hsla = rgb(accent).into_color();
-    color.alpha = 0.25;
+    let mut color: Hsla = rgb(accent).into();
+    color.a = 0.25;
     color
 }
 
@@ -1353,42 +1262,12 @@ fn selected_text_runs(
     selection_range: Range<usize>,
     selection_bg: Hsla,
 ) -> Vec<TextRun> {
-    let selection_start = byte_index_for_utf16(text, selection_range.start);
-    let selection_end = byte_index_for_utf16(text, selection_range.end);
-    if selection_start >= selection_end {
-        return runs.to_vec();
-    }
-
-    let mut split_runs = Vec::with_capacity(runs.len() + 2);
-    let mut cursor = 0usize;
-    for run in runs {
-        let run_start = cursor;
-        let run_end = cursor.saturating_add(run.len);
-        cursor = run_end;
-        if run.len == 0 {
-            continue;
-        }
-        let cuts = [
-            run_start,
-            selection_start.clamp(run_start, run_end),
-            selection_end.clamp(run_start, run_end),
-            run_end,
-        ];
-        for pair in cuts.windows(2) {
-            let start = pair[0];
-            let end = pair[1];
-            if start >= end {
-                continue;
-            }
-            let mut part = run.clone();
-            part.len = end - start;
-            if start >= selection_start && end <= selection_end {
-                part.background_color = Some(selection_bg);
-            }
-            split_runs.push(part);
-        }
-    }
-    split_runs
+    oxideterm_gpui_ui::text_selection::selected_text_runs(
+        runs,
+        byte_index_for_utf16(text, selection_range.start)
+            ..byte_index_for_utf16(text, selection_range.end),
+        selection_bg,
+    )
 }
 
 fn byte_index_for_utf16(value: &str, offset: usize) -> usize {

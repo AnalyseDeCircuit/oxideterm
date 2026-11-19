@@ -1,10 +1,12 @@
+mod shell_ide;
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, EventEmitter, IntoElement, Subscription, div,
 };
 use oxideterm_gpui_ide::{
-    IdeAiContextSnapshot, IdeLabels, IdePluginSnapshot, IdeRuntimeSettings, IdeSurface,
-    IdeSurfaceEvent, IdeSurfaceMount, NodeAgentMode,
+    IdeAiContextSnapshot, IdeLabels, IdeModalLayer, IdePluginSnapshot, IdeRuntimeSettings,
+    IdeSurface, IdeSurfaceEvent, IdeSurfaceMount, NodeAgentMode,
 };
+use oxideterm_gpui_ui::choice_dialog::{ChoiceDialog, choice_dialog};
 use oxideterm_ide_fs::NodeAgentIdeFileSystem;
 use oxideterm_settings::{IdeAgentMode, PersistedSettings};
 use oxideterm_ssh::{NodeId, PhaseResult, ReconnectIdeSnapshot};
@@ -19,7 +21,10 @@ use super::{TabId, WorkspaceApp, tabs::TabRemovalTransition};
 
 /// Cross-workspace IDE effects that require settings, tabs, or reconnect coordination.
 pub(super) enum IdeWorkspaceEvent {
-    RememberAgentMode(NodeAgentMode),
+    ShellReturnReady {
+        tab_id: TabId,
+        failed: bool,
+    },
     SurfaceOpened {
         tab_id: TabId,
         node_id: NodeId,
@@ -46,6 +51,7 @@ pub(super) enum IdeSurfaceCloseReason {
 }
 
 struct IdeSurfaceEntry {
+    modal: Entity<IdeModalLayer>,
     node_id: NodeId,
     surface: Entity<IdeSurface>,
     _subscription: Subscription,
@@ -75,24 +81,61 @@ enum ExistingReconnectRestore {
 /// Each `IdeSurface` retains its own node consumer and mount lifecycle, so removing one entry only
 /// releases that surface owner and cannot disconnect a shared node or another IDE consumer.
 pub(super) struct IdeWorkspaceEntity {
+    shell_sources: HashMap<TabId, oxideterm_workspace::PaneId>,
+    shell_open_tasks: HashMap<oxideterm_workspace::PaneId, gpui::Task<()>>,
     fs: NodeAgentIdeFileSystem,
+    automation_fs: NodeAgentIdeFileSystem,
     backend_runtime: Arc<tokio::runtime::Runtime>,
     surfaces_by_tab: BTreeMap<u64, IdeSurfaceEntry>,
     tabs_by_node: HashMap<NodeId, BTreeSet<u64>>,
     last_closed_at_by_node: HashMap<NodeId, SystemTime>,
+    reconnect_access_by_node: HashMap<NodeId, oxideterm_ide_fs::RemoteAccess>,
 }
 
 impl IdeWorkspaceEntity {
+    pub(super) fn modal_for_surface(
+        &self,
+        surface: &Entity<IdeSurface>,
+    ) -> Option<Entity<IdeModalLayer>> {
+        self.surfaces_by_tab
+            .values()
+            .find(|entry| entry.surface == *surface)
+            .map(|entry| entry.modal.clone())
+    }
+
+    pub(super) fn open_project_count(&self, cx: &App) -> usize {
+        // Count actual project owners, including inline and detached surfaces, rather than AI consumers.
+        self.surfaces_by_tab
+            .values()
+            .filter(|entry| entry.surface.read(cx).has_open_project())
+            .count()
+    }
+
+    pub(super) fn shell_surface_for_pane(
+        &self,
+        pane: oxideterm_workspace::PaneId,
+    ) -> Option<(TabId, Entity<IdeSurface>)> {
+        self.shell_sources.iter().find_map(|(id, source)| {
+            (*source == pane)
+                .then(|| self.surface(*id).map(|surface| (*id, surface)))
+                .flatten()
+        })
+    }
+
     pub(super) fn new(
         fs: NodeAgentIdeFileSystem,
         backend_runtime: Arc<tokio::runtime::Runtime>,
     ) -> Self {
         Self {
+            shell_sources: HashMap::new(),
+            shell_open_tasks: HashMap::new(),
+            automation_fs: fs.clone(),
             fs,
             backend_runtime,
             surfaces_by_tab: BTreeMap::new(),
             tabs_by_node: HashMap::new(),
             last_closed_at_by_node: HashMap::new(),
+            reconnect_access_by_node: HashMap::new(),
         }
     }
 
@@ -101,6 +144,7 @@ impl IdeWorkspaceEntity {
         tab_id: TabId,
         node_id: NodeId,
         initial_path: String,
+        access: Option<oxideterm_ide_fs::RemoteAccess>,
         tokens: oxideterm_theme::ThemeTokens,
         labels: IdeLabels,
         runtime_settings: IdeRuntimeSettings,
@@ -111,7 +155,10 @@ impl IdeWorkspaceEntity {
         let surface =
             cx.new(|cx| IdeSurface::new(fs, tokens, labels, runtime_settings, backend_runtime, cx));
         surface.update(cx, |surface, cx| {
-            surface.open_remote_folder_picker_for_node(node_id.0.clone(), initial_path, cx);
+            surface.request_backend_selection(node_id.0.clone(), initial_path, cx);
+            if let Some(access) = access {
+                surface.select_access(access, cx);
+            }
         });
         self.register_surface(tab_id, node_id, surface, cx);
     }
@@ -127,12 +174,22 @@ impl IdeWorkspaceEntity {
         runtime_settings: IdeRuntimeSettings,
         cx: &mut Context<Self>,
     ) -> bool {
+        let access = self
+            .reconnect_access_by_node
+            .get(&target_node_id)
+            .copied()
+            .unwrap_or_default();
         let fs = self.fs.clone();
         let backend_runtime = self.backend_runtime.clone();
         let surface =
             cx.new(|cx| IdeSurface::new(fs, tokens, labels, runtime_settings, backend_runtime, cx));
         let restored = surface.update(cx, |surface, cx| {
-            surface.restore_reconnect_snapshot(ide_snapshot, reconnect_node_id.0.clone(), cx)
+            surface.restore_reconnect_with_access(
+                ide_snapshot,
+                reconnect_node_id.0.clone(),
+                access,
+                cx,
+            )
         });
         if !restored {
             return false;
@@ -160,16 +217,23 @@ impl IdeWorkspaceEntity {
         let subscription = cx.subscribe(
             &surface,
             move |workspace, _surface, event: &IdeSurfaceEvent, cx| match event {
-                IdeSurfaceEvent::RememberAgentMode(mode) => {
-                    // The registry propagates the mode before notifying the root persistence
-                    // adapter, avoiding a re-entrant update back into this Entity.
-                    workspace.apply_agent_mode_to_surfaces(*mode, cx);
-                    cx.emit(IdeWorkspaceEvent::RememberAgentMode(*mode));
+                IdeSurfaceEvent::ShellReturnReady | IdeSurfaceEvent::ShellOpenFailed => {
+                    let failed = matches!(event, IdeSurfaceEvent::ShellOpenFailed);
+                    // Defer teardown until this surface subscription has returned.
+                    cx.spawn(async move |weak_registry, cx| {
+                        let _ = weak_registry.update(cx, |_workspace, cx| {
+                            cx.emit(IdeWorkspaceEvent::ShellReturnReady { tab_id, failed });
+                        });
+                    })
+                    .detach();
                 }
                 IdeSurfaceEvent::ProjectOpened => {
                     if let Some(node_id) = workspace.node_for_tab(tab_id).cloned() {
                         // A successful project open supersedes an earlier explicit-close marker.
                         workspace.last_closed_at_by_node.remove(&node_id);
+                        workspace
+                            .reconnect_access_by_node
+                            .insert(node_id, _surface.read(cx).remote_access());
                     }
                 }
                 IdeSurfaceEvent::TransientFolderPickerCancelled => {
@@ -213,9 +277,11 @@ impl IdeWorkspaceEntity {
             .entry(node_id.clone())
             .or_default()
             .insert(tab_id.0);
+        let modal = cx.new(|cx| IdeModalLayer::new(surface.clone(), cx));
         self.surfaces_by_tab.insert(
             tab_id.0,
             IdeSurfaceEntry {
+                modal,
                 node_id,
                 surface,
                 _subscription: subscription,
@@ -245,6 +311,7 @@ impl IdeWorkspaceEntity {
         closed_at: SystemTime,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.shell_sources.remove(&tab_id);
         let Some(entry) = self.surfaces_by_tab.remove(&tab_id.0) else {
             return false;
         };
@@ -274,6 +341,14 @@ impl IdeWorkspaceEntity {
         self.surfaces_by_tab
             .get(&tab_id.0)
             .map(|entry| entry.surface.clone())
+    }
+
+    pub(super) fn automation_file_system(&self) -> &NodeAgentIdeFileSystem {
+        &self.automation_fs
+    }
+
+    pub(super) fn set_automation_mode(&mut self, mode: NodeAgentMode) {
+        self.automation_fs.set_mode(mode);
     }
 
     /// Returns the existing IDE surface's filesystem owner for a capability
@@ -329,14 +404,6 @@ impl IdeWorkspaceEntity {
             entry.surface.update(cx, |surface, cx| {
                 surface.set_visual_and_runtime_settings(tokens, runtime_settings.clone(), cx);
             });
-        }
-    }
-
-    fn apply_agent_mode_to_surfaces(&mut self, mode: NodeAgentMode, cx: &mut Context<Self>) {
-        for entry in self.surfaces_by_tab.values() {
-            entry
-                .surface
-                .update(cx, |surface, cx| surface.set_agent_mode(mode, cx));
         }
     }
 
@@ -504,16 +571,48 @@ impl IdeOpenIntent {
 }
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn editor_search_labels(
+        &self,
+    ) -> oxideterm_gpui_editor::EditorSearchLabels {
+        oxideterm_gpui_editor::EditorSearchLabels {
+            find_placeholder: self.i18n.t("ide.find_placeholder"),
+            replace_placeholder: self.i18n.t("ide.replace_placeholder"),
+            find_next: self.i18n.t("ide.find_next"),
+            find_previous: self.i18n.t("ide.find_previous"),
+            match_case: self.i18n.t("ide.match_case"),
+            toggle_replace: self.i18n.t("ide.toggle_replace"),
+            insert_newline: self.i18n.t("ide.insert_newline"),
+            close_search: self.i18n.t("ide.close_search"),
+            replace_btn: self.i18n.t("ide.replace_btn"),
+            replace_all_btn: self.i18n.t("ide.replace_all_btn"),
+            use_regex: self.i18n.t("ide.use_regex"),
+            invalid_regex: self.i18n.t("search.invalid_regex"),
+            no_results: self.i18n.t("search.no_results"),
+        }
+    }
     pub(in crate::workspace) fn sync_ide_surface_mount(&mut self, tab_id: TabId, cx: &mut App) {
+        let mut pages = Vec::new();
+        let mut panes = Vec::new();
+        if let Some(root) = self
+            .tab_by_id(tab_id, cx)
+            .and_then(|tab| tab.root_pane.as_ref())
+        {
+            root.collect_page_ids(&mut pages);
+            root.collect_pane_ids(&mut panes);
+        }
+        for page in pages {
+            self.sync_ide_surface_mount(page, cx);
+        }
+
         let (outside_main_window, detached_window_open) = {
             let tab_host = self.tab_host.read(cx);
             (
-                tab_host.is_outside_main_window(tab_id),
+                tab_host.is_outside_main_window(tab_host.container_tab_id(tab_id)),
                 tab_host.is_detached(tab_id),
             )
         };
         let mount = ide_surface_mount_for_location(
-            self.active_tab_id(cx) == Some(tab_id),
+            self.tab_host.read(cx).surface_is_visible(tab_id),
             outside_main_window,
             detached_window_open,
         );
@@ -521,16 +620,95 @@ impl WorkspaceApp {
         // the sampling, watcher, and node-session mount transition.
         self.ide_workspace
             .update(cx, |workspace, cx| workspace.set_mount(tab_id, mount, cx));
+        self.ide_workspace.update(cx, |workspace, cx| {
+            for pane in panes {
+                if let Some((id, _)) = workspace.shell_surface_for_pane(pane) {
+                    workspace.set_mount(id, mount, cx);
+                }
+            }
+        });
     }
 
-    pub(super) fn open_ide_folder_picker_tab(&mut self, node_id: NodeId, cx: &mut Context<Self>) {
-        let active_terminal_cwd = self.active_ssh_terminal_cwd_path_for_node(&node_id, cx);
-        self.open_ide_folder_picker_tab_with_initial_path(
-            node_id,
-            active_terminal_cwd,
-            IdeOpenIntent::ActivateOrCreate,
+    pub(super) fn open_ide_folder_picker_tab(
+        &mut self,
+        node_id: NodeId,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initial_path = self.active_ssh_terminal_cwd_path_for_node(&node_id, cx);
+        if self.ide_workspace.read(cx).tab_for_node(&node_id).is_some() {
+            self.open_ide_folder_picker_tab_with_initial_path(
+                node_id,
+                initial_path,
+                IdeOpenIntent::ActivateOrCreate,
+                None,
+                cx,
+            );
+            return;
+        }
+        let labels = self.ide_labels();
+        let prompt = choice_dialog(
+            self.tokens,
+            ChoiceDialog {
+                title: labels.access_title.clone(),
+                description: None,
+                choices: labels.access_modes.clone(),
+                cancel: labels.cancel.clone(),
+                confirm: labels.confirm.clone(),
+            },
+            window,
             cx,
         );
+        let window_handle = window.window_handle();
+        cx.spawn(async move |weak, cx| {
+            let access = match prompt.await {
+                Some(0) => oxideterm_ide_fs::RemoteAccess::Sftp,
+                Some(1) => {
+                    let Ok(prompt) = window_handle.update(cx, |_, window, cx| {
+                        weak.update(cx, |this, cx| {
+                            choice_dialog(
+                                this.tokens,
+                                ChoiceDialog {
+                                    title: labels.access_modes[1].clone(),
+                                    description: Some(labels.agent_choice_hint.clone()),
+                                    choices: labels.agent_choices.clone(),
+                                    cancel: labels.cancel.clone(),
+                                    confirm: labels.confirm.clone(),
+                                },
+                                window,
+                                cx,
+                            )
+                        })
+                    }) else {
+                        return;
+                    };
+                    let Ok(prompt) = prompt else {
+                        return;
+                    };
+                    match prompt.await {
+                        Some(0) => oxideterm_ide_fs::RemoteAccess::Commands,
+                        Some(1) => oxideterm_ide_fs::RemoteAccess::Agent,
+                        _ => return,
+                    }
+                }
+                _ => return,
+            };
+            // The dialog owns no surface or node consumer; allocate only after confirmation.
+            let _ = window_handle.update(cx, |_, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if this.ssh_nodes.contains_key(&node_id) {
+                        this.open_ide_folder_picker_tab_with_initial_path(
+                            node_id,
+                            initial_path,
+                            IdeOpenIntent::ActivateOrCreate,
+                            Some(access),
+                            cx,
+                        );
+                    }
+                });
+            });
+        })
+        .detach();
     }
 
     pub(in crate::workspace) fn open_ide_folder_picker_tab_at_path(
@@ -548,6 +726,7 @@ impl WorkspaceApp {
             node_id,
             initial_path,
             IdeOpenIntent::ChooseFolder,
+            None,
             cx,
         );
     }
@@ -557,6 +736,7 @@ impl WorkspaceApp {
         node_id: NodeId,
         initial_path_override: Option<String>,
         intent: IdeOpenIntent,
+        access: Option<oxideterm_ide_fs::RemoteAccess>,
         cx: &mut Context<Self>,
     ) {
         let node_title = self
@@ -605,6 +785,7 @@ impl WorkspaceApp {
                     tab_id,
                     node_id.clone(),
                     initial_path,
+                    access,
                     tokens,
                     labels,
                     runtime_settings,
@@ -617,14 +798,17 @@ impl WorkspaceApp {
         if self.focus_detached_tab_window(tab_id, cx) {
             return;
         }
-        if !self.tab_host.read(cx).is_outside_main_window(tab_id) {
+        if !self
+            .tab_host
+            .read(cx)
+            .is_outside_main_window(self.tab_host.read(cx).container_tab_id(tab_id))
+        {
             self.set_main_window_active_tab(Some(tab_id), cx);
             self.active_surface = oxideterm_gpui_settings_view::ActiveSurface::Terminal;
         }
         self.active_ssh_node_id = Some(node_id.clone());
         self.expanded_ssh_nodes.insert(node_id.clone());
-        // The folder chooser is a node/SFTP consumer like Tauri's IDE tree.
-        // Opening it must not create a terminal or implicitly start SSH.
+        // The chosen backend consumes the existing node without creating a terminal.
         cx.notify();
     }
 
@@ -733,7 +917,11 @@ impl WorkspaceApp {
             }
         };
 
-        if !self.tab_host.read(cx).is_outside_main_window(tab_id) {
+        if !self
+            .tab_host
+            .read(cx)
+            .is_outside_main_window(self.tab_host.read(cx).container_tab_id(tab_id))
+        {
             self.set_main_window_active_tab(Some(tab_id), cx);
             self.active_surface = oxideterm_gpui_settings_view::ActiveSurface::Terminal;
         }
@@ -785,7 +973,7 @@ impl WorkspaceApp {
     }
 
     pub(super) fn render_ide_surface(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(tab_id) = self.active_tab_id(cx) else {
+        let Some(tab_id) = self.active_content_tab_id(cx) else {
             return div().into_any_element();
         };
         self.render_ide_surface_for_tab(tab_id, cx)
@@ -852,11 +1040,45 @@ impl WorkspaceApp {
         })
     }
 
+    pub(in crate::workspace) fn handle_ide_modal_edit_action(
+        &mut self,
+        key: &str,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.ide_modal_owns_input(cx) {
+            return false;
+        }
+        if let Some(surface) = self.active_ide_surface(cx) {
+            let event = gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke {
+                    modifiers: gpui::Modifiers {
+                        control: true,
+                        ..Default::default()
+                    },
+                    key: key.into(),
+                    key_char: None,
+                },
+                is_held: false,
+                prefer_character_input: false,
+            };
+            surface.update(cx, |surface, cx| {
+                surface.handle_modal_key(&event, window, cx);
+            });
+        }
+        true
+    }
+
     pub(in crate::workspace) fn active_ide_surface(
         &self,
         cx: &App,
     ) -> Option<gpui::Entity<IdeSurface>> {
-        let tab_id = self.active_tab_id(cx)?;
+        if let Some(pane) = self.active_pane_id(cx)
+            && let Some((_, surface)) = self.ide_workspace.read(cx).shell_surface_for_pane(pane)
+        {
+            return Some(surface);
+        }
+        let tab_id = self.active_content_tab_id(cx)?;
         let tab = self.tabs(cx).iter().find(|tab| tab.id == tab_id)?;
         (tab.kind == TabKind::Ide)
             .then(|| self.ide_workspace.read(cx).surface(tab_id))
@@ -865,6 +1087,12 @@ impl WorkspaceApp {
 
     fn ide_labels(&self) -> IdeLabels {
         IdeLabels {
+            markdown_edit: self.i18n.t("ide.markdown_edit"),
+            markdown_preview: self.i18n.t("ide.markdown_preview"),
+            markdown_details: self.i18n.t("markdown.html_details"),
+            markdown_mermaid_error: self.i18n.t("markdown.mermaid_unsupported"),
+            markdown_mermaid_loading: self.i18n.t("markdown.mermaid_loading"),
+            file_binary: self.i18n.t("ide.file_binary"),
             file_too_large: self.i18n.t("ide.file_too_large"),
             file_encoding: self.i18n.t("ide.file_encoding"),
             file_line_ending: self.i18n.t("ide.file_line_ending"),
@@ -876,6 +1104,20 @@ impl WorkspaceApp {
             large_file: self.i18n.t("ide.large_file"),
 
             open_folder: self.i18n.t("ide.open_folder"),
+            backend_requirements: self.i18n.t("terminal.shell_ide.requirements"),
+            shell_commands: self.i18n.t("terminal.shell_ide.commands"),
+            access_title: self.i18n.t("terminal.shell_ide.access_title"),
+            agent_choices: ["commands", "agent"]
+                .map(|key| self.i18n.t(&format!("terminal.shell_ide.{key}"))),
+            agent_choice_hint: self.i18n.t("terminal.shell_ide.agent_choice_hint"),
+            agent_installing: self.i18n.t("terminal.shell_ide.agent_installing"),
+            agent_starting: self.i18n.t("terminal.shell_ide.agent_starting"),
+            sftp_unavailable: self.i18n.t("terminal.shell_ide.sftp_unavailable"),
+            ssh_unavailable: self.i18n.t("terminal.shell_ide.ssh_unavailable"),
+            ssh_shell: self.i18n.t("terminal.shell_ide.ssh_shell"),
+            access_modes: ["sftp", "ssh"]
+                .map(|key| self.i18n.t(&format!("terminal.shell_ide.{key}"))),
+            return_to_terminal: self.i18n.t("terminal.shell_ide.return"),
             search: self.i18n.t("ide.search"),
             refresh: self.i18n.t("ide.refresh"),
             search_placeholder: self.i18n.t("ide.search_placeholder"),
@@ -911,17 +1153,8 @@ impl WorkspaceApp {
             save: self.i18n.t("ide.save"),
             discard: self.i18n.t("ide.discard"),
             cancel: self.i18n.t("ide.cancel"),
-            find_placeholder: self.i18n.t("ide.find_placeholder"),
-            replace_placeholder: self.i18n.t("ide.replace_placeholder"),
-            find_next: self.i18n.t("ide.find_next"),
-            find_previous: self.i18n.t("ide.find_previous"),
-            match_case: self.i18n.t("ide.match_case"),
-            toggle_replace: self.i18n.t("ide.toggle_replace"),
-            close_search: self.i18n.t("ide.close_search"),
-            replace_btn: self.i18n.t("ide.replace_btn"),
-            replace_all_btn: self.i18n.t("ide.replace_all_btn"),
-            replace: self.i18n.t("ide.replace"),
-            replace_all: self.i18n.t("ide.replace_all"),
+            confirm: self.i18n.t("common.actions.confirm"),
+            editor_search: self.editor_search_labels(),
             editor_copy: self.i18n.t("menu.copy"),
             editor_cut: self.i18n.t("fileManager.cut"),
             editor_paste: self.i18n.t("menu.paste"),
@@ -957,14 +1190,6 @@ impl WorkspaceApp {
             agent_checking: self.i18n.t("ide.agent_status_checking"),
             agent_manual_upload: self.i18n.t("ide.agent_status_manual_upload"),
             agent_manual_update: self.i18n.t("ide.agent_status_manual_update"),
-            agent_optin_title: self.i18n.t("ide.agent_optin_title"),
-            agent_optin_desc: self.i18n.t("ide.agent_optin_desc"),
-            agent_optin_benefit_watch: self.i18n.t("ide.agent_optin_benefit_watch"),
-            agent_optin_benefit_git: self.i18n.t("ide.agent_optin_benefit_git"),
-            agent_optin_benefit_atomic: self.i18n.t("ide.agent_optin_benefit_atomic"),
-            agent_optin_remember: self.i18n.t("ide.agent_optin_remember"),
-            agent_optin_sftp_only: self.i18n.t("ide.agent_optin_sftp_only"),
-            agent_optin_enable: self.i18n.t("ide.agent_optin_enable"),
             agent_remove_btn: self.i18n.t("ide.agent_remove_btn"),
             agent_deploy_btn: self.i18n.t("ide.agent_deploy_btn"),
             agent_remove_confirm_title: self.i18n.t("ide.agent_remove_confirm_title"),
@@ -1007,7 +1232,7 @@ impl WorkspaceApp {
             editor_line_height: settings
                 .ide
                 .line_height
-                .unwrap_or(settings.terminal.line_height)
+                .unwrap_or_else(|| settings.terminal.resolved_ide_line_height())
                 .clamp(0.8, 3.0) as f32,
             word_wrap: settings.ide.word_wrap,
             background_active: self.background_surface_active("ide"),
@@ -1029,14 +1254,23 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         match event {
-            IdeWorkspaceEvent::RememberAgentMode(mode) => {
-                self.remember_ide_agent_mode(*mode, cx);
+            IdeWorkspaceEvent::ShellReturnReady { tab_id, failed } => {
+                self.finish_shell_ide_return(*tab_id, cx);
+                if *failed {
+                    self.push_command_palette_toast(
+                        self.i18n.t("terminal.shell_ide.convert"),
+                        Some(self.i18n.t("terminal.shell_ide.failed")),
+                        super::TerminalNoticeVariant::Error,
+                        cx,
+                    );
+                }
             }
             IdeWorkspaceEvent::SurfaceOpened { tab_id, node_id } => {
                 self.register_ai_runtime_ide_surface_owner(*tab_id, node_id, cx);
             }
             IdeWorkspaceEvent::SurfaceClosed { tab_id } => {
-                self.ai_runtime_context
+                self.ai
+                    .authority
                     .update(cx, |runtime, _cx| runtime.revoke_ide_surface(*tab_id));
             }
             IdeWorkspaceEvent::TransientSurfaceClosed { tab_id } => {
@@ -1079,7 +1313,7 @@ impl WorkspaceApp {
                 .ok()
             })
         });
-        self.ai_runtime_context.update(cx, |runtime, _cx| {
+        self.ai.authority.update(cx, |runtime, _cx| {
             runtime.register_ide_surface(tab_id, node_id.clone(), label, resource_ref);
         });
     }
@@ -1117,21 +1351,6 @@ impl WorkspaceApp {
         }
 
         self.sync_active_tab_surface(cx);
-        cx.notify();
-    }
-
-    fn remember_ide_agent_mode(&mut self, mode: NodeAgentMode, cx: &mut Context<Self>) {
-        self.settings_store.settings_mut().ide.agent_mode = match mode {
-            NodeAgentMode::Ask => IdeAgentMode::Ask,
-            NodeAgentMode::Enabled => IdeAgentMode::Enabled,
-            NodeAgentMode::Disabled => IdeAgentMode::Disabled,
-        };
-        let _ = self.settings_store.save();
-        self.settings_workspace.update(cx, |settings, _cx| {
-            settings.acknowledge_external_store_state()
-        });
-        self.ai_entity
-            .update(cx, |ai, _cx| ai.set_agent_fs_mode(mode));
         cx.notify();
     }
 }
@@ -1239,6 +1458,86 @@ mod tests {
         })
     }
 
+    #[gpui::test]
+    fn ide_open_count_tracks_hidden_and_detached_projects_and_excludes_pending_pickers(
+        cx: &mut TestAppContext,
+    ) {
+        let registry = test_registry(cx);
+        let picker = test_surface(cx);
+        let loading = test_surface(cx);
+        loading.update(cx, |surface, cx| {
+            surface.open_remote_project("node", "/loading", cx)
+        });
+        registry.update(cx, |registry, cx| {
+            registry.register_surface(TabId(1), NodeId::new("node"), picker, cx);
+            registry.register_surface(TabId(2), NodeId::new("node"), loading, cx);
+            assert_eq!(registry.open_project_count(cx), 0);
+        });
+        for (tab, mount) in [
+            (3, IdeSurfaceMount::Hidden),
+            (4, IdeSurfaceMount::DetachedWindow),
+        ] {
+            let mut project = oxideterm_ide_core::IdeWorkspace::new();
+            project.open_project(
+                oxideterm_ide_core::IdeLocation::remote("node", format!("/project-{tab}")),
+                "Project",
+            );
+            let surface = test_surface(cx);
+            surface.update(cx, |surface, cx| {
+                surface.restore_snapshot(project.snapshot().unwrap(), cx);
+                surface.set_mount(mount, cx);
+            });
+            registry.update(cx, |registry, cx| {
+                registry.register_surface(TabId(tab), NodeId::new("node"), surface, cx)
+            });
+        }
+        registry.update(cx, |registry, cx| {
+            assert_eq!(registry.open_project_count(cx), 2);
+            registry
+                .surface(TabId(3))
+                .unwrap()
+                .update(cx, |surface, cx| surface.mark_connection_interrupted(cx));
+            assert_eq!(registry.open_project_count(cx), 2);
+            registry.close_surface(TabId(3), IdeSurfaceCloseReason::UserProjectClose, cx);
+            assert_eq!(registry.open_project_count(cx), 1);
+            registry.close_surface(TabId(4), IdeSurfaceCloseReason::UserProjectClose, cx);
+            assert_eq!(registry.open_project_count(cx), 0);
+        });
+    }
+
+    #[gpui::test]
+    fn closing_shell_surface_removes_only_the_exact_pane_binding(cx: &mut TestAppContext) {
+        use oxideterm_workspace::PaneId;
+        let registry = test_registry(cx);
+        let first = test_surface(cx);
+        let second = test_surface(cx);
+        registry.update(cx, |registry, cx| {
+            registry.register_surface(TabId(10), NodeId::new("shell:first"), first.clone(), cx);
+            registry.register_surface(TabId(20), NodeId::new("shell:second"), second.clone(), cx);
+            registry.shell_sources.insert(TabId(10), PaneId(1));
+            registry.shell_sources.insert(TabId(20), PaneId(2));
+            assert_eq!(
+                registry
+                    .shell_surface_for_pane(PaneId(1))
+                    .map(|(_, s)| s.entity_id()),
+                Some(first.entity_id()),
+            );
+            assert!(registry.shell_surface_for_pane(PaneId(3)).is_none());
+            registry.close_surface(TabId(10), IdeSurfaceCloseReason::UserProjectClose, cx);
+            assert!(registry.shell_surface_for_pane(PaneId(1)).is_none());
+            assert_eq!(
+                registry
+                    .shell_surface_for_pane(PaneId(2))
+                    .map(|(_, s)| s.entity_id()),
+                Some(second.entity_id()),
+            );
+            assert_eq!(
+                registry.node_for_tab(TabId(20)),
+                Some(&NodeId::new("shell:second"))
+            );
+        });
+    }
+
     #[test]
     fn ide_editor_font_preferences_follow_terminal_or_use_independent_overrides() {
         let mut settings = PersistedSettings::default();
@@ -1292,36 +1591,6 @@ mod tests {
             ide_editor_font_fallback(&settings).as_deref(),
             Some(oxideterm_settings::MAPLE_MONO_SUBSET_FAMILY)
         );
-    }
-
-    #[test]
-    fn ide_restore_skips_when_close_happened_after_snapshot() {
-        let snapshot_at = SystemTime::UNIX_EPOCH + Duration::from_secs(10);
-        let closed_at = snapshot_at + Duration::from_secs(1);
-
-        assert!(ide_restore_was_closed_after_snapshot(
-            Some(closed_at),
-            Some(snapshot_at)
-        ));
-    }
-
-    #[test]
-    fn ide_restore_allows_close_before_snapshot_or_missing_timestamp() {
-        let snapshot_at = SystemTime::UNIX_EPOCH + Duration::from_secs(10);
-        let closed_at = snapshot_at - Duration::from_secs(1);
-
-        assert!(!ide_restore_was_closed_after_snapshot(
-            Some(closed_at),
-            Some(snapshot_at)
-        ));
-        assert!(!ide_restore_was_closed_after_snapshot(
-            None,
-            Some(snapshot_at)
-        ));
-        assert!(!ide_restore_was_closed_after_snapshot(
-            Some(closed_at),
-            None
-        ));
     }
 
     #[test]
@@ -1422,6 +1691,12 @@ mod tests {
                 registry.last_closed_at_by_node.get(&node_id).copied(),
                 Some(snapshot_at),
             ));
+            for snapshot in [Some(closed_at + Duration::from_secs(1)), None] {
+                assert!(!ide_restore_was_closed_after_snapshot(
+                    registry.last_closed_at_by_node.get(&node_id).copied(),
+                    snapshot,
+                ));
+            }
         });
     }
 

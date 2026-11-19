@@ -1,19 +1,19 @@
 use std::{
-    collections::{HashMap, VecDeque, hash_map::DefaultHasher},
+    collections::{HashMap, HashSet, VecDeque, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     ops::Range,
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, Weak},
     time::{Duration, Instant},
 };
 
 use gpui::{
     App, Bounds, ContentMask, CursorStyle, Element, ElementId, Entity, FocusHandle,
-    GlobalElementId, Hsla, InspectorElementId, IntoColor, IntoElement, LayoutId, LineLayout,
-    LinePaintCache, Pixels, SharedString, Style, TextRun, Window, fill, point, px, relative, rgb,
-    rgba, size,
+    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, LineLayout, LinePaintCache,
+    Pixels, SharedString, Style, TextRun, Window, fill, point, px, relative, rgb, rgba, size,
 };
 use oxideterm_terminal::{
-    TerminalColor, TerminalCommandMark, TerminalCursorShape, TerminalSearchMatch, TerminalSnapshot,
+    TerminalCell, TerminalCommandMark, TerminalCommandMarkClosedBy, TerminalCommandMarkConfidence,
+    TerminalCursorShape, TerminalSearchMatch, TerminalSnapshot,
 };
 use oxideterm_terminal_semantic::{
     CompiledSemanticScheme, SemanticLineRole, SemanticScheme, SemanticShellDialect,
@@ -21,7 +21,8 @@ use oxideterm_terminal_semantic::{
 };
 use oxideterm_terminal_unicode::{TerminalVisualLine, visual_line_for_row_if_bidi};
 use parking_lot::Mutex;
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 use zeroize::Zeroizing;
 
 use crate::app::{
@@ -29,11 +30,14 @@ use crate::app::{
 };
 use crate::command_facts::TransientCommandHighlight;
 use crate::terminal_ui::*;
-use crate::terminal_view::highlight::{TerminalHighlightLayout, terminal_highlights_for_rows};
+use crate::terminal_view::highlight::{
+    TerminalHighlightForeground, TerminalHighlightLayout, logical_line_overlaps_transient_output,
+    terminal_highlights_for_rows,
+};
 use crate::terminal_view::links::*;
 use crate::terminal_view::selection::TerminalSelection;
 use crate::terminal_view::semantic::{
-    append_terminal_semantics_for_rows, semantic_line_role_for_rows,
+    append_terminal_semantics_with_palette, semantic_line_role_for_rows,
 };
 
 mod cell_drawing;
@@ -43,6 +47,7 @@ mod style;
 
 const TERMINAL_ROW_LAYOUT_CACHE_CAPACITY: usize = 512;
 const TERMINAL_HIGHLIGHT_CACHE_CAPACITY: usize = 128;
+const TERMINAL_SEMANTIC_SPAN_CACHE_BUDGET: usize = 65_536;
 const TERMINAL_LINK_CACHE_CAPACITY: usize = 512;
 const TRANSIENT_COMMAND_HIGHLIGHT_ALPHA: u32 = 0x52;
 
@@ -58,8 +63,11 @@ pub(crate) struct TerminalElement {
     selection: Option<TerminalSelection>,
     metrics: TerminalMetrics,
     theme: TerminalUiTheme,
+    transition_colors: Option<TerminalTransitionColors>,
+    dilation_settle_row: Option<usize>,
     cursor_visible: bool,
     marked_text: Option<String>,
+    marked_text_caret_utf16: Option<usize>,
     ghost_text: Option<String>,
     search_query: Option<String>,
     search_matches: Arc<[TerminalSearchMatch]>,
@@ -76,6 +84,7 @@ pub(crate) struct TerminalElement {
     semantic_coloring: bool,
     semantic_scheme: Option<Arc<CompiledSemanticScheme>>,
     semantic_shell: SemanticShellDialect,
+    semantic_classification_signature: u64,
     semantic_style_signature: u64,
     hovered_link: Option<TerminalLinkRange>,
     detect_file_paths_as_links: bool,
@@ -87,9 +96,14 @@ pub(crate) struct TerminalElement {
     performance_metrics_enabled: bool,
     viewport_rows: usize,
     scrollbar_display_offset: f32,
+    scrollbar_visible: bool,
+    scrollbar_active: bool,
     scroll_y_offset: Pixels,
     scroll_x_offset: Pixels,
     command_mark_gutter_width: f32,
+    command_mark_decorations: bool,
+    collapsed_commands: HashSet<String>,
+    fold_rotations: HashMap<String, f32>,
 }
 
 #[derive(Clone)]
@@ -108,6 +122,7 @@ pub(crate) struct TerminalElementLayout {
     pub(crate) highlight_underlines: Vec<TerminalRect>,
     pub(crate) highlight_outlines: Vec<TerminalRect>,
     pub(crate) search_matches: Vec<TerminalRect>,
+    pub(crate) search_scrollbar_markers: Vec<(f32, bool)>,
     pub(crate) selection_matches: Vec<TerminalRect>,
     pub(crate) command_mark_overlays: Vec<TerminalCommandMarkOverlay>,
     pub(crate) selections: Vec<TerminalRect>,
@@ -122,12 +137,62 @@ pub(crate) struct TerminalElementLayout {
     cached_rows: Vec<CachedTerminalRowLayout>,
 }
 
+impl TerminalElementLayout {
+    fn glyph_edge_exclusions(
+        &self,
+        rows: usize,
+        cols: usize,
+        command_mark_decorations: bool,
+    ) -> Vec<Vec<bool>> {
+        // Mark cells whose backdrop differs from the pane's solid fill. Keep this
+        // outside the cached text layout so selection and search don't reshape text.
+        let mut exclusions = vec![Vec::new(); rows];
+        let mut exclude = |row: usize, col: usize, cells: usize| {
+            if let Some(excluded) = exclusions.get_mut(row) {
+                excluded.resize(cols, false);
+                excluded[col.min(cols)..col.saturating_add(cells).min(cols)].fill(true);
+            }
+        };
+        for rect in self
+            .backgrounds
+            .iter()
+            .chain(&self.highlight_backgrounds)
+            .chain(&self.selection_matches)
+            .chain(&self.search_matches)
+            .chain(&self.selections)
+        {
+            exclude(rect.row, rect.col, rect.cells);
+        }
+        for cached_row in &self.cached_rows {
+            for rect in cached_row
+                .layout
+                .backgrounds
+                .iter()
+                .chain(&cached_row.layout.selections)
+            {
+                exclude(cached_row.row, rect.col, rect.cells);
+            }
+        }
+        if command_mark_decorations {
+            for overlay in &self.command_mark_overlays {
+                if overlay.selected || overlay.hovered {
+                    for row in overlay.start_row..=overlay.end_row {
+                        exclude(row, 0, cols);
+                    }
+                }
+            }
+        }
+        exclusions
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct TerminalRect {
     pub(crate) row: usize,
     pub(crate) col: usize,
     pub(crate) cells: usize,
     pub(crate) color: Hsla,
+    pub(crate) powerline_cutout: Option<char>,
 }
 
 #[derive(Clone)]
@@ -162,6 +227,9 @@ pub(crate) struct TerminalCommandMarkOverlay {
     pub(crate) hovered: bool,
     pub(crate) running: bool,
     pub(crate) exit_code: Option<i32>,
+    pub(crate) collapsed: bool,
+    pub(crate) foldable: bool,
+    pub(crate) fold_rotation: f32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -203,6 +271,8 @@ struct TerminalRowRect {
     col: usize,
     cells: usize,
     color: Hsla,
+    transition_key: TerminalTransitionColorKey,
+    powerline_cutout: Option<char>,
 }
 
 #[derive(Clone)]
@@ -211,6 +281,7 @@ struct TerminalRowTextRun {
     text: SharedString,
     cells: usize,
     style: TextRun,
+    transition_key: TerminalTransitionColorKey,
     cache: Arc<TerminalTextRunCache>,
 }
 
@@ -219,16 +290,33 @@ struct PendingTerminalRowTextRun {
     text: String,
     cells: usize,
     style: TextRun,
+    transition_key: TerminalTransitionColorKey,
 }
 
-impl From<PendingTerminalRowTextRun> for TerminalRowTextRun {
-    fn from(run: PendingTerminalRowTextRun) -> Self {
-        Self {
-            col: run.col,
-            text: SharedString::from(run.text),
-            cells: run.cells,
-            style: run.style,
-            cache: Arc::new(TerminalTextRunCache::default()),
+impl PendingTerminalRowTextRun {
+    fn finish(self, previous: Option<&TerminalRowTextRun>) -> TerminalRowTextRun {
+        let cache = previous
+            .filter(|run| {
+                // `TerminalTextRunCache.layout` depends only on glyph shaping inputs;
+                // `DecorationRun` colors are supplied at paint time and keyed inside `LinePaintCache`.
+                run.col == self.col
+                    && run.cells == self.cells
+                    && run.text.as_ref() == self.text
+                    && run.style.len == self.style.len
+                    && run.style.font == self.style.font
+                    && run.style.letter_spacing == self.style.letter_spacing
+                    && run.style.underline == self.style.underline
+                    && run.style.strikethrough == self.style.strikethrough
+            })
+            .map(|run| run.cache.clone())
+            .unwrap_or_else(|| Arc::new(TerminalTextRunCache::default()));
+        TerminalRowTextRun {
+            col: self.col,
+            text: SharedString::from(self.text),
+            cells: self.cells,
+            style: self.style,
+            transition_key: self.transition_key,
+            cache,
         }
     }
 }
@@ -243,7 +331,7 @@ struct TerminalLogicalHighlightLayout {
     backgrounds: Vec<TerminalRowOffsetRect>,
     underlines: Vec<TerminalRowOffsetRect>,
     outlines: Vec<TerminalRowOffsetRect>,
-    foregrounds: HashMap<(usize, usize), Hsla>,
+    foregrounds: HashMap<(usize, usize), TerminalHighlightForeground>,
 }
 
 struct TerminalRowOffsetRect {
@@ -311,6 +399,8 @@ pub(crate) struct TerminalLayoutPerformance {
     #[cfg(feature = "bench")]
     pub(crate) semantic_roles_micros: u64,
     #[cfg(feature = "bench")]
+    pub(crate) links_micros: u64,
+    #[cfg(feature = "bench")]
     pub(crate) highlights_micros: u64,
     #[cfg(feature = "bench")]
     pub(crate) semantic_command_lines: usize,
@@ -333,28 +423,63 @@ where
         }
     }
 
+    fn get(&self, key: &K) -> Option<V> {
+        self.entries.get(key).cloned()
+    }
+
+    fn pop_oldest(&mut self) -> Option<V> {
+        let key = self.insertion_order.pop_front()?;
+        self.entries.remove(&key)
+    }
+
+    fn set_capacity(&mut self, capacity: usize) {
+        self.capacity = capacity;
+        while self.entries.len() > capacity {
+            let _ = self.pop_oldest();
+        }
+    }
+
+    fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if let Some(previous) = self.entries.get_mut(&key) {
+            return Some(std::mem::replace(previous, value));
+        }
+        // Insertion-order eviction keeps streaming misses constant-time.
+        let evicted = if self.entries.len() >= self.capacity {
+            self.pop_oldest()
+        } else {
+            None
+        };
+        self.insertion_order.push_back(key.clone());
+        self.entries.insert(key, value);
+        evicted
+    }
+
     fn get_or_insert_with(&mut self, key: K, build: impl FnOnce() -> V) -> (V, bool) {
-        if let Some(value) = self.entries.get(&key) {
-            return (value.clone(), true);
+        if let Some(value) = self.get(&key) {
+            return (value, true);
         }
-
-        if self.entries.len() >= self.capacity
-            && let Some(oldest_key) = self.insertion_order.pop_front()
-        {
-            // Streaming output continuously misses these caches. Insertion-order eviction keeps
-            // that hot path constant-time while retaining several viewports of recent rows.
-            self.entries.remove(&oldest_key);
-        }
-
         let value = build();
-        self.entries.insert(key.clone(), value.clone());
-        self.insertion_order.push_back(key);
+        self.insert(key, value.clone());
         (value, false)
+    }
+
+    fn clear(&mut self) {
+        self.entries = HashMap::new();
+        self.insertion_order = VecDeque::new();
     }
 }
 
 pub(crate) struct TerminalLayoutCache {
     rows: RecentCache<TerminalRowLayoutCacheKey, Arc<TerminalRowLayout>>,
+    recent_row_keys: RecentCache<u64, TerminalRowLayoutCacheKey>,
+    reuse_metrics: Option<[u32; 3]>,
+    semantic_roles: RecentCache<(usize, usize, bool), SemanticLineRole>,
+    semantic_marks: Option<Weak<[TerminalCommandMark]>>,
+    semantic_spans: RecentCache<
+        (u64, SemanticLineRole, u64),
+        Arc<Vec<oxideterm_terminal_semantic::SemanticSpan>>,
+    >,
+    semantic_span_count: usize,
     highlights: RecentCache<TerminalLogicalHighlightCacheKey, Arc<TerminalLogicalHighlightLayout>>,
     links: RecentCache<TerminalRowLinkCacheKey, Arc<TerminalRowLinkLayout>>,
     performance: TerminalLayoutPerformance,
@@ -366,6 +491,12 @@ impl Default for TerminalLayoutCache {
     fn default() -> Self {
         Self {
             rows: RecentCache::new(TERMINAL_ROW_LAYOUT_CACHE_CAPACITY),
+            recent_row_keys: RecentCache::new(TERMINAL_ROW_LAYOUT_CACHE_CAPACITY),
+            reuse_metrics: None,
+            semantic_roles: RecentCache::new(TERMINAL_ROW_LAYOUT_CACHE_CAPACITY),
+            semantic_marks: None,
+            semantic_spans: RecentCache::new(TERMINAL_HIGHLIGHT_CACHE_CAPACITY),
+            semantic_span_count: 0,
             highlights: RecentCache::new(TERMINAL_HIGHLIGHT_CACHE_CAPACITY),
             links: RecentCache::new(TERMINAL_LINK_CACHE_CAPACITY),
             performance: TerminalLayoutPerformance::default(),
@@ -379,12 +510,58 @@ impl TerminalLayoutCache {
     fn get_or_insert_row_with(
         &mut self,
         key: TerminalRowLayoutCacheKey,
+        row_id: u64,
         collect_performance_metrics: bool,
-        build: impl FnOnce() -> TerminalRowLayout,
+        build: impl FnOnce(Option<&TerminalRowLayout>) -> TerminalRowLayout,
     ) -> Arc<TerminalRowLayout> {
-        let (layout, hit) = self.rows.get_or_insert_with(key, || Arc::new(build()));
-        self.record_cache_access(hit, collect_performance_metrics);
+        if let Some(layout) = self.rows.entries.get(&key).cloned() {
+            self.record_cache_access(true, collect_performance_metrics);
+            return layout;
+        }
+        // Keep only keys here: old text and glyph resources remain owned by the bounded row cache.
+        let previous = (row_id != 0)
+            .then(|| self.recent_row_keys.entries.get(&row_id))
+            .flatten()
+            .and_then(|key| self.rows.entries.get(key))
+            .cloned();
+        let (layout, _) = self
+            .rows
+            .get_or_insert_with(key.clone(), || Arc::new(build(previous.as_deref())));
+        if row_id != 0 {
+            if let Some(previous_key) = self.recent_row_keys.entries.get_mut(&row_id) {
+                *previous_key = key;
+            } else {
+                self.recent_row_keys.get_or_insert_with(row_id, || key);
+            }
+        }
+        self.record_cache_access(false, collect_performance_metrics);
         layout
+    }
+
+    fn semantic_spans_for(
+        &mut self,
+        key: (u64, SemanticLineRole, u64),
+        build: impl FnOnce() -> Vec<oxideterm_terminal_semantic::SemanticSpan>,
+    ) -> Arc<Vec<oxideterm_terminal_semantic::SemanticSpan>> {
+        if let Some(spans) = self.semantic_spans.get(&key) {
+            return spans;
+        }
+        let spans = Arc::new(build());
+        if spans.len() > TERMINAL_SEMANTIC_SPAN_CACHE_BUDGET {
+            return spans;
+        }
+        while self.semantic_span_count + spans.len() > TERMINAL_SEMANTIC_SPAN_CACHE_BUDGET {
+            let evicted = self
+                .semantic_spans
+                .pop_oldest()
+                .expect("span budget belongs to cached entries");
+            self.semantic_span_count -= evicted.len();
+        }
+        if let Some(evicted) = self.semantic_spans.insert(key, spans.clone()) {
+            self.semantic_span_count -= evicted.len();
+        }
+        self.semantic_span_count += spans.len();
+        spans
     }
 
     fn get_or_insert_highlight_with(
@@ -421,11 +598,12 @@ impl TerminalLayoutCache {
             self.cache_misses = self.cache_misses.saturating_add(1);
         }
         let accesses = self.cache_hits.saturating_add(self.cache_misses);
-        self.performance.cache_hit_percent = if accesses == 0 {
-            0
-        } else {
-            ((self.cache_hits.saturating_mul(100) / accesses).min(100)) as u8
-        };
+        self.performance.cache_hit_percent = self
+            .cache_hits
+            .saturating_mul(100)
+            .checked_div(accesses)
+            .unwrap_or(0)
+            .min(100) as u8;
     }
 
     fn record_layout_duration(&mut self, duration: Duration) {
@@ -438,6 +616,21 @@ impl TerminalLayoutCache {
 
     pub(crate) fn performance(&self) -> TerminalLayoutPerformance {
         self.performance
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.rows.clear();
+        self.recent_row_keys.clear();
+        self.reuse_metrics = None;
+        self.semantic_roles.clear();
+        self.semantic_marks = None;
+        self.highlights.clear();
+        self.semantic_spans.clear();
+        self.semantic_span_count = 0;
+        self.links.clear();
+        self.performance = TerminalLayoutPerformance::default();
+        self.cache_hits = 0;
+        self.cache_misses = 0;
     }
 }
 
@@ -529,8 +722,11 @@ impl TerminalElement {
             selection,
             metrics,
             theme,
+            transition_colors: None,
+            dilation_settle_row: None,
             cursor_visible,
             marked_text,
+            marked_text_caret_utf16: None,
             search_query,
             search_matches: search_matches.into(),
             search_matches_precomputed: false,
@@ -546,6 +742,7 @@ impl TerminalElement {
             semantic_coloring: false,
             semantic_scheme: None,
             semantic_shell: SemanticShellDialect::Auto,
+            semantic_classification_signature: 0,
             semantic_style_signature: 0,
             hovered_link,
             detect_file_paths_as_links: true,
@@ -558,10 +755,29 @@ impl TerminalElement {
             performance_metrics_enabled: false,
             viewport_rows,
             scrollbar_display_offset,
+            scrollbar_visible: false,
+            scrollbar_active: false,
             scroll_y_offset: px(0.0),
             scroll_x_offset: px(0.0),
             command_mark_gutter_width: 0.0,
+            command_mark_decorations: true,
+            collapsed_commands: HashSet::new(),
+            fold_rotations: HashMap::new(),
         }
+    }
+
+    pub(crate) fn theme_transition_colors(
+        mut self,
+        transition_colors: Option<TerminalTransitionColors>,
+    ) -> Self {
+        self.transition_colors = transition_colors;
+        self.refresh_semantic_style_signature();
+        self
+    }
+
+    pub(crate) fn dilation_settle_row(mut self, row: Option<usize>) -> Self {
+        self.dilation_settle_row = row;
+        self
     }
 
     pub(crate) fn highlight_rules(
@@ -604,9 +820,20 @@ impl TerminalElement {
             .semantic_scheme
             .as_deref()
             .unwrap_or_else(|| compiled_builtin_scheme(SemanticScheme::Balanced));
-        self.semantic_style_signature = terminal_semantic_style_signature(
+        self.semantic_classification_signature = terminal_semantic_classification_signature(
             self.semantic_coloring,
-            &self.theme,
+            semantic_scheme,
+            self.semantic_shell,
+        );
+        let terminal_palette = self
+            .transition_colors
+            .as_ref()
+            .map_or(self.theme.tokens.terminal, |transition| {
+                transition.target_terminal
+            });
+        self.semantic_style_signature = terminal_semantic_style_signature_from_palette(
+            self.semantic_coloring,
+            terminal_palette,
             semantic_scheme,
             self.semantic_shell,
         );
@@ -616,6 +843,12 @@ impl TerminalElement {
         self.semantic_scheme
             .as_deref()
             .unwrap_or_else(|| compiled_builtin_scheme(SemanticScheme::Balanced))
+    }
+
+    /// Places the composition caret inside the marked text; `None` keeps it at the end.
+    pub(crate) fn marked_text_caret(mut self, caret_utf16: Option<usize>) -> Self {
+        self.marked_text_caret_utf16 = caret_utf16;
+        self
     }
 
     pub(crate) fn detect_file_paths_as_links(mut self, enabled: bool) -> Self {
@@ -640,6 +873,18 @@ impl TerminalElement {
         self
     }
 
+    pub(crate) fn command_folding(
+        mut self,
+        collapsed: HashSet<String>,
+        decorations: bool,
+        fold_rotations: HashMap<String, f32>,
+    ) -> Self {
+        self.collapsed_commands = collapsed;
+        self.command_mark_decorations = decorations;
+        self.fold_rotations = fold_rotations;
+        self
+    }
+
     pub(crate) fn ghost_text(mut self, ghost_text: Option<String>) -> Self {
         self.ghost_text = ghost_text;
         self
@@ -647,6 +892,16 @@ impl TerminalElement {
 
     pub(crate) fn viewport_rows(mut self, viewport_rows: usize) -> Self {
         self.viewport_rows = viewport_rows;
+        self
+    }
+
+    pub(crate) fn scrollbar_active(mut self, active: bool) -> Self {
+        self.scrollbar_active = active;
+        self
+    }
+
+    pub(crate) fn scrollbar_visible(mut self, visible: bool) -> Self {
+        self.scrollbar_visible = visible;
         self
     }
 
@@ -738,11 +993,29 @@ impl TerminalElement {
         visible_rows: Range<usize>,
         mut cache: Option<&mut TerminalLayoutCache>,
     ) -> TerminalElementLayout {
+        if let Some(cache) = cache.as_deref_mut() {
+            // A top-to-bottom frame would otherwise evict every next entry in a tall viewport.
+            // Keep room for the whole viewport plus a screen of recently scrolled content.
+            cache.highlights.set_capacity(
+                TERMINAL_HIGHLIGHT_CACHE_CAPACITY
+                    .max(self.viewport_rows.saturating_add(1).saturating_mul(2)),
+            );
+            let metrics = [
+                self.metrics.font_size,
+                self.metrics.cell_width,
+                self.metrics.line_height,
+            ]
+            .map(|value| f32::from(value).to_bits());
+            if cache.reuse_metrics != Some(metrics) {
+                cache.recent_row_keys.clear();
+                cache.reuse_metrics = Some(metrics);
+            }
+        }
         let mut backgrounds = Vec::new();
         let logical_lines = self.logical_lines_for_rows(visible_rows.clone());
         #[cfg(feature = "bench")]
         let roles_started = Instant::now();
-        let semantic_roles = self.semantic_roles_for_lines(&logical_lines);
+        let semantic_roles = self.semantic_roles_for_lines(&logical_lines, cache.as_deref_mut());
         #[cfg(feature = "bench")]
         if let Some(cache) = cache.as_deref_mut() {
             cache.performance.semantic_roles_micros = duration_micros(roles_started.elapsed());
@@ -753,11 +1026,21 @@ impl TerminalElement {
         }
         #[cfg(feature = "bench")]
         let highlights_started = Instant::now();
-        let highlight_layout = if let Some(cache) = cache.as_deref_mut() {
+        // Empty highlight results need neither per-line cache keys nor cache lookups.
+        let (mut highlight_layout, cached_highlights) = if !self.semantic_coloring
+            && self.transient_command_highlight.is_none()
+            && !self.highlight_rules.iter().any(|rule| rule.enabled)
+        {
+            (TerminalHighlightLayout::empty(), Vec::new())
+        } else if let Some(cache) = cache.as_deref_mut() {
             self.cached_highlight_layout_for_rows(&logical_lines, &semantic_roles, cache)
         } else {
-            self.highlight_layout_for_logical_lines(&logical_lines)
+            (
+                self.highlight_layout_for_logical_lines(&logical_lines),
+                Vec::new(),
+            )
         };
+        let mut foreground_lines = HashSet::new();
         #[cfg(feature = "bench")]
         if let Some(cache) = cache.as_deref_mut() {
             cache.performance.highlights_micros = duration_micros(highlights_started.elapsed());
@@ -790,7 +1073,7 @@ impl TerminalElement {
                     .map(|query| query.as_str()),
                 visible_rows.clone(),
                 rgba((self.theme.tokens.ui.warning << 8) | TRANSIENT_COMMAND_HIGHLIGHT_ALPHA)
-                    .into_color(),
+                    .into(),
             ),
         );
         let command_mark_overlays = command_mark_overlays_for_rows(
@@ -798,6 +1081,8 @@ impl TerminalElement {
             &self.command_marks,
             self.selected_command_mark_id.as_deref(),
             self.hovered_command_mark_id.as_deref(),
+            &self.collapsed_commands,
+            &self.fold_rotations,
         );
         let mut selections = Vec::new();
         let mut images = self
@@ -811,7 +1096,17 @@ impl TerminalElement {
             .cloned()
             .map(|image| TerminalImageLayout { image })
             .collect::<Vec<_>>();
-        images.sort_by_key(|image| (image.image.snapshot.z_index, image.image.snapshot.id.0));
+        images.sort_by_key(|image| {
+            (
+                image.image.snapshot.z_index,
+                image
+                    .image
+                    .snapshot
+                    .kitty
+                    .as_ref()
+                    .map_or(image.image.snapshot.id.0, |k| u64::from(k.image_id)),
+            )
+        });
         let mut text_runs = Vec::new();
         let mut timestamp_runs = Vec::new();
         let mut cached_rows = Vec::new();
@@ -827,16 +1122,38 @@ impl TerminalElement {
         let ime_cursor_bounds = cursor_row_visible
             .then(|| ime_cursor_bounds_for_snapshot(&self.snapshot, &self.metrics))
             .flatten();
-        let link_ranges = if let Some(cache) = cache.as_deref_mut() {
+        let marked_text = self.marked_text_run(ime_cursor_bounds.is_some());
+        #[cfg(feature = "bench")]
+        let links_started = Instant::now();
+        let mut link_ranges = if let Some(cache) = cache.as_deref_mut() {
             self.cached_link_ranges_for_rows(visible_rows.clone(), cache)
         } else {
-            display_link_ranges_for_rows_with_path_detection(
-                &self.snapshot,
-                visible_rows.clone(),
-                self.detect_file_paths_as_links,
-            )
+            persistent_link_ranges_for_rows(&self.snapshot, visible_rows.clone())
         };
+        // Paths are hit-tested by the pointer handlers, not by the frame layout.
+        // Keep persistent links first so an explicit hyperlink still wins.
+        if let Some(path) = self.hovered_link.as_ref().filter(|link| {
+            self.detect_file_paths_as_links
+                && visible_rows.contains(&link.row)
+                && self.snapshot.lines.get(link.row).is_some_and(|row| {
+                    !row.active_input && link.detected_path_row_signature == Some(row.signature)
+                })
+        }) {
+            let index = link_ranges.partition_point(|range| range.row <= path.row);
+            link_ranges.insert(index, path.clone());
+        }
 
+        #[cfg(feature = "bench")]
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.performance.links_micros = duration_micros(links_started.elapsed());
+        }
+        let row_terminal_background = self
+            .transition_colors
+            .as_ref()
+            .map_or(terminal_background, |transition| {
+                transition.target_background_hsla
+            });
+        let row_style_hasher = self.row_layout_style_hasher();
         for row_index in visible_rows {
             let Some(row) = self.snapshot.lines.get(row_index) else {
                 continue;
@@ -850,17 +1167,38 @@ impl TerminalElement {
                     row_index,
                     logical_line,
                     semantic_role,
+                    &row_style_hasher,
                 );
-                let row_layout =
-                    cache.get_or_insert_row_with(key, self.performance_metrics_enabled, || {
+                let row_layout = cache.get_or_insert_row_with(
+                    key,
+                    row.line_id,
+                    self.performance_metrics_enabled,
+                    |previous| {
+                        // Cached rows already contain their resolved text colors. Materialize a logical
+                        // line's foreground lookup only if one of its rows actually needs rebuilding.
+                        if !cached_highlights.is_empty()
+                            && foreground_lines.insert(logical_line.range.start)
+                            && let Some((start_row, relative)) = cached_highlights
+                                .iter()
+                                .find(|(start, _)| *start == logical_line.range.start)
+                        {
+                            highlight_layout.foregrounds.extend(
+                                relative
+                                    .foregrounds
+                                    .iter()
+                                    .map(|((row, col), color)| ((start_row + row, *col), *color)),
+                            );
+                        }
                         self.row_layout(
                             row_index,
                             row,
                             &highlight_layout,
                             &link_ranges,
-                            terminal_background,
+                            row_terminal_background,
+                            previous,
                         )
-                    });
+                    },
+                );
                 if let Some(row_cursor) = row_layout.cursor {
                     cursor = Some(TerminalCursor {
                         row: row_index,
@@ -880,11 +1218,14 @@ impl TerminalElement {
                     row,
                     &highlight_layout,
                     &link_ranges,
-                    terminal_background,
+                    row_terminal_background,
+                    None,
                 );
                 append_cached_row_layout(
                     row_index,
                     &row_layout,
+                    self.transition_colors.as_ref(),
+                    terminal_background,
                     &mut backgrounds,
                     &mut selections,
                     &mut text_runs,
@@ -896,6 +1237,9 @@ impl TerminalElement {
             {
                 timestamp_runs.push(timestamp_run);
             }
+        }
+        if let Some(marked_text) = &marked_text {
+            cursor = self.composition_caret(marked_text);
         }
 
         TerminalElementLayout {
@@ -915,6 +1259,21 @@ impl TerminalElement {
                 self.bidi_enabled,
                 highlight_layout.outlines,
             ),
+            search_scrollbar_markers: if self
+                .search_query
+                .as_ref()
+                .is_some_and(|query| !query.is_empty())
+            {
+                search_scrollbar_markers(
+                    &self.search_matches,
+                    self.snapshot.scrollback_lines,
+                    self.viewport_rows,
+                    self.viewport_rows as f32 * self.metrics.line_height_f32(),
+                    self.selected_search_match,
+                )
+            } else {
+                Vec::new()
+            },
             search_matches,
             selection_matches,
             command_mark_overlays,
@@ -922,24 +1281,7 @@ impl TerminalElement {
             images,
             text_runs,
             timestamp_runs,
-            marked_text: self.marked_text.as_ref().and_then(|text| {
-                ime_cursor_bounds?;
-                let marked_col = self
-                    .snapshot
-                    .lines
-                    .get(self.snapshot.cursor_row)
-                    .and_then(|row| visual_line_for_row_with_bidi(row, self.bidi_enabled))
-                    .map(|line| line.visual_col_for_logical_col(self.snapshot.cursor_col))
-                    .unwrap_or(self.snapshot.cursor_col);
-                Some(BatchedTextRun {
-                    row: self.snapshot.cursor_row,
-                    col: marked_col,
-                    text: SharedString::from(text.clone()),
-                    cells: text.encode_utf16().count().max(1),
-                    style: marked_text_run(text, &self.metrics),
-                    cache: None,
-                })
-            }),
+            marked_text,
             ghost_text: self.ghost_text_run(cursor_row_visible),
             ime_cursor_bounds,
             cursor,
@@ -974,26 +1316,54 @@ impl TerminalElement {
         logical_lines: &TerminalLogicalLineIndex,
         semantic_roles: &HashMap<Range<usize>, SemanticLineRole>,
         cache: &mut TerminalLayoutCache,
-    ) -> TerminalHighlightLayout {
+    ) -> (
+        TerminalHighlightLayout,
+        Vec<(usize, Arc<TerminalLogicalHighlightLayout>)>,
+    ) {
         let mut layout = TerminalHighlightLayout::empty();
+        let mut cached = Vec::new();
 
         for logical_line in &logical_lines.lines {
             let semantic_role = semantic_roles.get(&logical_line.range).copied();
             let key =
                 self.logical_highlight_cache_key_with_logical_line(logical_line, semantic_role);
-            let relative_layout =
+            let relative_layout = if let Some(layout) = cache.highlights.get(&key) {
+                cache.record_cache_access(true, self.performance_metrics_enabled);
+                layout
+            } else {
+                // Classification is only needed when the visible layout cannot be reused.
+                let spans = self.snapshot.logical_context_for_row(logical_line.range.start)
+                    .filter(|_| self.semantic_coloring)
+                    .map(|context| {
+                        let role = semantic_role.unwrap_or(SemanticLineRole::Unknown);
+                        cache.semantic_spans_for(
+                            (context.signature, role, self.semantic_classification_signature),
+                            || {
+                                oxideterm_terminal_semantic::classify_line_with_compiled_scheme_and_shell(
+                                    &context.text, role, self.semantic_scheme(), self.semantic_shell,
+                                )
+                            },
+                        )
+                    });
                 cache.get_or_insert_highlight_with(key, self.performance_metrics_enabled, || {
-                    let line_layout = self.highlight_layout_for_rows(logical_line.range.clone());
+                    let line_layout = self.highlight_layout_for_rows_with_spans(
+                        logical_line.range.clone(),
+                        spans.as_deref().map(Vec::as_slice),
+                    );
                     relative_highlight_layout(logical_line.range.start, line_layout)
-                });
+                })
+            };
             append_relative_highlight_layout(
                 logical_line.range.start,
                 &relative_layout,
                 &mut layout,
             );
+            if !relative_layout.foregrounds.is_empty() {
+                cached.push((logical_line.range.start, relative_layout));
+            }
         }
 
-        layout
+        (layout, cached)
     }
 
     fn highlight_layout_for_logical_lines(
@@ -1012,11 +1382,26 @@ impl TerminalElement {
     }
 
     fn highlight_layout_for_rows(&self, rows: Range<usize>) -> TerminalHighlightLayout {
+        self.highlight_layout_for_rows_with_spans(rows, None)
+    }
+
+    fn highlight_ui_colors(&self) -> (u32, u32) {
+        self.transition_colors.as_ref().map_or(
+            (self.theme.tokens.ui.error, self.theme.tokens.ui.warning),
+            |transition| (transition.target_ui_error, transition.target_ui_warning),
+        )
+    }
+
+    fn highlight_layout_for_rows_with_spans(
+        &self,
+        rows: Range<usize>,
+        spans: Option<&[oxideterm_terminal_semantic::SemanticSpan]>,
+    ) -> TerminalHighlightLayout {
+        let (ui_error, ui_warning) = self.highlight_ui_colors();
         let transient = self.transient_command_highlight.as_ref().map(|highlight| {
             (
                 highlight,
-                rgba((self.theme.tokens.ui.warning << 8) | TRANSIENT_COMMAND_HIGHLIGHT_ALPHA)
-                    .into_color(),
+                rgba((ui_warning << 8) | TRANSIENT_COMMAND_HIGHLIGHT_ALPHA).into(),
             )
         });
         let mut layout = terminal_highlights_for_rows(
@@ -1026,14 +1411,23 @@ impl TerminalElement {
             rows.clone(),
         );
         if self.semantic_coloring {
-            append_terminal_semantics_for_rows(
+            let terminal_palette = self
+                .transition_colors
+                .as_ref()
+                .map_or(self.theme.tokens.terminal, |transition| {
+                    transition.target_terminal
+                });
+            append_terminal_semantics_with_palette(
                 &self.snapshot,
                 &self.command_marks,
                 rows,
-                &self.theme,
+                terminal_palette,
+                ui_error,
+                ui_warning,
                 self.semantic_scheme(),
                 self.semantic_shell,
                 &mut layout,
+                spans,
             );
         }
         layout
@@ -1052,10 +1446,9 @@ impl TerminalElement {
             let key = self.row_link_cache_key(row_index);
             let row_layout =
                 cache.get_or_insert_links_with(key, self.performance_metrics_enabled, || {
-                    relative_link_layout(display_link_ranges_for_rows_with_path_detection(
+                    relative_link_layout(persistent_link_ranges_for_rows(
                         &self.snapshot,
                         row_index..row_index + 1,
-                        self.detect_file_paths_as_links,
                     ))
                 });
             ranges.extend(row_layout.ranges.iter().map(|range| TerminalLinkRange {
@@ -1064,6 +1457,7 @@ impl TerminalElement {
                 end_col: range.end_col,
                 target: range.target.clone(),
                 kind: range.kind,
+                detected_path_row_signature: None,
             }));
         }
         ranges
@@ -1076,6 +1470,7 @@ impl TerminalElement {
         highlight_layout: &TerminalHighlightLayout,
         link_ranges: &[TerminalLinkRange],
         terminal_background: Hsla,
+        previous: Option<&TerminalRowLayout>,
     ) -> TerminalRowLayout {
         // Visible link ranges are ordered by row. Restrict cell styling to this row so output in
         // other rows cannot multiply every character lookup in a link-dense terminal.
@@ -1092,13 +1487,14 @@ impl TerminalElement {
         let mut current_run: Option<PendingTerminalRowTextRun> = None;
         let mut current_run_is_drawing = false;
         let visual_line = visual_line_for_row_with_bidi(row, self.bidi_enabled);
+        let transition_colors = self.transition_colors.as_ref();
 
         for (col_index, cell) in row.cells.iter().enumerate() {
             let paint_col = visual_line
                 .as_ref()
                 .map(|line| line.visual_col_for_logical_col(col_index))
                 .unwrap_or(col_index);
-            if self.cursor_visible
+            if self.grid_cursor_visible()
                 && cell.cursor
                 && self.snapshot.cursor_shape != TerminalCursorShape::Hidden
             {
@@ -1108,32 +1504,54 @@ impl TerminalElement {
                 });
             }
 
-            let block_cursor = self.cursor_visible
+            let block_cursor = self.grid_cursor_visible()
                 && cell.cursor
                 && self.snapshot.cursor_shape == TerminalCursorShape::Block;
-            let fg = if block_cursor {
-                to_hsla(terminal_color_from_hex(self.theme.background))
-            } else if let Some(highlight_fg) =
-                highlight_layout.foreground_for_cell(row_index, col_index)
-            {
-                highlight_fg
-            } else {
-                to_hsla(resolve_terminal_foreground(cell.fg, &self.theme))
-            };
-            let bg = if block_cursor {
-                to_hsla(terminal_color_from_hex(self.theme.header_foreground))
-            } else {
-                to_hsla(resolve_terminal_background(cell.bg, &self.theme))
-            };
+            let (bg, bg_key) = resolve_cell_background(
+                cell,
+                block_cursor,
+                &self.theme,
+                terminal_background,
+                transition_colors,
+            );
             let cell_width = if cell.wide { 2 } else { 1 };
 
-            if bg != terminal_background {
+            let cutout = powerline_background_cutout(
+                cell,
+                self.transparent_background,
+                block_cursor
+                    || highlight_layout
+                        .foreground_for_cell(row_index, col_index)
+                        .is_some(),
+            );
+            let emits_background_rect = bg_key != TerminalTransitionColorKey::TerminalBackground
+                && (bg != terminal_background
+                    || matches!(bg_key, TerminalTransitionColorKey::PaletteColor(_)));
+
+            if let Some(ch) = cutout {
+                if let Some(rect) = current_background.take() {
+                    backgrounds.push(rect);
+                }
+                // Paint only the part outside the glyph; a full-cell quad would hide the image.
+                if bg_key != TerminalTransitionColorKey::TerminalBackground
+                    && (bg != terminal_background || cell.style_origin.background_explicit())
+                {
+                    backgrounds.push(TerminalRowRect {
+                        col: paint_col,
+                        cells: cell_width,
+                        color: bg,
+                        transition_key: bg_key,
+                        powerline_cutout: Some(ch),
+                    });
+                }
+            } else if emits_background_rect {
                 extend_or_push_row_rect(
                     &mut current_background,
                     &mut backgrounds,
                     paint_col,
                     cell_width,
                     bg,
+                    bg_key,
                 );
             } else if let Some(rect) = current_background.take() {
                 backgrounds.push(rect);
@@ -1142,12 +1560,23 @@ impl TerminalElement {
             if self.selection.is_some_and(|selection| {
                 selection.contains_viewport_cell(row_index, col_index, self.snapshot.display_offset)
             }) {
+                let (sel_color, sel_key) = match transition_colors {
+                    Some(transition) => (
+                        transition.target_selection_background,
+                        TerminalTransitionColorKey::SelectionBackground,
+                    ),
+                    None => (
+                        self.theme.selection_background,
+                        TerminalTransitionColorKey::Static,
+                    ),
+                };
                 extend_or_push_row_rect(
                     &mut current_selection,
                     &mut selections,
                     paint_col,
                     cell_width,
-                    to_hsla(TerminalColor::rgb(0x2d, 0x4f, 0x7f)),
+                    sel_color,
+                    sel_key,
                 );
             } else if let Some(rect) = current_selection.take() {
                 selections.push(rect);
@@ -1157,10 +1586,23 @@ impl TerminalElement {
                 continue;
             }
 
+            if cutout.is_some() || cell.ch == '\u{10eeee}' {
+                if let Some(run) = current_run.take() {
+                    text_runs.push(run);
+                }
+                continue;
+            }
             if cell.ch != ' '
                 || !cell.zerowidth().is_empty()
-                || (self.cursor_visible && cell.cursor)
+                || (self.grid_cursor_visible() && cell.cursor)
             {
+                let (fg, fg_key) = resolve_cell_foreground(
+                    cell,
+                    block_cursor,
+                    highlight_layout.foreground_for_cell(row_index, col_index),
+                    terminal_background,
+                    transition_colors,
+                );
                 let link = !block_cursor
                     && (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
                     && link_should_be_styled(
@@ -1181,12 +1623,14 @@ impl TerminalElement {
                         text: cell_text(cell),
                         cells: cell_width,
                         style,
+                        transition_key: fg_key,
                     });
                     continue;
                 }
                 if let Some(run) = &mut current_run
                     && run.col + run.cells == col_index
                     && text_run_style_matches(&run.style, &style)
+                    && run.transition_key == fg_key
                     && current_run_is_drawing == is_drawing
                 {
                     // Append directly to the existing run so ordinary rows do not
@@ -1206,6 +1650,7 @@ impl TerminalElement {
                     text: cell_text(cell),
                     cells: cell_width,
                     style,
+                    transition_key: fg_key,
                 });
             } else if let Some(run) = current_run.take() {
                 text_runs.push(run);
@@ -1220,9 +1665,11 @@ impl TerminalElement {
                 link_ranges,
                 self.hovered_link.as_ref(),
                 &self.metrics,
-                self.cursor_visible,
+                self.grid_cursor_visible(),
                 self.snapshot.cursor_shape,
-                &self.theme,
+                terminal_background,
+                transition_colors,
+                self.transparent_background,
                 highlight_layout,
                 &mut text_runs,
             );
@@ -1238,33 +1685,39 @@ impl TerminalElement {
             text_runs.push(run);
         }
 
+        let mut previous_runs = previous
+            .into_iter()
+            .flat_map(|row| row.text_runs.iter())
+            .peekable();
+        let text_runs = text_runs
+            .into_iter()
+            .map(|run| {
+                while previous_runs
+                    .peek()
+                    .is_some_and(|previous| previous.col < run.col)
+                {
+                    previous_runs.next();
+                }
+                let previous = previous_runs
+                    .peek()
+                    .copied()
+                    .filter(|previous| previous.col == run.col);
+                run.finish(previous)
+            })
+            .collect();
         TerminalRowLayout {
             backgrounds,
             selections,
-            text_runs: text_runs.into_iter().map(Into::into).collect(),
+            text_runs,
             cursor,
         }
     }
 
-    fn row_layout_cache_key_with_logical_line(
-        &self,
-        row_index: usize,
-        logical_line: &TerminalLogicalLine,
-        semantic_role: Option<SemanticLineRole>,
-    ) -> TerminalRowLayoutCacheKey {
+    fn row_layout_style_hasher(&self) -> DefaultHasher {
+        // Every row in this layout shares these settings. Preserve the hash state so only
+        // row-dependent data is appended for each cache key, without repeating font hashing.
         let mut hasher = DefaultHasher::new();
         self.snapshot.cols.hash(&mut hasher);
-        if let Some(row) = self.snapshot.lines.get(row_index) {
-            row.line_id.hash(&mut hasher);
-            row.signature.hash(&mut hasher);
-            let has_cursor = row.cells.iter().any(|cell| cell.cursor);
-            has_cursor.hash(&mut hasher);
-            if has_cursor {
-                self.snapshot.cursor_shape.hash(&mut hasher);
-                self.cursor_visible.hash(&mut hasher);
-            }
-        }
-        logical_line.signature.hash(&mut hasher);
         f32::from(self.metrics.font_size)
             .to_bits()
             .hash(&mut hasher);
@@ -1275,12 +1728,44 @@ impl TerminalElement {
             .to_bits()
             .hash(&mut hasher);
         self.metrics.font.hash(&mut hasher);
-        self.theme.background.hash(&mut hasher);
-        self.theme.foreground.hash(&mut hasher);
-        self.theme.header_foreground.hash(&mut hasher);
-        self.hash_semantic_layout(logical_line.range.clone(), semantic_role, &mut hasher);
+        if let Some(transition) = &self.transition_colors {
+            // Keep row layouts cached under a transition-invariant key while live colors remap at paint time.
+            true.hash(&mut hasher);
+            transition.layout_signature.hash(&mut hasher);
+        } else {
+            false.hash(&mut hasher);
+            self.theme.background.hash(&mut hasher);
+            self.theme.foreground.hash(&mut hasher);
+            self.theme.header_foreground.hash(&mut hasher);
+            self.theme.selection_background.hash(&mut hasher);
+        }
+        self.transparent_background.hash(&mut hasher);
         self.bidi_enabled.hash(&mut hasher);
         self.detect_file_paths_as_links.hash(&mut hasher);
+        self.highlight_rules_signature.hash(&mut hasher);
+        self.transient_command_highlight_signature.hash(&mut hasher);
+        hasher
+    }
+
+    fn row_layout_cache_key_with_logical_line(
+        &self,
+        row_index: usize,
+        logical_line: &TerminalLogicalLine,
+        semantic_role: Option<SemanticLineRole>,
+        style_hasher: &DefaultHasher,
+    ) -> TerminalRowLayoutCacheKey {
+        let mut hasher = style_hasher.clone();
+        if let Some(row) = self.snapshot.lines.get(row_index) {
+            hash_row_content(row, &mut hasher);
+            let has_cursor = row.cells.iter().any(|cell| cell.cursor);
+            has_cursor.hash(&mut hasher);
+            if has_cursor {
+                self.snapshot.cursor_shape.hash(&mut hasher);
+                self.grid_cursor_visible().hash(&mut hasher);
+            }
+        }
+        logical_line.signature.hash(&mut hasher);
+        self.hash_semantic_layout(logical_line.range.clone(), semantic_role, &mut hasher);
         if let Some(hovered_link) = self
             .hovered_link
             .as_ref()
@@ -1295,8 +1780,6 @@ impl TerminalElement {
             self.snapshot.cols,
             &mut hasher,
         );
-        self.highlight_rules_signature.hash(&mut hasher);
-        self.transient_command_highlight_signature.hash(&mut hasher);
         TerminalRowLayoutCacheKey {
             signature: hasher.finish(),
         }
@@ -1311,6 +1794,12 @@ impl TerminalElement {
         self.snapshot.cols.hash(&mut hasher);
         self.highlight_rules_signature.hash(&mut hasher);
         self.transient_command_highlight_signature.hash(&mut hasher);
+        // UI colors affect the cached line bands, not token classifications or row glyphs.
+        if self.semantic_coloring {
+            self.highlight_ui_colors().hash(&mut hasher);
+        } else if self.transient_command_highlight.is_some() {
+            self.highlight_ui_colors().1.hash(&mut hasher);
+        }
         self.hash_semantic_layout(logical_line.range.clone(), semantic_role, &mut hasher);
         logical_line.signature.hash(&mut hasher);
         TerminalLogicalHighlightCacheKey {
@@ -1324,6 +1813,18 @@ impl TerminalElement {
         semantic_role: Option<SemanticLineRole>,
         hasher: &mut impl Hasher,
     ) {
+        if let Some(context) = self.snapshot.logical_context_for_row(rows.start) {
+            context.signature.hash(hasher);
+            for row in rows.clone() {
+                if let Some(mapped) = context
+                    .rows
+                    .iter()
+                    .find(|mapped| mapped.source_id == self.snapshot.lines[row].source_id)
+                {
+                    mapped.columns.hash(hasher);
+                }
+            }
+        }
         self.semantic_style_signature.hash(hasher);
         if !self.semantic_coloring {
             return;
@@ -1343,14 +1844,19 @@ impl TerminalElement {
         let mut row_index = visible_rows.start;
 
         while row_index < visible_rows.end {
-            let Some(range) = logical_line_range_for_row(&self.snapshot, row_index) else {
+            let Some(range) =
+                crate::terminal_view::highlight::logical_line_range(&self.snapshot, row_index)
+            else {
                 break;
             };
             let mut hasher = DefaultHasher::new();
             range.len().hash(&mut hasher);
+            if let Some(highlight) = &self.transient_command_highlight {
+                logical_line_overlaps_transient_output(&self.snapshot, range.clone(), highlight)
+                    .hash(&mut hasher);
+            }
             for row in self.snapshot.lines.get(range.clone()).unwrap_or(&[]) {
-                row.line_id.hash(&mut hasher);
-                row.signature.hash(&mut hasher);
+                hash_row_content(row, &mut hasher);
             }
             let line_index = lines.len();
             let mapped_start = range.start.max(visible_rows.start);
@@ -1375,19 +1881,57 @@ impl TerminalElement {
     fn semantic_roles_for_lines(
         &self,
         logical_lines: &TerminalLogicalLineIndex,
+        mut cache: Option<&mut TerminalLayoutCache>,
     ) -> HashMap<Range<usize>, SemanticLineRole> {
         if !self.semantic_coloring {
             return HashMap::new();
         }
         let mut roles = HashMap::new();
+        if let Some(cache) = cache.as_deref_mut() {
+            if cache
+                .semantic_marks
+                .as_ref()
+                .is_none_or(|marks| !std::ptr::eq(marks.as_ptr(), Arc::as_ptr(&self.command_marks)))
+            {
+                cache.semantic_roles.entries.clear();
+                cache.semantic_roles.insertion_order.clear();
+                // Weak identity versions the immutable mark snapshot without retaining command text.
+                cache.semantic_marks = Some(Arc::downgrade(&self.command_marks));
+            }
+        }
+        let viewport_start = self
+            .snapshot
+            .scrollback_lines
+            .saturating_sub(self.snapshot.display_offset);
         // Layout already resolved wrapped ranges; sharing them avoids rescanning
         // the same logical line for each physical row in the viewport.
         for line in &logical_lines.lines {
-            let role = semantic_line_role_for_rows(
-                &self.snapshot,
-                &self.command_marks,
-                line.range.clone(),
-            );
+            let classify = || {
+                semantic_line_role_for_rows(&self.snapshot, &self.command_marks, line.range.clone())
+            };
+            let role = if let Some(cache) = cache.as_deref_mut().filter(|_| {
+                !self.command_marks.is_empty()
+                    && self
+                        .snapshot
+                        .logical_context_for_row(line.range.start)
+                        .is_none()
+            }) {
+                let active_input = self
+                    .snapshot
+                    .lines
+                    .get(line.range.clone())
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(|row| row.active_input);
+                let key = (
+                    viewport_start.saturating_add(line.range.start),
+                    viewport_start.saturating_add(line.range.end.saturating_sub(1)),
+                    active_input,
+                );
+                cache.semantic_roles.get_or_insert_with(key, classify).0
+            } else {
+                classify()
+            };
             roles.insert(line.range.clone(), role);
         }
         roles
@@ -1396,13 +1940,56 @@ impl TerminalElement {
     fn row_link_cache_key(&self, row_index: usize) -> TerminalRowLinkCacheKey {
         let mut hasher = DefaultHasher::new();
         if let Some(row) = self.snapshot.lines.get(row_index) {
-            row.line_id.hash(&mut hasher);
-            row.signature.hash(&mut hasher);
+            hash_row_content(row, &mut hasher);
         }
-        self.detect_file_paths_as_links.hash(&mut hasher);
         TerminalRowLinkCacheKey {
             signature: hasher.finish(),
         }
+    }
+
+    fn marked_text_run(&self, cursor_cell_visible: bool) -> Option<BatchedTextRun> {
+        if !cursor_cell_visible {
+            return None;
+        }
+        let text = self.marked_text.as_ref()?;
+        let marked_col = self
+            .snapshot
+            .lines
+            .get(self.snapshot.cursor_row)
+            .and_then(|row| visual_line_for_row_with_bidi(row, self.bidi_enabled))
+            .map(|line| line.visual_col_for_logical_col(self.snapshot.cursor_col))
+            .unwrap_or(self.snapshot.cursor_col);
+        Some(BatchedTextRun {
+            row: self.snapshot.cursor_row,
+            col: marked_col,
+            text: SharedString::from(text.clone()),
+            cells: marked_text_cells_before_utf16(text, usize::MAX).max(1),
+            style: marked_text_run(text, &self.theme, &self.metrics),
+            cache: None,
+        })
+    }
+
+    fn composition_caret(&self, marked_text: &BatchedTextRun) -> Option<TerminalCursor> {
+        if !self.cursor_visible {
+            return None;
+        }
+        let caret_cells = self
+            .marked_text_caret_utf16
+            .map(|caret| marked_text_cells_before_utf16(&marked_text.text, caret))
+            .unwrap_or(marked_text.cells);
+        // A bar keeps preedit glyphs readable when the IME caret sits between
+        // composed characters, independent of the program's grid cursor shape.
+        Some(TerminalCursor {
+            row: marked_text.row,
+            col: marked_text.col + caret_cells,
+            shape: TerminalCursorShape::Bar,
+        })
+    }
+
+    fn grid_cursor_visible(&self) -> bool {
+        // The IME preedit is painted over the terminal cursor cell, so the
+        // composition caret replaces the grid cursor until text is committed.
+        self.cursor_visible && self.marked_text.is_none()
     }
 
     fn ghost_text_run(&self, cursor_row_visible: bool) -> Option<BatchedTextRun> {
@@ -1442,21 +2029,16 @@ impl TerminalElement {
 }
 
 fn ghost_text_prefix_for_cells(text: &str, max_cells: usize) -> (String, usize) {
-    // Ghost text is painted on the terminal grid, so clipping must use terminal
-    // cell width rather than Rust char count. Otherwise CJK hints can overlap
-    // the following columns while the layout believes they still fit.
+    // Clipping and painting must agree on complete graphemes so a viewport edge
+    // cannot split a joined emoji or detach a combining mark.
     let mut prefix = String::new();
     let mut cells = 0;
-    for ch in text.chars() {
-        let width = ch.width().unwrap_or(0);
-        if width == 0 {
-            prefix.push(ch);
-            continue;
-        }
+    for grapheme in text.graphemes(true) {
+        let width = grapheme.width();
         if cells + width > max_cells {
             break;
         }
-        prefix.push(ch);
+        prefix.push_str(grapheme);
         cells += width;
     }
     (prefix, cells)
@@ -1474,9 +2056,12 @@ fn visual_line_for_row_with_bidi(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_cached_row_layout(
     row_index: usize,
     row_layout: &TerminalRowLayout,
+    transition_colors: Option<&TerminalTransitionColors>,
+    live_terminal_background: Hsla,
     backgrounds: &mut Vec<TerminalRect>,
     selections: &mut Vec<TerminalRect>,
     text_runs: &mut Vec<BatchedTextRun>,
@@ -1486,21 +2071,37 @@ fn append_cached_row_layout(
         row: row_index,
         col: rect.col,
         cells: rect.cells,
-        color: rect.color,
+        color: transition_colors.map_or(rect.color, |transition| {
+            transition.resolve_row_color(rect.transition_key, rect.color, live_terminal_background)
+        }),
+        powerline_cutout: rect.powerline_cutout,
     }));
     selections.extend(row_layout.selections.iter().map(|rect| TerminalRect {
         row: row_index,
         col: rect.col,
         cells: rect.cells,
-        color: rect.color,
+        color: transition_colors.map_or(rect.color, |transition| {
+            transition.resolve_row_color(rect.transition_key, rect.color, live_terminal_background)
+        }),
+        powerline_cutout: None,
     }));
-    text_runs.extend(row_layout.text_runs.iter().map(|run| BatchedTextRun {
-        row: row_index,
-        col: run.col,
-        text: run.text.clone(),
-        cells: run.cells,
-        style: run.style.clone(),
-        cache: Some(run.cache.clone()),
+    text_runs.extend(row_layout.text_runs.iter().map(|run| {
+        let mut style = run.style.clone();
+        if let Some(transition) = transition_colors {
+            style.color = transition.resolve_row_color(
+                run.transition_key,
+                run.style.color,
+                live_terminal_background,
+            );
+        }
+        BatchedTextRun {
+            row: row_index,
+            col: run.col,
+            text: run.text.clone(),
+            cells: run.cells,
+            style,
+            cache: Some(run.cache.clone()),
+        }
     }));
     if let Some(row_cursor) = row_layout.cursor {
         *cursor = Some(TerminalCursor {
@@ -1517,40 +2118,32 @@ fn extend_or_push_row_rect(
     col: usize,
     cells: usize,
     color: Hsla,
+    transition_key: TerminalTransitionColorKey,
 ) {
     if let Some(rect) = current
-        && rect.col + rect.cells == col
+        && col <= rect.col + rect.cells
+        && rect.col <= col + cells
         && rect.color == color
+        && rect.transition_key == transition_key
     {
-        rect.cells += cells;
+        // A wide glyph and its spacer overlap by one column. Union their
+        // coverage instead of painting translucent selection color twice.
+        let end = (rect.col + rect.cells).max(col + cells);
+        rect.col = rect.col.min(col);
+        rect.cells = end - rect.col;
         return;
     }
 
     if let Some(rect) = current.take() {
         rects.push(rect);
     }
-    *current = Some(TerminalRowRect { col, cells, color });
-}
-
-fn logical_line_range_for_row(
-    snapshot: &TerminalSnapshot,
-    row_index: usize,
-) -> Option<Range<usize>> {
-    if row_index >= snapshot.lines.len() {
-        return None;
-    }
-
-    let mut start = row_index;
-    while start > 0 && snapshot.lines.get(start).is_some_and(|line| line.wrapped) {
-        start -= 1;
-    }
-
-    let mut end = row_index + 1;
-    while end < snapshot.lines.len() && snapshot.lines.get(end).is_some_and(|line| line.wrapped) {
-        end += 1;
-    }
-
-    Some(start..end)
+    *current = Some(TerminalRowRect {
+        col,
+        cells,
+        color,
+        transition_key,
+        powerline_cutout: None,
+    });
 }
 
 fn relative_highlight_layout(
@@ -1614,12 +2207,6 @@ fn append_relative_highlight_layout(
             .iter()
             .map(|rect| absolute_highlight_rect(start_row, rect)),
     );
-    layout.foregrounds.extend(
-        relative
-            .foregrounds
-            .iter()
-            .map(|((row_offset, col), color)| ((start_row + row_offset, *col), *color)),
-    );
 }
 
 fn absolute_highlight_rect(start_row: usize, rect: &TerminalRowOffsetRect) -> TerminalRect {
@@ -1628,6 +2215,7 @@ fn absolute_highlight_rect(start_row: usize, rect: &TerminalRowOffsetRect) -> Te
         col: rect.col,
         cells: rect.cells,
         color: rect.color,
+        powerline_cutout: None,
     }
 }
 
@@ -1643,6 +2231,19 @@ fn relative_link_layout(ranges: Vec<TerminalLinkRange>) -> TerminalRowLinkLayout
             })
             .collect(),
     }
+}
+
+fn hash_row_content(row: &oxideterm_terminal::TerminalRow, hasher: &mut impl Hasher) {
+    // The pane may assign a new line ID when a row re-enters the viewport.
+    // The emulator's row ID survives that round trip; the signature tracks edits and styles.
+    if row.source_id != 0 {
+        true.hash(hasher);
+        row.source_id.hash(hasher);
+    } else {
+        false.hash(hasher);
+        row.line_id.hash(hasher);
+    }
+    row.signature.hash(hasher);
 }
 
 fn hash_selection_for_row(
@@ -1698,22 +2299,6 @@ fn hash_selection_for_row(
     .hash(hasher);
 }
 
-fn resolve_terminal_foreground(color: TerminalColor, theme: &TerminalUiTheme) -> TerminalColor {
-    if color == terminal_color_from_hex(OXIDETERM_TERMINAL_FOREGROUND) {
-        terminal_color_from_hex(theme.foreground)
-    } else {
-        color
-    }
-}
-
-fn resolve_terminal_background(color: TerminalColor, theme: &TerminalUiTheme) -> TerminalColor {
-    if color == terminal_color_from_hex(OXIDETERM_TERMINAL_BACKGROUND) {
-        terminal_color_from_hex(theme.background)
-    } else {
-        color
-    }
-}
-
 fn hash_highlight_rules(rules: &[TerminalHighlightRule], hasher: &mut impl Hasher) {
     rules.len().hash(hasher);
     for rule in rules {
@@ -1754,16 +2339,29 @@ fn terminal_transient_command_highlight_signature(
     hasher.finish()
 }
 
-fn terminal_semantic_style_signature(
+fn terminal_semantic_classification_signature(
     enabled: bool,
-    theme: &TerminalUiTheme,
     scheme: &CompiledSemanticScheme,
     shell: SemanticShellDialect,
 ) -> u64 {
     let mut hasher = DefaultHasher::new();
     enabled.hash(&mut hasher);
     if enabled {
-        let terminal = theme.tokens.terminal;
+        scheme.signature().hash(&mut hasher);
+        shell.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn terminal_semantic_style_signature_from_palette(
+    enabled: bool,
+    terminal: oxideterm_theme::TerminalTheme,
+    scheme: &CompiledSemanticScheme,
+    shell: SemanticShellDialect,
+) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    enabled.hash(&mut hasher);
+    if enabled {
         terminal.red.hash(&mut hasher);
         terminal.bright_red.hash(&mut hasher);
         terminal.green.hash(&mut hasher);
@@ -1783,21 +2381,49 @@ fn terminal_semantic_style_signature(
     hasher.finish()
 }
 
+pub(crate) fn command_mark_foldable_range(
+    mark: &TerminalCommandMark,
+    total_lines: usize,
+) -> Option<Range<usize>> {
+    if mark.stale
+        || mark.command_line_clipped
+        || !mark.is_closed
+        || mark.output_confidence != TerminalCommandMarkConfidence::High
+        || mark.closed_by != Some(TerminalCommandMarkClosedBy::ShellIntegration)
+    {
+        return None;
+    }
+    let start = mark.output_start?;
+    let end = mark.output_end?;
+    // Partial boundary rows may contain the input or the following prompt.
+    // Keep them visible rather than hiding cells outside the output range.
+    let first =
+        (start.line + usize::from(start.column != 0)).max(mark.command_line.saturating_add(1));
+    let last = end.line;
+    (last > first && last <= total_lines).then_some(first..last)
+}
+
 fn command_mark_overlays_for_rows(
     snapshot: &TerminalSnapshot,
     marks: &[TerminalCommandMark],
     selected_command_mark_id: Option<&str>,
     hovered_command_mark_id: Option<&str>,
+    collapsed_commands: &HashSet<String>,
+    fold_rotations: &HashMap<String, f32>,
 ) -> Vec<TerminalCommandMarkOverlay> {
     let viewport_start = snapshot
         .scrollback_lines
         .saturating_sub(snapshot.display_offset);
-    let viewport_end = viewport_start.saturating_add(snapshot.rows.saturating_sub(1));
+    let viewport_end = viewport_start.saturating_add(snapshot.lines.len().saturating_sub(1));
+    let total_lines = snapshot.scrollback_lines.saturating_add(snapshot.rows);
     let mut overlays = Vec::new();
 
     for mark in marks {
         let start_line = mark.start_line;
         let end_line = mark.end_line.unwrap_or_else(|| {
+            if mark.output_start.is_some() {
+                return snapshot_absolute_cursor_line(snapshot).max(mark.start_line);
+            }
             snapshot_prompt_block_start_line(snapshot, snapshot_absolute_cursor_line(snapshot))
                 .saturating_sub(1)
                 .max(mark.start_line)
@@ -1810,16 +2436,26 @@ fn command_mark_overlays_for_rows(
         let hovered = !selected && hovered_command_mark_id == Some(mark.command_id.as_str());
         let visible_start_line = start_line.max(viewport_start);
         let visible_end_line = end_line.min(viewport_end);
+        let collapsed = collapsed_commands.contains(&mark.command_id);
+        let foldable = collapsed || command_mark_foldable_range(mark, total_lines).is_some();
+        let fold_rotation = fold_rotations
+            .get(&mark.command_id)
+            .copied()
+            .unwrap_or(if collapsed { 1.0 } else { 0.0 })
+            .clamp(0.0, 1.0);
         overlays.push(TerminalCommandMarkOverlay {
             start_row: visible_start_line.saturating_sub(viewport_start),
             end_row: visible_end_line.saturating_sub(viewport_start),
-            has_top: start_line >= viewport_start,
+            has_top: start_line >= viewport_start && !mark.command_line_clipped,
             has_bottom: end_line <= viewport_end,
             stale: mark.stale,
             selected,
             hovered,
             running: !mark.is_closed,
             exit_code: mark.exit_code,
+            collapsed,
+            foldable,
+            fold_rotation,
         });
     }
 
@@ -1922,6 +2558,120 @@ fn has_clock_like_text(text: &str) -> bool {
         })
 }
 
+fn resolve_cell_background(
+    cell: &TerminalCell,
+    block_cursor: bool,
+    theme: &TerminalUiTheme,
+    terminal_background: Hsla,
+    transition_colors: Option<&TerminalTransitionColors>,
+) -> (Hsla, TerminalTransitionColorKey) {
+    if block_cursor {
+        return match transition_colors {
+            Some(transition) => (
+                transition.target_header_foreground,
+                TerminalTransitionColorKey::CursorBackground,
+            ),
+            None => (
+                to_hsla(terminal_color_from_hex(theme.header_foreground)),
+                TerminalTransitionColorKey::Static,
+            ),
+        };
+    }
+    if let Some(transition) = transition_colors {
+        if !cell.style_origin.background_explicit() && cell.bg == transition.target_background {
+            return (
+                terminal_background,
+                TerminalTransitionColorKey::TerminalBackground,
+            );
+        }
+        if cell.style_origin.foreground_is_default_background()
+            && cell.bg == transition.target_foreground
+        {
+            return (
+                transition.target_foreground_hsla,
+                TerminalTransitionColorKey::DefaultForeground,
+            );
+        }
+        if cell.style_origin.background_explicit() && transition.map_ansi_color(cell.bg).is_some() {
+            return (
+                to_hsla(cell.bg),
+                TerminalTransitionColorKey::PaletteColor(cell.bg),
+            );
+        }
+        return (to_hsla(cell.bg), TerminalTransitionColorKey::Static);
+    }
+    if cell.bg == terminal_color_from_hex(theme.background) {
+        (terminal_background, TerminalTransitionColorKey::Static)
+    } else {
+        (to_hsla(cell.bg), TerminalTransitionColorKey::Static)
+    }
+}
+
+fn resolve_cell_foreground(
+    cell: &TerminalCell,
+    block_cursor: bool,
+    highlight_fg: Option<TerminalHighlightForeground>,
+    terminal_background: Hsla,
+    transition_colors: Option<&TerminalTransitionColors>,
+) -> (Hsla, TerminalTransitionColorKey) {
+    if block_cursor {
+        return (
+            terminal_background,
+            if transition_colors.is_some() {
+                TerminalTransitionColorKey::TerminalBackground
+            } else {
+                TerminalTransitionColorKey::Static
+            },
+        );
+    }
+    if let Some(highlight_fg) = highlight_fg {
+        if let Some(transition) = transition_colors
+            && let Some(ansi) = highlight_fg.ansi_color
+            && transition.map_ansi_color(ansi).is_some()
+        {
+            return (
+                highlight_fg.color,
+                TerminalTransitionColorKey::PaletteColor(ansi),
+            );
+        }
+        return (highlight_fg.color, TerminalTransitionColorKey::Static);
+    }
+    if let Some(transition) = transition_colors {
+        if cell.style_origin.foreground_is_default_background()
+            && cell.fg == transition.target_background
+        {
+            return (
+                transition.target_background_hsla,
+                TerminalTransitionColorKey::TerminalBackground,
+            );
+        }
+        if !cell.style_origin.foreground_explicit() {
+            if cell.fg == transition.target_foreground {
+                return (
+                    transition.target_foreground_hsla,
+                    TerminalTransitionColorKey::DefaultForeground,
+                );
+            }
+            if cell.fg == transition.target_dim_foreground {
+                return (
+                    transition.target_dim_foreground_hsla,
+                    TerminalTransitionColorKey::DefaultDimForeground,
+                );
+            }
+            return (to_hsla(cell.fg), TerminalTransitionColorKey::Static);
+        }
+        if transition.map_ansi_color(cell.fg).is_some() {
+            return (
+                to_hsla(cell.fg),
+                TerminalTransitionColorKey::PaletteColor(cell.fg),
+            );
+        }
+        return (to_hsla(cell.fg), TerminalTransitionColorKey::Static);
+    }
+    (to_hsla(cell.fg), TerminalTransitionColorKey::Static)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn push_visual_text_runs(
     source_row_index: usize,
     row: &oxideterm_terminal::TerminalRow,
@@ -1931,7 +2681,9 @@ fn push_visual_text_runs(
     metrics: &TerminalMetrics,
     cursor_visible: bool,
     cursor_shape: TerminalCursorShape,
-    theme: &TerminalUiTheme,
+    terminal_background: Hsla,
+    transition_colors: Option<&TerminalTransitionColors>,
+    transparent_background: bool,
     highlight_layout: &TerminalHighlightLayout,
     text_runs: &mut Vec<PendingTerminalRowTextRun>,
 ) {
@@ -1941,7 +2693,7 @@ fn push_visual_text_runs(
         let Some(cell) = row.cells.get(cluster.logical_col) else {
             continue;
         };
-        if cell.ch == ' ' && cell.zerowidth().is_empty() {
+        if (cell.ch == ' ' && cell.zerowidth().is_empty()) || cell.ch == '\u{10eeee}' {
             if let Some(run) = current_run.take() {
                 text_runs.push(run);
             }
@@ -1950,15 +2702,28 @@ fn push_visual_text_runs(
 
         let block_cursor =
             cursor_visible && cell.cursor && cursor_shape == TerminalCursorShape::Block;
-        let fg = if block_cursor {
-            to_hsla(terminal_color_from_hex(theme.background))
-        } else if let Some(highlight_fg) =
-            highlight_layout.foreground_for_cell(source_row_index, cluster.logical_col)
+        if powerline_background_cutout(
+            cell,
+            transparent_background,
+            block_cursor
+                || highlight_layout
+                    .foreground_for_cell(source_row_index, cluster.logical_col)
+                    .is_some(),
+        )
+        .is_some()
         {
-            highlight_fg
-        } else {
-            to_hsla(cell.fg)
-        };
+            if let Some(run) = current_run.take() {
+                text_runs.push(run);
+            }
+            continue;
+        }
+        let (fg, fg_key) = resolve_cell_foreground(
+            cell,
+            block_cursor,
+            highlight_layout.foreground_for_cell(source_row_index, cluster.logical_col),
+            terminal_background,
+            transition_colors,
+        );
         let link = !block_cursor
             && (cell.hyperlink().is_some() || is_link_stylable_cell(cell))
             && link_should_be_styled(
@@ -1978,13 +2743,19 @@ fn push_visual_text_runs(
                 text: cluster.text.clone(),
                 cells: cluster.cells,
                 style,
+                transition_key: fg_key,
             });
             continue;
         }
 
-        if let Some(run) = &mut current_run
+        // Runs are painted with a one-cell forced advance, so a wide glyph must stay alone
+        // in its run, matching the logical path where its spacer cell ends the run.
+        let wide = cluster.cells > 1;
+        if !wide
+            && let Some(run) = &mut current_run
             && run.col + run.cells == cluster.visual_col
             && text_run_style_matches(&run.style, &style)
+            && run.transition_key == fg_key
             && current_run_is_drawing == is_drawing
         {
             run.text.push_str(&cluster.text);
@@ -1996,13 +2767,19 @@ fn push_visual_text_runs(
         if let Some(run) = current_run.take() {
             text_runs.push(run);
         }
-        current_run_is_drawing = is_drawing;
-        current_run = Some(PendingTerminalRowTextRun {
+        let run = PendingTerminalRowTextRun {
             col: cluster.visual_col,
             text: cluster.text.clone(),
             cells: cluster.cells,
             style,
-        });
+            transition_key: fg_key,
+        };
+        if wide {
+            text_runs.push(run);
+        } else {
+            current_run_is_drawing = is_drawing;
+            current_run = Some(run);
+        }
     }
 
     if let Some(run) = current_run.take() {
@@ -2038,6 +2815,7 @@ fn map_rects_to_visual(
                 col: range.start,
                 cells: range.end.saturating_sub(range.start),
                 color: rect.color,
+                powerline_cutout: rect.powerline_cutout,
             });
         }
     }
@@ -2192,7 +2970,7 @@ impl Element for TerminalElement {
         let grid_mask_bounds = Bounds::new(
             viewport_origin,
             size(
-                (grid_viewport_width - px(SCROLLBAR_RESERVED_WIDTH)).max(px(0.0)),
+                grid_viewport_width.max(px(0.0)),
                 px(self.viewport_rows as f32 * self.metrics.line_height_f32()),
             ),
         );
@@ -2201,6 +2979,15 @@ impl Element for TerminalElement {
                 bounds: grid_mask_bounds,
             }),
             |window| {
+                for image in layout
+                    .images
+                    .iter()
+                    .filter(|image| image.image.snapshot.z_index < -1_073_741_824)
+                {
+                    paint_terminal_image(image, origin, &self.metrics, window, cx);
+                }
+                let live_terminal_background = terminal_background(&self.theme);
+                let transition_colors = self.transition_colors.as_ref();
                 for rect in &layout.backgrounds {
                     paint_terminal_rect(rect, origin, &self.metrics, window);
                 }
@@ -2209,6 +2996,8 @@ impl Element for TerminalElement {
                         paint_terminal_row_rect(
                             cached_row.row,
                             rect,
+                            transition_colors,
+                            live_terminal_background,
                             origin,
                             &self.metrics,
                             window,
@@ -2221,9 +3010,9 @@ impl Element for TerminalElement {
                 for image in layout
                     .images
                     .iter()
-                    .filter(|image| image.image.snapshot.z_index < 0)
+                    .filter(|image| (-1_073_741_824..0).contains(&image.image.snapshot.z_index))
                 {
-                    paint_terminal_image(image, origin, &self.metrics, window);
+                    paint_terminal_image(image, origin, &self.metrics, window, cx);
                 }
                 for rect in &layout.selection_matches {
                     paint_terminal_rect(rect, origin, &self.metrics, window);
@@ -2234,10 +3023,10 @@ impl Element for TerminalElement {
                 for overlay in &layout.command_mark_overlays {
                     paint_command_mark_overlay(
                         overlay,
-                        origin,
-                        self.snapshot.cols,
+                        viewport_origin + point(px(0.0), self.scroll_y_offset),
+                        grid_viewport_width,
                         &self.metrics,
-                        self.command_mark_gutter_width,
+                        self.command_mark_decorations,
                         window,
                     );
                 }
@@ -2249,17 +3038,33 @@ impl Element for TerminalElement {
                         paint_terminal_row_rect(
                             cached_row.row,
                             rect,
+                            transition_colors,
+                            live_terminal_background,
                             origin,
                             &self.metrics,
                             window,
                         );
                     }
                 }
+                let glyph_edge_exclusions = if cfg!(target_os = "macos")
+                    && !self.transparent_background
+                    && layout.images.is_empty()
+                    && terminal_background(&self.theme).l >= 0.8
+                {
+                    Some(layout.glyph_edge_exclusions(
+                        self.snapshot.lines.len(),
+                        self.snapshot.cols,
+                        self.command_mark_decorations,
+                    ))
+                } else {
+                    None
+                };
                 paint_text_runs_by_row(
                     &layout.text_runs,
                     origin,
                     self.snapshot.cols,
                     &self.metrics,
+                    glyph_edge_exclusions.as_deref(),
                     window,
                     cx,
                 );
@@ -2270,22 +3075,26 @@ impl Element for TerminalElement {
                         origin,
                         self.snapshot.cols,
                         &self.metrics,
+                        glyph_edge_exclusions.as_deref(),
+                        transition_colors,
+                        self.dilation_settle_row,
+                        live_terminal_background,
                         window,
                         cx,
                     );
                 }
                 if let Some(ghost_text) = &layout.ghost_text {
-                    paint_ghost_text_run(ghost_text, origin, &self.metrics, window, cx);
+                    paint_grid_text_run(ghost_text, origin, &self.metrics, window, cx);
                 }
                 if let Some(marked_text) = &layout.marked_text {
-                    paint_text_run(marked_text, origin, &self.metrics, window, cx);
+                    paint_grid_text_run(marked_text, origin, &self.metrics, window, cx);
                 }
                 for image in layout
                     .images
                     .iter()
                     .filter(|image| image.image.snapshot.z_index >= 0)
                 {
-                    paint_terminal_image(image, origin, &self.metrics, window);
+                    paint_terminal_image(image, origin, &self.metrics, window, cx);
                 }
                 for rect in &layout.highlight_underlines {
                     paint_terminal_underline(rect, origin, &self.metrics, window);
@@ -2295,6 +3104,27 @@ impl Element for TerminalElement {
                 }
             },
         );
+        // Gutter glyphs sit to the left of the grid mask. Keep text clipped to
+        // the grid and paint the gutter separately within the full viewport.
+        if self.command_mark_gutter_width > 0.0 {
+            window.with_content_mask(
+                Some(ContentMask {
+                    bounds: viewport_mask_bounds,
+                }),
+                |window| {
+                    for overlay in &layout.command_mark_overlays {
+                        paint_command_gutter(
+                            overlay,
+                            origin,
+                            &self.metrics,
+                            self.command_mark_gutter_width,
+                            &self.theme,
+                            window,
+                        );
+                    }
+                },
+            );
+        }
         if let Some(input) = &self.input {
             let input_origin = viewport_origin - point(self.scroll_x_offset, px(0.0));
             let content_bounds = terminal_content_bounds_for_rows(
@@ -2312,9 +3142,7 @@ impl Element for TerminalElement {
                 cx,
             );
         }
-        if layout.marked_text.is_none()
-            && let Some(cursor) = layout.cursor
-        {
+        if let Some(cursor) = layout.cursor {
             window.with_content_mask(
                 Some(ContentMask {
                     bounds: grid_mask_bounds,
@@ -2330,25 +3158,45 @@ impl Element for TerminalElement {
                 },
             );
         }
-        if let Some(scrollbar) = layout.scrollbar {
+        if self.scrollbar_visible
+            && let Some(scrollbar) = layout.scrollbar
+        {
             paint_scrollbar(
                 scrollbar,
                 viewport_origin,
                 grid_viewport_width,
-                self.viewport_rows,
-                &self.metrics,
+                self.theme.foreground,
+                self.scrollbar_active,
                 window,
             );
         }
+        // Search locations remain visible independently of the transient scroll thumb.
+        let marker_x = terminal_scrollbar_x_for_viewport(grid_viewport_width);
+        let marker_height = SEARCH_SCROLLBAR_MARKER_HEIGHT
+            .min(self.viewport_rows as f32 * self.metrics.line_height_f32());
+        for &(top, selected) in &layout.search_scrollbar_markers {
+            let color = if selected {
+                self.theme.tokens.ui.accent
+            } else {
+                self.theme.tokens.ui.warning
+            };
+            window.paint_quad(fill(
+                Bounds::new(
+                    viewport_origin + point(marker_x, px(top)),
+                    size(px(SCROLLBAR_WIDTH), px(marker_height)),
+                ),
+                rgb(color),
+            ));
+        }
         if let Some(horizontal_scrollbar) = terminal_horizontal_scrollbar_for_viewport(
-            f32::from(grid_viewport_width) - SCROLLBAR_RESERVED_WIDTH,
+            f32::from(grid_viewport_width),
             timestamp_gutter_width,
             f32::from(self.scroll_x_offset),
         ) {
             paint_horizontal_scrollbar(
                 horizontal_scrollbar,
                 viewport_origin,
-                grid_viewport_width - px(SCROLLBAR_RESERVED_WIDTH),
+                grid_viewport_width,
                 bounds.size.height,
                 window,
             );
@@ -2380,19 +3228,26 @@ mod cache_tests {
             ),
             font_size: px(14.0),
             cell_width: px(8.0),
+            letter_spacing: None,
             line_height: px(10.0),
+            primary_ascent: px(7.5),
+            primary_descent: px(2.5),
         }
     }
 
     fn row_with_text_and_cursor(absolute_line: i64, text: &str, cursor_col: usize) -> TerminalRow {
+        // Default-colored cells carry the theme defaults that the backend palette resolves.
+        let theme = TerminalUiTheme::default();
+        let fg = terminal_color_from_hex(theme.foreground);
+        let bg = terminal_color_from_hex(theme.background);
         let mut cells = text
             .chars()
             .enumerate()
             .map(|(col, ch)| TerminalCell {
                 ch,
                 wide: false,
-                fg: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-                bg: TerminalColor::rgb(0x0d, 0x0f, 0x12),
+                fg,
+                bg,
                 style_origin: Default::default(),
                 attrs: Default::default(),
                 extra: None,
@@ -2402,8 +3257,8 @@ mod cache_tests {
         cells.resize_with(cursor_col.saturating_add(1), || TerminalCell {
             ch: ' ',
             wide: false,
-            fg: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-            bg: TerminalColor::rgb(0x0d, 0x0f, 0x12),
+            fg,
+            bg,
             style_origin: Default::default(),
             attrs: Default::default(),
             extra: None,
@@ -2427,6 +3282,8 @@ mod cache_tests {
 
     fn snapshot(display_offset: usize, lines: Vec<TerminalRow>) -> TerminalSnapshot {
         TerminalSnapshot {
+            row_reuse: None,
+            logical_context: Vec::new(),
             generation: 1,
             cols: 1,
             rows: lines.len(),
@@ -2456,6 +3313,208 @@ mod cache_tests {
     }
 
     #[test]
+    fn search_overview_survives_thumb_hiding_and_scrolling_until_search_closes() {
+        let mut snapshot = snapshot(0, Vec::new());
+        snapshot.rows = 10;
+        snapshot.scrollback_lines = 90;
+        let mut view = element(snapshot);
+        view.search_query = Some("hit".into());
+        view.search_matches = Arc::from([TerminalSearchMatch {
+            line: -40,
+            start_col: 0,
+            end_col: 1,
+            ranges: Vec::new(),
+        }]);
+        view.selected_search_match = Some(0);
+        view.scrollbar_visible = false;
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(100.0)));
+        assert_eq!(
+            view.layout_for_bounds(bounds).search_scrollbar_markers,
+            vec![(50.0, true)]
+        );
+        view.snapshot.display_offset = 90;
+        assert_eq!(
+            view.layout_for_bounds(bounds).search_scrollbar_markers,
+            vec![(50.0, true)]
+        );
+        view.search_query = None;
+        assert_eq!(
+            view.layout_for_bounds(bounds).search_scrollbar_markers,
+            vec![]
+        );
+    }
+
+    #[test]
+    fn semantic_budget_accounts_for_both_eviction_limits_and_clear() {
+        use oxideterm_terminal_semantic::{SemanticClass, SemanticSpan};
+        let mut cache = TerminalLayoutCache::default();
+        let key = |id| (id, SemanticLineRole::Output, 0);
+        let spans = |count| {
+            vec![
+                SemanticSpan {
+                    range: 0..1,
+                    class: SemanticClass::Number,
+                    style_variant: None
+                };
+                count
+            ]
+        };
+        cache.semantic_spans_for(key(1), || spans(40_000));
+        cache.semantic_spans_for(key(2), || spans(20_000));
+        cache.semantic_spans_for(key(3), || spans(10_000));
+        let mut keys = cache
+            .semantic_spans
+            .entries
+            .keys()
+            .map(|key| key.0)
+            .collect::<Vec<_>>();
+        keys.sort_unstable();
+        assert_eq!(keys, vec![2, 3]);
+        assert_eq!(cache.semantic_span_count, 30_000);
+        cache.semantic_spans_for(key(2), || panic!("a cache hit must not classify again"));
+        assert_eq!(cache.semantic_span_count, 30_000);
+        cache.clear();
+        assert_eq!(cache.semantic_span_count, 0);
+        cache.semantic_spans.capacity = 2;
+        for id in 1..=3 {
+            cache.semantic_spans_for(key(id), || spans(id as usize * 3));
+        }
+        let mut keys = cache
+            .semantic_spans
+            .entries
+            .keys()
+            .map(|key| key.0)
+            .collect::<Vec<_>>();
+        keys.sort_unstable();
+        assert_eq!(keys, vec![2, 3]);
+        assert_eq!(cache.semantic_span_count, 15);
+    }
+
+    #[test]
+    fn layout_hit_does_not_repopulate_evicted_classifications() {
+        let mut cache = TerminalLayoutCache::default();
+        let mut terminal =
+            oxideterm_terminal::TerminalSession::recording_playback(10, 4, Default::default(), 100);
+        terminal.feed_recording_output(b"'abcdefghijklmnopqrstuvwx'\r\nDONE");
+        let mut view = element(terminal.snapshot());
+        view.semantic_coloring = true;
+        let lines = view.logical_lines_for_rows(0..4);
+        let roles = view.semantic_roles_for_lines(&lines, Some(&mut cache));
+        let (_, first) = view.cached_highlight_layout_for_rows(&lines, &roles, &mut cache);
+        cache.semantic_spans.clear();
+        cache.semantic_span_count = 0;
+        let (_, second) = view.cached_highlight_layout_for_rows(&lines, &roles, &mut cache);
+        assert!(Arc::ptr_eq(&first[0].1, &second[0].1));
+        assert!(cache.semantic_spans.entries.is_empty());
+        assert_eq!(cache.semantic_span_count, 0);
+    }
+
+    #[test]
+    fn oversized_classification_preserves_other_cached_lines_and_reuses_layout() {
+        let mut cache = TerminalLayoutCache::default();
+        let mut terminal = oxideterm_terminal::TerminalSession::recording_playback(
+            120,
+            4,
+            Default::default(),
+            2000,
+        );
+        for repetitions in [100, 70_000] {
+            terminal.feed_recording_output(("1 ".repeat(repetitions) + "\r\nDONE\r\n").as_bytes());
+            let mut view = element(terminal.snapshot());
+            view.semantic_coloring = true;
+            let lines = view.logical_lines_for_rows(0..4);
+            let roles = view.semantic_roles_for_lines(&lines, Some(&mut cache));
+            let (_, first) = view.cached_highlight_layout_for_rows(&lines, &roles, &mut cache);
+            let (_, second) = view.cached_highlight_layout_for_rows(&lines, &roles, &mut cache);
+            assert!(Arc::ptr_eq(&first[0].1, &second[0].1));
+            assert!(
+                cache
+                    .semantic_spans
+                    .entries
+                    .values()
+                    .any(|spans| spans.len() == 100)
+            );
+            assert!(
+                cache
+                    .semantic_spans
+                    .entries
+                    .values()
+                    .all(|spans| spans.len() <= TERMINAL_SEMANTIC_SPAN_CACHE_BUDGET)
+            );
+        }
+    }
+
+    #[test]
+    fn semantic_cache_invalidates_when_a_clipped_closing_quote_changes() {
+        let mut terminal =
+            oxideterm_terminal::TerminalSession::recording_playback(10, 6, Default::default(), 100);
+        terminal.feed_recording_output(b"'abcdefghijklmnopqrstuvwx'\r\nDONE");
+        let mut cache = TerminalLayoutCache::default();
+        let mut view = element(terminal.snapshot_with_display_offset(0, 1, None));
+        view.semantic_coloring = true;
+        let lines = view.logical_lines_for_rows(0..1);
+        let roles = view.semantic_roles_for_lines(&lines, Some(&mut cache));
+        let (_, before) = view.cached_highlight_layout_for_rows(&lines, &roles, &mut cache);
+        let expected = TerminalHighlightForeground::static_color(to_hsla(terminal_color_from_hex(
+            terminal_semantic_color(
+                &view.theme,
+                oxideterm_terminal_semantic::SemanticClass::String,
+                view.semantic_scheme(),
+            ),
+        )));
+        assert_eq!(
+            before[0].1.foregrounds.get(&(0, 1)).map(|fg| fg.color),
+            Some(expected.color)
+        );
+        terminal.feed_recording_output(b"\x1b[3;6H \x1b[4;1H");
+        view.snapshot = terminal.snapshot_with_display_offset(0, 1, None);
+        let lines = view.logical_lines_for_rows(0..1);
+        let roles = view.semantic_roles_for_lines(&lines, Some(&mut cache));
+        let (_, after) = view.cached_highlight_layout_for_rows(&lines, &roles, &mut cache);
+        assert!(
+            after
+                .iter()
+                .all(|(start, colors)| *start != 0 || !colors.foregrounds.contains_key(&(0, 1)))
+        );
+    }
+
+    #[test]
+    fn semantic_classification_is_reused_across_scrolled_fragments() {
+        let mut terminal =
+            oxideterm_terminal::TerminalSession::recording_playback(10, 2, Default::default(), 100);
+        terminal.feed_recording_output(b"'abcdefghijklmnopqrstuvwx'\r\nDONE");
+        let mut cache = TerminalLayoutCache::default();
+        let mut classified = None;
+        for offset in [2, 1, 0, 2] {
+            let mut view = element(terminal.snapshot_with_display_offset(offset, 2, None));
+            view.semantic_coloring = true;
+            let lines = view.logical_lines_for_rows(0..2);
+            let roles = view.semantic_roles_for_lines(&lines, Some(&mut cache));
+            let (_, layout) = view.cached_highlight_layout_for_rows(&lines, &roles, &mut cache);
+            let expected = to_hsla(terminal_color_from_hex(terminal_semantic_color(
+                &view.theme,
+                oxideterm_terminal_semantic::SemanticClass::String,
+                view.semantic_scheme(),
+            )));
+            assert_eq!(
+                layout[0].1.foregrounds.get(&(0, 0)).map(|fg| fg.color),
+                Some(expected)
+            );
+            let spans = cache
+                .semantic_spans
+                .entries
+                .values()
+                .next()
+                .unwrap()
+                .clone();
+            if let Some(previous) = &classified {
+                assert!(Arc::ptr_eq(previous, &spans));
+            }
+            classified = Some(spans);
+        }
+    }
+
+    #[test]
     fn stable_line_identity_keeps_layout_keys_across_grid_movement() {
         let mut original_row = row_with_text_and_cursor(4, "stable", 5);
         original_row.line_id = 42;
@@ -2469,8 +3528,18 @@ mod cache_tests {
         let moved_line = moved_lines.line_for_row(0).expect("moved line");
 
         assert_eq!(
-            original.row_layout_cache_key_with_logical_line(0, original_line, None),
-            moved.row_layout_cache_key_with_logical_line(0, moved_line, None)
+            original.row_layout_cache_key_with_logical_line(
+                0,
+                original_line,
+                None,
+                &original.row_layout_style_hasher()
+            ),
+            moved.row_layout_cache_key_with_logical_line(
+                0,
+                moved_line,
+                None,
+                &moved.row_layout_style_hasher()
+            )
         );
         assert_eq!(
             original.logical_highlight_cache_key_with_logical_line(original_line, None),
@@ -2513,6 +3582,225 @@ mod cache_tests {
     }
 
     #[test]
+    fn edited_row_reuses_only_unchanged_runs_with_matching_metrics() {
+        use crate::terminal_view::selection::{TerminalGridPoint, TerminalSelectionMode};
+
+        let mut input = snapshot(0, vec![row_with_text_and_cursor(42, "alpha beta", 9)]);
+        input.cols = 10;
+        input.cursor_shape = TerminalCursorShape::Hidden;
+        let mut view = element(input);
+        let mut cache = TerminalLayoutCache::default();
+        let first = view.layout_for_rows(0..1, Some(&mut cache));
+        let original = &first.cached_rows[0].layout.text_runs;
+        assert_eq!(
+            original
+                .iter()
+                .map(|run| run.text.as_ref())
+                .collect::<Vec<_>>(),
+            ["alpha", "beta"]
+        );
+
+        view.snapshot.lines[0].cells_mut()[9].ch = 's';
+        view.snapshot.lines[0].refresh_signature();
+        let edited = view.layout_for_rows(0..1, Some(&mut cache));
+        let runs = &edited.cached_rows[0].layout.text_runs;
+        assert_eq!(
+            runs.iter()
+                .map(|run| (run.col, run.text.as_ref()))
+                .collect::<Vec<_>>(),
+            [(0, "alpha"), (6, "bets")]
+        );
+        assert!(Arc::ptr_eq(&original[0].cache, &runs[0].cache));
+        assert!(!Arc::ptr_eq(&original[1].cache, &runs[1].cache));
+
+        view.selection = Some(TerminalSelection {
+            anchor: TerminalGridPoint { line: 0, col: 0 },
+            head: TerminalGridPoint { line: 0, col: 3 },
+            mode: TerminalSelectionMode::Simple,
+        });
+        let selected = view.layout_for_rows(0..1, Some(&mut cache));
+        let selected_row = &selected.cached_rows[0].layout;
+        assert_eq!(
+            selected_row
+                .selections
+                .iter()
+                .map(|rect| (rect.col, rect.cells))
+                .collect::<Vec<_>>(),
+            [(0, 4)]
+        );
+        assert!(Arc::ptr_eq(
+            &runs[0].cache,
+            &selected_row.text_runs[0].cache
+        ));
+        assert!(Arc::ptr_eq(
+            &runs[1].cache,
+            &selected_row.text_runs[1].cache
+        ));
+
+        view.snapshot.lines[0].cells_mut()[0].fg = TerminalColor::rgb(255, 0, 0);
+        view.snapshot.lines[0].refresh_signature();
+        let recolored = view.layout_for_rows(0..1, Some(&mut cache));
+        assert_eq!(
+            recolored.cached_rows[0].layout.text_runs[0].style.color,
+            gpui::rgb(0xff0000).into()
+        );
+        assert!(!Arc::ptr_eq(
+            &original[0].cache,
+            &recolored.cached_rows[0].layout.text_runs[0].cache
+        ));
+
+        let mut previous = recolored;
+        for metric in 0..5 {
+            match metric {
+                0 => view.metrics.font_size += px(1.),
+                1 => view.metrics.cell_width += px(1.),
+                2 => view.metrics.line_height += px(1.),
+                3 => view.metrics.font.weight = gpui::FontWeight::BOLD,
+                _ => view.metrics.font.family = "Consolas".into(),
+            }
+            let resized = view.layout_for_rows(0..1, Some(&mut cache));
+            let before = previous.cached_rows[0].layout.text_runs.last().unwrap();
+            let after = resized.cached_rows[0].layout.text_runs.last().unwrap();
+            assert_eq!(after.text.as_ref(), "bets");
+            assert_eq!(after.style.font, view.metrics.font);
+            assert!(!Arc::ptr_eq(&before.cache, &after.cache));
+            previous = resized;
+        }
+        let retired = Arc::downgrade(&original[0].cache);
+        drop(first);
+        drop(edited);
+        drop(selected);
+        drop(previous);
+        cache.clear();
+        assert!(
+            retired.upgrade().is_none(),
+            "hidden panes must release reused glyph resources"
+        );
+    }
+
+    #[test]
+    fn semantic_role_cache_tracks_mark_versions_viewport_and_active_input() {
+        use crate::terminal_view::tests::test_command_mark;
+
+        let mut row = row_with_text_and_cursor(1, "file", 3);
+        row.active_input = false;
+        let mut view = element(snapshot(0, vec![row]));
+        view.semantic_coloring = true;
+        view.snapshot.scrollback_lines = 1;
+        let mut mark = test_command_mark("listing", 0, Some(3), Some(0));
+        mark.command = Some("ls -l".into());
+        view.command_marks = Arc::from([mark]);
+        let mut cache = TerminalLayoutCache::default();
+        let lines = view.logical_lines_for_rows(0..1);
+        for _ in 0..2 {
+            assert_eq!(
+                view.semantic_roles_for_lines(&lines, Some(&mut cache))[&(0..1)],
+                SemanticLineRole::FileListingOutput
+            );
+        }
+        // The mark version can change without any visible cell changing.
+        Arc::make_mut(&mut view.command_marks)[0].command = Some("git status".into());
+        assert_eq!(
+            view.semantic_roles_for_lines(&lines, Some(&mut cache))[&(0..1)],
+            SemanticLineRole::GitStatusOutput
+        );
+        view.snapshot.lines[0].active_input = true;
+        assert_eq!(
+            view.semantic_roles_for_lines(&lines, Some(&mut cache))[&(0..1)],
+            SemanticLineRole::Command
+        );
+        view.snapshot.lines[0].active_input = false;
+        view.snapshot.scrollback_lines = 4;
+        assert_eq!(
+            view.semantic_roles_for_lines(&lines, Some(&mut cache))[&(0..1)],
+            SemanticLineRole::Unknown
+        );
+        view.snapshot.display_offset = 3;
+        assert_eq!(
+            view.semantic_roles_for_lines(&lines, Some(&mut cache))[&(0..1)],
+            SemanticLineRole::GitStatusOutput
+        );
+        let retired = Arc::downgrade(&view.command_marks);
+        view.command_marks = Arc::from([]);
+        assert!(
+            retired.upgrade().is_none(),
+            "role cache must not retain command text"
+        );
+        assert_eq!(
+            view.semantic_roles_for_lines(&lines, Some(&mut cache))[&(0..1)],
+            SemanticLineRole::Unknown
+        );
+    }
+
+    #[test]
+    fn cached_foreground_colors_survive_a_mixed_hit_and_miss_frame() {
+        use crate::terminal_ui::{TerminalHighlightMatchScope, TerminalHighlightRenderMode};
+        let rows = (0..2)
+            .map(|line| row_with_text_and_cursor(line, "ERROR output", 11))
+            .collect();
+        let mut snapshot = snapshot(0, rows);
+        snapshot.cols = 12;
+        let mut view = element(snapshot).highlight_rules(vec![TerminalHighlightRule {
+            id: "error".into(),
+            pattern: "ERROR".into(),
+            foreground: Some("#ff0000".into()),
+            render_mode: TerminalHighlightRenderMode::Background,
+            match_scope: TerminalHighlightMatchScope::Match,
+            preserve_background: true,
+            enabled: true,
+            ..Default::default()
+        }]);
+        let mut cache = TerminalLayoutCache::default();
+        let first = view.layout_for_rows(0..2, Some(&mut cache));
+        let warm = view.layout_for_rows(0..2, Some(&mut cache));
+        assert!(Arc::ptr_eq(
+            &first.cached_rows[0].layout,
+            &warm.cached_rows[0].layout
+        ));
+        view.snapshot.lines[1].cells_mut()[6].ch = 'X';
+        view.snapshot.lines[1].refresh_signature();
+        let changed = view.layout_for_rows(0..2, Some(&mut cache));
+        assert!(Arc::ptr_eq(
+            &warm.cached_rows[0].layout,
+            &changed.cached_rows[0].layout
+        ));
+        assert!(!Arc::ptr_eq(
+            &warm.cached_rows[1].layout,
+            &changed.cached_rows[1].layout
+        ));
+        for frame in [&first, &warm, &changed] {
+            for row in &frame.cached_rows {
+                let colored = row
+                    .layout
+                    .text_runs
+                    .iter()
+                    .find(|run| run.text.as_ref() == "ERROR")
+                    .unwrap();
+                assert_eq!(colored.style.color, rgb(0xff0000).into());
+            }
+        }
+        for enabled in [false, true, false] {
+            let mut rules = view.highlight_rules.to_vec();
+            rules[0].enabled = enabled;
+            view = view.highlight_rules(rules);
+            let layout = view.layout_for_rows(0..2, Some(&mut cache));
+            for row in &layout.cached_rows {
+                let first_run = &row.layout.text_runs[0];
+                assert_eq!(first_run.text, "ERROR");
+                assert_eq!(
+                    first_run.style.color,
+                    rgb(if enabled {
+                        0xff0000
+                    } else {
+                        view.theme.foreground
+                    })
+                    .into()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn stable_row_reuses_text_cache_but_style_changes_replace_it() {
         let row = row_with_text_and_cursor(0, "cached", 5);
         let stable = element(snapshot(0, vec![row.clone()]));
@@ -2531,6 +3819,197 @@ mod cache_tests {
         let changed_layout = changed.layout_for_rows(0..1, Some(&mut cache));
         let changed_cache = &changed_layout.cached_rows[0].layout.text_runs[0].cache;
         assert!(!Arc::ptr_eq(first_cache, changed_cache));
+
+        let retired = Arc::downgrade(first_cache);
+        drop(first);
+        drop(second);
+        drop(changed_layout);
+        cache.clear();
+        assert!(
+            retired.upgrade().is_none(),
+            "hidden rows must release retained glyph data"
+        );
+        let rebuilt = stable.layout_for_rows(0..1, Some(&mut cache));
+        assert_eq!(
+            rebuilt.cached_rows[0]
+                .layout
+                .text_runs
+                .iter()
+                .map(|run| run.text.as_ref())
+                .collect::<String>(),
+            "cached"
+        );
+    }
+
+    #[test]
+    fn glyph_edge_enhancement_excludes_selection_in_both_paint_layouts() {
+        use crate::terminal_view::selection::{TerminalGridPoint, TerminalSelectionMode};
+
+        let mut view = element(snapshot(0, vec![row_with_text_and_cursor(0, "abcde", 4)]));
+        view.snapshot.cols = 5;
+        view.snapshot.cursor_shape = TerminalCursorShape::Hidden;
+        view.selection = Some(TerminalSelection {
+            anchor: TerminalGridPoint { line: 0, col: 1 },
+            head: TerminalGridPoint { line: 0, col: 2 },
+            mode: TerminalSelectionMode::Simple,
+        });
+        let mut cache = TerminalLayoutCache::default();
+        for layout in [
+            view.layout_for_rows(0..1, None),
+            view.layout_for_rows(0..1, Some(&mut cache)),
+        ] {
+            assert_eq!(
+                layout.glyph_edge_exclusions(1, 5, false),
+                vec![vec![false, true, true, false, false]]
+            );
+        }
+    }
+
+    #[test]
+    fn selection_uses_theme_color_and_refreshes_cached_rows() {
+        use crate::terminal_view::selection::{TerminalGridPoint, TerminalSelectionMode};
+
+        // Each wide glyph has a second, blank grid cell in the backend snapshot.
+        let mut row = row_with_text_and_cursor(0, "a中 文 b", 5);
+        row.cells_mut()[1].wide = true;
+        row.cells_mut()[3].wide = true;
+        row.refresh_signature();
+        let mut selected = element(snapshot(0, vec![row]));
+        selected.snapshot.cols = 6;
+        selected.selection = Some(TerminalSelection {
+            anchor: TerminalGridPoint { line: 0, col: 0 },
+            head: TerminalGridPoint { line: 0, col: 5 },
+            mode: TerminalSelectionMode::Simple,
+        });
+        let mut tokens =
+            oxideterm_theme::ThemeTokens::from_builtin(oxideterm_theme::theme_by_id("paper-oxide"));
+        let mut cache = TerminalLayoutCache::default();
+        for (color, expected) in [
+            (
+                tokens.terminal.selection_background,
+                rgb(0x8f6251).alpha(0.2),
+            ),
+            ("#123456", rgb(0x123456)),
+            ("#12345680", rgba(0x12345680)),
+            ("rgb(17, 34, 51)", rgb(0x112233)),
+        ] {
+            tokens.terminal.selection_background = color;
+            selected.theme = TerminalUiTheme::from_tokens(tokens);
+            let layout = selected.layout_for_rows(0..1, Some(&mut cache));
+            let rects = &layout.cached_rows[0].layout.selections;
+            assert_eq!(
+                rects
+                    .iter()
+                    .map(|rect| (rect.col, rect.cells))
+                    .collect::<Vec<_>>(),
+                vec![(0, 6)],
+                "{color}: each selected grid cell must be painted once"
+            );
+            assert_eq!(rects[0].color, Hsla::from(expected), "{color}");
+        }
+        for (start, end, expected) in [(0, 1, (0, 3)), (2, 5, (2, 4))] {
+            selected.selection = Some(TerminalSelection {
+                anchor: TerminalGridPoint {
+                    line: 0,
+                    col: start,
+                },
+                head: TerminalGridPoint { line: 0, col: end },
+                mode: TerminalSelectionMode::Simple,
+            });
+            let layout = selected.layout_for_rows(0..1, Some(&mut cache));
+            assert_eq!(
+                layout.cached_rows[0]
+                    .layout
+                    .selections
+                    .iter()
+                    .map(|rect| (rect.col, rect.cells))
+                    .collect::<Vec<_>>(),
+                vec![expected]
+            );
+        }
+    }
+
+    #[test]
+    fn powerline_background_toggle_refreshes_cached_shapes_and_preserves_selection_and_cursor() {
+        use crate::terminal_view::selection::{TerminalGridPoint, TerminalSelectionMode};
+        use oxideterm_terminal::TerminalStyleOrigin;
+
+        // Include RTL text to exercise visual ordering as well as the ordinary row path.
+        for bidi in [false, true] {
+            let mut row = row_with_text_and_cursor(0, "\u{e0b0}\u{e0b0}א", 2);
+            for cell in &mut row.cells_mut()[..2] {
+                cell.fg = terminal_color_from_hex(TerminalUiTheme::default().background);
+                cell.bg = TerminalColor::rgb(0, 128, 128);
+                cell.style_origin = TerminalStyleOrigin::new(true, true);
+            }
+            row.cells_mut()[0].style_origin = row.cells[0]
+                .style_origin
+                .with_foreground_default_background();
+            row.refresh_signature();
+            let mut view = element(snapshot(0, vec![row]));
+            view.snapshot.cols = 3;
+            view.snapshot.cursor_col = 2;
+            view.bidi_enabled = bidi;
+            view.selection = Some(TerminalSelection {
+                anchor: TerminalGridPoint { line: 0, col: 0 },
+                head: TerminalGridPoint { line: 0, col: 2 },
+                mode: TerminalSelectionMode::Simple,
+            });
+            let mut cache = TerminalLayoutCache::default();
+            for transparent in [false, true, false, true] {
+                view.transparent_background = transparent;
+                let layout = view.layout_for_rows(0..1, Some(&mut cache));
+                let row = &layout.cached_rows[0].layout;
+                assert_eq!(
+                    row.backgrounds
+                        .iter()
+                        .filter_map(|rect| rect.powerline_cutout)
+                        .collect::<Vec<_>>(),
+                    if transparent {
+                        vec!['\u{e0b0}']
+                    } else {
+                        vec![]
+                    }
+                );
+                assert_eq!(
+                    row.text_runs
+                        .iter()
+                        .flat_map(|run| run.text.chars())
+                        .filter(|ch| *ch == '\u{e0b0}')
+                        .count(),
+                    if transparent { 1 } else { 2 },
+                    "explicit RGB must remain a painted glyph"
+                );
+                assert_eq!(
+                    row.selections
+                        .iter()
+                        .map(|rect| (rect.col, rect.cells, rect.color))
+                        .collect::<Vec<_>>(),
+                    vec![(0, 3, view.theme.selection_background)]
+                );
+            }
+
+            view.snapshot.lines[0].cells_mut()[2].cursor = false;
+            view.snapshot.lines[0].cells_mut()[0].cursor = true;
+            view.snapshot.lines[0].refresh_signature();
+            view.snapshot.cursor_col = 0;
+            let layout = view.layout_for_rows(0..1, Some(&mut cache));
+            let row = &layout.cached_rows[0].layout;
+            assert!(
+                row.backgrounds
+                    .iter()
+                    .all(|rect| rect.powerline_cutout.is_none())
+            );
+            let cursor = row.cursor.expect("block cursor");
+            assert_eq!(
+                row.backgrounds
+                    .iter()
+                    .find(|rect| rect.col == cursor.col)
+                    .unwrap()
+                    .color,
+                to_hsla(terminal_color_from_hex(view.theme.header_foreground))
+            );
+        }
     }
 
     #[test]
@@ -2551,6 +4030,137 @@ mod cache_tests {
                 .cursor
                 .map(|cursor| (cursor.row, cursor.col, cursor.shape)),
             Some((0, 2, TerminalCursorShape::Bar))
+        );
+    }
+
+    #[test]
+    fn theme_transition_interpolates_default_and_ansi_colors_while_reusing_text_run_cache() {
+        use oxideterm_terminal::TerminalStyleOrigin;
+
+        let dark = TerminalUiTheme::from_tokens(oxideterm_theme::ThemeTokens::from_builtin(
+            oxideterm_theme::theme_by_id("default"),
+        ));
+        let light = TerminalUiTheme::from_tokens(oxideterm_theme::ThemeTokens::from_builtin(
+            oxideterm_theme::theme_by_id("solarized-light"),
+        ));
+        let mut row = row_with_text_and_cursor(1, "ab", 1);
+        row.cells_mut()[0].fg = terminal_color_from_hex(light.foreground);
+        row.cells_mut()[0].bg = terminal_color_from_hex(light.background);
+        row.cells_mut()[0].style_origin = TerminalStyleOrigin::new(false, false);
+        row.cells_mut()[1].fg = terminal_color_from_hex(light.tokens.terminal.red);
+        row.cells_mut()[1].bg = terminal_color_from_hex(light.background);
+        row.cells_mut()[1].style_origin = TerminalStyleOrigin::new(true, false);
+        row.refresh_signature();
+        let snap = snapshot(0, vec![row]);
+
+        let mid_theme = TerminalUiTheme::interpolate(&dark, &light, 0.5);
+        let mid_colors = TerminalTransitionColors::new(&dark, &light, &mid_theme, 0.5);
+        let quarter_theme = TerminalUiTheme::interpolate(&dark, &light, 0.25);
+        let quarter_colors = TerminalTransitionColors::new(&dark, &light, &quarter_theme, 0.25);
+
+        let mid_live_bg = terminal_background(&mid_theme);
+        let quarter_live_bg = terminal_background(&quarter_theme);
+        let mut cache = TerminalLayoutCache::default();
+        let mut view = element(snap.clone());
+        view.cursor_visible = false;
+        view.theme = mid_theme.clone();
+        view.transition_colors = Some(mid_colors);
+        let first_layout = view.layout_for_rows(0..1, Some(&mut cache));
+        let first_row = &first_layout.cached_rows[0].layout;
+        assert!(
+            first_row.backgrounds.is_empty(),
+            "default background cells must not emit target-colored rects mid-transition"
+        );
+        assert_eq!(
+            mid_colors.resolve_row_color(
+                first_row.text_runs[0].transition_key,
+                first_row.text_runs[0].style.color,
+                mid_live_bg,
+            ),
+            mid_colors.interpolated_foreground
+        );
+        assert_eq!(
+            mid_colors.resolve_row_color(
+                first_row.text_runs[1].transition_key,
+                first_row.text_runs[1].style.color,
+                mid_live_bg,
+            ),
+            mid_colors
+                .map_ansi_color(terminal_color_from_hex(light.tokens.terminal.red))
+                .unwrap()
+        );
+
+        let mut next_view = element(snap.clone());
+        next_view.cursor_visible = false;
+        next_view.theme = quarter_theme.clone();
+        next_view.transition_colors = Some(quarter_colors);
+        let second_layout = next_view.layout_for_rows(0..1, Some(&mut cache));
+        let second_row = &second_layout.cached_rows[0].layout;
+        assert!(
+            Arc::ptr_eq(first_row, second_row),
+            "row layout cache must stay warm across transition progress updates"
+        );
+        assert!(Arc::ptr_eq(
+            &first_row.text_runs[0].cache,
+            &second_row.text_runs[0].cache
+        ));
+
+        let mut semantic_row = row_with_text_and_cursor(2, "failed", 0);
+        semantic_row.line_id = 7;
+        semantic_row.cells_mut()[0].cursor = false;
+        for cell in semantic_row.cells_mut() {
+            cell.fg = terminal_color_from_hex(light.foreground);
+            cell.bg = terminal_color_from_hex(light.background);
+            cell.style_origin = TerminalStyleOrigin::new(false, false);
+        }
+        semantic_row.refresh_signature();
+        let semantic_snap = snapshot(0, vec![semantic_row]);
+        let scheme = Arc::new(compiled_builtin_scheme(SemanticScheme::Balanced).clone());
+        let mut sem_first = element(semantic_snap.clone())
+            .semantic_configuration(true, scheme.clone(), SemanticShellDialect::Auto)
+            .theme_transition_colors(Some(mid_colors));
+        sem_first.cursor_visible = false;
+        sem_first.theme = mid_theme.clone();
+        let sem_layout_first = sem_first.layout_for_rows(0..1, Some(&mut cache));
+        let mut sem_second = element(semantic_snap)
+            .theme_transition_colors(Some(quarter_colors))
+            .semantic_configuration(true, scheme, SemanticShellDialect::Auto);
+        sem_second.cursor_visible = false;
+        sem_second.theme = quarter_theme;
+        let sem_layout_second = sem_second.layout_for_rows(0..1, Some(&mut cache));
+        assert!(
+            Arc::ptr_eq(
+                &sem_layout_first.cached_rows[0].layout,
+                &sem_layout_second.cached_rows[0].layout
+            ),
+            "semantic-colored rows must stay cache-warm across transition progress updates"
+        );
+        let sem_run = &sem_layout_first.cached_rows[0].layout.text_runs[0];
+        let expected_semantic_ansi = terminal_color_from_hex(light.tokens.terminal.green);
+        assert_eq!(
+            mid_colors.resolve_row_color(sem_run.transition_key, sem_run.style.color, mid_live_bg),
+            mid_colors.map_ansi_color(expected_semantic_ansi).unwrap()
+        );
+        let first_live_fg = mid_colors.resolve_row_color(
+            first_row.text_runs[0].transition_key,
+            first_row.text_runs[0].style.color,
+            mid_live_bg,
+        );
+        let second_live_fg = quarter_colors.resolve_row_color(
+            second_row.text_runs[0].transition_key,
+            second_row.text_runs[0].style.color,
+            quarter_live_bg,
+        );
+        assert_ne!(first_live_fg, second_live_fg);
+
+        let mut uncached_view = element(snap);
+        uncached_view.cursor_visible = false;
+        uncached_view.theme = mid_theme;
+        uncached_view.transition_colors = Some(mid_colors);
+        let uncached_layout = uncached_view.layout_for_rows(0..1, None);
+        assert_eq!(
+            uncached_layout.text_runs[0].style.color,
+            mid_colors.interpolated_foreground
         );
     }
 }

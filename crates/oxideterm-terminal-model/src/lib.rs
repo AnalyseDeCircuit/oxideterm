@@ -8,10 +8,13 @@
 //! the complete terminal runtime dependency graph.
 
 use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
-    sync::Arc,
+    hash::{BuildHasher, Hash, Hasher},
+    sync::{Arc, LazyLock},
 };
+
+// Adjacent snapshots must agree on a seed; render cache signatures stay process-local.
+static ROW_SIGNATURE_HASHER: LazyLock<foldhash::quality::RandomState> =
+    LazyLock::new(foldhash::quality::RandomState::default);
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct TerminalCell {
@@ -91,6 +94,7 @@ pub struct TerminalStyleOrigin(u8);
 impl TerminalStyleOrigin {
     const FOREGROUND_EXPLICIT: u8 = 1 << 0;
     const BACKGROUND_EXPLICIT: u8 = 1 << 1;
+    const FOREGROUND_DEFAULT_BACKGROUND: u8 = 1 << 2;
 
     pub const fn new(foreground_explicit: bool, background_explicit: bool) -> Self {
         Self(
@@ -114,6 +118,16 @@ impl TerminalStyleOrigin {
     #[inline]
     pub const fn background_explicit(self) -> bool {
         self.0 & Self::BACKGROUND_EXPLICIT != 0
+    }
+
+    /// Preserve the default background's identity when reverse video moves it to the foreground.
+    pub const fn with_foreground_default_background(mut self) -> Self {
+        self.0 |= Self::FOREGROUND_DEFAULT_BACKGROUND;
+        self
+    }
+
+    pub const fn foreground_is_default_background(self) -> bool {
+        self.0 & Self::FOREGROUND_DEFAULT_BACKGROUND != 0
     }
 }
 
@@ -226,7 +240,7 @@ impl TerminalRow {
     }
 
     pub fn compute_signature(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
+        let mut hasher = ROW_SIGNATURE_HASHER.build_hasher();
         self.wrapped.hash(&mut hasher);
         self.active_input.hash(&mut hasher);
         self.cells.hash(&mut hasher);

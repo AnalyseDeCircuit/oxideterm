@@ -1,5 +1,41 @@
 {
   "ai": {
+    "web": {
+      "sources": "来源",
+      "disabled": "联网搜索已关闭。",
+      "configuration": "请在 AI 设置中选择官方 DeepSeek 配置。",
+      "authentication": "DeepSeek 密钥缺失或无效，请检查所选配置。",
+      "balance": "DeepSeek 账号余额不足。",
+      "rate_limit": "搜索服务请求过于频繁，请稍后重试。",
+      "unavailable": "无法读取该网页，可能无法访问或不支持正文提取。",
+      "invalid_arguments": "请使用不含凭据的公开网页地址，或不超过 128 字的搜索词。",
+      "request": "联网请求失败或超时，请检查网络后重试。",
+      "response": "搜索服务返回的数据无效或超过大小限制。",
+      "search_done": "搜索完成",
+      "read_done": "网页已读取"
+    },
+    "images": {
+      "tool_invalid": "工具返回的图片无法读取、格式不受支持或超出大小限制。",
+      "count": "{{count}} 张图片",
+      "request_limit": "本次请求的图片总大小超出限制。请减少图片，或新建对话。",
+      "add": "添加图片",
+      "loading": "正在读取图片…",
+      "pasted": "粘贴的图片",
+      "remove": "移除",
+      "tokens": "约 {{count}} token",
+      "tokens_uncertain": "约 {{count}} token · 暂估",
+      "auto": "图片：自动判断",
+      "enabled": "图片：支持",
+      "disabled": "图片：不支持",
+      "model_unavailable": "当前模型无法接收图片，请切换到支持图片的模型。",
+      "history_prompt": "{{model}} 无法读取历史图片。是否保留图片，只用文字继续对话？",
+      "continue_text": "仅用文字继续",
+      "invalid": "支持 PNG、JPEG、WebP，每张不超过 10 MB、4000 万像素。发送前会缩小至最长边 2000 像素。",
+      "limit": "每条消息最多添加 8 张图片。",
+      "queue_only": "请将图片作为新消息发送，或加入下一轮消息队列。",
+      "missing": "无法读取已保存的图片。",
+      "settings": "图片设置"
+    },
     "agents": {
       "parent": "主代理",
       "runs": "运行记录",
@@ -32,11 +68,7 @@
       "usage_unknown": "Token 用量未知",
       "message_not_sent": "无法发送补充说明。",
       "supplement": "补充说明",
-      "current_conversation": "当前对话：{{title}}",
-      "scope_hint": "仅允许此对话分派子任务，默认关闭。",
-      "model_hint": "新任务默认继承父模型，也可选择已配置的模型。",
-      "no_conversation": "打开一个对话以配置其子代理。",
-      "concurrency_hint": "整个应用可同时运行的子任务数，等待中的任务不占名额。",
+      "model_hint": "所有会话的新子任务使用此默认模型，或继承各自父任务的模型。",
       "context": "任务背景与历史",
       "loading": "正在加载任务详情…",
       "load_error": "无法加载任务详情。"
@@ -62,6 +94,7 @@
       "notification_body": "任务在运行 {{count}} 次后结束。"
     },
     "chat": {
+      "back_to_question": "回到提问",
       "title": "OxideSens",
       "header": "聊天",
       "get_started": "开始使用 OxideSens",
@@ -168,6 +201,7 @@
       "total": "总计",
       "warning_limit": "即将达到上下文限制",
       "approaching_limit": "上下文即将达到限制，建议摘要对话或开始新对话。",
+      "acp_approaching_limit": "上下文即将达到限制，建议开始新对话。",
       "summarize": "摘要",
       "summarize_confirm": "将对话历史压缩为摘要？",
       "summary_prefix": "{{count}} 条消息的摘要",
@@ -192,6 +226,9 @@
       "no_key_warning": "请先配置 API Key",
       "offline": "离线",
       "manage_providers": "管理提供商",
+      "manage_acp_agents": "管理 ACP 代理",
+      "add_custom_acp_agent": "添加自定义代理",
+      "custom_acp_agents": "自定义 ACP 代理",
       "no_provider": "未配置提供商",
       "select_model": "选择模型",
       "session_mode": "会话模式",
@@ -209,6 +246,8 @@
     },
     "tool_use": {
       "heading": "工具调用",
+      "group_heading": "调用了 {{count}} 个工具",
+      "total_duration": "累计工具耗时：{{duration}} 毫秒",
       "arguments": "参数",
       "output": "输出",
       "summary": "摘要",
@@ -246,6 +285,8 @@
       "approve": "批准",
       "reject": "拒绝",
       "tool_names": {
+        "search_web": "搜索网页",
+        "read_web_page": "读取网页",
         "delegate_task": "委派任务",
         "send_agent_message": "向子代理发送消息",
         "wait_agents": "等待子代理",
@@ -363,7 +404,7 @@
       "risk_labels": {
         "read": "只读",
         "write-file": "写入文件",
-        "execute-command": "执行命令",
+        "execute-command": "执行",
         "interactive-input": "交互输入",
         "destructive": "危险操作",
         "network-expose": "网络暴露",

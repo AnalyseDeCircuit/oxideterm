@@ -14,12 +14,26 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from conpty_runtime import runtime_files as conpty_runtime_files, verify_digest
+from package_native import (
+    macos_binary_paths,
+    macos_bundle_version_fields,
+    macos_signing_identity,
+    verify_macos_app_signature,
+    verify_macos_signature,
+)
+
 
 REQUIRED_DOCUMENTS = {
     "GPUI-CE-LICENSE-APACHE",
     "LICENSE",
     "MICROSOFT-TERMINAL-LICENSE-MIT",
     "NOTICE",
+    "DISTRO-ICONS-NOTICE.md",
+    "CC-BY-SA-3.0.txt",
+    "CC-BY-SA-4.0.txt",
+    "CC-BY-SA-2.5.txt",
+    "CC-BY-4.0.txt",
     "MATERIAL-ICON-THEME-LICENSE-MIT",
     "THIRD_PARTY_NOTICES.md",
     "AGENT_THIRD_PARTY_NOTICES.md",
@@ -27,24 +41,12 @@ REQUIRED_DOCUMENTS = {
 LINUX_DEB_GRAPHICS_RECOMMENDS = {"libegl1", "libvulkan1"}
 LINUX_RPM_GRAPHICS_RECOMMENDS = {"libglvnd-egl", "vulkan-loader"}
 LINUX_GLIBC_MAX_VERSION = (2, 35)
+MACOS_MIN_SDK_VERSION = (26, 0, 0)
+MACOS_MAX_DEPLOYMENT_TARGET = (13, 0, 0)
 PACKAGE_VERSION_FILENAME = "VERSION"
 PORTABLE_PLUGINS_DIR = "data/plugins"
 PORTABLE_UPDATE_MANIFEST_FILENAME = "portable-update.json"
 PORTABLE_UPDATE_MANIFEST_FORMAT = 1
-
-
-def required_helper_suffixes(target: str) -> set[str]:
-    executable_suffix = ".exe" if "windows" in target else ""
-    helper_root = f"resources/helpers/{target}"
-    spice_root = f"{helper_root}/oxide-spice-helper"
-    return {
-        f"{helper_root}/oxideterm-rdp-helper{executable_suffix}",
-        f"{helper_root}/oxideterm-vnc-helper{executable_suffix}",
-        f"{spice_root}/bin/oxide-spice-helper{executable_suffix}",
-        f"{spice_root}/helper-metadata.json",
-        f"{spice_root}/oxide-spice-helper.cdx.json",
-        f"{spice_root}/THIRD-PARTY-NOTICES.md",
-    }
 
 
 def normalized_version(raw: str) -> str:
@@ -155,7 +157,6 @@ def verify_portable_archive(path: Path, target: str, expected_version: str) -> N
     require_archive_suffixes(
         archive_names(path),
         REQUIRED_DOCUMENTS
-        | required_helper_suffixes(target)
         | {
             PACKAGE_VERSION_FILENAME,
             PORTABLE_PLUGINS_DIR,
@@ -191,9 +192,15 @@ def verify_portable_archive(path: Path, target: str, expected_version: str) -> N
         raise RuntimeError(f"{path.name} portable update manifest is incomplete")
     if {"data", "portable.json"} & set(managed_entries):
         raise RuntimeError(f"{path.name} portable update manifest includes user data")
+    if "windows" in target:
+        for name, (_, digest) in conpty_runtime_files(target).items():
+            entry = f"/resources/conpty/{name}"
+            verify_digest(archive_entry_bytes(path, entry), digest, entry)
 
 
-def verify_macos_app_zip(path: Path, expected_version: str) -> None:
+def verify_macos_app_archive(
+    path: Path, expected_version: str, *, signed: bool, notarized: bool
+) -> None:
     suffixes = {
         ".app/Contents/MacOS/oxideterm-native",
         f".app/Contents/Resources/licenses/{PACKAGE_VERSION_FILENAME}",
@@ -202,16 +209,33 @@ def verify_macos_app_zip(path: Path, expected_version: str) -> None:
     require_archive_suffixes(archive_names(path), suffixes, path)
     verify_embedded_version(path, PACKAGE_VERSION_FILENAME, expected_version)
     plist = plistlib.loads(archive_entry_bytes(path, ".app/Contents/Info.plist"))
-    actual_version = plist.get("CFBundleShortVersionString")
-    if actual_version != expected_version:
-        raise RuntimeError(
-            f"{path.name} Info.plist contains version {actual_version!r}, expected {expected_version!r}"
-        )
+    for key, expected in macos_bundle_version_fields(expected_version).items():
+        actual = plist.get(key)
+        if actual != expected:
+            raise RuntimeError(
+                f"{path.name} Info.plist contains {key}={actual!r}, expected {expected!r}"
+            )
+    if signed:
+        verify_macos_archived_app_signature(path, notarized=notarized)
 
 
-def verify_macos_tauri_archive(path: Path, expected_version: str) -> None:
-    """Validate the legacy Tauri updater archive using the app bundle contract."""
-    verify_macos_app_zip(path, expected_version)
+def verify_macos_archived_app_signature(path: Path, *, notarized: bool) -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        if path.suffix == ".zip":
+            run_checked(["ditto", "-x", "-k", str(path), directory])
+        else:
+            with tarfile.open(path, "r:gz") as archive:
+                archive.extractall(directory, filter="data")
+        bundles = [
+            bundle for bundle in Path(directory).glob("*.app")
+            if bundle.is_dir() and not bundle.is_symlink()
+        ]
+        if len(bundles) != 1:
+            raise RuntimeError(f"expected one .app in {path.name}, found {len(bundles)}")
+        app = bundles[0]
+        verify_macos_app_signature(app)
+        if notarized:
+            run_checked(["xcrun", "stapler", "validate", str(app)])
 
 
 def run_checked(command: list[str], *, cwd: Path | None = None) -> str:
@@ -236,6 +260,29 @@ def verify_binary_architecture(path: Path, target: str) -> None:
     expected = ("x86-64", "x86_64") if target.startswith("x86_64") else ("arm64", "aarch64")
     if not any(marker in description for marker in expected):
         raise RuntimeError(f"{path.name} does not match {target}: {description.strip()}")
+
+
+def verify_macos_build_version(binary: Path) -> None:
+    """Require modern AppKit styling without raising the supported macOS baseline."""
+    output = run_checked(["xcrun", "vtool", "-show-build", str(binary)])
+    versions = re.findall(
+        r"platform MACOS\s+minos (\d+\.\d+(?:\.\d+)?)\s+sdk (\d+\.\d+(?:\.\d+)?)",
+        output,
+    )
+    if not versions:
+        raise RuntimeError(f"{binary.name} does not declare a macOS build version")
+    for minimum, sdk in versions:
+        minimum_version = tuple(map(int, minimum.split(".")))
+        sdk_version = tuple(map(int, sdk.split(".")))
+        if sdk_version + (0,) * (3 - len(sdk_version)) < MACOS_MIN_SDK_VERSION:
+            raise RuntimeError(
+                f"{binary.name} was linked with macOS SDK {sdk}; SDK 26.0 or newer "
+                "is required for native macOS 26 controls"
+            )
+        if minimum_version + (0,) * (3 - len(minimum_version)) > MACOS_MAX_DEPLOYMENT_TARGET:
+            raise RuntimeError(
+                f"{binary.name} requires macOS {minimum}, exceeding the supported 13.0 baseline"
+            )
 
 
 def extract_portable_binary(path: Path, target: str, destination: Path) -> Path:
@@ -386,7 +433,7 @@ def verify_appimage(path: Path, expected_version: str) -> None:
             raise RuntimeError(f"{path.name} does not contain version {expected_version}")
 
 
-def verify_windows_installer(path: Path, expected_version: str) -> None:
+def verify_windows_installer(path: Path, expected_version: str, target: str) -> None:
     seven_zip = next((shutil.which(name) for name in ("7z", "7zz", "7za") if shutil.which(name)), None)
     if not seven_zip:
         raise RuntimeError("7-Zip is required for NSIS content verification")
@@ -404,9 +451,22 @@ def verify_windows_installer(path: Path, expected_version: str) -> None:
         if not versions or all(item.read_text(encoding="utf-8").strip() != expected_version for item in versions):
             raise RuntimeError(f"{path.name} does not contain version {expected_version}")
 
+        # NSIS includes separate normal-install and staged-update payloads.
+        for root in (Path(directory), Path(directory) / "install"):
+            for name, (_, digest) in conpty_runtime_files(target).items():
+                runtime = root / "resources" / "conpty" / name
+                relative = runtime.relative_to(directory).as_posix()
+                if not runtime.is_file():
+                    raise RuntimeError(f"{path.name} must contain {relative}")
+                verify_digest(runtime.read_bytes(), digest, relative)
 
-def verify_release(dist: Path, target: str, version: str) -> dict[str, object]:
+
+def verify_release(
+    dist: Path, target: str, version: str, *, macos_notarized: bool = False
+) -> dict[str, object]:
     version = normalized_version(version)
+    macos = "apple-darwin" in target
+    macos_signed = macos and (macos_notarized or macos_signing_identity() != "-")
     expected = expected_artifact_names(target, version)
     missing = sorted(name for name in expected if not (dist / name).is_file())
     if missing:
@@ -429,14 +489,29 @@ def verify_release(dist: Path, target: str, version: str) -> dict[str, object]:
         if "linux" in target:
             verify_linux_dynamic_libraries(binary)
             verify_linux_glibc_compatibility(binary)
+        elif macos:
+            verify_macos_build_version(binary)
+            if macos_signed:
+                for path in macos_binary_paths(binary.parent):
+                    verify_macos_signature(path)
 
     if "windows" in target:
-        verify_windows_installer(dist / f"OxideTerm_{version}_{label}-setup.exe", version)
-    elif "apple-darwin" in target:
-        verify_macos_app_zip(dist / f"OxideTerm_{version}_{label}.app.zip", version)
+        verify_windows_installer(dist / f"OxideTerm_{version}_{label}-setup.exe", version, target)
+    elif macos:
+        app_zip = dist / f"OxideTerm_{version}_{label}.app.zip"
+        verify_macos_app_archive(
+            app_zip, version, signed=macos_signed, notarized=macos_notarized
+        )
+        if macos_signed:
+            disk_image = dist / f"OxideTerm_{version}_{label}.dmg"
+            verify_macos_signature(disk_image)
+            if macos_notarized:
+                run_checked(["xcrun", "stapler", "validate", str(disk_image)])
         legacy_archive = dist / f"OxideTerm_{version}_{label}.app.tar.gz"
         if legacy_archive.exists():
-            verify_macos_tauri_archive(legacy_archive, version)
+            verify_macos_app_archive(
+                legacy_archive, version, signed=macos_signed, notarized=macos_notarized
+            )
     elif "linux" in target:
         verify_appimage(dist / f"OxideTerm_{version}_{label}.AppImage", version)
         verify_deb(dist / f"OxideTerm_{version}_{label}.deb", version)
@@ -450,9 +525,15 @@ def main() -> int:
     parser.add_argument("--target", required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--dist", type=Path, default=Path("dist"))
+    parser.add_argument(
+        "--macos-notarized", action="store_true",
+        help="Require Developer ID signatures and validate the stapled macOS tickets.",
+    )
     args = parser.parse_args()
     try:
-        summary = verify_release(args.dist, args.target, args.version)
+        summary = verify_release(
+            args.dist, args.target, args.version, macos_notarized=args.macos_notarized
+        )
     except Exception as error:
         print(json.dumps({"status": "error", "error": str(error)}, ensure_ascii=True))
         return 1

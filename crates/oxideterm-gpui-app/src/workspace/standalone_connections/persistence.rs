@@ -31,6 +31,10 @@ enum LaunchSnapshot {
         upstream_proxy: SavedUpstreamProxyPolicy,
         terminal: ConnectionTerminalOptions,
     },
+    Ble {
+        clues: BleConnectionClues,
+        terminal: ConnectionTerminalOptions,
+    },
     Mosh {
         profile: MoshProfile,
     },
@@ -64,6 +68,7 @@ impl StandaloneConnectionRegistry {
                 }
                 let launch = snapshot.launch.restore(snapshot.kind, store)?;
                 Some(StandaloneConnectionRecord {
+                    pending_ble: None,
                     id: snapshot.id,
                     attempt_id: uuid::Uuid::new_v4().to_string(),
                     kind: snapshot.kind,
@@ -152,6 +157,16 @@ impl LaunchSnapshot {
                 upstream_proxy: upstream_proxy.clone(),
                 terminal: terminal_options.clone(),
             },
+            StandaloneConnectionLaunch::Ble {
+                clues,
+                terminal_options,
+            } => Self::Ble {
+                clues: clues.clone(),
+                terminal: terminal_options.clone(),
+            },
+            StandaloneConnectionLaunch::SavedBle { profile_id, .. } => Self::Saved {
+                profile_id: profile_id.clone(),
+            },
             StandaloneConnectionLaunch::MoshPreflight { config, options } => {
                 let mut profile = MoshProfile::new(
                     &record.title,
@@ -166,6 +181,10 @@ impl LaunchSnapshot {
                     .iter()
                     .flatten()
                     .map(|hop| SavedProxyHop {
+                        totp_credential_id: hop
+                            .totp
+                            .as_ref()
+                            .map(|binding| binding.credential_id.clone()),
                         host: hop.host.clone(),
                         port: hop.port,
                         username: hop.username.clone(),
@@ -204,7 +223,7 @@ impl LaunchSnapshot {
                 saved.username = profile.username.clone();
                 saved.domain = profile.domain.clone();
                 saved.read_only = profile.read_only;
-                saved.session_options = profile.session_options.clone();
+                saved.session_options = profile.session_options;
                 saved.ssh_gateway_connection_id = ssh_gateway_connection_id.clone();
                 if let Some(proxy) = &profile.socks_proxy {
                     saved.upstream_proxy = SavedUpstreamProxyPolicy::Custom {
@@ -251,6 +270,7 @@ impl LaunchSnapshot {
                     StandaloneConnectionLaunch::SavedSerial {
                         profile_id,
                         config: SerialSessionConfig {
+                            pre_connect_command: None,
                             port_path: profile.port_path.clone(),
                             baud_rate: profile.baud_rate,
                             data_bits: profile.data_bits,
@@ -278,8 +298,32 @@ impl LaunchSnapshot {
                         profile_id,
                         upstream_proxy: profile.upstream_proxy.clone(),
                         config: TelnetSessionConfig {
+                            pre_connect_command: None,
+                            line_endings: new_connection::terminal_telnet_line_endings_from_profile(
+                                profile,
+                            ),
                             host: profile.host.clone(),
                             port: profile.port,
+                        },
+                        terminal_options: profile.terminal.clone(),
+                    }
+                }
+                StandaloneConnectionKind::Ble => {
+                    let profile = store
+                        .ble_profiles()
+                        .iter()
+                        .find(|profile| profile.id == profile_id)?;
+                    // The runtime peripheral handle cannot survive a restart;
+                    // the saved identity is the reconnect input.
+                    StandaloneConnectionLaunch::SavedBle {
+                        profile_id,
+                        clues: BleConnectionClues {
+                            adapter_mac: profile.adapter_mac.clone(),
+                            device_mac: profile.device_mac.clone(),
+                            device_name: profile.device_name.clone(),
+                            platform_identifier: profile.platform_identifier.clone(),
+                            service_uuid: profile.service_uuid.clone(),
+                            pre_connect_command: profile.pre_connect_command.clone(),
                         },
                         terminal_options: profile.terminal.clone(),
                     }
@@ -288,9 +332,7 @@ impl LaunchSnapshot {
                     store.get_mosh_profile(&profile_id)?;
                     StandaloneConnectionLaunch::SavedMosh { profile_id }
                 }
-                StandaloneConnectionKind::Rdp
-                | StandaloneConnectionKind::Vnc
-                | StandaloneConnectionKind::Spice => {
+                StandaloneConnectionKind::Rdp | StandaloneConnectionKind::Vnc => {
                     store.get_remote_desktop_profile(&profile_id)?;
                     StandaloneConnectionLaunch::SavedRemoteDesktop { profile_id }
                 }
@@ -310,6 +352,12 @@ impl LaunchSnapshot {
                 upstream_proxy,
                 terminal_options: terminal,
             },
+            Self::Ble { clues, terminal } if kind == StandaloneConnectionKind::Ble => {
+                StandaloneConnectionLaunch::Ble {
+                    clues,
+                    terminal_options: terminal,
+                }
+            }
             Self::Mosh { profile } if kind == StandaloneConnectionKind::Mosh => {
                 StandaloneConnectionLaunch::RestoredMosh { profile }
             }

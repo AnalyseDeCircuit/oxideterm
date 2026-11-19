@@ -7,16 +7,16 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::IntoRawHandle;
 use std::{mem, ptr};
 
-use windows_sys::Win32::Foundation::{HANDLE, S_OK};
+use windows_sys::Win32::Foundation::{FreeLibrary, HANDLE, HMODULE, S_OK};
 use windows_sys::Win32::Globalization::{
     CSTR_EQUAL, CSTR_GREATER_THAN, CSTR_LESS_THAN, CompareStringOrdinal,
 };
-use windows_sys::Win32::System::Console::{
-    COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole,
+use windows_sys::Win32::System::Console::{COORD, HPCON};
+use windows_sys::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::core::{HRESULT, PWSTR};
-use windows_sys::{s, w};
+use windows_sys::s;
 
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, EXTENDED_STARTUPINFO_PRESENT,
@@ -32,58 +32,73 @@ use crate::tty::windows::{Pty, cmdline, win32_string};
 
 const PIPE_CAPACITY: usize = crate::event_loop::READ_BUFFER_SIZE;
 
-/// Load the pseudoconsole API from conpty.dll if possible, otherwise use the
-/// standard Windows API.
-///
-/// The conpty.dll from the Windows Terminal project
-/// supports loading OpenConsole.exe, which offers many improvements and
-/// bugfixes compared to the standard conpty that ships with Windows.
-///
-/// The conpty.dll and OpenConsole.exe files will be searched in PATH and in
-/// the directory where Alacritty's executable is located.
+// All Windows distributions stage the same pinned runtime. Searching PATH or
+// falling back to the OS would make keyboard behavior depend on unrelated installs.
 type CreatePseudoConsoleFn =
     unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut HPCON) -> HRESULT;
 type ResizePseudoConsoleFn = unsafe extern "system" fn(HPCON, COORD) -> HRESULT;
 type ClosePseudoConsoleFn = unsafe extern "system" fn(HPCON);
 
 struct ConptyApi {
+    _library: ConptyLibrary,
     create: CreatePseudoConsoleFn,
     resize: ResizePseudoConsoleFn,
     close: ClosePseudoConsoleFn,
 }
 
-impl ConptyApi {
-    fn new() -> Self {
-        match Self::load_conpty() {
-            Some(conpty) => {
-                info!("Using conpty.dll for pseudoconsole");
-                conpty
-            },
-            None => {
-                // Cannot load conpty.dll - use the standard Windows API.
-                info!("Using Windows API for pseudoconsole");
-                Self {
-                    create: CreatePseudoConsole,
-                    resize: ResizePseudoConsole,
-                    close: ClosePseudoConsole,
-                }
-            },
-        }
+struct ConptyLibrary(HMODULE);
+
+impl Drop for ConptyLibrary {
+    fn drop(&mut self) {
+        // Conpty owns this reference until after ClosePseudoConsole returns.
+        unsafe { FreeLibrary(self.0) };
     }
+}
 
-    /// Try loading ConptyApi from conpty.dll library.
-    fn load_conpty() -> Option<Self> {
+impl ConptyApi {
+    fn new() -> Result<Self> {
         type LoadedFn = unsafe extern "system" fn() -> isize;
+        let executable = std::env::current_exe()?;
+        let directory = executable
+            .parent()
+            .ok_or_else(|| Error::other("Missing executable directory"))?;
+        let runtime = directory.join("resources").join("conpty");
+        let architecture = match std::env::consts::ARCH {
+            "x86_64" => "x64",
+            "aarch64" => "arm64",
+            _ => return Err(Error::other("Unsupported bundled ConPTY architecture")),
+        };
+        if !runtime.join(architecture).join("OpenConsole.exe").is_file() {
+            return Err(Error::new(
+                std::io::ErrorKind::NotFound,
+                "Missing bundled resources/conpty console host",
+            ));
+        }
+        let library_path = win32_string(&runtime.join("conpty.dll"));
         unsafe {
-            let hmodule = LoadLibraryW(w!("conpty.dll"));
+            let hmodule = LoadLibraryExW(
+                library_path.as_ptr(),
+                ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+            );
             if hmodule.is_null() {
-                return None;
+                let error = Error::last_os_error();
+                return Err(Error::new(
+                    error.kind(),
+                    format!("Cannot load bundled resources/conpty/conpty.dll: {error}"),
+                ));
             }
-            let create_fn = GetProcAddress(hmodule, s!("CreatePseudoConsole"))?;
-            let resize_fn = GetProcAddress(hmodule, s!("ResizePseudoConsole"))?;
-            let close_fn = GetProcAddress(hmodule, s!("ClosePseudoConsole"))?;
+            let library = ConptyLibrary(hmodule);
+            let create_fn = GetProcAddress(hmodule, s!("CreatePseudoConsole"))
+                .ok_or_else(Error::last_os_error)?;
+            let resize_fn = GetProcAddress(hmodule, s!("ResizePseudoConsole"))
+                .ok_or_else(Error::last_os_error)?;
+            let close_fn = GetProcAddress(hmodule, s!("ClosePseudoConsole"))
+                .ok_or_else(Error::last_os_error)?;
 
-            Some(Self {
+            info!("Using bundled resources/conpty/conpty.dll for pseudoconsole");
+            Ok(Self {
+                _library: library,
                 create: mem::transmute::<LoadedFn, CreatePseudoConsoleFn>(create_fn),
                 resize: mem::transmute::<LoadedFn, ResizePseudoConsoleFn>(resize_fn),
                 close: mem::transmute::<LoadedFn, ClosePseudoConsoleFn>(close_fn),
@@ -112,7 +127,7 @@ impl Drop for Conpty {
 unsafe impl Send for Conpty {}
 
 pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
-    let api = ConptyApi::new();
+    let api = ConptyApi::new()?;
     let mut pty_handle: HPCON = 0;
 
     // Passing 0 as the size parameter allows the "system default" buffer
@@ -133,7 +148,12 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
         )
     };
 
-    assert_eq!(result, S_OK);
+    if result != S_OK {
+        return Err(Error::other(format!(
+            "Bundled ConPTY creation failed: HRESULT {result:#010x}"
+        )));
+    }
+    let conpty = Conpty { handle: pty_handle, api };
 
     let mut success;
 
@@ -206,10 +226,11 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
     }
 
     // Prepare child process creation arguments.
-    let cmdline = win32_string(&cmdline(config));
+    let command = zeroize::Zeroizing::new(cmdline(config));
+    let cmdline = zeroize::Zeroizing::new(win32_string(command.as_str()));
     let cwd = config.working_directory.as_ref().map(win32_string);
     let mut creation_flags = EXTENDED_STARTUPINFO_PRESENT;
-    let custom_env_block = convert_custom_env(&config.env);
+    let custom_env_block = convert_custom_env(&config.env, &config.env_remove);
     let custom_env_block_pointer = match &custom_env_block {
         Some(custom_env_block) => {
             creation_flags |= CREATE_UNICODE_ENVIRONMENT;
@@ -238,11 +259,9 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
         }
     }
 
+    let child_watcher = ChildExitWatcher::new(proc_info.hProcess)?;
     let conin = UnblockedWriter::new(conin, PIPE_CAPACITY);
     let conout = UnblockedReader::new(conout, PIPE_CAPACITY);
-
-    let child_watcher = ChildExitWatcher::new(proc_info.hProcess)?;
-    let conpty = Conpty { handle: pty_handle as HPCON, api };
 
     Ok(Pty::new(conpty, conout, conin, child_watcher))
 }
@@ -251,16 +270,28 @@ pub fn new(config: &Options, window_size: WindowSize) -> Result<Pty> {
 // deduplicating environment variables, so do that here while converting.
 //
 // https://learn.microsoft.com/en-us/previous-versions/troubleshoot/windows/win32/createprocess-cannot-eliminate-duplicate-variables#environment-variables
-fn convert_custom_env(custom_env: &HashMap<String, String>) -> Option<WindowsEnvironmentBlock> {
+fn convert_custom_env(
+    custom_env: &HashMap<String, String>,
+    env_remove: &[String],
+) -> Option<WindowsEnvironmentBlock> {
     // Windows inherits parent's env when no `lpEnvironment` parameter is specified.
-    if custom_env.is_empty() {
+    if custom_env.is_empty() && env_remove.is_empty() {
         return None;
     }
 
+    let removed_keys = env_remove
+        .iter()
+        .map(|key| OsStr::new(key).to_ascii_uppercase())
+        .collect::<HashSet<_>>();
     let mut environment = Vec::new();
     let mut all_env_keys = HashSet::new();
     for (custom_key, custom_value) in custom_env {
         let custom_key_os = OsStr::new(custom_key);
+        // A key the caller asked to strip must not survive through `env`; Unix
+        // `Command::env_remove` removes explicit values the same way.
+        if removed_keys.contains(&custom_key_os.to_ascii_uppercase()) {
+            continue;
+        }
         if all_env_keys.insert(custom_key_os.to_ascii_uppercase()) {
             environment.push((custom_key_os.to_os_string(), OsString::from(custom_value)));
         } else {
@@ -271,7 +302,11 @@ fn convert_custom_env(custom_env: &HashMap<String, String>) -> Option<WindowsEnv
 
     // Pull the current process environment after, to avoid overwriting the user provided one.
     for (inherited_key, inherited_value) in std::env::vars_os() {
-        if all_env_keys.insert(inherited_key.to_ascii_uppercase()) {
+        let inherited_key_upper = inherited_key.to_ascii_uppercase();
+        if removed_keys.contains(&inherited_key_upper) {
+            continue;
+        }
+        if all_env_keys.insert(inherited_key_upper) {
             environment.push((inherited_key, inherited_value));
         }
     }
@@ -281,6 +316,12 @@ fn convert_custom_env(custom_env: &HashMap<String, String>) -> Option<WindowsEnv
     let mut converted_block = Vec::new();
     for (key, value) in environment {
         add_windows_env_key_value_to_block(&mut converted_block, &key, &value);
+    }
+    // Each entry above already ends with NUL; the block terminator is one more.
+    // Removing every inherited variable leaves no entry to supply the first
+    // NUL, so the empty block still needs both.
+    if converted_block.is_empty() {
+        converted_block.push(0);
     }
     converted_block.push(0);
     Some(WindowsEnvironmentBlock(converted_block))
@@ -363,7 +404,7 @@ mod tests {
             ("AA_OXIDETERM_SORT_PROBE".to_string(), "first".to_string()),
             ("PaTh".to_string(), "oxideterm-path-probe".to_string()),
         ]);
-        let block = convert_custom_env(&custom_env).expect("custom environment block");
+        let block = convert_custom_env(&custom_env, &[]).expect("custom environment block");
         let entries = block
             .0
             .split(|unit| *unit == 0)
@@ -395,5 +436,26 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(path_entries, ["PaTh=oxideterm-path-probe"]);
+    }
+
+    #[test]
+    fn removed_environment_keys_are_omitted_from_the_block() {
+        let key = "OXIDETERM_ENV_REMOVE_PROBE";
+        // SAFETY: the probe key is unique to this test and no other test reads it.
+        unsafe { std::env::set_var(key, "1") };
+        let block = convert_custom_env(&HashMap::new(), &[key.to_string()])
+            .expect("environment block for removals");
+        let present = block
+            .0
+            .split(|unit| *unit == 0)
+            .take_while(|entry| !entry.is_empty())
+            .any(|entry| {
+                String::from_utf16_lossy(entry)
+                    .split_once('=')
+                    .is_some_and(|(name, _)| name.eq_ignore_ascii_case(key))
+            });
+        // SAFETY: same key as the setup above.
+        unsafe { std::env::remove_var(key) };
+        assert!(!present, "removed key must not reach the child environment");
     }
 }

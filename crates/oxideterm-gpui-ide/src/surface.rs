@@ -1,6 +1,9 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+mod modal;
+pub use modal::IdeModalLayer;
+
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
@@ -11,11 +14,11 @@ use std::{
 
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, AppContext, Bounds, ClipboardItem, Context,
-    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoColor,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, Task, TextRun, UniformListScrollHandle, Window, anchored, deferred, div, font,
-    prelude::*, px, rgb, rgba, svg, uniform_list,
+    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Task, TextRun,
+    UniformListScrollHandle, Window, anchored, deferred, div, font, prelude::*, px, rgb, rgba, svg,
+    uniform_list,
 };
 use oxideterm_editor_syntax::LanguageId;
 use oxideterm_gpui_editor::{EditorContextMenuLabels, TextEditorView};
@@ -25,17 +28,24 @@ use oxideterm_gpui_ui::{
         ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonOptions, button_with,
         toolbar_button,
     },
+    context_menu::{
+        context_menu_action, context_menu_content, context_menu_event_boundary,
+        context_menu_item_with_icon, context_menu_item_with_icon_and_shortcut,
+        context_menu_separator, context_menu_shortcut,
+    },
     modal::{
         dialog_backdrop, dialog_content, dialog_description, dialog_footer, dialog_header,
         dialog_title, modal_body, popover_backdrop,
     },
     select::{SelectAnchorId, select_anchor_probe},
+    separator::{SIDEBAR_RESIZE_HOTZONE_WIDTH, sidebar_resize_hotzone_chrome},
     tauri_ui_font_family,
     text_input::{
         TextInputAnchor, TextInputAnchorId, TextInputView, text_input as text_input_control,
         text_input_anchor_probe,
     },
 };
+use oxideterm_ide_core::SharedText;
 use oxideterm_ide_core::{
     AsyncIdeFileSystem, CloseRequestId, DirtyCloseDecision, EditorTabId, FileKind, FileTreeEntry,
     IdeFileCheck, IdeFileError, IdeFileErrorKind, IdeLocation, IdePluginFileSnapshot,
@@ -56,7 +66,6 @@ const IDE_TREE_MIN_WIDTH: f32 = 200.0;
 const IDE_TREE_MAX_WIDTH: f32 = 500.0;
 // The project header and editor tab strip share one workspace chrome baseline.
 const IDE_WORKSPACE_HEADER_HEIGHT: f32 = 36.0;
-const IDE_STATUS_BAR_HEIGHT: f32 = 24.0;
 const IDE_TAB_PADDING_X: f32 = 12.0;
 const IDE_TAB_PADDING_Y: f32 = 6.0;
 const IDE_ICON_SIZE: f32 = 16.0;
@@ -90,19 +99,13 @@ const IDE_FOLDER_DIALOG_ROW_PADDING_Y: f32 = 6.0;
 const IDE_FOLDER_DIALOG_ICON_SIZE: f32 = 16.0;
 const IDE_FOLDER_DIALOG_SELECTED_ALPHA: u32 = 0x33;
 const IDE_FOLDER_PATH_INPUT_ANCHOR_ID: TextInputAnchorId = TextInputAnchorId(1);
-const IDE_TAB_CONTEXT_MENU_WIDTH: f32 = 140.0;
-const IDE_TAB_CONTEXT_MENU_PADDING_Y: f32 = 4.0;
+const IDE_TAB_CONTEXT_MENU_WIDTH: f32 = 156.0;
 const IDE_TAB_CONTEXT_MENU_ITEM_HEIGHT: f32 = 28.0;
 const IDE_TAB_CONTEXT_MENU_Z: usize = 50;
 const IDE_TAB_REORDER_ACTIVATION_PX: f32 = 5.0;
-const IDE_TREE_CONTEXT_MENU_WIDTH: f32 = 180.0;
+const IDE_TREE_CONTEXT_MENU_WIDTH: f32 = 196.0;
 const IDE_TREE_CONTEXT_MENU_MAX_HEIGHT: f32 = 280.0;
-const IDE_TREE_CONTEXT_MENU_PADDING_Y: f32 = 4.0;
-const IDE_TREE_CONTEXT_MENU_ITEM_HEIGHT: f32 = 28.0;
 const IDE_TREE_CONTEXT_MENU_Z: usize = 100;
-const IDE_TREE_CONTEXT_MENU_SHORTCUT_SIZE: f32 = 10.0;
-const IDE_TREE_CONTEXT_MENU_ICON_ALPHA: u32 = 0xb3;
-const IDE_TREE_CONTEXT_MENU_DANGER_BG_ALPHA: u32 = 0x1a;
 const IDE_AGENT_MENU_WIDTH: f32 = 180.0;
 const IDE_AGENT_MENU_MANUAL_WIDTH: f32 = 300.0;
 const IDE_AGENT_MENU_PADDING_Y: f32 = 4.0;
@@ -110,28 +113,6 @@ const IDE_AGENT_MENU_DESCRIPTION_PADDING_X: f32 = 8.0;
 const IDE_AGENT_MENU_DESCRIPTION_PADDING_Y: f32 = 6.0;
 const IDE_AGENT_MENU_ITEM_HEIGHT: f32 = 28.0;
 const IDE_AGENT_MENU_Z: usize = 110;
-const IDE_AGENT_OPT_IN_WIDTH: f32 = 384.0;
-const IDE_AGENT_OPT_IN_ICON_SIZE: f32 = 48.0;
-const IDE_AGENT_OPT_IN_ICON_INNER_SIZE: f32 = 24.0;
-const IDE_AGENT_OPT_IN_BODY_PADDING_X: f32 = 24.0;
-const IDE_AGENT_OPT_IN_BODY_PADDING_TOP: f32 = 24.0;
-const IDE_AGENT_OPT_IN_BODY_PADDING_BOTTOM: f32 = 16.0;
-const IDE_AGENT_OPT_IN_GAP: f32 = 12.0;
-const IDE_AGENT_OPT_IN_ACTION_PADDING_Y: f32 = 10.0;
-const IDE_AGENT_OPT_IN_BORDER_ALPHA: u32 = 0x99;
-const IDE_AGENT_OPT_IN_ACCENT_BG_ALPHA: u32 = 0x1a;
-const IDE_AGENT_OPT_IN_ACCENT_BORDER_ALPHA: u32 = 0x33;
-// Tauri `CodeEditorSearchBar.tsx` uses a compact absolute panel at the editor
-// top-right with h-7 controls, p-2 padding, and 12-14px icons.
-const IDE_EDITOR_SEARCH_WIDTH: f32 = 430.0;
-const IDE_EDITOR_SEARCH_TOP: f32 = 0.0;
-const IDE_EDITOR_SEARCH_RIGHT: f32 = 16.0;
-const IDE_EDITOR_SEARCH_PADDING: f32 = 8.0;
-const IDE_EDITOR_SEARCH_INPUT_HEIGHT: f32 = 28.0;
-const IDE_EDITOR_SEARCH_INPUT_WIDTH: f32 = 160.0;
-const IDE_EDITOR_SEARCH_BUTTON_SIZE: f32 = 28.0;
-const IDE_EDITOR_SEARCH_ICON_SIZE: f32 = 14.0;
-const IDE_EDITOR_SEARCH_MATCH_WIDTH: f32 = 48.0;
 const IDE_AGENT_POLL_READY_SECS: u64 = 5;
 const IDE_AGENT_POLL_DEPLOYING_SECS: u64 = 2;
 const IDE_AGENT_POLL_MANUAL_SECS: u64 = 10;
@@ -147,7 +128,8 @@ const TAILWIND_AMBER_400: u32 = 0xfbbf24;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IdeSurfaceEvent {
-    RememberAgentMode(NodeAgentMode),
+    ShellReturnReady,
+    ShellOpenFailed,
     ProjectOpened,
     TransientFolderPickerCancelled,
     ReconnectRestoreProjectOpened {
@@ -305,16 +287,6 @@ struct ProjectSearchState {
     generation: u64,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-struct EditorSearchState {
-    open: bool,
-    query: String,
-    replacement: String,
-    replace_open: bool,
-    case_sensitive: bool,
-    replace_focused: bool,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct TabContextMenu {
     tab_id: EditorTabId,
@@ -359,7 +331,7 @@ struct IdeMarkedText {
 
 #[derive(Clone, Debug, PartialEq)]
 struct DeleteConfirmState {
-    location: IdeLocation,
+    entries: Vec<FileTreeEntry>,
     name: String,
     is_directory: bool,
     affected_tab_count: usize,
@@ -376,9 +348,7 @@ enum TreeClipboardOperation {
 #[derive(Clone, Debug, PartialEq)]
 struct TreeClipboardState {
     operation: TreeClipboardOperation,
-    location: IdeLocation,
-    name: String,
-    is_directory: bool,
+    entries: Vec<FileTreeEntry>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -470,6 +440,19 @@ impl IdeWatchStopReleaseQueue {
     }
 }
 
+struct PendingFileSave {
+    audit_request: Option<oxideterm_audit::AuditContext>,
+    source: oxideterm_audit::AuditSource,
+    close_request: Option<CloseRequestId>,
+}
+
+struct FileSaveRequest {
+    audit_request: Option<oxideterm_audit::AuditContext>,
+    tab_id: EditorTabId,
+    buffer: oxideterm_ide_core::EditorBuffer,
+    close_request: Option<CloseRequestId>,
+}
+
 /// GPUI IDE owner.
 ///
 /// This is the native equivalent of Tauri's `IdeWorkspace` + `ideStore` owner:
@@ -478,22 +461,33 @@ impl IdeWatchStopReleaseQueue {
 /// terminal tab, so reconnect restore has a real IDE surface to target.
 pub struct IdeSurface {
     workspace: IdeWorkspace,
+    shell_return_requested: bool,
+    access_request: Option<(String, String)>,
+    backend_binding_abort: Option<tokio::task::AbortHandle>,
+    agent_install_progress: Option<oxideterm_ide_fs::AgentInstallProgress>,
+    agent_install_task: Option<Task<()>>,
     fs: NodeAgentIdeFileSystem,
     tokens: ThemeTokens,
     labels: IdeLabels,
     runtime_settings: IdeRuntimeSettings,
     focus_handle: FocusHandle,
+    modal_focus_handle: FocusHandle,
     backend_runtime: Arc<tokio::runtime::Runtime>,
     load_state: IdeLoadState,
     node_id: Option<String>,
     root_path: Option<String>,
     git_branch: Option<String>,
     tree_width: f32,
+    tree_resize: Option<(Pixels, f32)>,
+    tree_resize_activation: Option<gpui::Subscription>,
     generation: u64,
     editors: HashMap<EditorTabId, Entity<TextEditorView>>,
+    markdown_previews: HashMap<EditorTabId, MarkdownPreviewState>,
     loading_paths: HashSet<String>,
     loading_file_tabs: HashSet<EditorTabId>,
     saving_tabs: HashSet<EditorTabId>,
+    pending_saves: HashMap<EditorTabId, PendingFileSave>,
+    file_open_errors: HashMap<EditorTabId, IdeFileError>,
     save_after_close: Option<CloseRequestId>,
     conflict_state: Option<ConflictState>,
     pending_restore_files: Vec<String>,
@@ -508,7 +502,6 @@ pub struct IdeSurface {
     tree_scroll_handle: UniformListScrollHandle,
     tab_scroll_handle: ScrollHandle,
     search: ProjectSearchState,
-    editor_search: EditorSearchState,
     search_cache: HashMap<String, SearchCacheEntry>,
     search_cache_order: Vec<String>,
     pending_search_queries: BTreeMap<String, String>,
@@ -519,8 +512,6 @@ pub struct IdeSurface {
     delete_confirm: Option<DeleteConfirmState>,
     tree_clipboard: Option<TreeClipboardState>,
     tab_drag: Option<TabDrag>,
-    agent_opt_in_open: bool,
-    agent_opt_in_remember: bool,
     agent_status_menu: Option<AgentStatusMenu>,
     file_format_menu: Option<FileFormatMenu>,
     file_format_bounds: [Option<Bounds<Pixels>>; 2],
@@ -552,6 +543,8 @@ include!("surface/tree_name_input.rs");
 include!("surface/render_root.rs");
 include!("surface/render_tree.rs");
 include!("surface/render_tabs.rs");
+include!("surface/markdown_preview.rs");
+include!("surface/markdown_selection.rs");
 include!("surface/render_agent.rs");
 include!("surface/render_dialogs.rs");
 include!("surface/render_helpers.rs");

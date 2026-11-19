@@ -49,8 +49,323 @@ pub(crate) fn validate_native_plugin_manifest(
     // Permission declarations cover only sensitive data and side effects; safe
     // redacted host projections remain available without declarations.
     normalize_native_plugin_capabilities(&manifest.permissions.capabilities)?;
+    let helper = manifest
+        .contributes
+        .as_ref()
+        .and_then(|value| value.helper.as_ref());
+    let is_helper = manifest
+        .runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.kind == NativePluginRuntimeKind::Helper);
+    if is_helper != helper.is_some() {
+        return Err("Helper runtime and protocol metadata must be declared together".into());
+    }
+    if let Some(definition) = helper {
+        if !matches!(
+            (
+                definition.feature.as_str(),
+                definition.protocol.as_str(),
+                definition.protocol_version
+            ),
+            ("acp", "acp", 1)
+                | ("remote-desktop", "oxideterm-remote-desktop", 1)
+                | ("terminal-transport", "oxideterm-mosh", 1)
+                | ("ssh-authentication", "oxideterm-security-key", 1)
+        ) {
+            return Err("Unsupported helper feature, protocol or version".into());
+        }
+        let mut ordinary = manifest.contributes.clone().unwrap_or_default();
+        ordinary.helper = None;
+        if definition.feature == "remote-desktop" {
+            ordinary.remote_desktop = None;
+        }
+        if definition.feature == "terminal-transport" {
+            ordinary.terminal_transport = None;
+        }
+        if ordinary != NativePluginContributes::default() {
+            return Err("Helper processes cannot declare ordinary plugin contributions".into());
+        }
+        if manifest
+            .engines
+            .as_ref()
+            .and_then(|engines| engines.oxideterm.as_ref())
+            .is_none()
+        {
+            return Err("Helper plugins must declare a host version range".into());
+        }
+    }
+    let runtime_plan = native_runtime_plan_for_manifest(manifest)?;
+    if let Some(connections) = manifest
+        .contributes
+        .as_ref()
+        .and_then(|c| c.connections.as_ref())
+    {
+        if connections.is_empty()
+            || !matches!(runtime_plan, NativePluginRuntimePlan::Process { .. })
+        {
+            return Err(
+                "Connection providers require a process runtime and at least one connection type"
+                    .into(),
+            );
+        }
+        if manifest
+            .engines
+            .as_ref()
+            .and_then(|e| e.oxideterm.as_deref())
+            .is_none()
+        {
+            return Err("Connection providers must declare a host version range".into());
+        }
+        let capabilities =
+            normalize_native_plugin_capabilities(&manifest.permissions.capabilities)?;
+        if !capabilities.iter().any(|c| c == "ui.write") {
+            return Err("Connection providers require ui.write".into());
+        }
+        fn has_password(controls: &[NativePluginDeclarativeUiControl]) -> bool {
+            controls
+                .iter()
+                .any(|c| c.kind == "password" || has_password(&c.children))
+        }
+        if connections.iter().any(|c| {
+            has_password(&c.form.controls)
+                || c.form.sections.iter().any(|s| has_password(&s.controls))
+        }) && !capabilities.iter().any(|c| c == "credentials.raw.read")
+        {
+            return Err("Connection password fields require credentials.raw.read".into());
+        }
+    }
+    if let Some(backgrounds) = manifest
+        .contributes
+        .as_ref()
+        .and_then(|value| value.backgrounds.as_ref())
+    {
+        let mut ordinary = manifest.contributes.clone().unwrap_or_default();
+        ordinary.backgrounds = None;
+        if manifest.runtime.is_some()
+            || manifest.main.is_some()
+            || !manifest.permissions.capabilities.is_empty()
+            || ordinary != NativePluginContributes::default()
+            || backgrounds.is_empty()
+            || manifest
+                .engines
+                .as_ref()
+                .and_then(|engines| engines.oxideterm.as_deref())
+                .is_none()
+        {
+            return Err("Background packs must contain only media declarations".into());
+        }
+        semver::Version::parse(&manifest.version)
+            .map_err(|_| "Background pack version must be semantic")?;
+        let mut names = HashSet::new();
+        for background in backgrounds {
+            validate_plugin_relative_path(background)?;
+            let path = Path::new(background);
+            if background.contains(['\\', ':'])
+                || path
+                    .components()
+                    .any(|component| !matches!(component, std::path::Component::Normal(_)))
+                || !oxideterm_settings::is_supported_background_image(path)
+                || !names.insert(
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().to_ascii_lowercase()),
+                )
+            {
+                return Err("Background pack media must have supported, distinct filenames".into());
+            }
+        }
+    }
+    let terminal = manifest
+        .contributes
+        .as_ref()
+        .and_then(|value| value.terminal_transport.as_ref());
+    let is_terminal = runtime_plan
+        .helper_entry("terminal-transport", "oxideterm-mosh", 1)
+        .is_some();
+    if is_terminal != terminal.is_some() {
+        return Err("Terminal transport runtime and provider must be declared together".into());
+    }
+    if let Some(terminal) = terminal {
+        if terminal.protocol != "mosh" || terminal.protocol_version != 1 {
+            return Err("Unsupported terminal transport plugin protocol".into());
+        }
+        let mut ordinary = manifest.contributes.clone().unwrap_or_default();
+        ordinary.terminal_transport = None;
+        ordinary.helper = None;
+        if ordinary != NativePluginContributes::default() {
+            return Err("Terminal transports cannot declare ordinary plugin contributions".into());
+        }
+        if manifest
+            .engines
+            .as_ref()
+            .and_then(|value| value.oxideterm.as_deref())
+            .is_none()
+        {
+            return Err("Terminal transport plugins must declare a host version range".into());
+        }
+    }
+    let desktop = manifest
+        .contributes
+        .as_ref()
+        .and_then(|value| value.remote_desktop.as_ref());
+    let is_desktop = runtime_plan
+        .helper_entry(
+            "remote-desktop",
+            "oxideterm-remote-desktop",
+            oxideterm_remote_desktop::REMOTE_DESKTOP_PLUGIN_PROTOCOL_VERSION,
+        )
+        .is_some();
+    if is_desktop != desktop.is_some() {
+        return Err("Remote desktop runtime and provider must be declared together".into());
+    }
+    if let Some(desktop) = desktop {
+        if desktop.protocol_version
+            != oxideterm_remote_desktop::REMOTE_DESKTOP_PLUGIN_PROTOCOL_VERSION
+        {
+            return Err("Unsupported remote desktop plugin protocol version".into());
+        }
+        let mut ordinary = manifest.contributes.clone().unwrap_or_default();
+        ordinary.remote_desktop = None;
+        ordinary.helper = None;
+        if ordinary != NativePluginContributes::default() {
+            return Err(
+                "Remote desktop providers cannot declare ordinary plugin contributions".into(),
+            );
+        }
+        if manifest
+            .engines
+            .as_ref()
+            .and_then(|value| value.oxideterm.as_deref())
+            .is_none()
+        {
+            return Err("Remote desktop plugins must declare a host version range".into());
+        }
+    }
+    if runtime_plan.helper_entry("acp", "acp", 1).is_some() {
+        // ACP owns its stdio stream and cannot serve the ordinary plugin protocol.
+        let mut ordinary = manifest.contributes.clone().unwrap_or_default();
+        ordinary.helper = None;
+        if ordinary != NativePluginContributes::default() {
+            return Err("ACP agents cannot declare ordinary plugin contributions".into());
+        }
+        if manifest
+            .engines
+            .as_ref()
+            .and_then(|value| value.oxideterm.as_deref())
+            .is_none()
+        {
+            return Err("ACP plugins must declare a host version range".into());
+        }
+    }
     if let Some(contributes) = &manifest.contributes {
         validate_native_plugin_contributions(contributes)?;
+        // Mirror the runtime registration gates so a manifest that declares a
+        // terminal hook without its capabilities fails at load with a precise
+        // error instead of a generic runtime failure at activation.
+        if let Some(hooks) = &contributes.terminal_hooks {
+            let capabilities =
+                normalize_native_plugin_capabilities(&manifest.permissions.capabilities)?;
+            let has = |capability: &str| capabilities.iter().any(|c| c == capability);
+            if hooks.input_interceptor.unwrap_or(false)
+                && (!has("terminal.content.read") || !has("terminal.write"))
+            {
+                return Err(
+                    "contributes.terminalHooks.inputInterceptor requires the terminal.content.read and terminal.write capabilities"
+                        .into(),
+                );
+            }
+            if hooks.output_processor.unwrap_or(false) && !has("terminal.content.read") {
+                return Err(
+                    "contributes.terminalHooks.outputProcessor requires the terminal.content.read capability"
+                        .into(),
+                );
+            }
+        }
+        if let Some(previews) = &contributes.file_previews {
+            if !manifest
+                .runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.kind == NativePluginRuntimeKind::Process)
+            {
+                return Err("File preview providers require a process runtime".into());
+            }
+            let mut types = HashSet::new();
+            for preview in previews {
+                validate_manifest_text_field("contributes.filePreviews.command", &preview.command)?;
+                if preview.mime_types.is_empty() {
+                    return Err("File preview providers must declare MIME types".into());
+                }
+                for mime in &preview.mime_types {
+                    if !mime.contains('/')
+                        || mime.contains('*')
+                        || mime.chars().any(char::is_whitespace)
+                        || !types.insert(mime)
+                    {
+                        return Err("File preview MIME types must be exact and unique".into());
+                    }
+                }
+            }
+        }
+    }
+    let language = manifest
+        .contributes
+        .as_ref()
+        .and_then(|value| value.language.as_ref());
+    let is_language = manifest
+        .runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.kind == NativePluginRuntimeKind::Language);
+    if is_language != language.is_some() {
+        return Err("Language runtime and language contribution must be declared together".into());
+    }
+    if let Some(language) = language {
+        language.definition.validate()?;
+        validate_language_asset(&language.highlights, &language.highlights_sha256)?;
+        validate_language_asset(
+            &manifest.runtime.as_ref().unwrap().entry,
+            &language.parser_sha256,
+        )?;
+        if language.injections.len() > 8 {
+            return Err("Too many embedded language grammars".into());
+        }
+        let mut ids = HashSet::new();
+        for injection in &language.injections {
+            NativePluginLanguageDefinition {
+                id: injection.id.clone(),
+                grammar_name: injection.grammar_name.clone(),
+                ..Default::default()
+            }
+            .validate()?;
+            if !ids.insert(&injection.id) {
+                return Err("Duplicate embedded language grammar".into());
+            }
+            for (path, checksum) in [
+                (&injection.parser, &injection.parser_sha256),
+                (&injection.highlights, &injection.highlights_sha256),
+                (&injection.query, &injection.query_sha256),
+            ] {
+                validate_language_asset(path, checksum)?;
+            }
+        }
+        if manifest
+            .engines
+            .as_ref()
+            .and_then(|engines| engines.oxideterm.as_deref())
+            .is_none()
+        {
+            return Err("Language plugins must declare a host version range".into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_language_asset(path: &str, checksum: &str) -> Result<(), String> {
+    validate_plugin_relative_path(path)?;
+    if checksum.len() != 64
+        || !checksum
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
+        return Err("Language assets require lowercase SHA-256 checksums".into());
     }
     Ok(())
 }
@@ -58,6 +373,54 @@ pub(crate) fn validate_native_plugin_manifest(
 pub(crate) fn validate_native_plugin_contributions(
     contributes: &NativePluginContributes,
 ) -> Result<(), String> {
+    if let Some(connections) = &contributes.connections {
+        let mut ids = HashSet::new();
+        for connection in connections {
+            validate_manifest_text_field("connections.id", &connection.id)?;
+            validate_manifest_text_field("connections.title", &connection.title)?;
+            validate_manifest_text_field("connections.icon", &connection.icon)?;
+            if !ids.insert(&connection.id) {
+                return Err("Duplicate plugin connection type".into());
+            }
+            validate_native_plugin_declarative_ui_schema(&connection.form)?;
+            fn fields(controls: &[NativePluginDeclarativeUiControl]) -> Result<(), String> {
+                for control in controls {
+                    if control.id.as_ref().is_some_and(|id| id.contains('/')) {
+                        return Err("Connection field IDs cannot contain slashes".into());
+                    }
+                    if !matches!(
+                        control.kind.as_str(),
+                        "text"
+                            | "password"
+                            | "number"
+                            | "checkbox"
+                            | "select"
+                            | "textarea"
+                            | "stack"
+                            | "row"
+                            | "columns"
+                            | "markdown"
+                    ) {
+                        return Err(
+                            "Connection forms accept fields and layout controls only".into()
+                        );
+                    }
+                    fields(&control.children)?;
+                }
+                Ok(())
+            }
+            fields(&connection.form.controls)?;
+            for section in &connection.form.sections {
+                if section.id == "__profile" || section.id.contains('/') {
+                    return Err("Invalid connection form section ID".into());
+                }
+                fields(&section.controls)?;
+            }
+            if let Some(entry) = &connection.terminal_entry {
+                validate_plugin_relative_path(entry)?;
+            }
+        }
+    }
     if let Some(tabs) = &contributes.tabs {
         for tab in tabs {
             validate_manifest_text_field("contributes.tabs.id", &tab.id)?;
@@ -228,6 +591,94 @@ pub(crate) fn validate_native_plugin_contributions(
     if let Some(host_monitors) = &contributes.host_monitors {
         validate_native_plugin_host_monitors(host_monitors)?;
     }
+    if let Some(actions) = &contributes.terminal_toolbar {
+        let mut action_ids = HashSet::new();
+        for action in actions {
+            validate_manifest_text_field("contributes.terminalToolbar.id", &action.id)?;
+            validate_manifest_text_field(
+                "contributes.terminalToolbar.labelKey",
+                &action.label_key,
+            )?;
+            if !action_ids.insert(action.id.as_str()) {
+                return Err(format!(
+                    "Duplicate contributes.terminalToolbar id \"{}\"",
+                    action.id
+                ));
+            }
+            if action.states.is_empty() {
+                return Err(format!(
+                    "Toolbar action \"{}\" requires at least one state",
+                    action.id
+                ));
+            }
+            if let Some(overlay_tab) = &action.overlay_tab {
+                validate_manifest_text_field(
+                    "contributes.terminalToolbar.overlayTab",
+                    overlay_tab,
+                )?;
+            }
+            let mut state_ids = HashSet::new();
+            let mut overlay_states = 0usize;
+            for state in &action.states {
+                validate_manifest_text_field("contributes.terminalToolbar.states.id", &state.id)?;
+                validate_manifest_text_field(
+                    "contributes.terminalToolbar.states.labelKey",
+                    &state.label_key,
+                )?;
+                if !state_ids.insert(state.id.as_str()) {
+                    return Err(format!(
+                        "Duplicate state \"{}\" in toolbar action \"{}\"",
+                        state.id, action.id
+                    ));
+                }
+                if state.overlay {
+                    overlay_states += 1;
+                }
+            }
+            if overlay_states > 1 {
+                return Err(format!(
+                    "Toolbar action \"{}\" declares more than one overlay state",
+                    action.id
+                ));
+            }
+            if overlay_states == 1 {
+                // The host renders the overlay card from a contributed tab's
+                // runtime view, so an anchored state must name an existing tab.
+                let overlay_tab = action.overlay_tab.as_deref().ok_or_else(|| {
+                    format!(
+                        "Toolbar action \"{}\" with an overlay state requires overlayTab",
+                        action.id
+                    )
+                })?;
+                let known_tab = contributes
+                    .tabs
+                    .as_ref()
+                    .is_some_and(|tabs| tabs.iter().any(|tab| tab.id == overlay_tab));
+                if !known_tab {
+                    return Err(format!(
+                        "overlayTab \"{}\" of toolbar action \"{}\" is not a declared tab",
+                        overlay_tab, action.id
+                    ));
+                }
+            }
+            validate_manifest_text_field(
+                "contributes.terminalToolbar.defaultState",
+                &action.default_state,
+            )?;
+            if !state_ids.contains(action.default_state.as_str()) {
+                return Err(format!(
+                    "defaultState \"{}\" of toolbar action \"{}\" is not a declared state",
+                    action.default_state, action.id
+                ));
+            }
+            if let Some(hint_key) = &action.disabled_hint_key {
+                validate_manifest_text_field(
+                    "contributes.terminalToolbar.disabledHintKey",
+                    hint_key,
+                )?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -344,9 +795,10 @@ pub(crate) fn validate_runtime_entry_exists(
     runtime_plan: &NativePluginRuntimePlan,
 ) -> Result<(), String> {
     let entry = match runtime_plan {
-        NativePluginRuntimePlan::Wasm { entry } | NativePluginRuntimePlan::Process { entry } => {
-            entry
-        }
+        NativePluginRuntimePlan::Wasm { entry }
+        | NativePluginRuntimePlan::Process { entry }
+        | NativePluginRuntimePlan::Helper { entry, .. }
+        | NativePluginRuntimePlan::Language { entry } => entry,
         NativePluginRuntimePlan::ManifestOnly
         | NativePluginRuntimePlan::UnsupportedLegacyJs { .. } => return Ok(()),
     };
@@ -529,7 +981,7 @@ pub(crate) fn runtime_declarative_ui_schema(
         .map_err(|error| format!("Runtime declarative UI schema is invalid: {error}"))
 }
 
-pub(crate) fn validate_native_plugin_declarative_ui_schema(
+pub fn validate_native_plugin_declarative_ui_schema(
     schema: &NativePluginDeclarativeUiSchema,
 ) -> Result<(), String> {
     let encoded_size = serde_json::to_vec(schema)
@@ -696,6 +1148,54 @@ pub(crate) fn validate_native_plugin_declarative_controls(
 fn validate_native_plugin_declarative_control_options(
     control: &NativePluginDeclarativeUiControl,
 ) -> Result<(), String> {
+    if (control.kind == "textarea" || control.selectable)
+        && control
+            .value
+            .as_ref()
+            .is_some_and(|value| !value.is_null() && !value.is_string())
+    {
+        return Err("Textarea and selectable table values must be strings or null".to_string());
+    }
+    if control.selectable
+        && (control.kind != "table"
+            || control.id.as_deref().is_none_or(str::is_empty)
+            || control.row_key.is_none())
+    {
+        return Err("Selectable tables require id and rowKey".to_string());
+    }
+    if let Some(key) = &control.row_key {
+        if !matches!(control.kind.as_str(), "table" | "list") || key.is_empty() {
+            return Err("rowKey requires a table or list and a nonempty field name".to_string());
+        }
+        let mut keys = HashSet::new();
+        for row in control.rows.iter().flatten() {
+            let Some(id) = row
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+            else {
+                return Err("Every keyed row requires a nonempty string identity".to_string());
+            };
+            if !keys.insert(id) {
+                return Err("Duplicate table or list row identity".to_string());
+            }
+        }
+    }
+    if control.kind == "textWorkbench" {
+        let options = control
+            .options
+            .as_ref()
+            .filter(|options| !options.is_empty())
+            .ok_or("Text workbench requires tools")?;
+        for option in options {
+            let command = option
+                .value
+                .get("command")
+                .and_then(Value::as_str)
+                .ok_or("Text workbench tool requires a command")?;
+            validate_manifest_text_field("textWorkbench.command", command)?;
+        }
+    }
     if let (Some(min), Some(max)) = (control.min, control.max)
         && max < min
     {
@@ -768,7 +1268,10 @@ fn validate_native_plugin_declarative_control_options(
         ));
     }
     if !control.children.is_empty()
-        && !matches!(control.kind.as_str(), "stack" | "row" | "card" | "toolbar")
+        && !matches!(
+            control.kind.as_str(),
+            "stack" | "row" | "columns" | "actionRow" | "card" | "toolbar"
+        )
     {
         return Err(format!(
             "Runtime declarative UI control kind \"{}\" cannot contain children",
@@ -793,6 +1296,8 @@ pub(crate) fn native_plugin_declarative_control_requires_id(kind: &str) -> bool 
     matches!(
         kind,
         "text"
+            | "textarea"
+            | "textWorkbench"
             | "password"
             | "number"
             | "checkbox"
@@ -834,6 +1339,8 @@ pub(crate) fn runtime_context_menu_items(
         validate_manifest_text_field("runtime.contextMenu.items.label", &label)?;
         parsed.push(NativePluginRuntimeContextMenuItem {
             label,
+            tab_id: runtime_metadata_string(item, "tabId"),
+            control_id: runtime_metadata_string(item, "controlId"),
             icon: runtime_metadata_string(item, "icon"),
             // Tauri allowed a render-time `when()` predicate. Native cannot run
             // arbitrary plugin code while painting a menu, so runtime plugins
@@ -1016,7 +1523,44 @@ pub fn native_runtime_plan_for_manifest(
             NativePluginRuntimeKind::Process => NativePluginRuntimePlan::Process {
                 entry: runtime.entry.clone(),
             },
+            // Published manifest kinds normalize into the same feature-owned runtime.
+            NativePluginRuntimeKind::Acp => NativePluginRuntimePlan::Helper {
+                entry: runtime.entry.clone(),
+                definition: NativePluginHelperDef {
+                    feature: "acp".into(),
+                    protocol: "acp".into(),
+                    protocol_version: 1,
+                },
+            },
+            NativePluginRuntimeKind::RemoteDesktop => NativePluginRuntimePlan::Helper {
+                entry: runtime.entry.clone(),
+                definition: NativePluginHelperDef {
+                    feature: "remote-desktop".into(),
+                    protocol: "oxideterm-remote-desktop".into(),
+                    protocol_version:
+                        oxideterm_remote_desktop::REMOTE_DESKTOP_PLUGIN_PROTOCOL_VERSION,
+                },
+            },
+            NativePluginRuntimeKind::TerminalTransport => NativePluginRuntimePlan::Helper {
+                entry: runtime.entry.clone(),
+                definition: NativePluginHelperDef {
+                    feature: "terminal-transport".into(),
+                    protocol: "oxideterm-mosh".into(),
+                    protocol_version: 1,
+                },
+            },
             NativePluginRuntimeKind::ManifestOnly => NativePluginRuntimePlan::ManifestOnly,
+            NativePluginRuntimeKind::Helper => NativePluginRuntimePlan::Helper {
+                entry: runtime.entry.clone(),
+                definition: manifest
+                    .contributes
+                    .as_ref()
+                    .and_then(|contributes| contributes.helper.clone())
+                    .ok_or("Helper runtime requires protocol metadata")?,
+            },
+            NativePluginRuntimeKind::Language => NativePluginRuntimePlan::Language {
+                entry: runtime.entry.clone(),
+            },
         });
     }
 
@@ -1047,9 +1591,13 @@ pub fn native_plugin_state_for(
     }
 
     match runtime_plan {
-        NativePluginRuntimePlan::ManifestOnly => NativePluginState::ReadyManifestOnly,
+        NativePluginRuntimePlan::ManifestOnly | NativePluginRuntimePlan::Language { .. } => {
+            NativePluginState::ReadyManifestOnly
+        }
         NativePluginRuntimePlan::Wasm { .. } => NativePluginState::ReadyWasm,
-        NativePluginRuntimePlan::Process { .. } => NativePluginState::ReadyProcess,
+        NativePluginRuntimePlan::Process { .. } | NativePluginRuntimePlan::Helper { .. } => {
+            NativePluginState::ReadyProcess
+        }
         NativePluginRuntimePlan::UnsupportedLegacyJs { .. } => {
             NativePluginState::UnsupportedLegacyJs
         }
@@ -1063,6 +1611,9 @@ pub fn native_plugin_state_for_manifest(
     runtime_plan: &NativePluginRuntimePlan,
     config: &NativePluginConfigEntry,
 ) -> NativePluginState {
+    if validate_native_plugin_host(manifest).is_err() {
+        return NativePluginState::Error;
+    }
     let state = native_plugin_state_for(runtime_plan, config);
     if matches!(
         state,
@@ -1079,8 +1630,16 @@ pub fn native_plugin_state_for_manifest(
 pub fn native_runtime_kind_label(runtime_plan: &NativePluginRuntimePlan) -> &'static str {
     match runtime_plan {
         NativePluginRuntimePlan::ManifestOnly => "manifest-only",
+        NativePluginRuntimePlan::Language { .. } => "language",
         NativePluginRuntimePlan::Wasm { .. } => "wasm",
         NativePluginRuntimePlan::Process { .. } => "process",
+        // Permission approvals retain their published feature boundaries after normalization.
+        NativePluginRuntimePlan::Helper { definition, .. } => match definition.feature.as_str() {
+            "acp" => "acp",
+            "remote-desktop" => "remote-desktop",
+            "terminal-transport" => "terminal-transport",
+            _ => "helper",
+        },
         NativePluginRuntimePlan::UnsupportedLegacyJs { .. } => "legacy-js",
     }
 }

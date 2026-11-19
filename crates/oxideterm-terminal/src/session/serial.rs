@@ -18,6 +18,9 @@ pub enum SerialFlowControl {
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SerialSessionConfig {
     pub port_path: String,
+    /// Local gate that must succeed before the port opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_connect_command: Option<String>,
     pub baud_rate: u32,
     pub data_bits: u8,
     pub stop_bits: u8,
@@ -153,6 +156,11 @@ pub fn serial_list_ports() -> Result<Vec<SerialPortInfo>, SerialError> {
 }
 
 pub struct SerialSession {
+    audit: Option<oxideterm_audit::AuditContext>,
+    recording_sink: Option<oxideterm_audit::RecordingSink>,
+    recording_pending: Option<crate::recording_output::RecordingOutput>,
+    connect_audit: Option<oxideterm_audit::AuditOperation>,
+    connected: bool,
     config: SerialSessionConfig,
     term: Arc<FairMutex<Term<LocalEventListener>>>,
     parser: Processor,
@@ -163,11 +171,12 @@ pub struct SerialSession {
     lifecycle: TerminalLifecycle,
     command_tx: crossbeam_channel::Sender<SerialCommand>,
     worker_handle: Option<std::thread::JoinHandle<()>>,
+    connecting: tokio_util::sync::CancellationToken,
     port_reservation: Option<SerialPortReservation>,
     title: Option<String>,
     graphics_ingress: GraphicsIngress,
     graphics: TerminalGraphicsState,
-    graphics_alt_screen_active: bool,
+    palette: TerminalPalette,
     output_queue: VecDeque<crate::backpressure::ByteBoundedItem<SerialWorkerEvent>>,
     magic_scan: MagicScanWindow,
     encoding: TerminalEncoding,
@@ -180,7 +189,7 @@ pub struct SerialSession {
     modem_consumer: ModemConsumer,
     shell_integration: TerminalShellIntegration,
     serial_console_ingress: SerialConsoleIngress,
-    serial_line_ending_ingress: SerialLineEndingIngress,
+    line_ending_ingress: LineEndingIngress,
     control_state: SerialControlState,
     runtime_options: SerialRuntimeOptions,
     hexdump_offset: u64,
@@ -222,104 +231,62 @@ const ESC_BYTE: u8 = 0x1b;
 const SERIAL_STRING_CONTROL_MARKER: &[u8] = b"?";
 
 #[derive(Debug, Default)]
-struct SerialConsoleIngress {
-    pending_escape: bool,
+enum SerialEscapePrefix {
+    #[default]
+    None,
+    Escape,
+    Osc,
 }
 
 #[derive(Debug, Default)]
-struct SerialLineEndingIngress {
-    previous_was_carriage_return: bool,
-}
-
-impl SerialLineEndingIngress {
-    fn normalize(&mut self, bytes: &[u8], line_ending: SerialLineEnding) -> Vec<u8> {
-        if matches!(line_ending, SerialLineEnding::None) {
-            self.previous_was_carriage_return = false;
-            return bytes.to_vec();
-        }
-
-        let replacement = serial_line_ending_bytes(line_ending);
-        let mut normalized = Vec::with_capacity(bytes.len() + 4);
-        for &byte in bytes {
-            match byte {
-                b'\r' => {
-                    normalized.extend_from_slice(replacement);
-                    self.previous_was_carriage_return = true;
-                }
-                b'\n' if self.previous_was_carriage_return => {
-                    // The preceding CR already emitted one normalized line ending.
-                    self.previous_was_carriage_return = false;
-                }
-                b'\n' => {
-                    normalized.extend_from_slice(replacement);
-                    self.previous_was_carriage_return = false;
-                }
-                _ => {
-                    normalized.push(byte);
-                    self.previous_was_carriage_return = false;
-                }
-            }
-        }
-        normalized
-    }
-
-    fn reset(&mut self) {
-        self.previous_was_carriage_return = false;
-    }
+pub(crate) struct SerialConsoleIngress {
+    pending_prefix: SerialEscapePrefix,
 }
 
 impl SerialConsoleIngress {
-    fn filter(&mut self, bytes: &[u8]) -> Vec<u8> {
-        if bytes.is_empty() {
-            return Vec::new();
-        }
-
+    pub(crate) fn filter(&mut self, bytes: &[u8]) -> Vec<u8> {
         let mut filtered = Vec::with_capacity(bytes.len());
-        let mut index = 0;
-        if self.pending_escape {
-            self.pending_escape = false;
-            append_serial_escape_pair(&mut filtered, bytes[0]);
-            index = 1;
-        }
-
-        while index < bytes.len() {
-            let byte = bytes[index];
-            if byte != ESC_BYTE {
-                filtered.push(byte);
-                index += 1;
-                continue;
+        for &byte in bytes {
+            match std::mem::take(&mut self.pending_prefix) {
+                SerialEscapePrefix::Escape => {
+                    match byte {
+                        // Wait for the OSC selector even when serial reads split the prefix.
+                        b']' => self.pending_prefix = SerialEscapePrefix::Osc,
+                        b'P' | b'_' | b'^' | b'X' => {
+                            filtered.extend_from_slice(SERIAL_STRING_CONTROL_MARKER);
+                        }
+                        _ => filtered.extend_from_slice(&[ESC_BYTE, byte]),
+                    }
+                    continue;
+                }
+                SerialEscapePrefix::Osc => {
+                    // Numeric (or omitted) selectors belong to the terminal parser.
+                    // Escaping them exposes shell markers and working-directory URIs as text.
+                    if byte.is_ascii_digit() || byte == b';' {
+                        filtered.extend_from_slice(&[ESC_BYTE, b']', byte]);
+                        continue;
+                    }
+                    // Non-OSC boot noise must not start an unterminated string that
+                    // hides subsequent console output. Process a new ESC normally.
+                    filtered.extend_from_slice(SERIAL_STRING_CONTROL_MARKER);
+                }
+                SerialEscapePrefix::None => {}
             }
-
-            let Some(next) = bytes.get(index + 1).copied() else {
-                // Serial reads can split an escape sequence across chunks.
-                self.pending_escape = true;
-                break;
-            };
-            append_serial_escape_pair(&mut filtered, next);
-            index += 2;
+            if byte == ESC_BYTE {
+                self.pending_prefix = SerialEscapePrefix::Escape;
+            } else {
+                filtered.push(byte);
+            }
         }
 
         filtered
     }
 }
 
-fn append_serial_escape_pair(output: &mut Vec<u8>, next: u8) {
-    match next {
-        // Raw serial boot noise can contain unterminated terminal string controls.
-        // Passing them to the VTE parser can hide every later printable byte.
-        b']' | b'P' | b'_' | b'^' | b'X' => {
-            output.extend_from_slice(SERIAL_STRING_CONTROL_MARKER)
-        }
-        _ => {
-            output.push(ESC_BYTE);
-            output.push(next);
-        }
-    }
-}
-
 impl SerialSession {
     pub fn new(
         config: SerialSessionConfig,
+        audit: Option<oxideterm_audit::AuditContext>,
         cols: usize,
         rows: usize,
         graphics_options: GraphicsOptions,
@@ -338,6 +305,7 @@ impl SerialSession {
             cell_height: resize.cell_height,
         };
         let (listener, event_rx) = local_event_channel();
+        let recording_activity = listener.activity_sender();
         let (worker_tx, worker_rx) = crate::backpressure::byte_bounded_channel_with_activity(
             crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
             listener.activity_sender(),
@@ -349,8 +317,10 @@ impl SerialSession {
         // Tauri owns serial handles in a registry; native mirrors that by
         // reserving the normalized port for the lifetime of this backend.
         let worker_config = config.clone();
+        let connecting = tokio_util::sync::CancellationToken::new();
+        let cancelled = connecting.clone();
         let worker_handle = std::thread::spawn(move || {
-            run_serial_worker(worker_config, command_rx, worker_tx);
+            run_serial_worker(worker_config, command_rx, worker_tx, cancelled);
         });
 
         let mut serial_graphics_options = graphics_options;
@@ -359,7 +329,46 @@ impl SerialSession {
         serial_graphics_options.enabled = false;
 
         let runtime_options = config.runtime_options;
+        let connect_audit = Some(oxideterm_audit::AuditOperation::in_context(
+            audit.as_ref(),
+            oxideterm_audit::AuditCategory::Connection,
+            "serial_connect",
+            Some(&format!(
+                "baud={} data_bits={} stop_bits={} parity={:?} flow={:?}",
+                config.baud_rate,
+                config.data_bits,
+                config.stop_bits,
+                config.parity,
+                config.flow_control
+            )),
+        ));
+        let recording_sink = audit
+            .as_ref()
+            .map(oxideterm_audit::AuditContext::recording_sink);
+        // Only configured device flow control can propagate a recording pause.
+        // With no flow control, preserve live reads and report recording gaps.
+        if let Some(sink) = &recording_sink {
+            sink.set_wake_callback(Arc::new(move || recording_activity.notify()));
+        }
+        let recording_pending = recording_sink
+            .as_ref()
+            .filter(|_| config.flow_control != SerialFlowControl::None)
+            .map(|sink| {
+                let mut pending = crate::recording_output::RecordingOutput::new(sink.clone());
+                pending.resize(resize.cols as u16, resize.rows as u16);
+                pending
+            });
+        if recording_pending.is_none() {
+            if let Some(sink) = &recording_sink {
+                sink.resize(resize.cols as u16, resize.rows as u16);
+            }
+        }
         Ok(Self {
+            audit,
+            recording_sink,
+            recording_pending,
+            connect_audit,
+            connected: false,
             config,
             term,
             parser: Processor::new(),
@@ -370,11 +379,12 @@ impl SerialSession {
             lifecycle: TerminalLifecycle::Running,
             command_tx,
             worker_handle: Some(worker_handle),
+            connecting,
             port_reservation: Some(port_reservation),
             title: None,
             graphics_ingress: GraphicsIngress::new(serial_graphics_options),
             graphics: TerminalGraphicsState::default(),
-            graphics_alt_screen_active: false,
+            palette: TerminalPalette::default(),
             output_queue: VecDeque::new(),
             magic_scan: MagicScanWindow::default(),
             encoding,
@@ -387,7 +397,7 @@ impl SerialSession {
             modem_consumer: ModemConsumer::new(),
             shell_integration: TerminalShellIntegration::default(),
             serial_console_ingress: SerialConsoleIngress::default(),
-            serial_line_ending_ingress: SerialLineEndingIngress::default(),
+            line_ending_ingress: LineEndingIngress::default(),
             control_state: SerialControlState::default(),
             runtime_options,
             hexdump_offset: 0,
@@ -396,6 +406,29 @@ impl SerialSession {
 
     fn title_text(&self) -> String {
         self.config.title_text()
+    }
+
+    fn audit_exit(&mut self, outcome: oxideterm_audit::AuditOutcome) {
+        if let Some(operation) = self.connect_audit.take() {
+            operation.finish(
+                outcome,
+                oxideterm_audit::AuditEvidence::Lifecycle,
+                None,
+                None,
+            );
+        } else if self.connected {
+            if let Some(context) = &self.audit {
+                context.observe(
+                    oxideterm_audit::AuditCategory::Connection,
+                    "serial_disconnect",
+                    None,
+                    outcome,
+                    oxideterm_audit::AuditEvidence::Lifecycle,
+                    oxideterm_audit::AuditAuthorization::NotRequired,
+                );
+            }
+            self.connected = false;
+        }
     }
 
     fn release_port_reservation(&mut self) {
@@ -411,6 +444,14 @@ impl SerialSession {
         let started = Instant::now();
         let mut report = TerminalDrainReport::default();
         loop {
+            if self
+                .recording_pending
+                .as_mut()
+                .is_some_and(|pending| !pending.flush())
+            {
+                break;
+            }
+
             if budget.time_exhausted(started)
                 || report.drained_bytes >= budget.max_bytes
                 || report.events_drained >= budget.max_events
@@ -420,27 +461,21 @@ impl SerialSession {
                 break;
             }
 
-            if let Some(event) = self.output_queue.pop_front() {
-                let SerialWorkerEvent::Output(bytes) = event.into_inner() else {
-                    unreachable!("only output events enter the local drain queue");
-                };
-                report.events_drained += 1;
-                let processing_started = budget.collect_performance_metrics.then(Instant::now);
-                self.feed_transport_output(&bytes);
-                report.record_data_chunk(
-                    bytes.len(),
-                    processing_started.map_or(Duration::ZERO, |started| started.elapsed()),
-                );
-                report.mark_changed();
-                continue;
-            }
-
-            let event = match self.worker_rx.try_recv() {
+            let event = match self
+                .output_queue
+                .pop_front()
+                .map(Ok)
+                .unwrap_or_else(|| self.worker_rx.try_recv())
+            {
                 Ok(event) => event,
                 Err(crossbeam_channel::TryRecvError::Empty) => break,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     self.release_port_reservation();
                     if self.lifecycle.is_running() {
+                        if let Some(sink) = &self.recording_sink {
+                            sink.interrupt();
+                        }
+                        self.audit_exit(oxideterm_audit::AuditOutcome::Interrupted);
                         self.lifecycle = TerminalLifecycle::Exited(None);
                         self.pending_events.push(TerminalEvent::ChildExited(None));
                         report.mark_changed();
@@ -457,8 +492,32 @@ impl SerialSession {
                 break;
             }
 
+            if matches!(event.value(), SerialWorkerEvent::Closed) {
+                let tail = self.modem_consumer.flush_pending_plain_output();
+                if !tail.is_empty() {
+                    self.handle_modem_consumer_events(tail);
+                    report.mark_changed();
+                }
+                if self
+                    .recording_pending
+                    .as_mut()
+                    .is_some_and(|pending| !pending.flush())
+                {
+                    self.output_queue.push_front(event);
+                    break;
+                }
+            }
             match event.into_inner() {
                 SerialWorkerEvent::Connected => {
+                    self.connected = true;
+                    if let Some(operation) = self.connect_audit.take() {
+                        operation.finish(
+                            oxideterm_audit::AuditOutcome::Succeeded,
+                            oxideterm_audit::AuditEvidence::Protocol,
+                            None,
+                            None,
+                        );
+                    }
                     self.title = Some(self.title_text());
                     self.pending_events
                         .push(TerminalEvent::TitleChanged(self.title_text()));
@@ -476,6 +535,10 @@ impl SerialSession {
                     report.mark_changed();
                 }
                 SerialWorkerEvent::Failed(error) => {
+                    if let Some(sink) = &self.recording_sink {
+                        sink.interrupt();
+                    }
+                    self.audit_exit(oxideterm_audit::AuditOutcome::Failed);
                     self.lifecycle = TerminalLifecycle::Exited(None);
                     self.release_port_reservation();
                     self.feed_utf8_terminal_output(
@@ -489,6 +552,10 @@ impl SerialSession {
                 SerialWorkerEvent::Closed => {
                     self.release_port_reservation();
                     if self.lifecycle.is_running() {
+                        if let Some(sink) = &self.recording_sink {
+                            sink.close();
+                        }
+                        self.audit_exit(oxideterm_audit::AuditOutcome::Succeeded);
                         self.lifecycle = TerminalLifecycle::Exited(None);
                         self.pending_events.push(TerminalEvent::ChildExited(None));
                         report.mark_changed();
@@ -503,16 +570,16 @@ impl SerialSession {
         report
     }
 
-    fn feed_transport_output(&mut self, bytes: &[u8]) {
-        let events = self.modem_consumer.process_server_output(bytes);
-        self.handle_modem_consumer_events(events);
-    }
-
-    fn feed_plain_transport_output(&mut self, bytes: &[u8]) {
+    raw_stream_inherent_methods!();
+    fn feed_display_output(&mut self, bytes: &[u8], remote_output: bool) {
         // Modem framing is defined on raw serial bytes, before display plugins.
         let processed_output = apply_terminal_output_processor(&self.output_processor, bytes);
         let bytes = processed_output.as_ref();
-        let terminal_bytes = self.prepare_display_output(bytes);
+        let terminal_bytes = if remote_output {
+            self.prepare_display_output(bytes)
+        } else {
+            self.prepare_local_display_output(bytes)
+        };
         if terminal_bytes.is_empty() {
             return;
         }
@@ -527,6 +594,7 @@ impl SerialSession {
             cell_width: self.resize.cell_width,
             cell_height: self.resize.cell_height,
         };
+        self.graphics_ingress.attach_grid(term.graphics_events());
         let cursor = Cell::new(graphics_cursor_from_term(&term, size));
         let mut protocol_responses = Vec::new();
         self.graphics_ingress.advance_ordered(
@@ -543,7 +611,13 @@ impl SerialSession {
                                 .push(TerminalEvent::TriggerMatched(matched));
                         });
                     }
-                    if self.output_events_enabled {
+                    let record_output = remote_output
+                        && (self.output_events_enabled
+                            || self
+                                .recording_sink
+                                .as_ref()
+                                .is_some_and(oxideterm_audit::RecordingSink::is_enabled));
+                    if record_output {
                         // Apply the same private-OSC recording boundary as PTY sessions.
                         let (_, recordable) = self.shell_integration.advance_with_recording(
                             &mut self.parser,
@@ -552,7 +626,14 @@ impl SerialSession {
                             |event| self.pending_events.push(event),
                         );
                         if !recordable.is_empty() {
-                            self.pending_events.push(TerminalEvent::Output(recordable));
+                            if let Some(pending) = &mut self.recording_pending {
+                                pending.output(&recordable);
+                            } else if let Some(sink) = &self.recording_sink {
+                                sink.record_output(&recordable);
+                            }
+                            if self.output_events_enabled {
+                                self.pending_events.push(TerminalEvent::Output(recordable));
+                            }
                         }
                     } else {
                         self.shell_integration.advance(
@@ -562,11 +643,11 @@ impl SerialSession {
                             |event| self.pending_events.push(event),
                         );
                     }
-                    self.graphics
-                        .clear_for_alt_screen_transition(&term, &mut self.graphics_alt_screen_active);
                     cursor.set(graphics_cursor_from_term(&term, size));
                 }
                 TerminalGraphicsSegment::Event(event) => {
+                    apply_graphics_terminal_event(&mut term, &event);
+                    cursor.set(graphics_cursor_from_term(&term, size));
                     if let Some(response) = self.graphics.handle_event(event) {
                         protocol_responses.push(response);
                     }
@@ -579,216 +660,19 @@ impl SerialSession {
             let _ = self.write_protocol_bytes(&response);
         }
     }
+}
 
-    fn flush_modem_server_writes(&mut self) -> bool {
-        let Some(transfer) = self.modem_consumer.active_transfer_input() else {
-            return false;
-        };
-        let mut changed = false;
-        while let Some(bytes) = transfer.take_server_write() {
-            let byte_len = bytes.len();
-            if self.write_protocol_bytes(&bytes).is_ok() {
-                transfer.complete_server_write(byte_len);
-                changed = true;
-            } else {
-                transfer.restore_server_write(bytes);
-                break;
-            }
-        }
-        changed
-    }
-
-    fn handle_modem_consumer_events(&mut self, events: Vec<ModemConsumerEvent>) {
-        for event in events {
-            match event {
-                ModemConsumerEvent::WriteTerminal(bytes) => self.feed_plain_transport_output(&bytes),
-                ModemConsumerEvent::SendServer(bytes) => {
-                    let _ = self.write_protocol_bytes(&bytes);
-                }
-                ModemConsumerEvent::TransferStarted(request) => {
-                    if let Some(transfer) = self.modem_consumer.active_transfer().cloned() {
-                        self.pending_events
-                            .push(TerminalEvent::ModemTransferPrompt { request, transfer });
-                    }
-                }
-                ModemConsumerEvent::TransferDataQueued => {}
-                ModemConsumerEvent::TransferCancelRequested => {}
-            }
-        }
-    }
-
-    fn flush_buffered_modem_output(&mut self) -> bool {
-        // The serial session owns the undecided bytes and releases them at the
-        // maintenance deadline or when the device can no longer send a suffix.
-        let events = if self.lifecycle.is_running() {
-            self.modem_consumer.flush_expired_plain_output()
-        } else {
-            self.modem_consumer.flush_pending_plain_output()
-        };
-        let changed = !events.is_empty();
-        self.handle_modem_consumer_events(events);
-        changed
-    }
-
-    fn prepare_display_output(&mut self, bytes: &[u8]) -> Vec<u8> {
-        match self.runtime_options.display_mode {
-            SerialDisplayMode::Text => {
-                let normalized = self
-                    .serial_line_ending_ingress
-                    .normalize(bytes, self.runtime_options.output_line_ending);
-                self.serial_console_ingress.filter(&normalized)
-            }
-            SerialDisplayMode::Hex => {
-                format_serial_hexdump(bytes, &mut self.hexdump_offset, false)
-            }
-            SerialDisplayMode::Mixed => {
-                format_serial_hexdump(bytes, &mut self.hexdump_offset, true)
-            }
-        }
-    }
-
-    fn feed_utf8_terminal_output(&mut self, bytes: &[u8]) {
-        self.push_output_event(bytes);
-        let mut term = self.term.lock();
-        self.shell_integration
-            .advance(&mut self.parser, &mut *term, bytes, |event| {
-                self.pending_events.push(event);
-            });
-    }
-
-    fn push_output_event(&mut self, bytes: &[u8]) {
-        if self.output_events_enabled && !bytes.is_empty() {
-            // File consumers are opt-in, so keep this allocation off the normal rendering path.
-            self.pending_events.push(TerminalEvent::Output(bytes.to_vec()));
-        }
-    }
-
-    fn handle_alacritty_event(&mut self, event: AlacEvent) -> bool {
-        match event {
-            AlacEvent::Title(title) => {
-                self.title = Some(title.clone());
-                self.pending_events.push(TerminalEvent::TitleChanged(title));
-                false
-            }
-            AlacEvent::ResetTitle => {
-                self.title = Some(self.title_text());
-                self.pending_events
-                    .push(TerminalEvent::TitleChanged(self.title_text()));
-                false
-            }
-            AlacEvent::Bell => {
-                self.pending_events.push(TerminalEvent::Bell);
-                false
-            }
-            AlacEvent::Wakeup | AlacEvent::MouseCursorDirty => {
-                self.pending_events.push(TerminalEvent::Wakeup);
-                true
-            }
-            AlacEvent::CursorBlinkingChange => {
-                let blinking = self.term.lock().cursor_style().blinking;
-                self.pending_events
-                    .push(TerminalEvent::BlinkChanged(blinking));
-                true
-            }
-            AlacEvent::PtyWrite(text) => {
-                let _ = self.write_protocol_bytes(text.as_bytes());
-                false
-            }
-            AlacEvent::ClipboardStore(_, text) => {
-                self.pending_events.push(TerminalEvent::ClipboardStore(text));
-                false
-            }
-            AlacEvent::ClipboardLoad(_, formatter) => {
-                self.pending_events
-                    .push(TerminalEvent::ClipboardLoad(formatter));
-                false
-            }
-            AlacEvent::ColorRequest(_, _) | AlacEvent::TextAreaSizeRequest(_) => false,
-            AlacEvent::ChildExit(_) | AlacEvent::Exit => false,
-        }
-    }
-
-    fn encode_user_input(&self, bytes: &[u8]) -> Result<Vec<u8>> {
-        match self.runtime_options.send_mode {
-            SerialSendMode::Text => Ok(encode_serial_text_input(
-                bytes,
-                self.runtime_options.line_ending,
-            )),
-            SerialSendMode::Hex => parse_serial_hex_input(bytes),
-        }
+impl Drop for SerialSession {
+    fn drop(&mut self) {
+        // The backend joins its dedicated port worker before releasing the device reservation.
+        self.shutdown();
     }
 }
 
 impl TerminalSessionBackend for SerialSession {
+    raw_stream_backend_methods!();
     fn kind(&self) -> TerminalSessionKind {
         TerminalSessionKind::Serial
-    }
-
-    fn title(&self) -> Option<String> {
-        Some(self.title.clone().unwrap_or_else(|| self.title_text()))
-    }
-
-    fn lifecycle(&self) -> TerminalLifecycle {
-        self.lifecycle.clone()
-    }
-
-    fn process_info(&self) -> TerminalProcessInfo {
-        TerminalProcessInfo::default()
-    }
-
-    fn refresh_process_info(&mut self) {}
-
-    fn read_pending(&mut self) -> bool {
-        self.read_pending_with_budget(TerminalDrainBudget::unlimited())
-            .changed
-    }
-
-    fn read_pending_with_budget(&mut self, budget: TerminalDrainBudget) -> TerminalDrainReport {
-        let started = Instant::now();
-        let mut report = self.drain_worker_events_with_budget(budget);
-        if self.flush_buffered_modem_output() {
-            report.mark_changed();
-        }
-        if self.flush_modem_server_writes() {
-            report.mark_changed();
-        }
-        while report.events_drained < budget.max_events && !budget.time_exhausted(started) {
-            let Ok(event) = self.event_rx.try_recv() else {
-                break;
-            };
-            report.events_drained += 1;
-            if self.handle_alacritty_event(event) {
-                report.mark_changed();
-            }
-        }
-        if (report.events_drained >= budget.max_events || budget.time_exhausted(started))
-            && !self.event_rx.is_empty()
-        {
-            report.budget_exhausted = true;
-        }
-        report.drain_duration = started.elapsed();
-        report
-    }
-
-    fn pending_output_flush_delay(&self) -> Option<Duration> {
-        self.modem_consumer.pending_plain_output_delay()
-    }
-
-    fn activity_receiver(&self) -> TerminalActivityReceiver {
-        self.event_rx.activity_receiver()
-    }
-
-    fn take_events(&mut self) -> Vec<TerminalEvent> {
-        std::mem::take(&mut self.pending_events)
-    }
-
-    fn write_input(&mut self, bytes: &[u8]) -> Result<()> {
-        let encoded = self.encode_user_input(bytes)?;
-        self.write_protocol_bytes(&encoded)?;
-        if self.runtime_options.local_echo {
-            self.feed_plain_transport_output(&encoded);
-        }
-        Ok(())
     }
 
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
@@ -800,57 +684,13 @@ impl TerminalSessionBackend for SerialSession {
         Ok(())
     }
 
-    fn write_text(&mut self, text: &str) -> Result<()> {
-        let encoded = self.input_encoder.encode_text(text);
-        self.write_input(encoded.as_ref())
-    }
-
-    fn paste_text(&mut self, text: &str) -> Result<()> {
-        let bytes = self
-            .input_encoder
-            .encode_paste(text, self.mode().contains(TermMode::BRACKETED_PASTE));
-        self.write_input(&bytes)
-    }
-
-    fn set_encoding(&mut self, encoding: TerminalEncoding) {
-        if self.encoding == encoding {
-            return;
-        }
-        self.encoding = encoding;
-        self.output_decoder.set_encoding(encoding);
-        self.output_decoder.reset();
-        self.input_encoder.set_encoding(encoding);
-        self.encoding_detector.set_encoding(encoding);
-    }
-
-    fn set_output_processor(&mut self, processor: Option<TerminalOutputProcessor>) {
-        self.output_processor = processor;
-        self.output_decoder.reset();
-        self.encoding_detector.set_encoding(self.encoding);
-    }
-
-    fn set_output_events_enabled(&mut self, enabled: bool) {
-        self.output_events_enabled = enabled;
-    }
-
-    fn set_trigger_rules(
-        &mut self,
-        rules: Option<Arc<oxideterm_terminal_triggers::CompiledTriggerSet>>,
-    ) {
-        self.trigger_stream = rules.map(oxideterm_terminal_triggers::TerminalTriggerStream::new);
-    }
-
-    fn serial_runtime_options(&self) -> Option<SerialRuntimeOptions> {
-        Some(self.runtime_options)
-    }
-
     fn set_serial_runtime_options(&mut self, options: SerialRuntimeOptions) -> Result<()> {
         if self.runtime_options.display_mode != options.display_mode
             || self.runtime_options.output_line_ending != options.output_line_ending
         {
             // Presentation changes apply only to future bytes, so no partial stream state may leak.
             self.hexdump_offset = 0;
-            self.serial_line_ending_ingress.reset();
+            self.line_ending_ingress.reset();
         }
         self.runtime_options = options;
         Ok(())
@@ -860,13 +700,9 @@ impl TerminalSessionBackend for SerialSession {
         Some(self.control_state)
     }
 
-    fn set_serial_control_line(
-        &mut self,
-        line: SerialControlLine,
-        asserted: bool,
-    ) -> Result<()> {
+    fn set_serial_control_line(&mut self, line: SerialControlLine, asserted: bool) -> Result<()> {
         if !self.lifecycle.is_running() {
-            return Ok(());
+            anyhow::bail!("Serial session is not running");
         }
         self.command_tx
             .try_send(SerialCommand::SetControlLine { line, asserted })
@@ -883,53 +719,16 @@ impl TerminalSessionBackend for SerialSession {
     }
 
     fn send_serial_break(&mut self) -> Result<()> {
-        if self.lifecycle.is_running() {
-            self.command_tx
-                .try_send(SerialCommand::SendBreak(SerialBreakDuration::default()))
-                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        if !self.lifecycle.is_running() {
+            anyhow::bail!("Serial session is not running");
         }
-        Ok(())
-    }
-
-    fn start_modem_transfer(
-        &mut self,
-        request: TerminalModemTransferRequest,
-    ) -> Option<ModemTransfer> {
-        self.modem_consumer.start_manual_transfer(request)
-    }
-
-    fn interrupt_modem_transfer(&mut self) {
-        self.modem_consumer.interrupt_transfer();
-    }
-
-    fn finish_modem_transfer(&mut self) {
-        let trailing_output = self.modem_consumer.finish_transfer();
-        self.feed_plain_transport_output(&trailing_output);
-    }
-
-    fn mode(&self) -> TermMode {
-        *self.term.lock().mode()
-    }
-
-    fn set_focused(&mut self, focused: bool) -> Result<()> {
-        let should_report = {
-            let mut term = self.term.lock();
-            term.is_focused = focused;
-            term.mode().contains(TermMode::FOCUS_IN_OUT)
-        };
-
-        if let Some(report) = focus_report_sequence(should_report, focused) {
-            self.write_protocol_bytes(report)?;
-        }
-        Ok(())
+        self.command_tx
+            .try_send(SerialCommand::SendBreak(SerialBreakDuration::default()))
+            .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
     fn resize_with_cell_size(&mut self, resize: TerminalResize) -> Result<()> {
         let grid_changed = self.resize.cols != resize.cols || self.resize.rows != resize.rows;
-        if grid_changed {
-            self.shell_integration
-                .reset_command_marks_for_grid_reflow(|event| self.pending_events.push(event));
-        }
         self.resize = resize;
         let size = TerminalSize {
             cols: resize.cols,
@@ -937,169 +736,78 @@ impl TerminalSessionBackend for SerialSession {
             cell_width: resize.cell_width,
             cell_height: resize.cell_height,
         };
-        self.term.lock().resize(size);
+        {
+            let mut term = self.term.lock();
+            term.resize(size);
+            self.shell_integration
+                .reflow_command_marks(&term, |event| self.pending_events.push(event));
+            for event in self.graphics_ingress.synchronize_grid() {
+                self.graphics.handle_event(event);
+            }
+        }
+        if grid_changed {
+            if let Some(pending) = &mut self.recording_pending {
+                pending.resize(resize.cols as u16, resize.rows as u16);
+            } else if let Some(sink) = &self.recording_sink {
+                sink.resize(resize.cols as u16, resize.rows as u16);
+            }
+        }
         Ok(())
-    }
-
-    fn scroll_lines(&mut self, delta: i32) {
-        if delta != 0 {
-            self.term.lock().scroll_display(Scroll::Delta(delta));
-        }
-    }
-
-    fn scroll_lines_snapshot_incremental(
-        &mut self,
-        delta: i32,
-        previous: &TerminalSnapshot,
-    ) -> TerminalSnapshot {
-        let mut term = self.term.lock();
-        scroll_snapshot_from_term(
-            &mut term,
-            TerminalSize {
-                cols: self.resize.cols,
-                rows: self.resize.rows,
-                cell_width: self.resize.cell_width,
-                cell_height: self.resize.cell_height,
-            },
-            &self.graphics,
-            delta,
-            previous,
-        )
-    }
-
-    fn page_up(&mut self) {
-        self.term.lock().scroll_display(Scroll::PageUp);
-    }
-
-    fn page_down(&mut self) {
-        self.term.lock().scroll_display(Scroll::PageDown);
-    }
-
-    fn scroll_to_top(&mut self) {
-        self.term.lock().scroll_display(Scroll::Top);
-    }
-
-    fn scroll_to_bottom(&mut self) {
-        self.term.lock().scroll_display(Scroll::Bottom);
-    }
-
-    fn scroll_to_display_offset(&mut self, offset: usize) {
-        let mut term = self.term.lock();
-        let max_offset = term.total_lines().saturating_sub(term.screen_lines());
-        let target = offset.min(max_offset);
-        let current = term.grid().display_offset();
-        let delta = target as i32 - current as i32;
-        if delta != 0 {
-            term.scroll_display(Scroll::Delta(delta));
-        }
-    }
-
-    fn search_matches(&self, query: &str) -> Vec<TerminalSearchMatch> {
-        let term = self.term.lock();
-        search_matches_from_term(&term, self.resize.cols, query)
-    }
-
-    fn search_source(&self) -> Option<crate::TerminalSearchSource> {
-        Some(crate::TerminalSearchSource::new(
-            self.term.clone(),
-            self.resize.cols,
-        ))
-    }
-
-    fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>) {
-        crate::selection::set_term_selection(&mut self.term.lock(), selection);
-    }
-
-    fn selection(&self) -> Option<crate::TerminalSelectionRange> {
-        crate::selection::term_selection(&self.term.lock())
-    }
-
-    fn clear_buffer(&mut self) {
-        let mut term = self.term.lock();
-        clear_terminal_buffer(&mut term);
-        self.graphics.clear();
-    }
-
-    fn command_output_text(&self, mark: &TerminalCommandMark) -> String {
-        let term = self.term.lock();
-        command_output_text_from_term(&term, mark)
-    }
-
-    fn buffer_text(&self) -> String {
-        let term = self.term.lock();
-        terminal_buffer_text_from_term(&term, self.resize.cols)
-    }
-
-    fn snapshot(&self) -> TerminalSnapshot {
-        let term = self.term.lock();
-        snapshot_from_term(
-            &term,
-            TerminalSize {
-                cols: self.resize.cols,
-                rows: self.resize.rows,
-                cell_width: self.resize.cell_width,
-                cell_height: self.resize.cell_height,
-            },
-            &self.graphics,
-        )
-    }
-
-    fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
-        let mut term = self.term.lock();
-        incremental_snapshot_from_term(
-            &mut term,
-            TerminalSize {
-                cols: self.resize.cols,
-                rows: self.resize.rows,
-                cell_width: self.resize.cell_width,
-                cell_height: self.resize.cell_height,
-            },
-            &self.graphics,
-            previous,
-        )
-    }
-
-    fn snapshot_with_display_offset(
-        &self,
-        display_offset: usize,
-        rows: usize,
-    ) -> TerminalSnapshot {
-        let term = self.term.lock();
-        snapshot_from_term_with_display_offset(
-            &term,
-            TerminalSize {
-                cols: self.resize.cols,
-                rows: self.resize.rows,
-                cell_width: self.resize.cell_width,
-                cell_height: self.resize.cell_height,
-            },
-            &self.graphics,
-            display_offset,
-            rows,
-        )
-    }
-
-    fn terminate_active_task(&mut self) -> Result<()> {
-        self.write_protocol_bytes(b"\x03")
-    }
-
-    fn kill_active_task(&mut self) -> Result<()> {
-        self.write_protocol_bytes(b"\x03")
     }
 
     fn shutdown(&mut self) {
         if matches!(self.lifecycle, TerminalLifecycle::Closed) {
             return;
         }
-        self.release_port_reservation();
+        if let Some(operation) = self.connect_audit.take() {
+            operation.finish(
+                oxideterm_audit::AuditOutcome::Cancelled,
+                oxideterm_audit::AuditEvidence::Lifecycle,
+                None,
+                None,
+            );
+        }
+        let was_connected = std::mem::replace(&mut self.connected, false);
         // Closing the output receiver releases a worker blocked by backpressure
         // before this method joins the dedicated serial thread.
+        let unrecorded = self.worker_rx.pending_bytes() > 0
+            || !self.output_queue.is_empty()
+            || self
+                .recording_pending
+                .as_mut()
+                .is_some_and(|pending| !pending.flush());
         self.worker_rx.close();
+        self.connecting.cancel();
         let _ = self.command_tx.try_send(SerialCommand::Close);
-        if let Some(handle) = self.worker_handle.take() {
-            let _ = handle.join();
+        let joined = self
+            .worker_handle
+            .take()
+            .is_some_and(|handle| handle.join().is_ok());
+        if let Some(sink) = &self.recording_sink {
+            if joined && !unrecorded {
+                sink.close();
+            } else {
+                sink.interrupt();
+            }
         }
+        self.release_port_reservation();
         self.lifecycle = TerminalLifecycle::Closed;
+        if was_connected {
+            if let Some(context) = &self.audit {
+                context.observe(
+                    oxideterm_audit::AuditCategory::Connection,
+                    "serial_disconnect",
+                    None,
+                    if joined {
+                        oxideterm_audit::AuditOutcome::Succeeded
+                    } else {
+                        oxideterm_audit::AuditOutcome::Failed
+                    },
+                    oxideterm_audit::AuditEvidence::Lifecycle,
+                    oxideterm_audit::AuditAuthorization::NotRequired,
+                );
+            }
+        }
     }
 }
 
@@ -1107,7 +815,30 @@ fn run_serial_worker(
     config: SerialSessionConfig,
     command_rx: crossbeam_channel::Receiver<SerialCommand>,
     worker_tx: crate::backpressure::ByteBoundedSender<SerialWorkerEvent>,
+    cancelled: tokio_util::sync::CancellationToken,
 ) {
+    if let Some(command) = config.pre_connect_command.as_deref()
+        && let Err(failure) = crate::local_command::run_pre_connect_command_cancellable(
+            command,
+            crate::local_command::PRE_CONNECT_COMMAND_TIMEOUT,
+            || cancelled.is_cancelled(),
+        )
+    {
+        if cancelled.is_cancelled() {
+            return;
+        }
+        // The gate owns no port, so failing here leaves the device untouched.
+        let _ = worker_tx.send_control(SerialWorkerEvent::Failed(SerialError::new(
+            SerialErrorCode::OpenFailed,
+            crate::local_command::pre_connect_failure_message(None, failure),
+            Some(config.port_path.clone()),
+            true,
+        )));
+        return;
+    }
+    if cancelled.is_cancelled() {
+        return;
+    }
     let mut port = match open_serial_port(&config) {
         Ok(port) => port,
         Err(error) => {
@@ -1195,7 +926,8 @@ fn run_serial_worker_with_port<P>(
 ) where
     P: SerialWorkerPort + ?Sized,
 {
-    let mut buffer = [0_u8; 8192];
+    let mut buffer = zeroize::Zeroizing::new([0_u8; 8192]);
+    let mut pending_output: Option<zeroize::Zeroizing<Vec<u8>>> = None;
     loop {
         while let Ok(command) = command_rx.try_recv() {
             match command {
@@ -1229,18 +961,28 @@ fn run_serial_worker_with_port<P>(
             }
         }
 
-        match port.read(&mut buffer) {
+        if let Some(mut bytes) = pending_output.take() {
+            let byte_len = bytes.len();
+            match worker_tx.send_timeout(
+                SerialWorkerEvent::Output(std::mem::take(&mut *bytes)),
+                byte_len,
+                SERIAL_READ_TIMEOUT,
+            ) {
+                Ok(()) => {}
+                Err(crossbeam_channel::SendTimeoutError::Timeout(SerialWorkerEvent::Output(
+                    bytes,
+                ))) => {
+                    pending_output = Some(zeroize::Zeroizing::new(bytes));
+                }
+                Err(_) => return,
+            }
+            continue;
+        }
+
+        match port.read(&mut *buffer) {
             Ok(0) => {}
             Ok(read_count) => {
-                if worker_tx
-                    .send(
-                        SerialWorkerEvent::Output(buffer[..read_count].to_vec()),
-                        read_count,
-                    )
-                    .is_err()
-                {
-                    return;
-                }
+                pending_output = Some(zeroize::Zeroizing::new(buffer[..read_count].to_vec()));
             }
             Err(error)
                 if matches!(
@@ -1275,7 +1017,10 @@ fn open_serial_port(
 fn map_serial_port_info(port: serialport::SerialPortInfo) -> SerialPortInfo {
     match port.port_type {
         serialport::SerialPortType::UsbPort(info) => SerialPortInfo {
-            display_name: info.product.clone().unwrap_or_else(|| port.port_name.clone()),
+            display_name: info
+                .product
+                .clone()
+                .unwrap_or_else(|| port.port_name.clone()),
             port_path: port.port_name,
             port_type: "usb".to_string(),
             manufacturer: info.manufacturer,
@@ -1284,7 +1029,9 @@ fn map_serial_port_info(port: serialport::SerialPortInfo) -> SerialPortInfo {
             vid: Some(info.vid),
             pid: Some(info.pid),
         },
-        serialport::SerialPortType::BluetoothPort => serial_port_info_without_usb(port, "bluetooth"),
+        serialport::SerialPortType::BluetoothPort => {
+            serial_port_info_without_usb(port, "bluetooth")
+        }
         serialport::SerialPortType::PciPort => serial_port_info_without_usb(port, "pci"),
         serialport::SerialPortType::Unknown => serial_port_info_without_usb(port, "unknown"),
     }
@@ -1355,8 +1102,9 @@ fn reserve_serial_port(port_path: &str) -> Result<SerialPortReservation, SerialE
 }
 
 fn serial_port_owners() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
-    static OWNERS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
-        std::sync::OnceLock::new();
+    static OWNERS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, String>>,
+    > = std::sync::OnceLock::new();
     OWNERS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -1495,41 +1243,7 @@ fn map_serial_io_error(
     SerialError::new(code, error.to_string(), Some(port_path.to_string()), true)
 }
 
-fn encode_serial_text_input(bytes: &[u8], line_ending: SerialLineEnding) -> Vec<u8> {
-    if matches!(line_ending, SerialLineEnding::None) {
-        return bytes.to_vec();
-    }
-
-    let replacement = serial_line_ending_bytes(line_ending);
-
-    let mut encoded = Vec::with_capacity(bytes.len() + 4);
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'\r' => {
-                if bytes.get(index + 1) == Some(&b'\n') {
-                    index += 1;
-                }
-                encoded.extend_from_slice(replacement);
-            }
-            b'\n' => encoded.extend_from_slice(replacement),
-            byte => encoded.push(byte),
-        }
-        index += 1;
-    }
-    encoded
-}
-
-fn serial_line_ending_bytes(line_ending: SerialLineEnding) -> &'static [u8] {
-    match line_ending {
-        SerialLineEnding::Lf => b"\n",
-        SerialLineEnding::CrLf => b"\r\n",
-        SerialLineEnding::Cr => b"\r",
-        SerialLineEnding::None => b"",
-    }
-}
-
-fn parse_serial_hex_input(bytes: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn parse_serial_hex_input(bytes: &[u8]) -> Result<Vec<u8>> {
     let text = std::str::from_utf8(bytes).context("Serial hex input must be UTF-8 text")?;
     let mut nibbles = Vec::new();
     for ch in text.chars() {
@@ -1552,7 +1266,11 @@ fn parse_serial_hex_input(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(parsed)
 }
 
-fn format_serial_hexdump(bytes: &[u8], offset: &mut u64, include_ascii: bool) -> Vec<u8> {
+pub(crate) fn format_serial_hexdump(
+    bytes: &[u8],
+    offset: &mut u64,
+    include_ascii: bool,
+) -> Vec<u8> {
     use std::fmt::Write as _;
 
     if bytes.is_empty() {
@@ -1602,6 +1320,7 @@ mod serial_tests {
 
     fn valid_config() -> SerialSessionConfig {
         SerialSessionConfig {
+            pre_connect_command: None,
             port_path: "/dev/cu.usbserial-1".to_string(),
             baud_rate: 115_200,
             data_bits: 8,
@@ -1624,7 +1343,7 @@ mod serial_tests {
     }
 
     struct FakeSerialPort {
-        reads: VecDeque<FakeRead>,
+        reads: Arc<Mutex<VecDeque<FakeRead>>>,
         writes: Arc<Mutex<Vec<Vec<u8>>>>,
         controls: Arc<Mutex<Vec<FakeControlEvent>>>,
     }
@@ -1632,7 +1351,7 @@ mod serial_tests {
     impl FakeSerialPort {
         fn new(reads: impl Into<VecDeque<FakeRead>>) -> Self {
             Self {
-                reads: reads.into(),
+                reads: Arc::new(Mutex::new(reads.into())),
                 writes: Arc::new(Mutex::new(Vec::new())),
                 controls: Arc::new(Mutex::new(Vec::new())),
             }
@@ -1641,14 +1360,17 @@ mod serial_tests {
 
     impl Read for FakeSerialPort {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            match self.reads.pop_front() {
+            match self.reads.lock().unwrap().pop_front() {
                 Some(FakeRead::Bytes(bytes)) => {
                     let len = bytes.len().min(buf.len());
                     buf[..len].copy_from_slice(&bytes[..len]);
                     Ok(len)
                 }
                 Some(FakeRead::Error(kind)) => Err(io::Error::new(kind, "fake serial error")),
-                None => Err(io::Error::new(io::ErrorKind::TimedOut, "fake timeout")),
+                None => {
+                    std::thread::sleep(SERIAL_READ_TIMEOUT);
+                    Err(io::Error::new(io::ErrorKind::TimedOut, "fake timeout"))
+                }
             }
         }
     }
@@ -1705,6 +1427,11 @@ mod serial_tests {
         term_config.scrolling_history = 100;
 
         SerialSession {
+            audit: None,
+            recording_sink: None,
+            recording_pending: None,
+            connect_audit: None,
+            connected: false,
             config: valid_config(),
             term: Arc::new(FairMutex::new(Term::new(term_config, &size, listener))),
             parser: Processor::new(),
@@ -1715,13 +1442,14 @@ mod serial_tests {
             lifecycle: TerminalLifecycle::Running,
             command_tx,
             worker_handle: None,
+            connecting: tokio_util::sync::CancellationToken::new(),
             port_reservation: Some(SerialPortReservation {
                 normalized_port_path: "test-serial-session".to_string(),
             }),
             title: None,
             graphics_ingress: GraphicsIngress::new(GraphicsOptions::default()),
             graphics: TerminalGraphicsState::default(),
-            graphics_alt_screen_active: false,
+            palette: TerminalPalette::default(),
             output_queue: VecDeque::new(),
             magic_scan: MagicScanWindow::default(),
             encoding: TerminalEncoding::Utf8,
@@ -1734,11 +1462,105 @@ mod serial_tests {
             modem_consumer: ModemConsumer::new(),
             shell_integration: TerminalShellIntegration::default(),
             serial_console_ingress: SerialConsoleIngress::default(),
-            serial_line_ending_ingress: SerialLineEndingIngress::default(),
+            line_ending_ingress: LineEndingIngress::default(),
             control_state: SerialControlState::default(),
             runtime_options: SerialRuntimeOptions::default(),
             hexdump_offset: 0,
         }
+    }
+
+    #[test]
+    fn serial_local_echo_does_not_enter_encrypted_output_recording() {
+        use oxideterm_audit::{
+            AuditContext, AuditKeyProvider, AuditPolicy, AuditService, AuditSource, RecordingState,
+            StoredRecordingFrameKind,
+        };
+        use zeroize::Zeroizing;
+
+        struct Keys;
+        impl AuditKeyProvider for Keys {
+            fn load(
+                &self,
+                _: &str,
+            ) -> std::result::Result<Zeroizing<Vec<u8>>, oxideterm_audit::AuditError> {
+                Ok(Zeroizing::new(vec![11; 32]))
+            }
+            fn create(
+                &self,
+                id: &str,
+            ) -> std::result::Result<Zeroizing<Vec<u8>>, oxideterm_audit::AuditError> {
+                self.load(id)
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let service =
+            AuditService::with_key_provider(directory.path().join("audit.db"), Keys).unwrap();
+        let client = service.client();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime
+            .block_on(client.set_policy(AuditPolicy {
+                enabled: true,
+                record_output: true,
+                ..Default::default()
+            }))
+            .unwrap();
+        let context =
+            AuditContext::new(client.clone(), AuditSource::User).session("serial", "test-port");
+        let sink = context.recording_sink();
+        sink.resize(80, 24);
+        let mut session = test_serial_session();
+        session.recording_sink = Some(sink.clone());
+        session.runtime_options.local_echo = true;
+        let (command_tx, command_rx) = crossbeam_channel::unbounded();
+        session.command_tx = command_tx;
+        session.write_input(b"private-input\r").unwrap();
+        assert!(
+            matches!(command_rx.try_recv(), Ok(SerialCommand::Data(bytes))
+            if bytes == b"private-input\r")
+        );
+        let (worker_tx, worker_rx) = crate::backpressure::byte_bounded_channel(
+            crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
+        );
+        session.worker_rx = worker_rx;
+        worker_tx
+            .send_timeout(
+                SerialWorkerEvent::Output(b"device-output".to_vec()),
+                13,
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        session.read_pending();
+        sink.close();
+        session.lifecycle = TerminalLifecycle::Closed;
+        drop(session);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let recording_id = loop {
+            let list = runtime.block_on(client.list_recordings(None, 10)).unwrap();
+            if let Some(recording) = list.recordings.first()
+                && recording.state == RecordingState::Finished
+            {
+                break recording.id.clone();
+            }
+            assert!(Instant::now() < deadline, "serial recording should close");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let page = runtime
+            .block_on(client.read_recording_page(recording_id, None, None, 10))
+            .unwrap();
+        let output: Vec<u8> = page
+            .chunks
+            .iter()
+            .flat_map(|chunk| &chunk.frames)
+            .filter_map(|frame| match &frame.kind {
+                StoredRecordingFrameKind::Output(bytes) => Some(bytes.as_slice()),
+                _ => None,
+            })
+            .flatten()
+            .copied()
+            .collect();
+        assert_eq!(output, b"device-output");
     }
 
     #[test]
@@ -1764,21 +1586,34 @@ mod serial_tests {
     #[ignore = "timed serial parsing and snapshot probe"]
     fn serial_frequent_output_ui_cadence_probe() {
         let frame_ms = std::env::var("OXIDE_SERIAL_PROBE_FRAME_MS")
-            .unwrap_or_else(|_| "0".into()).parse::<u64>().unwrap();
+            .unwrap_or_else(|_| "0".into())
+            .parse::<u64>()
+            .unwrap();
         let mut session = test_serial_session();
         session.output_events_enabled = true;
         let (sender, receiver) = crate::backpressure::byte_bounded_channel(
             crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
         );
         session.worker_rx = receiver;
-        let packets = (0..200).map(|index| format!("serial packet {index:04}: abcdef0123456789\r\n").into_bytes()).collect::<Vec<_>>();
+        let packets = (0..200)
+            .map(|index| format!("serial packet {index:04}: abcdef0123456789\r\n").into_bytes())
+            .collect::<Vec<_>>();
         let expected = packets.concat();
         let producer = std::thread::spawn(move || {
             let start = Instant::now();
             for (index, packet) in packets.into_iter().enumerate() {
-                std::thread::sleep((start + Duration::from_millis(index as u64 * 5)).saturating_duration_since(Instant::now()));
+                std::thread::sleep(
+                    (start + Duration::from_millis(index as u64 * 5))
+                        .saturating_duration_since(Instant::now()),
+                );
                 let len = packet.len();
-                sender.send(SerialWorkerEvent::Output(packet), len).unwrap();
+                sender
+                    .send_timeout(
+                        SerialWorkerEvent::Output(packet),
+                        len,
+                        Duration::from_secs(5),
+                    )
+                    .unwrap();
             }
         });
         let start = Instant::now();
@@ -1789,16 +1624,21 @@ mod serial_tests {
         let mut parse_time = Duration::ZERO;
         let mut snapshot_time = Duration::ZERO;
         while drained < expected.len() && start.elapsed() < Duration::from_secs(10) {
-            if session.worker_rx.is_empty() || last_tick.elapsed() < Duration::from_millis(frame_ms) {
+            if session.worker_rx.is_empty() || last_tick.elapsed() < Duration::from_millis(frame_ms)
+            {
                 std::thread::sleep(Duration::from_millis(1));
                 continue;
             }
             last_tick = Instant::now();
-            let report = session.read_pending_with_budget(TerminalDrainBudget::normal().with_max_duration(Duration::from_millis(2)));
+            let report = session.read_pending_with_budget(
+                TerminalDrainBudget::normal().with_max_duration(Duration::from_millis(2)),
+            );
             parse_time += last_tick.elapsed();
             drained += report.drained_bytes;
             for event in session.take_events() {
-                if let TerminalEvent::Output(bytes) = event { output.extend(bytes); }
+                if let TerminalEvent::Output(bytes) = event {
+                    output.extend(bytes);
+                }
             }
             if report.changed {
                 ticks += 1;
@@ -1810,7 +1650,152 @@ mod serial_tests {
         producer.join().unwrap();
         assert_eq!(drained, expected.len());
         assert_eq!(output, expected);
-        eprintln!("serial probe frame_ms={frame_ms} ticks={ticks} bytes={drained} parse_ms={:.3} snapshot_ms={:.3}", parse_time.as_secs_f64() * 1000.0, snapshot_time.as_secs_f64() * 1000.0);
+        eprintln!(
+            "serial probe frame_ms={frame_ms} ticks={ticks} bytes={drained} parse_ms={:.3} snapshot_ms={:.3}",
+            parse_time.as_secs_f64() * 1000.0,
+            snapshot_time.as_secs_f64() * 1000.0
+        );
+    }
+
+    #[test]
+    fn serial_recording_resumes_with_flow_control_and_reports_gaps_without_it() {
+        let _pressure_guard = crate::recording_test_support::RECORDING_PRESSURE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        use crate::recording_test_support::{AuditTestKeys, PausedFiles, read_finished};
+        use oxideterm_audit::{
+            AuditContext, AuditPolicy, AuditService, AuditSource, RecordingState,
+            StoredRecordingFrameKind,
+        };
+        use std::sync::{atomic::AtomicBool, mpsc};
+        let corpus = (0..600_000)
+            .map(|i| format!("{i:08}:0123456789abcdef0123456789abcdef\r\n"))
+            .collect::<String>();
+        for flow in [SerialFlowControl::Hardware, SerialFlowControl::None] {
+            let directory = tempfile::tempdir().unwrap();
+            let (entered, waiting) = mpsc::channel();
+            let (resume, resumed) = mpsc::channel();
+            let service = AuditService::with_recording_files(
+                directory.path().join("audit.db"),
+                AuditTestKeys,
+                Arc::new(PausedFiles {
+                    first: AtomicBool::new(false),
+                    entered,
+                    resume: Mutex::new(resumed),
+                }),
+            )
+            .unwrap();
+            let client = service.client();
+            let runtime = Runtime::new().unwrap();
+            runtime
+                .block_on(client.set_policy(AuditPolicy {
+                    enabled: true,
+                    record_output: true,
+                    ..Default::default()
+                }))
+                .unwrap();
+            let context = AuditContext::new(client.clone(), AuditSource::User)
+                .session("serial", "pressure-fixture");
+            let mut session = test_serial_session();
+            session.config.flow_control = flow;
+            let sink = context.recording_sink();
+            sink.resize(80, 24);
+            if flow != SerialFlowControl::None {
+                session.recording_pending =
+                    Some(crate::recording_output::RecordingOutput::new(sink.clone()));
+            }
+            session.recording_sink = Some(sink);
+            let mut port = FakeSerialPort::new(
+                corpus
+                    .as_bytes()
+                    .chunks(8192)
+                    .map(|bytes| FakeRead::Bytes(bytes.to_vec()))
+                    .collect::<VecDeque<_>>(),
+            );
+            let (commands, command_rx) = crossbeam_channel::unbounded();
+            let (worker_tx, worker_rx) = crate::backpressure::byte_bounded_channel(
+                crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
+            );
+            let config = session.config.clone();
+            session.command_tx = commands;
+            session.worker_rx = worker_rx;
+            session.worker_handle = Some(std::thread::spawn(move || {
+                run_serial_worker_with_port(&mut port, &config, command_rx, worker_tx)
+            }));
+            let mut drained = 0;
+            let mut paused = false;
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                drained += session
+                    .read_pending_with_budget(TerminalDrainBudget::normal())
+                    .drained_bytes;
+                paused |= waiting.try_recv().is_ok();
+                if paused
+                    && (drained == corpus.len()
+                        || session
+                            .recording_pending
+                            .as_mut()
+                            .is_some_and(|pending| !pending.flush()))
+                {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "serial did not reach recording pressure"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if flow == SerialFlowControl::Hardware {
+                assert!(drained < corpus.len());
+                assert_eq!(
+                    session
+                        .read_pending_with_budget(TerminalDrainBudget::normal())
+                        .drained_bytes,
+                    0
+                );
+            } else {
+                assert_eq!(drained, corpus.len());
+            }
+            resume.send(()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while drained < corpus.len()
+                || session
+                    .recording_pending
+                    .as_mut()
+                    .is_some_and(|pending| !pending.flush())
+            {
+                drained += session
+                    .read_pending_with_budget(TerminalDrainBudget::normal())
+                    .drained_bytes;
+                assert!(Instant::now() < deadline, "serial recording did not resume");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            session.shutdown();
+            let (state, frames) = read_finished(&runtime, &client);
+            let mut output = Vec::new();
+            let mut lost = 0;
+            for frame in frames {
+                match frame {
+                    StoredRecordingFrameKind::Output(bytes) => output.extend_from_slice(&bytes),
+                    StoredRecordingFrameKind::Gap {
+                        lost_bytes: Some(bytes),
+                    } => lost += bytes as usize,
+                    StoredRecordingFrameKind::Gap { lost_bytes: None } => {
+                        panic!("serial loss must remain accounted for")
+                    }
+                    _ => {}
+                }
+            }
+            if flow == SerialFlowControl::Hardware {
+                assert_eq!(state, RecordingState::Finished);
+                assert_eq!(lost, 0);
+                assert_eq!(output, corpus.as_bytes());
+            } else {
+                assert_eq!(state, RecordingState::Gaps);
+                assert!(lost > 0);
+                assert_eq!(output.len() + lost, corpus.len());
+            }
+        }
     }
 
     #[test]
@@ -1859,17 +1844,6 @@ mod serial_tests {
     }
 
     #[test]
-    fn serial_io_error_maps_disconnect() {
-        let error = map_serial_io_error(
-            std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "gone"),
-            SerialErrorCode::ReadFailed,
-            "/dev/cu.usbserial-1",
-        );
-
-        assert_eq!(error.code, SerialErrorCode::DeviceDisconnected);
-    }
-
-    #[test]
     fn fake_serial_worker_lifecycle_writes_reads_and_reports_disconnect() {
         let config = valid_config();
         let mut port = FakeSerialPort::new(VecDeque::from([
@@ -1902,9 +1876,8 @@ mod serial_tests {
     #[test]
     fn fake_serial_worker_lifecycle_closes_without_reading_after_close_command() {
         let config = valid_config();
-        let mut port = FakeSerialPort::new(VecDeque::from([FakeRead::Bytes(
-            b"unexpected".to_vec(),
-        )]));
+        let mut port =
+            FakeSerialPort::new(VecDeque::from([FakeRead::Bytes(b"unexpected".to_vec())]));
         let (command_tx, command_rx) = crossbeam_channel::unbounded();
         let (worker_tx, worker_rx) = crate::backpressure::byte_bounded_channel(
             crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
@@ -1923,13 +1896,35 @@ mod serial_tests {
     #[test]
     fn fake_serial_worker_applies_control_lines_and_break() {
         let config = valid_config();
-        let mut port = FakeSerialPort::new(VecDeque::new());
+        let mut port = FakeSerialPort::new(VecDeque::from([FakeRead::Bytes(vec![7; 8192])]));
         let controls = port.controls.clone();
+        let reads = port.reads.clone();
         let (command_tx, command_rx) = crossbeam_channel::unbounded();
         let (worker_tx, worker_rx) = crate::backpressure::byte_bounded_channel(
             crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
         );
 
+        worker_tx
+            .send_timeout(
+                SerialWorkerEvent::Output(vec![
+                    1;
+                    crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES
+                ]),
+                crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
+                Duration::from_secs(1),
+            )
+            .unwrap();
+        let worker = std::thread::spawn(move || {
+            run_serial_worker_with_port(&mut port, &config, command_rx, worker_tx)
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !reads.lock().unwrap().is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "serial worker did not read its pending output"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
         command_tx
             .send(SerialCommand::SetControlLine {
                 line: SerialControlLine::DataTerminalReady,
@@ -1946,7 +1941,15 @@ mod serial_tests {
             .send(SerialCommand::SendBreak(SerialBreakDuration::default()))
             .unwrap();
         command_tx.send(SerialCommand::Close).unwrap();
-        run_serial_worker_with_port(&mut port, &config, command_rx, worker_tx);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !worker.is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "full serial output queue blocked controls/close"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        worker.join().unwrap();
 
         assert_eq!(
             controls.lock().unwrap().as_slice(),
@@ -1955,6 +1958,9 @@ mod serial_tests {
                 FakeControlEvent::Line(SerialControlLine::RequestToSend, false),
                 FakeControlEvent::Break,
             ]
+        );
+        assert!(
+            matches!(worker_rx.try_recv().unwrap().into_inner(), SerialWorkerEvent::Output(bytes) if bytes == vec![1; crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES])
         );
         assert!(matches!(
             worker_rx.try_recv().unwrap().into_inner(),
@@ -1965,22 +1971,22 @@ mod serial_tests {
     #[test]
     fn serial_text_input_maps_line_endings() {
         assert_eq!(
-            encode_serial_text_input(b"show\n", SerialLineEnding::CrLf),
+            encode_text_line_endings(b"show\n", SerialLineEnding::CrLf),
             b"show\r\n"
         );
         assert_eq!(
-            encode_serial_text_input(b"a\r\nb\r", SerialLineEnding::Lf),
+            encode_text_line_endings(b"a\r\nb\r", SerialLineEnding::Lf),
             b"a\nb\n"
         );
         assert_eq!(
-            encode_serial_text_input(b"a\n", SerialLineEnding::None),
+            encode_text_line_endings(b"a\n", SerialLineEnding::None),
             b"a\n"
         );
     }
 
     #[test]
     fn serial_output_line_endings_normalize_split_crlf_once() {
-        let mut ingress = SerialLineEndingIngress::default();
+        let mut ingress = LineEndingIngress::default();
 
         assert_eq!(
             ingress.normalize(b"first\r", SerialLineEnding::CrLf),
@@ -2007,9 +2013,10 @@ mod serial_tests {
 
         assert_eq!(offset, 5);
         let rendered = String::from_utf8(dump).unwrap();
-        assert!(rendered.contains("00000000"));
-        assert!(rendered.contains("48 65 6c 6c 6f"));
-        assert!(rendered.contains("|Hello|"));
+        assert_eq!(
+            rendered.split_whitespace().collect::<Vec<_>>(),
+            ["00000000", "48", "65", "6c", "6c", "6f", "|Hello|"]
+        );
     }
 
     #[test]
@@ -2042,27 +2049,137 @@ mod serial_tests {
     }
 
     #[test]
-    fn serial_boot_text_survives_unfinished_osc_noise() {
+    fn serial_local_echo_renders_through_receive_line_ending_transforms() {
         let mut session = test_serial_session();
+        let (command_tx, command_rx) = crossbeam_channel::unbounded();
+        session.command_tx = command_tx;
+        session
+            .set_serial_runtime_options(SerialRuntimeOptions {
+                line_ending: SerialLineEnding::Cr,
+                output_line_ending: SerialLineEnding::CrLf,
+                local_echo: true,
+                ..Default::default()
+            })
+            .unwrap();
 
-        session.feed_transport_output(b"\x1b]boot-noise-without-terminator");
-        session.feed_transport_output(b"I (30) boot: ESP-IDF v3.0.7 2nd stage bootloader\r\n");
+        // Text send mode converts the typed LF to the send line ending (CR)
+        // on the wire. The local echo must render through the receive
+        // transforms, so the echoed CR becomes CRLF and each entry lands on
+        // its own row instead of overwriting the previous one in place.
+        session.write_input(b"first\n").unwrap();
+        session.write_input(b"second\n").unwrap();
 
-        assert!(
-            session
-                .buffer_text()
-                .contains("I (30) boot: ESP-IDF v3.0.7")
-        );
+        assert!(matches!(
+            command_rx.recv().unwrap(),
+            SerialCommand::Data(bytes) if bytes == b"first\r"
+        ));
+        assert!(matches!(
+            command_rx.recv().unwrap(),
+            SerialCommand::Data(bytes) if bytes == b"second\r"
+        ));
+        let buffer = session.buffer_text();
+        let lines: Vec<&str> = buffer
+            .lines()
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert_eq!(lines, ["first", "second"]);
+    }
+
+    #[test]
+    fn plugin_local_display_ignores_receive_line_ending_setting() {
+        let mut session = test_serial_session();
+        session
+            .set_serial_runtime_options(SerialRuntimeOptions {
+                output_line_ending: SerialLineEnding::Lf,
+                ..Default::default()
+            })
+            .unwrap();
+
+        // Plugin writeLocal text is already CRLF-formatted; the receive
+        // line-ending setting shapes device traffic and must not rewrite it
+        // (LF collapse would staircase the panel rows).
+        session.feed_local_display(b"first\r\nsecond\r\n");
+
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.lines[0].text().trim_end(), "first");
+        assert_eq!(snapshot.lines[1].text().trim_end(), "second");
+    }
+
+    #[test]
+    fn serial_shell_control_sequences_do_not_leak_into_prompt_text() {
+        for terminator in ["\x07", "\x1b\\"] {
+            let prompt = format!(
+                "\x1b]133;D;0;aid=oxideterm{terminator}\x1b]7;file://Lechi/%72%6f%6f%74{terminator}\x1b]133;A;aid=oxideterm{terminator}root@Lechi:~# \x1b]133;B;aid=oxideterm{terminator}\r\n"
+            );
+            let output = prompt.repeat(2);
+            for chunk_size in [1, 7, output.len()] {
+                let mut session = test_serial_session();
+                for chunk in output.as_bytes().chunks(chunk_size) {
+                    session.feed_transport_output(chunk);
+                }
+
+                let snapshot = session.snapshot();
+                for line in &snapshot.lines[..2] {
+                    assert_eq!(line.text().trim_end(), "root@Lechi:~#");
+                }
+                let directories: Vec<_> = session
+                    .pending_events
+                    .iter()
+                    .filter_map(|event| match event {
+                        TerminalEvent::CwdChanged { cwd, host } => {
+                            Some((cwd.as_str(), host.as_deref()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(directories, [("/root", Some("Lechi")); 2]);
+            }
+        }
+    }
+
+    #[test]
+    fn serial_boot_text_survives_unfinished_osc_noise() {
+        for chunk_size in [1, 64] {
+            let mut session = test_serial_session();
+
+            for chunk in b"\x1b]boot-noise-without-terminator".chunks(chunk_size) {
+                session.feed_transport_output(chunk);
+            }
+            session.feed_transport_output(b"I (30) boot: ESP-IDF v3.0.7 2nd stage bootloader\r\n");
+
+            assert!(
+                session
+                    .buffer_text()
+                    .contains("I (30) boot: ESP-IDF v3.0.7")
+            );
+        }
     }
 
     #[test]
     fn serial_preserves_split_csi_sequences() {
+        use alacritty_terminal::{
+            index::{Column, Line},
+            vte::ansi::{Color, NamedColor},
+        };
+
         let mut session = test_serial_session();
 
         session.feed_transport_output(b"\x1b");
-        session.feed_transport_output(b"[31mred\x1b[0m\r\n");
+        session.feed_transport_output(b"[31mred\x1b[0m\r\nplain");
 
-        assert!(session.buffer_text().contains("red"));
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.lines[0].text().trim_end(), "red");
+        assert_eq!(snapshot.lines[1].text().trim_end(), "plain");
+        let term = session.term.lock();
+        for col in 0..3 {
+            assert_eq!(
+                term.grid()[Line(0)].cell(Column(col)).fg,
+                Color::Named(NamedColor::Red)
+            );
+        }
+        assert_eq!(
+            term.grid()[Line(1)].cell(Column(0)).fg,
+            Color::Named(NamedColor::Foreground)
+        );
     }
-
 }

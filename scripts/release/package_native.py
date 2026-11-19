@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import plistlib
+import re
 import shutil
 import stat
 import subprocess
@@ -17,12 +18,15 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from conpty_runtime import stage_runtime as stage_conpty_runtime
+
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 APP_MANIFEST = ROOT_DIR / "crates" / "oxideterm-gpui-app" / "Cargo.toml"
 RESOURCE_DIR = ROOT_DIR / "crates" / "oxideterm-gpui-app" / "resources"
 MACOS_INFO_PLIST_EXTENSION_DIR = RESOURCE_DIR / "info"
 MACOS_ENTITLEMENTS = RESOURCE_DIR / "OxideTerm.entitlements"
+MACOS_DEPLOYMENT_TARGET = "13.0"
 MACOS_UNSIGNED_INSTALL_NOTICE = (
     RESOURCE_DIR / "macos" / "unsigned-install-notice.png"
 )
@@ -40,18 +44,15 @@ MACOS_DMG_CREATE_RETRY_DELAY_SECONDS = 2
 MACOS_RESOURCE_BUSY_EXIT_CODE = 16
 DIST_DIR = ROOT_DIR / "dist"
 BASE_APP_NAME = "OxideTerm"
-STABLE_APP_IDENTIFIER = "com.oxideterm.app"
+STANDARD_APP_IDENTIFIER = "com.oxideterm.app"
 APP_BIN = "oxideterm-native"
 CLI_BIN = "oxideterm"
-CONNECTION_URI_SCHEMES = ("ssh", "telnet", "mosh", "rdp", "vnc", "spice")
-HELPER_BINS = ("oxideterm-rdp-helper", "oxideterm-vnc-helper")
-OXIDE_SPICE_FETCH_SCRIPT = Path(__file__).with_name("fetch_oxide_spice_helper.py")
+CONNECTION_URI_SCHEMES = ("ssh", "telnet", "mosh", "rdp", "vnc")
 UPDATE_HELPER_PACKAGE = "oxideterm-update"
 UPDATE_HELPER_BIN = "oxideterm-update-helper"
 AGENT_RESOURCE_DIR = "agents"
 AGENT_BINARY_PREFIX = "oxideterm-agent-"
 ENCODED_AGENT_SUFFIX = ".b64"
-HELPER_RESOURCE_DIR = "helpers"
 UPDATE_HELPER_DIR = "tools"
 WINDOWS_UPDATE_STAGING_DIR = "install"
 WINDOWS_UPDATE_FLAG = "OXIDETERM_UPDATE"
@@ -65,6 +66,22 @@ LINUX_PACKAGE_KIND_FILENAME = "PACKAGE_KIND"
 THIRD_PARTY_LICENSE_DIR = ROOT_DIR / "licenses" / "third-party"
 LINUX_DEB_GRAPHICS_RECOMMENDS = ("libegl1", "libvulkan1")
 LINUX_RPM_GRAPHICS_RECOMMENDS = ("libglvnd-egl", "vulkan-loader")
+LINUX_DEB_MEDIA_DEPENDENCIES = (
+    "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good",
+    "gstreamer1.0-plugins-bad", "gstreamer1.0-libav",
+    "gstreamer1.0-x", "gstreamer1.0-pulseaudio",
+)
+LINUX_RPM_MEDIA_DEPENDENCIES = (
+    "gstreamer1-plugins-base", "gstreamer1-plugins-good",
+    "gstreamer1-plugins-bad-free", "gstreamer1-plugin-openh264", "openh264",
+)
+LINUX_MEDIA_FACTORIES = (
+    "filesrc", "qtdemux", "decodebin", "playbin", "videoconvert", "videoflip",
+    "appsink", "h264parse", "avdec_h264", "typefindfunctions",
+    # Preserve native file-preview playback when the AppImage restricts plugin discovery.
+    "ximagesink", "autoaudiosink", "pulsesink", "videoscale", "audioconvert", "audioresample",
+    "matroskademux", "avidemux", "oggdemux", "flvdemux",
+)
 LINUX_APPIMAGE_SYSTEM_LIBRARY_PREFIXES = (
     "ld-linux",
     "libanl.so",
@@ -91,6 +108,11 @@ RELEASE_DOCUMENTS = (
         "MICROSOFT-TERMINAL-LICENSE-MIT",
     ),
     (ROOT_DIR / "NOTICE", "NOTICE"),
+    (THIRD_PARTY_LICENSE_DIR / "DISTRO-ICONS-NOTICE.md", "DISTRO-ICONS-NOTICE.md"),
+    (THIRD_PARTY_LICENSE_DIR / "CC-BY-SA-3.0.txt", "CC-BY-SA-3.0.txt"),
+    (THIRD_PARTY_LICENSE_DIR / "CC-BY-SA-4.0.txt", "CC-BY-SA-4.0.txt"),
+    (THIRD_PARTY_LICENSE_DIR / "CC-BY-SA-2.5.txt", "CC-BY-SA-2.5.txt"),
+    (THIRD_PARTY_LICENSE_DIR / "CC-BY-4.0.txt", "CC-BY-4.0.txt"),
     (THIRD_PARTY_LICENSE_DIR / "MATERIAL-ICON-THEME-LICENSE-MIT", "MATERIAL-ICON-THEME-LICENSE-MIT"),
     (ROOT_DIR / "README.md", "README.md"),
     (ROOT_DIR / "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"),
@@ -281,6 +303,8 @@ def release_channel(raw: str, version: str) -> str:
     version_lower = version.lower()
     if raw_lower.startswith("gpui-v") or "gpui-preview" in version_lower:
         return "gpui-preview"
+    if version_lower.partition("-")[2].partition(".")[0] == "beta":
+        return "beta"
     if raw_lower.startswith("native-v") or "native-preview" in version_lower or "rustnative-preview" in version_lower:
         return "native-preview"
     if "-" in version:
@@ -290,17 +314,18 @@ def release_channel(raw: str, version: str) -> str:
 
 def release_identity(raw: str, version: str) -> ReleaseIdentity:
     channel = release_channel(raw, version)
-    if channel == "stable":
+    # Beta replaces the standard installation without becoming a stable release.
+    if channel in {"stable", "beta"}:
         return ReleaseIdentity(
             channel=channel,
             app_name=BASE_APP_NAME,
-            app_identifier=STABLE_APP_IDENTIFIER,
+            app_identifier=STANDARD_APP_IDENTIFIER,
             windows_install_dir=rf"$LOCALAPPDATA\Programs\{BASE_APP_NAME}",
             windows_registry_key=BASE_APP_NAME,
             windows_uninstall_key=BASE_APP_NAME,
             linux_package_name="oxideterm",
             linux_install_dir="oxideterm",
-            linux_desktop_id=STABLE_APP_IDENTIFIER,
+            linux_desktop_id=STANDARD_APP_IDENTIFIER,
             linux_icon_name="oxideterm",
         )
 
@@ -402,9 +427,8 @@ def copy_agent_resources(dst: Path, *, encode_binaries: bool) -> None:
 
 def copy_runtime_resources(dst: Path, target: str, *, encode_agent_binaries: bool = False) -> None:
     dst.mkdir(parents=True, exist_ok=True)
-    # Keep the app bundle layout aligned with Tauri's resource contract: agents
-    # the target-specific CLI, and protocol helpers live under resources instead
-    # of relying on PATH.
+    # Agents and the target-specific CLI retain their resource layout.
+    # Remote desktop executables are distributed through the plugin catalog.
     copy_agent_resources(dst / AGENT_RESOURCE_DIR, encode_binaries=encode_agent_binaries)
     copy_tree(RESOURCE_DIR / "icons", dst / "icons")
 
@@ -416,10 +440,8 @@ def copy_runtime_resources(dst: Path, target: str, *, encode_agent_binaries: boo
         raise FileNotFoundError(f"target CLI resource directory not found: {cli_source}")
     copy_tree(cli_source, dst / "cli-bin" / target)
 
-    helper_source = RESOURCE_DIR / HELPER_RESOURCE_DIR / target
-    if not helper_source.exists():
-        raise FileNotFoundError(f"target helper resource directory not found: {helper_source}")
-    copy_tree(helper_source, dst / HELPER_RESOURCE_DIR / target)
+    if "windows" in target:
+        stage_conpty_runtime(dst, target)
 
 
 def nsis_path(path: Path) -> str:
@@ -447,9 +469,14 @@ def find_makensis() -> str | None:
 def native_cargo_build_env(target: str) -> dict[str, str]:
     env = os.environ.copy()
     if target.endswith("apple-darwin"):
+        # Match the bundle's support floor instead of Rust's architecture-specific defaults.
+        env["MACOSX_DEPLOYMENT_TARGET"] = MACOS_DEPLOYMENT_TARGET
         # Release builds must use the system GSS framework even when Homebrew
         # exposes an alternative Kerberos implementation through pkg-config.
         env["LIBGSSAPI_IMPL"] = "apple"
+        # Without an explicit deployment target the linker omits the
+        # LC_BUILD_VERSION load command, so vtool reports no build version.
+        env.setdefault("MACOSX_DEPLOYMENT_TARGET", "13.0")
     return env
 
 
@@ -470,44 +497,6 @@ def build_cli(target: str, target_was_explicit: bool) -> Path:
     make_executable(dest)
     print(f"CLI artifact written to {dest}")
     return dest
-
-
-def build_helper(package: str, target: str, target_was_explicit: bool) -> Path:
-    args = ["cargo", "build", "-p", package, "--release"]
-    if target_was_explicit:
-        args.extend(["--target", target])
-    run(args, env=native_cargo_build_env(target))
-
-    source = release_binary(target, target_was_explicit, package)
-    if not source.exists():
-        raise FileNotFoundError(f"helper binary not found: {source}")
-
-    out_dir = RESOURCE_DIR / HELPER_RESOURCE_DIR / target
-    out_dir.mkdir(parents=True, exist_ok=True)
-    dest = out_dir / source.name
-    shutil.copy2(source, dest)
-    make_executable(dest)
-    print(f"Remote desktop helper artifact written to {dest}")
-    return dest
-
-
-def build_remote_desktop_helpers(target: str, target_was_explicit: bool) -> None:
-    for package in HELPER_BINS:
-        build_helper(package, target, target_was_explicit)
-    # OxideSpice owns its native dependency closure; OxideTerm only stages a
-    # release whose signature, digest, target, IPC version, and capabilities match the pin.
-    fetch_command = [
-        sys.executable,
-        str(OXIDE_SPICE_FETCH_SCRIPT),
-        "--target",
-        target,
-        "--output",
-        str(RESOURCE_DIR / HELPER_RESOURCE_DIR),
-    ]
-    if os.environ.get("OXIDETERM_USE_STAGED_SPICE_HELPER") == "1":
-        # CI transfers the already verified directory from its release-verification job.
-        fetch_command.append("--verify-staged")
-    run(fetch_command)
 
 
 def build_update_helper(target: str, target_was_explicit: bool) -> Path:
@@ -642,6 +631,16 @@ def merge_macos_info_plist_extensions(plist: dict) -> dict:
     return merged
 
 
+def macos_bundle_version_fields(version: str) -> dict[str, str]:
+    # macOS bundle version fields use the numeric core, not the release channel.
+    numeric_version = version.partition("+")[0].partition("-")[0]
+    return {
+        "CFBundleShortVersionString": numeric_version,
+        "CFBundleVersion": numeric_version,
+        "OxideTermVersion": version,
+    }
+
+
 def build_macos_info_plist(version: str, identity: ReleaseIdentity) -> dict:
     plist = {
         "CFBundleDevelopmentRegion": "en",
@@ -652,9 +651,8 @@ def build_macos_info_plist(version: str, identity: ReleaseIdentity) -> dict:
         "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleName": identity.app_name,
         "CFBundlePackageType": "APPL",
-        "CFBundleShortVersionString": version,
-        "CFBundleVersion": version,
-        "LSMinimumSystemVersion": "13.0",
+        **macos_bundle_version_fields(version),
+        "LSMinimumSystemVersion": MACOS_DEPLOYMENT_TARGET,
         "NSHighResolutionCapable": True,
         "CFBundleURLTypes": [
             {
@@ -667,24 +665,30 @@ def build_macos_info_plist(version: str, identity: ReleaseIdentity) -> dict:
     return merge_macos_info_plist_extensions(plist)
 
 
-def macos_codesign_command(codesign: str, app_dir: Path) -> list[str]:
-    command = [codesign, "--force", "--deep"]
-    signing_identity = os.environ.get("MACOS_CODESIGN_IDENTITY", "-").strip() or "-"
+def macos_signing_identity() -> str:
+    return os.environ.get("MACOS_CODESIGN_IDENTITY", "-").strip() or "-"
+
+
+def macos_codesign_command(
+    codesign: str, path: Path, *, entitlements: Path | None = None
+) -> list[str]:
+    command = [codesign, "--force"]
+    signing_identity = macos_signing_identity()
     if signing_identity != "-":
-        command.extend(["--options", "runtime", "--timestamp"])
-    if MACOS_ENTITLEMENTS.exists():
-        # Keep ad-hoc preview builds aligned with the app bundle metadata.
-        # Without these entitlements, macOS can block local/private-network
-        # traffic even when Info.plist contains the usage description.
-        command.extend(["--entitlements", str(MACOS_ENTITLEMENTS)])
-    command.extend(["--sign", signing_identity, str(app_dir)])
+        if path.suffix != ".dmg":
+            command.extend(["--options", "runtime"])
+        command.append("--timestamp")
+        if keychain := os.environ.get("MACOS_SIGNING_KEYCHAIN"):
+            command.extend(["--keychain", keychain])
+    if entitlements is not None:
+        command.extend(["--entitlements", str(entitlements)])
+    command.extend(["--sign", signing_identity, str(path)])
     return command
 
 
 def should_include_macos_unsigned_install_notice(identity: ReleaseIdentity) -> bool:
-    """Include Gatekeeper help only in an unsigned stable-release DMG."""
-    signing_identity = os.environ.get("MACOS_CODESIGN_IDENTITY", "-").strip() or "-"
-    return identity.channel == "stable" and signing_identity == "-"
+    """Include Gatekeeper help in an unsigned DMG for the standard app."""
+    return identity.app_identifier == STANDARD_APP_IDENTIFIER and macos_signing_identity() == "-"
 
 
 def copy_macos_unsigned_install_notice(
@@ -707,7 +711,7 @@ def copy_macos_unsigned_install_notice(
 
 
 def macos_dmg_finder_script() -> str:
-    """Return the Finder layout script for the unsigned stable DMG."""
+    """Return the Finder layout script for the unsigned standard app DMG."""
     return f'''
 on run argv
     set mountPath to item 1 of argv
@@ -841,17 +845,16 @@ def create_macos_dmg(
     writable_dmg.unlink(missing_ok=True)
 
 
-def sign_macos_path(path: Path) -> None:
+def sign_macos_path(path: Path, *, entitlements: Path | None = None) -> None:
     codesign = require_tool("codesign")
     # Ad-hoc signing does not notarize the app, but it keeps stripped preview
     # bundles launchable on Apple Silicon instead of producing a damaged-app error.
-    run(macos_codesign_command(codesign, path))
-    run([codesign, "--verify", "--verbose", str(path)])
+    run(macos_codesign_command(codesign, path, entitlements=entitlements))
 
 
 def is_macos_binary(path: Path) -> bool:
     """Return whether `path` contains Mach-O code that needs its own signature."""
-    if not path.is_file():
+    if path.is_symlink() or not path.is_file():
         return False
     file_tool = require_tool("file")
     description = subprocess.check_output(
@@ -860,54 +863,138 @@ def is_macos_binary(path: Path) -> bool:
     return "Mach-O" in description
 
 
-def sign_macos_portable_tree(package_root: Path) -> None:
+def macos_binary_paths(root: Path) -> list[Path]:
+    return [path for path in sorted(root.rglob("*")) if is_macos_binary(path)]
+
+
+def verify_macos_signature(
+    path: Path, *, deep: bool = False, developer_id: bool = True
+) -> None:
+    command = [require_tool("codesign"), "--verify", "--strict"]
+    if deep:
+        command.append("--deep")
+    if developer_id:
+        command.append(
+            "-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+        )
+    result = subprocess.run(
+        [*command, str(path)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"macOS signature verification failed for {path}:\n{result.stdout.strip()}")
+
+
+def verify_macos_app_signature(app_dir: Path, *, developer_id: bool = True) -> None:
+    verify_macos_signature(app_dir, deep=True, developer_id=developer_id)
+    # Resources code is sealed as data and isn't recursively verified by codesign.
+    for path in macos_binary_paths(app_dir / "Contents" / "Resources"):
+        verify_macos_signature(path, developer_id=developer_id)
+
+
+def sign_macos_app_bundle(app_dir: Path) -> None:
+    contents = app_dir / "Contents"
+    main_executable = contents / "MacOS" / APP_BIN
+    for path in macos_binary_paths(contents):
+        if path != main_executable:
+            sign_macos_path(path)
+
+    nested_bundles = (
+        path for path in contents.rglob("*")
+        if path.suffix in {".framework", ".app", ".xpc", ".appex"}
+        and path.is_dir() and not path.is_symlink()
+    )
+    for bundle in sorted(nested_bundles, key=lambda path: (-len(path.parts), path)):
+        sign_macos_path(bundle)
+
+    # Signing the bundle signs its main executable. Helpers don't run Wasmtime.
+    sign_macos_path(app_dir, entitlements=MACOS_ENTITLEMENTS)
+    verify_macos_app_signature(app_dir, developer_id=macos_signing_identity() != "-")
+
+
+def sign_macos_portable_tree(package_root: Path, main_executable: Path) -> None:
     """Sign every Mach-O payload because a portable directory is not a bundle."""
-    for candidate in sorted(package_root.rglob("*")):
-        if is_macos_binary(candidate):
-            sign_macos_path(candidate)
+    developer_id = macos_signing_identity() != "-"
+    for path in macos_binary_paths(package_root):
+        entitlements = MACOS_ENTITLEMENTS if path == main_executable else None
+        sign_macos_path(path, entitlements=entitlements)
+        verify_macos_signature(path, developer_id=developer_id)
 
 
-def notarize_macos_portable_tree(package_root: Path) -> None:
-    """Submit signed command-line payloads in Apple's supported ZIP container."""
-    submission = DIST_DIR / f".{package_root.name}-notarization.zip"
-    zip_macos_app_bundle(package_root, submission)
-    try:
-        notarize_macos_artifact(submission, staple=False)
-    finally:
-        submission.unlink(missing_ok=True)
-
-
-def notarize_macos_artifact(path: Path, *, staple: bool) -> bool:
-    """Submit an artifact when App Store Connect API credentials are configured."""
+def macos_notary_options() -> list[str] | None:
     key_path = os.environ.get("MACOS_NOTARY_KEY_PATH", "").strip()
     key_id = os.environ.get("MACOS_NOTARY_KEY_ID", "").strip()
     issuer_id = os.environ.get("MACOS_NOTARY_ISSUER_ID", "").strip()
     configured = [bool(key_path), bool(key_id), bool(issuer_id)]
     if not any(configured):
-        return False
+        return None
     if not all(configured):
         raise RuntimeError("macOS notarization requires key path, key id, and issuer id")
-    if os.environ.get("MACOS_CODESIGN_IDENTITY", "-").strip() in ("", "-"):
+    if macos_signing_identity() == "-":
         raise RuntimeError("macOS notarization requires a Developer ID signing identity")
+    return ["--key", key_path, "--key-id", key_id, "--issuer", issuer_id]
 
-    run(
-        [
-            "xcrun",
-            "notarytool",
-            "submit",
-            str(path),
-            "--key",
-            key_path,
-            "--key-id",
-            key_id,
-            "--issuer",
-            issuer_id,
-            "--wait",
-        ]
-    )
-    if staple:
+
+def macos_notary_request(action: str, target: str, options: list[str]) -> dict:
+    # An interrupted wait only loses the connection, not the submission.
+    retries = iter((10, 30) if action == "wait" else ())
+    while True:
+        response = subprocess.run(
+            [
+                "xcrun", "notarytool", action, target,
+                *options, "--output-format", "json",
+            ],
+            cwd=ROOT_DIR,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        print(response.stdout, end="", flush=True)
+        print(response.stderr, end="", file=sys.stderr, flush=True)
+        if response.returncode == 0:
+            return json.loads(response.stdout)
+        if re.search(r"NSURLErrorDomain Code=-(?:1001|1005|1009)\b", response.stderr):
+            delay = next(retries, None)
+            if delay is not None:
+                print(f"Retrying notarization status for {target} in {delay}s.", flush=True)
+                time.sleep(delay)
+                continue
+        raise RuntimeError(f"notarytool {action} failed (exit {response.returncode})")
+
+
+def wait_for_macos_notarization(path: Path, submission_id: str, options: list[str]) -> None:
+    try:
+        status = macos_notary_request("wait", submission_id, options)["status"]
+        if status != "Accepted":
+            raise RuntimeError(f"macOS notarization for {path.name} ended with status {status}")
+    except (RuntimeError, OSError, ValueError, KeyError):
+        try:
+            macos_notary_request("log", submission_id, options)
+        except (RuntimeError, OSError, ValueError) as log_error:
+            print(f"Could not retrieve notarization log for {submission_id}: {log_error}", flush=True)
+        raise
+
+
+def notarize_macos_distribution(
+    app_dir: Path, disk_image: Path, portable_dir: Path, options: list[str]
+) -> None:
+    # Notary accepts ZIP for loose binaries, not the tarball we distribute.
+    portable_zip = DIST_DIR / f".{portable_dir.name}-notarization.zip"
+    try:
+        zip_macos_app_bundle(portable_dir, portable_zip)
+        submissions = []
+        for path in (disk_image, portable_zip):
+            print(f"Submitting {path.name} for macOS notarization.", flush=True)
+            submission_id = macos_notary_request("submit", str(path), options)["id"]
+            submissions.append((path, submission_id))
+        for path, submission_id in submissions:
+            wait_for_macos_notarization(path, submission_id, options)
+    finally:
+        portable_zip.unlink(missing_ok=True)
+
+    # The disk image submission covers the same signed app we ship in the update ZIP.
+    for path in (disk_image, app_dir):
         run(["xcrun", "stapler", "staple", str(path)])
-    return True
 
 
 def find_signtool() -> str | None:
@@ -995,13 +1082,13 @@ def write_portable_update_manifest(
     )
 
 
-def create_portable_package(
+def stage_portable_package(
     binary: Path,
     update_helper: Path,
     target: str,
     version: str,
     label: str,
-) -> None:
+) -> Path:
     package_root = DIST_DIR / f"OxideTerm_{version}_{label}_portable"
     if package_root.exists():
         shutil.rmtree(package_root)
@@ -1026,19 +1113,28 @@ def create_portable_package(
     if "apple-darwin" in target:
         # Standalone helpers are outside an app bundle, so each Mach-O file must
         # be signed and included in its own notarization submission.
-        sign_macos_portable_tree(package_root)
-        notarize_macos_portable_tree(package_root)
+        sign_macos_portable_tree(package_root, binary_dest)
+    return package_root
 
+
+def archive_portable_package(package_root: Path, target: str) -> None:
     if "windows" in target:
         archive_windows_portable(
             package_root,
-            DIST_DIR / f"OxideTerm_{version}_{label}_portable.zip",
+            package_root.with_name(f"{package_root.name}.zip"),
         )
     else:
-        archive_path = DIST_DIR / f"OxideTerm_{version}_{label}_portable.tar.gz"
+        archive_path = package_root.with_name(f"{package_root.name}.tar.gz")
         with tarfile.open(archive_path, "w:gz") as archive:
             archive.add(package_root, arcname=package_root.name)
     shutil.rmtree(package_root)
+
+
+def create_portable_package(
+    binary: Path, update_helper: Path, target: str, version: str, label: str
+) -> None:
+    package_root = stage_portable_package(binary, update_helper, target, version, label)
+    archive_portable_package(package_root, target)
 
 
 def stage_windows_installer_root(
@@ -1083,7 +1179,8 @@ def create_windows_installer(
         installer_path=installer_path,
         icon_path=icon_path,
     )
-    script_path.write_text(script + "\n", encoding="utf-8")
+    # NSIS uses the Windows code page for unmarked scripts, even with Unicode true.
+    script_path.write_text(script + "\n", encoding="utf-8-sig")
     run([makensis, str(script_path)])
     sign_windows_file(installer_path)
     shutil.rmtree(installer_root)
@@ -1128,6 +1225,28 @@ def windows_protocol_unregistration_script(identity: ReleaseIdentity) -> str:
     return "\n".join(lines)
 
 
+def windows_installer_languages(identity: ReleaseIdentity) -> str:
+    languages = (
+        ("en", "English"), ("zh-CN", "SimpChinese"), ("zh-TW", "TradChinese"),
+        ("de", "German"), ("es-ES", "Spanish"), ("fr-FR", "French"),
+        ("it", "Italian"), ("ja", "Japanese"), ("ko", "Korean"),
+        ("pt-BR", "PortugueseBR"), ("vi", "Vietnamese"),
+    )
+    lines = []
+    for locale, language in languages:
+        catalog = ROOT_DIR / "crates" / "oxideterm-i18n" / "locales" / locale / "common.json"
+        messages = json.loads(catalog.read_text(encoding="utf-8"))["installer"]
+        lines.append(f'!insertmacro MUI_LANGUAGE "{language}"')
+        for key, name in (
+            ("close_running_application", "CloseRunningApplication"),
+            ("application_close_failed", "ApplicationCloseFailed"),
+        ):
+            message = nsis_string(messages[key].replace("{{app}}", identity.app_name))
+            message = message.replace("{{path}}", "$INSTDIR")
+            lines.append(f'LangString {name} ${{LANG_{language.upper()}}} "{message}"')
+    return "\n".join(lines)
+
+
 def windows_installer_script(
     *,
     binary: Path,
@@ -1137,12 +1256,12 @@ def windows_installer_script(
     installer_path: Path,
     icon_path: Path,
 ) -> str:
-    # The NSIS package mirrors Tauri's current-user install mode while keeping
-    # each native release channel isolated in its own registry/install scope.
+    # The standard NSIS installer mirrors Tauri's current-user install scope.
+    # Standalone preview builds leave the standard installation alone.
     # Automatic updates stage payloads first; the helper performs the final
     # replacement after the running app has exited.
     legacy_upgrade_init = ""
-    if identity.channel == "stable":
+    if identity.app_identifier == STANDARD_APP_IDENTIFIER:
         legacy_upgrade_init = rf"""
   ${{If}} $IsOxideUpdate == "0"
   ${{AndIf}} ${{FileExists}} "$LOCALAPPDATA\OxideTerm\oxideterm.exe"
@@ -1191,7 +1310,7 @@ VIAddVersionKey /LANG=1033 "ProductVersion" "{nsis_string(version)}"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "English"
+{windows_installer_languages(identity)}
 
 Var IsOxideUpdate
 Var IsLegacyUpgrade
@@ -1209,11 +1328,55 @@ oxide_update_mode:
   SetSilent silent
 FunctionEnd
 
+Function EnsureApplicationClosed
+  ; Check the selected installation, not unrelated portable or preview copies.
+  IfFileExists "$INSTDIR\\{binary.name}" 0 preflight_return
+  System::Store "s"
+preflight_start:
+  StrCpy $5 0
+  System::Call 'rstrtmgr::RmStartSession(*i .r0, i 0, w .r1) i .r2'
+  StrCmp $2 0 0 preflight_failed
+  StrCpy $5 1
+  System::Call 'rstrtmgr::RmRegisterResources(i r0, i 1, *w "$INSTDIR\\{binary.name}", i 0, p 0, i 0, p 0) i .r2'
+  StrCmp $2 0 0 preflight_failed
+  System::Call 'rstrtmgr::RmGetList(i r0, *i .r3, *i 0, p 0, *i .r4) i .r2'
+  StrCmp $2 0 preflight_done
+  ; ERROR_MORE_DATA with a zero-sized list means there are file owners.
+  StrCmp $2 234 0 preflight_failed
+  IfSilent preflight_cancel
+  MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$(CloseRunningApplication)" IDCANCEL preflight_cancel
+  ; No force flag: allow applications to finish their normal shutdown.
+  System::Call 'rstrtmgr::RmShutdown(i r0, i 0, p 0) i .r2'
+  StrCmp $2 0 0 preflight_failed
+  System::Call 'rstrtmgr::RmGetList(i r0, *i .r3, *i 0, p 0, *i .r4) i .r2'
+  StrCmp $2 0 preflight_done preflight_failed
+
+preflight_failed:
+  IfSilent preflight_cancel
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(ApplicationCloseFailed)" IDRETRY preflight_retry
+  Goto preflight_cancel
+preflight_retry:
+  StrCmp $5 1 0 preflight_start
+  System::Call 'rstrtmgr::RmEndSession(i r0)'
+  Goto preflight_start
+preflight_cancel:
+  StrCmp $5 1 0 preflight_abort
+  System::Call 'rstrtmgr::RmEndSession(i r0)'
+preflight_abort:
+  SetErrorLevel 2
+  Quit
+preflight_done:
+  System::Call 'rstrtmgr::RmEndSession(i r0)'
+  System::Store "l"
+preflight_return:
+FunctionEnd
+
 Section "Application Files"
   SectionIn RO
   StrCmp $IsOxideUpdate "1" update_install normal_install
 
 normal_install:
+  Call EnsureApplicationClosed
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File /r "{nsis_path(installer_root)}\\*"
@@ -1246,6 +1409,8 @@ update_install:
   IfFileExists "$DESKTOP\\{identity.app_name}.lnk" 0 legacy_shortcuts_done
   CreateShortcut "$DESKTOP\\{identity.app_name}.lnk" "$INSTDIR\\{binary.name}" "" "$INSTDIR\\resources\\icons\\icon.ico"
 legacy_shortcuts_done:
+  ; In-app updates launch the helper from the app with its process id.
+  StrCmp $IsLegacyUpgrade "1" 0 install_done
   Exec '"$INSTDIR\\{UPDATE_HELPER_DIR}\\{UPDATE_HELPER_BIN}.exe" --install-dir "$INSTDIR" --app-exe "$INSTDIR\\{binary.name}" --launch'
 
 install_done:
@@ -1277,9 +1442,9 @@ SectionEnd
 """.strip()
 
 
-def create_macos_app(
-    binary: Path, target: str, version: str, label: str, identity: ReleaseIdentity
-) -> None:
+def stage_macos_app(
+    binary: Path, target: str, version: str, identity: ReleaseIdentity
+) -> Path:
     app_dir = DIST_DIR / f"{identity.app_name}.app"
     if app_dir.exists():
         shutil.rmtree(app_dir)
@@ -1302,37 +1467,46 @@ def create_macos_app(
     with (contents / "Info.plist").open("wb") as file:
         plistlib.dump(plist, file)
 
-    sign_macos_path(app_dir)
-    app_zip = DIST_DIR / f"OxideTerm_{version}_{label}.app.zip"
-    zip_macos_app_bundle(app_dir, app_zip)
-    if notarize_macos_artifact(app_zip, staple=False):
-        # The ZIP is only the submission container. Staple the accepted ticket
-        # to the application itself, then rebuild the distributable archive.
-        run(["xcrun", "stapler", "staple", str(app_dir)])
-        zip_macos_app_bundle(app_dir, app_zip)
+    sign_macos_app_bundle(app_dir)
+    return app_dir
 
-    if identity.channel == "stable":
-        # OxideTerm 1.x uses Tauri's app.tar.gz installer contract. Keep this
-        # bridge asset beside the native ZIP until the 1.x population retires.
-        archive_macos_tauri_bundle(
-            app_dir,
-            DIST_DIR / f"OxideTerm_{version}_{label}.app.tar.gz",
-        )
 
-    if shutil.which("hdiutil"):
+def create_macos_distribution(
+    binary: Path, update_helper: Path, target: str, version: str,
+    label: str, identity: ReleaseIdentity,
+) -> None:
+    notary_options = macos_notary_options()
+    if notary_options is not None:
+        require_tool("hdiutil")
+
+    portable_dir = stage_portable_package(binary, update_helper, target, version, label)
+    app_dir = stage_macos_app(binary, target, version, identity)
+    artifact_prefix = f"OxideTerm_{version}_{label}"
+
+    if notary_options is not None or shutil.which("hdiutil"):
         dmg_root = DIST_DIR / f"dmg-{label}"
         if dmg_root.exists():
             shutil.rmtree(dmg_root)
         dmg_root.mkdir()
-        shutil.copytree(app_dir, dmg_root / f"{identity.app_name}.app")
+        ditto = require_tool("ditto")
+        run([ditto, str(app_dir), str(dmg_root / app_dir.name)])
         (dmg_root / "Applications").symlink_to("/Applications")
         copy_macos_unsigned_install_notice(dmg_root, identity)
-        dmg_path = DIST_DIR / f"OxideTerm_{version}_{label}.dmg"
+        dmg_path = DIST_DIR / f"{artifact_prefix}.dmg"
         create_macos_dmg(dmg_root, dmg_path, identity)
-        notarize_macos_artifact(dmg_path, staple=True)
         shutil.rmtree(dmg_root)
+        if macos_signing_identity() != "-":
+            sign_macos_path(dmg_path)
+            verify_macos_signature(dmg_path)
+        if notary_options is not None:
+            notarize_macos_distribution(app_dir, dmg_path, portable_dir, notary_options)
 
+    zip_macos_app_bundle(app_dir, DIST_DIR / f"{artifact_prefix}.app.zip")
+    if identity.channel == "stable":
+        # OxideTerm 1.x uses Tauri's app.tar.gz installer contract.
+        archive_macos_tauri_bundle(app_dir, DIST_DIR / f"{artifact_prefix}.app.tar.gz")
     shutil.rmtree(app_dir)
+    archive_portable_package(portable_dir, target)
 
 
 def linux_deb_arch(target: str) -> str:
@@ -1438,8 +1612,7 @@ def linux_appimage_arch(target: str) -> str:
 
 
 def write_linux_desktop_file(path: Path, identity: ReleaseIdentity, exec_value: str) -> None:
-    # The desktop id and icon name are channel-specific so preview installs do
-    # not overwrite the future stable Linux desktop entry.
+    # Standalone preview packages must not overwrite the standard desktop entry.
     path.write_text(
         "\n".join(
             [
@@ -1487,6 +1660,7 @@ def linux_dynamic_libraries(binary: Path) -> dict[str, Path]:
         check=True,
         capture_output=True,
         text=True,
+        env={**os.environ, "LC_ALL": "C"},
     )
     libraries = {}
     for line in result.stdout.splitlines():
@@ -1494,6 +1668,8 @@ def linux_dynamic_libraries(binary: Path) -> dict[str, Path]:
         if len(mapping) != 2:
             continue
         name, resolved = mapping
+        if resolved.strip() == "not found":
+            raise RuntimeError(f"Unresolved runtime dependency {name} in {binary}")
         path_text = resolved.split(" ", 1)[0]
         path = Path(path_text)
         if path.is_file():
@@ -1526,6 +1702,99 @@ def copy_linux_appimage_kerberos_libraries(binary: Path, appdir: Path) -> None:
         shutil.copy2(path, library_dir / name)
 
 
+def linux_gstreamer_plugin_scanner() -> Path:
+    scanner_dir = subprocess.run(
+        [require_tool("pkg-config"), "--variable=pluginscannerdir", "gstreamer-1.0"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    scanner = Path(scanner_dir) / "gst-plugin-scanner"
+    if scanner_dir and scanner.is_file():
+        return scanner
+
+    # Ubuntu's multiarch helper directory can differ from the path in GStreamer's .pc file.
+    # Query the installed package instead of guessing an architecture-specific lib directory.
+    listing = subprocess.run(
+        [require_tool("dpkg-query"), "-L", "libgstreamer1.0-0"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    scanners = {
+        Path(line) for line in listing.splitlines()
+        if Path(line).name == "gst-plugin-scanner" and Path(line).is_file()
+    }
+    if len(scanners) != 1:
+        raise RuntimeError("GStreamer plugin scanner could not be uniquely located in libgstreamer1.0-0")
+    return scanners.pop()
+
+
+def copy_linux_appimage_media_runtime(binary: Path, appdir: Path) -> None:
+    """Bundle the selected GStreamer plugins, scanner and their complete ELF closure."""
+    inspect = require_tool("gst-inspect-1.0")
+    plugin_files: set[Path] = set()
+    for factory in LINUX_MEDIA_FACTORIES:
+        result = subprocess.run(
+            [inspect, factory], check=True, capture_output=True, text=True,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+        filenames = [line.split("Filename", 1)[1].strip() for line in result.stdout.splitlines()
+                     if line.strip().startswith("Filename")]
+        if len(filenames) != 1 or not Path(filenames[0]).is_file():
+            raise RuntimeError(f"GStreamer factory {factory} does not expose one plugin file")
+        plugin_files.add(Path(filenames[0]).resolve())
+
+    scanner = linux_gstreamer_plugin_scanner()
+    plugin_dir = appdir / "usr" / "lib" / "gstreamer-1.0"
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    scanner_destination = appdir / "usr" / "libexec" / "gst-plugin-scanner"
+    scanner_destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(scanner, scanner_destination)
+    make_executable(scanner_destination)
+    for plugin in sorted(plugin_files):
+        shutil.copy2(plugin, plugin_dir / plugin.name)
+
+    libraries: dict[str, Path] = {}
+    pending = [dependency for source in [binary, scanner, *plugin_files]
+               for dependency in linux_dynamic_libraries(source).items()]
+    while pending:
+        name, source = pending.pop()
+        if name in libraries or name.startswith(LINUX_APPIMAGE_SYSTEM_LIBRARY_PREFIXES):
+            continue
+        libraries[name] = source
+        pending.extend(linux_dynamic_libraries(source).items())
+    library_dir = appdir / "usr" / "lib"
+    library_dir.mkdir(parents=True, exist_ok=True)
+    for name, source in sorted(libraries.items()):
+        shutil.copy2(source, library_dir / name)
+
+    licenses = appdir / "usr" / "share" / "doc" / "gstreamer-runtime"
+    licenses.mkdir(parents=True, exist_ok=True)
+    owners: set[str] = set()
+    for source in [scanner, *plugin_files, *libraries.values()]:
+        # Ubuntu's merged /usr layout can use either spelling in the dpkg database.
+        candidates = [source, source.resolve()]
+        if str(source).startswith("/usr/lib/"):
+            candidates.append(Path(str(source).removeprefix("/usr")))
+        owner = None
+        for candidate in candidates:
+            result = subprocess.run(["dpkg-query", "-S", str(candidate)], capture_output=True, text=True)
+            if result.returncode == 0:
+                owner = result.stdout.split(": ", 1)[0].split(", ", 1)[0]
+                break
+        if not owner:
+            raise RuntimeError(f"No package license owner found for {source}")
+        owners.add(owner.split(":", 1)[0])
+    for owner in sorted(owners):
+        copyright_file = Path("/usr/share/doc") / owner / "copyright"
+        if not copyright_file.is_file():
+            raise RuntimeError(f"Missing redistribution license material for {owner}")
+        shutil.copy2(copyright_file, licenses / f"{owner}.copyright")
+    (licenses / "README.txt").write_text(
+        "GStreamer plugins and their runtime dependencies are included for native media decoding.\n"
+        "Package copyright files identify their authors, source distributions and licenses.\n",
+        encoding="utf-8",
+    )
+    shutil.copytree("/usr/share/common-licenses", licenses / "common-licenses", dirs_exist_ok=True)
+
+
 def create_linux_appimage(
     binary: Path, target: str, version: str, label: str, identity: ReleaseIdentity
 ) -> None:
@@ -1543,6 +1812,7 @@ def create_linux_appimage(
     shutil.copy2(binary, app_binary)
     make_executable(app_binary)
     copy_linux_appimage_kerberos_libraries(app_binary, appdir)
+    copy_linux_appimage_media_runtime(app_binary, appdir)
     copy_runtime_resources(usr_bin / "resources", target, encode_agent_binaries=True)
     document_root = appdir / "usr" / "share" / "doc" / identity.linux_package_name
     copy_release_documents(document_root)
@@ -1569,6 +1839,12 @@ def create_linux_appimage(
                 "#!/bin/sh",
                 'APPDIR="${APPDIR:-$(dirname "$(readlink -f "$0")")}"',
                 'export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"',
+                'export GST_PLUGIN_PATH="" GST_PLUGIN_PATH_1_0=""',
+                'export GST_PLUGIN_SYSTEM_PATH="$APPDIR/usr/lib/gstreamer-1.0"',
+                'export GST_PLUGIN_SYSTEM_PATH_1_0="$APPDIR/usr/lib/gstreamer-1.0"',
+                'export GST_PLUGIN_SCANNER="$APPDIR/usr/libexec/gst-plugin-scanner"',
+                'export GST_PLUGIN_SCANNER_1_0="$APPDIR/usr/libexec/gst-plugin-scanner"',
+                'export GST_REGISTRY_1_0="${XDG_CACHE_HOME:-$HOME/.cache}/oxideterm/gstreamer-appimage.bin"',
                 f'exec "$APPDIR/usr/bin/{APP_BIN}" "$@"',
                 "",
             ]
@@ -1621,6 +1897,7 @@ def create_linux_deb(
     control_dir.mkdir(parents=True)
     shlibdeps_dir = deb_root / "shlibdeps"
     dependencies = linux_deb_dependencies(app_binary, shlibdeps_dir)
+    dependencies = ", ".join([dependencies, *LINUX_DEB_MEDIA_DEPENDENCIES])
     shutil.rmtree(shlibdeps_dir)
     control = f"""Package: {identity.linux_package_name}
 Version: {linux_deb_version(version)}
@@ -1684,6 +1961,7 @@ Summary: OxideTerm SSH workspace
 License: GPL-3.0-only
 URL: https://oxideterm.app
 BuildArch: {linux_rpm_arch(target)}
+Requires: {', '.join(LINUX_RPM_MEDIA_DEPENDENCIES)}
 {linux_rpm_graphics_recommends()}
 
 %description
@@ -1744,7 +2022,6 @@ def main() -> None:
         flush=True,
     )
     build_cli(target, target_was_explicit)
-    build_remote_desktop_helpers(target, target_was_explicit)
     app_binary = build_app(target, target_was_explicit)
     update_helper = build_update_helper(target, target_was_explicit)
     if "windows" in target:
@@ -1752,12 +2029,9 @@ def main() -> None:
         sign_windows_file(update_helper)
         create_windows_installer(app_binary, update_helper, target, version, label, identity)
     if "apple-darwin" in target:
-        sign_macos_path(app_binary)
-    # Every target should publish a self-contained portable artifact; Windows
-    # additionally ships an NSIS installer for users who prefer installation.
-    create_portable_package(app_binary, update_helper, target, version, label)
-    if "apple-darwin" in target:
-        create_macos_app(app_binary, target, version, label, identity)
+        create_macos_distribution(app_binary, update_helper, target, version, label, identity)
+    else:
+        create_portable_package(app_binary, update_helper, target, version, label)
     if "linux" in target:
         create_linux_appimage(app_binary, target, version, label, identity)
         create_linux_deb(app_binary, target, version, label, identity)

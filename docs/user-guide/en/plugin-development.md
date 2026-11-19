@@ -2,6 +2,8 @@
 
 This guide describes the OxideTerm Native plugin model. It is intentionally different from the Tauri/Web plugin model: native plugins do not run React components, do not inject CSS, and do not execute `main.js` through a WebView. A native plugin is discovered through `plugin.json`, then either contributes manifest-only metadata or runs through a host-owned process/WASM runtime bridge.
 
+Specialized packages also use `language`, `acp`, `remote-desktop`, `terminal-transport`, and `helper` runtimes. RDP and VNC engines are marketplace plugins; the host retains saved profiles and the viewer. Process connection providers can supply independent connection instances and live workbenches.
+
 ## Contents
 
 1. [Build A Running Plugin](#build-a-running-plugin)
@@ -13,20 +15,23 @@ This guide describes the OxideTerm Native plugin model. It is intentionally diff
 7. [Native Versus Tauri Plugins](#native-versus-tauri-plugins)
 8. [Plugin Directory](#plugin-directory)
 9. [Minimal Manifest-Only Plugin](#minimal-manifest-only-plugin)
-10. [Process Runtime Plugin](#process-runtime-plugin)
-11. [Protocol Frames](#protocol-frames)
-12. [Runtime Registrations](#runtime-registrations)
-13. [Declarative Native UI](#declarative-native-ui)
-14. [Host API Calls](#host-api-calls)
-15. [Permissions And Capabilities](#permissions-and-capabilities)
-16. [Settings, Storage, And Secrets](#settings-storage-and-secrets)
-17. [Terminal, SFTP, Forwarding, IDE, And AI](#terminal-sftp-forwarding-ide-and-ai)
-18. [Packaging And Installation](#packaging-and-installation)
-19. [Interface Reference](#interface-reference)
-20. [Host API Reference](#host-api-reference)
-21. [Events Reference](#events-reference)
-22. [Debugging](#debugging)
-23. [Migration Notes](#migration-notes)
+10. [Background Material Packs](#background-material-packs)
+11. [Editor Language Plugins](#editor-language-plugins)
+12. [Process Runtime Plugin](#process-runtime-plugin)
+13. [Protocol Frames](#protocol-frames)
+14. [Runtime Registrations](#runtime-registrations)
+15. [Connection providers](#connection-providers)
+16. [Declarative Native UI](#declarative-native-ui)
+17. [Host API Calls](#host-api-calls)
+18. [Permissions And Capabilities](#permissions-and-capabilities)
+19. [Settings, Storage, And Secrets](#settings-storage-and-secrets)
+20. [Terminal, SFTP, Forwarding, IDE, And AI](#terminal-sftp-forwarding-ide-and-ai)
+21. [Packaging And Installation](#packaging-and-installation)
+22. [Interface Reference](#interface-reference)
+23. [Host API Reference](#host-api-reference)
+24. [Events Reference](#events-reference)
+25. [Debugging](#debugging)
+26. [Migration Notes](#migration-notes)
 
 ---
 
@@ -43,7 +48,7 @@ hello-native/
     hello.js
 ```
 
-The process entry must be a real executable inside the plugin directory. On macOS/Linux, give the script an executable bit:
+The JavaScript runner below requires Node.js on macOS/Linux and an executable shebang script inside the plugin directory. The host starts `runtime.entry` directly with piped stdio; it does not invoke Node.js or a shell automatically. On Windows, package a real `.exe` entry, such as a native runner or a packaged Node application, and point the Windows package manifest at it. A `.js` file association is not sufficient. On macOS/Linux, give the script an executable bit:
 
 ```sh
 chmod +x hello-native/bin/hello.js
@@ -626,13 +631,13 @@ The host owns every durable and security-sensitive boundary:
 - Plugin settings, storage, and secrets.
 - UI rendering through native GPUI controls.
 
-The plugin never receives raw GPUI elements, DOM nodes, React instances, SSH transport handles, or direct filesystem access outside approved host APIs.
+The host API does not expose raw GPUI elements, DOM nodes, React instances, or SSH transport handles. Native process plugins run with their user's operating-system permissions; host API checks do not sandbox the executable's own filesystem or network access.
 
 ## Native Versus Tauri Plugins
 
 | Area | Tauri/Web Plugin | Native Plugin |
 |---|---|---|
-| Runtime | ESM `main.js` loaded through dynamic import | `runtime.kind` is `process`, `wasm`, or `manifest-only` |
+| Runtime | ESM `main.js` loaded through dynamic import | General extensions use `process`, `wasm`, or `manifest-only`; specialized runtimes are listed above |
 | UI | React components and CSS | Declarative native UI schema rendered by GPUI |
 | Shared modules | `window.__OXIDE__` | Not available |
 | Styling | CSS and theme variables | Host-owned native controls only |
@@ -692,6 +697,75 @@ Manifest-only plugins are useful for static metadata, declared settings, AI tool
 ```
 
 Supported setting types are `string`, `number`, `boolean`, and `select`. A `select` setting must provide `options`, and option values must be strings or numbers.
+
+## Background Material Packs
+
+Background packs use the same installer and declare only
+`contributes.backgrounds`, an array of package-relative media paths. For example:
+
+```json
+{
+  "id": "com.example.backgrounds",
+  "name": "Backgrounds",
+  "version": "1.0.0",
+  "engines": { "oxideterm": ">2.2.2" },
+  "tags": ["backgrounds"],
+  "contributes": { "backgrounds": ["assets/day.mp4", "assets/night.mp4"] }
+}
+```
+
+Omit `runtime`, `main`, capabilities, and other contributions. Background packs
+require a subsequent host release containing this feature; 2.2.2 does not support
+them. Installation copies media into `backgrounds` beside the active settings
+file, including portable profiles, without changing either appearance's selection.
+Reinstalling a version reuses its copies. New versions add separate media; uninstalling
+keeps imported files for the user to manage in the appearance library.
+
+## Editor Language Plugins
+
+The host keeps 15 grammar entries built in: Bash, Zsh, Fish, PowerShell, JSON,
+YAML, TOML, Markdown, Dockerfile, Make, CMake, Diff, Python, Lua, and SQL.
+Another 24 grammar entries use language plugins: C, C++, C#, CSS, Common Lisp, Elixir, Go,
+HTML, Java, JavaScript, Objective-C, Perl, PHP, R, Ruby, Rust, Scala, Swift,
+TypeScript, TSX, Zig, Nginx, Terraform/HCL, and Protobuf. TypeScript and TSX are separate plugin packages.
+Nginx uses dedicated filenames such as `nginx.conf` or `.nginx` extensions, not
+generic `.conf` files. HCL handles `.tf`, `.tfvars`, and `.hcl`; JSON variants
+remain JSON. Protobuf uses `.proto`.
+The host resolves file types from built-in associations and language-package declarations.
+From host 2.2.2, packages can declare `displayName`, `grammarName`, `extensions` and literal
+`fileNames` for dynamic language IDs. Exact filenames take precedence; extension matching
+uses the longest matching suffix, while existing built-in core-language associations remain
+the default. Installed definitions precede compatible marketplace hints. When support is
+missing or disabled, the editor keeps the document editable and offers a link to Plugin Manager. Installing or enabling
+support loads the parser on demand; updates and disabling refresh open documents
+without discarding their text or undo history. The existing `.h` fallback selects C++
+when no applicable package declaration overrides it.
+
+A language package declares `runtime.kind: "language"` and `contributes.language`.
+It contains a Tree-sitter WebAssembly parser, highlight queries, their SHA-256
+checksums, a host version range, and the upstream licenses. It does not receive the
+general-purpose WASI plugin host API. The marketplace repository maintains the
+[pinned build recipes and release workflow](https://github.com/AnalyseDeCircuit/oxideterm-plugins/blob/main/docs/language-plugins.en.md).
+Each language has its own directory under `plugins/`, version, and release asset.
+Language plugin files use Apache-2.0, with upstream licenses retained separately.
+Packages require a host strictly newer than 2.2.0 with the language loader.
+
+The dynamic declaration fields and bundled embedded grammars require host 2.2.2 or later;
+declare that minimum in `engines.oxideterm` when using them. Older published language
+packages retain their existing fallback associations.
+
+`contributes.language.injections` can bundle up to eight embedded grammars inside the
+parent package. Each entry declares its `id`, optional `grammarName`, parser, highlight
+query and parent selector query, with SHA-256 checksums for all three files. The selector
+must capture `injection.content`. Child parsing and highlighting stay within the selected
+regions and retain the original document's byte coordinates across edits. Embedded grammars
+do not register independent file associations or require separately installed child packages.
+Each document owns its embedded parser state and cancellation.
+
+See the [manifest types](../../../crates/oxideterm-plugin-manifest/src/manifest.rs),
+[file matching](../../../crates/oxideterm-gpui-editor/src/languages.rs), and
+[verified grammar loader](../../../crates/oxideterm-editor-syntax/src/plugin.rs).
+
 
 ## Process Runtime Plugin
 
@@ -838,7 +912,141 @@ Common registration kinds:
 
 A registration must use the same plugin id as the plugin that emitted it. Disposal is idempotent and host-owned.
 
+## Connection providers
+
+Process plugins can declare connection types in `contributes.connections`. They appear in
+the existing New Connection dialog and Session Manager, including search, editing,
+deletion, batch selection and groups. Each opening creates an independent instance even
+when it uses the same saved profile. This API requires OxideTerm 2.2.5 or later; exclude
+older hosts in `engines.oxideterm` and request `ui.write`.
+
+```json
+{
+  "connections": [{
+    "id": "device",
+    "title": "Device",
+    "icon": "plug",
+    "terminalEntry": "bin/terminal",
+    "form": {
+      "controls": [
+        {"kind": "text", "id": "address", "label": "@address"},
+        {"kind": "password", "id": "token", "label": "@token"}
+      ],
+      "translations": {"en": {"address": "Address", "token": "Token"}}
+    }
+  }]
+}
+```
+
+Supply the usual eleven-locale dictionary in production. Forms reuse the native controls:
+`text`, `password`, `number`, `checkbox`, `select`, `textarea`, `stack`, `row`, `columns`
+and `markdown`. The host adds name and group fields. Section and field IDs cannot contain
+`/`; `__profile` is a reserved host section. Values use `sectionId/controlId` keys,
+with `root` for top-level controls. Numeric text fields submit their text representation.
+
+Password fields require approved `credentials.raw.read`. The host saves their values in
+its secret store, with references in the connection profile. Blank password edits preserve
+saved values; “Clear saved credentials” removes them before applying newly entered ones.
+Drafts are not sent to the plugin. Saved profiles remain available when a provider is
+disabled or removed; their metadata can still be edited and deleted. Profiles are stored
+in the connection manager and included in the connections scope of cloud sync and in
+`.oxide` selection, previews and conflict handling. Sync identifies a provider by
+`plugin_id` and `type_id`; importing metadata does not require the provider to be installed.
+Unknown configuration fields remain in storage and subsequent exports, but `connection.open`
+receives only fields declared by the installed provider's form. Editing on an older provider
+therefore does not erase newer settings. Password slots are also matched to the current form.
+
+Credentials travel only when sensitive-credential sync is enabled or passwords are included
+in an encrypted `.oxide` export. Archive import additionally requires opting into stored
+credentials. Local secret-store references never travel; restored values receive new local
+references. Missing providers keep the connection unavailable until a compatible provider is
+installed and enabled. Both devices need a host version supporting plugin connections.
+
+After activation the host dispatches `connection.open` with:
+
+```json
+{
+  "instanceId": "host-generated-uuid",
+  "profileId": "saved-profile-uuid",
+  "typeId": "device",
+  "config": {"root/address": "device.local"},
+  "credentials": {"root/token": "user-provided-secret"}
+}
+```
+
+Key all live resources by `instanceId`, not `profileId`. Reply with one of these values:
+
+- `{"kind":"workbench","schema":{...}}`: a validated declarative UI, displayed in a
+  normal plugin page that can share a split with terminals. Its `ui.event.surfaceId` is
+  the instance ID. Update it with a `tab` registration whose metadata contains
+  `connectionId: instanceId` and `schema`; use a distinct registration ID per instance.
+- `{"kind":"terminal","args":[...]}`: launch the declared `terminalEntry` directly in
+  the host's native PTY. The executable must resolve inside the plugin package. Arguments
+  retain their boundaries; the host does not fall back to a shell. Keep credentials out
+  of arguments and environment variables; the provider should retain them for its helper.
+- `{"kind":"sshTerminal","shell":"posix","nodeId":"...","argv":["program","arg"]}`:
+  with approved `terminal.write`, open a terminal consumer on an already connected node.
+  The host quotes each argument for the explicitly selected POSIX shell and rejects control
+  characters that could edit or submit its command line. No second unmanaged SSH connection is created.
+
+Disconnecting or closing the connection's page or terminal sends `connection.close` with
+`{"instanceId":"..."}`. Make this command idempotent, including for unknown IDs and
+cancelled opens. Stop the instance's sockets, subscriptions and workers before replying.
+Switching pages does not disconnect. Moving or splitting a terminal preserves its owner.
+The provider must answer lifecycle commands within five seconds. A transport timeout or
+failed cleanup retires the provider process and its terminal consumers. Disabling or
+updating a provider also stops its instances while retaining saved profiles. Late results
+and view updates cannot reopen closed instances.
+
 ## Declarative Native UI
+
+### Live updates and message workbenches
+
+After activation, process plugins can write protocol frames to stdout without waiting for
+a user action. Re-register a `tab` or `sidebar-panel` with the same `registrationId` to
+update its view. The host continuously reads output and delivers bounded batches through
+the same permission checks as initial registration. Coalesce incoming messages and submit
+only a bounded visible dataset instead of replacing the entire view for every message.
+Keep stdout exclusively for JSON Lines protocol frames.
+
+Switching or closing an ordinary contributed tab does not stop the plugin process. The plugin owns its network
+connections and should provide an explicit disconnect action. Disabling, uninstalling or
+closing the workspace stops its runtime and output readers; updates from a retired instance
+are discarded. These capabilities require OxideTerm 2.2.5 or later. Exclude older hosts in
+`engines.oxideterm` when using them.
+
+A table with `id`, `selectable: true` and `rowKey` supports mouse selection and, when focused,
+arrow keys, Home and End. `rowKey` names a field containing a unique, nonempty string in
+every row. `value` can set the selected row identity. Selection emits `ui.event` with
+`type: "change"` and the row identity as `value`. Existing tables remain read-only by default.
+
+```json
+{
+  "kind": "table",
+  "id": "messages",
+  "selectable": true,
+  "rowKey": "id",
+  "columns": ["topic", "preview"],
+  "rows": [{"id": "message-1", "topic": "devices/status", "preview": "ready"}]
+}
+```
+
+Tables and lists with stable IDs preserve their scroll position across updates. With
+`rowKey`, insertion, deletion and reordering preserve the first visible row's identity;
+if that row disappears, the host uses a nearby valid position. Removing the selected row
+clears selection. Keep the plugin, surface, section and control IDs stable to retain state.
+
+Use `textarea` for multiline message bodies:
+
+```json
+{"kind": "textarea", "id": "body", "label": "@payload", "value": "first line\nsecond line"}
+```
+
+This uses the native editor's IME, selection, undo, clipboard and scrolling behavior.
+Edits emit `ui.event` with `type: "input"` and the complete text as `value`. Unrelated view
+updates preserve the draft; explicitly changing `value` replaces it. `disabled` prevents
+editing. Closing the owning surface releases editor state. Labels and placeholders use
+the plugin's existing eleven-language translation dictionary.
 
 Native plugins select OxideTerm components through a versioned schema. The
 plugin supplies data and receives events; the host supplies the real shared
@@ -886,6 +1094,8 @@ Supported control kinds:
 | Kind | Notes |
 |---|---|
 | `stack`, `row`, `card`, `toolbar` | Layout components; render nested `children` using bounded host layouts |
+| `columns` | Equal-width columns that wrap in narrow containers |
+| `actionRow` | Flexible first child with trailing actions aligned to the right; a leading button fills its slot |
 | `text`, `password`, `number`, `checkbox`, `select` | Shared field controls; require stable `id` values |
 | `radioGroup`, `radio-group`, `segmentedControl`, `segmented-control`, `slider` | Shared choice/range controls; require stable `id` values |
 | `button`, `iconButton`, `icon-button` | Shared actions; actionable only with `id` and while enabled/not loading; icon buttons also require `icon` and `label` |
@@ -932,6 +1142,95 @@ versions, variants, tones, sizes, gaps, or child placements are rejected during
 registration. The complete encoded schema is limited to 2 MiB.
 
 ## Host API Calls
+
+### Native text workbench
+
+WASM plugins may register a `textWorkbench` control with a stable `id`. Its `options`
+are tools: `{ label, value: { command, group?, description?, parameterLabel?, parameterDefault? } }`. Tools sharing a `group` appear under one sidebar entry; their operations appear above the editors. The optional parameter
+uses another native input. Selecting an unrelated parameter applies its declared default; switching operations with the same parameter label retains the current value. The control's `value` supplies translated labels for
+`input`, `output`, `execute`, `working`, `copy`, `useInput`, `clear`, `limit`, `failed`,
+`line`, `column` and its supported error codes. A schema can bundle
+`translations: { "en": { key: text }, "zh-CN": { key: text }, ... }`; strings prefixed
+with `@` resolve against that catalog, including the page header and tool options.
+Ship all 11 host locales with matching keys. This capability requires a host newer than 2.2.0.
+
+The host owns input and read-only result editors, selection, clipboard writes and
+draft lifetime. Run snapshots the input and starts a fresh WASM instance, invoking
+the selected command with `{ input, parameter }`. The response value is either
+`{ output: string }` or `{ error: { code, line?, column? } }`. Error codes resolve
+through the control's labels; unknown codes use the generic `failed` label.
+Input is limited to 256 KiB, parameter to 4 KiB, output to
+2 MiB, and execution to five seconds. Failed executions keep both drafts. Input is
+not sent in UI registration/events, saved in settings, or dispatched to a terminal.
+Closing the tab drops editors and cancels result delivery; an executing WASM call
+is bounded by its timeout. This isolated instance has no host-call resolver,
+preopened directories or network permissions.
+
+A runtime `contextMenu` contribution with `target: "terminal"` may declare an item
+with `{ label, tabId, controlId }`. The host captures the selected text when clicked
+and opens that plugin's declared text workbench. Later pane focus or output changes
+cannot change the captured input. `@` menu labels use the target tab's translations.
+
+### File preview providers
+
+Process plugins can provide paginated document previews through the existing
+file-browser preview window. They do not need a tab or sidebar contribution:
+
+```json
+{
+  "contributes": {
+    "filePreviews": [{"mimeTypes": ["application/pdf"], "command": "preview.render"}]
+  }
+}
+```
+
+The host selects an enabled, compatible and approved provider by exact MIME type.
+Local files and SFTP PDF, SQLite, certificate and binary downloads use the document asset path; the initial size
+limit is 10 MiB. Other built-in preview types retain their existing renderers.
+Each render uses a dedicated process instance and the ordinary `activate` and
+`dispatchCommand` protocol. The command receives `{ path, page, width }`, where
+`page` is zero-based and `width` is a requested bitmap width from 256 to 2048 pixels.
+PDF providers return `{ pageCount, page, png }` with a base64 PNG. The host bounds the decoded
+image to 8 million pixels and displays it through GPUI. Do not emit UI registrations
+or host calls from a preview renderer; this instance only returns a rendered page.
+
+SQLite providers register `application/vnd.sqlite3` (and optionally `application/x-sqlite3`).
+Requests also include `table: string | null` and `snapshot: boolean`. The latter is
+true only for host-owned temporary downloads; SQLite opens these immutable copies
+without creating WAL/SHM sidecars. Local files use ordinary read-only SQLite access.
+Responses use `{ kind: "table", tables: string[], selectedTable: string | null,
+columns: string[], rows: (string | null)[][], rowCount, page, pageCount }`.
+Pages contain 50 rows except the last; empty tables/databases have one empty page.
+The host validates table selection, row shape and bounds before rendering its
+native table. Limits are 256 table names, 64 columns and 4 MiB of cell text per page.
+Remote SQLite files with nonempty WAL/rollback journals or detected changes during
+download are rejected; use a complete backup made after writes stopped.
+
+Certificate providers register `application/pkix-cert`; binary inspectors register
+`application/x-oxideterm-binary`. Extensions and file headers select these routes
+before text preview. Inspection responses contain `{ kind, index, objects, fields }`,
+where `index` echoes the requested `page`, `objects` lists up to 64 certificates or
+architecture slices, and `fields` contains `{ key, value }` pairs using the host's
+localized field keys. Certificate responses use `kind: "certificate"`, add `details`,
+and require Unix-second `notBefore` and `notAfter`. Return only public certificate
+fields; mixed PEM private-key blocks must never appear in the response. The host
+labels validity dates separately from trust, chain, signature and revocation checks.
+
+Binary responses use `kind: "binary"`, add whole-file `size` and up to 1024 `sections`
+with `{ name, address, offset, size }`. File offsets are relative to the whole source,
+including universal Mach-O files; `null` denotes sections without file-backed bytes.
+The host rejects out-of-file ranges and uses its existing hex formatter and read-only
+editor for 512-byte pages and offset jumps. Plugins only interpret the file and do
+not edit it, disassemble it or register additional views.
+
+The preview owns cancellation and the source-file lease. Closing it aborts the
+render process and pending SFTP preview download; dropping the final lease removes
+remote temporary files. It does not disconnect the shared SSH node. Process trust
+is still required: this is crash isolation, not a filesystem sandbox. Disable or
+uninstall removes the provider from selection and cancels its open preview.
+
+This capability is new after 2.2.0. Release manifests must exclude older hosts;
+local development variants must not weaken the published compatibility range.
 
 Runtime plugins call host APIs by namespace, method, and JSON args:
 
@@ -1010,6 +1309,8 @@ Current capability names are:
 | `sessions.read` | Read full session trees, active-node projections, and event logs |
 | `terminal.content.read` | Read terminal targets, selection, scrollback, or search results |
 | `terminal.write` | Write terminal input, clear a buffer, or open a Telnet transport |
+| `ble.read` | Read GATT characteristics and subscribe to BLE notifications on BLE terminal sessions |
+| `ble.write` | Write GATT characteristics on BLE terminal sessions |
 | `credentials.raw.read` | Return raw plugin-scoped secret values |
 | `credentials.manage` | Store, test, or delete plugin-scoped secrets through the host broker |
 | `network.http` | Permit HTTP/HTTPS through the legacy request adapter |
@@ -1093,8 +1394,25 @@ Package rules:
 - Archive entries must not escape the plugin directory.
 - Keep packages below the host package size and entry-count limits.
 - Prefer one plugin id per package.
-- Use semver-like versions so update checks can compare releases.
+- Use semantic versions so update checks can compare releases.
+- Declare the supported host range in `engines.oxideterm`, for example `>=2.3.0, <3.0.0`, based on actual compatibility testing.
 - Keep runtime binaries platform-specific unless the entry is portable.
+
+The marketplace retains each release's host range and platform packages, and selects the
+highest compatible version. Newer incompatible releases display their requirements without
+replacing the installed plugin. Installation and startup both check the manifest range,
+including after app upgrades and downgrades. Incompatible plugins keep their files and settings
+but do not load. The official catalog is refreshed before startup activation and cached for
+offline use. Recorded compatibility corrections take precedence without changing package files.
+Unlisted older packages without a declared range remain permitted; older app builds
+do not gain these checks retroactively. See the
+[publishing guide](https://github.com/AnalyseDeCircuit/oxideterm-plugins/blob/main/docs/PUBLISHING.en.md)
+for the catalog format and release workflow.
+
+If the host range contains only stable versions, a prerelease is checked using its
+`major.minor.patch` version. For example, `2.3.4-beta.1` satisfies `>2.2.0` but not
+`<2.3.4`. A range that explicitly names a prerelease uses the full version and
+standard SemVer prerelease matching rules.
 
 During development:
 
@@ -1141,11 +1459,32 @@ interface NativePluginPermissions {
 }
 
 interface NativePluginRuntime {
-  kind: 'wasm' | 'process' | 'manifest-only';
+  kind: 'wasm' | 'process' | 'manifest-only' | 'language' | 'acp' | 'remote-desktop' | 'terminal-transport' | 'helper';
   entry: string;
 }
 
 interface NativePluginContributes {
+  backgrounds?: string[];
+  language?: {
+    id: string;
+    displayName?: string;
+    grammarName?: string;
+    extensions?: string[];
+    fileNames?: string[];
+    highlights: string;
+    parserSha256: string;
+    highlightsSha256: string;
+    injections?: Array<{
+      id: string;
+      grammarName?: string;
+      parser: string;
+      highlights: string;
+      query: string;
+      parserSha256: string;
+      highlightsSha256: string;
+      querySha256: string;
+    }>;
+  };
   tabs?: NativePluginTabDef[];
   sidebarPanels?: NativePluginSidebarDef[];
   activityBarItems?: NativePluginActivityBarItemDef[];
@@ -1331,6 +1670,7 @@ interface PluginRegistration {
 
 ```ts
 interface NativePluginDeclarativeUiSchema {
+  translations?: Record<string, Record<string, string>>;
   componentVersion?: 1;
   kind?: 'form';
   title?: string;
@@ -1349,6 +1689,7 @@ interface NativePluginDeclarativeUiSection {
 interface NativePluginDeclarativeUiControl {
   kind:
     | 'text'
+    | 'textWorkbench'
     | 'password'
     | 'number'
     | 'checkbox'
@@ -1363,6 +1704,8 @@ interface NativePluginDeclarativeUiControl {
     | 'icon-button'
     | 'stack'
     | 'row'
+    | 'columns'
+    | 'actionRow'
     | 'card'
     | 'toolbar'
     | 'alert'
@@ -1486,12 +1829,14 @@ Calls must be allowed by `allowedHostApis`. Exact names and namespace wildcards 
 | `app.getLocale` | `{}` | Locale string |
 | `app.getApiCatalog` | `{}` | Implemented direct APIs with access tier, capability, and introduction version |
 | `app.getPoolStats` | `{}` | `{ activeConnections, totalSessions }`-style stats |
+| `app.getWorkspaceSummary` | `{}` | Requires `sessions.read`; open tab IDs/titles/kinds/recording states, node IDs/titles/states/active-forward counts, and plugin issue IDs/names. No terminal content, paths or diagnostic text. Introduced after 2.2.0. |
 | `app.refreshAfterExternalSync` | `{}` | One-way workspace refresh effect |
 | `ui.getLayout` | `{}` | Layout snapshot |
 | `ui.registerTabView` | `{ tabId: string, schema: NativePluginDeclarativeUiSchema }` | Declarative tab registration result |
 | `ui.registerSidebarPanel` | `{ panelId: string, schema: NativePluginDeclarativeUiSchema }` | Declarative sidebar registration result |
 | `ui.registerActivityBarItem` | `{ itemId: string }` | Standalone activity-bar action registration result |
 | `ui.openTab` | `{ tabId: string }` | Opens/focuses declared plugin tab |
+| `ui.openWorkspace` | Tagged destination below | Requires `ui.write`; validates the destination and returns `{ queued: true }`. Introduced after 2.2.0. |
 | `ui.showToast` | `{ title?: string, description?: string, variant?: string }` | One-way toast effect |
 | `ui.showNotification` | `{ title?: string, body?: string, severity?: string }` | One-way notification effect |
 | `ui.showConfirm` | `{ title: string, description: string }` | `boolean` |
@@ -1506,6 +1851,15 @@ Calls must be allowed by `allowedHostApis`. Exact names and namespace wildcards 
 
 ### Connections And Sessions
 
+Workspace destinations are `{ kind: "tab", id }`, `{ kind: "sftp", nodeId }`,
+`{ kind: "forwards", nodeId }`, or `{ kind: "page", page }`. Page names are
+`sessions`, `files`, `plugins`, `cloudSync`, `notifications`, and
+`localTerminal`. Existing tabs retain their main/detached-window ownership.
+Closed tab/node targets and unknown pages are rejected. Navigation does not expose
+arbitrary command execution; saved connections use `connections.connect` and its
+separate capability. The workspace summary is current state, not persisted project
+or workspace history.
+
 | Host API | Args | Result |
 |---|---|---|
 | `connections.getSummaries` | `{}` | Redacted connection summaries; baseline |
@@ -1516,6 +1870,7 @@ Calls must be allowed by `allowedHostApis`. Exact names and namespace wildcards 
 | `connections.getState` | `{ connectionId: string }` | Connection state or `null` |
 | `connections.getByNode` | `{ nodeId: string }` | Connection snapshot or `null` |
 | `connections.connect` | `{ connectionId: string }` | `{ queued: true }`; uses the existing saved-connection and prompt flow |
+| `connections.openForm` | `{ name: string, host: string, port: number, username?: string, group?: string }` | `{ queued: true }`; opens the native SSH form for review, without saving or connecting; requires `connections.control` |
 | `connections.reconnect` | `{ nodeId: string }` | `{ queued: true }`; reuses the existing node runtime |
 | `connections.disconnect` | `{ nodeId: string }` | `{ queued: true }`; opens the normal cascade confirmation before disconnecting the NodeRouter-owned subtree |
 | `sessions.getTree` | `{}` | Node tree snapshot |
@@ -1525,6 +1880,13 @@ Calls must be allowed by `allowedHostApis`. Exact names and namespace wildcards 
 | `eventLog.getEntries` | `{ severity?: string, category?: string, limit?: number }` | Event-log entries |
 
 ### Product Data And Controls
+
+`connections.openForm` requires a host newer than 2.2.0. Host-source plugins should
+also check `app.getApiCatalog` before activation. Only plain connection metadata is
+accepted: credentials, key paths, commands, and other fields are rejected. The user
+sets authentication and any jump hosts in the existing form. A queued request will
+not replace a form already being edited; its failure appears in the plugin manager.
+Discovery owns no SSH transport and makes no persistent connection-store changes.
 
 Workspace mutations return `{ queued: true }` after schema and permission preflight. They execute on the product owner and appear in subsequent snapshots/events. Host Tools calls are synchronous because they return typed remote results.
 
@@ -1549,7 +1911,7 @@ Workspace mutations return `{ queued: true }` after schema and permission prefli
 | `hostTools.capture` | `host_tools.read` | `{ nodeId, osType, resource, preset?, limit? }` | Typed snapshot for `docker`, `services`, `logs`, `tmux`, `ports`, `filesystems`, `packages`, or `scheduledTasks` |
 | `hostTools.execute` | `host_tools.write` | `{ nodeId, osType, resource, action, target, ...actionArgs }` | `{ success, exitCode, truncated }` |
 
-| `hostTools.terminate` | `host_tools.destructive` | `{ nodeId, osType, resource: 'process' | 'tmux', action, target }` | `{ success, exitCode, truncated }` |
+| `hostTools.terminate` | `host_tools.destructive` | `{ nodeId, osType, resource: 'process' \| 'tmux', action, target }` | `{ success, exitCode, truncated }` |
 | `hostTools.runExtension` | `host_tools.custom.execute` | `{ nodeId, osType, monitorId }` | `{ monitorId, success, data, rowCount, exitCode, truncated }` |
 | `cloudSync.getSummary` | baseline | `{}` | Safe status/progress/dirty/conflict metadata |
 | `cloudSync.getHistory` | `cloud_sync.read` | `{}` | History without errors, remote revisions, destinations, credentials, or payloads |
@@ -1611,6 +1973,25 @@ Host Tools action names are closed enums: `process` supports `stop`, `continue`,
 | `terminal.clearBuffer` | `{ nodeId: string }` | Clear result |
 | `terminal.openTelnet` | `{ host: string, port?: number }` | `{ sessionId, info }` |
 
+### BLE Devices
+
+BLE host calls operate on GATT characteristics of a BLE terminal session. BLE sessions own no SSH node and are absent from the sessions tree, so `sessionId` is the BLE terminal session id. A reconnect creates a new session id; stale ids fail with `ble_session_not_found` and the plugin reacquires the current id through `ble.sessions` (a focused plugin surface has no active terminal, so `terminal.getMetadata` cannot be relied on). Calls that need the link return `ble_not_connected` while the connection is down. GATT payloads never appear in logs, audit records, or error text.
+
+| Host API | Capability | Args | Result |
+|---|---|---|---|
+| `ble.sessions` | baseline | `{}` | `{ sessions: [{ sessionId, deviceName, deviceAddress, serviceUuid, connected }] }` |
+| `ble.describe` | baseline | `{ sessionId: string }` | `{ serviceUuid, negotiatedMtu, connected, services: [{ uuid, characteristics: [{ uuid, properties }] }] }` |
+| `ble.read` | `ble.read` | `{ sessionId: string, characteristicUuid: string, serviceUuid?: string, encoding?: 'hex' \| 'base64' \| 'utf8', timeoutMs?: number, maxLength?: number }` | `{ data, encoding, length }` |
+| `ble.write` | `ble.write` | `{ sessionId: string, characteristicUuid: string, data: string, dataEncoding?: 'hex' \| 'base64' \| 'utf8', writeType?: 'withResponse' \| 'withoutResponse', serviceUuid?: string, timeoutMs?: number }` | `null` |
+| `ble.onNotification` | `ble.read` | `{ sessionId: string, characteristicUuid: string, serviceUuid?: string }` | `null` |
+| `ble.offNotification` | `ble.read` | `{ sessionId: string, characteristicUuid: string }` | `null` |
+
+`data` strings follow `encoding` / `dataEncoding`; `hex` is the default and `properties` is a bitmask of GATT property flags. `ble.sessions` owns device identity (advertised name, `null` when the device advertises none, and MAC address); `describe` reports the GATT surface only: the terminal service with all of its characteristics, the negotiated MTU, and the link state. An omitted `writeType` follows the connection profile. `timeoutMs` gives up the wait (default 5000, capped at 60000) without tearing the link down. A read exceeding `maxLength` fails with `ble_read_too_large` instead of truncating register data.
+
+Notification subscriptions follow calls, not manifest declarations: `ble.onNotification` replaces the active route for the same characteristic, `ble.offNotification` is an idempotent removal, and deactivating the plugin or closing the session tears routes down. Notifications arrive as `ble.notification` events carrying `{ sessionId, characteristicUuid, data, encoding, length }` with fixed hex `data`; they cannot be subscribed through `event-subscription`. Routes do not survive reconnection — resubscribe after acquiring the new session id.
+
+When a read or write times out, the worker stops waiting for that operation and skips expired queued requests. A write already submitted to the device cannot be rolled back. Notification setup has a five-second device-operation timeout. Because platform notifications identify characteristics by UUID alone, subscribing to a UUID present in multiple discovered services returns `ble_unsupported_characteristic`, even when `serviceUuid` is supplied.
+
 ### SFTP And Transfers
 
 | Host API | Capability | Args | Result |
@@ -1651,7 +2032,7 @@ SCP is a POSIX compatibility transport, not a browsing API. Use `sftp.listDir`, 
 | `forward.listSavedForwards` | read | `{}` | Saved forward rules |
 | `forward.exportSavedForwardsSnapshot` | read | `{}` | Saved-forward sync snapshot |
 | `forward.applySavedForwardsSnapshot` | `network.forward` | `{ snapshot: object, strategy?: string }` | Apply result |
-| `forward.create` | `network.forward` | `{ nodeId: string, type: 'local' | 'remote' | 'dynamic', localPort?: number, remoteHost?: string, remotePort?: number }` | Created rule |
+| `forward.create` | `network.forward` | `{ nodeId: string, type: 'local' \| 'remote' \| 'dynamic', localPort?: number, remoteHost?: string, remotePort?: number }` | Created rule |
 | `forward.stop` | `network.forward` | `{ id: string }` | Stop result |
 | `forward.delete` | `network.forward` | `{ id: string }` | Delete result |
 | `forward.restart` | `network.forward` | `{ id: string }` | Restart result |
@@ -1674,7 +2055,7 @@ SCP is a POSIX compatibility transport, not a browsing API. Use `sftp.listDir`, 
 | `sync.listSavedConnections` | `{}` | Saved connection snapshots |
 | `sync.refreshSavedConnections` | `{}` | Saved connection snapshots after refresh |
 | `sync.exportSavedConnectionsSnapshot` | `{}` | Saved connection sync snapshot |
-| `sync.applySavedConnectionsSnapshot` | `{ snapshot: object, conflictStrategy?: 'rename' | 'skip' | 'replace' | 'merge' }` | Apply result |
+| `sync.applySavedConnectionsSnapshot` | `{ snapshot: object, conflictStrategy?: 'rename' \| 'skip' \| 'replace' \| 'merge' }` | Apply result |
 | `sync.getLocalSyncMetadata` | `{}` | Revision metadata |
 | `sync.preflightExport` | `{ connectionIds?: string[], embedKeys?: boolean, includeManagedKeys?: boolean }` | Export preflight result. Managed keys are excluded by default for plugin-driven sync. |
 | `sync.exportOxide` | `{ connectionIds?: string[], password: string, embedKeys?: boolean, includeManagedKeys?: boolean, includeManagedKeyPassphrases?: boolean, includeAppSettings?: boolean, selectedAppSettingsSections?: string[], includePluginSettings?: boolean, selectedPluginIds?: string[], progressRegistrationId?: string }` | `.oxide` bytes/metadata result. Managed keys are excluded by default for plugin-driven sync. |

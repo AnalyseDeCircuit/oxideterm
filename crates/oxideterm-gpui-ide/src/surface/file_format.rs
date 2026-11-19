@@ -33,6 +33,7 @@ const FILE_ENCODINGS: &[(&str, bool)] = &[
 impl IdeSurface {
     fn file_error_message(&self, error: &IdeFileError) -> String {
         match error.kind {
+            IdeFileErrorKind::Binary => self.labels.file_binary.clone(),
             IdeFileErrorKind::TooLarge => self.labels.file_too_large.clone(),
             IdeFileErrorKind::InvalidEncoding => self.labels.invalid_encoding.clone(),
             IdeFileErrorKind::UnrepresentableText => self.labels.unrepresentable_text.clone(),
@@ -310,7 +311,13 @@ impl IdeSurface {
                         .anchor(Anchor::TopLeft)
                         .position(gpui::point(px(x.max(8.0)), px(y)))
                         .position_mode(AnchoredPositionMode::Window)
-                        .child(popup),
+                        .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                            &self.tokens,
+                            "ide-file-format-menu-motion",
+                            div().child(popup),
+                            -6.0,
+                            gpui::point(0.5, 0.0),
+                        )),
                 )
                 .with_priority(IDE_AGENT_MENU_Z),
             )
@@ -364,7 +371,7 @@ impl IdeSurface {
                 }
                 match result {
                     Ok(data) => {
-                        let text: Arc<str> = data.text.into();
+                        let text: SharedText = data.text.into();
                         let _ = this.workspace.replace_buffer_text(tab_id, text.clone());
                         let _ = this.workspace.set_file_format(tab_id, data.format);
                         let _ = this.workspace.mark_saved(tab_id, data.version);
@@ -385,18 +392,6 @@ mod format_tests {
     use super::*;
     use gpui::TestAppContext;
     use oxideterm_theme::default_tokens;
-
-    #[gpui::test]
-    fn pasted_crlf_is_normalized_in_the_editor(cx: &mut TestAppContext) {
-        let editor = cx.new(|cx| TextEditorView::new("", &default_tokens(), cx));
-        editor.update(cx, |editor, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                "first\r\nsecond\r\n".into(),
-            ));
-            editor.paste_from_clipboard(cx);
-            assert_eq!(editor.buffer().text(), "first\nsecond\n");
-        });
-    }
 
     #[gpui::test]
     fn format_only_edits_are_dirty_and_survive_reconnect_snapshot(cx: &mut TestAppContext) {

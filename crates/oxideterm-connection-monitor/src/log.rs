@@ -3,7 +3,7 @@ use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
 
-use crate::shell::shell_quote;
+use crate::shell::{posix_shell_command, shell_quote, windows_encoded_command};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,6 +154,17 @@ pub fn parse_log_snapshot(output: &str) -> ResourceLogSnapshot {
                 entries: Vec::new(),
             };
         }
+        if let Some(status) = line.strip_prefix("MACOS_LOG_EXIT\t") {
+            if status != "0" {
+                return ResourceLogSnapshot {
+                    status: ResourceLogStatus::Error {
+                        message: "macOS log query failed.".into(),
+                    },
+                    entries: Vec::new(),
+                };
+            }
+            continue;
+        }
         if let Some(message) = line.strip_prefix(LOG_ERROR_MARKER) {
             return ResourceLogSnapshot {
                 status: ResourceLogStatus::Error {
@@ -167,7 +178,10 @@ pub fn parse_log_snapshot(output: &str) -> ResourceLogSnapshot {
             platform = next_platform;
             continue;
         }
-        if let Some(entry) = parse_log_json_line(line).or_else(|| parse_log_row_line(line)) {
+        if let Some(entry) = parse_macos_log_line(line)
+            .or_else(|| parse_log_json_line(line))
+            .or_else(|| parse_log_row_line(line))
+        {
             entries.push(entry);
         }
     }
@@ -239,7 +253,11 @@ fn build_linux_log_snapshot_command(preset: LogPreset, limit: usize) -> String {
             "echo '===HOST_LOGS==='; ",
             "if command -v journalctl >/dev/null 2>&1; then ",
             "echo '__OXIDE_LOG_CAPABILITY__\tfull\tlinux_systemd'; ",
-            "oxide_logs=$(journalctl {journal_args} -n {limit} --no-pager -o json 2>&1); ",
+            // Field selection requires systemd 236; older hosts keep their existing log support.
+            "oxide_log_fields=''; ",
+            "if journalctl --help 2>/dev/null | grep -q -- '--output-fields'; then ",
+            "oxide_log_fields='--output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_COMM,_TRANSPORT,_SYSTEMD_UNIT,UNIT,__REALTIME_TIMESTAMP,_SOURCE_REALTIME_TIMESTAMP,__MONOTONIC_TIMESTAMP'; fi; ",
+            "oxide_logs=$(journalctl {journal_args} -n {limit} --no-pager -o json $oxide_log_fields 2>&1); ",
             "oxide_status=$?; ",
             "if [ \"$oxide_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_logs\" | sed 's/^/JSON\t/'; ",
             "else printf '__OXIDE_LOG_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_logs\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
@@ -255,6 +273,7 @@ fn build_linux_log_snapshot_command(preset: LogPreset, limit: usize) -> String {
             "tail -n {limit} \"$oxide_log_file\" 2>/dev/null{file_filter} | awk -v src=\"$oxide_log_file\" '{{ gsub(/\\t/, \" \"); printf \"ROW\\t\\tinfo\\t%s\\t\\t%s\\n\", src, $0 }}'; ",
             "done | tail -n {limit}; ",
             "else echo '__OXIDE_LOG_UNAVAILABLE__'; ",
+            "fi; ",
             "fi; ",
             "echo '===HOST_LOGS_END==='"
         ),
@@ -275,21 +294,21 @@ fn build_linux_log_follow_command(preset: LogPreset) -> String {
 
 fn build_macos_log_snapshot_command(preset: LogPreset, limit: usize) -> String {
     let predicate = macos_log_predicate(preset);
-    format!(
+    posix_shell_command(&format!(
         concat!(
             "echo '===HOST_LOGS==='; ",
-            "if command -v log >/dev/null 2>&1; then ",
+            "if [ -x /usr/bin/log ]; then ",
             "echo '__OXIDE_LOG_CAPABILITY__\tpartial\tmacos_log'; ",
-            "oxide_logs=$(log show --last 1h --style compact {predicate} 2>&1 | tail -n {limit}); ",
-            "oxide_status=$?; ",
-            "if [ \"$oxide_status\" -eq 0 ]; then printf '%s\\n' \"$oxide_logs\" | awk '{{ gsub(/\\t/, \" \"); printf \"ROW\\t\\tinfo\\tmacos_log\\t\\t%s\\n\", $0 }}'; ",
-            "else printf '__OXIDE_LOG_ERROR__\\t%s\\n' \"$(printf '%s' \"$oxide_logs\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
+            // Carry the producer's exit status through tail instead of reporting
+            // tail's success when log denied access or rejected the query.
+            "{{ /usr/bin/log show --last 1h --style ndjson {predicate} 2>/dev/null; ",
+            "printf 'MACOS_LOG_EXIT\\t%s\\n' \"$?\"; }} | tail -n {lines}; ",
             "else echo '__OXIDE_LOG_UNAVAILABLE__'; fi; ",
             "echo '===HOST_LOGS_END==='"
         ),
         predicate = predicate,
-        limit = limit,
-    )
+        lines = limit + 1,
+    ))
 }
 
 fn build_macos_log_follow_command(preset: LogPreset) -> String {
@@ -336,8 +355,9 @@ fn build_windows_log_snapshot_command(preset: LogPreset, limit: usize) -> String
 }
 
 fn build_windows_log_follow_command(preset: LogPreset) -> String {
-    let script = windows_log_script(preset, 100, true);
-    format!("powershell -NoProfile -ExecutionPolicy Bypass -Command \"{script}\"")
+    // The follow line is typed into a terminal, so it must survive whatever
+    // shell the user runs locally.
+    windows_encoded_command(&windows_log_script(preset, 100, true))
 }
 
 fn windows_log_script(preset: LogPreset, limit: usize, follow: bool) -> String {
@@ -376,7 +396,10 @@ fn windows_log_script(preset: LogPreset, limit: usize, follow: bool) -> String {
         )
     };
     format!(
-        "Write-Output '===HOST_LOGS===';Write-Output ('__OXIDE_LOG_CAPABILITY__'+[char]9+'partial'+[char]9+'windows_powershell');{body}Write-Output '===HOST_LOGS_END===';"
+        // PowerShell 5.1 writes redirected output in the console OEM code page
+        // (936 on Chinese Windows), but the capture decodes UTF-8. Force UTF-8
+        // before any event text reaches stdout or the follow terminal.
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;$OutputEncoding=[System.Text.Encoding]::UTF8;Write-Output '===HOST_LOGS===';Write-Output ('__OXIDE_LOG_CAPABILITY__'+[char]9+'partial'+[char]9+'windows_powershell');{body}Write-Output '===HOST_LOGS_END===';"
     )
 }
 
@@ -449,6 +472,45 @@ fn parse_log_json_line(line: &str) -> Option<ResourceLogEntry> {
         level,
         source,
         unit,
+        message,
+    })
+}
+
+fn parse_macos_log_line(line: &str) -> Option<ResourceLogEntry> {
+    let value: serde_json::Value = serde_json::from_str(line).ok()?;
+    let message = value.get("eventMessage")?.as_str()?.to_string();
+    let process = value
+        .get("processImagePath")
+        .and_then(|v| v.as_str())
+        .and_then(|path| path.rsplit('/').next())
+        .unwrap_or_default();
+    let source = match value.get("processID").and_then(|v| v.as_u64()) {
+        Some(pid) => format!("{process}[{pid}]"),
+        None => process.to_string(),
+    };
+    let level = match value
+        .get("messageType")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+    {
+        "Error" | "Fault" => "error",
+        "Info" | "Default" => "info",
+        "Debug" => "debug",
+        _ => "unknown",
+    };
+    Some(ResourceLogEntry {
+        timestamp: value
+            .get("timestamp")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .into(),
+        level: level.into(),
+        source,
+        unit: value
+            .get("subsystem")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .into(),
         message,
     })
 }
@@ -611,7 +673,7 @@ fn linux_log_grep_filter(preset: LogPreset) -> &'static str {
 fn macos_log_predicate(preset: LogPreset) -> String {
     match preset {
         LogPreset::All | LogPreset::System => String::new(),
-        LogPreset::Errors => "--predicate 'eventType == logEvent AND messageType == error'".to_string(),
+        LogPreset::Errors => "--predicate 'eventType == logEvent AND (messageType == error OR messageType == fault)'".to_string(),
         LogPreset::Auth => "--predicate 'process == \"sshd\" OR eventMessage CONTAINS \"auth\" OR eventMessage CONTAINS \"login\"'".to_string(),
         LogPreset::Kernel => "--predicate 'sender CONTAINS \"kernel\" OR process == \"kernel\"'".to_string(),
     }
@@ -682,130 +744,273 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_journalctl_json_rows() {
-        let output = concat!(
-            "===HOST_LOGS===\n",
-            "__OXIDE_LOG_CAPABILITY__\tfull\tlinux_systemd\n",
-            "JSON\t{\"__REALTIME_TIMESTAMP\":\"1713940000000000\",\"PRIORITY\":\"3\",\"SYSLOG_IDENTIFIER\":\"sshd\",\"_SYSTEMD_UNIT\":\"ssh.service\",\"MESSAGE\":\"Failed password for root\"}\n",
-            "JSON\t{\"PRIORITY\":6,\"_COMM\":\"kernel\",\"MESSAGE\":\"boot complete\"}\n",
-            "===HOST_LOGS_END===\n"
+    fn macos_structured_logs_preserve_event_fields_and_producer_failure() {
+        let raw = concat!(
+            "===HOST_LOGS===\n__OXIDE_LOG_CAPABILITY__\tpartial\tmacos_log\n",
+            "{\"timestamp\":\"2026-11-07 12:00:00+0800\",\"messageType\":\"Fault\",\"processImagePath\":\"/usr/sbin/example\",\"processID\":42,\"subsystem\":\"com.example.io\",\"eventMessage\":\"failure\\nwith\\ttabs\"}\n",
+            "MACOS_LOG_EXIT\t0\n===HOST_LOGS_END==="
         );
-
-        let snapshot = parse_log_snapshot(output);
-
+        let snapshot = parse_log_snapshot(raw);
         assert_eq!(
-            snapshot.status,
-            ResourceLogStatus::Available {
-                capability: LogCommandCapability::Full,
-                platform: "linux_systemd".to_string(),
+            snapshot.entries,
+            vec![ResourceLogEntry {
+                timestamp: "2026-11-07 12:00:00+0800".into(),
+                level: "error".into(),
+                source: "example[42]".into(),
+                unit: "com.example.io".into(),
+                message: "failure\nwith\ttabs".into(),
+            }]
+        );
+        assert_eq!(
+            parse_log_snapshot(&raw.replace("MACOS_LOG_EXIT\t0", "MACOS_LOG_EXIT\t1")).status,
+            ResourceLogStatus::Error {
+                message: "macOS log query failed.".into()
             }
         );
-        assert_eq!(snapshot.entries.len(), 2);
-        assert_eq!(snapshot.entries[0].level, "error");
-        assert_eq!(snapshot.entries[0].source, "sshd");
-        assert_eq!(snapshot.entries[0].unit, "ssh.service");
-        assert_eq!(snapshot.entries[1].level, "info");
     }
 
     #[test]
-    fn parses_syslog_fallback_rows_and_filters() {
-        let output = concat!(
-            "===HOST_LOGS===\n",
-            "__OXIDE_LOG_CAPABILITY__\tpartial\tlinux_files\n",
-            "ROW\t\tinfo\t/var/log/syslog\t\tApr 24 host sshd[1]: Accepted publickey\n",
-            "ROW\t\tinfo\t/var/log/syslog\t\tApr 24 host kernel: disk error\n",
-            "===HOST_LOGS_END===\n"
-        );
-
-        let snapshot = parse_log_snapshot(output);
-        let auth_rows = visible_log_rows(&snapshot.entries, "", LogPreset::Auth);
-        let error_rows = visible_log_rows(&snapshot.entries, "disk", LogPreset::Errors);
-
-        assert_eq!(snapshot.entries.len(), 2);
-        assert_eq!(auth_rows.len(), 1);
-        assert_eq!(error_rows.len(), 1);
-        assert_eq!(error_rows[0].level, "error");
+    fn parses_platform_logs_and_selects_matching_records() {
+        let fields = |entry: &ResourceLogEntry| {
+            [
+                entry.timestamp.clone(),
+                entry.level.clone(),
+                entry.source.clone(),
+                entry.unit.clone(),
+                entry.message.clone(),
+            ]
+        };
+        for (platform, capability, output, expected, searches) in [
+            (
+                "linux_systemd",
+                LogCommandCapability::Full,
+                concat!(
+                    "===HOST_LOGS===\n",
+                    "__OXIDE_LOG_CAPABILITY__\tfull\tlinux_systemd\n",
+                    "JSON\t{\"__REALTIME_TIMESTAMP\":\"1713940000000000\",\"PRIORITY\":\"3\",\"SYSLOG_IDENTIFIER\":\"sshd\",\"_SYSTEMD_UNIT\":\"ssh.service\",\"MESSAGE\":\"Failed password for root\"}\n",
+                    "JSON\t{\"PRIORITY\":6,\"_COMM\":\"kernel\",\"MESSAGE\":\"boot complete\"}\n",
+                    "===HOST_LOGS_END===\n"
+                ),
+                vec![
+                    [
+                        "1713940000000000",
+                        "error",
+                        "sshd",
+                        "ssh.service",
+                        "Failed password for root",
+                    ],
+                    ["", "info", "kernel", "", "boot complete"],
+                ],
+                vec![],
+            ),
+            (
+                "linux_files",
+                LogCommandCapability::Partial,
+                concat!(
+                    "===HOST_LOGS===\n",
+                    "__OXIDE_LOG_CAPABILITY__\tpartial\tlinux_files\n",
+                    "ROW\t\tinfo\t/var/log/syslog\t\tApr 24 host sshd[1]: Accepted publickey\n",
+                    "ROW\t\tinfo\t/var/log/syslog\t\tApr 24 host kernel: disk error\n",
+                    "===HOST_LOGS_END===\n"
+                ),
+                vec![
+                    [
+                        "",
+                        "info",
+                        "/var/log/syslog",
+                        "",
+                        "Apr 24 host sshd[1]: Accepted publickey",
+                    ],
+                    [
+                        "",
+                        "error",
+                        "/var/log/syslog",
+                        "",
+                        "Apr 24 host kernel: disk error",
+                    ],
+                ],
+                vec![
+                    ("", LogPreset::Auth, vec![0]),
+                    ("disk", LogPreset::Errors, vec![1]),
+                ],
+            ),
+            (
+                "macos_log",
+                LogCommandCapability::Partial,
+                concat!(
+                    "===HOST_LOGS===\n",
+                    "__OXIDE_LOG_CAPABILITY__\tpartial\tmacos_log\n",
+                    "ROW\t\tinfo\tmacos_log\t\t2026-04-24 18:55:39.194 INFO WindowServer ready\n",
+                    "===HOST_LOGS_END===\n"
+                ),
+                vec![[
+                    "",
+                    "info",
+                    "macos_log",
+                    "",
+                    "2026-04-24 18:55:39.194 INFO WindowServer ready",
+                ]],
+                vec![],
+            ),
+            (
+                "bsd_messages",
+                LogCommandCapability::Partial,
+                concat!(
+                    "===HOST_LOGS===\n",
+                    "__OXIDE_LOG_CAPABILITY__\tpartial\tbsd_messages\n",
+                    "ROW\t\tinfo\t/var/log/messages\t\tApr 24 host cron[10]: job started\n",
+                    "===HOST_LOGS_END===\n"
+                ),
+                vec![[
+                    "",
+                    "info",
+                    "/var/log/messages",
+                    "",
+                    "Apr 24 host cron[10]: job started",
+                ]],
+                vec![],
+            ),
+            (
+                "windows_powershell",
+                LogCommandCapability::Partial,
+                concat!(
+                    "===HOST_LOGS===\n",
+                    "__OXIDE_LOG_CAPABILITY__\tpartial\twindows_powershell\n",
+                    "ROW\t2026-04-24T18:55:39\tError\tService Control Manager\tSystem\tService failed to start\n",
+                    "===HOST_LOGS_END===\n"
+                ),
+                vec![[
+                    "2026-04-24T18:55:39",
+                    "error",
+                    "Service Control Manager",
+                    "System",
+                    "Service failed to start",
+                ]],
+                vec![],
+            ),
+        ] {
+            let snapshot = parse_log_snapshot(output);
+            assert_eq!(
+                snapshot.status,
+                ResourceLogStatus::Available {
+                    capability,
+                    platform: platform.to_string(),
+                },
+                "{platform}"
+            );
+            assert_eq!(
+                snapshot.entries.iter().map(fields).collect::<Vec<_>>(),
+                expected,
+                "{platform}"
+            );
+            for (query, preset, indices) in searches {
+                let rows = visible_log_rows(&snapshot.entries, query, preset);
+                let expected_rows = indices
+                    .into_iter()
+                    .map(|index| expected[index])
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    rows.iter().map(fields).collect::<Vec<_>>(),
+                    expected_rows,
+                    "{platform}: {query:?} / {preset:?}"
+                );
+            }
+        }
     }
 
     #[test]
-    fn parses_macos_compact_rows() {
-        let output = concat!(
-            "===HOST_LOGS===\n",
-            "__OXIDE_LOG_CAPABILITY__\tpartial\tmacos_log\n",
-            "ROW\t\tinfo\tmacos_log\t\t2026-04-24 18:55:39.194 INFO WindowServer ready\n",
-            "===HOST_LOGS_END===\n"
-        );
-
-        let snapshot = parse_log_snapshot(output);
-
-        assert_eq!(snapshot.entries.len(), 1);
-        assert_eq!(snapshot.entries[0].source, "macos_log");
-        assert!(snapshot.entries[0].message.contains("WindowServer"));
-    }
-
-    #[test]
-    fn parses_bsd_tail_rows() {
-        let output = concat!(
-            "===HOST_LOGS===\n",
-            "__OXIDE_LOG_CAPABILITY__\tpartial\tbsd_messages\n",
-            "ROW\t\tinfo\t/var/log/messages\t\tApr 24 host cron[10]: job started\n",
-            "===HOST_LOGS_END===\n"
-        );
-
-        let snapshot = parse_log_snapshot(output);
-
-        assert_eq!(snapshot.entries.len(), 1);
-        assert_eq!(snapshot.entries[0].source, "/var/log/messages");
-    }
-
-    #[test]
-    fn parses_windows_get_winevent_rows() {
-        let output = concat!(
-            "===HOST_LOGS===\n",
-            "__OXIDE_LOG_CAPABILITY__\tpartial\twindows_powershell\n",
-            "ROW\t2026-04-24T18:55:39\tError\tService Control Manager\tSystem\tService failed to start\n",
-            "===HOST_LOGS_END===\n"
-        );
-
-        let snapshot = parse_log_snapshot(output);
-
-        assert_eq!(snapshot.entries.len(), 1);
-        assert_eq!(snapshot.entries[0].level, "error");
-        assert_eq!(snapshot.entries[0].unit, "System");
-    }
-
-    #[test]
-    fn log_commands_keep_windows_powershell_separate() {
-        let linux = build_log_snapshot_command("Linux", LogPreset::All, 300).unwrap();
-        let windows = build_log_snapshot_command("Windows", LogPreset::All, 300).unwrap();
+    fn log_commands_preserve_platform_syntax_and_linux_follow() {
+        for (os_type, capability, required) in [
+            (
+                "Linux",
+                LogCommandCapability::Full,
+                vec!["journalctl", "done | tail -n 300"],
+            ),
+            ("macOS", LogCommandCapability::Partial, vec!["log show"]),
+            (
+                "FreeBSD",
+                LogCommandCapability::Partial,
+                vec!["tail -n 300 /var/log/messages"],
+            ),
+            (
+                "Windows",
+                LogCommandCapability::Partial,
+                vec!["Get-WinEvent"],
+            ),
+        ] {
+            let command = build_log_snapshot_command(os_type, LogPreset::All, 300).unwrap();
+            assert_eq!(command.capability, capability, "{os_type}");
+            for fragment in required {
+                assert!(
+                    command.command.contains(fragment),
+                    "{os_type}: missing {fragment}"
+                );
+            }
+            if os_type == "Windows" {
+                assert!(command.command.starts_with("powershell "));
+            } else {
+                // SSH exec uses the login shell; literal newlines can turn markers into commands.
+                assert!(
+                    !command.command.contains('\n'),
+                    "{os_type}: {}",
+                    command.command
+                );
+            }
+            assert!(
+                !command
+                    .command
+                    .contains("else echo '__OXIDE_LOG_UNAVAILABLE__'; done;"),
+                "{os_type}"
+            );
+        }
         let follow = build_log_follow_command("Linux", LogPreset::Kernel).unwrap();
-
-        assert!(linux.command.contains("journalctl"));
-        assert!(linux.command.contains("done | tail -n 300"));
-        assert!(
-            !linux
-                .command
-                .contains("else echo '__OXIDE_LOG_UNAVAILABLE__'; done;")
-        );
-        assert_eq!(linux.capability, LogCommandCapability::Full);
-        assert!(windows.command.contains("Get-WinEvent"));
-        assert!(windows.command.starts_with("powershell "));
         assert!(follow.command.contains("journalctl -k -f --no-pager"));
     }
 
+    #[cfg(unix)]
     #[test]
-    fn unix_log_snapshot_commands_stay_single_line_for_exec_shells() {
-        for os_type in ["Linux", "macOS", "FreeBSD"] {
-            let command = build_log_snapshot_command(os_type, LogPreset::All, 300)
-                .unwrap_or_else(|error| panic!("{os_type} log command should build: {error}"));
-
-            // SSH exec channels commonly run the command through the user's
-            // login shell with `-c`; keeping the generated command one-line
-            // avoids zsh parsing marker lines as standalone shell syntax.
+    fn journal_field_selection_preserves_entries_on_new_and_old_hosts() {
+        let fixture = r#"journalctl() {
+            if [ "$1" = --help ]; then printf '%s\n' "$JOURNAL_HELP"; return; fi
+            fields=''; for arg; do case "$arg" in --output-fields=*) fields=$arg;; esac; done
+            [ "$fields" = "$EXPECTED_FIELDS" ] || return 1
+            printf '%s\n' '{"MESSAGE":"service started","PRIORITY":"6","_COMM":"worker","UNIT":"worker.service","_SOURCE_REALTIME_TIMESTAMP":"123456"}'
+        }; "#;
+        let command = build_log_snapshot_command("Linux", LogPreset::All, 300).unwrap();
+        for supported in [true, false] {
+            let expected = if supported {
+                "--output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_COMM,_TRANSPORT,_SYSTEMD_UNIT,UNIT,__REALTIME_TIMESTAMP,_SOURCE_REALTIME_TIMESTAMP,__MONOTONIC_TIMESTAMP"
+            } else {
+                ""
+            };
+            let output = std::process::Command::new("sh")
+                .args(["-c", &format!("{fixture}{}", command.command)])
+                .env(
+                    "JOURNAL_HELP",
+                    if supported {
+                        "--output-fields=LIST"
+                    } else {
+                        "--output=MODE"
+                    },
+                )
+                .env("EXPECTED_FIELDS", expected)
+                .output()
+                .unwrap();
             assert!(
-                !command.command.contains('\n'),
-                "{os_type} log command contains a literal newline: {}",
-                command.command
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let snapshot = parse_log_snapshot(&String::from_utf8(output.stdout).unwrap());
+            assert_eq!(
+                snapshot.entries,
+                vec![ResourceLogEntry {
+                    timestamp: "123456".into(),
+                    level: "info".into(),
+                    source: "worker".into(),
+                    unit: "worker.service".into(),
+                    message: "service started".into(),
+                }]
             );
         }
     }

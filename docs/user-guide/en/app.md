@@ -16,13 +16,13 @@ Recommended first pass:
 
 ## App Layout
 
-The main window is organized around a tabbed workspace with a left activity bar and contextual side panels.
+The top bar selects the visible tab scope. The left activity bar opens connection management and global pages; the right activity bar opens OxideSens and individual Host Tools. See [Workspace Navigation](workspace.md) for filtering, shortcuts, background tasks, and quick-command groups.
 
 Primary areas:
 
 - Sessions: saved connections, active SSH nodes, and terminal sessions.
 - Connection pool: reusable connection/runtime state.
-- Connection monitor and Host Tools: health, reconnect status, processes, Docker, services, tmux, packages, logs, ports, filesystems, and metrics.
+- Connection monitor and Host Tools: health, reconnect status, processes, Docker, services, terminal multiplexers, packages, logs, ports, filesystems, and metrics.
 - Connection matrix: a broader connection overview.
 - File manager and SFTP: browse, preview, upload, download, and edit remote files.
 - Graphics/VNC: open a saved RDP/VNC profile, or open node-launched graphics when a connected SSH node provides it.
@@ -78,7 +78,7 @@ From the Sessions area, select a saved connection and open it. The app creates r
 
 If a host disconnects, use the connection pool or monitor to understand whether the runtime is reconnecting, stale, or unavailable. Reconnect from the app state instead of recreating the saved profile.
 
-Host Tools belong to the connected node. A graphics/VNC session may instead belong to a saved RDP/VNC profile; node-launched graphics use the SSH node as their runtime owner. Opening or closing these views should not rewrite saved profiles, and stale state should be refreshed through the owning profile or node.
+Host Tools belong to the connected node. The local machine is also a Host Tools target: tools run the same generated commands locally, and sampling views use one-shot local captures. A graphics/VNC session may instead belong to a saved RDP/VNC profile; node-launched graphics use the SSH node as their runtime owner. Opening or closing these views should not rewrite saved profiles, and stale state should be refreshed through the owning profile or node.
 
 ## SFTP and Remote Files
 
@@ -92,7 +92,9 @@ Use SFTP or the file manager for remote file operations:
 
 File Transfer settings default to **Auto**: SFTP remains the browsing and preferred transfer protocol, while legacy SCP is used only when the connected POSIX host cannot open its SFTP subsystem. You can force SFTP or SCP for compatibility testing. SCP can pause and resume while its current channel is alive, but a retry after disconnect starts from the beginning because legacy SCP has no offset-resume protocol.
 
-Terminal-native modem transfers are separate from SFTP. Use them when the remote program expects X/Y/ZMODEM protocol bytes through the current terminal channel.
+For PDF, SQLite, or certificate previews, install and enable **PDF Preview**, **SQLite Preview**, or **Certificate Viewer** in **Plugin Manager → Marketplace**. The plugins run locally for both File Manager and SFTP previews; they are not installed on the SSH host. SQLite browsing is read-only, and certificate previews do not display private keys. File browsing and transfers remain available without these preview plugins.
+
+Terminal-native modem transfers are separate from SFTP. Run the remote transfer program (such as `rz` for upload or `sz <file>` for download), then choose the local file or directory when OxideTerm detects the transfer. For serial devices that require manual negotiation, use **Binary transfer** in the serial control bar after starting the device's transfer program.
 
 Before overwriting important remote files, confirm the path and keep a backup. Remote file writes are real writes on the target system.
 
@@ -100,7 +102,13 @@ Before overwriting important remote files, confirm the path and keep a backup. R
 
 Use the IDE surface when you need a project-style remote file workflow. Open an IDE workspace for a connected node, choose a remote folder, and work with project files in tabs.
 
+Choose **SFTP** or **SSH** file access. SSH offers **Pure Shell commands** or an agent installed, updated, or reused on demand. Pure Shell access uses the selected environment's Linux utilities without installing an agent; agent access provides symbol services and directory watching when supported. Watching is unavailable for terminal-converted IDEs. From an idle terminal, **Convert to IDE** keeps the current user, container, and working directory. Terminal input pauses during conversion, and you can return to the original terminal.
+
+IDE and SFTP editing share the same search and replacement controls: case sensitivity, regular expressions, multiline paste, explicit newline insertion, capture-group replacement, and replace all. Each input has its own undo history. Dragging a text selection beyond the editor's top or bottom edge scrolls the document.
+
 IDE workspace state is separate from an ordinary terminal tab. The active editor tab, project root, dirty buffers, and open files belong to the IDE surface. If the connection is interrupted, reconnect before relying on saves or project search.
+
+Shell and configuration languages such as Bash, Zsh, Python, JSON, YAML, TOML, and Markdown are built in. Install and enable language plugins from the marketplace for Rust, Go, C/C++, JavaScript, TypeScript, and other separately distributed grammars. Text editing remains available without a matching grammar; highlighting and grammar-based features require language support on the local device, independently of the remote agent.
 
 ## Port Forwarding
 
@@ -112,11 +120,15 @@ Use the forwarding UI for local, remote, and dynamic forwards:
 
 Use auto-start only for forwards that should start whenever the owning connection opens. Keep the connection monitor visible when testing a new forward.
 
+For forwarding without a terminal, use [Standalone SSH Tunnels](connections-and-forwards.md#standalone-ssh-tunnels). These profiles have their own application-startup policy and can be managed in Session Manager.
+
 ## Host Tools and Graphics
 
-Use Host Tools from the connected-node context when you need a read-oriented view of processes, containers, services, tmux, packages, logs, ports, filesystems, scheduled tasks, or host metrics. Actions that change host state should be reviewed in the app confirmation flow before execution.
+Use Host Tools from the connected-node context when you need a read-oriented view of processes, containers, services, terminal multiplexers, packages, logs, ports, filesystems, scheduled tasks, or host metrics. Actions that change host state should be reviewed in the app confirmation flow before execution.
 
-Use graphics/VNC sessions for remote visual workflows. A viewer is backed either by a saved RDP/VNC profile and its helper process or by a node-owned graphics runtime; rendered frames are not terminal output, and closing the viewer is separate from deleting saved connection data.
+Under **Terminal multiplexers**, select the host and switch between tmux, Zellij, and Herdr. Expanding a running session loads its tree: Zellij shows tabs and panes, Herdr shows workspaces, tabs and panes. A pane row shows the label you or the program set, otherwise its terminal title, and only then the agent running inside it; a separate chip names the agent state when the server reports a known one. Use the controls beside an object to focus, create, split, rename, run a command in a pane, read a pane's recent output, or close it where supported. Closing an object, stopping a session and deleting a stopped session each ask for confirmation. Attach opens a terminal on the selected host, and **Attach to session** reopens an exited or stopped one. Herdr also offers **Attach to agent**, on a pane the server reports as an unlinked agent.
+
+For remote desktops, first install and enable **RDP** or **VNC** in **Plugin Manager → Marketplace**, then open the connection from New Connection or Session Manager. OxideTerm owns the profiles, SSH gateway settings, and native viewer; the plugin supplies the protocol engine. See [Graphics and VNC](connections-and-forwards.md#graphics-and-vnc). Windows WSL Graphics uses a separate built-in viewer and does not require these remote-desktop plugins.
 
 ## AI Sidebar
 
@@ -239,3 +251,25 @@ Use the CLI companion when the work is headless, repeatable, or diagnostic:
 - CI checks for exported configuration.
 
 For normal daily work, start in the desktop app. The CLI should support the desktop workflow, not replace it.
+
+### Open a local terminal from another tool
+
+Install the CLI companion from Settings, then open a new tab in a project directory:
+
+```sh
+oxideterm terminal --cwd ~/project
+oxideterm terminal --cwd ~/project -- claude --resume SESSION_ID
+oxideterm terminal --cwd ~/project -- codex resume SESSION_ID
+```
+
+OxideTerm starts if necessary; otherwise the existing instance opens a new tab. This command targets the application's active data directory, so it does not accept the CLI's isolated `--config-dir` or `--profile` options.
+
+Without a program, the tab uses your configured shell. With a program, OxideTerm resolves it using the caller's `PATH` and passes each argument literally. Quote paths with spaces. Relative working directories are resolved from the caller's directory; relative executable paths are resolved inside the selected working directory. On Windows, invoke batch files through an explicit `cmd.exe /c` command.
+
+Shell expressions require an explicit shell:
+
+```sh
+oxideterm terminal --cwd ~/project -- /bin/zsh -lc 'echo hello; exec zsh'
+```
+
+Launch arguments travel through a one-shot pipe and authenticated local IPC, not a temporary file. The request limit is 60 KiB. Exit status zero means the launch was dispatched, not that the child program finished successfully. Split panes use the configured shell rather than replaying the launch command.

@@ -1,14 +1,28 @@
 pub struct TerminalSession {
+    audit: Option<oxideterm_audit::AuditContext>,
     backend: Box<dyn TerminalSessionBackend>,
-    // The session owns the capability so sandbox cleanup follows the backend
+    // The session owns the capability so resource access follows the backend
     // lifetime instead of any transient graphics request or UI prompt.
     kitty_file_transmission: Option<KittyFileTransmissionControl>,
+}
+
+impl Drop for TerminalSession {
+    fn drop(&mut self) {
+        if let Some(control) = &self.kitty_file_transmission {
+            control.close_session();
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TelnetSessionConfig {
     pub host: String,
     pub port: u16,
+    /// Local gate that must succeed before the Telnet dial starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_connect_command: Option<String>,
+    #[serde(default)]
+    pub line_endings: TelnetLineEndings,
 }
 
 /// One-shot URI credentials consumed by the Telnet worker and never persisted.
@@ -31,6 +45,8 @@ impl std::fmt::Debug for TelnetLoginCredentials {
 }
 
 pub struct MoshTerminalConfig {
+    pub executable: std::path::PathBuf,
+    pub plugin_sessions: Arc<oxideterm_mosh::MoshPluginSessions>,
     pub title: String,
     pub bootstrap: oxideterm_mosh::MoshBootstrapConfig,
     pub bootstrap_context: oxideterm_mosh::MoshBootstrapContext,
@@ -54,6 +70,10 @@ impl TelnetSessionConfig {
 }
 
 impl TerminalSession {
+    pub fn reconnect_ssh(&mut self, config: SshSessionConfig) -> Result<()> {
+        self.backend.reconnect_ssh(config)
+    }
+
     pub fn local_default(cols: usize, rows: usize) -> Result<Self> {
         Self::local_with_graphics_options(cols, rows, GraphicsOptions::default())
     }
@@ -80,14 +100,27 @@ impl TerminalSession {
         scrollback_lines: usize,
     ) -> Result<Self> {
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
+        let audit = terminal_audit_context("local", "localhost");
+        let operation = oxideterm_audit::AuditOperation::in_context(
+            audit.as_ref(),
+            oxideterm_audit::AuditCategory::Connection,
+            "local_terminal_start",
+            None,
+        );
+        let backend = LocalPtySession::spawn_with_config_graphics_encoding_and_audit(
+            cols,
+            rows,
+            LocalPtyConfig::default(),
+            graphics_options,
+            encoding,
+            scrollback_lines,
+            audit.clone(),
+        );
+        operation.result(&backend);
+        let backend = backend?;
         Ok(Self {
-            backend: Box::new(LocalPtySession::spawn_with_graphics_and_encoding(
-                cols,
-                rows,
-                graphics_options,
-                encoding,
-                scrollback_lines,
-            )?),
+            audit,
+            backend: Box::new(backend),
             kitty_file_transmission,
         })
     }
@@ -101,15 +134,39 @@ impl TerminalSession {
         scrollback_lines: usize,
     ) -> Result<Self> {
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
+        let audit = terminal_audit_context("local", "localhost");
+        let operation = oxideterm_audit::AuditOperation::in_context(
+            audit.as_ref(),
+            oxideterm_audit::AuditCategory::Connection,
+            "local_terminal_start",
+            Some(&format!(
+                "shell={} cwd={}",
+                config
+                    .shell
+                    .as_ref()
+                    .map(|shell| shell.id.as_str())
+                    .unwrap_or("default"),
+                config
+                    .cwd
+                    .as_ref()
+                    .map(|cwd| cwd.display().to_string())
+                    .unwrap_or_default()
+            )),
+        );
+        let backend = LocalPtySession::spawn_with_config_graphics_encoding_and_audit(
+            cols,
+            rows,
+            config,
+            graphics_options,
+            encoding,
+            scrollback_lines,
+            audit.clone(),
+        );
+        operation.result(&backend);
+        let backend = backend?;
         Ok(Self {
-            backend: Box::new(LocalPtySession::spawn_with_config_graphics_and_encoding(
-                cols,
-                rows,
-                config,
-                graphics_options,
-                encoding,
-                scrollback_lines,
-            )?),
+            audit,
+            backend: Box::new(backend),
             kitty_file_transmission,
         })
     }
@@ -121,6 +178,7 @@ impl TerminalSession {
         scrollback_lines: usize,
     ) -> Self {
         Self {
+            audit: None,
             backend: Box::new(PlaybackTerminalSession::new(
                 cols,
                 rows,
@@ -148,6 +206,7 @@ impl TerminalSession {
             graphics_options,
             TerminalEncoding::Utf8,
             1000,
+            TerminalPalette::default(),
         )
     }
 
@@ -158,16 +217,21 @@ impl TerminalSession {
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
         scrollback_lines: usize,
+        initial_palette: TerminalPalette,
     ) -> Self {
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
+        let audit = config.audit_context().map(|context| context.consumer());
         Self {
-            backend: Box::new(SshPtySession::new(
+            audit: audit.clone(),
+            backend: Box::new(SshPtySession::new_with_audit(
                 config,
+                audit,
                 cols,
                 rows,
                 graphics_options,
                 encoding,
                 scrollback_lines,
+                initial_palette,
             )),
             kitty_file_transmission,
         }
@@ -204,11 +268,17 @@ impl TerminalSession {
         scrollback_lines: usize,
     ) -> Self {
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
+        let mut audit = terminal_audit_context("telnet", &config.endpoint_label());
+        if let (Some(context), Some(login)) = (&mut audit, &login) {
+            context.remote_account = Some(login.username.clone());
+        }
         Self {
+            audit: audit.clone(),
             backend: Box::new(TelnetSession::new_with_login(
                 config,
                 login,
                 upstream_proxy,
+                audit,
                 cols,
                 rows,
                 graphics_options,
@@ -227,9 +297,23 @@ impl TerminalSession {
         scrollback_lines: usize,
     ) -> Self {
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
+        let mut audit = terminal_audit_context(
+            "mosh",
+            &format!(
+                "{}@{}:{}",
+                config.bootstrap.ssh.username, config.bootstrap.ssh.host, config.bootstrap.ssh.port
+            ),
+        );
+        if let Some(context) = &mut audit {
+            context.remote_account = Some(zeroize::Zeroizing::new(
+                config.bootstrap.ssh.username.clone(),
+            ));
+        }
         Self {
+            audit: audit.clone(),
             backend: Box::new(MoshTerminalSession::new(
                 config,
+                audit,
                 cols,
                 rows,
                 graphics_options,
@@ -247,17 +331,79 @@ impl TerminalSession {
         encoding: TerminalEncoding,
         scrollback_lines: usize,
     ) -> std::result::Result<Self, SerialError> {
+        let audit = terminal_audit_context("serial", &config.port_path);
+        let result = SerialSession::new(
+            config,
+            audit.clone(),
+            cols,
+            rows,
+            graphics_options,
+            encoding,
+            scrollback_lines,
+        );
+        if result.is_err() {
+            let operation = oxideterm_audit::AuditOperation::in_context(
+                audit.as_ref(),
+                oxideterm_audit::AuditCategory::Connection,
+                "serial_connect",
+                None,
+            );
+            operation.finish(
+                oxideterm_audit::AuditOutcome::Failed,
+                oxideterm_audit::AuditEvidence::Lifecycle,
+                None,
+                None,
+            );
+        }
         Ok(Self {
-            backend: Box::new(SerialSession::new(
+            audit,
+            backend: Box::new(result?),
+            kitty_file_transmission: None,
+        })
+    }
+
+    pub fn ble_with_graphics_and_encoding(
+        config: BleSessionConfig,
+        adapter_guard: Option<oxideterm_ble::BleAdapterGuard>,
+        resolved_link: Option<BleResolvedLink>,
+        cols: usize,
+        rows: usize,
+        graphics_options: GraphicsOptions,
+        encoding: TerminalEncoding,
+        scrollback_lines: usize,
+        i18n: oxideterm_i18n::I18n,
+    ) -> Self {
+        let audit = terminal_audit_context("ble", &config.endpoint_label());
+        Self {
+            audit: audit.clone(),
+            backend: Box::new(BleSession::new(
                 config,
+                adapter_guard,
+                resolved_link,
+                audit,
                 cols,
                 rows,
                 graphics_options,
                 encoding,
                 scrollback_lines,
-            )?),
+                i18n,
+            )),
             kitty_file_transmission: None,
-        })
+        }
+    }
+
+    pub fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        if let Some(mut context) = self.backend.audit_context() {
+            // The connection owns the transport identity; the terminal keeps
+            // its consumer identity even when the parser worker becomes ready.
+            context.consumer_id = self
+                .audit
+                .as_ref()
+                .and_then(|context| context.consumer_id.clone());
+            Some(context)
+        } else {
+            self.audit.clone()
+        }
     }
 
     pub fn kind(&self) -> TerminalSessionKind {
@@ -304,6 +450,12 @@ impl TerminalSession {
         self.backend.write_protocol_bytes(bytes)
     }
 
+    /// Screen-only display channel: renders bytes like device output but keeps
+    /// them out of the device stream, the recorder, and session logs.
+    pub fn feed_local_display(&mut self, bytes: &[u8]) {
+        self.backend.feed_local_display(bytes)
+    }
+
     pub fn write_text(&mut self, text: &str) -> Result<()> {
         self.backend.write_text(text)
     }
@@ -316,8 +468,35 @@ impl TerminalSession {
         self.backend.set_encoding(encoding);
     }
 
+    pub fn set_palette(&mut self, palette: TerminalPalette) {
+        self.backend.set_palette(palette);
+    }
+
     pub fn mosh_connection_status(&self) -> Option<MoshConnectionStatus> {
         self.backend.mosh_connection_status()
+    }
+
+    pub fn shell_channel_owned(&self) -> bool {
+        self.backend.shell_channel_owned()
+    }
+
+    pub fn acquire_shell_channel(&mut self) -> Result<crate::ShellChannelAcquisition> {
+        self.backend.acquire_shell_channel()
+    }
+
+    /// Live link state for BLE terminals; `None` for every other backend.
+    pub fn ble_connection_status(&self) -> Option<BleConnectionStatus> {
+        self.backend.ble_connection_status()
+    }
+
+    /// ATT MTU currently negotiated with the BLE peripheral; `None` before negotiation or for non-BLE.
+    pub fn ble_negotiated_mtu(&self) -> Option<u16> {
+        self.backend.ble_negotiated_mtu()
+    }
+
+    /// GATT data-plane command surface for plugin host calls; `None` for non-BLE.
+    pub fn ble_gatt_handle(&self) -> Option<BleGattHandle> {
+        self.backend.ble_gatt_handle()
     }
 
     pub fn set_output_processor(&mut self, processor: Option<TerminalOutputProcessor>) {
@@ -332,15 +511,31 @@ impl TerminalSession {
         &mut self,
         rules: Option<Arc<oxideterm_terminal_triggers::CompiledTriggerSet>>,
     ) {
-        self.backend.set_trigger_rules(rules);
+        self.backend.set_trigger_rules(rules.filter(|rules| rules.has_output_triggers()));
     }
 
     pub fn serial_runtime_options(&self) -> Option<SerialRuntimeOptions> {
         self.backend.serial_runtime_options()
     }
 
+    pub fn telnet_line_endings(&self) -> Option<TelnetLineEndings> {
+        self.backend.telnet_line_endings()
+    }
+
+    pub fn set_telnet_line_endings(&mut self, options: TelnetLineEndings) -> Result<()> {
+        self.backend.set_telnet_line_endings(options)
+    }
+
     pub fn set_serial_runtime_options(&mut self, options: SerialRuntimeOptions) -> Result<()> {
-        self.backend.set_serial_runtime_options(options)
+        let audit = oxideterm_audit::AuditOperation::in_request(
+            self.audit.as_ref(),
+            oxideterm_audit::AuditCategory::Connection,
+            "serial_control",
+            Some(&format!("{options:?}")),
+        );
+        let result = self.backend.set_serial_runtime_options(options);
+        audit.result(&result);
+        result
     }
 
     pub fn serial_control_state(&self) -> Option<SerialControlState> {
@@ -352,15 +547,109 @@ impl TerminalSession {
         line: SerialControlLine,
         asserted: bool,
     ) -> Result<()> {
-        self.backend.set_serial_control_line(line, asserted)
+        let audit = oxideterm_audit::AuditOperation::in_request(
+            self.audit.as_ref(),
+            oxideterm_audit::AuditCategory::Connection,
+            "serial_control",
+            Some(&format!("{line:?}={asserted}")),
+        );
+        let result = self.backend.set_serial_control_line(line, asserted);
+        audit.finish(
+            if result.is_ok() {
+                oxideterm_audit::AuditOutcome::Sent
+            } else {
+                oxideterm_audit::AuditOutcome::Failed
+            },
+            oxideterm_audit::AuditEvidence::Dispatch,
+            None,
+            None,
+        );
+        result
     }
 
     pub fn send_serial_break(&mut self) -> Result<()> {
-        self.backend.send_serial_break()
+        let audit = oxideterm_audit::AuditOperation::in_request(
+            self.audit.as_ref(),
+            oxideterm_audit::AuditCategory::Connection,
+            "serial_control",
+            Some("break"),
+        );
+        let result = self.backend.send_serial_break();
+        audit.finish(
+            if result.is_ok() {
+                oxideterm_audit::AuditOutcome::Sent
+            } else {
+                oxideterm_audit::AuditOutcome::Failed
+            },
+            oxideterm_audit::AuditEvidence::Dispatch,
+            None,
+            None,
+        );
+        result
     }
 
     pub fn send_telnet_control(&mut self, command: TelnetControlCommand) -> Result<()> {
-        self.backend.send_telnet_control(command)
+        let audit = oxideterm_audit::AuditOperation::in_request(
+            self.audit.as_ref(),
+            oxideterm_audit::AuditCategory::Connection,
+            "telnet_control",
+            Some(&format!("{command:?}")),
+        );
+        let result = self.backend.send_telnet_control(command);
+        audit.finish(
+            if result.is_ok() {
+                oxideterm_audit::AuditOutcome::Sent
+            } else {
+                oxideterm_audit::AuditOutcome::Failed
+            },
+            oxideterm_audit::AuditEvidence::Dispatch,
+            None,
+            None,
+        );
+        result
+    }
+
+    pub fn send_serial_text(&mut self, text: &str) -> Result<()> {
+        self.audit_serial_send(text.len(), |backend| backend.write_text(text))
+    }
+
+    pub fn send_serial_bytes(&mut self, bytes: &[u8]) -> Result<()> {
+        self.audit_serial_send(bytes.len(), |backend| backend.write_protocol_bytes(bytes))
+    }
+
+    fn audit_serial_send(
+        &mut self,
+        byte_count: usize,
+        send: impl FnOnce(&mut dyn TerminalSessionBackend) -> Result<()>,
+    ) -> Result<()> {
+        if self.kind() != TerminalSessionKind::Serial {
+            anyhow::bail!("Serial send requires a serial session");
+        }
+        let mode = self
+            .serial_runtime_options()
+            .map(|options| options.send_mode);
+        let operation = oxideterm_audit::AuditOperation::in_request(
+            self.audit.as_ref(),
+            oxideterm_audit::AuditCategory::Connection,
+            "serial_send",
+            Some(&format!("mode={mode:?}; input_bytes={byte_count}")),
+        );
+        let result = if self.backend.lifecycle().is_running() {
+            send(self.backend.as_mut())
+        } else {
+            Err(anyhow::anyhow!("Serial session is not running"))
+        };
+        operation.finish(
+            if result.is_ok() {
+                oxideterm_audit::AuditOutcome::Sent
+            } else {
+                oxideterm_audit::AuditOutcome::Failed
+            },
+            oxideterm_audit::AuditEvidence::Dispatch,
+            None,
+            None,
+        );
+        result
     }
 
     pub fn set_trzsz_policy(&mut self, policy: Option<TrzszTransferPolicy>) {
@@ -418,6 +707,10 @@ impl TerminalSession {
         self.backend.process_info()
     }
 
+    pub fn launch_shell(&self) -> Option<crate::ShellInfo> {
+        self.backend.launch_shell()
+    }
+
     pub fn process_info_probe(&self) -> Option<TerminalProcessProbe> {
         self.backend.process_info_probe()
     }
@@ -463,7 +756,14 @@ impl TerminalSession {
     }
 
     pub fn tmux_action(&mut self, action: crate::TmuxAction) -> Result<bool> {
-        self.backend.tmux_action(action)
+        let context = self.audit_context();
+        let audit = oxideterm_audit::AuditOperation::in_request(
+            context.as_ref(),
+            oxideterm_audit::AuditCategory::Automation,
+            "tmux_control",
+            Some(&tmux_action_audit_detail(&action)),
+        );
+        self.backend.tmux_action(action, audit)
     }
 
     pub fn tmux_separator_at(&self, col: usize, row: usize) -> Option<crate::TmuxSeparator> {
@@ -495,6 +795,18 @@ impl TerminalSession {
 
     pub fn scroll_lines(&mut self, delta: i32) {
         self.backend.scroll_lines(delta);
+    }
+
+    /// Queue UI geometry without requiring a synchronous local-history reflow.
+    pub fn request_resize(
+        &mut self,
+        cols: usize,
+        rows: usize,
+        cell_width: u16,
+        cell_height: u16,
+    ) -> Result<()> {
+        self.backend
+            .request_resize(TerminalResize::new(cols, rows, cell_width, cell_height))
     }
 
     pub fn scroll_lines_snapshot_incremental(
@@ -546,6 +858,17 @@ impl TerminalSession {
         self.backend.clear_buffer();
     }
 
+    pub fn history_capture(
+        &self,
+        alternate: bool,
+        screen: bool,
+        previous: Option<&crate::TerminalHistoryStamp>,
+        byte_limit: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<crate::TerminalHistoryCapture, crate::TerminalHistoryError> {
+        self.backend
+            .history_capture(alternate, screen, previous, byte_limit, cancelled)
+    }
     pub fn buffer_text(&self) -> String {
         self.backend.buffer_text()
     }
@@ -558,6 +881,10 @@ impl TerminalSession {
         self.backend.snapshot()
     }
 
+    pub fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
+        self.backend.snapshot_consuming_damage()
+    }
+
     pub fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
         self.backend.snapshot_incremental(previous)
     }
@@ -566,7 +893,11 @@ impl TerminalSession {
         &self,
         previous: &TerminalSnapshot,
         allow_defer: bool,
-    ) -> Option<(TerminalSnapshot, Option<crate::TerminalSelectionRange>, TermMode)> {
+    ) -> Option<(
+        TerminalSnapshot,
+        Option<crate::TerminalSelectionRange>,
+        TermMode,
+    )> {
         self.backend.try_render_snapshot(previous, allow_defer)
     }
 
@@ -574,15 +905,74 @@ impl TerminalSession {
         &self,
         display_offset: usize,
         rows: usize,
+        previous: Option<&TerminalSnapshot>,
     ) -> TerminalSnapshot {
-        self.backend.snapshot_with_display_offset(display_offset, rows)
+        self.backend
+            .snapshot_with_display_offset(display_offset, rows, previous)
     }
 
     pub fn shutdown(&mut self) {
+        if let Some(control) = &self.kitty_file_transmission {
+            control.close_session();
+        }
         self.backend.shutdown();
     }
 
     pub fn ssh_connection_handle(&self) -> Option<SshConnectionHandle> {
         self.backend.ssh_connection_handle()
+    }
+}
+
+fn terminal_audit_context(protocol: &str, target: &str) -> Option<oxideterm_audit::AuditContext> {
+    oxideterm_audit::AuditContext::current_request()
+        .or_else(oxideterm_audit::AuditContext::current)
+        .map(|context| context.session(protocol, target).consumer())
+}
+
+fn tmux_action_audit_detail(action: &crate::TmuxAction) -> String {
+    use crate::TmuxAction;
+    match action {
+        TmuxAction::SelectSession(id) => format!("select_session id={id}"),
+        TmuxAction::SelectWindow(id) => format!("select_window id={id}"),
+        TmuxAction::PreviousWindow => "previous_window".into(),
+        TmuxAction::NextWindow => "next_window".into(),
+        TmuxAction::NewSession => "new_session".into(),
+        TmuxAction::CloseSession => "close_session".into(),
+        TmuxAction::NewWindow => "new_window".into(),
+        TmuxAction::CloseWindow => "close_window".into(),
+        TmuxAction::SplitHorizontal => "split_horizontal".into(),
+        TmuxAction::SplitVertical => "split_vertical".into(),
+        TmuxAction::ClosePane => "close_pane".into(),
+        TmuxAction::ResizePaneLeft => "resize_pane_left".into(),
+        TmuxAction::ResizePaneRight => "resize_pane_right".into(),
+        TmuxAction::ResizePaneUp => "resize_pane_up".into(),
+        TmuxAction::ResizePaneDown => "resize_pane_down".into(),
+        TmuxAction::Detach => "detach".into(),
+        TmuxAction::CancelPaneMode => "cancel_pane_mode".into(),
+        TmuxAction::RenameSession { id, .. } => format!("rename_session id={id}"),
+        TmuxAction::RenameWindow { id, .. } => format!("rename_window id={id}"),
+        TmuxAction::RunCommand(_) => "run_command".into(),
+    }
+}
+
+#[cfg(test)]
+mod tmux_audit_tests {
+    use super::*;
+
+    #[test]
+    fn tmux_control_detail_excludes_arbitrary_command_and_rename_text() {
+        assert_eq!(
+            tmux_action_audit_detail(&crate::TmuxAction::RunCommand(
+                "display-message private-token".into()
+            )),
+            "run_command"
+        );
+        assert_eq!(
+            tmux_action_audit_detail(&crate::TmuxAction::RenameWindow {
+                id: 7,
+                name: "private-token".into(),
+            }),
+            "rename_window id=7"
+        );
     }
 }

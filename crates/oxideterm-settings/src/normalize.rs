@@ -290,6 +290,26 @@ fn migrate_acp_agent_presets(settings: &mut Value, warnings: &mut Vec<String>) {
             .map(|args| args.iter().filter_map(Value::as_str).collect::<Vec<&str>>())
             .unwrap_or_default();
 
+        let bundled_provider = matches!(command, "oxideterm-native" | "oxideterm")
+            .then(|| args.strip_prefix(&["--acp-adapter"]))
+            .flatten();
+        let plugin = match (command, args.as_slice(), bundled_provider) {
+            (_, _, Some(["codex", ..])) | ("codex-acp", [], _) => Some("com.oxideterm.acp.codex"),
+            (_, _, Some(["claude-code", ..]))
+            | ("npx", ["-y", "@agentclientprotocol/claude-agent-acp"], _) => {
+                Some("com.oxideterm.acp.claude-code")
+            }
+            _ => None,
+        };
+        if let Some(plugin_id) = plugin {
+            let remaining_args = json!(bundled_provider.map(|args| &args[1..]).unwrap_or_default());
+            agent.insert("pluginId".into(), json!(plugin_id));
+            agent.insert("command".into(), json!(""));
+            agent.insert("args".into(), remaining_args);
+            migrated += 1;
+            continue;
+        }
+
         let Some((new_command, new_args)) = acp_agent_preset_migration(command, &args) else {
             continue;
         };
@@ -310,10 +330,6 @@ fn acp_agent_preset_migration(
     args: &[&str],
 ) -> Option<(&'static str, Vec<&'static str>)> {
     match (command, args) {
-        ("npx", ["-y", "@agentclientprotocol/claude-agent-acp"]) => {
-            Some(("oxideterm-native", vec!["--acp-adapter", "claude-code"]))
-        }
-        ("codex-acp", []) => Some(("oxideterm-native", vec!["--acp-adapter", "codex"])),
         // Copilot already exposes native ACP over stdio; undo older OxideTerm
         // migrations that wrapped it as a text CLI adapter.
         ("oxideterm-native", ["--acp-adapter", "github-copilot"])
@@ -645,6 +661,59 @@ fn derive_backend_hot_lines(scrollback: i64) -> i64 {
     clamp_backend_hot_lines(clamp_terminal_scrollback(scrollback) * 2)
 }
 
+/// Converts pre-v4 em-relative `terminal.lineHeight` values into the natural
+/// font-height scale so existing profiles keep their visual row density.
+pub(crate) fn migrate_legacy_terminal_line_height(
+    settings: &mut Value,
+    fallback_font_family: FontFamily,
+) -> bool {
+    let Some(old_line_height) = settings
+        .pointer("/terminal/lineHeight")
+        .and_then(Value::as_f64)
+    else {
+        return false;
+    };
+    if !old_line_height.is_finite() {
+        return false;
+    }
+
+    let font_family = settings
+        .pointer("/terminal/fontFamily")
+        .and_then(|value| serde_json::from_value::<FontFamily>(value.clone()).ok())
+        .unwrap_or(fallback_font_family);
+    let converted = ((old_line_height / font_family.reference_natural_line_height_ratio()) * 100.0)
+        .round()
+        / 100.0;
+
+    let Some(terminal) = settings.get_mut("terminal").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    terminal.insert("lineHeight".to_string(), json!(converted));
+    true
+}
+
+/// Converts pre-v4 raw-advance `terminal.characterSpacing` values into the
+/// compact 0.93 baseline scale so existing profiles keep their cell width.
+pub(crate) fn migrate_legacy_terminal_character_spacing(settings: &mut Value) -> bool {
+    let Some(old_spacing) = settings
+        .pointer("/terminal/characterSpacing")
+        .and_then(Value::as_f64)
+    else {
+        return false;
+    };
+    if !old_spacing.is_finite() {
+        return false;
+    }
+
+    let converted =
+        ((old_spacing / TERMINAL_CHARACTER_SPACING_BASELINE_SCALE) * 100.0).round() / 100.0;
+    let Some(terminal) = settings.get_mut("terminal").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    terminal.insert("characterSpacing".to_string(), json!(converted));
+    true
+}
+
 pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     let saved_version = raw.get("version").and_then(Value::as_u64).unwrap_or(0);
     if saved_version > u64::from(SETTINGS_SCHEMA_VERSION) {
@@ -657,6 +726,14 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     let mut settings = PersistedSettings::default().to_value();
 
     merge_json(&mut settings, &raw);
+    // Released settings used the terminal theme for the entire application.
+    // Materialize that choice once so subsequent terminal changes stay independent.
+    if raw.pointer("/appearance/theme").is_none() {
+        let theme = settings.pointer("/terminal/theme").cloned();
+        if let (Some(appearance), Some(theme)) = (object_mut(&mut settings, "appearance"), theme) {
+            appearance.insert("theme".to_string(), theme);
+        }
+    }
     if let Some(object) = settings.as_object_mut() {
         object.insert("version".to_string(), json!(SETTINGS_SCHEMA_VERSION));
     }
@@ -687,6 +764,21 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
         );
     }
 
+    if saved_version < 4
+        && raw.pointer("/terminal/lineHeight").is_some()
+        && migrate_legacy_terminal_line_height(&mut settings, FontFamily::default())
+    {
+        migration_warnings
+            .push("Migrated legacy terminal.lineHeight to font-metrics scale".to_string());
+    }
+    if saved_version < 4
+        && raw.pointer("/terminal/characterSpacing").is_some()
+        && migrate_legacy_terminal_character_spacing(&mut settings)
+    {
+        migration_warnings
+            .push("Migrated legacy terminal.characterSpacing to compact 0.93 baseline".to_string());
+    }
+
     for (path, fallback, min, max) in [
         (
             "terminal.scrollback",
@@ -700,6 +792,7 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
             BACKEND_HOT_BUFFER_MIN,
             BACKEND_HOT_BUFFER_MAX,
         ),
+        ("terminal.commandBar.sshLatencyIntervalSecs", 10, 5, 60),
         ("terminal.fontSize", 14, 8, 32),
         (
             "terminal.fontWeight",
@@ -725,6 +818,12 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
         ("connectionDefaults.port", 22, 1, 65_535),
         ("sidebarUI.width", 300, 200, 600),
         ("sidebarUI.aiSidebarWidth", 340, 280, 500),
+        (
+            "sidebarUI.fileManagerSidebarWidth",
+            FILE_MANAGER_SIDEBAR_DEFAULT_WIDTH,
+            FILE_MANAGER_SIDEBAR_MIN_WIDTH,
+            FILE_MANAGER_SIDEBAR_MAX_WIDTH,
+        ),
         ("sftp.maxConcurrentTransfers", 3, 1, 10),
         ("sftp.directoryParallelism", 4, 1, 16),
         ("sftp.speedLimitKBps", 0, 0, 10_000_000),
@@ -813,7 +912,18 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     }
 
     for (path, fallback, min, max) in [
-        ("terminal.lineHeight", 1.2, 0.8, 3.0),
+        (
+            "terminal.characterSpacing",
+            DEFAULT_TERMINAL_CHARACTER_SPACING,
+            MIN_TERMINAL_CHARACTER_SPACING,
+            MAX_TERMINAL_CHARACTER_SPACING,
+        ),
+        (
+            "terminal.lineHeight",
+            DEFAULT_TERMINAL_LINE_HEIGHT,
+            MIN_TERMINAL_LINE_HEIGHT,
+            MAX_TERMINAL_LINE_HEIGHT,
+        ),
         (
             "terminal.backgroundOpacity",
             DEFAULT_TERMINAL_BACKGROUND_OPACITY,
@@ -936,6 +1046,13 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     );
     sanitize_enum(
         &mut settings,
+        &["appearance", "cornerStyle"],
+        &["circular", "continuous"],
+        "circular",
+        &mut validation_warnings,
+    );
+    sanitize_enum(
+        &mut settings,
         &["appearance", "uiDensity"],
         &["compact", "comfortable", "spacious"],
         "comfortable",
@@ -993,6 +1110,13 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     normalize_ai_reasoning_effort_aliases(&mut settings);
     sanitize_enum(
         &mut settings,
+        &["terminal", "xmodemBlockSize"],
+        &["128", "1024"],
+        "128",
+        &mut validation_warnings,
+    );
+    sanitize_enum(
+        &mut settings,
         &["ai", "reasoningEffort"],
         &[
             "none", "minimal", "low", "medium", "high", "xhigh", "max", "auto",
@@ -1029,37 +1153,74 @@ mod tests {
     use super::*;
 
     #[test]
-    fn invalid_custom_semantic_schemes_are_removed_before_deserialization() {
+    fn xmodem_block_size_accepts_protocol_sizes_and_resets_invalid_values() {
+        for (input, expected, warns) in [
+            (json!("128"), XmodemBlockSize::Bytes128, false),
+            (json!("1024"), XmodemBlockSize::Bytes1024, false),
+            (json!("256"), XmodemBlockSize::Bytes128, true),
+        ] {
+            let sanitized =
+                sanitize_settings_value(json!({"terminal":{"xmodemBlockSize":input}})).unwrap();
+            assert_eq!(sanitized.settings.terminal.xmodem_block_size, expected);
+            assert_eq!(
+                sanitized
+                    .validation_warnings
+                    .iter()
+                    .any(|warning| warning.contains("terminal.xmodemBlockSize")),
+                warns
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_terminal_rule_references_are_removed_while_valid_bindings_survive() {
         let sanitized = sanitize_settings_value(json!({
             "terminal": {
                 "semanticCustomScheme": "custom:invalid",
                 "customSemanticSchemes": [{
-                    "version": 1,
-                    "id": "custom:invalid",
-                    "name": "Invalid",
+                    "version": 1, "id": "custom:invalid", "name": "Invalid",
                     "rules": [{
-                        "id": "bad-regex",
-                        "enabled": true,
-                        "pattern": "(",
-                        "capture": 0,
-                        "class": "error",
-                        "priority": 80,
-                        "context": "any"
+                        "id": "bad-regex", "enabled": true, "pattern": "(", "capture": 0,
+                        "class": "error", "priority": 80, "context": "any"
                     }]
-                }]
-            }
-        }))
-        .expect("sanitize settings");
-
-        assert!(
+                }],
+                "defaultHighlightRuleSet": "missing",
+                "highlightRuleSets": [{ "id": "operations", "name": "Operations", "rules": [] }]
+            },
+            "localTerminal": { "semanticSchemeByShell": { "bash": "conservative", "zsh": "custom:missing" } }
+        })).unwrap();
+        let terminal = &sanitized.settings.terminal;
+        assert!(terminal.custom_semantic_schemes.is_empty());
+        assert_eq!(terminal.semantic_custom_scheme, None);
+        assert_eq!(terminal.default_highlight_rule_set, None);
+        assert_eq!(
+            terminal
+                .highlight_rule_sets
+                .iter()
+                .map(|rules| (rules.id.as_str(), rules.name.as_str()))
+                .collect::<Vec<_>>(),
+            [("operations", "Operations")]
+        );
+        assert_eq!(
             sanitized
                 .settings
-                .terminal
-                .custom_semantic_schemes
-                .is_empty()
+                .local_terminal
+                .semantic_scheme_for_shell("bash"),
+            Some("conservative")
         );
-        assert!(sanitized.settings.terminal.semantic_custom_scheme.is_none());
-        assert!(!sanitized.validation_warnings.is_empty());
+        assert_eq!(
+            sanitized
+                .settings
+                .local_terminal
+                .semantic_scheme_for_shell("zsh"),
+            None
+        );
+        assert!(
+            sanitized
+                .validation_warnings
+                .iter()
+                .any(|warning| warning.contains("custom:invalid"))
+        );
     }
 
     #[test]
@@ -1086,74 +1247,103 @@ mod tests {
     }
 
     #[test]
-    fn missing_default_highlight_rule_set_falls_back_to_global_base() {
-        let sanitized = sanitize_settings_value(json!({
-            "terminal": {
-                "defaultHighlightRuleSet": "missing",
-                "highlightRuleSets": [{
-                    "id": "operations",
-                    "name": "Operations",
-                    "rules": []
-                }]
+    fn saved_display_values_use_supported_defaults_and_bounds() {
+        for (input, path, expected, warning) in [
+            (
+                json!({"sidebarUI": {}}),
+                "/sidebarUI/fileManagerSidebarWidth",
+                json!(184),
+                None,
+            ),
+            (
+                json!({"sidebarUI": {"fileManagerSidebarWidth": 300}}),
+                "/sidebarUI/fileManagerSidebarWidth",
+                json!(300),
+                None,
+            ),
+            (
+                json!({"sidebarUI": {"fileManagerSidebarWidth": 999}}),
+                "/sidebarUI/fileManagerSidebarWidth",
+                json!(480),
+                Some("sidebarUI.fileManagerSidebarWidth"),
+            ),
+            (
+                json!({"sidebarUI": {"fileManagerSidebarWidth": 10}}),
+                "/sidebarUI/fileManagerSidebarWidth",
+                json!(160),
+                Some("sidebarUI.fileManagerSidebarWidth"),
+            ),
+            (
+                json!({"general": {"updateChannel": "gpui-preview"}}),
+                "/general/updateChannel",
+                serde_json::to_value(UpdateChannel::default()).unwrap(),
+                Some("general.updateChannel"),
+            ),
+            (
+                json!({"terminal": {"backgroundOpacity": 1.0}}),
+                "/terminal/backgroundOpacity",
+                json!(MAX_TERMINAL_BACKGROUND_OPACITY),
+                None,
+            ),
+            (
+                json!({"terminal": {"backgroundOpacity": 1.5}}),
+                "/terminal/backgroundOpacity",
+                json!(MAX_TERMINAL_BACKGROUND_OPACITY),
+                Some("terminal.backgroundOpacity"),
+            ),
+            (
+                json!({"appearance": {}}),
+                "/appearance/windowOpacity",
+                json!(DEFAULT_WINDOW_OPACITY),
+                None,
+            ),
+            (
+                json!({"appearance": {"windowOpacity": 0.1}}),
+                "/appearance/windowOpacity",
+                json!(MIN_WINDOW_OPACITY),
+                Some("appearance.windowOpacity"),
+            ),
+            (
+                json!({"appearance": {}}),
+                "/appearance/uiFontSize",
+                json!(DEFAULT_UI_FONT_SIZE),
+                None,
+            ),
+            (
+                json!({"appearance": {"uiFontSize": 100}}),
+                "/appearance/uiFontSize",
+                json!(20),
+                Some("appearance.uiFontSize"),
+            ),
+            (
+                json!({"appearance": {"frostedGlass": "css"}}),
+                "/appearance/frostedGlass",
+                json!("off"),
+                Some("appearance.frostedGlass"),
+            ),
+        ] {
+            let sanitized = sanitize_settings_value(input).unwrap();
+            assert_eq!(
+                sanitized.settings.to_value().pointer(path),
+                Some(&expected),
+                "{path}"
+            );
+            match warning {
+                Some(field) => assert!(
+                    sanitized
+                        .validation_warnings
+                        .iter()
+                        .any(|warning| warning.contains(field)),
+                    "{path}: {:?}",
+                    sanitized.validation_warnings
+                ),
+                None => assert!(
+                    sanitized.validation_warnings.is_empty(),
+                    "{path}: {:?}",
+                    sanitized.validation_warnings
+                ),
             }
-        }))
-        .expect("sanitize settings");
-
-        assert!(
-            sanitized
-                .settings
-                .terminal
-                .default_highlight_rule_set
-                .is_none()
-        );
-        assert_eq!(sanitized.settings.terminal.highlight_rule_sets.len(), 1);
-    }
-
-    #[test]
-    fn local_shell_scheme_bindings_keep_builtins_and_remove_missing_custom_schemes() {
-        let sanitized = sanitize_settings_value(json!({
-            "localTerminal": {
-                "semanticSchemeByShell": {
-                    "bash": "conservative",
-                    "zsh": "custom:missing"
-                }
-            }
-        }))
-        .expect("sanitize settings");
-
-        assert_eq!(
-            sanitized
-                .settings
-                .local_terminal
-                .semantic_scheme_for_shell("bash"),
-            Some("conservative")
-        );
-        assert!(
-            sanitized
-                .settings
-                .local_terminal
-                .semantic_scheme_for_shell("zsh")
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn retired_gpui_preview_channel_migrates_to_the_build_default() {
-        let sanitized = sanitize_settings_value(json!({
-            "general": { "updateChannel": "gpui-preview" }
-        }))
-        .expect("sanitize retired update channel");
-
-        assert_eq!(
-            sanitized.settings.general.update_channel,
-            UpdateChannel::default()
-        );
-        assert!(
-            sanitized
-                .validation_warnings
-                .iter()
-                .any(|warning| warning.contains("general.updateChannel"))
-        );
+        }
     }
 
     #[test]
@@ -1175,6 +1365,28 @@ mod tests {
         assert_eq!(entry.memory_kind, AiMemoryKind::LongTerm);
         assert_eq!(entry.source, AiMemorySource::Migrated);
         assert_eq!(entry.revision, 1);
+    }
+
+    #[test]
+    fn legacy_theme_initializes_application_theme_without_recoupling_saved_settings() {
+        let migrated = sanitize_settings_value(json!({
+            "terminal": { "theme": "monokai" }
+        }))
+        .expect("load shared theme settings");
+        let mut saved = migrated.settings.to_value();
+        assert_eq!(saved.pointer("/appearance/theme"), Some(&json!("monokai")));
+
+        saved["terminal"]["theme"] = json!("github-dark");
+        let reloaded = sanitize_settings_value(saved).expect("load independent themes");
+        let reloaded = reloaded.settings.to_value();
+        assert_eq!(
+            reloaded.pointer("/appearance/theme"),
+            Some(&json!("monokai"))
+        );
+        assert_eq!(
+            reloaded.pointer("/terminal/theme"),
+            Some(&json!("github-dark"))
+        );
     }
 
     #[test]
@@ -1204,99 +1416,6 @@ mod tests {
                 assert_eq!(sanitized.settings.terminal.background_blur, 20);
             }
         }
-    }
-
-    #[test]
-    fn background_opacity_accepts_full_visibility_and_clamps_oversized_values() {
-        let full_visibility = sanitize_settings_value(json!({
-            "terminal": { "backgroundOpacity": 1.0 }
-        }))
-        .expect("sanitize full background opacity");
-        assert_eq!(
-            full_visibility.settings.terminal.background_opacity,
-            MAX_TERMINAL_BACKGROUND_OPACITY
-        );
-        assert!(full_visibility.validation_warnings.is_empty());
-
-        let oversized = sanitize_settings_value(json!({
-            "terminal": { "backgroundOpacity": 1.5 }
-        }))
-        .expect("sanitize oversized background opacity");
-        assert_eq!(
-            oversized.settings.terminal.background_opacity,
-            MAX_TERMINAL_BACKGROUND_OPACITY
-        );
-        assert!(
-            oversized
-                .validation_warnings
-                .iter()
-                .any(|warning| warning.contains("terminal.backgroundOpacity"))
-        );
-    }
-
-    #[test]
-    fn window_opacity_defaults_to_opaque_and_clamps_unreadable_values() {
-        let legacy = sanitize_settings_value(json!({
-            "appearance": {}
-        }))
-        .expect("sanitize settings without window opacity");
-        assert_eq!(
-            legacy.settings.appearance.window_opacity,
-            DEFAULT_WINDOW_OPACITY
-        );
-
-        let too_transparent = sanitize_settings_value(json!({
-            "appearance": { "windowOpacity": 0.1 }
-        }))
-        .expect("sanitize overly transparent window opacity");
-        assert_eq!(
-            too_transparent.settings.appearance.window_opacity,
-            MIN_WINDOW_OPACITY
-        );
-        assert!(
-            too_transparent
-                .validation_warnings
-                .iter()
-                .any(|warning| warning.contains("appearance.windowOpacity"))
-        );
-    }
-
-    #[test]
-    fn ui_font_size_defaults_and_clamps_during_sanitization() {
-        let legacy = sanitize_settings_value(json!({
-            "appearance": {}
-        }))
-        .expect("sanitize settings without a UI font size");
-        assert_eq!(
-            legacy.settings.appearance.ui_font_size,
-            DEFAULT_UI_FONT_SIZE
-        );
-
-        let oversized = sanitize_settings_value(json!({
-            "appearance": { "uiFontSize": 100 }
-        }))
-        .expect("sanitize oversized UI font size");
-        assert_eq!(oversized.settings.appearance.ui_font_size, 20);
-        assert!(
-            oversized
-                .validation_warnings
-                .iter()
-                .any(|warning| warning.contains("appearance.uiFontSize"))
-        );
-    }
-
-    #[test]
-    fn legacy_css_frosted_glass_falls_back_to_off() {
-        let sanitized = sanitize_settings_value(json!({
-            "appearance": { "frostedGlass": "css" }
-        }))
-        .expect("sanitize legacy frosted glass setting");
-
-        assert_eq!(
-            sanitized.settings.appearance.frosted_glass,
-            crate::FrostedGlassMode::Off
-        );
-        assert!(!sanitized.validation_warnings.is_empty());
     }
 
     #[test]
@@ -1376,14 +1495,56 @@ mod tests {
         .expect("sanitize settings");
 
         let agents = sanitized.settings.ai.acp_agents;
-        assert_eq!(agents[0].command, "oxideterm-native");
-        assert_eq!(agents[0].args, vec!["--acp-adapter", "claude-code"]);
-        assert_eq!(agents[1].command, "oxideterm-native");
-        assert_eq!(agents[1].args, vec!["--acp-adapter", "codex"]);
+        assert_eq!(
+            agents[0].plugin_id.as_deref(),
+            Some("com.oxideterm.acp.claude-code")
+        );
+        assert_eq!(agents[0].command, "");
+        assert_eq!(agents[0].args, Vec::<String>::new());
+        assert_eq!(
+            agents[1].plugin_id.as_deref(),
+            Some("com.oxideterm.acp.codex")
+        );
+        assert_eq!(agents[1].command, "");
+        assert_eq!(agents[1].args, Vec::<String>::new());
         assert_eq!(agents[2].command, "custom-acp");
         assert_eq!(agents[2].args, vec!["--stdio"]);
         assert_eq!(agents[3].command, "copilot");
         assert_eq!(agents[3].args, vec!["--acp", "--stdio"]);
+    }
+
+    #[test]
+    fn bundled_acp_migration_preserves_identity_and_user_overrides() {
+        for (provider, plugin_id) in [
+            ("codex", "com.oxideterm.acp.codex"),
+            ("claude-code", "com.oxideterm.acp.claude-code"),
+        ] {
+            let result = sanitize_settings_value(json!({"ai": {
+                "activeAcpAgentId": "my-agent",
+                "acpAgents": [{"id":"my-agent", "displayName":"My Agent", "command":"oxideterm-native",
+                    "args":["--acp-adapter", provider, "--command", "/custom/tool", "--arg", "--verbose"],
+                    "cwd":"/project", "enabled":false,
+                    "capabilityPolicy":{"fsReadTextFile":true, "fsWriteTextFile":false, "terminal":false}}]
+            }})).unwrap();
+            let agent = &result.settings.ai.acp_agents[0];
+            assert_eq!(
+                result.settings.ai.active_acp_agent_id.as_deref(),
+                Some("my-agent")
+            );
+            assert_eq!(
+                (&agent.id, &agent.display_name),
+                (&"my-agent".into(), &"My Agent".into())
+            );
+            assert_eq!(agent.plugin_id.as_deref(), Some(plugin_id));
+            assert_eq!(
+                agent.args,
+                ["--command", "/custom/tool", "--arg", "--verbose"]
+            );
+            assert_eq!(agent.cwd.as_deref(), Some("/project"));
+            assert!(!agent.enabled);
+            assert!(agent.capability_policy.fs_read_text_file);
+            assert!(!agent.capability_policy.fs_write_text_file);
+        }
     }
 
     #[test]
@@ -1412,36 +1573,6 @@ mod tests {
                 .get("write_resource:file")
                 .and_then(Value::as_bool),
             Some(false)
-        );
-    }
-
-    #[test]
-    fn existing_tool_policy_receives_new_skill_tool_defaults() {
-        let sanitized = sanitize_settings_value(json!({
-            "ai": {
-                "toolUse": {
-                    "autoApproveTools": {
-                        "run_command": true
-                    }
-                }
-            }
-        }))
-        .expect("sanitize settings");
-
-        let policy = sanitized.settings.ai.tool_use.auto_approve_tools;
-        assert_eq!(
-            policy.get("run_command").and_then(Value::as_bool),
-            Some(true)
-        );
-        assert_eq!(
-            policy.get(AI_TOOL_LOAD_SKILL).and_then(Value::as_bool),
-            Some(true)
-        );
-        assert_eq!(
-            policy
-                .get(AI_TOOL_READ_SKILL_RESOURCE)
-                .and_then(Value::as_bool),
-            Some(true)
         );
     }
 
@@ -1504,6 +1635,16 @@ mod tests {
             Some(true)
         );
         assert_eq!(
+            policy.get(AI_TOOL_LOAD_SKILL).and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            policy
+                .get(AI_TOOL_READ_SKILL_RESOURCE)
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
             policy
                 .get(AI_TOOL_LIST_BACKGROUND_TASKS)
                 .and_then(Value::as_bool),
@@ -1532,125 +1673,96 @@ mod tests {
     }
 
     #[test]
-    fn legacy_native_profile_reasoning_aliases_migrate_to_top_level() {
-        let sanitized = sanitize_settings_value(json!({
-            "ai": {
-                "providers": [{
-                    "id": "provider-1",
-                    "type": "openai",
-                    "name": "OpenAI",
-                    "baseUrl": "https://api.openai.com/v1",
-                    "models": ["gpt-4o-mini"],
-                    "enabled": true,
-                    "createdAt": 1
-                }],
-                "activeProviderId": "provider-1",
-                "activeModel": "gpt-4o-mini",
-                "executionProfiles": {
-                    "defaultProfileId": "default",
-                    "profiles": [{
-                        "id": "default",
-                        "name": "Default",
-                        "providerId": "provider-1",
-                        "model": "gpt-4o-mini",
-                        "reasoningEffort": "xhigh"
-                    }]
-                }
+    fn legacy_execution_profiles_migrate_selection_and_drop_removed_profile_data() {
+        for (input, expected) in [
+            (
+                json!({
+                    "ai": {
+                        "providers": [{
+                            "id": "provider-1",
+                            "type": "openai",
+                            "name": "OpenAI",
+                            "baseUrl": "https://api.openai.com/v1",
+                            "models": ["gpt-4o-mini"],
+                            "enabled": true,
+                            "createdAt": 1
+                        }],
+                        "activeProviderId": "provider-1",
+                        "activeModel": "gpt-4o-mini",
+                        "executionProfiles": {
+                            "defaultProfileId": "default",
+                            "profiles": [{
+                                "id": "default",
+                                "name": "Default",
+                                "providerId": "provider-1",
+                                "model": "gpt-4o-mini",
+                                "reasoningEffort": "xhigh"
+                            }]
+                        }
+                    }
+                }),
+                vec![
+                    ("/ai/reasoningEffort", json!("xhigh")),
+                    ("/ai/activeProviderId", json!("provider-1")),
+                    ("/ai/activeModel", json!("gpt-4o-mini")),
+                ],
+            ),
+            (
+                json!({
+                    "ai": {
+                        "executionProfiles": {
+                            "defaultProfileId": "missing",
+                            "profiles": [{
+                                "id": "first",
+                                "name": "First",
+                                "providerId": "provider-1",
+                                "model": "model-1",
+                                "reasoningEffort": "auto",
+                                "createdAt": 1,
+                                "updatedAt": 1
+                            }]
+                        }
+                    }
+                }),
+                vec![
+                    ("/ai/activeProviderId", json!("provider-1")),
+                    ("/ai/activeModel", json!("model-1")),
+                ],
+            ),
+            (
+                json!({
+                    "ai": {
+                        "executionProfiles": {
+                            "defaultProfileId": "codex-profile",
+                            "profiles": [{
+                                "id": "codex-profile",
+                                "backend": "acp",
+                                "acpAgentId": "codex",
+                                "reasoningEffort": "off"
+                            }]
+                        }
+                    }
+                }),
+                vec![
+                    ("/ai/activeBackend", json!("acp")),
+                    ("/ai/activeAcpAgentId", json!("codex")),
+                    ("/ai/reasoningEffort", json!("none")),
+                ],
+            ),
+        ] {
+            let sanitized = sanitize_settings_value(input).unwrap();
+            assert!(
+                !sanitized
+                    .settings
+                    .ai
+                    .extra
+                    .contains_key("executionProfiles")
+            );
+            let saved = sanitized.settings.to_value();
+            for (path, expected) in expected {
+                assert_eq!(saved.pointer(path), Some(&expected), "{path}");
             }
-        }))
-        .expect("sanitize settings");
-
-        assert_eq!(
-            sanitized.settings.ai.reasoning_effort,
-            AiReasoningEffort::Xhigh
-        );
-        assert_eq!(
-            sanitized.settings.ai.active_provider_id.as_deref(),
-            Some("provider-1")
-        );
-        assert_eq!(
-            sanitized.settings.ai.active_model.as_deref(),
-            Some("gpt-4o-mini")
-        );
-        assert!(
-            !sanitized
-                .settings
-                .ai
-                .extra
-                .contains_key("executionProfiles")
-        );
-    }
-
-    #[test]
-    fn legacy_execution_profiles_with_missing_default_migrate_first_profile() {
-        let sanitized = sanitize_settings_value(json!({
-            "ai": {
-                "executionProfiles": {
-                    "defaultProfileId": "missing",
-                    "profiles": [{
-                        "id": "first",
-                        "name": "First",
-                        "providerId": "provider-1",
-                        "model": "model-1",
-                        "reasoningEffort": "auto",
-                        "createdAt": 1,
-                        "updatedAt": 1
-                    }]
-                }
-            }
-        }))
-        .expect("sanitize settings");
-
-        assert_eq!(
-            sanitized.settings.ai.active_provider_id.as_deref(),
-            Some("provider-1")
-        );
-        assert_eq!(
-            sanitized.settings.ai.active_model.as_deref(),
-            Some("model-1")
-        );
-        assert!(
-            !sanitized
-                .settings
-                .ai
-                .extra
-                .contains_key("executionProfiles")
-        );
-    }
-
-    #[test]
-    fn legacy_acp_execution_profile_migrates_to_active_agent() {
-        let sanitized = sanitize_settings_value(json!({
-            "ai": {
-                "executionProfiles": {
-                    "defaultProfileId": "codex-profile",
-                    "profiles": [{
-                        "id": "codex-profile",
-                        "backend": "acp",
-                        "acpAgentId": "codex",
-                        "reasoningEffort": "off"
-                    }]
-                }
-            }
-        }))
-        .expect("sanitize settings");
-
-        assert_eq!(sanitized.settings.ai.active_backend, AiActiveBackend::Acp);
-        assert_eq!(
-            sanitized.settings.ai.active_acp_agent_id.as_deref(),
-            Some("codex")
-        );
-        assert_eq!(
-            sanitized.settings.ai.reasoning_effort,
-            AiReasoningEffort::None
-        );
-        assert!(
-            !sanitized
-                .settings
-                .ai
-                .extra
-                .contains_key("executionProfiles")
-        );
+        }
     }
 
     #[test]
@@ -1691,5 +1803,59 @@ mod tests {
             first.get("id").and_then(Value::as_str)
         );
         assert_eq!(sanitized.settings.ai.active_model, None);
+    }
+
+    #[test]
+    fn migrates_pre_v4_terminal_line_height_preserving_density() {
+        let legacy_jetbrains = sanitize_settings_value(json!({
+            "version": 3,
+            "terminal": {
+                "fontFamily": "jetbrains",
+                "characterSpacing": 1.0,
+                "lineHeight": 1.2
+            }
+        }))
+        .expect("sanitize v3 jetbrains settings");
+        assert_eq!(legacy_jetbrains.settings.terminal.character_spacing, 1.08);
+        assert_eq!(legacy_jetbrains.settings.terminal.line_height, 0.91);
+        assert!(
+            legacy_jetbrains
+                .migration_warnings
+                .iter()
+                .any(|warning| warning.contains("lineHeight"))
+        );
+        assert!(
+            legacy_jetbrains
+                .migration_warnings
+                .iter()
+                .any(|warning| warning.contains("characterSpacing"))
+        );
+
+        let legacy_menlo = sanitize_settings_value(json!({
+            "version": 3,
+            "terminal": {
+                "fontFamily": "menlo",
+                "characterSpacing": 0.93,
+                "lineHeight": 1.2
+            }
+        }))
+        .expect("sanitize v3 menlo settings");
+        assert_eq!(legacy_menlo.settings.terminal.character_spacing, 1.0);
+        assert_eq!(legacy_menlo.settings.terminal.line_height, 1.03);
+
+        let v4_explicit = sanitize_settings_value(json!({
+            "version": 4,
+            "terminal": {
+                "fontFamily": "jetbrains",
+                "characterSpacing": 3.5,
+                "lineHeight": 0.95
+            }
+        }))
+        .expect("sanitize v4 settings");
+        assert_eq!(
+            v4_explicit.settings.terminal.character_spacing,
+            MAX_TERMINAL_CHARACTER_SPACING
+        );
+        assert_eq!(v4_explicit.settings.terminal.line_height, 0.95);
     }
 }

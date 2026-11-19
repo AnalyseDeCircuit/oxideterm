@@ -14,9 +14,12 @@ mod folding;
 mod highlight;
 mod indent;
 mod indent_index;
+mod injections;
 mod language;
+mod plugin;
 mod queries;
 mod session;
+mod source;
 mod structure;
 mod types;
 mod work;
@@ -24,12 +27,22 @@ mod work;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod grammar_fixture {
+    use crate::{
+        LanguageId, PluginGrammar, PluginGrammarSource, SyntaxError, SyntaxSession, SyntaxWork,
+    };
+    include!("../tests/support/grammars.rs");
+}
+
 pub use brackets::BracketIndex;
 pub use cache::HighlightCache;
 pub use edit::{SyntaxChange, SyntaxEdit};
 pub use error::SyntaxError;
 pub use language::{LanguageId, SUPPORTED_LANGUAGES};
+pub use plugin::{PluginGrammar, PluginGrammarInjectionSource, PluginGrammarSource};
 pub use session::SyntaxSession;
+pub use source::{ChunkedText, TextSource};
 pub use structure::StructureCache;
 pub use types::{BracketPair, FoldRange, HighlightSpan, IndentGuide, SyntaxScope};
 pub use work::SyntaxWork;

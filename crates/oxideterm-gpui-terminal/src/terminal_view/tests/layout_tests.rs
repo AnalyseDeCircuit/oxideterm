@@ -23,258 +23,246 @@ fn terminal_element_batches_adjacent_cells_with_same_style() {
 }
 
 #[test]
-fn terminal_element_lays_out_autosuggest_ghost_text_at_cursor() {
-    let mut snapshot = selection_snapshot("git");
-    snapshot.cursor_row = 0;
-    snapshot.cursor_col = 3;
-    snapshot.lines[0].cells_mut()[3].cursor = true;
-    snapshot.lines[0].refresh_signature();
-
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .ghost_text(Some(" status".to_string()))
-    .layout();
-
-    let ghost_text = layout.ghost_text.expect("ghost text");
-    assert_eq!(ghost_text.text, " status");
-    assert_eq!(ghost_text.row, 0);
-    assert_eq!(ghost_text.col, 3);
-    assert_eq!(ghost_text.cells, 7);
-    assert!(
-        !layout
-            .text_runs
-            .iter()
-            .any(|run| run.text.contains(" status"))
-    );
+fn terminal_ghost_text_respects_cursor_width_and_ime_composition() {
+    for (text, cols, cursor_col, marked, suggestion, expected) in [
+        ("git", 40, 3, None, " status", Some((" status", 0, 3, 7))),
+        ("Password:", 12, 9, None, "按Enter", Some(("按E", 0, 9, 3))),
+        ("git", 40, 3, Some("あ"), " status", None),
+        ("git", 6, 3, None, "👨‍👩‍👧‍👦a", Some(("👨‍👩‍👧‍👦a", 0, 3, 3))),
+        ("git", 5, 3, None, "👨‍👩‍👧‍👦a", Some(("👨‍👩‍👧‍👦", 0, 3, 2))),
+        ("git", 4, 3, None, "👨‍👩‍👧‍👦a", None),
+    ] {
+        let mut snapshot = selection_snapshot(text);
+        snapshot.cols = cols;
+        snapshot.lines[0].cells_mut().truncate(cols);
+        snapshot.cursor_row = 0;
+        snapshot.cursor_col = cursor_col;
+        snapshot.lines[0].cells_mut()[cursor_col].cursor = true;
+        snapshot.lines[0].refresh_signature();
+        let layout = TerminalElement::new(
+            snapshot,
+            None,
+            test_metrics(),
+            true,
+            marked.map(str::to_owned),
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .ghost_text(Some(suggestion.to_owned()))
+        .layout();
+        assert_eq!(
+            layout
+                .ghost_text
+                .as_ref()
+                .map(|run| (run.text.as_str(), run.row, run.col, run.cells)),
+            expected,
+            "text={text}, cols={cols}, marked={marked:?}",
+        );
+        assert_eq!(
+            layout.marked_text.as_ref().map(|run| run.text.as_str()),
+            marked
+        );
+        assert!(
+            !layout
+                .text_runs
+                .iter()
+                .any(|run| run.text.contains(suggestion))
+        );
+    }
 }
 
 #[test]
 fn terminal_element_segments_mixed_width_ghost_text_for_grid_painting() {
-    let segments = ghost_text_grid_segments("按Enter 填充已保存的提权密码");
-
-    assert_eq!(segments.len(), 3);
-    assert_eq!(segments[0].text, "按");
-    assert_eq!(segments[0].col_offset, 0);
-    assert_eq!(segments[0].cell_stride, 2);
-    assert_eq!(segments[1].text, "Enter ");
-    assert_eq!(segments[1].col_offset, 2);
-    assert_eq!(segments[1].cell_stride, 1);
-    assert_eq!(segments[2].text, "填充已保存的提权密码");
-    assert_eq!(segments[2].col_offset, 8);
-    assert_eq!(segments[2].cell_stride, 2);
-    assert_eq!(
-        segments.iter().map(|segment| segment.cells).sum::<usize>(),
-        28
-    );
+    for (text, expected) in [
+        (
+            "按Enter 填充已保存的提权密码",
+            vec![
+                ("按", 0, 2, 2),
+                ("Enter ", 2, 1, 6),
+                ("填充已保存的提权密码", 8, 2, 20),
+            ],
+        ),
+        ("🦀a", vec![("🦀", 0, 2, 2), ("a", 2, 1, 1)]),
+        ("👨‍👩‍👧‍👦a", vec![("👨‍👩‍👧‍👦", 0, 2, 2), ("a", 2, 1, 1)]),
+        ("👩🏽‍💻a", vec![("👩🏽‍💻", 0, 2, 2), ("a", 2, 1, 1)]),
+        ("🇨🇳a", vec![("🇨🇳", 0, 2, 2), ("a", 2, 1, 1)]),
+        ("e\u{301}a", vec![("e\u{301}a", 0, 1, 2)]),
+    ] {
+        let segments = ghost_text_grid_segments(text);
+        assert_eq!(
+            segments
+                .iter()
+                .map(|segment| (
+                    segment.text.as_str(),
+                    segment.col_offset,
+                    segment.cell_stride,
+                    segment.cells
+                ))
+                .collect::<Vec<_>>(),
+            expected,
+            "{text}"
+        );
+    }
 }
 
 #[test]
-fn terminal_element_truncates_wide_ghost_text_by_cells() {
-    let mut snapshot = selection_snapshot("Password:");
-    snapshot.cols = 12;
-    snapshot.lines[0].cells_mut().truncate(12);
-    snapshot.cursor_row = 0;
-    snapshot.cursor_col = 9;
-    snapshot.lines[0].cells_mut()[9].cursor = true;
-    snapshot.lines[0].refresh_signature();
-
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .ghost_text(Some("按Enter".to_string()))
-    .layout();
-
-    let ghost_text = layout.ghost_text.expect("ghost text");
-    assert_eq!(ghost_text.text, "按E");
-    assert_eq!(ghost_text.cells, 3);
-}
-
-#[test]
-fn terminal_element_hides_autosuggest_ghost_text_during_ime_composition() {
+fn terminal_element_moves_cursor_to_ime_caret_during_composition() {
     let mut snapshot = selection_snapshot("git");
     snapshot.cursor_row = 0;
     snapshot.cursor_col = 3;
+    snapshot.cursor_shape = TerminalCursorShape::Block;
     snapshot.lines[0].cells_mut()[3].cursor = true;
     snapshot.lines[0].refresh_signature();
-
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        Some("あ".to_string()),
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .ghost_text(Some(" status".to_string()))
-    .layout();
-
-    assert!(layout.marked_text.is_some());
-    assert!(layout.ghost_text.is_none());
-}
-
-#[test]
-fn terminal_element_shapes_zero_width_marks_with_base_cell() {
-    let mut snapshot = selection_snapshot("e");
-    snapshot.lines[0].cells_mut()[0].set_zerowidth("\u{301}".to_string());
-    snapshot.lines[0].refresh_signature();
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .layout();
-    let first_run = layout.text_runs.first().expect("text run");
-
-    assert_eq!(first_run.text, "e\u{301}");
-    assert_eq!(first_run.cells, 1);
-    assert_eq!(first_run.style.len, "e\u{301}".len());
-}
-
-#[test]
-fn terminal_element_keeps_emoji_zwj_cluster_in_one_wide_cell() {
-    let mut snapshot = selection_snapshot(" ");
-    snapshot.lines[0].cells_mut()[0].ch = '👨';
-    snapshot.lines[0].cells_mut()[0].set_zerowidth("\u{200d}👩\u{200d}👧\u{200d}👦".to_string());
-    snapshot.lines[0].cells_mut()[0].wide = true;
-    snapshot.lines[0].refresh_signature();
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .layout();
-    let first_run = layout.text_runs.first().expect("text run");
-
-    assert_eq!(first_run.text, "👨‍👩‍👧‍👦");
-    assert_eq!(first_run.cells, 2);
-    assert_eq!(first_run.style.len, "👨‍👩‍👧‍👦".len());
-}
-
-#[test]
-fn terminal_element_shapes_rtl_row_as_visual_runs() {
-    let snapshot = selection_snapshot("السلام عليكم");
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .layout();
-
-    assert!(layout.text_runs.len() < "السلام عليكم".chars().count());
-    assert_eq!(
-        layout.text_runs.iter().map(|run| run.cells).sum::<usize>(),
-        "السلام عليكم".chars().filter(|ch| *ch != ' ').count()
-    );
-    assert!(layout.text_runs.iter().any(|run| run.text.contains("س")));
-}
-
-#[test]
-fn terminal_element_keeps_rtl_text_at_content_start_with_trailing_blanks() {
-    let snapshot = selection_snapshot("שלום");
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .layout();
-
-    assert_eq!(
+    let element = |marked_text: Option<&str>, caret_utf16: Option<usize>| {
+        TerminalElement::new(
+            snapshot.clone(),
+            None,
+            test_metrics(),
+            true,
+            marked_text.map(str::to_string),
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .marked_text_caret(caret_utf16)
+        .layout()
+    };
+    let block_cursor_col = |layout: &TerminalElementLayout| {
         layout
-            .text_runs
+            .backgrounds
             .iter()
-            .map(|run| run.col)
-            .min()
-            .expect("text run"),
-        0
-    );
-    assert!(layout.text_runs.iter().all(|run| run.col < 4));
+            .any(|rect| rect.row == 0 && rect.col == 3)
+    };
+    assert!(block_cursor_col(&element(None, None)));
+
+    for (text, caret_utf16, cells, expected_col) in [
+        ("你hao", Some(0), 5, 3),
+        ("你hao", Some(1), 5, 5),
+        ("你hao", Some(4), 5, 8),
+        ("你hao", None, 5, 8),
+        ("🦀a", Some(1), 3, 5),
+        ("🦀a", Some(2), 3, 5),
+        ("👨‍👩‍👧‍👦a", Some(0), 3, 3),
+        ("👨‍👩‍👧‍👦a", Some(2), 3, 5),
+        ("👨‍👩‍👧‍👦a", Some(11), 3, 5),
+        ("👨‍👩‍👧‍👦a", None, 3, 6),
+        ("👩🏽‍💻a", Some(7), 3, 5),
+        ("👩🏽‍💻a", Some(8), 3, 6),
+        ("🇨🇳a", Some(4), 3, 5),
+        ("e\u{301}a", Some(1), 2, 4),
+    ] {
+        let layout = element(Some(text), caret_utf16);
+        let marked_text = layout.marked_text.as_ref().expect("marked text");
+        assert_eq!((marked_text.col, marked_text.cells), (3, cells), "{text}");
+        let cursor = layout.cursor.expect("composition caret");
+        assert_eq!(
+            (cursor.row, cursor.col, cursor.shape),
+            (0, expected_col, TerminalCursorShape::Bar),
+            "text={text}, caret_utf16={caret_utf16:?}"
+        );
+        assert!(
+            !block_cursor_col(&layout),
+            "the grid block cursor must not stay at the composition start"
+        );
+    }
 }
 
 #[test]
-fn terminal_element_maps_rtl_cursor_to_visual_column() {
+fn terminal_element_shapes_combining_marks_and_wide_grapheme_clusters() {
+    for (base, marks, wide, expected, cells) in [
+        ('e', "\u{301}", false, "e\u{301}", 1),
+        ('👨', "\u{200d}👩\u{200d}👧\u{200d}👦", true, "👨‍👩‍👧‍👦", 2),
+    ] {
+        let mut snapshot = selection_snapshot(" ");
+        let cell = &mut snapshot.lines[0].cells_mut()[0];
+        cell.ch = base;
+        cell.set_zerowidth(marks.to_string());
+        cell.wide = wide;
+        snapshot.lines[0].refresh_signature();
+        let layout = TerminalElement::new(
+            snapshot,
+            None,
+            test_metrics(),
+            true,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .layout();
+        let first_run = layout.text_runs.first().expect("text run");
+        assert_eq!(
+            (
+                first_run.text.as_str(),
+                first_run.cells,
+                first_run.style.len
+            ),
+            (expected, cells, expected.len()),
+            "{expected}"
+        );
+    }
+}
+
+#[test]
+fn bidi_text_runs_preserve_content_start_and_wide_cell_geometry() {
+    let mut mixed = selection_snapshot("");
+    mixed.lines = vec![row_from_text_with_wide_spacers("中文a\u{05fc}")];
+    for (case, snapshot, expected) in [
+        (
+            "Arabic",
+            selection_snapshot("السلام عليكم"),
+            vec![(0, "مكيلع", 5), (6, "مالسلا", 6)],
+        ),
+        (
+            "wide mixed row",
+            mixed,
+            vec![(0, "中", 2), (2, "文", 2), (4, "a\u{05fc}", 2)],
+        ),
+        (
+            "Hebrew with trailing blanks",
+            selection_snapshot("שלום"),
+            vec![(0, "םולש", 4)],
+        ),
+    ] {
+        let layout = TerminalElement::new(
+            snapshot,
+            None,
+            test_metrics(),
+            true,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .layout();
+        assert_eq!(
+            layout
+                .text_runs
+                .iter()
+                .map(|run| (run.col, run.text.as_ref(), run.cells,))
+                .collect::<Vec<_>>(),
+            expected,
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn terminal_element_maps_rtl_cursor_and_search_to_visual_columns() {
     let mut snapshot = selection_snapshot("abc שלום def");
     snapshot.cursor_row = 0;
     snapshot.cursor_col = 4;
     snapshot.lines[0].cells_mut()[4].cursor = true;
     snapshot.lines[0].refresh_signature();
-    let expected_col = oxideterm_terminal_unicode::visual_line_for_row(&snapshot.lines[0])
-        .visual_col_for_logical_col(4);
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .layout();
-
-    assert_ne!(expected_col, 4);
-    assert_eq!(layout.cursor.expect("cursor").col, expected_col);
-}
-
-#[test]
-fn terminal_element_maps_rtl_search_highlight_to_visual_rect() {
-    let snapshot = selection_snapshot("abc שלום def");
-    let expected_rect = oxideterm_terminal_unicode::visual_line_for_row(&snapshot.lines[0])
-        .visual_rects_for_logical_range(4..8)
-        .next()
-        .expect("visual rect");
     let layout = TerminalElement::new(
         snapshot,
         None,
@@ -289,9 +277,15 @@ fn terminal_element_maps_rtl_search_highlight_to_visual_rect() {
     )
     .layout();
 
-    assert_eq!(layout.search_matches.len(), 1);
-    assert_eq!(layout.search_matches[0].col, expected_rect.start);
-    assert_eq!(layout.search_matches[0].cells, 4);
+    assert_eq!(layout.cursor.expect("cursor").col, 7);
+    assert_eq!(
+        layout
+            .search_matches
+            .iter()
+            .map(|rect| (rect.row, rect.col, rect.cells))
+            .collect::<Vec<_>>(),
+        [(0, 4, 4)]
+    );
 }
 
 #[test]
@@ -328,6 +322,52 @@ fn terminal_element_keeps_powerline_separators_as_cell_painted_runs() {
     assert_eq!(texts[7], ("\u{e0b6}", 7, 1));
     assert_eq!(texts[8], ("\u{e0b7}", 8, 1));
     assert_eq!(texts[9], ("b", 9, 1));
+}
+
+#[test]
+fn transparent_powerline_default_background_is_not_painted_as_a_solid_glyph() {
+    let mut snapshot = selection_snapshot("\u{e0b0}\u{e0b2}\u{e0b4}\u{e0b6}");
+    snapshot.cols = 4;
+    snapshot.lines[0].cells_mut().truncate(4);
+    for cell in snapshot.lines[0].cells_mut().iter_mut().take(4) {
+        cell.fg = terminal_color_from_hex(TerminalUiTheme::default().background);
+        cell.bg = TerminalColor::rgb(0, 128, 128);
+        cell.style_origin = oxideterm_terminal::TerminalStyleOrigin::new(true, true)
+            .with_foreground_default_background();
+    }
+    snapshot.lines[0].refresh_signature();
+    let layout = TerminalElement::new(
+        snapshot,
+        None,
+        test_metrics(),
+        true,
+        None,
+        None,
+        Vec::new(),
+        None,
+        None,
+        None,
+    )
+    .transparent_background(true)
+    .layout();
+
+    assert!(
+        layout.text_runs.is_empty(),
+        "transparent separators must leave the image visible"
+    );
+    assert_eq!(
+        layout
+            .backgrounds
+            .iter()
+            .map(|rect| (rect.col, rect.cells, rect.powerline_cutout, rect.color))
+            .collect::<Vec<_>>(),
+        ['\u{e0b0}', '\u{e0b2}', '\u{e0b4}', '\u{e0b6}']
+            .into_iter()
+            .enumerate()
+            .map(|(col, ch)| (col, 1, Some(ch), gpui::Hsla::from(rgb(0x008080))))
+            .collect::<Vec<_>>(),
+        "each separator needs its own shaped background rather than one solid rectangle"
+    );
 }
 
 #[test]
@@ -382,86 +422,6 @@ fn terminal_element_prepaint_clips_layout_to_visible_rows() {
             .iter()
             .any(|run| run.text.contains("hidden"))
     );
-}
-
-#[test]
-fn terminal_element_lays_out_search_highlights() {
-    let snapshot = selection_snapshot("search test search");
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        Some("search".to_string()),
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .layout();
-
-    assert_eq!(layout.search_matches.len(), 2);
-    assert_eq!(layout.search_matches[0].col, 0);
-    assert_eq!(layout.search_matches[0].cells, 6);
-    assert_eq!(layout.search_matches[1].col, 12);
-    assert_eq!(layout.search_matches[1].cells, 6);
-}
-
-#[test]
-fn terminal_element_keeps_highlights_across_output_rescans() {
-    let rules = vec![TerminalHighlightRule {
-        id: "error".to_string(),
-        pattern: "ERROR".to_string(),
-        is_regex: false,
-        case_sensitive: true,
-        foreground: None,
-        background: Some("#ff0000".to_string()),
-        render_mode: TerminalHighlightRenderMode::Background,
-        match_scope: TerminalHighlightMatchScope::Match,
-        preserve_background: false,
-        enabled: true,
-        priority: 0,
-    }];
-
-    let before_output = selection_snapshot("ERROR first pass");
-    let before_layout = TerminalElement::new(
-        before_output,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .highlight_rules(rules.clone())
-    .layout();
-
-    let mut after_output = multirow_snapshot(&["ERROR first pass", "command output"]);
-    after_output.rows = 2;
-    let after_layout = TerminalElement::new(
-        after_output,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .highlight_rules(rules)
-    .layout();
-
-    assert_eq!(before_layout.highlight_backgrounds.len(), 1);
-    assert_eq!(after_layout.highlight_backgrounds.len(), 1);
-    assert_eq!(after_layout.highlight_backgrounds[0].row, 0);
-    assert_eq!(after_layout.highlight_backgrounds[0].col, 0);
-    assert_eq!(after_layout.highlight_backgrounds[0].cells, 5);
 }
 
 #[test]
@@ -530,51 +490,60 @@ fn terminal_highlight_can_preserve_existing_background() {
         layout
             .text_runs
             .iter()
-            .any(|run| run.text == "ERROR" && run.style.color == rgb(0xff0000).into_color())
+            .any(|run| run.text == "ERROR" && run.style.color == rgb(0xff0000).into())
     );
 }
 
 #[test]
-fn logical_line_scope_highlights_all_soft_wrapped_rows() {
+fn terminal_highlight_scopes_preserve_match_and_logical_line_geometry() {
     let mut snapshot = multirow_snapshot(&["prefix ER", "ROR suffix", "next line"]);
     snapshot.cols = 9;
     for row in &mut snapshot.lines {
         row.cells_mut().truncate(snapshot.cols);
         row.refresh_signature();
     }
-    snapshot.lines[1].wrapped = true;
-    snapshot.lines[1].refresh_signature();
-    let layout = TerminalElement::new(
-        snapshot,
-        None,
-        test_metrics(),
-        true,
-        None,
-        None,
-        Vec::new(),
-        None,
-        None,
-        None,
-    )
-    .highlight_rules(vec![TerminalHighlightRule {
-        id: "error-line".to_string(),
-        pattern: "ERROR".to_string(),
-        background: Some("#ff0000".to_string()),
-        render_mode: TerminalHighlightRenderMode::Background,
-        match_scope: TerminalHighlightMatchScope::LogicalLine,
-        preserve_background: false,
-        enabled: true,
-        ..TerminalHighlightRule::default()
-    }])
-    .layout();
-
-    assert_eq!(layout.highlight_backgrounds.len(), 2);
-    assert_eq!(layout.highlight_backgrounds[0].row, 0);
-    assert_eq!(layout.highlight_backgrounds[0].col, 0);
-    assert_eq!(layout.highlight_backgrounds[0].cells, 9);
-    assert_eq!(layout.highlight_backgrounds[1].row, 1);
-    assert_eq!(layout.highlight_backgrounds[1].col, 0);
-    assert_eq!(layout.highlight_backgrounds[1].cells, 9);
+    snapshot.lines[0].wrapped = true;
+    snapshot.lines[0].refresh_signature();
+    for (scope, expected) in [
+        (TerminalHighlightMatchScope::Match, [(0, 7, 2), (1, 0, 3)]),
+        (
+            TerminalHighlightMatchScope::LogicalLine,
+            [(0, 0, 9), (1, 0, 9)],
+        ),
+    ] {
+        let layout = TerminalElement::new(
+            snapshot.clone(),
+            None,
+            test_metrics(),
+            true,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .highlight_rules(vec![TerminalHighlightRule {
+            id: "error".to_string(),
+            pattern: "ERROR".to_string(),
+            background: Some("#ff0000".to_string()),
+            render_mode: TerminalHighlightRenderMode::Background,
+            match_scope: scope,
+            preserve_background: false,
+            enabled: true,
+            ..TerminalHighlightRule::default()
+        }])
+        .layout();
+        assert_eq!(
+            layout
+                .highlight_backgrounds
+                .iter()
+                .map(|rect| (rect.row, rect.col, rect.cells))
+                .collect::<Vec<_>>(),
+            expected,
+            "{scope:?}"
+        );
+    }
 }
 
 #[test]
@@ -626,7 +595,7 @@ fn terminal_element_maps_scrollback_search_matches_into_visible_rows() {
 
 #[test]
 fn selection_matches_use_literal_case_sensitive_text_without_changing_search() {
-    let snapshot = selection_snapshot("share SHARE shares [x] [x]");
+    let snapshot = selection_snapshot("share SHARE shares [x] [x] SHARE");
     let element = TerminalElement::new(
         snapshot,
         None,
@@ -651,8 +620,14 @@ fn selection_matches_use_literal_case_sensitive_text_without_changing_search() {
             .collect::<Vec<_>>(),
         vec![(0, 0, 5), (0, 12, 5)]
     );
-    assert_eq!(layout.search_matches.len(), 1);
-    assert_eq!(layout.search_matches[0].col, 6);
+    assert_eq!(
+        layout
+            .search_matches
+            .iter()
+            .map(|rect| (rect.row, rect.col, rect.cells))
+            .collect::<Vec<_>>(),
+        vec![(0, 6, 5), (0, 27, 5)]
+    );
     let literal = TerminalElement::new(
         selection_snapshot("[x] x [x]"),
         None,

@@ -5,6 +5,7 @@ pub enum TerminalSessionKind {
     Telnet,
     Mosh,
     Serial,
+    Ble,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -13,6 +14,18 @@ pub enum MoshConnectionStatus {
     Connecting,
     Connected,
     Interrupted,
+}
+
+/// Link state of a BLE GATT terminal.
+///
+/// `Disconnected` is terminal: the worker released the notify subscription and
+/// the physical link, so the session cannot recover without a new open.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BleConnectionStatus {
+    #[default]
+    Connecting,
+    Connected,
+    Disconnected,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,6 +94,12 @@ pub struct SerialRuntimeOptions {
     pub local_echo: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TelnetLineEndings {
+    pub input: SerialLineEnding,
+    pub output: SerialLineEnding,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TerminalResize {
     pub cols: usize,
@@ -116,6 +135,9 @@ pub trait TerminalSessionBackend: Send {
         self.lifecycle().is_running()
     }
     fn process_info(&self) -> TerminalProcessInfo;
+    fn launch_shell(&self) -> Option<crate::ShellInfo> {
+        None
+    }
     fn process_info_probe(&self) -> Option<TerminalProcessProbe> {
         None
     }
@@ -136,11 +158,27 @@ pub trait TerminalSessionBackend: Send {
     }
     fn activity_receiver(&self) -> TerminalActivityReceiver;
     fn take_events(&mut self) -> Vec<TerminalEvent>;
+    fn shell_channel_owned(&self) -> bool {
+        false
+    }
+    fn acquire_shell_channel(&mut self) -> Result<crate::ShellChannelAcquisition> {
+        bail!("Shell IDE requires an SSH terminal")
+    }
     fn write_input(&mut self, bytes: &[u8]) -> Result<()>;
+    fn reconnect_ssh(&mut self, _config: SshSessionConfig) -> Result<()> {
+        bail!("Only SSH terminals support this reconnect operation")
+    }
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()>;
+    /// Displays bytes on the pane screen only: the payload never reaches the
+    /// device, the recorder, or session logs. Raw-stream backends render it
+    /// through the same pipeline as device output with recording disabled;
+    /// other backends leave this as a no-op.
+    fn feed_local_display(&mut self, _bytes: &[u8]) {}
     fn write_text(&mut self, text: &str) -> Result<()>;
     fn paste_text(&mut self, text: &str) -> Result<()>;
     fn set_encoding(&mut self, encoding: TerminalEncoding);
+    /// Replaces the colors used for ANSI/default cells and color-query replies.
+    fn set_palette(&mut self, palette: TerminalPalette);
     fn set_output_processor(&mut self, _processor: Option<TerminalOutputProcessor>) {}
     fn set_output_events_enabled(&mut self, _enabled: bool) {}
     fn set_trigger_rules(
@@ -170,7 +208,25 @@ pub trait TerminalSessionBackend: Send {
     fn send_telnet_control(&mut self, _command: TelnetControlCommand) -> Result<()> {
         bail!("Telnet controls are only supported by Telnet sessions")
     }
+    fn telnet_line_endings(&self) -> Option<TelnetLineEndings> {
+        None
+    }
+    fn set_telnet_line_endings(&mut self, _options: TelnetLineEndings) -> Result<()> {
+        bail!("Telnet line endings are only supported by Telnet sessions")
+    }
     fn mosh_connection_status(&self) -> Option<MoshConnectionStatus> {
+        None
+    }
+    fn ble_connection_status(&self) -> Option<BleConnectionStatus> {
+        None
+    }
+    /// ATT MTU negotiated with the BLE peripheral; `None` for non-BLE sessions or before negotiation.
+    fn ble_negotiated_mtu(&self) -> Option<u16> {
+        None
+    }
+    /// GATT data-plane command surface for plugin host calls; `None` for
+    /// non-BLE sessions.
+    fn ble_gatt_handle(&self) -> Option<BleGattHandle> {
         None
     }
     fn set_trzsz_policy(&mut self, _policy: Option<TrzszTransferPolicy>) {}
@@ -212,7 +268,8 @@ pub trait TerminalSessionBackend: Send {
     fn tmux_state(&self) -> Option<crate::TmuxUiState> {
         None
     }
-    fn tmux_action(&mut self, _action: crate::TmuxAction) -> Result<bool> {
+    fn tmux_action(&mut self, _action: crate::TmuxAction, audit: oxideterm_audit::AuditOperation) -> Result<bool> {
+        audit.finish(oxideterm_audit::AuditOutcome::Unchanged, oxideterm_audit::AuditEvidence::Dispatch, None, None);
         Ok(false)
     }
     fn tmux_separator_at(&self, _col: usize, _row: usize) -> Option<crate::TmuxSeparator> {
@@ -227,6 +284,9 @@ pub trait TerminalSessionBackend: Send {
     }
     fn set_focused(&mut self, focused: bool) -> Result<()>;
     fn resize_with_cell_size(&mut self, resize: TerminalResize) -> Result<()>;
+    fn request_resize(&mut self, resize: TerminalResize) -> Result<()> {
+        self.resize_with_cell_size(resize)
+    }
     fn scroll_lines(&mut self, delta: i32);
     fn scroll_lines_snapshot_incremental(
         &mut self,
@@ -248,6 +308,16 @@ pub trait TerminalSessionBackend: Send {
     fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>);
     fn selection(&self) -> Option<crate::TerminalSelectionRange>;
     fn clear_buffer(&mut self);
+    fn history_capture(
+        &self,
+        _alternate: bool,
+        _screen: bool,
+        _previous: Option<&crate::TerminalHistoryStamp>,
+        _byte_limit: usize,
+        _cancelled: &dyn Fn() -> bool,
+    ) -> Result<crate::TerminalHistoryCapture, crate::TerminalHistoryError> {
+        Err(crate::TerminalHistoryError::Unsupported)
+    }
     fn buffer_text(&self) -> String {
         String::new()
     }
@@ -255,6 +325,14 @@ pub trait TerminalSessionBackend: Send {
         String::new()
     }
     fn snapshot(&self) -> TerminalSnapshot;
+    /// Takes a full snapshot and resets grid damage while still holding the
+    /// term lock, so the returned snapshot becomes an exact baseline: any
+    /// output arriving afterwards accumulates fresh damage. Callers must
+    /// install the result immediately (e.g. stamp it into the pane); a lock
+    /// gap between reading and resetting would race with async output.
+    fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
+        self.snapshot()
+    }
     fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
         let _ = previous;
         self.snapshot()
@@ -273,13 +351,15 @@ pub trait TerminalSessionBackend: Send {
         &self,
         display_offset: usize,
         rows: usize,
+        previous: Option<&TerminalSnapshot>,
     ) -> TerminalSnapshot {
-        let _ = (display_offset, rows);
+        let _ = (display_offset, rows, previous);
         self.snapshot()
     }
     fn terminate_active_task(&mut self) -> Result<()>;
     fn kill_active_task(&mut self) -> Result<()>;
     fn shutdown(&mut self);
+    fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> { None }
     fn ssh_connection_handle(&self) -> Option<SshConnectionHandle> {
         None
     }

@@ -18,11 +18,12 @@ use oxideterm_sftp::BackgroundTransferState;
 use serde_json::{Value, json};
 
 use super::{
-    TabKind, TelnetSessionConfig, TerminalInputInterceptor, TerminalOutputProcessor,
+    PaneId, TelnetSessionConfig, TerminalInputInterceptor, TerminalOutputProcessor,
     TerminalSessionId, WorkspaceApp, WorkspaceOverlayIntent, plugin_entity, plugin_host,
     plugin_runtime,
 };
 
+mod ble;
 mod host_api_snapshot;
 mod ide;
 mod product_host_calls;
@@ -36,6 +37,7 @@ mod terminal_queries;
 mod types;
 mod ui_helpers;
 mod ui_host_calls;
+mod workspace;
 
 use host_api_snapshot::*;
 use ide::*;
@@ -56,6 +58,10 @@ pub(super) use ui_helpers::native_plugin_theme_snapshot;
 use ui_helpers::*;
 use ui_host_calls::*;
 
+pub(in crate::workspace) use ble::{
+    BleNotificationRouter, ble_session_handles_for_plugins, spawn_ble_notification_dispatcher,
+};
+
 #[cfg(test)]
 use super::delivery;
 #[cfg(test)]
@@ -63,6 +69,7 @@ use oxideterm_plugin_host_api::terminal::NativePluginTerminalNodeSnapshot;
 use oxideterm_plugin_host_api::{
     ai::*,
     backend::*,
+    ble::native_plugin_ble_response,
     catalog::{allowed_host_apis_for_capabilities, is_supported_host_api_capability},
     forwarding::{native_plugin_forward_response, native_plugin_forward_saved_forwards},
     host_tools::*,
@@ -149,12 +156,65 @@ impl WorkspaceApp {
                 let ok = self.write_native_plugin_node_terminal_text(&node_id, &text, cx);
                 plugin_runtime::PluginResponse::ok(request.request_id, json!(ok))
             }
+            NativePluginTerminalAction::WriteLocal { terminal_id, text } => {
+                let ok = match terminal_id.as_deref() {
+                    Some(terminal_id) => {
+                        self.write_native_plugin_terminal_local_display(terminal_id, &text, cx)
+                    }
+                    None => self.write_native_plugin_active_terminal_local_display(&text, cx),
+                };
+                plugin_runtime::PluginResponse::ok(request.request_id, json!(ok))
+            }
             NativePluginTerminalAction::ClearBuffer { node_id } => {
                 self.clear_native_plugin_node_terminal_buffer(&node_id, cx);
                 plugin_runtime::PluginResponse::ok(request.request_id, Value::Null)
             }
             NativePluginTerminalAction::OpenTelnet { host, port } => {
                 self.open_native_plugin_telnet_terminal(&request.request_id, host, port, window, cx)
+            }
+            NativePluginTerminalAction::Notify {
+                title,
+                description,
+                variant,
+            } => {
+                // Display-only channel: overlay notices render above the
+                // workspace without touching any session transport.
+                let tx = self.overlay.read(cx).notice_sender();
+                let _ = tx.send(oxideterm_gpui_terminal::TerminalNotice {
+                    title,
+                    description,
+                    status_text: None,
+                    progress: None,
+                    variant: match variant.as_str() {
+                        "success" => oxideterm_gpui_terminal::TerminalNoticeVariant::Success,
+                        "error" => oxideterm_gpui_terminal::TerminalNoticeVariant::Error,
+                        "warning" => oxideterm_gpui_terminal::TerminalNoticeVariant::Warning,
+                        _ => oxideterm_gpui_terminal::TerminalNoticeVariant::Default,
+                    },
+                });
+                plugin_runtime::PluginResponse::ok(request.request_id, json!(true))
+            }
+            NativePluginTerminalAction::ReportToolbarActionState {
+                action_id,
+                state_id,
+                pane_id,
+            } => {
+                // The plugin resolved the chip click; the host applies the
+                // reported state only while the pane is still open. The
+                // overlay anchor takes the window processing this batch.
+                let pane_id = PaneId(pane_id);
+                let applied = self.tab_host.read(cx).panes().contains_key(&pane_id);
+                if applied {
+                    self.apply_plugin_toolbar_state(
+                        &request.plugin_id,
+                        &action_id,
+                        &state_id,
+                        pane_id,
+                        Some(window.window_handle()),
+                        cx,
+                    );
+                }
+                plugin_runtime::PluginResponse::ok(request.request_id, json!(applied))
             }
         };
         let _ = request.response_tx.send(response);
@@ -214,6 +274,8 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> plugin_runtime::PluginResponse {
         let config = TelnetSessionConfig {
+            pre_connect_command: None,
+            line_endings: Default::default(),
             host: host.clone(),
             port,
         };
@@ -356,45 +418,33 @@ impl WorkspaceApp {
         };
 
         self.connection_store = core.store;
-        let mut envelope = core.envelope;
-        // Tauri applies side-car forwards, quick commands, plugin settings,
-        // app settings, and portable secrets only after the connection import
-        // has committed. Native preserves that order on the Workspace owner.
-        envelope.imported_forwards = self.apply_oxide_import_forward_records(&mut envelope);
-        let (imported_quick_commands, skipped_quick_commands, quick_commands_errors) = self
-            .apply_oxide_import_quick_commands(
-                envelope.quick_commands_json.as_deref(),
-                options.import_quick_commands,
-                native_plugin_quick_command_import_strategy(options.quick_command_strategy),
-                cx,
-            );
-        let imported_plugin_settings = self.apply_oxide_import_plugin_settings(
-            &envelope.plugin_settings,
-            options.import_plugin_settings,
-            options.selected_plugin_ids.as_ref(),
-        );
-        let skipped_plugin_settings =
-            !options.import_plugin_settings && !envelope.plugin_settings.is_empty();
-        let (imported_app_settings, skipped_app_settings) = self.apply_oxide_import_app_settings(
-            envelope.app_settings_json.as_deref(),
-            options.import_app_settings,
-            options.selected_app_settings_sections.as_ref(),
+        let (sidecars, _) = self.import_oxide_sidecars(
+            core.envelope,
+            crate::workspace::session_manager::OxideSidecarOptions {
+                forwards: true,
+                quick_commands: options.import_quick_commands.then(|| {
+                    native_plugin_quick_command_import_strategy(options.quick_command_strategy)
+                }),
+                plugin_settings: options.import_plugin_settings,
+                selected_plugin_ids: options.selected_plugin_ids.as_ref(),
+                app_settings: options.import_app_settings,
+                selected_app_settings_sections: options.selected_app_settings_sections.as_ref(),
+                portable_secrets: true,
+            },
             cx,
         );
-        self.apply_oxide_import_portable_secrets(&mut envelope, cx);
         self.queue_cloud_sync_dirty_refresh(cx);
-
         plugin_runtime::PluginResponse::ok(
             request_id,
             native_plugin_sync_import_result_value(
-                &envelope,
-                imported_app_settings,
-                skipped_app_settings,
-                imported_quick_commands,
-                skipped_quick_commands,
-                quick_commands_errors,
-                imported_plugin_settings,
-                skipped_plugin_settings,
+                &sidecars.envelope,
+                sidecars.imported_app_settings,
+                sidecars.skipped_app_settings,
+                sidecars.imported_quick_commands,
+                sidecars.skipped_quick_commands,
+                sidecars.quick_commands_errors,
+                sidecars.imported_plugin_settings,
+                sidecars.skipped_plugin_settings,
             ),
         )
     }
@@ -482,7 +532,84 @@ impl WorkspaceApp {
         true
     }
 
+    // Display-only writes render on the terminal screen without touching the
+    // session transport, the recorder, or the session log, so they skip the
+    // connection-state gating the transport writes need.
+    fn write_native_plugin_active_terminal_local_display(
+        &mut self,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pane) = self.active_pane(cx) else {
+            return false;
+        };
+        pane.update(cx, |pane, cx| {
+            pane.feed_plugin_local_display(text.as_bytes(), cx)
+        })
+    }
+
+    // Session-addressed display write: BLE and serial sessions have no SSH
+    // node, so the pane is resolved from the terminal session id directly.
+    fn write_native_plugin_terminal_local_display(
+        &mut self,
+        terminal_id: &str,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session_id) = terminal_id.parse::<u64>().ok().map(TerminalSessionId) else {
+            return false;
+        };
+        let Some(pane) = native_plugin_pane_for_session(self, session_id, cx) else {
+            return false;
+        };
+        pane.update(cx, |pane, cx| {
+            pane.feed_plugin_local_display(text.as_bytes(), cx)
+        })
+    }
+
     pub(super) fn refresh_native_plugin_terminal_hooks(&mut self, cx: &mut Context<Self>) {
+        let contributions = self.plugin_entity.read(cx).registry().contributions();
+        let mut actions = Vec::new();
+        for menu in &contributions.runtime_context_menus {
+            if menu.target != "terminal" {
+                continue;
+            }
+            for item in &menu.items {
+                if !item.enabled {
+                    continue;
+                }
+                let (Some(tab_id), Some(control_id)) = (&item.tab_id, &item.control_id) else {
+                    continue;
+                };
+                let Some(mut view) = contributions.runtime_tab_view(&menu.plugin_id, tab_id) else {
+                    continue;
+                };
+                view.schema.title = Some(item.label.clone());
+                super::plugin_ui::localize_native_plugin_schema(
+                    &mut view.schema,
+                    self.i18n.locale(),
+                );
+                actions.push(oxideterm_gpui_terminal::TerminalPluginTextAction {
+                    plugin_id: menu.plugin_id.clone(),
+                    tab_id: tab_id.clone(),
+                    control_id: control_id.clone(),
+                    label: view.schema.title.unwrap_or_else(|| item.label.clone()),
+                });
+            }
+        }
+        let panes = self
+            .tab_host
+            .read(cx)
+            .panes()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for pane in panes {
+            pane.update(cx, |pane, cx| {
+                pane.set_plugin_text_actions(actions.clone());
+                cx.notify();
+            });
+        }
         self.refresh_native_plugin_terminal_input_interceptors(cx);
         self.refresh_native_plugin_terminal_output_processors(cx);
     }
@@ -504,9 +631,10 @@ impl WorkspaceApp {
         } else {
             let runtime = self.forwarding_runtime.clone();
             let host_api_resolver = native_plugin_terminal_hook_host_api_resolver();
-            Some(Arc::new(move |bytes: &[u8]| {
+            Some(Arc::new(move |bytes: &[u8], session_id: Option<&str>| {
                 native_plugin_apply_input_interceptors(
                     bytes,
+                    session_id,
                     &hooks,
                     runtime_host.clone(),
                     runtime.clone(),
@@ -680,7 +808,7 @@ impl WorkspaceApp {
     pub(super) fn native_plugin_ai_snapshot(&self, cx: &App) -> Value {
         let settings = self.settings_store.settings();
         native_plugin_ai_snapshot_value(
-            &self.ai_entity.read(cx).conversation_state(),
+            &self.ai.state.read(cx).conversation_state(),
             &settings.ai.providers,
             settings.ai.active_provider_id.as_deref(),
             &settings.ai.model_context_windows,
@@ -1225,6 +1353,12 @@ impl WorkspaceApp {
     }
 
     pub(super) fn bootstrap_native_plugin_runtime(&mut self, cx: &mut Context<Self>) {
+        self.sync_acp_plugins(cx);
+        self.mosh_plugin_sessions
+            .set_available(self.plugin_entity.read(cx).mosh_executable().is_some());
+        let providers = self.plugin_entity.read(cx).remote_desktop_providers();
+        self.remote_desktop
+            .update(cx, |desktops, cx| desktops.sync_plugins(&providers, cx));
         let host_api_resolver = self.native_plugin_host_api_resolver(cx);
         let _started = self.plugin_entity.update(cx, |plugins, _cx| {
             plugins.start_runtime_bootstrap(host_api_resolver)
@@ -1241,16 +1375,35 @@ impl WorkspaceApp {
             .update(cx, |plugins, _cx| plugins.take_runtime_intents());
         for intent in intents {
             match intent {
+                plugin_entity::PluginRuntimeIntent::PreparePush { resolver } => {
+                    let _ = resolver.send(self.native_plugin_host_api_resolver(cx));
+                }
                 plugin_entity::PluginRuntimeIntent::ApplyEffects {
                     plugin_id,
+                    audit_context,
                     effects,
                     refresh,
                 } => {
+                    let audit_context = audit_context.or_else(|| {
+                        oxideterm_audit::AuditContext::current().map(|mut context| {
+                            context.source = oxideterm_audit::AuditSource::Plugin;
+                            context.agent_id = Some(oxideterm_audit::redact(&plugin_id));
+                            context
+                        })
+                    });
                     for effect in effects {
-                        self.handle_native_plugin_outbound_effect(&plugin_id, effect, cx);
+                        oxideterm_audit::AuditContext::with_sync_request(
+                            audit_context.as_ref(),
+                            || {
+                                self.handle_native_plugin_outbound_effect(&plugin_id, effect, cx);
+                            },
+                        );
                     }
-                    self.refresh_native_plugin_event_polling(cx);
+                    if refresh != plugin_entity::PluginRuntimeAdapterRefresh::None {
+                        self.refresh_native_plugin_event_polling(cx);
+                    }
                     match refresh {
+                        plugin_entity::PluginRuntimeAdapterRefresh::None => {}
                         plugin_entity::PluginRuntimeAdapterRefresh::TerminalHooks => {
                             self.refresh_native_plugin_terminal_hooks(cx)
                         }
@@ -1263,9 +1416,15 @@ impl WorkspaceApp {
                         }
                     }
                 }
-                plugin_entity::PluginRuntimeIntent::StateChanged => {}
+                plugin_entity::PluginRuntimeIntent::StateChanged => {
+                    // Activation/deactivation results land here; keep the
+                    // contributed toolbar chips' availability in sync with
+                    // runtime state.
+                    self.sync_plugin_toolbar_state(cx);
+                }
             }
         }
+        self.start_pending_plugin_connections(cx);
         cx.notify();
     }
 
@@ -1458,7 +1617,7 @@ impl WorkspaceApp {
                 .unwrap_or_default();
         let sync_plugin_settings_revisions =
             native_plugin_settings_revision_map(&sync_plugin_settings);
-        let plugin_secret_store = self.ai_entity.read(cx).key_store().clone();
+        let plugin_secret_store = self.ai.state.read(cx).key_store().clone();
         let telnet_transport_plugins = self
             .plugin_entity
             .read(cx)
@@ -1469,142 +1628,273 @@ impl WorkspaceApp {
             .filter(|transport| transport.transport == "telnet")
             .map(|transport| transport.plugin_id.clone())
             .collect::<std::collections::HashSet<_>>();
+        // The resolver outlives this call, so it carries the live registry
+        // and resolves handles per BLE call instead of a frozen snapshot.
+        let ble_handles = self.ble_gatt_handles.clone();
+        let ble_runtime = self.forwarding_runtime.clone();
+        let ble_bridge = self.ble_notification_router.bridge();
         Arc::new(move |plugin_id, permissions, call| {
-            if call.namespace == "api" && call.method == "invoke" {
-                return Some(native_plugin_api_invoke_response(
-                    &snapshot,
-                    &plugin_id,
-                    call,
-                    NativePluginBackendAdapters {
-                        permissions: &permissions,
-                        sftp_router: &sftp_router,
-                        sftp_runtime: &sftp_runtime,
-                        forwarding_registry: &forwarding_registry,
-                        forwarding_runtime: &forwarding_runtime,
-                        transfer_manager: &transfer_manager,
-                    },
-                ));
-            }
-            if call.namespace == "ui" && call.method == "showProgress" {
-                return Some(native_plugin_show_progress_response(
-                    &plugin_id,
-                    call,
-                    Some(&request_senders.sync),
-                ));
-            }
-            if call.namespace == "ui" && call.method == "showConfirm" {
-                return Some(native_plugin_show_confirm_response(
-                    &plugin_id,
-                    call,
-                    &request_senders.confirm,
-                ));
-            }
-            if call.namespace == "secrets" {
-                return Some(native_plugin_secret_response(
-                    &plugin_id,
-                    call,
-                    &plugin_secret_store,
-                ));
-            }
-            if call.namespace == "sftp" {
-                return Some(native_plugin_sftp_response(
-                    call,
-                    &permissions,
-                    &sftp_router,
-                    &sftp_runtime,
-                    Some(&transfer_manager),
-                ));
-            }
-            if call.namespace == "scp" {
-                return Some(native_plugin_scp_response(
-                    call,
-                    &permissions,
-                    &sftp_router,
-                    &sftp_runtime,
-                    &transfer_manager,
-                ));
-            }
-            if call.namespace == "forward" {
-                return Some(native_plugin_forward_response(
-                    call,
-                    &permissions,
-                    &forwarding_registry,
-                    &forwarding_runtime,
-                    &forward_valid_owner_connection_ids,
-                ));
-            }
-            if call.namespace == "sync" {
-                return Some(native_plugin_sync_response(
-                    &plugin_id,
-                    call,
-                    &sync_connection_store,
-                    &sync_saved_connections,
-                    sync_saved_connections_snapshot.as_ref(),
-                    sync_local_metadata.as_ref(),
-                    sync_saved_forwards_revision.as_deref(),
-                    &sync_plugin_settings,
-                    &sync_plugin_settings_revisions,
-                    Some(&request_senders.sync),
-                ));
-            }
-            if call.namespace == "transfers" {
-                return Some(native_plugin_transfers_response(call, &transfer_manager));
-            }
-            if call.namespace == "hostTools"
-                && matches!(
-                    call.method.as_str(),
-                    "getExtensions" | "capture" | "execute" | "terminate" | "runExtension"
+            let audit_context = if matches!(
+                call.namespace.as_str(),
+                "api"
+                    | "ble"
+                    | "secrets"
+                    | "sftp"
+                    | "scp"
+                    | "forward"
+                    | "sync"
+                    | "transfers"
+                    | "hostTools"
+                    | "terminal"
+            ) {
+                oxideterm_audit::AuditContext::current_request()
+                    .or_else(oxideterm_audit::AuditContext::current)
+                    .map(|mut context| {
+                        context.source = oxideterm_audit::AuditSource::Plugin;
+                        context.agent_id = Some(oxideterm_audit::redact(&plugin_id));
+                        context
+                    })
+            } else {
+                None
+            };
+            let audit = audit_context.as_ref().map(|context| {
+                context.operation(
+                    oxideterm_audit::AuditCategory::Automation,
+                    "plugin_call",
+                    Some(&format!("{}.{}", call.namespace, call.method)),
                 )
-            {
-                return Some(native_plugin_host_tools_response(
-                    &plugin_id,
-                    call,
-                    &permissions,
-                    snapshot.registry.contributions(),
-                    &sftp_router,
-                    &sftp_runtime,
-                ));
-            }
-            if call.namespace == "profiler" {
-                return Some(native_plugin_profiler_response(
-                    call,
-                    &profiler_registry,
-                    &profiler_node_connection_ids,
-                ));
-            }
-            if call.namespace == "ide" {
-                return Some(native_plugin_ide_response(call, &ide_snapshot));
-            }
-            if call.namespace == "ai" {
-                return Some(native_plugin_ai_response(call, &ai_snapshot));
-            }
-            if call.namespace == "terminal"
-                && matches!(
-                    call.method.as_str(),
-                    "writeToActive" | "writeToNode" | "clearBuffer"
-                )
-            {
-                return Some(native_plugin_terminal_response(
-                    call,
-                    &request_senders.terminal,
-                ));
-            }
-            if call.namespace == "terminal" && call.method == "openTelnet" {
-                if !telnet_transport_plugins.contains(&plugin_id) {
-                    return Some(plugin_runtime::PluginResponse::error(
-                        call.request_id,
-                        plugin_runtime::PluginError::protocol(
-                            "terminal_transport_not_declared",
-                            "terminal.openTelnet requires contributes.terminalTransports to include \"telnet\"",
-                        ),
-                    ));
+            });
+            let request_context = audit_context.map(|mut context| {
+                context.parent_id = audit
+                    .as_ref()
+                    .and_then(|operation| operation.id().map(str::to_owned));
+                context
+            });
+            let response = oxideterm_audit::AuditContext::with_sync_request(
+                request_context.as_ref(),
+                || {
+                    (|| {
+                        if call.namespace == "api" && call.method == "invoke" {
+                            return Some(native_plugin_api_invoke_response(
+                                &snapshot,
+                                &plugin_id,
+                                call,
+                                NativePluginBackendAdapters {
+                                    audit_context: request_context.as_ref(),
+                                    permissions: &permissions,
+                                    sftp_router: &sftp_router,
+                                    sftp_runtime: &sftp_runtime,
+                                    forwarding_registry: &forwarding_registry,
+                                    forwarding_runtime: &forwarding_runtime,
+                                    transfer_manager: &transfer_manager,
+                                },
+                            ));
+                        }
+                        if call.namespace == "ui" && call.method == "showProgress" {
+                            return Some(native_plugin_show_progress_response(
+                                &plugin_id,
+                                call,
+                                Some(&request_senders.sync),
+                            ));
+                        }
+                        if call.namespace == "ui" && call.method == "showConfirm" {
+                            return Some(native_plugin_show_confirm_response(
+                                &plugin_id,
+                                call,
+                                &request_senders.confirm,
+                            ));
+                        }
+                        if call.namespace == "ui" && call.method == "notify" {
+                            // The notice overlay rides the terminal request
+                            // delivery: it is the same display-only pane
+                            // effect with the same lifecycle handling.
+                            return Some(native_plugin_terminal_response(
+                                &plugin_id,
+                                call,
+                                &request_senders.terminal,
+                            ));
+                        }
+                        if call.namespace == "toolbar" && call.method == "reportActionState" {
+                            // The plugin resolved the chip click semantics;
+                            // the state lands on the GPUI thread through the
+                            // terminal request channel under the calling
+                            // plugin's identity.
+                            return Some(native_plugin_terminal_response(
+                                &plugin_id,
+                                call,
+                                &request_senders.terminal,
+                            ));
+                        }
+                        if call.namespace == "secrets" {
+                            return Some(native_plugin_secret_response(
+                                &plugin_id,
+                                call,
+                                &plugin_secret_store,
+                            ));
+                        }
+                        if call.namespace == "sftp" {
+                            return Some(native_plugin_sftp_response(
+                                call,
+                                &permissions,
+                                &sftp_router,
+                                &sftp_runtime,
+                                Some(&transfer_manager),
+                            ));
+                        }
+                        if call.namespace == "ble" {
+                            // Resolve against the live registry so sessions
+                            // opened after this resolver was built stay
+                            // reachable (reconnect also mints new ids).
+                            let ble_handles = ble_session_handles_for_plugins(&ble_handles);
+                            return Some(native_plugin_ble_response(
+                                &plugin_id,
+                                call,
+                                &permissions,
+                                &ble_handles,
+                                &ble_runtime,
+                                &ble_bridge,
+                            ));
+                        }
+                        if call.namespace == "scp" {
+                            return Some(native_plugin_scp_response(
+                                call,
+                                &permissions,
+                                &sftp_router,
+                                &sftp_runtime,
+                                &transfer_manager,
+                                request_context.as_ref(),
+                            ));
+                        }
+                        if call.namespace == "forward" {
+                            return Some(native_plugin_forward_response(
+                                call,
+                                &permissions,
+                                &forwarding_registry,
+                                &forwarding_runtime,
+                                &forward_valid_owner_connection_ids,
+                            ));
+                        }
+                        if call.namespace == "sync" {
+                            return Some(native_plugin_sync_response(
+                                &plugin_id,
+                                call,
+                                &sync_connection_store,
+                                &sync_saved_connections,
+                                sync_saved_connections_snapshot.as_ref(),
+                                sync_local_metadata.as_ref(),
+                                sync_saved_forwards_revision.as_deref(),
+                                &sync_plugin_settings,
+                                &sync_plugin_settings_revisions,
+                                Some(&request_senders.sync),
+                            ));
+                        }
+                        if call.namespace == "transfers" {
+                            return Some(native_plugin_transfers_response(call, &transfer_manager));
+                        }
+                        if call.namespace == "hostTools"
+                            && matches!(
+                                call.method.as_str(),
+                                "getExtensions"
+                                    | "capture"
+                                    | "execute"
+                                    | "terminate"
+                                    | "runExtension"
+                            )
+                        {
+                            return Some(native_plugin_host_tools_response(
+                                &plugin_id,
+                                call,
+                                &permissions,
+                                snapshot.registry.contributions(),
+                                &sftp_router,
+                                &sftp_runtime,
+                            ));
+                        }
+                        if call.namespace == "profiler" {
+                            return Some(native_plugin_profiler_response(
+                                call,
+                                &profiler_registry,
+                                &profiler_node_connection_ids,
+                            ));
+                        }
+                        if call.namespace == "ide" {
+                            return Some(native_plugin_ide_response(call, &ide_snapshot));
+                        }
+                        if call.namespace == "ai" {
+                            return Some(native_plugin_ai_response(call, &ai_snapshot));
+                        }
+                        if call.namespace == "terminal"
+                            && matches!(
+                                call.method.as_str(),
+                                "writeToActive" | "writeToNode" | "writeLocal" | "clearBuffer"
+                            )
+                        {
+                            return Some(native_plugin_terminal_response(
+                                &plugin_id,
+                                call,
+                                &request_senders.terminal,
+                            ));
+                        }
+                        if call.namespace == "terminal" && call.method == "openTelnet" {
+                            if !telnet_transport_plugins.contains(&plugin_id) {
+                                return Some(plugin_runtime::PluginResponse::error(
+                                    call.request_id,
+                                    plugin_runtime::PluginError::protocol(
+                                        "terminal_transport_not_declared",
+                                        "terminal.openTelnet requires contributes.terminalTransports to include \"telnet\"",
+                                    ),
+                                ));
+                            }
+                            return Some(native_plugin_terminal_response(
+                                &plugin_id,
+                                call,
+                                &request_senders.terminal,
+                            ));
+                        }
+                        native_plugin_returnable_host_api_response(&snapshot, &plugin_id, call)
+                    })()
+                },
+            );
+            if let Some(audit) = audit {
+                let mut audit = audit;
+                let mut denied = false;
+                if let Some(response) = response.as_ref() {
+                    let authorization = match &response.result {
+                        plugin_runtime::PluginResponseResult::Ok { .. } => {
+                            oxideterm_audit::AuditAuthorization::Approved
+                        }
+                        plugin_runtime::PluginResponseResult::Error { error }
+                            if error.code.contains("permission")
+                                || error.code.contains("capability")
+                                || error.code.contains("denied") =>
+                        {
+                            oxideterm_audit::AuditAuthorization::Denied
+                        }
+                        _ => oxideterm_audit::AuditAuthorization::Unknown,
+                    };
+                    denied = authorization == oxideterm_audit::AuditAuthorization::Denied;
+                    audit.authorization(authorization, Some("plugin_capabilities"));
                 }
-                return Some(native_plugin_terminal_response(
-                    call,
-                    &request_senders.terminal,
-                ));
+                let outcome = match response.as_ref().map(|response| &response.result) {
+                    Some(plugin_runtime::PluginResponseResult::Ok { .. }) => {
+                        oxideterm_audit::AuditOutcome::Sent
+                    }
+                    Some(plugin_runtime::PluginResponseResult::Error { .. }) if denied => {
+                        oxideterm_audit::AuditOutcome::Denied
+                    }
+                    Some(plugin_runtime::PluginResponseResult::Error { .. }) => {
+                        oxideterm_audit::AuditOutcome::Failed
+                    }
+                    None => oxideterm_audit::AuditOutcome::Unknown,
+                };
+                audit.finish(
+                    outcome,
+                    oxideterm_audit::AuditEvidence::Dispatch,
+                    None,
+                    None,
+                );
             }
-            native_plugin_returnable_host_api_response(&snapshot, &plugin_id, call)
+            response
         })
     }
 
@@ -1639,7 +1929,10 @@ impl WorkspaceApp {
     ) {
         let is_product_effect = matches!(
             (namespace, method),
-            ("connections", "connect" | "reconnect" | "disconnect")
+            (
+                "connections",
+                "connect" | "reconnect" | "disconnect" | "openForm"
+            ) | ("ui", "openWorkspace")
                 | (
                     "notifications",
                     "markRead" | "markAllRead" | "setDnd" | "remove" | "clear"
@@ -1670,13 +1963,34 @@ impl WorkspaceApp {
                 )
         );
         if is_product_effect {
-            let _ =
+            let accepted =
                 self.handle_native_plugin_product_host_call(plugin_id, namespace, method, args, cx);
+            if let Some(mut context) = oxideterm_audit::AuditContext::current_request() {
+                context.source = oxideterm_audit::AuditSource::Plugin;
+                context.agent_id = Some(oxideterm_audit::redact(plugin_id));
+                let mut audit = context.operation(
+                    oxideterm_audit::AuditCategory::Automation,
+                    "plugin_call",
+                    Some(&format!("{namespace}.{method}")),
+                );
+                audit.authorization(oxideterm_audit::AuditAuthorization::NotRequired, None);
+                audit.finish(
+                    if accepted {
+                        oxideterm_audit::AuditOutcome::Sent
+                    } else {
+                        oxideterm_audit::AuditOutcome::Failed
+                    },
+                    oxideterm_audit::AuditEvidence::Dispatch,
+                    None,
+                    None,
+                );
+            }
             return;
         }
         if matches!(
             namespace,
-            "connections"
+            "ble"
+                | "connections"
                 | "sessions"
                 | "eventLog"
                 | "notifications"
@@ -1695,35 +2009,75 @@ impl WorkspaceApp {
                 | "secrets"
                 | "sync"
         ) || (namespace == "app" && method != "refreshAfterExternalSync")
+            || (namespace == "i18n" && matches!(method, "getLanguage" | "t"))
             || (namespace == "storage" && method == "get")
             || (namespace == "settings" && matches!(method, "get" | "exportSyncableSettings"))
+            || (namespace == "toolbar" && method == "reportActionState")
         {
             // The synchronous resolver already completed these calls. Their
             // retained outbound effects are audit records, not a second action.
             return;
         }
+        let mut audit = if namespace == "ui" && method != "showConfirm" {
+            oxideterm_audit::AuditContext::current_request().map(|mut context| {
+                context.source = oxideterm_audit::AuditSource::Plugin;
+                context.agent_id = Some(oxideterm_audit::redact(plugin_id));
+                context.operation(
+                    oxideterm_audit::AuditCategory::Automation,
+                    "plugin_call",
+                    Some(&format!("ui.{method}")),
+                )
+            })
+        } else {
+            None
+        };
+        let mut outcome = oxideterm_audit::AuditOutcome::Sent;
         match (namespace, method) {
             ("ui", "showToast") => self.push_native_plugin_toast(plugin_id, args, cx),
             ("ui", "showNotification") => self.push_native_plugin_notification(plugin_id, args, cx),
-            ("ui", "registerTabView") => self.register_native_plugin_ui_contribution(
-                plugin_id,
-                plugin_runtime::PluginRegistrationKind::Tab,
-                args,
-                cx,
-            ),
-            ("ui", "registerSidebarPanel") => self.register_native_plugin_ui_contribution(
-                plugin_id,
-                plugin_runtime::PluginRegistrationKind::SidebarPanel,
-                args,
-                cx,
-            ),
-            ("ui", "registerActivityBarItem") => self.register_native_plugin_ui_contribution(
-                plugin_id,
-                plugin_runtime::PluginRegistrationKind::ActivityBarItem,
-                args,
-                cx,
-            ),
-            ("ui", "openTab") => self.open_native_plugin_tab_from_args(plugin_id, args, cx),
+            ("ui", "registerTabView") => {
+                outcome = if self.register_native_plugin_ui_contribution(
+                    plugin_id,
+                    plugin_runtime::PluginRegistrationKind::Tab,
+                    args,
+                    cx,
+                ) {
+                    oxideterm_audit::AuditOutcome::Succeeded
+                } else {
+                    oxideterm_audit::AuditOutcome::Failed
+                }
+            }
+            ("ui", "registerSidebarPanel") => {
+                outcome = if self.register_native_plugin_ui_contribution(
+                    plugin_id,
+                    plugin_runtime::PluginRegistrationKind::SidebarPanel,
+                    args,
+                    cx,
+                ) {
+                    oxideterm_audit::AuditOutcome::Succeeded
+                } else {
+                    oxideterm_audit::AuditOutcome::Failed
+                }
+            }
+            ("ui", "registerActivityBarItem") => {
+                outcome = if self.register_native_plugin_ui_contribution(
+                    plugin_id,
+                    plugin_runtime::PluginRegistrationKind::ActivityBarItem,
+                    args,
+                    cx,
+                ) {
+                    oxideterm_audit::AuditOutcome::Succeeded
+                } else {
+                    oxideterm_audit::AuditOutcome::Failed
+                }
+            }
+            ("ui", "openTab") => {
+                outcome = if self.open_native_plugin_tab_from_args(plugin_id, args, cx) {
+                    oxideterm_audit::AuditOutcome::Succeeded
+                } else {
+                    oxideterm_audit::AuditOutcome::Failed
+                }
+            }
             ("ui", "showConfirm") => {
                 // The stdio transport still records returnable host calls as
                 // outbound effects for auditing. The resolver already opened
@@ -1748,6 +2102,15 @@ impl WorkspaceApp {
                 });
             }
         }
+        if let Some(mut audit) = audit.take() {
+            audit.authorization(oxideterm_audit::AuditAuthorization::NotRequired, None);
+            audit.finish(
+                outcome,
+                oxideterm_audit::AuditEvidence::Dispatch,
+                None,
+                None,
+            );
+        }
     }
 
     fn register_native_plugin_ui_contribution(
@@ -1756,8 +2119,8 @@ impl WorkspaceApp {
         kind: plugin_runtime::PluginRegistrationKind,
         args: serde_json::Value,
         cx: &mut Context<Self>,
-    ) {
-        match native_plugin_ui_registration_from_args(plugin_id, kind, &args) {
+    ) -> bool {
+        let applied = match native_plugin_ui_registration_from_args(plugin_id, kind, &args) {
             Ok(registration) => {
                 // Runtime protocol frames and ctx.ui calls share one mutation
                 // path so manifest gates and schema validation cannot diverge.
@@ -1773,6 +2136,9 @@ impl WorkspaceApp {
                             format!("Native plugin UI registration failed: {error}"),
                         );
                     });
+                    false
+                } else {
+                    true
                 }
             }
             Err(error) => {
@@ -1782,9 +2148,11 @@ impl WorkspaceApp {
                         format!("Native plugin UI registration failed: {error}"),
                     );
                 });
+                false
             }
-        }
+        };
         cx.notify();
+        applied
     }
 
     fn open_native_plugin_tab_from_args(
@@ -1792,7 +2160,7 @@ impl WorkspaceApp {
         plugin_id: &str,
         args: serde_json::Value,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(tab_id) = native_plugin_ui_tab_id_arg(&args) else {
             self.plugin_entity.update(cx, |plugins, _cx| {
                 plugins.registry_mut().record_manager_error(
@@ -1800,7 +2168,7 @@ impl WorkspaceApp {
                     "Native plugin ui.openTab requires args.tabId".to_string(),
                 );
             });
-            return;
+            return false;
         };
         if let Err(error) = self.open_native_plugin_tab(plugin_id, &tab_id, cx) {
             self.plugin_entity.update(cx, |plugins, _cx| {
@@ -1809,7 +2177,9 @@ impl WorkspaceApp {
                     format!("Native plugin ui.openTab failed: {error}"),
                 );
             });
+            return false;
         }
+        true
     }
 
     fn push_native_plugin_toast(

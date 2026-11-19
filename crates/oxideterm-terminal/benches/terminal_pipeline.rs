@@ -1,4 +1,8 @@
-use std::time::{Duration, Instant};
+use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{BuildHasher, Hash, Hasher},
+    time::{Duration, Instant},
+};
 
 use alacritty_terminal::{
     event::VoidListener,
@@ -146,10 +150,22 @@ fn terminal_input_corpora() -> Vec<(&'static str, Vec<u8>)> {
             ),
         ),
         (
+            "osc-links",
+            repeated_input(b"\x1b]8;id=build;https://example.com/builds/123456789/logs?step=compile&platform=macos\x1b\\build output with a hyperlink\x1b]8;;\x1b\\\r\n"),
+        ),
+        (
+            "osc-title",
+            repeated_input(format!("\x1b]2;{}\x07", "terminal title ".repeat(128)).as_bytes()),
+        ),
+        (
             "long-csi",
             repeated_input(b"\x1b[1;2;3;4;5;7;8;9;22;23;24;25;27;28;29;38;5;42mX\x1b[0m"),
         ),
+        ("cjk", repeated_input("终端输出性能测试中文日本語漢字かなカナ全角文字连续输出\r\n".as_bytes())),
+        ("dec-lines", repeated_input(b"\x1b(0lqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqk\r\nx                                                                x\r\nmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqj\x1b(B\r\n")),
         ("wrapped-ascii", fixed_size_input(b"x")),
+        ("ascii-overwrite", repeated_input(b"\x1b[Habcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789")),
+        ("wide-overwrite", repeated_input("\x1b[Hone中文three\x1b[Habcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789".as_bytes())),
         ("crlf-ascii", crlf_ascii_input()),
     ]
 }
@@ -204,6 +220,18 @@ fn benchmark_terminal_pipeline(criterion: &mut Criterion) {
         );
     });
     throughput.finish();
+
+    let mut resize_terminal = populated_terminal(20_000);
+    let mut narrow = false;
+    criterion.bench_function("terminal_resize_20000_lines", |bencher| {
+        bencher.iter(|| {
+            narrow = !narrow;
+            resize_terminal
+                .resize_with_cell_size(if narrow { 80 } else { 120 }, 40, 10, 20)
+                .unwrap();
+            black_box(&resize_terminal);
+        });
+    });
 
     let terminal = populated_terminal(20_000);
     let previous_snapshot = terminal.snapshot();
@@ -358,11 +386,11 @@ fn benchmark_terminal_input_breakdown(criterion: &mut Criterion) {
             },
         );
         if matches!(name, "plain" | "crlf-ascii") {
-            let mut scalar_dispatch_corpus = corpus.clone();
-            scalar_dispatch_corpus.push(b'x');
+            let mut partial_tail_corpus = corpus.clone();
+            partial_tail_corpus.push(b'x');
             group.bench_with_input(
-                BenchmarkId::new("grid-scalar-dispatch", name),
-                &scalar_dispatch_corpus,
+                BenchmarkId::new("grid-partial-tail", name),
+                &partial_tail_corpus,
                 |bencher, corpus| {
                     bencher.iter_batched(
                         || (Processor::<StdSyncHandler>::new(), benchmark_term()),
@@ -396,6 +424,32 @@ fn benchmark_terminal_input_breakdown(criterion: &mut Criterion) {
                 );
             },
         );
+        if matches!(name, "osc-title" | "osc-links") {
+            group.bench_with_input(
+                BenchmarkId::new("pipeline-no-graphics", name),
+                &corpus,
+                |bencher, corpus| {
+                    bencher.iter_batched(
+                        || {
+                            TerminalSession::recording_playback(
+                                BENCHMARK_COLS,
+                                BENCHMARK_ROWS,
+                                GraphicsOptions {
+                                    enabled: false,
+                                    ..GraphicsOptions::default()
+                                },
+                                20_000,
+                            )
+                        },
+                        |mut terminal| {
+                            terminal.feed_recording_output(black_box(corpus));
+                            black_box(terminal)
+                        },
+                        BatchSize::SmallInput,
+                    );
+                },
+            );
+        }
     }
 
     group.finish();
@@ -414,14 +468,107 @@ fn snapshot_benchmark_session() -> TerminalSession {
 
 fn benchmark_terminal_snapshots(criterion: &mut Criterion) {
     let mut group = criterion.benchmark_group("terminal_snapshots");
+    for bytes in [57_344, 480_000, 2_400_000] {
+        group.bench_with_input(
+            BenchmarkId::new("wrapped_unchanged", bytes),
+            &bytes,
+            |bencher, &bytes| {
+                let mut terminal = TerminalSession::recording_playback(
+                    120,
+                    40,
+                    GraphicsOptions::default(),
+                    20_000,
+                );
+                terminal.feed_recording_output(&vec![b'x'; bytes]);
+                terminal.feed_recording_output(b"\r\nend");
+                let previous = terminal.snapshot_consuming_damage();
+                bencher.iter(|| black_box(terminal.snapshot_incremental(&previous)));
+            },
+        );
+        group.bench_with_input(
+            BenchmarkId::new("wrapped_scroll", bytes),
+            &bytes,
+            |bencher, &bytes| {
+                let mut terminal = TerminalSession::recording_playback(
+                    120,
+                    40,
+                    GraphicsOptions::default(),
+                    20_000,
+                );
+                terminal.feed_recording_output(&vec![b'x'; bytes]);
+                terminal.feed_recording_output(b"\r\nend");
+                let mut previous = terminal.snapshot_consuming_damage();
+                let mut offset = 0;
+                bencher.iter(|| {
+                    offset = 1 - offset;
+                    previous = terminal.snapshot_with_display_offset(offset, 40, Some(&previous));
+                    black_box(&previous);
+                });
+            },
+        );
+    }
+
     group.throughput(Throughput::Elements(
         (BENCHMARK_ROWS * BENCHMARK_COLS) as u64,
     ));
+
+    for (name, screen, unchanged) in [
+        ("history_all", false, false),
+        ("history_screen", true, false),
+        ("history_unchanged", false, true),
+    ] {
+        group.bench_function(name, |bencher| {
+            let terminal = populated_terminal(20_000);
+            let baseline = terminal
+                .history_capture(false, screen, None, 16 * 1024 * 1024, &|| false)
+                .unwrap();
+            let previous = unchanged.then_some(&baseline.stamp);
+            bencher.iter(|| {
+                black_box(
+                    terminal
+                        .history_capture(false, screen, previous, 16 * 1024 * 1024, &|| false)
+                        .unwrap(),
+                )
+            });
+        });
+    }
 
     group.bench_function("full_visible_grid", |bencher| {
         let terminal = snapshot_benchmark_session();
         bencher.iter(|| black_box(terminal.snapshot()));
     });
+
+    for (name, row) in [
+        (
+            "ansi_runs",
+            "\x1b[31mred output ".repeat(4)
+                + "\x1b[32mgreen output ".repeat(4).as_str()
+                + "\x1b[0m",
+        ),
+        (
+            "low_contrast",
+            "\x1b[37;107m".to_owned() + &"low contrast ".repeat(8) + "\x1b[0m",
+        ),
+        (
+            "hyperlinks",
+            "\x1b]8;;https://example.com/build/123456789\x1b\\".to_owned()
+                + &"linked output ".repeat(8)
+                + "\x1b]8;;\x1b\\",
+        ),
+        ("alternating", "\x1b[31mA\x1b[32mB".repeat(60)),
+    ] {
+        group.bench_function(name, |bencher| {
+            let mut terminal = TerminalSession::recording_playback(
+                BENCHMARK_COLS,
+                BENCHMARK_ROWS,
+                GraphicsOptions::default(),
+                20_000,
+            );
+            terminal
+                .feed_recording_output((row.clone() + "\r\n").repeat(BENCHMARK_ROWS).as_bytes());
+            bencher.iter(|| black_box(terminal.snapshot()));
+        });
+    }
 
     group.bench_function("incremental_unchanged", |bencher| {
         let terminal = snapshot_benchmark_session();
@@ -429,6 +576,30 @@ fn benchmark_terminal_snapshots(criterion: &mut Criterion) {
         let previous = terminal.snapshot_incremental(&previous);
         bencher.iter(|| black_box(terminal.snapshot_incremental(&previous)));
     });
+
+    for (name, command) in [
+        ("cursor_same_row", b"\x1b[10;20H".as_slice()),
+        ("cursor_other_row", b"\x1b[20;20H".as_slice()),
+    ] {
+        group.bench_function(name, |bencher| {
+            let mut terminal = snapshot_benchmark_session();
+            let mut previous = terminal.snapshot_consuming_damage();
+            bencher.iter_custom(|iterations| {
+                let mut elapsed = Duration::ZERO;
+                for index in 0..iterations {
+                    terminal.feed_recording_output(if index % 2 == 0 {
+                        command
+                    } else {
+                        b"\x1b[10;10H"
+                    });
+                    let start = Instant::now();
+                    previous = black_box(terminal.snapshot_incremental(&previous));
+                    elapsed += start.elapsed();
+                }
+                elapsed
+            });
+        });
+    }
 
     group.bench_function("incremental_one_row", |bencher| {
         let mut terminal = snapshot_benchmark_session();
@@ -454,10 +625,38 @@ fn benchmark_terminal_snapshots(criterion: &mut Criterion) {
     group.finish();
 }
 
+fn benchmark_row_signatures(criterion: &mut Criterion) {
+    let terminal = snapshot_benchmark_session();
+    let snapshot = terminal.snapshot();
+    let state = foldhash::quality::RandomState::default();
+    fn hash_rows<H: Hasher>(
+        rows: &[oxideterm_terminal_model::TerminalRow],
+        mut hasher: impl FnMut() -> H,
+    ) {
+        for row in rows {
+            let mut signature = hasher();
+            row.wrapped.hash(&mut signature);
+            row.active_input.hash(&mut signature);
+            row.cells.hash(&mut signature);
+            black_box(signature.finish());
+        }
+    }
+    let mut group = criterion.benchmark_group("row_signature");
+    group.throughput(Throughput::Elements(snapshot.lines.len() as u64));
+    group.bench_function("siphash", |b| {
+        b.iter(|| hash_rows(black_box(&snapshot.lines), DefaultHasher::new));
+    });
+    group.bench_function("foldhash", |b| {
+        b.iter(|| hash_rows(black_box(&snapshot.lines), || state.build_hasher()));
+    });
+    group.finish();
+}
+
 criterion_group!(
     benches,
     benchmark_terminal_pipeline,
     benchmark_terminal_input_breakdown,
-    benchmark_terminal_snapshots
+    benchmark_terminal_snapshots,
+    benchmark_row_signatures
 );
 criterion_main!(benches);

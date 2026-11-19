@@ -14,9 +14,19 @@ use redb::{Database, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+// Page caching is separate from the decoded history-body budget.
+const HISTORY_PAGE_CACHE_BYTES: usize = 32 * 1024 * 1024;
+
+fn history_database_builder() -> redb::Builder {
+    let mut builder = Database::builder();
+    builder.set_cache_size(HISTORY_PAGE_CACHE_BYTES);
+    builder
+}
+
 mod agent_queries;
 mod agents;
 mod content;
+mod images;
 mod reachability;
 mod records;
 mod stream_delta;
@@ -182,7 +192,7 @@ impl AiChatPersistenceStore {
                 messages.push(message_from_persisted(persisted));
             }
         }
-        messages.sort_by(|left, right| left.timestamp_ms.cmp(&right.timestamp_ms));
+        messages.sort_by_key(|message| message.timestamp_ms);
         let transcript_round_summaries =
             load_round_summaries_from_transcript(&read_txn, conversation_id)?;
         apply_round_summaries_to_messages(&mut messages, &transcript_round_summaries);
@@ -451,7 +461,7 @@ impl AiChatPersistenceStore {
         if total_rows > 0 && total_rows == failed_rows {
             return Err(anyhow!("all conversations failed to deserialize"));
         }
-        conversations.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+        conversations.sort_by_key(|conversation| std::cmp::Reverse(conversation.updated_at));
         Ok(conversations)
     }
 }
@@ -465,7 +475,7 @@ fn open_ai_chat_database(path: &Path) -> Result<Database> {
             )
         })?;
     }
-    match Database::create(path) {
+    match history_database_builder().create(path) {
         Ok(db) => {
             set_owner_only_permissions(path);
             Ok(db)
@@ -477,7 +487,7 @@ fn open_ai_chat_database(path: &Path) -> Result<Database> {
                 "[AiChatStore] AI chat redb was corrupted ({message}); backed up to {}",
                 backup_path.display()
             );
-            let db = Database::create(path)?;
+            let db = history_database_builder().create(path)?;
             set_owner_only_permissions(path);
             Ok(db)
         }

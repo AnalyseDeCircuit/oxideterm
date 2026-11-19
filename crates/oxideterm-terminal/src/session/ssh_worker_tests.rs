@@ -1,4 +1,5 @@
 use super::*;
+use crate::TerminalColor;
 use oxideterm_modem_transfer::ModemIo;
 use russh::{ChannelId, server};
 #[path = "../../tests/support/ssh_peer.rs"]
@@ -58,17 +59,12 @@ impl<T: TerminalSessionBackend> Fixture<T> {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_graphics(GraphicsOptions::default())
+    }
+
+    fn with_graphics(graphics: GraphicsOptions) -> Self {
         Self::with_backend(
-            |config| {
-                SshPtySession::new(
-                    config,
-                    80,
-                    24,
-                    Default::default(),
-                    TerminalEncoding::Utf8,
-                    1000,
-                )
-            },
+            |config| SshPtySession::new(config, 80, 24, graphics, TerminalEncoding::Utf8, 1000),
             |terminal| wait_until(|| terminal.shared.finished.load(Ordering::Acquire)),
         )
     }
@@ -101,6 +97,121 @@ fn wait_until(mut ready: impl FnMut() -> bool) {
 }
 
 #[test]
+fn closed_shell_reconnect_preserves_output_and_shared_transport_after_failure() {
+    let graphics = GraphicsOptions::default();
+    let control = graphics.kitty_file_transmission.clone();
+    let mut fixture = Fixture::with_graphics(graphics);
+    let old_prompt = control.authorization_prompt().unwrap();
+    assert!(old_prompt.resolve(true).unwrap());
+    let connection = fixture.terminal.ssh_connection_handle().unwrap();
+    let connection_id = connection.connection_id().to_string();
+    let _runtime_guard = fixture.runtime.enter();
+    let mut forward = fixture
+        .runtime
+        .block_on(connection.open_direct_tcpip("echo.test", 9000, "127.0.0.1", 0))
+        .unwrap();
+    fixture.send(b"previous output\r\n\x1b[?1049h\x1b[?2004h\x1b[?1000h");
+    wait_until(|| fixture.terminal.mode().contains(TermMode::ALT_SCREEN));
+    fixture
+        .runtime
+        .block_on(fixture.peer.eof(fixture.channel))
+        .unwrap();
+    fixture
+        .runtime
+        .block_on(fixture.peer.close(fixture.channel))
+        .unwrap();
+    wait_until(|| !fixture.terminal.lifecycle().is_running());
+    assert!(control.authorization_prompt().is_none());
+    fixture
+        .terminal
+        .reconnect_ssh(
+            SshSessionConfig::for_existing_connection(
+                "missing-connection",
+                "fixture",
+                22,
+                "parser-test",
+            )
+            .with_registry(
+                fixture.registry.clone(),
+                ConnectionConsumer::Terminal("fixture".into()),
+            )
+            .with_runtime(fixture.runtime.clone()),
+        )
+        .unwrap();
+    fixture.barrier();
+    wait_until(|| {
+        fixture
+            .terminal
+            .take_events()
+            .iter()
+            .any(|event| matches!(event, TerminalEvent::StartupFailed))
+    });
+    assert!(fixture.terminal.buffer_text().contains("previous output"));
+    assert!(
+        !fixture
+            .terminal
+            .mode()
+            .intersects(TermMode::ALT_SCREEN | TermMode::BRACKETED_PASTE | TermMode::MOUSE_MODE)
+    );
+    fixture
+        .terminal
+        .reconnect_ssh(
+            SshSessionConfig::for_existing_connection(&connection_id, "fixture", 22, "parser-test")
+                .with_deferred_pty(true)
+                .with_registry(
+                    fixture.registry.clone(),
+                    ConnectionConsumer::Terminal("fixture".into()),
+                )
+                .with_runtime(fixture.runtime.clone()),
+        )
+        .unwrap();
+    fixture
+        .terminal
+        .resize_with_cell_size(TerminalResize::new(100, 30, 0, 0))
+        .unwrap();
+    let (peer, channel) = fixture
+        .server
+        .ready
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    fixture.peer = peer;
+    fixture.channel = channel;
+    wait_until(|| fixture.terminal.is_interactive());
+    control.request_authorization();
+    assert!(!old_prompt.resolve(true).unwrap());
+    assert!(control.pending_authorization_prompt().is_some());
+    fixture.send(b"\x1b[Hnew output\r\n");
+    wait_until(|| fixture.terminal.buffer_text().contains("new output"));
+    assert!(fixture.terminal.buffer_text().contains("previous output"));
+    assert_eq!(
+        fixture
+            .terminal
+            .ssh_connection_handle()
+            .unwrap()
+            .connection_id(),
+        connection_id
+    );
+    fixture.terminal.write_text("new input").unwrap();
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"new input"
+    );
+    fixture.runtime.block_on(async {
+        forward.write_all(b"still shared").await.unwrap();
+        let mut reply = [0; 12];
+        tokio::time::timeout(Duration::from_secs(5), forward.read_exact(&mut reply))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&reply, b"still shared");
+    });
+}
+
+#[test]
 fn ssh_parses_and_sends_replies_without_ui_drains() {
     let mut fixture = Fixture::new();
     fixture.send(b"abc\x1b[6n");
@@ -125,6 +236,120 @@ fn ssh_parses_and_sends_replies_without_ui_drains() {
     fixture.send("\r\n中文 🦀 final\r\n".as_bytes());
     wait_until(|| fixture.terminal.buffer_text().contains("中文 🦀 final"));
     assert!(fixture.terminal.read_pending());
+}
+
+#[test]
+fn ssh_palette_changes_rebuild_rows_and_answer_color_and_size_queries() {
+    let mut fixture = Fixture::new();
+    // Leave the cursor on the next row; the cursor row is always reported as damaged.
+    fixture.send(b"\x1b[41mAB\x1b[0m\r\n");
+    wait_until(|| fixture.terminal.buffer_text().contains("AB"));
+    // Consume pending damage so only the palette change can invalidate the settled rows.
+    let settled = fixture
+        .terminal
+        .snapshot_incremental(&fixture.terminal.snapshot());
+    let settled = fixture.terminal.snapshot_incremental(&settled);
+    assert_eq!(
+        settled.lines[0].cells[0].bg,
+        crate::color::OXIDETERM_DARK_THEME.ansi[1]
+    );
+
+    let mut ansi = crate::color::OXIDETERM_DARK_THEME.ansi;
+    ansi[1] = TerminalColor::rgb(0xdc, 0x32, 0x2f);
+    let light = TerminalPalette::new(
+        TerminalColor::rgb(0x65, 0x7b, 0x83),
+        TerminalColor::rgb(0xfd, 0xf6, 0xe3),
+        TerminalColor::rgb(0x58, 0x6e, 0x75),
+        ansi,
+    );
+    fixture.barrier();
+    fixture.terminal.read_pending();
+    let activity = fixture.terminal.activity_receiver();
+    while fixture.runtime.block_on(async {
+        tokio::time::timeout(Duration::from_millis(2), activity.notified())
+            .await
+            .unwrap_or(false)
+    }) {}
+    fixture.terminal.set_palette(light);
+    assert!(fixture.runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), activity.notified())
+            .await
+            .expect("palette application did not wake the UI")
+    }));
+    assert!(fixture.terminal.read_pending());
+    let themed = fixture.terminal.snapshot_incremental(&settled);
+    let row = &themed.lines[0].cells;
+    assert_eq!(
+        (row[0].bg, row[1].bg, row[2].bg),
+        (
+            TerminalColor::rgb(0xdc, 0x32, 0x2f),
+            TerminalColor::rgb(0xdc, 0x32, 0x2f),
+            TerminalColor::rgb(0xfd, 0xf6, 0xe3),
+        )
+    );
+
+    fixture.send(b"\x1b]11;?\x07");
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"\x1b]11;rgb:fdfd/f6f6/e3e3\x07"
+    );
+
+    fixture
+        .terminal
+        .resize_with_cell_size(TerminalResize::new(80, 24, 20, 40))
+        .unwrap();
+    fixture.barrier();
+    fixture.send(b"\x1b[14t");
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"\x1b[4;960;1600t"
+    );
+}
+
+#[test]
+fn ssh_color_scheme_reports_follow_theme_changes_only_while_subscribed() {
+    let mut fixture = Fixture::new();
+    let input = fixture.input.clone();
+    let expect_reply = |expected: &[u8]| {
+        let mut actual = Vec::new();
+        while actual.len() < expected.len() {
+            actual.extend(input.recv_timeout(Duration::from_secs(5)).unwrap().0);
+        }
+        assert_eq!(actual, expected);
+    };
+    fixture.send(b"\x1b[?2031$p\x1b[?996n");
+    expect_reply(b"\x1b[?2031;2$y\x1b[?997;1n");
+
+    fixture.send(b"\x1b[?2031h\x1b[?2031$p");
+    expect_reply(b"\x1b[?2031;1$y");
+    let mut light = crate::color::OXIDETERM_DARK_THEME;
+    light.background = TerminalColor::rgb(0xfd, 0xf6, 0xe3);
+    fixture.terminal.set_palette(light);
+    expect_reply(b"\x1b[?997;2n");
+
+    fixture
+        .terminal
+        .set_palette(crate::color::OXIDETERM_DARK_THEME);
+    expect_reply(b"\x1b[?997;1n");
+    // An application-owned OSC change must not masquerade as a host theme change.
+    fixture.send(b"\x1b]11;#ffffff\x07\x1b[?996n\x1b[5n");
+    expect_reply(b"\x1b[?997;1n\x1b[0n");
+    fixture.send(b"\x1b[?2031l\x1b[?2031$p");
+    expect_reply(b"\x1b[?2031;2$y");
+    fixture.terminal.set_palette(light);
+    fixture.barrier();
+    fixture.send(b"\x1b[5n");
+    expect_reply(b"\x1b[0n");
+    fixture.send(b"\x1b[?2031h\x1bc\x1b[?2031$p");
+    expect_reply(b"\x1b[?2031;2$y");
 }
 
 #[test]
@@ -210,12 +435,220 @@ fn ssh_stalled_ui_bounds_events_and_close_unblocks_the_producer() {
         bytes < EVENT_BYTES + 16 * 1024,
         "one bounded parse turn may cross the delivery watermark"
     );
+    // A pending output-ordered operation must not prevent Ctrl-C.
+    fixture.terminal.clear_buffer();
+    fixture.terminal.write_input(b"\x03").unwrap();
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(3))
+            .expect("paused output blocked input")
+            .0,
+        b"\x03"
+    );
     let started = Instant::now();
     fixture.terminal.shutdown();
     assert!(started.elapsed() < Duration::from_millis(100));
     wait_until(|| fixture.terminal.shared.finished.load(Ordering::Acquire));
     assert!(fixture.terminal.take_events().is_empty());
     producer.abort();
+}
+
+#[test]
+fn ssh_recording_pressure_preserves_output_and_services_input_and_close() {
+    let _pressure_guard = crate::recording_test_support::RECORDING_PRESSURE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    use crate::recording_test_support::{AuditTestKeys, PausedFiles};
+    use oxideterm_audit::{
+        AuditContext, AuditPolicy, AuditService, AuditSource, AuditStore, RecordingState,
+        StoredRecordingFrameKind,
+    };
+    use std::sync::mpsc;
+
+    let corpus = Arc::new(
+        (0..600_000)
+            .map(|index| format!("{index:08}:0123456789abcdef0123456789abcdef\r\n"))
+            .collect::<String>(),
+    );
+    for cancel in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("audit.db");
+        let (entered, waiting) = mpsc::channel();
+        let (resume, resumed) = mpsc::channel();
+        let service = AuditService::with_recording_files(
+            database.clone(),
+            AuditTestKeys,
+            Arc::new(PausedFiles {
+                first: AtomicBool::new(false),
+                entered,
+                resume: Mutex::new(resumed),
+            }),
+        )
+        .unwrap();
+        let client = service.client();
+        let runtime = Runtime::new().unwrap();
+        runtime
+            .block_on(client.set_policy(AuditPolicy {
+                enabled: true,
+                record_output: true,
+                ..Default::default()
+            }))
+            .unwrap();
+        let context = AuditContext::new(client.clone(), AuditSource::User)
+            .session("ssh", "recording-fixture")
+            .consumer();
+        let mut fixture = Fixture::with_backend(
+            |config| {
+                SshPtySession::new_with_audit(
+                    config,
+                    Some(context),
+                    80,
+                    24,
+                    Default::default(),
+                    TerminalEncoding::Utf8,
+                    100,
+                    TerminalPalette::default(),
+                )
+            },
+            |terminal| wait_until(|| terminal.shared.finished.load(Ordering::Acquire)),
+        );
+        let session_id = fixture
+            .terminal
+            .shared
+            .core
+            .lock()
+            .handle
+            .as_ref()
+            .unwrap()
+            .session_id
+            .clone();
+        fixture.send(b"before resize\r\n");
+        wait_until(|| fixture.terminal.buffer_text().contains("before resize"));
+        fixture
+            .terminal
+            .resize_with_cell_size(TerminalResize::new(100, 30, 8, 16))
+            .unwrap();
+        fixture.barrier();
+        let peer = fixture.peer.clone();
+        let channel = fixture.channel;
+        let source = corpus.clone();
+        let producer = fixture.runtime.spawn(async move {
+            for bytes in source.as_bytes().chunks(16 * 1024) {
+                if peer.data(channel, bytes.to_vec()).await.is_err() {
+                    return;
+                }
+            }
+            let _ = peer.eof(channel).await;
+        });
+        waiting
+            .recv_timeout(Duration::from_secs(10))
+            .expect("recording did not reach file I/O");
+        wait_until(|| {
+            !fixture
+                .terminal
+                .shared
+                .core
+                .lock()
+                .parser_state
+                .flush_recording()
+        });
+        let sequence = fixture.terminal.shared.core.lock().consumed_sequence;
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(
+            fixture.terminal.shared.core.lock().consumed_sequence,
+            sequence
+        );
+        assert!(
+            fixture.terminal.lifecycle().is_running(),
+            "EOF completed before recorded output drained"
+        );
+        fixture.terminal.clear_buffer();
+        fixture.terminal.write_input(b"\x03").unwrap();
+        assert_eq!(
+            fixture
+                .input
+                .recv_timeout(Duration::from_secs(3))
+                .expect("recording pressure blocked SSH input")
+                .0,
+            b"\x03"
+        );
+        if cancel {
+            fixture.terminal.shutdown();
+            wait_until(|| fixture.terminal.shared.finished.load(Ordering::Acquire));
+            producer.abort();
+        }
+        resume.send(()).unwrap();
+        if !cancel {
+            fixture.runtime.block_on(producer).unwrap();
+            wait_until(|| {
+                // History trimming emits UI events too. Drain them so this test
+                // exercises recording pressure rather than a stalled UI consumer.
+                fixture.terminal.take_events();
+                !fixture.terminal.lifecycle().is_running()
+            });
+        }
+        wait_until(|| {
+            runtime
+                .block_on(client.list_recordings(None, 10))
+                .unwrap()
+                .recordings
+                .first()
+                .is_some_and(|recording| recording.state != RecordingState::InProgress)
+        });
+        drop(fixture);
+        drop(service);
+        let store = AuditStore::open(&database, &AuditTestKeys).unwrap();
+        let recording = store
+            .list_recordings(None, 10)
+            .unwrap()
+            .recordings
+            .remove(0);
+        assert_eq!(
+            recording.state,
+            if cancel {
+                RecordingState::Interrupted
+            } else {
+                RecordingState::Finished
+            }
+        );
+        let mut actual = Vec::new();
+        let mut resizes = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = store
+                .read_recording_page(&recording.id, cursor, None, 16)
+                .unwrap();
+            for frame in page.chunks.iter().flat_map(|chunk| &chunk.frames) {
+                match &frame.kind {
+                    StoredRecordingFrameKind::Output(bytes) => actual.extend_from_slice(bytes),
+                    StoredRecordingFrameKind::Resize { columns, rows } => {
+                        resizes.push((actual.len(), *columns, *rows))
+                    }
+                    StoredRecordingFrameKind::Gap { .. } => {
+                        panic!("retryable SSH recording lost output")
+                    }
+                }
+            }
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        let mut expected = b"before resize\r\n".to_vec();
+        expected.extend_from_slice(corpus.as_bytes());
+        expected.extend_from_slice(format!("\r\n[ssh session {session_id} closed]\r\n").as_bytes());
+        assert_eq!(
+            resizes,
+            vec![(0, 80, 24), (b"before resize\r\n".len(), 100, 30)]
+        );
+        if cancel {
+            assert!(actual.len() > b"before resize\r\n".len() && actual.len() < expected.len());
+            assert_eq!(actual, expected[..actual.len()]);
+        } else {
+            assert_eq!(actual, expected);
+        }
+    }
 }
 
 #[test]
@@ -269,7 +702,7 @@ fn ssh_busy_snapshot_retries_after_the_final_output_without_another_packet() {
 }
 
 #[test]
-fn closing_ssh_parser_leaves_an_existing_forward_consumer_usable() {
+fn stalled_and_closed_ssh_parser_leaves_an_existing_forward_consumer_usable() {
     for injected_runtime in [true, false] {
         let mut fixture = Fixture::with_backend(
             |mut config| {
@@ -293,12 +726,60 @@ fn closing_ssh_parser_leaves_an_existing_forward_consumer_usable() {
             .registry
             .acquire_consumer_for_connection(connection.connection_id(), consumer.clone())
             .unwrap();
+        let _runtime_guard = fixture.runtime.enter();
         let mut stream = fixture
             .runtime
             .block_on(retained.open_direct_tcpip("echo.test", 9000, "127.0.0.1", 0))
             .unwrap();
+        fixture.terminal.set_output_events_enabled(true);
+        fixture.barrier();
+        fixture.terminal.take_events();
+        let peer = fixture.peer.clone();
+        let channel = fixture.channel;
+        let producer = fixture.runtime.spawn(async move {
+            for _ in 0..8192 {
+                if peer.data(channel, vec![b'x'; 4096]).await.is_err() {
+                    break;
+                }
+            }
+        });
+        wait_until(|| fixture.terminal.shared.event_bytes.load(Ordering::Acquire) >= EVENT_BYTES);
+        let during_pressure = fixture.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                stream.write_all(b"forward under pressure").await.unwrap();
+                let mut reply = [0; 22];
+                stream.read_exact(&mut reply).await.unwrap();
+                reply
+            })
+            .await
+        });
+        #[cfg(target_os = "macos")]
+        {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("shared-channel.txt");
+            std::fs::write(&path, b"SFTP remains readable while the terminal is paused").unwrap();
+            let bytes = fixture.runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    let sftp = connection.acquire_sftp().await.unwrap();
+                    sftp.lock()
+                        .await
+                        .read_file_bytes(path.to_str().unwrap())
+                        .await
+                        .unwrap()
+                })
+                .await
+                .expect("stalled terminal blocked the SFTP subsystem")
+            });
+            assert_eq!(bytes, b"SFTP remains readable while the terminal is paused");
+            fixture.runtime.block_on(connection.clear_sftp());
+        }
+        producer.abort();
         fixture.terminal.shutdown();
         wait_until(|| fixture.terminal.shared.finished.load(Ordering::Acquire));
+        assert_eq!(
+            during_pressure.expect("stalled terminal blocked a shared forwarding channel"),
+            *b"forward under pressure"
+        );
         fixture.runtime.block_on(async {
             stream.write_all(b"forward survives").await.unwrap();
             let mut reply = [0; 16];
@@ -656,6 +1137,8 @@ fn ssh_close_during_authentication_releases_the_startup_consumer() {
             .iter()
             .any(|info| !info.consumers.is_empty())
     });
+    assert!(terminal.lifecycle().is_running());
+    assert!(!terminal.is_interactive());
     terminal.shutdown();
     wait_until(|| terminal.shared.finished.load(Ordering::Acquire));
     assert!(
@@ -889,13 +1372,13 @@ fn ssh_parser_failure_is_reported_once_without_falling_back_to_ui_parsing() {
 #[test]
 fn ssh_packet_splits_preserve_grid_modes_selection_graphics_and_private_recording() {
     let prefix = "line0\r\n\x1b[31mred\x1b[0m 中文 e\u{301}\r\n\x1b[?1049hhidden\x1b[?1049l";
-    let image =
-        "\x1b7\x1b[6;41H\x1b_Gq=2,a=T,i=7,z=-1,C=1,f=24,s=2,v=2,m=0;AAAA/////wAAAP8A\x1b\\\x1b8";
+    let image = "\x1b7\x1b[6;41H\x1b_Gq=2,a=T,i=7,z=-1,C=1,f=24,s=2,v=2,m=0;AAAA/////wAAAP8A\x1b\\\x1b8\x1b7\x1b[9;41H\x1bP9;1q#1;2;100;0;0!30~\x1b\\\x1b[9;42HX\x1b8";
     let private =
         "\x1b]7719;v=3;kind=editor-clipboard;app=vim;op=copy;data=%73%65%63%72%65%74\x1b\\";
     let suffix = "\x1b[?2004hend\x1b[6n";
     let transcript = format!("{prefix}{image}{private}{suffix}").into_bytes();
-    let expected_recording = format!("{prefix}\x1b7\x1b[6;41H\x1b8{suffix}").into_bytes();
+    let expected_recording =
+        format!("{prefix}\x1b7\x1b[6;41H\x1b8\x1b7\x1b[9;41H\x1b[9;42HX\x1b8{suffix}").into_bytes();
     let selection = Some(crate::TerminalSelectionRange {
         start_line: 1,
         start_col: 0,
@@ -911,7 +1394,9 @@ fn ssh_packet_splits_preserve_grid_modes_selection_graphics_and_private_recordin
         TerminalEncoding::Utf8,
         1000,
     );
+    // The disconnected reference has no shell startup; only set its parser geometry.
     baseline
+        .parser_state
         .resize_with_cell_size(TerminalResize::new(80, 24, 10, 20))
         .unwrap();
     baseline.set_output_events_enabled(true);
@@ -926,7 +1411,7 @@ fn ssh_packet_splits_preserve_grid_modes_selection_graphics_and_private_recordin
     );
     assert_eq!((expected.cursor_row, expected.cursor_col), (2, 3));
     assert!(baseline.mode().contains(TermMode::BRACKETED_PASTE));
-    assert_eq!(expected.images.len(), 1);
+    assert_eq!(expected.images.len(), 3);
     let image = &expected.images[0];
     assert_eq!(
         (image.row, image.col, image.pixel_width, image.pixel_height),
@@ -937,6 +1422,15 @@ fn ssh_packet_splits_preserve_grid_modes_selection_graphics_and_private_recordin
         &[
             0, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 255, 0, 255, 0, 255
         ]
+    );
+    let sixel = &expected.images[1];
+    assert_eq!(
+        (sixel.row, sixel.col, sixel.pixel_width, sixel.pixel_height),
+        (8, 40, 30, 6)
+    );
+    assert_eq!(
+        sixel.data.as_ref().unwrap().rgba.as_ref(),
+        [255, 0, 0, 255].repeat(180)
     );
     for chunk_size in [1, 7, transcript.len()] {
         let mut fixture = Fixture::new();
@@ -963,6 +1457,21 @@ fn ssh_packet_splits_preserve_grid_modes_selection_graphics_and_private_recordin
         );
         fixture.terminal.set_selection(selection);
         fixture.barrier();
+        let history = fixture
+            .terminal
+            .history_capture(false, true, None, 16 * 1024 * 1024, &|| false)
+            .unwrap();
+        assert_eq!(
+            history
+                .rows
+                .as_ref()
+                .unwrap()
+                .iter()
+                .take(3)
+                .map(|r| r.text.as_str())
+                .collect::<Vec<_>>(),
+            ["line0", "red 中文 e\u{301}", "end"]
+        );
         let actual = fixture.terminal.snapshot();
         assert_eq!(
             actual
@@ -1027,4 +1536,166 @@ fn ssh_trzsz_backpressure_stops_at_the_transfer_buffer_and_cancel_wakes_it() {
     fixture.terminal.shutdown();
     wait_until(|| fixture.terminal.shared.finished.load(Ordering::Acquire));
     producer.abort();
+}
+
+#[test]
+fn shell_ide_lease_isolates_protocol_and_restores_interactive_input() {
+    let mut fixture = Fixture::new();
+    fixture.terminal.set_output_events_enabled(true);
+    fixture.barrier();
+    fixture.send(b"shell ready\r\nold-long-root@host$ ");
+    wait_until(|| fixture.terminal.buffer_text().contains("shell ready"));
+    fixture.terminal.take_events();
+    let acquisition = fixture.terminal.acquire_shell_channel().unwrap();
+    let mut lease = fixture.runtime.block_on(acquisition).unwrap().unwrap();
+    fixture.barrier();
+    assert!(
+        fixture
+            .terminal
+            .write_input(b"must not reach agent")
+            .is_err()
+    );
+    fixture.send(b"private-file-token\n");
+    let private = fixture.runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), lease.output.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    });
+    assert_eq!(&*private, b"private-file-token\n");
+    fixture.barrier();
+    assert_eq!(
+        fixture.terminal.buffer_text().trim(),
+        "shell ready\nold-long-root@host$"
+    );
+    assert!(
+        !fixture
+            .terminal
+            .take_events()
+            .iter()
+            .any(|event| matches!(event, TerminalEvent::Output(_)))
+    );
+    fixture
+        .runtime
+        .block_on(lease.write(b"agent-request\n"))
+        .unwrap();
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"agent-request\n"
+    );
+    let marker = format!("\x1e{}:RESTORED\x1f", lease.token);
+    fixture.send(&marker.as_bytes()[..12]);
+    fixture.send(&marker.as_bytes()[12..]);
+    fixture.send(b"root@host$ ");
+    wait_until(|| lease.is_restored() && fixture.terminal.buffer_text().contains("root@host$"));
+    fixture.barrier();
+    assert_eq!(
+        fixture.terminal.buffer_text().trim(),
+        "shell ready\nroot@host$"
+    );
+    let output: Vec<u8> = fixture
+        .terminal
+        .take_events()
+        .into_iter()
+        .filter_map(|event| {
+            if let TerminalEvent::Output(bytes) = event {
+                Some(bytes)
+            } else {
+                None
+            }
+        })
+        .flatten()
+        .collect();
+    assert_eq!(output, b"root@host$ ");
+    drop(lease);
+    fixture.terminal.write_input(b"echo restored\n").unwrap();
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"echo restored\n"
+    );
+    assert!(fixture.terminal.lifecycle().is_running());
+
+    let acquisition = fixture.terminal.acquire_shell_channel().unwrap();
+    let lease = fixture.runtime.block_on(acquisition).unwrap().unwrap();
+    wait_until(|| fixture.terminal.shell_channel_owned());
+    drop(lease);
+    wait_until(|| !fixture.terminal.shell_channel_owned());
+    fixture.send(b"typed");
+    wait_until(|| fixture.terminal.buffer_text().contains("typed"));
+    assert_eq!(
+        fixture.terminal.buffer_text().trim(),
+        "shell ready\nroot@host$ typed"
+    );
+    fixture
+        .terminal
+        .write_input(b"unused lease released\n")
+        .unwrap();
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"unused lease released\n"
+    );
+
+    let acquisition = fixture.terminal.acquire_shell_channel().unwrap();
+    let lease = fixture.runtime.block_on(acquisition).unwrap().unwrap();
+    let token = lease.token.clone();
+    let mut released = lease.release_receiver();
+    fixture.runtime.block_on(async {
+        lease.write(b"failed-bootstrap\n").await.unwrap();
+        drop(lease);
+    });
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"failed-bootstrap\n"
+    );
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        format!("\n#oxideterm-cancel-{token}\n").as_bytes(),
+    );
+    assert!(
+        !*released.borrow(),
+        "startup failure must remain pending during cleanup"
+    );
+    fixture.send(format!("\x1e{token}:RESTORED\x1foriginal shell usable\r\n").as_bytes());
+    fixture.runtime.block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            released.wait_for(|released| *released),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    });
+    fixture
+        .terminal
+        .write_input(b"pwd after failure\n")
+        .unwrap();
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"pwd after failure\n"
+    );
+    assert!(fixture.terminal.lifecycle().is_running());
 }

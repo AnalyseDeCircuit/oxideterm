@@ -43,7 +43,6 @@
       "loading": "Statistiken werden geladen...",
       "idle_timeout": "Inaktiv: {{min}} Min.",
       "idle_timeout_never": "Inaktiv: Kein Timeout",
-      "capacity": "Kapazität: {{capacity}}",
       "active": "Aktiv",
       "idle": "Inaktiv",
       "reconnecting": "Wiederverbindung",
@@ -60,7 +59,8 @@
       "overview_error": "Fehler",
       "overview_refresh_interval": "Aktualisierung alle {{seconds}} Sekunden",
       "topology_nodes_edges": "Nodes: {{nodes}} • Edges: {{edges}}",
-      "topology_roots_children": "{{roots}} roots / {{children}} children"
+      "topology_roots_children": "{{roots}} roots / {{children}} children",
+      "ide": "IDE"
     },
     "status": {
       "reconnecting_title": "Verbindung wird wiederhergestellt",
@@ -71,6 +71,23 @@
       "no_connection_id": "Nach der Wiederverbindung wurde keine Verbindungs-ID zugewiesen."
     },
     "failedFetchStats": "Statistiken konnten nicht abgerufen werden",
+      "ble": {
+        "resolve": {
+              "no_adapters": "Keine Bluetooth-Adapter verfügbar",
+              "adapter_open_failed": "Öffnen des BLE-Adapters fehlgeschlagen: {error}",
+              "device_enumeration_failed": "BLE-Geräteaufzählung fehlgeschlagen: {error}",
+              "scan_failed": "BLE-Scan fehlgeschlagen: {error}",
+              "no_device_matched": "Kein BLE-Gerät in Reichweite passt zum Profil ({identity})",
+              "ambiguous_device": "Mehrere BLE-Geräte passen zu {identity}; bitte erneut scannen und ein Gerät auswählen.",
+              "device_busy": "Dieses BLE-Gerät ({device}) ist bereits geöffnet; bitte das zugehörige Terminal schließen, bevor es erneut geöffnet wird.",
+              "cancelled": "BLE-Verbindung abgebrochen",
+              "connect_failed": "BLE-Verbindung fehlgeschlagen: {error}",
+              "service_discovery_failed": "Diensterkennung fehlgeschlagen: {error}",
+              "service_mismatch": "Gerät gefunden, bewirbt aber nicht den Zieldienst {uuid}",
+              "direct_connect_failed": "Direktverbindung zu {identity} fehlgeschlagen: {reason}. Erneut versuchen oder das Gerät über eine neue Verbindung scannen.",
+              "invalid_service_uuid": "Ungültige Dienst-UUID: {uuid}"
+        }
+      },
     "errors": {
       "chain_busy_desc": "Eine andere Verbindungskette wird gerade aufgebaut. Bitte warten Sie.",
       "chain_busy_title": "Vorgang läuft",
@@ -125,6 +142,12 @@
         "no_common": "kein gemeinsamer {{kind}}-Algorithmus"
       },
       "stage": {
+        "ble_opening_adapter": "Bluetooth-Adapter wird geöffnet",
+        "ble_direct_connect": "Direkte Verbindung (Scan übersprungen)",
+        "ble_scanning": "Bluetooth-Geräte werden gesucht",
+        "ble_matching": "Gerät wird zugeordnet",
+        "ble_verifying_service": "Dienst wird geprüft",
+        "ble_ready": "Bereit",
         "authentication": "Authentifizierung",
         "kerberos_credentials": "Kerberos-Anmeldedaten werden geprüft",
         "gssapi_exchange": "GSSAPI-Token werden ausgetauscht",

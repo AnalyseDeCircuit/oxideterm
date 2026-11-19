@@ -11,8 +11,15 @@ mod capture;
 mod docker;
 mod filesystem;
 mod gpu;
+mod herdr;
+mod launchd;
 mod log;
 mod metrics;
+#[cfg(target_os = "macos")]
+mod native_macos;
+#[cfg(target_os = "macos")]
+pub use native_macos::macos_cpu_counters;
+pub mod multiplexer;
 mod package;
 mod port;
 mod process;
@@ -69,8 +76,10 @@ pub use metrics::{
 pub use package::{
     PackageCaptureCommand, PackageCommandCapability, PackageFilter, PackageInspectCommand,
     ResourcePackageEntry, ResourcePackageManager, ResourcePackageSnapshot, ResourcePackageStatus,
-    build_package_inspect_command, build_package_snapshot_command, package_filter_label_key,
-    package_row_signature, package_status_label_key, parse_package_snapshot, visible_package_rows,
+    build_package_inspect_command, build_package_snapshot_command, build_package_uninstall_command,
+    build_package_upgrade_command, package_filter_label_key, package_filter_manager,
+    package_filter_options, package_row_signature, package_status_label_key,
+    parse_package_snapshot, visible_package_rows,
 };
 pub use port::{
     PortCaptureCommand, PortCommandCapability, PortFilter, ResourcePortEntry, ResourcePortSnapshot,
@@ -86,11 +95,11 @@ pub use process::{
     sort_process_rows, visible_process_rows,
 };
 pub use profiler::{
-    ConnectionProfilerSnapshot, ProfilerRegistry, ProfilerState, ProfilerUpdate,
+    ConnectionProfilerSnapshot, ProfilerFailure, ProfilerRegistry, ProfilerState, ProfilerUpdate,
     RESOURCE_CHANNEL_OPEN_TIMEOUT, RESOURCE_END_MARKER, RESOURCE_MAX_CONSECUTIVE_FAILURES,
     RESOURCE_MAX_OUTPUT_SIZE, RESOURCE_SAMPLE_INTERVAL, RESOURCE_SAMPLE_TIMEOUT,
-    ResourceSampleShell, ResourceSampler, ResourceSamplerFuture, ResourceSamplingConfig,
-    build_sample_command, build_sample_command_for, shell_init_command,
+    ResourceSampleError, ResourceSampleShell, ResourceSampler, ResourceSamplerFuture,
+    ResourceSamplingConfig, build_sample_command, build_sample_command_for, shell_init_command,
 };
 pub use scheduled_task::{
     ResourceScheduledTask, ResourceScheduledTaskSnapshot, ResourceScheduledTaskStatus,
@@ -101,8 +110,8 @@ pub use scheduled_task::{
     build_scheduled_task_snapshot_command, parse_scheduled_task_snapshot,
     scheduled_task_action_availability, scheduled_task_active_label_key,
     scheduled_task_capture_snapshot, scheduled_task_enabled_label_key,
-    scheduled_task_filter_label_key, scheduled_task_row_signature, scheduled_task_source_label_key,
-    visible_scheduled_task_rows,
+    scheduled_task_filter_label_key, scheduled_task_filter_options, scheduled_task_row_signature,
+    scheduled_task_source_label_key, visible_scheduled_task_rows,
 };
 pub use service::{
     ResourceService, ResourceServiceSnapshot, ResourceServiceStatus, ServiceActionAvailability,
@@ -118,10 +127,14 @@ pub use stats::{
     ConnectionPoolMonitorStats, PoolConnectionMonitorSnapshot, PoolConnectionSummarySnapshot,
 };
 pub use summary::{
-    CompactMonitorRow, GpuMemorySummary, MonitorListRow, MonitorMetricKind, MonitorSectionKind,
-    MonitorValueLevel, compact_monitor_row_signature, compact_monitor_rows, disk_list_rows,
-    format_boot_time, format_bytes, format_rate, format_uptime, gpu_detail_value, gpu_label,
-    gpu_list_rows, gpu_memory_percent, gpu_memory_summary, gpu_utilization_percent,
+    CompactMonitorOptions, CompactMonitorRow, GpuMemorySummary, MonitorCpuCoreCell,
+    MonitorDiskIoMeta, MonitorListRow, MonitorMetricKind, MonitorSectionKind, MonitorSparklineKind,
+    MonitorUsageKind, MonitorValueLevel, capacity_percent, compact_monitor_row_signature,
+    compact_monitor_rows, compact_monitor_rows_with_options, disk_list_rows, format_boot_time,
+    format_bytes, format_compact_capacity, format_compact_system_identity,
+    format_compact_system_parts, format_compact_uptime, format_rate, format_uptime,
+    gpu_detail_value, gpu_label, gpu_list_rows, gpu_memory_percent, gpu_memory_summary,
+    gpu_utilization_percent, has_cpu_trend_series, has_network_trend_series, has_sampled_cpu_cores,
     interface_list_rows, metrics_source_label_key, percent_level, resource_metrics_is_rtt_only,
     rtt_level, top_process_list_rows,
 };

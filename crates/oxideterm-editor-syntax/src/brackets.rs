@@ -5,38 +5,43 @@ use oxideterm_editor_core::BufferOffset;
 
 use crate::BracketPair;
 
-pub(crate) fn bracket_pairs(source: &str) -> Vec<BracketPair> {
+pub(crate) fn bracket_pairs(source: &(impl crate::TextSource + ?Sized)) -> Vec<BracketPair> {
     bracket_pairs_controlled(source, None).expect("uncontrolled bracket scans cannot be cancelled")
 }
 
 pub(crate) fn bracket_pairs_controlled(
-    source: &str,
+    source: &(impl crate::TextSource + ?Sized),
     work: Option<&crate::SyntaxWork>,
 ) -> Result<Vec<BracketPair>, crate::SyntaxError> {
     let mut stack: Vec<(u8, usize)> = Vec::new();
     let mut pairs = Vec::new();
 
-    for (index, byte) in source.bytes().enumerate() {
-        if index % 4096 == 0 {
-            crate::work::checkpoint(work)?;
-        }
-        match byte {
-            b'(' | b'[' | b'{' => stack.push((byte, index)),
-            b')' | b']' | b'}' => {
-                let Some(position) = stack
-                    .iter()
-                    .rposition(|(open, _)| brackets_match(*open, byte))
-                else {
-                    continue;
-                };
-                let (_, open_index) = stack.remove(position);
-                pairs.push(BracketPair {
-                    open: BufferOffset(open_index),
-                    close: BufferOffset(index),
-                });
+    let mut base = 0;
+    for chunk in crate::source::SourceChunks::new(source, 0..source.len()) {
+        for (offset, &byte) in chunk.iter().enumerate() {
+            let index = base + offset;
+            if index % 4096 == 0 {
+                crate::work::checkpoint(work)?;
             }
-            _ => {}
+            match byte {
+                b'(' | b'[' | b'{' => stack.push((byte, index)),
+                b')' | b']' | b'}' => {
+                    let Some(position) = stack
+                        .iter()
+                        .rposition(|(open, _)| brackets_match(*open, byte))
+                    else {
+                        continue;
+                    };
+                    let (_, open_index) = stack.remove(position);
+                    pairs.push(BracketPair {
+                        open: BufferOffset(open_index),
+                        close: BufferOffset(index),
+                    });
+                }
+                _ => {}
+            }
         }
+        base += chunk.len();
     }
 
     pairs.sort_by_key(|pair| pair.open);
@@ -103,8 +108,23 @@ mod index_tests {
 
     #[test]
     fn caret_priority_and_character_scanning_semantics_are_preserved() {
-        for source in ["()[]", "[()]", "([)]", "你()🙂[]", "// ()\n\"[]\"", "(]"] {
-            let pairs = bracket_pairs(source);
+        for (source, endpoints) in [
+            ("()[]", vec![(0, 1), (2, 3)]),
+            ("[()]", vec![(0, 3), (1, 2)]),
+            ("{([])}", vec![(0, 5), (1, 4), (2, 3)]),
+            ("([)]", vec![(0, 2), (1, 3)]),
+            ("你()🙂[]", vec![(3, 4), (9, 10)]),
+            ("// ()\n\"[]\"", vec![(3, 4), (7, 8)]),
+            ("(]", vec![]),
+        ] {
+            let pairs = endpoints
+                .into_iter()
+                .map(|(open, close)| BracketPair {
+                    open: BufferOffset(open),
+                    close: BufferOffset(close),
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(bracket_pairs(source), pairs, "{source:?}");
             let index = BracketIndex::new(pairs.clone(), None).unwrap();
             for caret in 0..=source.len() + 1 {
                 let expected = pairs.iter().find(|pair| {
@@ -114,20 +134,6 @@ mod index_tests {
             }
         }
         let index = BracketIndex::new(bracket_pairs("[()]"), None).unwrap();
-        assert_eq!(
-            index.pair_at(1),
-            Some(&BracketPair {
-                open: BufferOffset(0),
-                close: BufferOffset(3)
-            })
-        );
-        assert_eq!(
-            index.pair_at(2),
-            Some(&BracketPair {
-                open: BufferOffset(1),
-                close: BufferOffset(2)
-            })
-        );
         assert_eq!(index.pair_at(usize::MAX), None);
     }
 }

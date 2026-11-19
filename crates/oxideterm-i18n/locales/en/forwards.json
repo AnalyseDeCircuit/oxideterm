@@ -1,4 +1,20 @@
 {
+  "ssh_tunnel": {
+    "start_selected": "Start selected tunnels",
+    "start_failed": "Could not start the tunnel.",
+    "description": "Forward ports through a saved SSH host.",
+    "title": "SSH tunnel",
+    "name": "Tunnel name",
+    "group": "Group",
+    "group_invalid": "Group paths cannot contain empty segments.",
+    "host": "SSH host",
+    "choose_host": "Choose a saved SSH host",
+    "startup": "Connect when the application starts",
+    "missing_host": "The saved SSH host is unavailable.",
+    "name_required": "Enter a tunnel name. Names and groups must be on one line.",
+    "address_required": "Enter valid bind and destination addresses.",
+    "save_failed": "Could not update the SSH tunnel."
+  },
   "copy_address": "Copy address",
   "copied": "Copied!",
   "forwards": {
@@ -9,13 +25,13 @@
       "vscode": "VS Code (8080)"
     },
     "table": {
-      "title": "Active Forwards",
+      "title": "Port Forwards",
       "type": "Type",
       "local_address": "Local Address",
       "remote_address": "Remote Address",
       "status": "Status",
       "actions": "Actions",
-      "no_forwards": "No active port forwards"
+      "no_forwards": "No port forwarding rules"
     },
     "type": {
       "local": "local",
@@ -50,6 +66,7 @@
       "cancel": "Cancel",
       "type": "Type",
       "create_forward": "Create Forward",
+      "save_and_start": "Save and Start",
       "creating": "Creating...",
       "save_changes": "Save Changes",
       "saving": "Saving...",
@@ -101,7 +118,7 @@
       "alreadyForwarded": "Forwarded"
     },
     "messages": {
-      "node_not_ready": "Open an active SSH terminal for this node before managing forwards.",
+      "node_not_ready": "Unable to start the SSH connection. Connect this server and try again.",
       "connection_not_ready": "SSH connection is not ready yet.",
       "created": "Forward created",
       "updated": "Forward updated",

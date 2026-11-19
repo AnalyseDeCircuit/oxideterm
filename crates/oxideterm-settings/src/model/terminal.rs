@@ -46,6 +46,10 @@ pub struct TerminalAutosuggestSettings {
     #[serde(default = "default_terminal_autosuggest_enabled")]
     pub enabled: bool,
     pub local_shell_history: bool,
+    #[serde(default)]
+    pub save_history: bool,
+    #[serde(default = "default_history_retention_days")]
+    pub history_retention_days: u32,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }
@@ -55,6 +59,8 @@ impl Default for TerminalAutosuggestSettings {
         Self {
             enabled: default_terminal_autosuggest_enabled(),
             local_shell_history: true,
+            save_history: false,
+            history_retention_days: default_history_retention_days(),
             extra: ExtraFields::new(),
         }
     }
@@ -62,6 +68,10 @@ impl Default for TerminalAutosuggestSettings {
 
 fn default_terminal_autosuggest_enabled() -> bool {
     true
+}
+
+fn default_history_retention_days() -> u32 {
+    90
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -94,10 +104,16 @@ pub struct TerminalCommandBarSettings {
     pub current_directory_awareness: bool,
     #[serde(default = "default_command_bar_show_current_directory")]
     pub show_current_directory: bool,
+    #[serde(default = "default_command_bar_ssh_latency")]
+    pub ssh_latency: bool,
+    #[serde(default = "default_ssh_latency_interval_secs")]
+    pub ssh_latency_interval_secs: u16,
     pub smart_completion: bool,
     pub quick_commands_enabled: bool,
     #[serde(default)]
     pub quick_bar_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quick_bar_category: Option<String>,
     pub quick_commands_confirm_before_run: bool,
     pub quick_commands_show_toast: bool,
     pub focus_handoff_commands: Vec<String>,
@@ -141,9 +157,12 @@ impl Default for TerminalCommandBarSettings {
             project_tasks: true,
             current_directory_awareness: true,
             show_current_directory: true,
+            ssh_latency: true,
+            ssh_latency_interval_secs: default_ssh_latency_interval_secs(),
             smart_completion: true,
             quick_commands_enabled: true,
             quick_bar_enabled: false,
+            quick_bar_category: None,
             quick_commands_confirm_before_run: false,
             quick_commands_show_toast: true,
             focus_handoff_commands: RECOMMENDED_FOCUS_HANDOFF_COMMANDS
@@ -163,6 +182,14 @@ fn default_command_bar_current_directory_awareness() -> bool {
     true
 }
 
+fn default_ssh_latency_interval_secs() -> u16 {
+    10
+}
+
+fn default_command_bar_ssh_latency() -> bool {
+    true
+}
+
 fn default_command_bar_show_current_directory() -> bool {
     true
 }
@@ -171,6 +198,8 @@ fn default_command_bar_show_current_directory() -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct TerminalCommandMarksSettings {
     pub enabled: bool,
+    #[serde(default)]
+    pub folding_enabled: bool,
     pub user_input_observed: bool,
     pub heuristic_detection: bool,
     pub show_hover_actions: bool,
@@ -182,6 +211,7 @@ impl Default for TerminalCommandMarksSettings {
     fn default() -> Self {
         Self {
             enabled: true,
+            folding_enabled: false,
             user_input_observed: false,
             heuristic_detection: false,
             show_hover_actions: true,
@@ -201,6 +231,15 @@ pub struct InBandTransferSettings {
     pub max_total_bytes: i64,
     #[serde(flatten)]
     pub extra: ExtraFields,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum XmodemBlockSize {
+    #[default]
+    #[serde(rename = "128")]
+    Bytes128,
+    #[serde(rename = "1024")]
+    Bytes1024,
 }
 
 impl Default for InBandTransferSettings {
@@ -239,7 +278,7 @@ impl Default for TerminalGraphicsSettings {
             iterm2_inline: true,
             kitty: true,
             pixel_limit: 16_777_216,
-            storage_limit_mb: 16,
+            storage_limit_mb: 256,
             show_placeholder: true,
             extra: ExtraFields::new(),
         }
@@ -282,6 +321,10 @@ fn default_detect_file_paths_as_links() -> bool {
     true
 }
 
+fn default_timestamp_hover() -> bool {
+    true
+}
+
 fn default_terminal_semantic_coloring() -> bool {
     // Semantic coloring is opt-in because it changes application-provided terminal output.
     false
@@ -306,6 +349,7 @@ pub enum TerminalBroadcastTargetKind {
     Mosh,
     Telnet,
     Serial,
+    Ble,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -368,10 +412,20 @@ impl Default for TerminalSessionLogSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TerminalRightClickAction {
+    #[default]
+    Menu,
+    PasteWithoutMouseTracking,
+    PasteAlways,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalSettings {
     pub theme: String,
+    #[serde(default)]
+    pub system_themes: SystemThemeSettings,
     pub font_family: FontFamily,
     pub custom_font_family: String,
     #[serde(default)]
@@ -383,6 +437,8 @@ pub struct TerminalSettings {
     // Terminal ligatures stay opt-in so existing monospace rendering remains stable.
     #[serde(default)]
     pub font_ligatures: bool,
+    #[serde(default = "default_terminal_character_spacing")]
+    pub character_spacing: f64,
     pub line_height: f64,
     #[serde(default = "default_terminal_padding_horizontal")]
     pub padding_horizontal: i64,
@@ -418,10 +474,15 @@ pub struct TerminalSettings {
     // terminal context menu and can be reported to mouse-aware applications.
     #[serde(default)]
     pub right_click_paste: bool,
+    // Older profiles with rightClickPaste enabled must keep overriding mouse reports.
+    #[serde(default)]
+    pub right_click_paste_respects_mouse_tracking: bool,
     #[serde(default = "default_open_links_with_modifier")]
     pub open_links_with_modifier: bool,
     #[serde(default = "default_detect_file_paths_as_links")]
     pub detect_file_paths_as_links: bool,
+    #[serde(default = "default_timestamp_hover")]
+    pub timestamp_hover: bool,
     // Existing installations keep the protective prompt until the user opts out.
     #[serde(default = "default_confirm_before_closing_ssh")]
     pub confirm_before_closing_ssh: bool,
@@ -439,12 +500,36 @@ pub struct TerminalSettings {
     pub triggers: TerminalTriggerSettings,
     #[serde(default)]
     pub remote_shell_integration_mode: RemoteShellIntegrationMode,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub remote_shell_integration_deferred: std::collections::BTreeMap<String, u32>,
     pub command_marks: TerminalCommandMarksSettings,
     pub background_enabled: bool,
     pub background_image: Option<String>,
     pub background_opacity: f64,
     pub background_blur: i64,
     pub background_fit: BackgroundFit,
+    #[serde(default)]
+    pub background_alignment: BackgroundAlignment,
+    #[serde(default)]
+    pub background_effect: Option<GeneratedBackgroundSettings>,
+    #[serde(default)]
+    pub background_readability: f32,
+    #[serde(default)]
+    pub background_pause_on_input: bool,
+    #[serde(default)]
+    pub background_parallax: bool,
+    #[serde(default)]
+    pub background_camera: Option<BackgroundCameraSettings>,
+    #[serde(default)]
+    pub background_day_cycle: bool,
+    #[serde(default)]
+    pub system_backgrounds: SystemBackgroundSettings,
+    #[serde(default)]
+    pub background_max_width: Option<u32>,
+    #[serde(default)]
+    pub background_max_height: Option<u32>,
+    #[serde(default)]
+    pub background_max_fps: Option<u32>,
     #[serde(default)]
     pub background_scope: BackgroundScope,
     pub background_enabled_tabs: Vec<String>,
@@ -465,6 +550,8 @@ pub struct TerminalSettings {
     #[serde(default)]
     pub default_highlight_rule_set: Option<String>,
     pub in_band_transfer: InBandTransferSettings,
+    #[serde(default)]
+    pub xmodem_block_size: XmodemBlockSize,
     pub graphics: TerminalGraphicsSettings,
     pub unicode: TerminalUnicodeSettings,
     #[serde(flatten)]
@@ -477,6 +564,14 @@ pub const MAX_TERMINAL_BACKGROUND_OPACITY: f64 = 1.0;
 pub const DEFAULT_TERMINAL_FONT_WEIGHT: i64 = 400;
 pub const MIN_TERMINAL_FONT_WEIGHT: i64 = 100;
 pub const MAX_TERMINAL_FONT_WEIGHT: i64 = 900;
+pub const DEFAULT_TERMINAL_CHARACTER_SPACING: f64 = 1.0;
+pub const MIN_TERMINAL_CHARACTER_SPACING: f64 = 0.8;
+pub const MAX_TERMINAL_CHARACTER_SPACING: f64 = 2.0;
+/// `characterSpacing == 1.0` renders at 93% of the font's raw `m` advance width.
+pub const TERMINAL_CHARACTER_SPACING_BASELINE_SCALE: f64 = 0.93;
+pub const DEFAULT_TERMINAL_LINE_HEIGHT: f64 = 0.9;
+pub const MIN_TERMINAL_LINE_HEIGHT: f64 = 0.7;
+pub const MAX_TERMINAL_LINE_HEIGHT: f64 = 3.0;
 pub const DEFAULT_TERMINAL_PADDING_HORIZONTAL: i64 = 1;
 pub const DEFAULT_TERMINAL_PADDING_VERTICAL: i64 = 1;
 pub const MAX_TERMINAL_PADDING: i64 = 64;
@@ -484,6 +579,10 @@ pub const MAX_CUSTOM_SEMANTIC_SCHEMES: usize = 32;
 
 const fn default_terminal_font_weight() -> i64 {
     DEFAULT_TERMINAL_FONT_WEIGHT
+}
+
+const fn default_terminal_character_spacing() -> f64 {
+    DEFAULT_TERMINAL_CHARACTER_SPACING
 }
 
 const fn default_terminal_padding_horizontal() -> i64 {
@@ -495,6 +594,24 @@ const fn default_terminal_padding_vertical() -> i64 {
 }
 
 impl TerminalSettings {
+    pub fn right_click_action(&self) -> TerminalRightClickAction {
+        use TerminalRightClickAction::*;
+        match (
+            self.right_click_paste,
+            self.right_click_paste_respects_mouse_tracking,
+        ) {
+            (false, _) => Menu,
+            (true, true) => PasteWithoutMouseTracking,
+            (true, false) => PasteAlways,
+        }
+    }
+
+    pub fn set_right_click_action(&mut self, action: TerminalRightClickAction) {
+        self.right_click_paste = action != TerminalRightClickAction::Menu;
+        self.right_click_paste_respects_mouse_tracking =
+            action == TerminalRightClickAction::PasteWithoutMouseTracking;
+    }
+
     pub fn active_custom_semantic_scheme(&self) -> Option<&SemanticSchemeDocument> {
         let active_id = self.semantic_custom_scheme.as_deref()?;
         self.custom_semantic_schemes
@@ -535,19 +652,26 @@ impl TerminalSettings {
             .and_then(|id| self.highlight_rule_set(id))
             .map(|rule_set| rule_set.name.as_str())
     }
+
+    /// Converts the font-natural terminal multiplier into an em-based line height for IDE inheritance.
+    pub fn resolved_ide_line_height(&self) -> f64 {
+        (self.line_height * self.font_family.reference_natural_line_height_ratio()).clamp(0.8, 3.0)
+    }
 }
 
 impl Default for TerminalSettings {
     fn default() -> Self {
         Self {
-            theme: "default".to_string(),
+            theme: DEFAULT_COLOR_THEME.to_string(),
+            system_themes: SystemThemeSettings::default(),
             font_family: FontFamily::Jetbrains,
             custom_font_family: String::new(),
             cjk_font_family: String::new(),
             font_size: 14,
             font_weight: DEFAULT_TERMINAL_FONT_WEIGHT,
             font_ligatures: false,
-            line_height: 1.2,
+            character_spacing: DEFAULT_TERMINAL_CHARACTER_SPACING,
+            line_height: DEFAULT_TERMINAL_LINE_HEIGHT,
             padding_horizontal: DEFAULT_TERMINAL_PADDING_HORIZONTAL,
             padding_vertical: DEFAULT_TERMINAL_PADDING_VERTICAL,
             cursor_style: CursorStyle::Block,
@@ -568,8 +692,10 @@ impl Default for TerminalSettings {
             copy_on_select: false,
             middle_click_paste: false,
             right_click_paste: false,
+            right_click_paste_respects_mouse_tracking: false,
             open_links_with_modifier: true,
             detect_file_paths_as_links: true,
+            timestamp_hover: true,
             confirm_before_closing_ssh: true,
             selection_requires_shift: false,
             free_type_mode: false,
@@ -579,12 +705,24 @@ impl Default for TerminalSettings {
             session_log: TerminalSessionLogSettings::default(),
             triggers: TerminalTriggerSettings::default(),
             remote_shell_integration_mode: RemoteShellIntegrationMode::Ask,
+            remote_shell_integration_deferred: Default::default(),
             command_marks: TerminalCommandMarksSettings::default(),
             background_enabled: true,
             background_image: None,
             background_opacity: DEFAULT_TERMINAL_BACKGROUND_OPACITY,
             background_blur: 0,
             background_fit: BackgroundFit::Cover,
+            background_alignment: BackgroundAlignment::default(),
+            background_effect: None,
+            background_readability: 0.0,
+            background_pause_on_input: false,
+            background_parallax: false,
+            background_camera: None,
+            background_day_cycle: false,
+            system_backgrounds: SystemBackgroundSettings::default(),
+            background_max_width: None,
+            background_max_height: None,
+            background_max_fps: None,
             background_scope: BackgroundScope::Content,
             background_enabled_tabs: vec!["terminal".to_string(), "local_terminal".to_string()],
             semantic_coloring: false,
@@ -596,6 +734,7 @@ impl Default for TerminalSettings {
             highlight_rule_sets: Vec::new(),
             default_highlight_rule_set: None,
             in_band_transfer: InBandTransferSettings::default(),
+            xmodem_block_size: XmodemBlockSize::default(),
             graphics: TerminalGraphicsSettings::default(),
             unicode: TerminalUnicodeSettings::default(),
             extra: ExtraFields::new(),
@@ -609,6 +748,38 @@ mod tests {
 
     #[test]
     fn missing_terminal_fields_preserve_legacy_and_safe_defaults() {
+        let defaults: [(&str, bool, fn(&TerminalSettings) -> bool); 11] = [
+            ("smoothScroll", true, |settings| settings.smooth_scroll),
+            ("osc52ClipboardRead", false, |settings| {
+                settings.osc52_clipboard_read
+            }),
+            ("confirmBeforeClosingSsh", true, |settings| {
+                settings.confirm_before_closing_ssh
+            }),
+            ("openLinksWithModifier", true, |settings| {
+                settings.open_links_with_modifier
+            }),
+            ("detectFilePathsAsLinks", true, |settings| {
+                settings.detect_file_paths_as_links
+            }),
+            ("highlightTabOnNewOutput", true, |settings| {
+                settings.highlight_tab_on_new_output
+            }),
+            ("freeTypeCursorPositioning", false, |settings| {
+                settings.free_type_mode
+            }),
+            ("fontLigatures", false, |settings| settings.font_ligatures),
+            ("rightClickPaste", false, |settings| {
+                settings.right_click_paste
+            }),
+            ("semanticColoring", false, |settings| {
+                settings.semantic_coloring
+            }),
+            ("selectionHighlighting", false, |settings| {
+                settings.selection_highlighting
+            }),
+        ];
+
         let mut value = serde_json::to_value(TerminalSettings::default()).expect("settings value");
         for field in [
             "sessionLog",
@@ -618,19 +789,52 @@ mod tests {
             "backspaceSequence",
             "deleteSequence",
             "remoteShellIntegrationMode",
+            "xmodemBlockSize",
+            "semanticScheme",
         ] {
             value.as_object_mut().unwrap().remove(field);
         }
 
-        value["autosuggest"].as_object_mut().unwrap().remove("enabled");
+        for (field, _, _) in defaults {
+            value.as_object_mut().unwrap().remove(field);
+        }
+        for field in [
+            "currentDirectoryAwareness",
+            "projectTasks",
+            "quickBarEnabled",
+            "sshLatency",
+            "sshLatencyIntervalSecs",
+        ] {
+            value["commandBar"].as_object_mut().unwrap().remove(field);
+        }
+
+        value["autosuggest"]
+            .as_object_mut()
+            .unwrap()
+            .remove("enabled");
         let settings: TerminalSettings = serde_json::from_value(value).expect("terminal settings");
 
+        for (field, expected, read) in defaults {
+            assert_eq!(read(&settings), expected, "legacy {field} default");
+        }
+        assert_eq!(settings.semantic_scheme, TerminalSemanticScheme::Balanced);
+        assert!(settings.command_bar.current_directory_awareness);
+        assert!(settings.command_bar.project_tasks);
+        assert!(settings.command_bar.ssh_latency);
+        assert_eq!(settings.command_bar.ssh_latency_interval_secs, 10);
+        let mut saved_command_bar = serde_json::to_value(&settings.command_bar).unwrap();
+        saved_command_bar["sshLatency"] = serde_json::json!(false);
+        let disabled_latency: TerminalCommandBarSettings =
+            serde_json::from_value(saved_command_bar).unwrap();
+        assert!(!disabled_latency.ssh_latency);
+        assert!(!settings.command_bar.quick_bar_enabled);
+        assert_eq!(settings.command_bar.quick_bar_category, None);
         assert!(settings.autosuggest.enabled);
-        let disabled: TerminalAutosuggestSettings = serde_json::from_str(
-            r#"{"enabled":false,"localShellHistory":true}"#,
-        )
-        .unwrap();
+        let disabled: TerminalAutosuggestSettings =
+            serde_json::from_str(r#"{"enabled":false,"localShellHistory":true}"#).unwrap();
         assert!(!disabled.enabled);
+        assert!(!disabled.save_history);
+        assert_eq!(disabled.history_retention_days, 90);
         assert_eq!(settings.background_scope, BackgroundScope::Content);
         assert_eq!(
             settings.backspace_sequence,
@@ -642,6 +846,7 @@ mod tests {
             RemoteShellIntegrationMode::Ask
         );
         assert!(!settings.triggers.explicit_shell_enabled);
+        assert_eq!(settings.xmodem_block_size, XmodemBlockSize::Bytes128);
         assert!(settings.broadcast_groups.is_empty());
         assert!(!settings.session_log.automatic);
         assert!(!settings.session_log.include_control_sequences);
@@ -679,66 +884,6 @@ mod tests {
             serde_json::from_value(value).expect("deserialize terminal settings");
 
         assert_eq!(restored.broadcast_groups, settings.broadcast_groups);
-    }
-
-    #[test]
-    fn terminal_settings_restore_legacy_boolean_defaults() {
-        let defaults: [(&str, bool, fn(&TerminalSettings) -> bool); 11] = [
-            ("smoothScroll", true, |settings| settings.smooth_scroll),
-            ("osc52ClipboardRead", false, |settings| {
-                settings.osc52_clipboard_read
-            }),
-            ("confirmBeforeClosingSsh", true, |settings| {
-                settings.confirm_before_closing_ssh
-            }),
-            ("openLinksWithModifier", true, |settings| {
-                settings.open_links_with_modifier
-            }),
-            ("detectFilePathsAsLinks", true, |settings| {
-                settings.detect_file_paths_as_links
-            }),
-            ("highlightTabOnNewOutput", true, |settings| {
-                settings.highlight_tab_on_new_output
-            }),
-            ("freeTypeCursorPositioning", false, |settings| {
-                settings.free_type_mode
-            }),
-            ("fontLigatures", false, |settings| settings.font_ligatures),
-            ("rightClickPaste", false, |settings| {
-                settings.right_click_paste
-            }),
-            ("semanticColoring", false, |settings| {
-                settings.semantic_coloring
-            }),
-            ("selectionHighlighting", false, |settings| {
-                settings.selection_highlighting
-            }),
-        ];
-
-        for (field, expected, read) in defaults {
-            let mut value = serde_json::to_value(TerminalSettings::default()).unwrap();
-            value.as_object_mut().unwrap().remove(field);
-
-            let settings: TerminalSettings = serde_json::from_value(value).unwrap();
-            assert_eq!(read(&settings), expected, "legacy {field} default");
-        }
-    }
-
-    #[test]
-    fn terminal_semantic_scheme_defaults_and_serializes_stably() {
-        let mut value = serde_json::to_value(TerminalSettings::default()).unwrap();
-        value
-            .as_object_mut()
-            .unwrap()
-            .remove("semanticScheme");
-
-        let legacy: TerminalSettings = serde_json::from_value(value).unwrap();
-        assert_eq!(legacy.semantic_scheme, TerminalSemanticScheme::Balanced);
-
-        let mut conservative = TerminalSettings::default();
-        conservative.semantic_scheme = TerminalSemanticScheme::Conservative;
-        let value = serde_json::to_value(conservative).unwrap();
-        assert_eq!(value["semanticScheme"], serde_json::json!("conservative"));
     }
 
     #[test]
@@ -784,19 +929,38 @@ mod tests {
     #[test]
     fn terminal_settings_preserve_explicit_values_and_legacy_wire_names() {
         let mut settings = TerminalSettings::default();
+        settings.semantic_scheme = TerminalSemanticScheme::Conservative;
         settings.selection_highlighting = true;
         settings.free_type_mode = true;
         settings.backspace_sequence = TerminalBackspaceSequence::ControlH;
         settings.delete_sequence = TerminalDeleteSequence::Delete;
+        settings.set_right_click_action(TerminalRightClickAction::PasteWithoutMouseTracking);
 
         let value = serde_json::to_value(settings).expect("serialize terminal settings");
 
+        assert_eq!(value["semanticScheme"], serde_json::json!("conservative"));
         assert_eq!(value["backspaceSequence"], serde_json::json!("controlH"));
         assert_eq!(value["deleteSequence"], serde_json::json!("delete"));
         assert_eq!(value["selectionHighlighting"], serde_json::json!(true));
         assert_eq!(value["freeTypeCursorPositioning"], serde_json::json!(true));
         assert!(value.get("freeTypeMode").is_none());
+        assert_eq!(value["rightClickPaste"], true);
+        assert_eq!(value["rightClickPasteRespectsMouseTracking"], true);
+        let mut legacy = value.clone();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("rightClickPasteRespectsMouseTracking");
+        let legacy: TerminalSettings = serde_json::from_value(legacy).unwrap();
+        assert_eq!(
+            legacy.right_click_action(),
+            TerminalRightClickAction::PasteAlways
+        );
         let restored: TerminalSettings = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            restored.right_click_action(),
+            TerminalRightClickAction::PasteWithoutMouseTracking
+        );
         assert!(restored.selection_highlighting);
         assert!(restored.free_type_mode);
         assert_eq!(
@@ -804,26 +968,5 @@ mod tests {
             TerminalBackspaceSequence::ControlH
         );
         assert_eq!(restored.delete_sequence, TerminalDeleteSequence::Delete);
-    }
-
-    #[test]
-    fn command_bar_settings_restore_legacy_defaults() {
-        let defaults: [(&str, bool, fn(&TerminalCommandBarSettings) -> bool); 3] = [
-            (
-                "currentDirectoryAwareness",
-                true,
-                |settings| settings.current_directory_awareness,
-            ),
-            ("projectTasks", true, |settings| settings.project_tasks),
-            ("quickBarEnabled", false, |settings| settings.quick_bar_enabled),
-        ];
-
-        for (field, expected, read) in defaults {
-            let mut value = serde_json::to_value(TerminalCommandBarSettings::default()).unwrap();
-            value.as_object_mut().unwrap().remove(field);
-
-            let settings: TerminalCommandBarSettings = serde_json::from_value(value).unwrap();
-            assert_eq!(read(&settings), expected, "legacy {field} default");
-        }
     }
 }

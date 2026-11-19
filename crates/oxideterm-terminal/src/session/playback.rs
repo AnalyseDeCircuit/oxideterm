@@ -8,7 +8,7 @@ struct PlaybackTerminalSession {
     graphics_options: GraphicsOptions,
     graphics_ingress: GraphicsIngress,
     graphics: TerminalGraphicsState,
-    graphics_alt_screen_active: bool,
+    palette: TerminalPalette,
     shell_integration: TerminalShellIntegration,
     scrollback_lines: usize,
 }
@@ -42,7 +42,7 @@ impl PlaybackTerminalSession {
             graphics_options: graphics_options.clone(),
             graphics_ingress: GraphicsIngress::new(graphics_options),
             graphics: TerminalGraphicsState::default(),
-            graphics_alt_screen_active: false,
+            palette: TerminalPalette::default(),
             shell_integration: TerminalShellIntegration::default(),
             scrollback_lines,
         }
@@ -59,7 +59,6 @@ impl PlaybackTerminalSession {
         self.parser = Processor::new();
         self.graphics_ingress = GraphicsIngress::new(self.graphics_options.clone());
         self.graphics = TerminalGraphicsState::default();
-        self.graphics_alt_screen_active = false;
         self.shell_integration = TerminalShellIntegration::default();
         self.pending_events.clear();
         while self.event_rx.try_recv().is_ok() {}
@@ -70,6 +69,7 @@ impl PlaybackTerminalSession {
             return;
         }
         let mut term = self.term.lock();
+        self.graphics_ingress.attach_grid(term.graphics_events());
         let cursor = Cell::new(graphics_cursor_from_term(&term, self.size));
         self.graphics_ingress.advance_ordered(
             bytes,
@@ -81,11 +81,11 @@ impl PlaybackTerminalSession {
                         &terminal_bytes,
                         |event| self.pending_events.push(event),
                     );
-                    self.graphics
-                        .clear_for_alt_screen_transition(&term, &mut self.graphics_alt_screen_active);
                     cursor.set(graphics_cursor_from_term(&term, self.size));
                 }
                 TerminalGraphicsSegment::Event(event) => {
+                    apply_graphics_terminal_event(&mut term, &event);
+                    cursor.set(graphics_cursor_from_term(&term, self.size));
                     if let Some(response) = self.graphics.handle_event(event) {
                         let _ = response;
                     }
@@ -108,9 +108,13 @@ impl PlaybackTerminalSession {
                 AlacEvent::Bell => {
                     self.pending_events.push(TerminalEvent::Bell);
                 }
-                AlacEvent::Wakeup | AlacEvent::MouseCursorDirty => {
+                AlacEvent::Wakeup => {
                     self.pending_events.push(TerminalEvent::Wakeup);
                     changed = true;
+                }
+                AlacEvent::MouseCursorDirty => {
+                    // Scrolling and mouse-mode changes need repainting, not content invalidation.
+                    self.pending_events.push(TerminalEvent::Wakeup);
                 }
                 AlacEvent::CursorBlinkingChange => {
                     let blinking = self.term.lock().cursor_style().blinking;
@@ -119,7 +123,8 @@ impl PlaybackTerminalSession {
                     changed = true;
                 }
                 AlacEvent::ClipboardStore(_, text) => {
-                    self.pending_events.push(TerminalEvent::ClipboardStore(text));
+                    self.pending_events
+                        .push(TerminalEvent::ClipboardStore(text));
                 }
                 AlacEvent::ClipboardLoad(_format, callback) => {
                     self.pending_events
@@ -138,7 +143,21 @@ impl PlaybackTerminalSession {
         let term = self.term.lock();
         search_matches_from_term(&term, self.size.cols, query)
     }
+}
 
+#[cfg(test)]
+mod recording_capture_tests {
+    use super::*;
+
+    #[test]
+    fn playback_renders_without_creating_a_live_audit_session() {
+        let mut playback =
+            TerminalSession::recording_playback(20, 4, GraphicsOptions::default(), 100);
+        assert!(playback.audit_context().is_none());
+        playback.feed_recording_output(b"replayed output");
+        assert!(playback.buffer_text().contains("replayed output"));
+        assert!(playback.audit_context().is_none());
+    }
 }
 
 impl TerminalSessionBackend for PlaybackTerminalSession {
@@ -202,6 +221,15 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
         Ok(())
     }
 
+    fn set_palette(&mut self, palette: TerminalPalette) {
+        if self.palette == palette {
+            return;
+        }
+        self.palette = palette;
+        // Unchanged rows still hold colors resolved from the old palette.
+        self.term.lock().mark_fully_damaged();
+    }
+
     fn set_encoding(&mut self, _encoding: TerminalEncoding) {}
 
     fn feed_recording_output(&mut self, bytes: &[u8]) {
@@ -229,9 +257,13 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
         };
         let grid_changed = next.cols != self.size.cols || next.rows != self.size.rows;
         if grid_changed {
+            let mut term = self.term.lock();
+            term.resize(next);
             self.shell_integration
-                .reset_command_marks_for_grid_reflow(|event| self.pending_events.push(event));
-            self.term.lock().resize(next);
+                .reflow_command_marks(&term, |event| self.pending_events.push(event));
+            for event in self.graphics_ingress.synchronize_grid() {
+                self.graphics.handle_event(event);
+            }
         }
         self.size = next;
         Ok(())
@@ -252,6 +284,7 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
             &mut self.term.lock(),
             self.size,
             &self.graphics,
+            &self.palette,
             delta,
             previous,
         )
@@ -309,6 +342,19 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
         self.graphics.clear();
     }
 
+    fn history_capture(
+        &self,
+        alternate: bool,
+        screen: bool,
+        previous: Option<&crate::TerminalHistoryStamp>,
+        byte_limit: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<crate::TerminalHistoryCapture, crate::TerminalHistoryError> {
+        let term = self.term.clone();
+        let term = term.lock();
+        crate::history::freeze_history(&term, alternate, screen, previous, byte_limit, cancelled)
+    }
+
     fn buffer_text(&self) -> String {
         let term = self.term.lock();
         terminal_buffer_text_from_term(&term, self.size.cols)
@@ -316,21 +362,45 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
 
     fn snapshot(&self) -> TerminalSnapshot {
         let term = self.term.lock();
-        snapshot_from_term(&term, self.size, &self.graphics)
+        snapshot_from_term(&term, self.size, &self.graphics, &self.palette)
+    }
+
+    fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
+        let mut term = self.term.lock();
+        let snapshot = snapshot_from_term(&term, self.size, &self.graphics, &self.palette);
+        // Reset under the same lock so the stamped snapshot is an exact
+        // baseline and later output accumulates fresh damage.
+        term.reset_damage();
+        snapshot
     }
 
     fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
         let mut term = self.term.lock();
-        incremental_snapshot_from_term(&mut term, self.size, &self.graphics, previous)
+        incremental_snapshot_from_term(
+            &mut term,
+            self.size,
+            &self.graphics,
+            &self.palette,
+            previous,
+        )
     }
 
     fn snapshot_with_display_offset(
         &self,
         display_offset: usize,
         rows: usize,
+        previous: Option<&TerminalSnapshot>,
     ) -> TerminalSnapshot {
         let term = self.term.lock();
-        snapshot_from_term_with_display_offset(&term, self.size, &self.graphics, display_offset, rows)
+        snapshot_from_term_with_display_offset(
+            &term,
+            self.size,
+            &self.graphics,
+            &self.palette,
+            display_offset,
+            rows,
+            previous,
+        )
     }
 
     fn terminate_active_task(&mut self) -> Result<()> {

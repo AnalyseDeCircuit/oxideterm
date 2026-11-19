@@ -43,6 +43,12 @@ pub fn history_summary_from_manifest(manifest: &StructuredManifest) -> CloudSync
             .as_ref()
             .and_then(|entry| entry.record_count)
             .unwrap_or(0),
+        ble_profiles: manifest
+            .sections
+            .ble_profiles
+            .as_ref()
+            .and_then(|entry| entry.record_count)
+            .unwrap_or(0),
         telnet_profiles: manifest
             .sections
             .telnet_profiles
@@ -70,6 +76,160 @@ pub fn history_summary_from_manifest(manifest: &StructuredManifest) -> CloudSync
         has_app_settings: !manifest.sections.app_settings.is_empty(),
         plugin_settings_count: manifest.sections.plugin_settings.len(),
     }
+}
+
+pub fn reset_destination_state(state: &mut CloudSyncPersistedState) {
+    state.remote_exists = false;
+    state.last_sync_at = None;
+    state.last_upload_at = None;
+    state.last_check_at = None;
+    state.last_known_remote_revision = None;
+    state.last_known_remote_etag = None;
+    state.remote_format = None;
+    state.remote_updated_at = None;
+    state.remote_device_id = None;
+    state.remote_section_revisions = None;
+    state.last_synced_remote_sections = None;
+    state.last_synced_local_metadata = None;
+    state.last_synced_structured_state = None;
+    state.conflict_details = None;
+    state.auto_upload_blocked_by_conflict = false;
+    state.local_dirty = true;
+    state.local_dirty_sections = None;
+    state.status = CloudSyncStatus::Idle;
+    state.last_error = None;
+}
+
+pub fn finish_causal_sync_state(
+    state: &mut CloudSyncPersistedState,
+    outcome: &crate::operation::SyncOutcome,
+    now: String,
+) {
+    if let Some(settings) = &outcome.switched_settings {
+        state.settings = settings.clone();
+    }
+    if let Some(id) = &outcome.created_remote_id {
+        state.settings.git_repository = id.clone();
+    }
+    state.status = if outcome.cleanup_pending {
+        CloudSyncStatus::Error
+    } else if outcome.conflicts.is_empty() {
+        CloudSyncStatus::Idle
+    } else {
+        CloudSyncStatus::Conflict
+    };
+    state.last_error = outcome
+        .cleanup_pending
+        .then(|| "sync_cleanup_pending".into());
+    state.last_sync_at = Some(now.clone());
+    if outcome.published {
+        state.last_upload_at = Some(now);
+    }
+    state.remote_format = Some("oxide-sync-v3".into());
+    state.remote_exists = outcome.downloaded || outcome.publication.is_some();
+    state.last_known_remote_revision = outcome.publication.as_ref().map(|id| id.path());
+    state.remote_device_id = outcome.publication.as_ref().map(|id| id.writer.to_string());
+    state.remote_updated_at = state.last_upload_at.clone();
+    state.last_known_remote_etag = None;
+    state.remote_section_revisions = None;
+    state.last_synced_remote_sections = None;
+    state.conflict_details = None;
+    state.auto_upload_blocked_by_conflict = !outcome.conflicts.is_empty();
+    let summary = {
+        let local = &outcome.local_snapshot;
+        state.last_synced_local_metadata = Some(local.metadata.clone());
+        let scope = &local.scope;
+        let plugin_ids = local
+            .metadata
+            .plugin_settings_revisions
+            .keys()
+            .filter(|id| {
+                scope.sync_plugin_settings
+                    && scope.plugin_ids.as_ref().is_none_or(|ids| ids.contains(id))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let selection = StructuredApplySelection {
+            connections: scope.sync_connections,
+            forwards: scope.sync_forwards,
+            quick_commands: scope.sync_quick_commands,
+            serial_profiles: scope.sync_serial_profiles,
+            ble_profiles: scope.sync_ble_profiles,
+            telnet_profiles: scope.sync_telnet_profiles,
+            mosh_profiles: scope.sync_mosh_profiles,
+            remote_desktop_profiles: scope.sync_remote_desktop_profiles,
+            sensitive_credentials: scope.sync_sensitive_credentials,
+            app_settings_sections: if scope.sync_app_settings {
+                scope.app_settings_sections.clone()
+            } else {
+                Vec::new()
+            },
+            plugin_ids: plugin_ids.clone(),
+        };
+        state.last_synced_structured_state = Some(merge_structured_baseline(
+            state.last_synced_structured_state.as_ref(),
+            &local.dirty.current_state,
+            &selection,
+        ));
+        CloudSyncHistorySummary {
+            connections: if scope.sync_connections {
+                local.connections_record_count
+            } else {
+                0
+            },
+            forwards: if scope.sync_forwards {
+                local.forwards_record_count
+            } else {
+                0
+            },
+            quick_commands: if scope.sync_quick_commands {
+                local.quick_commands_record_count
+            } else {
+                0
+            },
+            serial_profiles: if scope.sync_serial_profiles {
+                local.serial_profiles_record_count
+            } else {
+                0
+            },
+            ble_profiles: if scope.sync_ble_profiles {
+                local.ble_profiles_record_count
+            } else {
+                0
+            },
+            telnet_profiles: if scope.sync_telnet_profiles {
+                local.telnet_profiles_record_count
+            } else {
+                0
+            },
+            mosh_profiles: if scope.sync_mosh_profiles {
+                local.mosh_profiles_record_count
+            } else {
+                0
+            },
+            remote_desktop_profiles: if scope.sync_remote_desktop_profiles {
+                local.remote_desktop_profiles_record_count
+            } else {
+                0
+            },
+            sensitive_credentials: if scope.sync_sensitive_credentials {
+                local.sensitive_credentials_record_count
+            } else {
+                0
+            },
+            has_app_settings: local.scope.sync_app_settings,
+            plugin_settings_count: plugin_ids.len(),
+        }
+    };
+    state.local_dirty = !outcome.conflicts.is_empty() || outcome.publication_pending;
+    state.local_dirty_sections = None;
+    state.append_history(CloudSyncHistoryEntry::new(
+        if outcome.downloaded { "pull" } else { "sync" },
+        summary,
+        !outcome.cleanup_pending,
+        state.last_error.clone(),
+        state.last_known_remote_revision.clone(),
+    ));
 }
 
 pub fn finish_upload_state(state: &mut CloudSyncPersistedState, outcome: &UploadOutcome) -> String {
@@ -116,6 +276,7 @@ pub fn structured_apply_covers_full_remote(
         && (manifest.sections.forwards.is_none() || selection.forwards)
         && (manifest.sections.quick_commands.is_none() || selection.quick_commands)
         && (manifest.sections.serial_profiles.is_none() || selection.serial_profiles)
+        && (manifest.sections.ble_profiles.is_none() || selection.ble_profiles)
         && (manifest.sections.telnet_profiles.is_none() || selection.telnet_profiles)
         && (manifest.sections.mosh_profiles.is_none() || selection.mosh_profiles)
         && (manifest.sections.remote_desktop_profiles.is_none()
@@ -151,6 +312,9 @@ pub fn merge_structured_remote_baseline(
     }
     if selection.serial_profiles {
         merged.serial_profiles = next.serial_profiles.clone();
+    }
+    if selection.ble_profiles {
+        merged.ble_profiles = next.ble_profiles.clone();
     }
     if selection.telnet_profiles {
         merged.telnet_profiles = next.telnet_profiles.clone();
@@ -358,6 +522,7 @@ mod tests {
             forwards: None,
             quick_commands: None,
             serial_profiles: None,
+            ble_profiles: None,
             telnet_profiles: None,
             mosh_profiles: None,
             remote_desktop_profiles: None,
@@ -451,6 +616,7 @@ mod tests {
             forwards: None,
             quick_commands: None,
             serial_profiles: None,
+            ble_profiles: None,
             telnet_profiles: None,
             mosh_profiles: None,
             remote_desktop_profiles: None,
@@ -477,6 +643,7 @@ mod tests {
                 forwards: None,
                 quick_commands_applied: 0,
                 serial_profiles_applied: 0,
+                ble_profiles_applied: 0,
                 telnet_profiles_applied: 0,
                 mosh_profiles_applied: 0,
                 remote_desktop_profiles_applied: 0,
@@ -492,6 +659,7 @@ mod tests {
                 forwards: false,
                 quick_commands: false,
                 serial_profiles: false,
+                ble_profiles: false,
                 telnet_profiles: false,
                 mosh_profiles: false,
                 remote_desktop_profiles: false,

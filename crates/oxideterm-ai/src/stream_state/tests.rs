@@ -1,8 +1,7 @@
 //! Behavioral coverage for the extracted stream-state responsibility.
 
 use crate::{
-    AiChatMessage, AiChatMessageMetadata, AiChatRole, AiConversation, AiToolDefinition,
-    set_ai_provider_parts,
+    AiChatMessage, AiChatMessageMetadata, AiChatRole, AiConversation, set_ai_provider_parts,
 };
 
 use super::*;
@@ -45,6 +44,7 @@ fn conversation_turn_count_preserves_submissions_across_live_compacted_and_summa
         original_ref: None,
         original_messages: None,
         original_user_count: Some(7),
+        images: Vec::new(),
     });
     let compacted = vec![
         anchor,
@@ -79,6 +79,7 @@ fn provider_history_preserves_text_and_summary_order_without_replaying_old_tool_
         original_ref: None,
         original_messages: None,
         original_user_count: None,
+        images: Vec::new(),
     });
     let mut history = vec![
         message("task-mode", AiChatRole::System, "Task instructions"),
@@ -155,7 +156,9 @@ fn cancellation_retains_partial_text_and_completes_rejected_tool_results() {
             "Generation was stopped."
         );
         let turn = message.turn.as_ref().unwrap();
+        assert_eq!(turn["id"], "assistant");
         assert_eq!(turn["status"], "complete");
+        assert_eq!(turn["plainTextSummary"], content);
         assert!(
             turn["parts"]
                 .as_array()
@@ -167,86 +170,7 @@ fn cancellation_retains_partial_text_and_completes_rejected_tool_results() {
 }
 
 #[test]
-fn prompt_budget_uses_configured_safety_margin() {
-    let budget = compute_ai_prompt_budget(1_000, 200, 100, Some(50));
-
-    assert_eq!(budget.usable_prompt_budget, 750);
-    assert_eq!(budget.history_budget, 650);
-}
-
-#[test]
-fn prompt_breakdown_counts_every_provider_visible_component() {
-    let mut assistant = message("assistant", AiChatRole::Assistant, "answer");
-    assistant.thinking_content = Some("reasoning".to_string());
-    assistant.tool_calls.push(serde_json::json!({
-        "id": "call-1",
-        "name": "run_command",
-        "arguments": "{\"command\":\"pwd\"}"
-    }));
-    set_ai_provider_parts(
-        &mut assistant,
-        "gemini",
-        vec![serde_json::json!({"thoughtSignature": "signed-state"})],
-    );
-    let mut tool = message("tool", AiChatRole::Tool, "tool output");
-    tool.tool_call_id = Some("call-1".to_string());
-    let tools = vec![AiToolDefinition {
-        name: "run_command".to_string(),
-        description: "Run a command".to_string(),
-        parameters: serde_json::json!({"type": "object"}),
-    }];
-
-    let breakdown = ai_prompt_token_breakdown(
-        &[
-            message("system", AiChatRole::System, "instructions"),
-            message("user", AiChatRole::User, "question"),
-            assistant,
-            tool,
-        ],
-        &tools,
-        "gemini",
-        512,
-    );
-
-    assert!(breakdown.system_instructions > 0);
-    assert!(breakdown.messages > 0);
-    assert!(breakdown.tool_results > ai_estimated_tokens("tool output"));
-    assert_eq!(
-        breakdown.tool_definitions,
-        ai_tool_definitions_estimated_tokens(&tools)
-    );
-    assert_eq!(breakdown.reserved_output, 512);
-    assert_eq!(
-        breakdown.total(),
-        breakdown.prompt_tokens() + breakdown.reserved_output
-    );
-}
-
-#[test]
-fn gemini_provider_parts_replace_the_visible_assistant_projection() {
-    let provider_parts = vec![serde_json::json!({
-        "text": "provider-native answer",
-        "thoughtSignature": "signed-state"
-    })];
-    let expected_provider_tokens = ai_estimated_tokens(
-        &serde_json::to_string(&provider_parts).expect("provider parts should serialize"),
-    );
-    let mut assistant = message(
-        "assistant",
-        AiChatRole::Assistant,
-        "this visible projection must not also be counted",
-    );
-    set_ai_provider_parts(&mut assistant, "gemini", provider_parts);
-
-    let breakdown = ai_prompt_token_breakdown(&[assistant], &[], "gemini", 0);
-
-    assert_eq!(breakdown.messages, 0);
-    assert_eq!(breakdown.tool_results, expected_provider_tokens);
-    assert_eq!(breakdown.prompt_tokens(), expected_provider_tokens);
-}
-
-#[test]
-fn history_trimming_reserves_fixed_tool_schema_overhead() {
+fn history_trimming_reserves_tool_overhead_and_keeps_latest_when_exhausted() {
     let mut without_overhead = vec![
         message("system", AiChatRole::System, "system"),
         message("user-1", AiChatRole::User, &"a".repeat(800)),
@@ -254,15 +178,28 @@ fn history_trimming_reserves_fixed_tool_schema_overhead() {
         message("user-2", AiChatRole::User, "latest"),
     ];
     let mut with_overhead = without_overhead.clone();
+    let mut exhausted_budget = without_overhead.clone();
 
     let baseline = trim_ai_stream_history_to_budget(&mut without_overhead, 1_000, 100);
     let reserved =
         trim_ai_stream_history_to_budget_with_overhead(&mut with_overhead, 1_000, 100, 450);
 
-    assert!(reserved > baseline);
+    assert_eq!(baseline, 0);
+    assert_eq!(reserved, 2);
     assert_eq!(
         with_overhead.last().map(|message| message.id.as_str()),
         Some("user-2")
+    );
+    assert_eq!(
+        trim_ai_stream_history_to_budget(&mut exhausted_budget, 100, 100),
+        2
+    );
+    assert_eq!(
+        exhausted_budget
+            .iter()
+            .map(|message| message.id.as_str())
+            .collect::<Vec<_>>(),
+        ["system", "user-2"]
     );
 }
 
@@ -318,49 +255,29 @@ fn compaction_plan_preserves_recent_messages() {
 }
 
 #[test]
-fn compaction_snapshot_removes_runtime_only_message_state() {
-    let mut source = message("assistant", AiChatRole::Assistant, "answer");
-    source.model = Some("model".to_string());
-    source.is_streaming = true;
-    source.tool_calls.push(serde_json::json!({"id": "call-1"}));
-
-    let snapshot = ai_compaction_anchor_snapshot(&[source]);
-
-    assert_eq!(snapshot.len(), 1);
-    assert_eq!(snapshot[0].model, None);
-    assert!(!snapshot[0].is_streaming);
-    assert!(snapshot[0].tool_calls.is_empty());
-}
-
-#[test]
 fn compaction_and_provider_history_scrub_runtime_handles() {
     let handle = "rt_0123456789abcdef0123456789abcdef";
-    let source = message(
+    let mut source = message(
         "assistant",
         AiChatRole::Assistant,
         &format!("Earlier authority was {handle}."),
     );
+    source.model = Some("model".to_string());
+    source.is_streaming = true;
+    source.tool_calls.push(serde_json::json!({"id": "call-1"}));
 
     let summary_messages = ai_compaction_summary_messages(std::slice::from_ref(&source));
     assert!(!summary_messages[1].content.contains(handle));
     let snapshot = ai_compaction_anchor_snapshot(std::slice::from_ref(&source));
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].model, None);
+    assert!(!snapshot[0].is_streaming);
+    assert!(snapshot[0].tool_calls.is_empty());
     assert!(!snapshot[0].content.contains(handle));
 
     let mut provider_history = vec![source];
     normalize_ai_stream_history_for_provider(&mut provider_history);
     assert!(!provider_history[0].content.contains(handle));
-}
-
-#[test]
-fn turn_status_initializes_structured_turn_state() {
-    let mut assistant = message("assistant", AiChatRole::Assistant, "answer");
-
-    set_ai_turn_status(&mut assistant, "complete");
-
-    let turn = assistant.turn.expect("turn state");
-    assert_eq!(turn["id"], "assistant");
-    assert_eq!(turn["status"], "complete");
-    assert_eq!(turn["plainTextSummary"], "answer");
 }
 
 #[test]

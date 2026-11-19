@@ -58,10 +58,21 @@ impl TerminalPane {
         source: TerminalCommandMarkDetectionSource,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        self.begin_command_mark_with_parent(command, source, None, cx)
+    }
+
+    pub fn begin_command_mark_with_parent(
+        &mut self,
+        command: &str,
+        source: TerminalCommandMarkDetectionSource,
+        parent_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let command = command.trim();
         if command.is_empty()
             || (!self.settings.command_marks_enabled
-                && source != TerminalCommandMarkDetectionSource::Ai)
+                && source != TerminalCommandMarkDetectionSource::Ai
+                && !self.command_fact_ledger.audit_enabled())
         {
             return None;
         }
@@ -90,6 +101,8 @@ impl TerminalPane {
             start_line,
             command_line,
             command_line_clipped: false,
+            output_start: None,
+            output_end: None,
             end_line: None,
             is_closed: false,
             closed_by: None,
@@ -104,6 +117,22 @@ impl TerminalPane {
             finished_at: None,
         };
         let command_id = mark.command_id.clone();
+        // Retain only the current AI command's prompt, independently of the exit ledger.
+        self.ai_command_prompt = if source == TerminalCommandMarkDetectionSource::Ai {
+            let live = self.terminal.lock().snapshot_with_display_offset(0, self.snapshot.rows, Some(&self.snapshot));
+            Some(AiCommandPrompt {
+                command_id: command_id.clone(),
+                start_line: live.scrollback_lines.saturating_add(live.cursor_row),
+                prompt: ai_idle_prompt(&live),
+            })
+        } else {
+            None
+        };
+        let mut audit = self.terminal.lock().audit_context();
+        if let (Some(context), Some(parent_id)) = (&mut audit, parent_id) {
+            context.parent_id = Some(parent_id.to_string());
+        }
+        self.command_fact_ledger.set_audit_context(audit);
         self.command_fact_ledger.create_from_mark(&mark);
         self.command_marks.push(mark);
         self.command_marks_render_cache_dirty = true;
@@ -154,14 +183,11 @@ impl TerminalPane {
 
     pub(crate) fn absolute_line_for_position(&self, position: Point<Pixels>) -> usize {
         let point = self.terminal_point_for_position(position);
-        self.snapshot
-            .scrollback_lines
-            .saturating_add(point.row)
-            .saturating_sub(self.snapshot.display_offset)
+        self.displayed_absolute_line(point.row)
     }
 
     pub(crate) fn command_mark_id_at_absolute_line(&self, absolute_line: usize) -> Option<String> {
-        if !self.settings.command_marks_enabled {
+        if !self.command_actions_available(self.render_mode) {
             return None;
         }
         self.command_marks
@@ -196,7 +222,7 @@ impl TerminalPane {
         &self,
         absolute_line: usize,
     ) -> Option<String> {
-        if !self.settings.command_marks_enabled {
+        if !self.command_actions_available(self.render_mode) {
             return None;
         }
         self.command_marks
@@ -210,7 +236,7 @@ impl TerminalPane {
         &self,
         absolute_line: usize,
     ) -> Option<String> {
-        if !self.settings.command_marks_enabled {
+        if !self.command_actions_available(self.render_mode) {
             return None;
         }
         self.command_marks
@@ -283,11 +309,11 @@ impl TerminalPane {
     fn scroll_to_absolute_line(&mut self, absolute_line: usize, cx: &mut Context<Self>) {
         let desired_row = (self.snapshot.rows / 3).max(1);
         let target_offset = self
-            .snapshot
-            .scrollback_lines
+            .visible_scroll_history()
             .saturating_add(desired_row)
-            .saturating_sub(absolute_line)
-            .min(self.snapshot.scrollback_lines);
+            .saturating_sub(self.command_folding.visible_line(absolute_line))
+            .min(self.visible_scroll_history());
+        let target_offset = self.physical_scroll_offset(target_offset);
         let snapshot = {
             let mut terminal = self.terminal.lock();
             terminal.scroll_to_display_offset(target_offset);
@@ -343,13 +369,6 @@ impl TerminalPane {
         self.clear_visual_command_marks();
     }
 
-    pub(crate) fn reset_command_marks_while_awaiting_backend_reset(&mut self) {
-        self.close_open_command_marks_for_terminal_reset();
-        // Preserve shell-to-frontend aliases until the backend's ordered
-        // Closed -> Reset events finish updating the durable fact ledger.
-        self.clear_visual_command_mark_ranges();
-    }
-
     fn close_open_command_marks_for_terminal_reset(&mut self) {
         let now = now_millis();
         let fallback_end_line = self.absolute_cursor_line();
@@ -378,6 +397,8 @@ impl TerminalPane {
     }
 
     fn clear_visual_command_mark_ranges(&mut self) {
+        self.command_reflow_pending = false;
+        self.command_folding = command_folding::CommandFolding::default();
         self.command_marks.clear();
         self.command_marks_render_cache_dirty = true;
         self.selected_command_mark_id = None;
@@ -438,6 +459,7 @@ impl TerminalPane {
                     .any(|mark| &mark.command_id == hovered)
             });
         self.command_marks.drain(..remove_count);
+        self.prune_command_mark_aliases();
         self.command_marks_render_cache_dirty = true;
         if removed_selected {
             self.selected_command_mark_id = None;
@@ -447,6 +469,59 @@ impl TerminalPane {
         }
     }
 
+}
+impl TerminalPane {
+    fn prune_command_mark_aliases(&mut self) {
+        let retained: HashSet<&str> = self.command_marks
+            .iter().map(|mark| mark.command_id.as_str()).collect();
+        self.command_mark_id_aliases
+            .retain(|_, id| retained.contains(id.as_str()));
+    }
+
+    fn apply_reflowed_command_marks(
+        &mut self,
+        cols: usize,
+        rows: usize,
+        mut marks: Vec<TerminalCommandMark>,
+    ) {
+        let submitted_by: HashMap<&str, _> = self.command_marks
+            .iter().map(|mark| (mark.command_id.as_str(), mark.submitted_by)).collect();
+        for mark in &mut marks {
+            if let Some(id) = self.command_mark_id_aliases.get(&mark.command_id) {
+                mark.command_id = id.clone();
+            }
+            if let Some(source) = submitted_by.get(mark.command_id.as_str()) {
+                mark.submitted_by = *source;
+            }
+        }
+        // Heuristic ranges have no terminal anchors. Preserve their durable facts
+        // while retiring only the visual coordinates that cannot be rebased.
+        let retained: HashSet<&str> = marks.iter().map(|mark| mark.command_id.as_str()).collect();
+        for old in &mut self.command_marks {
+            if !old.is_closed && !retained.contains(old.command_id.as_str()) {
+                old.is_closed = true;
+                old.stale = true;
+                old.closed_by = Some(TerminalCommandMarkClosedBy::TerminalReset);
+                old.output_confidence = TerminalCommandMarkConfidence::Unknown;
+                old.finished_at = Some(now_millis());
+                self.command_fact_ledger.close_from_mark(old);
+            }
+        }
+        self.command_fact_ledger.reflow_visual_ranges(&marks);
+        if let Some(prompt) = &mut self.ai_command_prompt
+            && let Some(mark) = marks.iter().find(|mark| mark.command_id == prompt.command_id)
+        {
+            prompt.start_line = mark.command_line;
+        }
+        self.command_marks = marks;
+        self.command_reflow_pending = self.last_pty_resize
+            .is_some_and(|(expected_cols, expected_rows, _, _)| {
+                (cols, rows) != (expected_cols, expected_rows)
+            });
+        self.command_marks_render_cache_dirty = true;
+        self.snapshot_dirty = true;
+        self.clear_smooth_scroll_remainder();
+    }
 }
 fn now_millis() -> u64 {
     SystemTime::now()
@@ -472,6 +547,7 @@ fn command_mark_confidence(
             TerminalCommandMarkConfidence::Low
         }
         TerminalCommandMarkDetectionSource::CommandBar
+        | TerminalCommandMarkDetectionSource::QuickCommand
         | TerminalCommandMarkDetectionSource::Ai
         | TerminalCommandMarkDetectionSource::Broadcast
         | TerminalCommandMarkDetectionSource::ShellIntegration => {
@@ -553,11 +629,16 @@ struct TerminalInputTracker {
     value: String,
     cursor_index: usize,
     untracked: bool,
+    screen_recovery_allowed: bool,
+    recovered_from_screen: bool,
+    recovered_input_edited: bool,
 }
 
 impl TerminalInputTracker {
     fn tracked_state(&self) -> Option<TerminalAutosuggestInputState> {
-        (!self.untracked).then(|| self.state())
+        // Screen recovery is for suggestions; other editing and submission consumers
+        // still require a line reconstructed entirely from observed user input.
+        (!self.untracked && !self.recovered_from_screen).then(|| self.state())
     }
 
     fn state(&self) -> TerminalAutosuggestInputState {
@@ -569,6 +650,9 @@ impl TerminalInputTracker {
     }
 
     fn apply_bytes(&mut self, bytes: &[u8]) -> Option<String> {
+        if self.recovered_from_screen && !bytes.is_empty() {
+            self.recovered_input_edited = true;
+        }
         let data = String::from_utf8_lossy(bytes);
         if data.contains("\u{1b}[200~") || data.contains("\u{1b}[201~") {
             self.invalidate();
@@ -583,12 +667,17 @@ impl TerminalInputTracker {
             // History/completion is rendered by the shell, not echoed from these
             // bytes. Do not record search terms or subsequent edits as a command.
             if self.untracked && !matches!(ch, '\r' | '\n' | '\u{3}') {
+                if matches!(ch, '\u{12}' | '\u{13}' | '\t')
+                    || (ch == '\u{1b}' && !history_arrow_sequence(&chars[index..]))
+                {
+                    self.screen_recovery_allowed = false;
+                }
                 index += 1;
                 continue;
             }
             match ch {
                 '\r' | '\n' => {
-                    if !self.value.trim().is_empty() {
+                    if !self.recovered_from_screen && !self.value.trim().is_empty() {
                         completed_command = Some(self.value.clone());
                     }
                     self.reset();
@@ -598,7 +687,12 @@ impl TerminalInputTracker {
                     self.reset();
                     index += 1;
                 }
-                '\u{12}' | '\u{13}' | '\u{10}' | '\u{e}' | '\t' => {
+                '\u{10}' | '\u{e}' => {
+                    self.invalidate();
+                    self.screen_recovery_allowed = true;
+                    index += 1;
+                }
+                '\u{12}' | '\u{13}' | '\t' => {
                     self.invalidate();
                     index += 1;
                 }
@@ -624,6 +718,12 @@ impl TerminalInputTracker {
                     index += 1;
                 }
                 '\u{1b}' => {
+                    if history_arrow_sequence(&chars[index..]) {
+                        self.invalidate();
+                        self.screen_recovery_allowed = true;
+                        index += 3;
+                        continue;
+                    }
                     let consumed = self.apply_escape_sequence(&chars[index..]);
                     if consumed > 0 {
                         index += consumed;
@@ -646,6 +746,16 @@ impl TerminalInputTracker {
         zeroize::Zeroize::zeroize(&mut self.value);
         self.cursor_index = 0;
         self.untracked = false;
+        self.screen_recovery_allowed = false;
+        self.recovered_from_screen = false;
+        self.recovered_input_edited = false;
+    }
+
+    fn recover(&mut self, value: zeroize::Zeroizing<String>) {
+        self.reset();
+        self.value.push_str(&value);
+        self.cursor_index = self.value.len();
+        self.recovered_from_screen = true;
     }
 
     fn invalidate(&mut self) {
@@ -716,6 +826,10 @@ impl TerminalInputTracker {
         }
         0
     }
+}
+
+fn history_arrow_sequence(chars: &[char]) -> bool {
+    matches!(chars, ['\u{1b}', '[' | 'O', 'A' | 'B', ..])
 }
 
 fn starts_with_chars(chars: &[char], prefix: &[char]) -> bool {
@@ -1010,6 +1124,9 @@ fn input_tracker_handles_submission_editing_state_and_reset_sequences() {
         assert!(tracker.state().value.is_empty());
         assert_eq!(tracker.apply_bytes(b" edited\r"), None);
         assert_eq!(tracker.apply_bytes(b"pwd\r"), Some("pwd".into()));
+        tracker.recover(zeroize::Zeroizing::new("echo recalled".into()));
+        assert!(tracker.tracked_state().is_none());
+        assert_eq!(tracker.apply_bytes(b" edited\r"), None);
     }
 
     #[test]
@@ -1058,5 +1175,108 @@ fn input_tracker_handles_submission_editing_state_and_reset_sequences() {
         assert!(command_mark_allows_cwd_fallback(Some(0)));
         assert!(!command_mark_allows_cwd_fallback(Some(1)));
         assert!(!command_mark_allows_cwd_fallback(Some(127)));
+    }
+}
+
+// A returned prompt is evidence that input is available, not an exit status.
+struct AiCommandPrompt {
+    command_id: String,
+    start_line: usize,
+    prompt: Option<zeroize::Zeroizing<String>>,
+}
+
+impl AiCommandPrompt {
+    fn returned(&self, snapshot: &TerminalSnapshot, quiet: Duration, blocked: bool) -> bool {
+        if blocked || quiet < Duration::from_millis(750) {
+            return false;
+        }
+        let line = snapshot
+            .scrollback_lines
+            .saturating_add(snapshot.cursor_row);
+        if line <= self.start_line {
+            return false;
+        }
+        let Some(expected) = self.prompt.as_deref() else {
+            return false;
+        };
+        let Some(current) = ai_idle_prompt(snapshot) else {
+            return false;
+        };
+        if expected.as_str() == current.as_str() {
+            return true;
+        }
+        // A directory change may change PS1; require the same user/host and terminator.
+        fn identity(prompt: &str) -> Option<(&str, char)> {
+            let (host, _) = prompt.split_once(':')?;
+            if !host.contains('@') || host.chars().any(char::is_whitespace) {
+                return None;
+            }
+            let suffix = prompt.chars().last()?;
+            matches!(suffix, '$' | '#').then_some((host, suffix))
+        }
+        identity(expected).is_some_and(|id| Some(id) == identity(&current))
+    }
+}
+
+fn ai_idle_prompt(snapshot: &TerminalSnapshot) -> Option<zeroize::Zeroizing<String>> {
+    if snapshot.display_offset != 0 || snapshot.cursor_col == 0 {
+        return None;
+    }
+    let row = snapshot.lines.get(snapshot.cursor_row)?;
+    if row
+        .cells
+        .iter()
+        .skip(snapshot.cursor_col)
+        .any(|cell| !cell.ch.is_whitespace())
+    {
+        return None;
+    }
+    let mut text = zeroize::Zeroizing::new(String::new());
+    for cell in row.cells.iter().take(snapshot.cursor_col) {
+        text.push(cell.ch);
+        text.push_str(cell.zerowidth());
+    }
+    let len = text.trim_end().len();
+    text.truncate(len);
+    // Do not mistake continuation prompts or credential/menu questions for a shell.
+    if text.is_empty()
+        || text.as_str() == ">"
+        || text.len() > 512
+        || !text.ends_with(['$', '#', '%', '>', '❯', '➜', 'λ', '›', '»'])
+    {
+        return None;
+    }
+    Some(text)
+}
+
+impl TerminalPane {
+    pub fn ai_command_prompt_returned(&self, command_id: &str) -> bool {
+        let Some(prompt) = self
+            .ai_command_prompt
+            .as_ref()
+            .filter(|prompt| prompt.command_id == command_id)
+        else {
+            return false;
+        };
+        let blocked = self.ai_waiting_for_secret()
+            || self.ai_screen_is_alternate_buffer()
+            || !self.ai_accepts_input();
+        // Rendering may defer its snapshot while the pane is hidden; observe the live emulator.
+        prompt.returned(
+            &self
+                .terminal
+                .lock()
+                .snapshot_with_display_offset(0, self.snapshot.rows, Some(&self.snapshot)),
+            self.last_terminal_activity.elapsed(),
+            blocked,
+        )
+    }
+
+    pub fn ai_command_input_pending(&self) -> bool {
+        self.ai_command_prompt.as_ref().is_some_and(|prompt| {
+            self.ai_command_status(&prompt.command_id)
+                == Some(crate::TerminalCommandFactStatus::Open)
+                && !self.ai_command_prompt_returned(&prompt.command_id)
+        })
     }
 }

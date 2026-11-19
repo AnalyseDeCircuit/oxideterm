@@ -77,8 +77,51 @@ impl ConnectionStore {
         global_proxy: Option<&'a SavedUpstreamProxyConfig>,
     ) -> Vec<CredentialBinding<'a>> {
         let mut bindings = Vec::new();
+        for profile in &self.data.plugin_profiles {
+            for (field, reference) in &profile.credential_refs {
+                bindings.push(CredentialBinding {
+                    target: CredentialTarget {
+                        owner: CredentialOwner::PluginConnection(profile.id.clone()),
+                        slot: CredentialSlot::PluginField(field.clone()),
+                        identity: profile.credential_identity(),
+                    },
+                    reference: reference.as_deref(),
+                    plaintext: None,
+                });
+            }
+        }
+        for credential in &self.data.totp_credentials {
+            bindings.push(CredentialBinding {
+                target: CredentialTarget {
+                    owner: CredentialOwner::Totp(credential.id.clone()),
+                    slot: CredentialSlot::Primary,
+                    identity: credential.secret_revision.clone(),
+                },
+                reference: (!credential.secret_reference.is_empty())
+                    .then_some(credential.secret_reference.as_str()),
+                plaintext: None,
+            });
+        }
         for profile in &self.data.connections {
             let owner = CredentialOwner::Connection(profile.id.clone());
+            bindings.extend(auth_binding(
+                owner.clone(),
+                CredentialSlot::Primary,
+                &profile.host,
+                profile.port,
+                &profile.username,
+                &profile.auth,
+            ));
+            for (index, hop) in profile.proxy_chain.iter().enumerate() {
+                bindings.extend(auth_binding(
+                    owner.clone(),
+                    CredentialSlot::Hop(index),
+                    &hop.host,
+                    hop.port,
+                    &hop.username,
+                    &hop.auth,
+                ));
+            }
             if let SavedUpstreamProxyPolicy::Custom { proxy } = &profile.upstream_proxy {
                 bindings.extend(proxy_binding(owner, CredentialSlot::UpstreamProxy, proxy));
             }
@@ -229,17 +272,42 @@ impl ConnectionStore {
         selection: &CredentialSyncSelection,
         global_proxy: Option<&SavedUpstreamProxyConfig>,
     ) -> Result<Vec<EncryptedPortableSecret>> {
+        self.export_sync_credentials_inner(selection, global_proxy, false)
+    }
+
+    pub fn export_sync_credentials(
+        &self,
+        selection: &CredentialSyncSelection,
+        global_proxy: Option<&SavedUpstreamProxyConfig>,
+    ) -> Result<Vec<EncryptedPortableSecret>> {
+        self.export_sync_credentials_inner(selection, global_proxy, true)
+    }
+
+    fn export_sync_credentials_inner(
+        &self,
+        selection: &CredentialSyncSelection,
+        global_proxy: Option<&SavedUpstreamProxyConfig>,
+        include_ssh: bool,
+    ) -> Result<Vec<EncryptedPortableSecret>> {
         let mut result = Vec::new();
         for binding in self.credential_bindings(global_proxy) {
-            if !selection.contains(&binding.target.owner) {
+            if !include_ssh
+                && matches!(binding.target.owner, CredentialOwner::Connection(_))
+                && binding.target.slot != CredentialSlot::UpstreamProxy
+            {
+                continue;
+            }
+            if !self.credential_selected(selection, &binding.target.owner) {
                 continue;
             }
             let secret = if let Some(reference) = binding.reference {
-                Some(
-                    self.keychain
-                        .get(reference)
-                        .context("failed to read selected credential from protected storage")?,
-                )
+                let secret = if matches!(binding.target.owner, CredentialOwner::PluginConnection(_))
+                {
+                    self.keychain.get_preserving_multiline(reference)
+                } else {
+                    self.keychain.get(reference)
+                };
+                Some(secret.context("failed to read selected credential from protected storage")?)
             } else {
                 binding.plaintext.cloned()
             };

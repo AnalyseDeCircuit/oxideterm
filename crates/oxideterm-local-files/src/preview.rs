@@ -6,6 +6,7 @@ use std::{
 use crate::{LocalPreview, LocalPreviewChunk, LocalPreviewMetadata, list_local_archive_contents};
 
 pub const MAX_PREVIEW_SIZE: u64 = 10 * 1024 * 1024;
+const MAX_PDF_PREVIEW_SIZE: u64 = 100 * 1024 * 1024;
 pub const STREAM_PREVIEW_THRESHOLD: u64 = 256 * 1024;
 
 pub fn read_local_preview(path: &str) -> LocalPreview {
@@ -30,18 +31,12 @@ pub fn read_local_preview(path: &str) -> LocalPreview {
         };
     }
     if video_extensions().contains(&ext.as_str()) {
-        if file_size > MAX_PREVIEW_SIZE {
-            return LocalPreview::TooLarge { size: file_size };
-        }
         return LocalPreview::Video {
             path: path.to_string(),
             mime_type: mime_type_for_extension(&ext),
         };
     }
     if audio_extensions().contains(&ext.as_str()) {
-        if file_size > MAX_PREVIEW_SIZE {
-            return LocalPreview::TooLarge { size: file_size };
-        }
         return LocalPreview::Audio {
             path: path.to_string(),
             mime_type: mime_type_for_extension(&ext),
@@ -56,8 +51,30 @@ pub fn read_local_preview(path: &str) -> LocalPreview {
             mime_type: mime_type_for_extension(&ext),
         };
     }
-    if ext == "pdf" {
-        return LocalPreview::Unsupported("fileManager.openExternal".to_string());
+    let sqlite = matches!(ext.as_str(), "sqlite" | "sqlite3")
+        || (matches!(ext.as_str(), "db" | "db3")
+            && std::fs::File::open(path_ref).is_ok_and(|mut file| {
+                let mut header = [0; 16];
+                file.read_exact(&mut header).is_ok() && &header == b"SQLite format 3\0"
+            }));
+    if ext == "pdf" || sqlite {
+        let max_size = if sqlite {
+            MAX_PREVIEW_SIZE
+        } else {
+            MAX_PDF_PREVIEW_SIZE
+        };
+        if file_size > max_size {
+            return LocalPreview::TooLarge { size: file_size };
+        }
+        return LocalPreview::Document {
+            path: path.into(),
+            mime_type: if sqlite {
+                "application/vnd.sqlite3"
+            } else {
+                "application/pdf"
+            }
+            .into(),
+        };
     }
     if archive_extensions().contains(&ext.as_str()) {
         return match list_local_archive_contents(path) {
@@ -379,6 +396,7 @@ pub fn mime_type_for_extension(ext: &str) -> String {
         "woff" => "font/woff",
         "woff2" => "font/woff2",
         "pdf" => "application/pdf",
+        "sqlite" | "sqlite3" | "db" | "db3" => "application/vnd.sqlite3",
         "doc" => "application/msword",
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "xls" => "application/vnd.ms-excel",
@@ -413,6 +431,89 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sqlite_preview_sniffs_ambiguous_db_files_and_preserves_other_previews() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("database.DB");
+        std::fs::write(&path, b"SQLite format 3\0fixture").unwrap();
+        assert!(
+            matches!(read_local_preview(path.to_str().unwrap()), LocalPreview::Document { mime_type, .. } if mime_type == "application/vnd.sqlite3")
+        );
+        std::fs::write(&path, b"unrelated text database").unwrap();
+        assert!(
+            matches!(read_local_preview(path.to_str().unwrap()), LocalPreview::Text { content, .. } if content == "unrelated text database")
+        );
+        std::fs::write(&path, b"SQLite format 3\0fixture").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(10 * 1024 * 1024 + 1)
+            .unwrap();
+        assert!(matches!(
+            read_local_preview(path.to_str().unwrap()),
+            LocalPreview::TooLarge { size } if size == 10 * 1024 * 1024 + 1
+        ));
+    }
+
+    #[test]
+    fn pdf_preview_uses_a_document_asset_and_respects_the_size_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("manual.PDF");
+        std::fs::write(&path, b"%PDF-1.4\n").unwrap();
+        for size in [9, 10 * 1024 * 1024 + 1, 100 * 1024 * 1024] {
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_len(size)
+                .unwrap();
+            match read_local_preview(path.to_str().unwrap()) {
+                LocalPreview::Document {
+                    path: asset,
+                    mime_type,
+                } => {
+                    assert_eq!(asset, path.to_str().unwrap());
+                    assert_eq!(mime_type, "application/pdf");
+                }
+                other => panic!("Expected a document asset for {size} bytes, got {other:?}"),
+            }
+        }
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(100 * 1024 * 1024 + 1)
+            .unwrap();
+        assert!(
+            matches!(read_local_preview(path.to_str().unwrap()), LocalPreview::TooLarge { size } if size == 100 * 1024 * 1024 + 1)
+        );
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn large_local_media_previews_use_the_original_file_path() {
+        let directory = tempfile::tempdir().unwrap();
+        for (name, mime) in [
+            ("recording.mp4", "video/mp4"),
+            ("recording.mp3", "audio/mpeg"),
+        ] {
+            let path = directory.path().join(name);
+            std::fs::File::create(&path)
+                .unwrap()
+                .set_len(1024 * 1024 * 1024)
+                .unwrap();
+            let preview = read_local_preview(path.to_str().unwrap());
+            let (asset, mime_type) = match (name, preview) {
+                ("recording.mp4", LocalPreview::Video { path, mime_type })
+                | ("recording.mp3", LocalPreview::Audio { path, mime_type }) => (path, mime_type),
+                (_, other) => panic!("Expected a media asset for {name}, got {other:?}"),
+            };
+            assert_eq!(Path::new(&asset), path);
+            assert_eq!(mime_type, mime);
+        }
+    }
+
+    #[test]
     fn extension_ignores_single_dotfiles() {
         assert_eq!(local_file_extension(".zshrc"), "");
         assert_eq!(local_file_extension("archive.tar.gz"), "gz");
@@ -428,4 +529,29 @@ mod tests {
             "application/octet-stream"
         );
     }
+}
+
+pub fn local_inspection_preview(
+    path: &str,
+    detect: impl FnOnce(&str, &[u8]) -> Option<&'static str>,
+) -> Option<LocalPreview> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = zeroize::Zeroizing::new([0; 64]);
+    let count = file.read(&mut header[..]).ok()?;
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mime = detect(&extension, &header[..count])?;
+    let size = file.metadata().ok()?.len();
+    Some(if size > MAX_PREVIEW_SIZE {
+        LocalPreview::TooLarge { size }
+    } else {
+        LocalPreview::Document {
+            path: path.into(),
+            mime_type: mime.into(),
+        }
+    })
 }

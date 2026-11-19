@@ -100,7 +100,24 @@ fn saved_node_route_matches_config(
     };
     // A changed negotiation policy needs a new physical connection while the
     // old node remains available to its existing terminal and tool consumers.
-    if runtime_config.connection_key() != requested_config.connection_key() {
+    let mut requested_target = requested_config.clone();
+    let hops = requested_target.proxy_chain.take().unwrap_or_default();
+    if runtime_config.connection_key() != requested_target.connection_key() {
+        return false;
+    }
+    let Ok(path) = node_router.path_to_node(node_id) else {
+        return false;
+    };
+    // Materialized nodes carry one hop each, not the original embedded chain.
+    // Compare each hop's policy as well as the route's endpoint identities.
+    if path.len() != hops.len() + 1
+        || !path.iter().zip(hops).all(|(id, hop)| {
+            node_router.node_runtime_snapshot(id).is_some_and(|node| {
+                node.config.connection_key()
+                    == ssh_config_from_proxy_hop(hop, requested_config).connection_key()
+            })
+        })
+    {
         return false;
     }
     let proxy_hops = requested_config
@@ -193,6 +210,40 @@ fn reusable_indexed_saved_node_for_config(
     .then(|| node_id.clone())
 }
 
+fn updated_saved_node_config_for_connect(
+    node_router: &NodeRouter,
+    node_id: &NodeId,
+    accepted_config: &SshConfig,
+) -> Option<SshConfig> {
+    let runtime_snapshot = node_router.node_runtime_snapshot(node_id)?;
+    let mut config = runtime_snapshot.config;
+    let connection_in_use = node_router.node_state(node_id).is_ok_and(|snapshot| {
+        matches!(
+            snapshot.state.readiness,
+            NodeReadiness::Ready | NodeReadiness::Connecting
+        )
+    });
+    if !connection_in_use {
+        // Restored nodes own placeholder auth until the user supplies credentials.
+        // Refresh that owner before the transport clones its zeroizing config.
+        config.auth = accepted_config.auth.clone();
+    }
+    let accepted_host_key = accepted_config
+        .trust_host_key
+        .zip(accepted_config.expected_host_key_fingerprint.as_ref());
+    if let Some((trust_host_key, fingerprint)) = accepted_host_key {
+        config.strict_host_key_checking = true;
+        config.trust_host_key = Some(trust_host_key);
+        config.expected_host_key_fingerprint = Some(fingerprint.clone());
+    }
+    if connection_in_use && accepted_host_key.is_none() {
+        return Some(config);
+    }
+    let action_config = config.clone();
+    node_router.upsert_node_with_origin(node_id.clone(), config, runtime_snapshot.origin);
+    Some(action_config)
+}
+
 fn indexed_saved_node_matches_saved_connection(
     node_router: &NodeRouter,
     store: &oxideterm_connections::ConnectionStore,
@@ -250,6 +301,42 @@ fn reusable_direct_root_node_for_saved_config(
 }
 
 impl WorkspaceApp {
+    pub(crate) fn open_native_connection_handoff(
+        &mut self,
+        handoff: oxideterm_ssh_launch::NativeConnectionHandoff,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let Some(parent_id) = handoff.audit_parent_id else {
+            return self.open_native_connection_launch(handoff.launch, window, cx);
+        };
+        let context = oxideterm_audit::AuditContext::current().map(|mut context| {
+            context.parent_id = Some(parent_id);
+            context.source = oxideterm_audit::AuditSource::Cli;
+            context
+        });
+        oxideterm_audit::AuditContext::with_sync_request(context.as_ref(), || {
+            let audit = oxideterm_audit::AuditOperation::begin(
+                oxideterm_audit::AuditCategory::Connection,
+                "connection_dispatch_receive",
+                None,
+                None,
+            );
+            let result = self.open_native_connection_launch(handoff.launch, window, cx);
+            audit.finish(
+                if result.is_ok() {
+                    oxideterm_audit::AuditOutcome::Sent
+                } else {
+                    oxideterm_audit::AuditOutcome::Failed
+                },
+                oxideterm_audit::AuditEvidence::Dispatch,
+                None,
+                None,
+            );
+            result
+        })
+    }
+
     pub(crate) fn open_native_connection_launch(
         &mut self,
         launch: NativeConnectionLaunch,
@@ -257,6 +344,25 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         match launch {
+            NativeConnectionLaunch::Local(launch) => {
+                launch
+                    .validate()
+                    .map_err(|message| anyhow::anyhow!(message))?;
+                let mut config = self.local_terminal_config();
+                config.cwd = Some(launch.cwd);
+                if let Some(program) = launch.program {
+                    config.command = Some(oxideterm_terminal::LocalCommand {
+                        program,
+                        args: launch.args,
+                    });
+                    if let Some(path) = launch.path {
+                        config.env.insert("PATH".into(), path.to_string());
+                    }
+                }
+                // Keep commands out of tab titles, saved shell identities and split metadata.
+                let title = self.local_terminal_tab_title();
+                self.create_local_terminal_tab_with_config(config, title, window, cx)
+            }
             NativeConnectionLaunch::SavedConnection(launch) => {
                 self.open_saved_connection(&launch.saved_connection_id, window, cx);
                 Ok(())
@@ -282,10 +388,10 @@ impl WorkspaceApp {
         let protocol = match launch.protocol {
             RemoteDesktopLaunchProtocol::Rdp => RemoteDesktopProtocol::Rdp,
             RemoteDesktopLaunchProtocol::Vnc => RemoteDesktopProtocol::Vnc,
-            RemoteDesktopLaunchProtocol::Spice => RemoteDesktopProtocol::Spice,
         };
         let endpoint = RemoteDesktopEndpoint::new(launch.host, launch.port);
         let profile = RemoteDesktopConnectionProfile {
+            pre_connect_command: None,
             id: format!("native-remote-desktop-{}", uuid::Uuid::new_v4()),
             label: format!(
                 "{}://{}",
@@ -299,7 +405,6 @@ impl WorkspaceApp {
             username: launch.username,
             domain: launch.domain,
             credential_ref: None,
-            sasl_credential_ref: None,
             read_only: false,
             session_options: Default::default(),
         };
@@ -314,6 +419,9 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if self.onboarding_disclaimer_locked() {
+            return Ok(());
+        }
         let terminal_config = self.local_terminal_config();
         let title = self.local_terminal_tab_title();
         self.create_local_terminal_tab_with_config(terminal_config, title, window, cx)
@@ -347,17 +455,19 @@ impl WorkspaceApp {
         let mut preferences =
             self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
         preference_overrides.apply_to(&mut preferences);
+        let instance = super::super::local_sessions::LocalTerminalInstance::new(
+            &terminal_config,
+            title.clone(),
+        );
+        let shared_session = TerminalPane::local_shared_session(terminal_config, &preferences)?;
         let pane = cx.new(|cx| {
-            TerminalPane::new_local_with_config_and_preferences(
-                terminal_config,
-                preferences,
-                window,
-                cx,
-            )
-            .expect("failed to initialize terminal pane")
-            .with_preference_overrides(preference_overrides)
+            TerminalPane::from_shared_session(shared_session.clone(), preferences, window, cx)
+                .expect("failed to initialize terminal view")
+                .with_preference_overrides(preference_overrides)
         });
-        let shared_session = pane.read(cx).shared_session();
+        self.tab_host.update(cx, |host, _| {
+            host.local_sessions.insert(session_id, instance);
+        });
 
         self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
         self.refresh_native_plugin_terminal_hooks(cx);
@@ -488,6 +598,7 @@ impl WorkspaceApp {
         });
         let mut preferences =
             self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
+        preferences.command_history = SharedTerminalCommandHistory::default();
         preference_overrides.apply_to(&mut preferences);
         let pane_config = config;
         let pane = cx.new(|cx| {
@@ -591,6 +702,8 @@ impl WorkspaceApp {
         });
         let mut preferences =
             self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
+        // Device commands must not share the user's local shell history.
+        preferences.command_history = SharedTerminalCommandHistory::default();
         let mut preference_overrides = terminal_preference_overrides(
             terminal_options,
             &self.settings_store.settings().terminal,
@@ -641,6 +754,73 @@ impl WorkspaceApp {
         let surface = standalone_connections::StandaloneConnectionSurface::Terminal(session_id);
         self.standalone_connections
             .bind_surface_for_attempt(&connection_attempt_id, surface);
+        self.set_main_window_active_tab(Some(tab_id), cx);
+        self.active_surface = ActiveSurface::Terminal;
+        self.needs_active_pane_focus = true;
+        pane.update(cx, |pane, cx| pane.focus(window, cx));
+        self.reveal_active_tab(window, cx);
+        cx.notify();
+        Ok(session_id)
+    }
+
+    pub(in crate::workspace) fn create_ble_terminal_tab(
+        &mut self,
+        config: BleSessionConfig,
+        adapter_guard: Option<oxideterm_ble::BleAdapterGuard>,
+        resolved_link: Option<oxideterm_terminal::BleResolvedLink>,
+        terminal_options: ConnectionTerminalOptions,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<TerminalSessionId> {
+        let tab_id = self.alloc_tab_id(cx);
+        let pane_id = self.alloc_pane_id(cx);
+        let session_id = self.alloc_session_id(cx);
+        let mut preference_overrides = terminal_preference_overrides(
+            terminal_options,
+            &self.settings_store.settings().terminal,
+        );
+        preference_overrides.session_log_context = Some(TerminalSessionLogContext {
+            session: title.clone(),
+            host: config.device_label.clone(),
+            username: String::new(),
+            protocol: "ble".to_string(),
+        });
+        let mut preferences =
+            self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
+        // BLE device commands must not share the user's local shell history.
+        preferences.command_history = SharedTerminalCommandHistory::default();
+        preference_overrides.apply_to(&mut preferences);
+        let pane = cx.new(|cx| {
+            TerminalPane::new_ble_with_preferences(
+                config.clone(),
+                adapter_guard,
+                resolved_link,
+                preferences,
+                window,
+                cx,
+                self.i18n.clone(),
+            )
+            .expect("failed to initialize BLE terminal pane")
+            .with_preference_overrides(preference_overrides)
+        });
+
+        // BLE owns no SSH node and is intentionally not persistable. GATT
+        // handle publishing and plugin hook refresh happen inside the shared
+        // registration funnel.
+        self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
+        self.insert_tab(
+            Tab {
+                id: tab_id,
+                kind: TabKind::LocalTerminal,
+                title: title,
+                title_source: TabTitleSource::Static,
+                root_pane: Some(PaneNode::leaf(pane_id, session_id)),
+                active_pane_id: Some(pane_id),
+            },
+            cx,
+        );
+        self.bind_terminal_location(tab_id, pane_id, session_id, cx);
         self.set_main_window_active_tab(Some(tab_id), cx);
         self.active_surface = ActiveSurface::Terminal;
         self.needs_active_pane_focus = true;
@@ -715,9 +895,16 @@ impl WorkspaceApp {
         saved_connection_id: String,
         config: SshConfig,
         title: String,
+        mut auth_save_target: Option<new_connection::SavedAuthSaveTarget>,
+        open_sftp_on_connect_override: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        let open_sftp_on_connect = open_sftp_on_connect_override
+            || self
+                .connection_store
+                .get(&saved_connection_id)
+                .is_some_and(|connection| connection.options.open_sftp_on_connect);
         let (
             saved_terminal_options,
             saved_dedicated_new_terminal_connection,
@@ -742,6 +929,7 @@ impl WorkspaceApp {
             &config,
         ) {
             self.associate_existing_node_with_saved_connection(&node_id, &saved_connection_id);
+            self.arm_saved_auth_save(&node_id, auth_save_target.take());
             if let Some(node) = self.ssh_nodes.get_mut(&node_id) {
                 node.terminal_options = saved_terminal_options.clone();
                 node.dedicated_new_terminal_connection = saved_dedicated_new_terminal_connection;
@@ -756,16 +944,18 @@ impl WorkspaceApp {
                 && self.focus_terminal_session(session_id, window, cx)
             {
                 let _ = self.connection_store.mark_used(&saved_connection_id);
+                self.maybe_open_sftp_after_terminal_open(
+                    &node_id,
+                    session_id,
+                    open_sftp_on_connect,
+                    window,
+                    cx,
+                );
                 return Ok(());
             }
             if self.ssh_nodes.contains_key(&node_id) {
                 let node_config = self
-                    .config_with_host_key_acceptance_for_node(&node_id, &config)
-                    .or_else(|| {
-                        self.node_router
-                            .node_runtime_snapshot(&node_id)
-                            .map(|snapshot| snapshot.config)
-                    })
+                    .config_for_reused_saved_node(&node_id, &config)
                     .ok_or_else(|| {
                         anyhow::anyhow!("SSH node {} has no runtime config", node_id.0)
                     })?;
@@ -780,6 +970,7 @@ impl WorkspaceApp {
                     Some(saved_connection_id.clone()),
                     Some(saved_connection_id.clone()),
                     None,
+                    open_sftp_on_connect,
                     window,
                     cx,
                 )?;
@@ -808,6 +999,7 @@ impl WorkspaceApp {
                 .map(|snapshot| snapshot.config)
                 .ok_or_else(|| anyhow::anyhow!("target node was not materialized"))?;
             let target_node_id = expansion.target_node_id;
+            self.arm_saved_auth_save(&target_node_id, auth_save_target.take());
             if let Some(node) = self.ssh_nodes.get_mut(&target_node_id) {
                 node.terminal_options = saved_terminal_options;
                 node.dedicated_new_terminal_connection = saved_dedicated_new_terminal_connection;
@@ -822,6 +1014,7 @@ impl WorkspaceApp {
                 Some(saved_connection_id.clone()),
                 Some(saved_connection_id.clone()),
                 None,
+                open_sftp_on_connect,
                 window,
                 cx,
             )?;
@@ -833,6 +1026,7 @@ impl WorkspaceApp {
                 &saved_connection_id,
             ) {
                 self.ensure_workspace_ssh_node_from_runtime(&existing_node_id);
+                self.arm_saved_auth_save(&existing_node_id, auth_save_target.take());
                 self.associate_existing_node_with_saved_connection(
                     &existing_node_id,
                     &saved_connection_id,
@@ -852,6 +1046,13 @@ impl WorkspaceApp {
                     && self.focus_terminal_session(session_id, window, cx)
                 {
                     let _ = self.connection_store.mark_used(&saved_connection_id);
+                    self.maybe_open_sftp_after_terminal_open(
+                        &existing_node_id,
+                        session_id,
+                        open_sftp_on_connect,
+                        window,
+                        cx,
+                    );
                     return Ok(());
                 }
                 if let Some((node_title, node_saved_connection_id)) = self
@@ -864,12 +1065,7 @@ impl WorkspaceApp {
                     // above gives every terminal on that reused node one owner
                     // without letting sudo helper code infer one from host text.
                     let node_config = self
-                        .config_with_host_key_acceptance_for_node(&existing_node_id, &config)
-                        .or_else(|| {
-                            self.node_router
-                                .node_runtime_snapshot(&existing_node_id)
-                                .map(|snapshot| snapshot.config)
-                        })
+                        .config_for_reused_saved_node(&existing_node_id, &config)
                         .ok_or_else(|| {
                             anyhow::anyhow!("SSH node {} has no runtime config", existing_node_id.0)
                         })?;
@@ -884,6 +1080,7 @@ impl WorkspaceApp {
                         node_saved_connection_id,
                         Some(saved_connection_id.clone()),
                         None,
+                        open_sftp_on_connect,
                         window,
                         cx,
                     )?;
@@ -895,6 +1092,7 @@ impl WorkspaceApp {
                 title.clone(),
                 Some(saved_connection_id.clone()),
             );
+            self.arm_saved_auth_save(&node_id, auth_save_target.take());
             if let Some(node) = self.ssh_nodes.get_mut(&node_id) {
                 node.terminal_options = saved_terminal_options;
                 node.dedicated_new_terminal_connection = saved_dedicated_new_terminal_connection;
@@ -910,6 +1108,7 @@ impl WorkspaceApp {
                 Some(saved_connection_id.clone()),
                 Some(saved_connection_id.clone()),
                 None,
+                open_sftp_on_connect,
                 window,
                 cx,
             );
@@ -971,26 +1170,12 @@ impl WorkspaceApp {
         }
     }
 
-    fn config_with_host_key_acceptance_for_node(
+    fn config_for_reused_saved_node(
         &mut self,
         node_id: &NodeId,
         accepted_config: &SshConfig,
     ) -> Option<SshConfig> {
-        let trust_host_key = accepted_config.trust_host_key?;
-        let expected_host_key_fingerprint =
-            accepted_config.expected_host_key_fingerprint.clone()?;
-        let runtime_snapshot = self.node_router.node_runtime_snapshot(node_id)?;
-        let mut config = runtime_snapshot.config;
-        // Tauri passes accepted host-key data as connectNode step options. A
-        // reused native node connects from its runtime-owned config, so update
-        // that owner before starting the worker.
-        config.strict_host_key_checking = true;
-        config.trust_host_key = Some(trust_host_key);
-        config.expected_host_key_fingerprint = Some(expected_host_key_fingerprint);
-        let action_config = config.clone();
-        self.node_router
-            .upsert_node_with_origin(node_id.clone(), config, runtime_snapshot.origin);
-        Some(action_config)
+        updated_saved_node_config_for_connect(&self.node_router, node_id, accepted_config)
     }
 
     pub(in crate::workspace) fn try_reuse_active_saved_connection_terminal(
@@ -1074,6 +1259,9 @@ impl WorkspaceApp {
                 saved_connection_id,
                 &config,
             )
+            && self
+                .config_for_reused_saved_node(&node_id, &config)
+                .is_some()
         {
             self.associate_existing_node_with_saved_connection(&node_id, saved_connection_id);
             return node_id;
@@ -1148,12 +1336,14 @@ impl WorkspaceApp {
         let queue_outcome = self.workspace_runtime.update(cx, |runtime, runtime_cx| {
             runtime.queue_ssh_terminal_open(
                 runtime_entity::PendingSshTerminalOpen {
+                    reconnect_session_id: None,
                     node_id: node_id.clone(),
                     post_connect_command: None,
                     mark_used_connection_id: None,
                     save_after_open: None,
                     cleanup_node_id: Some(node_id.clone()),
                     title,
+                    open_sftp_on_connect: false,
                 },
                 runtime_cx,
             )
@@ -1174,6 +1364,8 @@ impl WorkspaceApp {
     ) -> Result<()> {
         let title = launch.title();
         let config = TelnetSessionConfig {
+            pre_connect_command: None,
+            line_endings: Default::default(),
             host: launch.host,
             port: launch.port,
         };
@@ -1242,11 +1434,10 @@ impl WorkspaceApp {
         target_title: String,
     ) -> Result<NodeTreeExpansion> {
         let proxy_chain = config.proxy_chain.take().unwrap_or_default();
-        let connect_timeout_seconds = config.timeout_secs;
         // Consume the detached chain so runtime authentication material is not cloned.
         let hops = proxy_chain
             .into_iter()
-            .map(|hop| ssh_config_from_proxy_hop(hop, connect_timeout_seconds))
+            .map(|hop| ssh_config_from_proxy_hop(hop, &config))
             .collect::<Vec<_>>();
         let expansion = self
             .node_router
@@ -1264,11 +1455,10 @@ impl WorkspaceApp {
         target_title: String,
     ) -> Result<NodeTreeExpansion> {
         let proxy_chain = config.proxy_chain.take().unwrap_or_default();
-        let connect_timeout_seconds = config.timeout_secs;
         // Consume the detached chain so runtime authentication material is not cloned.
         let hops = proxy_chain
             .into_iter()
-            .map(|hop| ssh_config_from_proxy_hop(hop, connect_timeout_seconds))
+            .map(|hop| ssh_config_from_proxy_hop(hop, &config))
             .collect::<Vec<_>>();
         let expansion = self.node_router.expand_manual_preset_under_parent(
             parent_node_id.clone(),
@@ -1300,9 +1490,14 @@ impl WorkspaceApp {
                 continue;
             };
             let title = if node_id == &expansion.target_node_id {
-                target_title.clone()
+                new_connection::ssh_connection_display_title(&target_title)
             } else {
-                format!("{}@{}", snapshot.username, snapshot.host)
+                saved_tree_node_title(
+                    &self.connection_store,
+                    &snapshot.origin,
+                    &snapshot.username,
+                    &snapshot.host,
+                )
             };
             self.ssh_nodes.insert(
                 node_id.clone(),
@@ -1319,6 +1514,7 @@ impl WorkspaceApp {
                     ssh_channel_strategy: SshChannelStrategy::default(),
                     terminal_ids: Vec::new(),
                     readiness: NodeReadiness::Disconnected,
+                    pending_auth_save_target: None,
                 },
             );
         }
@@ -1330,14 +1526,15 @@ impl WorkspaceApp {
         }
     }
 
-    pub(in crate::workspace) fn create_ssh_terminal_pane_for_existing_node(
+    pub(in crate::workspace) fn ssh_terminal_session_config(
         &mut self,
         node_id: &NodeId,
+        session_id: TerminalSessionId,
+        reuse_connection_id: Option<String>,
         post_connect_command: Option<String>,
         allow_dedicated_connection: bool,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(PaneId, TerminalSessionId)> {
+    ) -> Result<SshSessionConfig> {
         let (
             host,
             port,
@@ -1368,17 +1565,17 @@ impl WorkspaceApp {
                     connection.options.ssh_channel_strategy,
                 )
             });
-        let dedicated_new_terminal_connection = should_use_dedicated_terminal_connection(
-            allow_dedicated_connection,
-            saved_connection_policy.map(|policy| policy.0),
-            node_dedicated_new_terminal_connection,
-            saved_connection_policy
-                .map(|policy| policy.1)
-                .unwrap_or(node_ssh_channel_strategy),
-        );
-        let connection_id = self
-            .node_router
-            .connection_id_for_node(node_id)
+        let dedicated_new_terminal_connection = reuse_connection_id.is_none()
+            && should_use_dedicated_terminal_connection(
+                allow_dedicated_connection,
+                saved_connection_policy.map(|policy| policy.0),
+                node_dedicated_new_terminal_connection,
+                saved_connection_policy
+                    .map(|policy| policy.1)
+                    .unwrap_or(node_ssh_channel_strategy),
+            );
+        let connection_id = reuse_connection_id
+            .or_else(|| self.node_router.connection_id_for_node(node_id))
             .ok_or_else(|| anyhow::anyhow!("SSH node {} is not connected", node_id.0))?;
         if !self.node_router.contains_node(node_id) {
             return Err(anyhow::anyhow!(
@@ -1391,17 +1588,13 @@ impl WorkspaceApp {
             .node_x11_forwarding(node_id)
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
 
-        let pane_id = self.alloc_pane_id(cx);
-        let session_id = self.alloc_session_id(cx);
         let preference_overrides = self.terminal_preference_overrides_for_ssh_node(node_id);
         let mut preferences =
             self.prepare_terminal_preferences_for_tab_kind(&TabKind::SshTerminal, cx);
-        // Node-scoped history survives terminal pane replacement but never crosses SSH nodes.
-        preferences.command_history = self
-            .ssh_terminal_command_histories
-            .entry(node_id.clone())
-            .or_default()
-            .clone();
+        // Saved connections retain history across node recreation; temporary nodes stay isolated.
+        preferences.command_history = self.ssh_command_history(node_id).unwrap_or_default();
+        self.ssh_terminal_command_histories
+            .insert(node_id.clone(), preferences.command_history.clone());
         preference_overrides.apply_to(&mut preferences);
         let consumer = ConnectionConsumer::Terminal(session_id.0.to_string());
         let session_config = if dedicated_new_terminal_connection {
@@ -1422,6 +1615,8 @@ impl WorkspaceApp {
                 })
                 .transpose()?;
             let prompt_handler = self.workspace_runtime.read(cx).native_ssh_prompt_handler();
+            let prompt_handler =
+                Arc::new(prompt_handler.as_ref().clone().for_node(node_id.clone()));
             SshSessionConfig::for_dedicated_connection(
                 runtime_snapshot.config,
                 parent_connection_id,
@@ -1444,6 +1639,34 @@ impl WorkspaceApp {
         .with_deferred_pty(true)
         .with_runtime(self.forwarding_runtime.clone())
         .with_trzsz_policy(preferences.trzsz_policy.clone());
+        Ok(session_config)
+    }
+
+    pub(in crate::workspace) fn create_ssh_terminal_pane_for_existing_node(
+        &mut self,
+        node_id: &NodeId,
+        post_connect_command: Option<String>,
+        allow_dedicated_connection: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(PaneId, TerminalSessionId)> {
+        let pane_id = self.alloc_pane_id(cx);
+        let session_id = self.alloc_session_id(cx);
+        let session_config = self.ssh_terminal_session_config(
+            node_id,
+            session_id,
+            None,
+            post_connect_command,
+            allow_dedicated_connection,
+            cx,
+        )?;
+        let preference_overrides = self.terminal_preference_overrides_for_ssh_node(node_id);
+        let mut preferences =
+            self.prepare_terminal_preferences_for_tab_kind(&TabKind::SshTerminal, cx);
+        preferences.command_history = self.ssh_command_history(node_id).unwrap_or_default();
+        self.ssh_terminal_command_histories
+            .insert(node_id.clone(), preferences.command_history.clone());
+        preference_overrides.apply_to(&mut preferences);
         self.register_existing_ssh_terminal_session(node_id, session_id, cx)?;
         let shared_session = TerminalPane::ssh_shared_session(session_config, &preferences);
         self.register_terminal_endpoint_session(node_id, session_id, shared_session.clone(), cx);
@@ -1453,7 +1676,11 @@ impl WorkspaceApp {
                 .with_preference_overrides(preference_overrides)
         });
         self.register_terminal_pane(pane_id, session_id, pane, window, cx);
-        if let Some(saved_connection_id) = saved_connection_id {
+        if let Some(saved_connection_id) = self
+            .ssh_nodes
+            .get(node_id)
+            .and_then(|node| node.saved_connection_id.clone())
+        {
             self.register_terminal_saved_connection(
                 session_id,
                 oxideterm_terminal_triggers::SavedConnectionKind::Ssh,
@@ -1489,17 +1716,53 @@ impl WorkspaceApp {
         node_id: &NodeId,
         post_connect_command: Option<String>,
         title: String,
+        open_sftp_on_connect: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<TerminalSessionId> {
-        self.create_ssh_terminal_tab_for_existing_node_with_policy(
+        let session_id = self.create_ssh_terminal_tab_for_existing_node_with_policy(
             node_id,
             post_connect_command,
             title,
             false,
             window,
             cx,
-        )
+        )?;
+        self.maybe_open_sftp_after_terminal_open(
+            node_id,
+            session_id,
+            open_sftp_on_connect,
+            window,
+            cx,
+        );
+        Ok(session_id)
+    }
+
+    /// Open SFTP for a freshly-created terminal when requested, then restore the
+    /// terminal tab so the user keeps typing where the connection started.
+    pub(in crate::workspace) fn maybe_open_sftp_after_terminal_open(
+        &mut self,
+        node_id: &NodeId,
+        session_id: TerminalSessionId,
+        open_sftp_on_connect: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !open_sftp_on_connect {
+            return;
+        }
+        let terminal_tab_id = self
+            .tab_host
+            .read(cx)
+            .terminal_location(session_id)
+            .map(|location| location.tab_id);
+        self.open_sftp_tab(node_id.clone(), window, cx);
+        if let Some(tab_id) = terminal_tab_id
+            && !self.tab_host.read(cx).is_outside_main_window(tab_id)
+        {
+            self.set_main_window_active_tab(Some(tab_id), cx);
+            self.focus_active_pane(window, cx);
+        }
     }
 
     fn create_ssh_terminal_tab_for_existing_node_with_policy(
@@ -1533,9 +1796,6 @@ impl WorkspaceApp {
         self.bind_terminal_location(tab_id, pane_id, session_id, cx);
         self.set_main_window_active_tab(Some(tab_id), cx);
         self.active_surface = ActiveSurface::Terminal;
-        if self.sidebar_collapsed {
-            self.set_sidebar_collapsed_with_motion(false, cx);
-        }
         self.needs_active_pane_focus = true;
         self.focus_active_pane(window, cx);
         self.reveal_active_tab(window, cx);
@@ -1552,19 +1812,34 @@ impl WorkspaceApp {
         node_id: NodeId,
         post_connect_command: Option<String>,
         title: String,
+        open_sftp_on_connect: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
         if !self.node_is_ready_for_terminal(&node_id) {
             return Err(anyhow::anyhow!("SSH node {} is not ready", node_id.0));
         }
-        self.create_ssh_terminal_tab_for_existing_node(
+        let open_sftp_on_connect = open_sftp_on_connect
+            || self
+                .ssh_nodes
+                .get(&node_id)
+                .and_then(|node| node.saved_connection_id.as_deref())
+                .and_then(|id| self.connection_store.get(id))
+                .is_some_and(|connection| connection.options.open_sftp_on_connect);
+        let session_id = self.create_ssh_terminal_tab_for_existing_node(
             &node_id,
             post_connect_command,
             title,
             window,
             cx,
         )?;
+        self.maybe_open_sftp_after_terminal_open(
+            &node_id,
+            session_id,
+            open_sftp_on_connect,
+            window,
+            cx,
+        );
         Ok(())
     }
 
@@ -1597,6 +1872,7 @@ impl WorkspaceApp {
         saved_connection_id: Option<String>,
         mark_used_connection_id: Option<String>,
         mut save_after_open: Option<SaveConnectionRequest>,
+        open_sftp_on_connect_override: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
@@ -1612,11 +1888,17 @@ impl WorkspaceApp {
         if let Some(saved_connection_id) = saved_connection_id.as_deref() {
             self.associate_existing_node_with_saved_connection(&node_id, saved_connection_id);
         }
+        let open_sftp_on_connect = open_sftp_on_connect_override
+            || saved_connection_id
+                .as_deref()
+                .and_then(|id| self.connection_store.get(id))
+                .is_some_and(|connection| connection.options.open_sftp_on_connect);
         if self.node_is_ready_for_terminal(&node_id) {
             self.create_initial_ssh_terminal_tab_for_existing_node(
                 &node_id,
                 post_connect_command,
                 title,
+                open_sftp_on_connect,
                 window,
                 cx,
             )?;
@@ -1624,7 +1906,7 @@ impl WorkspaceApp {
                 self.save_connection_after_terminal_open(request, cx);
             }
             if let Some(connection_id) = mark_used_connection_id.as_deref() {
-                let _ = self.connection_store.mark_used(connection_id);
+                self.mark_saved_connection_used_for_node(&node_id, connection_id);
             }
             return Ok(());
         }
@@ -1637,7 +1919,11 @@ impl WorkspaceApp {
             let intent = mark_used_connection_id
                 .clone()
                 .or_else(|| saved_connection_id.clone())
-                .map(SshConnectionIntent::ConnectSaved)
+                .map(|id| SshConnectionIntent::ConnectSaved {
+                    id,
+                    auth_save_target: None,
+                    open_sftp_on_connect,
+                })
                 .unwrap_or_else(|| {
                     let terminal_options = self
                         .ssh_nodes
@@ -1650,6 +1936,7 @@ impl WorkspaceApp {
                             .ssh_nodes
                             .get(&node_id)
                             .is_some_and(|node| node.dedicated_new_terminal_connection),
+                        open_sftp_on_connect,
                         ssh_channel_strategy: self
                             .ssh_nodes
                             .get(&node_id)
@@ -1672,12 +1959,14 @@ impl WorkspaceApp {
         let queue_outcome = self.workspace_runtime.update(cx, |runtime, runtime_cx| {
             runtime.queue_ssh_terminal_open(
                 runtime_entity::PendingSshTerminalOpen {
+                    reconnect_session_id: None,
                     node_id: node_id.clone(),
                     post_connect_command,
                     mark_used_connection_id,
                     save_after_open,
                     cleanup_node_id: None,
                     title,
+                    open_sftp_on_connect,
                 },
                 runtime_cx,
             )
@@ -1689,7 +1978,11 @@ impl WorkspaceApp {
             cx.notify();
             return Ok(());
         }
-        self.ensure_node_connection_started(&node_id, cx);
+        if !self.ensure_node_connection_started(&node_id, cx)
+            && let Some(node) = self.ssh_nodes.get_mut(&node_id)
+        {
+            node.pending_auth_save_target = None;
+        }
         cx.notify();
         Ok(())
     }
@@ -1702,11 +1995,32 @@ impl WorkspaceApp {
     ) -> bool {
         let mut opened = false;
         for request in requests {
+            if let Some(session_id) = request.reconnect_session_id {
+                // An automatic node recovery can restore this same pane before the queued intent.
+                let already_running = self
+                    .tab_host
+                    .read(cx)
+                    .terminal_location(session_id)
+                    .and_then(|location| {
+                        self.tab_host
+                            .read(cx)
+                            .terminal_pane_for_target(location.pane_id, session_id)
+                    })
+                    .is_some_and(|pane| {
+                        pane.read(cx).lifecycle().is_running()
+                            || pane.read(cx).ssh_reconnect_starting()
+                    });
+                if !already_running {
+                    opened |= self.reconnect_ssh_terminal_session(session_id, &request.node_id, cx);
+                }
+                continue;
+            }
             if self
                 .create_initial_ssh_terminal_tab_for_existing_node(
                     &request.node_id,
                     request.post_connect_command,
                     request.title,
+                    request.open_sftp_on_connect,
                     window,
                     cx,
                 )
@@ -1717,7 +2031,7 @@ impl WorkspaceApp {
                     self.save_connection_after_terminal_open(save_request, cx);
                 }
                 if let Some(connection_id) = mark_used_connection_id.as_deref() {
-                    let _ = self.connection_store.mark_used(connection_id);
+                    self.mark_saved_connection_used_for_node(&request.node_id, connection_id);
                 }
                 opened = true;
             }
@@ -1805,8 +2119,9 @@ impl WorkspaceApp {
     }
 }
 
-fn ssh_config_from_proxy_hop(hop: ProxyHopConfig, connect_timeout_seconds: u64) -> SshConfig {
+fn ssh_config_from_proxy_hop(hop: ProxyHopConfig, target: &SshConfig) -> SshConfig {
     let ProxyHopConfig {
+        totp,
         host,
         port,
         username,
@@ -1821,11 +2136,13 @@ fn ssh_config_from_proxy_hop(hop: ProxyHopConfig, connect_timeout_seconds: u64) 
         expected_host_key_fingerprint,
     } = hop;
     SshConfig {
+        totp,
         host,
         port,
         username,
         auth,
-        timeout_secs: connect_timeout_seconds,
+        timeout_secs: target.timeout_secs,
+        upstream_proxy: target.upstream_proxy.clone(),
         proxy_chain: None,
         agent_forwarding,
         identity_agent,
@@ -1880,6 +2197,7 @@ mod create_tests {
         let connect_timeout_seconds = 180;
         let config = ssh_config_from_proxy_hop(
             ProxyHopConfig {
+                totp: None,
                 host: "jump.example.com".to_string(),
                 port: 2202,
                 username: "operator".to_string(),
@@ -1893,7 +2211,10 @@ mod create_tests {
                 trust_host_key: Some(false),
                 expected_host_key_fingerprint: Some("SHA256:test".to_string()),
             },
-            connect_timeout_seconds,
+            &SshConfig {
+                timeout_secs: connect_timeout_seconds,
+                ..SshConfig::default()
+            },
         );
 
         assert_eq!(config.host, "jump.example.com");
@@ -1959,7 +2280,7 @@ mod create_tests {
     }
 
     #[test]
-    fn reused_ssh_node_without_owner_accepts_explicit_saved_owner() {
+    fn reused_ssh_node_accepts_a_saved_owner_without_replacing_it() {
         let mut node = WorkspaceSshNode::new(
             None,
             &SshConfig::default(),
@@ -1970,69 +2291,203 @@ mod create_tests {
 
         assert!(attach_saved_owner_to_reused_ssh_node(&mut node, "home-100"));
         assert_eq!(node.saved_connection_id.as_deref(), Some("home-100"));
-    }
-
-    #[test]
-    fn reused_ssh_node_keeps_existing_saved_owner() {
-        let mut node = WorkspaceSshNode::new(
-            Some("existing-owner".to_string()),
-            &SshConfig::default(),
-            "Production".to_string(),
-            vec![TerminalSessionId(1)],
-            NodeReadiness::Ready,
-        );
-
         assert!(!attach_saved_owner_to_reused_ssh_node(
             &mut node,
             "other-owner"
         ));
-        assert_eq!(node.saved_connection_id.as_deref(), Some("existing-owner"));
+        assert_eq!(node.saved_connection_id.as_deref(), Some("home-100"));
     }
 
     #[test]
-    fn saved_node_route_rejects_a_stale_direct_target() {
-        let router = NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
-        let node_id = NodeId::new("saved-node");
-        router.upsert_node(
-            node_id.clone(),
-            SshConfig::password("old.example.com", 22, "ops", "old-secret"),
-        );
-        let requested = SshConfig::password("new.example.com", 22, "ops", "new-secret");
-
-        assert!(!saved_node_route_matches_config(
-            &router, &node_id, &requested
-        ));
+    fn saved_node_reconnect_uses_credentials_entered_after_restore() {
+        for accept_new_host_key in [false, true] {
+            let router =
+                NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
+            let node_id = NodeId::new("restored-node");
+            let restored = SshConfig {
+                auth: AuthMethod::password_prompt(),
+                ..SshConfig::password("target.example.com", 22, "ops", "")
+            };
+            router.upsert_node_with_origin(
+                node_id.clone(),
+                restored,
+                NodeOrigin::Restored {
+                    saved_connection_id: "saved-a".to_string(),
+                },
+            );
+            let mut entered =
+                SshConfig::password("target.example.com", 22, "ops", "entered-test-secret");
+            if accept_new_host_key {
+                entered.trust_host_key = Some(true);
+                entered.expected_host_key_fingerprint =
+                    Some("SHA256:accepted-test-key".to_string());
+            }
+            assert!(saved_node_route_matches_config(&router, &node_id, &entered));
+            let launched = updated_saved_node_config_for_connect(&router, &node_id, &entered)
+                .unwrap_or_else(|| router.node_runtime_snapshot(&node_id).unwrap().config);
+            assert_eq!(
+                launched.auth,
+                AuthMethod::password("entered-test-secret"),
+                "the first transport must receive the entered password: accept_new_host_key={accept_new_host_key}",
+            );
+            let owner = router.node_runtime_snapshot(&node_id).unwrap();
+            assert_eq!(
+                owner.config.auth,
+                AuthMethod::password("entered-test-secret")
+            );
+            assert_eq!(owner.origin.saved_connection_id(), Some("saved-a"));
+        }
     }
 
     #[test]
-    fn saved_node_route_accepts_the_same_direct_target_with_new_auth() {
+    fn saved_node_in_use_retains_its_current_authentication_owner() {
+        for state in [ConnectionState::Active, ConnectionState::Connecting] {
+            let registry = SshConnectionRegistry::new(ConnectionPoolConfig::default());
+            let router = NodeRouter::new(registry.clone());
+            let node_id = NodeId::new("shared-node");
+            let current =
+                SshConfig::password("target.example.com", 22, "ops", "active-test-secret");
+            let handle = registry.acquire(
+                current.clone(),
+                ConnectionConsumer::NodeRouter(node_id.0.clone()),
+            );
+            let physical = Arc::new(());
+            handle.set_physical(physical.clone());
+            registry.mark_state(handle.connection_id(), state).unwrap();
+            router.upsert_node_with_origin(
+                node_id.clone(),
+                current,
+                NodeOrigin::Restored {
+                    saved_connection_id: "saved-a".to_string(),
+                },
+            );
+            router
+                .bind_connection(&node_id, handle.connection_id().to_string())
+                .unwrap();
+            let entered =
+                SshConfig::password("target.example.com", 22, "ops", "entered-test-secret");
+            let config =
+                updated_saved_node_config_for_connect(&router, &node_id, &entered).unwrap();
+            assert_eq!(config.auth, AuthMethod::password("active-test-secret"));
+            assert_eq!(
+                router.node_runtime_snapshot(&node_id).unwrap().config.auth,
+                AuthMethod::password("active-test-secret")
+            );
+            assert!(Arc::ptr_eq(&handle.physical::<()>().unwrap(), &physical));
+        }
+    }
+
+    #[test]
+    fn restored_saved_proxy_route_preserves_hop_names_and_reuse_identity() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store =
+            oxideterm_connections::ConnectionStore::load(directory.path().join("connections.json"))
+                .unwrap();
+        let mut jump = saved_connection_metadata("jump");
+        jump.name = "Saved\tjump".into();
+        jump.host = "jump.example.com".into();
+        jump.auth = oxideterm_connections::SavedAuth::Agent;
+        store.upsert_imported_connection(jump).unwrap();
+        let mut target = saved_connection_metadata("destination");
+        target.name = "Saved\tdestination".into();
+        target.auth = oxideterm_connections::SavedAuth::Agent;
+        target.options.jump_host = Some("jump".into());
+        target.upstream_proxy = SavedUpstreamProxyPolicy::Custom {
+            proxy: oxideterm_connections::SavedUpstreamProxyConfig {
+                protocol: oxideterm_connections::SavedUpstreamProxyProtocol::Socks5,
+                host: "proxy.example.com".into(),
+                port: 1080,
+                auth: oxideterm_connections::SavedUpstreamProxyAuth::None,
+                remote_dns: true,
+                no_proxy: String::new(),
+            },
+        };
+        store.upsert_imported_connection(target.clone()).unwrap();
+        let settings = PersistedSettings::default();
+        let requested =
+            oxideterm_session_adapter::ssh_config_from_saved_connection(&store, &settings, &target)
+                .unwrap();
+        let mut config = requested.clone();
+        let hops = config
+            .proxy_chain
+            .take()
+            .unwrap()
+            .into_iter()
+            .map(|hop| ssh_config_from_proxy_hop(hop, &config))
+            .collect();
         let router = NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
-        let node_id = NodeId::new("saved-node");
-        router.upsert_node(
-            node_id.clone(),
-            SshConfig::password("target.example.com", 22, "ops", "old-secret"),
+        let route = router
+            .expand_manual_preset("destination", hops, config)
+            .unwrap();
+        let titles = |router: &NodeRouter| {
+            route
+                .path_node_ids
+                .iter()
+                .map(|id| {
+                    let node = router.node_metadata(id).unwrap();
+                    saved_tree_node_title(&store, &node.origin, &node.username, &node.host)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles(&router), ["Saved jump", "Saved destination"]);
+        assert_eq!(
+            router
+                .node_runtime_snapshot(&route.path_node_ids[0])
+                .unwrap()
+                .config
+                .upstream_proxy
+                .unwrap()
+                .host,
+            "proxy.example.com"
         );
-        let requested = SshConfig::password("target.example.com", 22, "ops", "new-secret");
 
-        assert!(saved_node_route_matches_config(
-            &router, &node_id, &requested
-        ));
-
-        let mut changed_legacy_policy = requested.clone();
-        changed_legacy_policy.legacy_ssh_compatibility = true;
-        assert!(!saved_node_route_matches_config(
-            &router,
-            &node_id,
-            &changed_legacy_policy,
-        ));
-
-        let mut changed_algorithms = requested;
-        changed_algorithms.ssh_algorithms.mac = vec!["hmac-sha1".to_string()];
-        assert!(!saved_node_route_matches_config(
-            &router,
-            &node_id,
-            &changed_algorithms,
-        ));
+        let bytes = serde_json::to_vec(&router.export_persistence_snapshot()).unwrap();
+        let persisted: NodeTreePersistenceSnapshot = serde_json::from_slice(&bytes).unwrap();
+        let mut snapshot = router.export_tree_snapshot();
+        for node in &mut snapshot.nodes {
+            let saved = persisted
+                .nodes
+                .iter()
+                .find(|saved| saved.id == node.id)
+                .unwrap();
+            assert!(saved.config.is_none());
+            node.config = saved_origin_config(&store, &settings, &saved.origin).unwrap();
+        }
+        let restored = NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
+        restored.apply_tree_snapshot(snapshot).unwrap();
+        assert_eq!(titles(&restored), ["Saved jump", "Saved destination"]);
+        assert_eq!(
+            restored
+                .node_metadata(&route.path_node_ids[0])
+                .unwrap()
+                .host,
+            "jump.example.com"
+        );
+        assert_eq!(
+            restored.path_to_node(&route.target_node_id).unwrap(),
+            route.path_node_ids
+        );
+        let nodes = HashMap::from([(
+            route.target_node_id.clone(),
+            WorkspaceSshNode::new(
+                Some("destination".into()),
+                &requested,
+                "Saved destination".into(),
+                Vec::new(),
+                NodeReadiness::Disconnected,
+            ),
+        )]);
+        let index = HashMap::from([("destination".into(), route.target_node_id.clone())]);
+        assert_eq!(
+            reusable_indexed_saved_node_for_config(
+                &index,
+                &nodes,
+                &restored,
+                "destination",
+                &requested,
+            ),
+            Some(route.target_node_id)
+        );
     }
 
     #[test]
@@ -2045,9 +2500,10 @@ mod create_tests {
                 SshConfig::password("target.example.com", 22, "ops", "pw"),
             )
             .unwrap();
-        let requested = SshConfig {
+        let mut requested = SshConfig {
             proxy_chain: Some(vec![ProxyHopConfig {
-                host: "new-jump.example.com".to_string(),
+                totp: None,
+                host: "old-jump.example.com".to_string(),
                 port: 22,
                 username: "ops".to_string(),
                 auth: AuthMethod::password("pw"),
@@ -2063,6 +2519,19 @@ mod create_tests {
             ..SshConfig::password("target.example.com", 22, "ops", "pw")
         };
 
+        assert!(saved_node_route_matches_config(
+            &router,
+            &expansion.target_node_id,
+            &requested,
+        ));
+        requested.proxy_chain.as_mut().unwrap()[0].legacy_ssh_compatibility = true;
+        assert!(!saved_node_route_matches_config(
+            &router,
+            &expansion.target_node_id,
+            &requested
+        ));
+        requested.proxy_chain.as_mut().unwrap()[0].legacy_ssh_compatibility = false;
+        requested.proxy_chain.as_mut().unwrap()[0].host = "new-jump.example.com".into();
         assert!(!saved_node_route_matches_config(
             &router,
             &expansion.target_node_id,
@@ -2071,54 +2540,10 @@ mod create_tests {
     }
 
     #[test]
-    fn indexed_saved_node_requires_the_requested_saved_owner() {
+    fn indexed_saved_lookup_requires_current_owner_route_and_negotiation_policy() {
         let router = NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
         let node_id = NodeId::new("saved-node");
-        let requested = SshConfig::password("shared.example.com", 22, "ops", "pw");
-        router.upsert_node_with_origin(
-            node_id.clone(),
-            SshConfig::password("shared.example.com", 22, "ops", "pw"),
-            NodeOrigin::Restored {
-                saved_connection_id: "saved-a".to_string(),
-            },
-        );
-        let mut node = WorkspaceSshNode::new(
-            Some("saved-a".to_string()),
-            &requested,
-            "Saved A".to_string(),
-            Vec::new(),
-            NodeReadiness::Ready,
-        );
-
-        assert!(indexed_saved_node_matches_connection(
-            &router, &node_id, &node, &requested, "saved-a"
-        ));
-        assert!(!indexed_saved_node_matches_connection(
-            &router, &node_id, &node, &requested, "saved-b"
-        ));
-
-        router
-            .update_node_origin(
-                &node_id,
-                NodeOrigin::Restored {
-                    saved_connection_id: "saved-b".to_string(),
-                },
-            )
-            .unwrap();
-        assert!(!indexed_saved_node_matches_connection(
-            &router, &node_id, &node, &requested, "saved-b"
-        ));
-        node.saved_connection_id = Some("saved-b".to_string());
-        assert!(indexed_saved_node_matches_connection(
-            &router, &node_id, &node, &requested, "saved-b"
-        ));
-    }
-
-    #[test]
-    fn indexed_saved_lookup_rejects_a_foreign_or_stale_mapping() {
-        let router = NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
-        let node_id = NodeId::new("saved-node");
-        let requested = SshConfig::password("shared.example.com", 22, "ops", "runtime-secret");
+        let requested = SshConfig::password("shared.example.com", 22, "ops", "new-secret");
         router.upsert_node_with_origin(
             node_id.clone(),
             SshConfig::password("shared.example.com", 22, "ops", "runtime-secret"),
@@ -2133,7 +2558,7 @@ mod create_tests {
             Vec::new(),
             NodeReadiness::Ready,
         );
-        let ssh_nodes = HashMap::from([(node_id.clone(), node)]);
+        let mut ssh_nodes = HashMap::from([(node_id.clone(), node)]);
         let saved_ssh_nodes = HashMap::from([
             ("saved-a".to_string(), node_id.clone()),
             ("saved-b".to_string(), node_id.clone()),
@@ -2147,7 +2572,7 @@ mod create_tests {
                 "saved-a",
                 &requested,
             ),
-            Some(node_id)
+            Some(node_id.clone())
         );
         assert_eq!(
             reusable_indexed_saved_node_for_config(
@@ -2160,13 +2585,63 @@ mod create_tests {
             None
         );
 
+        let mut changed_legacy_policy = requested.clone();
+        changed_legacy_policy.legacy_ssh_compatibility = true;
+        let mut changed_algorithms = requested.clone();
+        changed_algorithms.ssh_algorithms.mac = vec!["hmac-sha1".to_string()];
+        for config in [changed_legacy_policy, changed_algorithms] {
+            assert_eq!(
+                reusable_indexed_saved_node_for_config(
+                    &saved_ssh_nodes,
+                    &ssh_nodes,
+                    &router,
+                    "saved-a",
+                    &config,
+                ),
+                None,
+            );
+        }
+
+        router
+            .update_node_origin(
+                &node_id,
+                NodeOrigin::Restored {
+                    saved_connection_id: "saved-b".to_string(),
+                },
+            )
+            .unwrap();
+        for owner in ["saved-a", "saved-b"] {
+            assert_eq!(
+                reusable_indexed_saved_node_for_config(
+                    &saved_ssh_nodes,
+                    &ssh_nodes,
+                    &router,
+                    owner,
+                    &requested,
+                ),
+                None,
+                "mismatched runtime and workspace owners: {owner}",
+            );
+        }
+        ssh_nodes.get_mut(&node_id).unwrap().saved_connection_id = Some("saved-b".to_string());
+        assert_eq!(
+            reusable_indexed_saved_node_for_config(
+                &saved_ssh_nodes,
+                &ssh_nodes,
+                &router,
+                "saved-b",
+                &requested,
+            ),
+            Some(node_id),
+        );
+
         let stale_config = SshConfig::password("changed.example.com", 22, "ops", "new-secret");
         assert_eq!(
             reusable_indexed_saved_node_for_config(
                 &saved_ssh_nodes,
                 &ssh_nodes,
                 &router,
-                "saved-a",
+                "saved-b",
                 &stale_config,
             ),
             None
@@ -2220,6 +2695,7 @@ mod create_tests {
         connection
             .proxy_chain
             .push(oxideterm_connections::SavedProxyHop {
+                totp_credential_id: None,
                 host: "jump.example.com".to_string(),
                 port: 22,
                 username: "ops".to_string(),
@@ -2241,42 +2717,30 @@ mod create_tests {
     }
 
     #[test]
-    fn direct_root_reuse_rejects_another_saved_profiles_logical_node() {
-        let router = NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
-        let node_id = NodeId::new("saved-node");
-        let requested = SshConfig::password("shared.example.com", 22, "ops", "pw");
-        router.upsert_node_with_origin(
-            node_id.clone(),
-            SshConfig::password("shared.example.com", 22, "ops", "pw"),
-            NodeOrigin::Restored {
-                saved_connection_id: "saved-a".to_string(),
-            },
-        );
+    fn direct_root_reuse_accepts_unowned_nodes_and_rejects_foreign_saved_owners() {
+        for (origin, foreign_owner_allowed) in [
+            (
+                NodeOrigin::Restored {
+                    saved_connection_id: "saved-a".to_string(),
+                },
+                false,
+            ),
+            (NodeOrigin::Direct, true),
+        ] {
+            let router =
+                NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
+            let node_id = NodeId::new("saved-node");
+            let requested = SshConfig::password("shared.example.com", 22, "ops", "pw");
+            router.upsert_node_with_origin(node_id.clone(), requested.clone(), origin);
 
-        assert_eq!(
-            reusable_direct_root_node_for_saved_config(&router, &requested, "saved-a"),
-            Some(node_id)
-        );
-        assert_eq!(
-            reusable_direct_root_node_for_saved_config(&router, &requested, "saved-b"),
-            None
-        );
-    }
-
-    #[test]
-    fn direct_root_reuse_can_attach_an_unowned_logical_node() {
-        let router = NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
-        let node_id = NodeId::new("direct-node");
-        let requested = SshConfig::password("shared.example.com", 22, "ops", "pw");
-        router.upsert_node_with_origin(
-            node_id.clone(),
-            SshConfig::password("shared.example.com", 22, "ops", "pw"),
-            NodeOrigin::Direct,
-        );
-
-        assert_eq!(
-            reusable_direct_root_node_for_saved_config(&router, &requested, "saved-a"),
-            Some(node_id)
-        );
+            assert_eq!(
+                reusable_direct_root_node_for_saved_config(&router, &requested, "saved-a"),
+                Some(node_id.clone()),
+            );
+            assert_eq!(
+                reusable_direct_root_node_for_saved_config(&router, &requested, "saved-b"),
+                foreign_owner_allowed.then_some(node_id),
+            );
+        }
     }
 }

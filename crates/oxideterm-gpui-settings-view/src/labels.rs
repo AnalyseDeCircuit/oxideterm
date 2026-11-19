@@ -5,6 +5,20 @@ use oxideterm_settings::{
     AiThinkingStyle, AnimationSpeed, ConflictAction, FileTransferProtocolPreference, FontFamily,
     FrostedGlassMode, IdeAgentMode, RemoteShellIntegrationMode, UiDensity,
 };
+use oxideterm_theme::{AppUiColors, BUILT_IN_THEMES};
+
+pub fn application_theme_description(id: &str, ui: AppUiColors, i18n: &I18n) -> String {
+    if BUILT_IN_THEMES.iter().any(|theme| theme.id == id) {
+        return i18n.t(&format!(
+            "settings_view.appearance.application_theme_descriptions.{id}"
+        ));
+    }
+
+    // Custom palettes have no fixed color names; describe the colors being previewed.
+    i18n.t("settings_view.appearance.application_theme_custom_description")
+        .replace("{{background}}", &format!("#{:06X}", ui.bg))
+        .replace("{{accent}}", &format!("#{:06X}", ui.accent))
+}
 
 pub fn file_transfer_protocol_label(
     protocol: FileTransferProtocolPreference,
@@ -39,6 +53,17 @@ pub fn remote_shell_integration_mode_label(
         }
         RemoteShellIntegrationMode::Disabled => {
             i18n.t("settings_view.connections.shell_integration.mode_disabled")
+        }
+    }
+}
+
+pub fn xmodem_block_size_label(size: oxideterm_settings::XmodemBlockSize, i18n: &I18n) -> String {
+    match size {
+        oxideterm_settings::XmodemBlockSize::Bytes128 => {
+            i18n.t("settings_view.terminal.xmodem.bytes_128")
+        }
+        oxideterm_settings::XmodemBlockSize::Bytes1024 => {
+            i18n.t("settings_view.terminal.xmodem.bytes_1024")
         }
     }
 }

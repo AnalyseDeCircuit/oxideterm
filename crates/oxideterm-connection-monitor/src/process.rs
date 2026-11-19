@@ -185,12 +185,17 @@ pub fn process_matches_query(process: &ResourceTopProcess, query: &str) -> bool 
 /// Orders process rows using monitor-owned semantics instead of app-local table helpers.
 pub fn sort_process_rows(rows: &mut [ResourceTopProcess], sort: ProcessSort, descending: bool) {
     rows.sort_by(|left, right| {
+        // Missing or non-finite samples stay last in either direction.
+        let sample = match sort {
+            ProcessSort::Cpu => Some((left.cpu_percent, right.cpu_percent)),
+            ProcessSort::Memory => Some((Some(left.memory_percent), Some(right.memory_percent))),
+            _ => None,
+        };
+        if let Some((left, right)) = sample {
+            return compare_process_samples(left, right, descending);
+        }
         let ordering = match sort {
-            ProcessSort::Cpu => compare_optional_f64(left.cpu_percent, right.cpu_percent),
-            ProcessSort::Memory => left
-                .memory_percent
-                .partial_cmp(&right.memory_percent)
-                .unwrap_or(std::cmp::Ordering::Equal),
+            ProcessSort::Cpu | ProcessSort::Memory => unreachable!(),
             ProcessSort::Pid => {
                 process_pid_sort_value(&left.pid).cmp(&process_pid_sort_value(&right.pid))
             }
@@ -316,10 +321,22 @@ fn build_windows_process_action_command(
     })
 }
 
-fn compare_optional_f64(left: Option<f64>, right: Option<f64>) -> std::cmp::Ordering {
-    left.unwrap_or(f64::NEG_INFINITY)
-        .partial_cmp(&right.unwrap_or(f64::NEG_INFINITY))
-        .unwrap_or(std::cmp::Ordering::Equal)
+fn compare_process_samples(
+    left: Option<f64>,
+    right: Option<f64>,
+    descending: bool,
+) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (
+        left.filter(|value| value.is_finite()),
+        right.filter(|value| value.is_finite()),
+    ) {
+        (Some(left), Some(right)) if descending => right.total_cmp(&left),
+        (Some(left), Some(right)) => left.total_cmp(&right),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
 }
 
 fn process_pid_sort_value(pid: &str) -> u64 {
@@ -347,41 +364,101 @@ mod tests {
     use super::*;
 
     #[test]
-    fn linux_process_actions_prefer_proc_and_are_full() {
-        let command =
-            build_process_action_command("Linux", "123", ProcessActionKind::Kill).unwrap();
-        assert_eq!(command.capability, ProcessCommandCapability::Full);
-        assert!(command.command.contains("/proc/123"));
-        assert!(command.command.contains("kill -KILL -- 123"));
+    fn invalid_samples_stay_last_without_disturbing_numeric_order() {
+        for sort in [ProcessSort::Cpu, ProcessSort::Memory] {
+            for descending in [false, true] {
+                let mut rows = Vec::new();
+                for (pid, sample) in [
+                    ("80", Some(80.0)),
+                    ("nan", Some(f64::NAN)),
+                    ("2", Some(2.0)),
+                    ("inf", Some(f64::INFINITY)),
+                    ("none", None),
+                ] {
+                    let mut row: ResourceTopProcess = serde_json::from_value(serde_json::json!({
+                        "pid": pid, "command": pid, "memoryPercent": 0.0
+                    }))
+                    .unwrap();
+                    row.cpu_percent = sample;
+                    row.memory_percent = sample.unwrap_or(f64::NEG_INFINITY);
+                    rows.push(row);
+                }
+                sort_process_rows(&mut rows, sort, descending);
+                let expected = if descending {
+                    vec!["80", "2", "nan", "inf", "none"]
+                } else {
+                    vec!["2", "80", "nan", "inf", "none"]
+                };
+                assert_eq!(
+                    rows.iter().map(|row| row.pid.as_str()).collect::<Vec<_>>(),
+                    expected
+                );
+            }
+        }
     }
 
     #[test]
-    fn macos_and_bsd_are_partial_and_use_ps_checks() {
-        let mac = build_process_action_command("macOS", "123", ProcessActionKind::Term).unwrap();
-        let bsd =
-            build_process_action_command("FreeBSD", "123", ProcessActionKind::Renice { nice: 5 })
-                .unwrap();
-        assert_eq!(mac.capability, ProcessCommandCapability::Partial);
-        assert_eq!(bsd.capability, ProcessCommandCapability::Partial);
-        assert!(!mac.command.contains("/proc/123"));
-        assert!(bsd.command.contains("renice -n 5 -p 123"));
-    }
-
-    #[test]
-    fn windows_process_actions_use_powershell_only_for_supported_actions() {
-        let term = build_process_action_command("Windows", "123", ProcessActionKind::Term).unwrap();
-        assert_eq!(term.capability, ProcessCommandCapability::Partial);
-        assert!(term.command.contains("powershell"));
-        assert!(term.command.contains("Stop-Process -Id 123"));
-        assert!(build_process_action_command("Windows", "123", ProcessActionKind::Stop).is_err());
-    }
-
-    #[test]
-    fn process_actions_validate_pid_and_renice_range() {
-        assert!(build_process_action_command("Linux", "abc", ProcessActionKind::Term).is_err());
-        assert!(
-            build_process_action_command("Linux", "123", ProcessActionKind::Renice { nice: 20 })
-                .is_err()
-        );
+    fn process_commands_preserve_platform_capabilities_and_validate_actions() {
+        use ProcessActionKind::{Kill, Renice, Stop, Term};
+        use ProcessCommandCapability::{Full, Partial};
+        for (os, pid, action, expected) in [
+            (
+                "Linux",
+                "123",
+                Kill,
+                Some((Full, vec!["/proc/123", "kill -KILL -- 123"], vec![])),
+            ),
+            (
+                "macOS",
+                "123",
+                Term,
+                Some((
+                    Partial,
+                    vec!["ps -p 123", "kill -TERM -- 123"],
+                    vec!["/proc/123"],
+                )),
+            ),
+            (
+                "FreeBSD",
+                "123",
+                Renice { nice: 5 },
+                Some((
+                    Partial,
+                    vec!["ps -p 123", "renice -n 5 -p 123"],
+                    vec!["/proc/123"],
+                )),
+            ),
+            (
+                "Windows",
+                "123",
+                Term,
+                Some((Partial, vec!["powershell", "Stop-Process -Id 123"], vec![])),
+            ),
+            ("Windows", "123", Stop, None),
+            ("Linux", "abc", Term, None),
+            ("Linux", "123", Renice { nice: 20 }, None),
+        ] {
+            let case = format!("{os}: {pid}, {action:?}");
+            let result = build_process_action_command(os, pid, action);
+            match expected {
+                Some((capability, required, forbidden)) => {
+                    let command = result.unwrap();
+                    assert_eq!(command.capability, capability, "{case}");
+                    for fragment in required {
+                        assert!(
+                            command.command.contains(fragment),
+                            "{case}: missing {fragment}"
+                        );
+                    }
+                    for fragment in forbidden {
+                        assert!(
+                            !command.command.contains(fragment),
+                            "{case}: unexpected {fragment}"
+                        );
+                    }
+                }
+                None => assert!(result.is_err(), "{case}"),
+            }
+        }
     }
 }

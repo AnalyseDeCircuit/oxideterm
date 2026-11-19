@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::window::PreparedGlyphBatch;
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ColorExt, ContentMask, Corners, Edges, Pixels,
-    Point, Radians, ScaledFilter, ScaledPixels, Size, bounds_tree::BoundsTree, point,
+    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Pixels, Point,
+    Radians, ScaledFilter, ScaledPixels, Size, bounds_tree::BoundsTree, point,
 };
 use smallvec::SmallVec;
 use std::{
@@ -17,6 +17,9 @@ use std::{
     slice,
     sync::Arc,
 };
+
+#[cfg(all(test, feature = "bench"))]
+mod benchmarks;
 
 #[allow(non_camel_case_types, unused)]
 #[expect(missing_docs)]
@@ -51,6 +54,7 @@ pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
     primitive_bounds: BoundsTree<ScaledPixels>,
     layer_stack: Vec<DrawOrder>,
+    scale_stack: Vec<(f32, Point<ScaledPixels>)>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
     pub paths: Vec<Path<ScaledPixels>>,
@@ -69,6 +73,7 @@ impl Scene {
         self.paint_operations.clear();
         self.primitive_bounds.clear();
         self.layer_stack.clear();
+        self.scale_stack.clear();
         self.paths.clear();
         self.shadows.clear();
         self.quads.clear();
@@ -83,6 +88,14 @@ impl Scene {
 
     pub fn len(&self) -> usize {
         self.paint_operations.len()
+    }
+
+    pub(crate) fn push_scale(&mut self, scale: f32, pivot: Point<ScaledPixels>) {
+        self.scale_stack.push((scale, pivot));
+    }
+
+    pub(crate) fn pop_scale(&mut self) {
+        self.scale_stack.pop();
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
@@ -108,9 +121,13 @@ impl Scene {
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let mut primitive = primitive.into();
-        let clipped_bounds = primitive
-            .bounds()
-            .intersect(&primitive.content_mask().bounds);
+        let replay_primitive = (!self.scale_stack.is_empty()).then(|| primitive.clone());
+        let order_bounds_raw = if self.scale_stack.is_empty() {
+            *primitive.bounds()
+        } else {
+            apply_scale_to_primitive(&mut primitive, &self.scale_stack)
+        };
+        let clipped_bounds = order_bounds_raw.intersect(&primitive.content_mask().bounds);
 
         // Content-filter boundaries must always be inserted as matched pairs — dropping one
         // (e.g. for an empty clipped region) would orphan its partner and corrupt the renderer's
@@ -130,7 +147,7 @@ impl Scene {
 
         let order = if is_filter_boundary {
             let order_bounds = if clipped_bounds.is_empty() {
-                *primitive.bounds()
+                order_bounds_raw
             } else {
                 clipped_bounds
             };
@@ -192,51 +209,107 @@ impl Scene {
                 self.filter_boundaries.push(boundary.clone());
             }
         }
-        self.paint_operations
-            .push(PaintOperation::Primitive(primitive));
+        // Keep cached paint operations in unscaled coordinates so parent scale animations
+        // never compound across cached child-view replays.
+        self.paint_operations.push(PaintOperation::Primitive(
+            replay_primitive.unwrap_or(primitive),
+        ));
     }
 
     /// Expands a cached glyph batch into sprites while retaining one replay operation.
+    #[cfg(test)]
     pub(crate) fn insert_prepared_glyph_batch(
         &mut self,
         batch: Arc<PreparedGlyphBatch>,
         origin: Point<ScaledPixels>,
         content_mask: ContentMask<ScaledPixels>,
         opacity: f32,
+        enhance_glyph_edges: bool,
+    ) {
+        self.insert_prepared_glyph_batch_with_color(
+            batch,
+            origin,
+            content_mask,
+            opacity,
+            enhance_glyph_edges,
+            None,
+        );
+    }
+
+    pub(crate) fn insert_prepared_glyph_batch_with_color(
+        &mut self,
+        batch: Arc<PreparedGlyphBatch>,
+        origin: Point<ScaledPixels>,
+        content_mask: ContentMask<ScaledPixels>,
+        opacity: f32,
+        enhance_glyph_edges: bool,
+        color_override: Option<SceneHsla>,
     ) {
         let layer_order = self.layer_stack.last().copied();
+        let effective_mask = scale_content_mask(content_mask, &self.scale_stack);
+        let fully_visible = batch.bounds().is_some_and(|bounds| {
+            let bounds = scale_bounds_with_stack(bounds + origin, &self.scale_stack);
+            bounds.intersect(&effective_mask.bounds) == bounds
+        });
+        let glyph_opacity = opacity.clamp(0.0, 1.0);
         for glyph in &batch.monochrome {
+            let color = color_override.unwrap_or(glyph.color);
             let mut sprite = MonochromeSprite {
                 order: 0,
-                pad: 0,
+                enhance_glyph_edges: enhance_glyph_edges.into(),
                 bounds: glyph.bounds + origin,
-                content_mask,
-                color: glyph.color.opacity(opacity).into(),
+                content_mask: effective_mask,
+                color: SceneHsla {
+                    a: color.a * glyph_opacity,
+                    ..color
+                },
                 tile: glyph.tile,
-                transformation: TransformationMatrix::unit(),
+                transformation: scale_matrix_with_stack(
+                    TransformationMatrix::unit(),
+                    &self.scale_stack,
+                ),
             };
-            let clipped_bounds = sprite.bounds.intersect(&sprite.content_mask.bounds);
-            if clipped_bounds.is_empty() {
-                continue;
-            }
+            let screen_bounds = scale_bounds_with_stack(sprite.bounds, &self.scale_stack);
+            let clipped_bounds = if fully_visible {
+                screen_bounds
+            } else {
+                let clipped = screen_bounds.intersect(&sprite.content_mask.bounds);
+                if clipped.is_empty() {
+                    continue;
+                }
+                clipped
+            };
             sprite.order =
                 layer_order.unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds));
             self.monochrome_sprites.push(sprite);
         }
         for glyph in &batch.subpixel {
+            let color = color_override.unwrap_or(glyph.color);
             let mut sprite = SubpixelSprite {
                 order: 0,
                 pad: 0,
                 bounds: glyph.bounds + origin,
-                content_mask,
-                color: glyph.color.opacity(opacity).into(),
+                content_mask: effective_mask,
+                color: SceneHsla {
+                    a: color.a * glyph_opacity,
+                    ..color
+                },
                 tile: glyph.tile,
-                transformation: TransformationMatrix::unit(),
+                transformation: scale_matrix_with_stack(
+                    TransformationMatrix::unit(),
+                    &self.scale_stack,
+                ),
             };
-            let clipped_bounds = sprite.bounds.intersect(&sprite.content_mask.bounds);
-            if clipped_bounds.is_empty() {
-                continue;
-            }
+            let screen_bounds = scale_bounds_with_stack(sprite.bounds, &self.scale_stack);
+            let clipped_bounds = if fully_visible {
+                screen_bounds
+            } else {
+                let clipped = screen_bounds.intersect(&sprite.content_mask.bounds);
+                if clipped.is_empty() {
+                    continue;
+                }
+                clipped
+            };
             sprite.order =
                 layer_order.unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds));
             self.subpixel_sprites.push(sprite);
@@ -244,18 +317,23 @@ impl Scene {
         for glyph in &batch.polychrome {
             let mut sprite = PolychromeSprite {
                 order: 0,
-                pad: 0,
+                corner_shape: 0,
                 grayscale: false.into(),
                 opacity,
-                bounds: glyph.bounds + origin,
-                content_mask,
+                bounds: scale_bounds_with_stack(glyph.bounds + origin, &self.scale_stack),
+                content_mask: effective_mask,
                 corner_radii: Default::default(),
                 tile: glyph.tile,
             };
-            let clipped_bounds = sprite.bounds.intersect(&sprite.content_mask.bounds);
-            if clipped_bounds.is_empty() {
-                continue;
-            }
+            let clipped_bounds = if fully_visible {
+                sprite.bounds
+            } else {
+                let clipped = sprite.bounds.intersect(&sprite.content_mask.bounds);
+                if clipped.is_empty() {
+                    continue;
+                }
+                clipped
+            };
             sprite.order =
                 layer_order.unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds));
             self.polychrome_sprites.push(sprite);
@@ -266,6 +344,8 @@ impl Scene {
                 origin,
                 content_mask,
                 opacity,
+                enhance_glyph_edges,
+                color_override,
             });
     }
 
@@ -278,11 +358,15 @@ impl Scene {
                     origin,
                     content_mask,
                     opacity,
-                } => self.insert_prepared_glyph_batch(
+                    enhance_glyph_edges,
+                    color_override,
+                } => self.insert_prepared_glyph_batch_with_color(
                     batch.clone(),
                     *origin,
                     *content_mask,
                     *opacity,
+                    *enhance_glyph_edges,
+                    *color_override,
                 ),
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
@@ -296,11 +380,11 @@ impl Scene {
         self.paths.sort_by_key(|path| path.order);
         self.underlines.sort_by_key(|underline| underline.order);
         self.monochrome_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
+            .sort_by_key(|sprite| (sprite.order, sprite.tile.texture_id.index));
         self.subpixel_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
+            .sort_by_key(|sprite| (sprite.order, sprite.tile.texture_id.index));
         self.polychrome_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
+            .sort_by_key(|sprite| (sprite.order, sprite.tile.texture_id.index));
         self.surfaces.sort_by_key(|surface| surface.order);
         self.backdrop_filters.sort_by_key(|filter| filter.order);
         // Markers normally get distinct, monotonically-increasing orders (children overlap
@@ -344,7 +428,7 @@ impl Scene {
     }
 }
 
-/// Internal representation of [`palette::Hsla`] which is layout sensitive, as its provided to the renderer.
+/// Packed HSLA transfer representation consumed by renderer uploads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[repr(C)]
 pub struct SceneHsla {
@@ -357,18 +441,23 @@ pub struct SceneHsla {
     /// Alpha, in a range from 0 to 1
     pub(crate) a: f32,
 }
-impl Into<palette::Hsla> for SceneHsla {
-    fn into(self) -> palette::Hsla {
-        palette::Hsla::new(self.h * 360.0, self.s, self.l, self.a)
+impl From<SceneHsla> for crate::Hsla {
+    fn from(color: SceneHsla) -> Self {
+        Self {
+            h: color.h,
+            s: color.s,
+            l: color.l,
+            a: color.a,
+        }
     }
 }
-impl From<palette::Hsla> for SceneHsla {
-    fn from(hsla: palette::Hsla) -> Self {
+impl From<crate::Hsla> for SceneHsla {
+    fn from(hsla: crate::Hsla) -> Self {
         Self {
-            h: hsla.hue.into_positive_degrees() / 360.0,
-            s: hsla.saturation,
-            l: hsla.lightness,
-            a: hsla.alpha,
+            h: hsla.h.rem_euclid(1.0),
+            s: hsla.s,
+            l: hsla.l,
+            a: hsla.a,
         }
     }
 }
@@ -407,9 +496,180 @@ pub(crate) enum PaintOperation {
         origin: Point<ScaledPixels>,
         content_mask: ContentMask<ScaledPixels>,
         opacity: f32,
+        enhance_glyph_edges: bool,
+        color_override: Option<SceneHsla>,
     },
     StartLayer(Bounds<ScaledPixels>),
     EndLayer,
+}
+
+#[inline]
+fn scale_point_around(
+    point: Point<ScaledPixels>,
+    pivot: Point<ScaledPixels>,
+    scale: f32,
+) -> Point<ScaledPixels> {
+    Point {
+        x: ScaledPixels(pivot.x.0 + (point.x.0 - pivot.x.0) * scale),
+        y: ScaledPixels(pivot.y.0 + (point.y.0 - pivot.y.0) * scale),
+    }
+}
+
+#[inline]
+fn scale_bounds_around(
+    bounds: Bounds<ScaledPixels>,
+    pivot: Point<ScaledPixels>,
+    scale: f32,
+) -> Bounds<ScaledPixels> {
+    Bounds {
+        origin: scale_point_around(bounds.origin, pivot, scale),
+        size: Size {
+            width: ScaledPixels(bounds.size.width.0 * scale),
+            height: ScaledPixels(bounds.size.height.0 * scale),
+        },
+    }
+}
+
+#[inline]
+fn scale_bounds_with_stack(
+    mut bounds: Bounds<ScaledPixels>,
+    scale_stack: &[(f32, Point<ScaledPixels>)],
+) -> Bounds<ScaledPixels> {
+    for &(scale, pivot) in scale_stack.iter().rev() {
+        bounds = scale_bounds_around(bounds, pivot, scale);
+    }
+    bounds
+}
+
+#[inline]
+fn scale_content_mask(
+    mut mask: ContentMask<ScaledPixels>,
+    scale_stack: &[(f32, Point<ScaledPixels>)],
+) -> ContentMask<ScaledPixels> {
+    mask.bounds = scale_bounds_with_stack(mask.bounds, scale_stack);
+    mask
+}
+
+#[inline]
+fn scale_corners(corners: Corners<ScaledPixels>, scale: f32) -> Corners<ScaledPixels> {
+    Corners {
+        top_left: ScaledPixels(corners.top_left.0 * scale),
+        top_right: ScaledPixels(corners.top_right.0 * scale),
+        bottom_right: ScaledPixels(corners.bottom_right.0 * scale),
+        bottom_left: ScaledPixels(corners.bottom_left.0 * scale),
+    }
+}
+
+#[inline]
+fn scale_edges(edges: Edges<ScaledPixels>, scale: f32) -> Edges<ScaledPixels> {
+    Edges {
+        top: ScaledPixels(edges.top.0 * scale),
+        right: ScaledPixels(edges.right.0 * scale),
+        bottom: ScaledPixels(edges.bottom.0 * scale),
+        left: ScaledPixels(edges.left.0 * scale),
+    }
+}
+
+#[inline]
+fn scale_matrix_with_stack(
+    mut matrix: TransformationMatrix,
+    scale_stack: &[(f32, Point<ScaledPixels>)],
+) -> TransformationMatrix {
+    for &(scale, pivot) in scale_stack.iter().rev() {
+        let scale_about_pivot = TransformationMatrix {
+            rotation_scale: [[scale, 0.0], [0.0, scale]],
+            translation: [pivot.x.0 * (1.0 - scale), pivot.y.0 * (1.0 - scale)],
+        };
+        matrix = scale_about_pivot.compose(matrix);
+    }
+    matrix
+}
+
+fn apply_scale_to_primitive(
+    primitive: &mut Primitive,
+    scale_stack: &[(f32, Point<ScaledPixels>)],
+) -> Bounds<ScaledPixels> {
+    for &(scale, pivot) in scale_stack.iter().rev() {
+        match primitive {
+            Primitive::Shadow(shadow) => {
+                shadow.bounds = scale_bounds_around(shadow.bounds, pivot, scale);
+                shadow.element_bounds = scale_bounds_around(shadow.element_bounds, pivot, scale);
+                shadow.content_mask.bounds =
+                    scale_bounds_around(shadow.content_mask.bounds, pivot, scale);
+                shadow.corner_radii = scale_corners(shadow.corner_radii, scale);
+                shadow.element_corner_radii = scale_corners(shadow.element_corner_radii, scale);
+                shadow.blur_radius = ScaledPixels(shadow.blur_radius.0 * scale);
+            }
+            Primitive::Quad(quad) => {
+                quad.bounds = scale_bounds_around(quad.bounds, pivot, scale);
+                quad.content_mask.bounds =
+                    scale_bounds_around(quad.content_mask.bounds, pivot, scale);
+                quad.corner_radii = scale_corners(quad.corner_radii, scale);
+                quad.border_widths = scale_edges(quad.border_widths, scale);
+            }
+            Primitive::Path(path) => {
+                path.bounds = scale_bounds_around(path.bounds, pivot, scale);
+                path.content_mask.bounds =
+                    scale_bounds_around(path.content_mask.bounds, pivot, scale);
+                for vertex in &mut path.vertices {
+                    vertex.xy_position = scale_point_around(vertex.xy_position, pivot, scale);
+                }
+            }
+            Primitive::Underline(underline) => {
+                underline.bounds = scale_bounds_around(underline.bounds, pivot, scale);
+                underline.content_mask.bounds =
+                    scale_bounds_around(underline.content_mask.bounds, pivot, scale);
+                underline.thickness = ScaledPixels(underline.thickness.0 * scale);
+            }
+            Primitive::MonochromeSprite(sprite) => {
+                sprite.content_mask.bounds =
+                    scale_bounds_around(sprite.content_mask.bounds, pivot, scale);
+                let scale_about_pivot = TransformationMatrix {
+                    rotation_scale: [[scale, 0.0], [0.0, scale]],
+                    translation: [pivot.x.0 * (1.0 - scale), pivot.y.0 * (1.0 - scale)],
+                };
+                sprite.transformation = scale_about_pivot.compose(sprite.transformation);
+            }
+            Primitive::SubpixelSprite(sprite) => {
+                sprite.content_mask.bounds =
+                    scale_bounds_around(sprite.content_mask.bounds, pivot, scale);
+                let scale_about_pivot = TransformationMatrix {
+                    rotation_scale: [[scale, 0.0], [0.0, scale]],
+                    translation: [pivot.x.0 * (1.0 - scale), pivot.y.0 * (1.0 - scale)],
+                };
+                sprite.transformation = scale_about_pivot.compose(sprite.transformation);
+            }
+            Primitive::PolychromeSprite(sprite) => {
+                sprite.bounds = scale_bounds_around(sprite.bounds, pivot, scale);
+                sprite.content_mask.bounds =
+                    scale_bounds_around(sprite.content_mask.bounds, pivot, scale);
+                sprite.corner_radii = scale_corners(sprite.corner_radii, scale);
+            }
+            Primitive::Surface(surface) => {
+                surface.bounds = scale_bounds_around(surface.bounds, pivot, scale);
+                surface.content_mask.bounds =
+                    scale_bounds_around(surface.content_mask.bounds, pivot, scale);
+            }
+            Primitive::BackdropFilter(filter) => {
+                filter.bounds = scale_bounds_around(filter.bounds, pivot, scale);
+                filter.content_mask.bounds =
+                    scale_bounds_around(filter.content_mask.bounds, pivot, scale);
+                filter.corner_radii = scale_corners(filter.corner_radii, scale);
+            }
+            Primitive::FilterBoundary(boundary) => {
+                boundary.bounds = scale_bounds_around(boundary.bounds, pivot, scale);
+                boundary.content_mask.bounds =
+                    scale_bounds_around(boundary.content_mask.bounds, pivot, scale);
+                boundary.corner_radii = scale_corners(boundary.corner_radii, scale);
+            }
+        }
+    }
+    match primitive {
+        Primitive::MonochromeSprite(_) | Primitive::SubpixelSprite(_) => {
+            scale_bounds_with_stack(*primitive.bounds(), scale_stack)
+        }
+        _ => *primitive.bounds(),
+    }
 }
 
 #[derive(Clone)]
@@ -779,6 +1039,31 @@ impl PrimitiveBatch {
     }
 }
 
+/// The contour used for rounded UI rectangles. Circular remains the default.
+#[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
+pub enum CornerShape {
+    /// A circular arc at each corner.
+    #[default]
+    Circular,
+    /// Cubic Bézier corners with zero curvature at the straight edges.
+    Continuous,
+}
+
+impl CornerShape {
+    pub(crate) fn for_bounds(
+        self,
+        bounds: Bounds<crate::Pixels>,
+        radii: Corners<crate::Pixels>,
+    ) -> u32 {
+        // Full-radius shapes denote circles or capsules, not rounded panels.
+        let capsule = radii.top_left == radii.top_right
+            && radii.top_left == radii.bottom_left
+            && radii.top_left == radii.bottom_right
+            && radii.top_left >= bounds.size.width.min(bounds.size.height) / 2.0;
+        u32::from(self == Self::Continuous && !capsule)
+    }
+}
+
 #[derive(Default, Debug, Copy, Clone)]
 #[repr(C)]
 #[expect(missing_docs)]
@@ -791,6 +1076,8 @@ pub struct Quad {
     pub border_color: SceneHsla,
     pub corner_radii: Corners<ScaledPixels>,
     pub border_widths: Edges<ScaledPixels>,
+    pub corner_shape: u32,
+    pub pad: [u32; 3],
 }
 
 impl From<Quad> for Primitive {
@@ -832,7 +1119,7 @@ pub struct Shadow {
     pub element_corner_radii: Corners<ScaledPixels>,
     /// 0 = drop shadow (rendered outside the element), 1 = inset shadow (rendered inside).
     pub inset: u32,
-    pub pad: u32, // align to 8 bytes
+    pub corner_shape: u32,
 }
 
 impl From<Shadow> for Primitive {
@@ -848,6 +1135,7 @@ impl From<Shadow> for Primitive {
 #[expect(missing_docs)]
 pub struct BackdropFilter {
     pub order: DrawOrder,
+    pub corner_shape: u32,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub corner_radii: Corners<ScaledPixels>,
@@ -876,14 +1164,17 @@ impl From<BackdropFilter> for Primitive {
 #[expect(missing_docs)]
 pub struct FilterBoundary {
     pub order: DrawOrder,
+    pub corner_shape: u32,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub corner_radii: Corners<ScaledPixels>,
     /// The filter chain applied to the isolated group, in scene (device-pixel) space. Identity
-    /// filters are dropped at paint time, so a `FilterBoundary` is only emitted when non-empty.
+    /// filters are dropped at paint time; rounded clipping may still require isolation.
     /// Inline capacity 4 (same struct size as 1 here — see [`BackdropFilter::filters`]).
     pub filters: SmallVec<[ScaledFilter; 4]>,
     pub opacity: f32,
+    /// Clip the isolated group to its rounded bounds when compositing.
+    pub clip_rounded: bool,
     /// `true` for the start marker (opens the group), `false` for the end marker (closes it).
     pub is_start: bool,
 }
@@ -928,7 +1219,7 @@ impl TransformationMatrix {
     }
 
     /// Move the origin by a given point
-    pub fn translate(mut self, point: Point<ScaledPixels>) -> Self {
+    pub fn translate(self, point: Point<ScaledPixels>) -> Self {
         self.compose(Self {
             rotation_scale: [[1.0, 0.0], [0.0, 1.0]],
             translation: [point.x.0, point.y.0],
@@ -1013,11 +1304,11 @@ impl Default for TransformationMatrix {
 #[expect(missing_docs)]
 pub struct MonochromeSprite {
     pub order: DrawOrder,
-    pub pad: u32,
+    pub enhance_glyph_edges: PaddedBool32,
+    pub tile: AtlasTile,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: SceneHsla,
-    pub tile: AtlasTile,
     pub transformation: TransformationMatrix,
 }
 
@@ -1033,10 +1324,10 @@ impl From<MonochromeSprite> for Primitive {
 pub struct SubpixelSprite {
     pub order: DrawOrder,
     pub pad: u32, // align to 8 bytes
+    pub tile: AtlasTile,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: SceneHsla,
-    pub tile: AtlasTile,
     pub transformation: TransformationMatrix,
 }
 
@@ -1051,13 +1342,13 @@ impl From<SubpixelSprite> for Primitive {
 #[expect(missing_docs)]
 pub struct PolychromeSprite {
     pub order: DrawOrder,
-    pub pad: u32,
+    pub corner_shape: u32,
+    pub tile: AtlasTile,
     pub grayscale: PaddedBool32,
     pub opacity: f32,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub corner_radii: Corners<ScaledPixels>,
-    pub tile: AtlasTile,
 }
 
 impl From<PolychromeSprite> for Primitive {
@@ -1072,11 +1363,14 @@ pub struct PaintSurface {
     pub order: DrawOrder,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
-    #[cfg(target_os = "macos")]
-    pub image_buffer: core_video::pixel_buffer::CVPixelBuffer,
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub image_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+    pub opacity: f32,
+    pub rotation: u32,
+    pub sample_size: Size<crate::DevicePixels>,
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
     pub texture: std::sync::Arc<dyn std::any::Any + Send + Sync>,
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
     pub texture_size: Size<crate::DevicePixels>,
 }
 
@@ -1286,6 +1580,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn continuous_corners_preserve_circles_and_capsules() {
+        use crate::{point, px, size};
+        for (width, height, radius, expected) in [
+            (100.0, 60.0, 12.0, 1),
+            (24.0, 24.0, 12.0, 0),
+            (100.0, 24.0, 12.0, 0),
+            (24.0, 100.0, 1000.0, 0),
+        ] {
+            let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(width), px(height)));
+            let radii = Corners::all(px(radius));
+            assert_eq!(CornerShape::Continuous.for_bounds(bounds, radii), expected);
+            assert_eq!(CornerShape::default().for_bounds(bounds, radii), 0);
+        }
+    }
+
     fn quad() -> Quad {
         Quad {
             bounds: full_bounds(),
@@ -1317,11 +1627,13 @@ mod tests {
     fn boundary(is_start: bool) -> FilterBoundary {
         FilterBoundary {
             order: 0,
+            corner_shape: 0,
             bounds: full_bounds(),
             content_mask: mask(),
             corner_radii: Corners::default(),
             filters: smallvec::smallvec![ScaledFilter::Blur(sp(8.0))],
             opacity: 1.0,
+            clip_rounded: false,
             is_start,
         }
     }
@@ -1340,7 +1652,7 @@ mod tests {
     fn prepared_monochrome_glyph(bounds: Bounds<ScaledPixels>) -> PreparedMonochromeGlyph {
         PreparedMonochromeGlyph {
             bounds,
-            color: palette::Hsla::default(),
+            color: crate::Hsla::default().into(),
             tile: AtlasTile {
                 texture_id: AtlasTextureId {
                     index: 0,
@@ -1457,7 +1769,7 @@ mod tests {
             ],
             ..Default::default()
         });
-        scene.insert_prepared_glyph_batch(batch, Point::default(), mask(), 1.0);
+        scene.insert_prepared_glyph_batch(batch, Point::default(), mask(), 1.0, true);
         scene.pop_layer();
 
         assert_eq!(scene.monochrome_sprites.len(), 2);
@@ -1470,5 +1782,146 @@ mod tests {
             replayed.monochrome_sprites[0].order,
             scene.monochrome_sprites[0].order
         );
+        assert_eq!(
+            u32::from(replayed.monochrome_sprites[0].enhance_glyph_edges),
+            1
+        );
+    }
+
+    #[test]
+    fn prepared_glyph_batch_recolors_monochrome_and_subpixel_sprites() {
+        let mut scene = Scene::default();
+        let glyph = prepared_monochrome_glyph(full_bounds());
+        let batch = Arc::new(PreparedGlyphBatch {
+            monochrome: vec![glyph],
+            subpixel: vec![glyph],
+            ..Default::default()
+        });
+        let recolored = crate::hsla(0.25, 0.6, 0.4, 0.8).into();
+        scene.insert_prepared_glyph_batch_with_color(
+            batch,
+            Point::default(),
+            mask(),
+            0.5,
+            true,
+            Some(recolored),
+        );
+
+        let expected = SceneHsla {
+            a: recolored.a * 0.5,
+            ..recolored
+        };
+        assert_eq!(scene.monochrome_sprites[0].color, expected);
+        assert_eq!(scene.subpixel_sprites[0].color, expected);
+
+        let mut replayed = Scene::default();
+        replayed.replay(0..scene.len(), &scene);
+        assert_eq!(replayed.monochrome_sprites[0].color, expected);
+        assert_eq!(replayed.subpixel_sprites[0].color, expected);
+    }
+
+    #[test]
+    fn cached_batch_bounds_recheck_translation_and_clipping() {
+        let glyph = prepared_monochrome_glyph(full_bounds());
+        let batch = Arc::new(PreparedGlyphBatch {
+            monochrome: vec![glyph],
+            subpixel: vec![glyph],
+            polychrome: vec![crate::window::PreparedPolychromeGlyph {
+                bounds: glyph.bounds,
+                tile: glyph.tile,
+            }],
+            ..Default::default()
+        });
+        for layer in [false, true] {
+            for x in [0.0, 50.0, 100.0, -50.0] {
+                let mut scene = Scene::default();
+                if layer {
+                    scene.push_layer(full_bounds());
+                }
+                let origin = point(sp(x), sp(0.0));
+                scene.insert_prepared_glyph_batch(batch.clone(), origin, mask(), 0.5, false);
+                let expected = if x == 100.0 {
+                    vec![]
+                } else {
+                    vec![full_bounds() + origin]
+                };
+                assert_eq!(
+                    scene
+                        .monochrome_sprites
+                        .iter()
+                        .map(|s| s.bounds)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+                assert_eq!(
+                    scene
+                        .subpixel_sprites
+                        .iter()
+                        .map(|s| s.bounds)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+                assert_eq!(
+                    scene
+                        .polychrome_sprites
+                        .iter()
+                        .map(|s| s.bounds)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn prepared_glyph_colors_preserve_wrapped_hue_and_live_opacity() {
+        for (hue, expected_hue) in [(-0.25, 0.75), (2.25, 0.25)] {
+            let mut glyph = prepared_monochrome_glyph(full_bounds());
+            glyph.color = crate::Hsla {
+                h: hue,
+                s: 0.5,
+                l: 0.25,
+                a: 0.8,
+            }
+            .into();
+            let batch = Arc::new(PreparedGlyphBatch {
+                monochrome: vec![glyph],
+                subpixel: vec![glyph],
+                ..Default::default()
+            });
+            for (opacity, alpha) in [(-0.5, 0.0), (0.25, 0.2), (1.5, 0.8)] {
+                let mut scene = Scene::default();
+                scene.push_layer(full_bounds());
+                scene.insert_prepared_glyph_batch(
+                    batch.clone(),
+                    Point::default(),
+                    mask(),
+                    opacity,
+                    false,
+                );
+                let expected = vec![SceneHsla {
+                    h: expected_hue,
+                    s: 0.5,
+                    l: 0.25,
+                    a: alpha,
+                }];
+                assert_eq!(
+                    scene
+                        .monochrome_sprites
+                        .iter()
+                        .map(|s| s.color)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+                assert_eq!(
+                    scene
+                        .subpixel_sprites
+                        .iter()
+                        .map(|s| s.color)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
+        }
     }
 }

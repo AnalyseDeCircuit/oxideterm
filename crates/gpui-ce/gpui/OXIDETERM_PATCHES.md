@@ -1,59 +1,86 @@
 # OxideTerm GPUI Vendor Ledger
 
-OxideTerm vendors a reviewed hybrid of Zed's current GPUI implementation and
-GPUI-CE's community-maintained portability layer. This is not an independent
-upstream fork and it is not the previous monolithic `gpui` crate from crates.io.
+OxideTerm uses Longbridge's crates.io `gpui-pre` 0.3.12 publication, the version
+pinned by GPUI Kit v0.9.1. The six locally patched packages retain
+OxideTerm framework changes and selected capabilities inherited from GPUI-CE.
+This is not an unmodified Zed tree.
 
 The authoritative provenance record is [`UPSTREAM_BASELINE.toml`](./UPSTREAM_BASELINE.toml).
-It pins:
+It records the published package names and versions, pristine registry archive
+checksums, and each package's `package.metadata.gpui-pre` Zed crate, version,
+and revision. The recorded Zed revision is
+`d2a4fb6ded7c470be25d1541281da3882495b65b`.
 
-- primary repository: `https://github.com/zed-industries/zed.git`;
-- primary commit: `0969b0dba3f3411592fce801d00f8d81b8dcf902`;
-- GPUI-CE overlay repository: `https://github.com/gpui-ce/gpui-ce.git`;
-- GPUI-CE overlay commit: `9949f8b2d27bb1d6dbc1efe90be039634cf1fb6b`;
-- OxideTerm import parent: `f462f86a7bcbc5d2803b55b118f6763a3b7c89b6`;
-- the SHA-256 digest of the reviewed workspace `Cargo.lock`;
-- the pristine Zed and/or GPUI-CE tree objects used for every imported crate;
-- the imported and deliberately excluded paths;
-- the license and packaged-license locations.
+The previous hybrid inputs remain historical provenance:
+Zed `0969b0dba3f3411592fce801d00f8d81b8dcf902`, GPUI-CE
+`9949f8b2d27bb1d6dbc1efe90be039634cf1fb6b`, and OxideTerm import parent
+`f462f86a7bcbc5d2803b55b118f6763a3b7c89b6`. Preserve the GPUI-CE root
+license and packaged Apache license because community-derived code remains.
 
-The tree object IDs describe both pristine inputs before the local deltas in
-this document are applied. Do not replace them with hashes of the modified
-OxideTerm trees.
+Registry checksums describe pristine publication archives; they are not hashes
+of OxideTerm's modified directories. Cargo.lock records the complete resolved
+dependency graph; this ledger does not equate a set of downloaded research
+samples with that graph.
 
-## Imported Closure
+## Local Patch Boundary
 
-The approved vendor closure contains these 18 crates:
+Six published GPUI packages are patched to local workspace members:
 
-1. `crates/gpui-ce/gpui`
-2. `crates/gpui-ce/gpui_apple`
-3. `crates/gpui-ce/gpui_ce_util`
-4. `crates/gpui-ce/gpui_collections`
-5. `crates/gpui-ce/gpui_derive_refineable`
-6. `crates/gpui-ce/gpui_linux`
-7. `crates/gpui-ce/gpui_macos`
-8. `crates/gpui-ce/gpui_macros`
-9. `crates/gpui-ce/gpui_media`
-10. `crates/gpui-ce/gpui_path`
-11. `crates/gpui-ce/gpui_platform`
-12. `crates/gpui-ce/gpui_refineable`
-13. `crates/gpui-ce/gpui_scheduler`
-14. `crates/gpui-ce/gpui_shared_string`
-15. `crates/gpui-ce/gpui_sum_tree`
-16. `crates/gpui-ce/gpui_wgpu`
-17. `crates/gpui-ce/gpui_windows`
-18. `crates/gpui-ce/gpui_zed_util`
+| Published package | Local directory |
+| --- | --- |
+| `gpui-pre` | `crates/gpui-ce/gpui` |
+| `gpui-pre-apple` | `crates/gpui-ce/gpui_apple` |
+| `gpui-pre-macos` | `crates/gpui-ce/gpui_macos` |
+| `gpui-pre-windows` | `crates/gpui-ce/gpui_windows` |
+| `gpui-pre-linux` | `crates/gpui-ce/gpui_linux` |
+| `gpui-pre-wgpu` | `crates/gpui-ce/gpui_wgpu` |
 
-WebAssembly is not a shipped or supported OxideTerm target. `crates/gpui_web`,
-`crates/gpui_elements`, `crates/gpui_tokio`, and `tooling/perf` are deliberately
-excluded.
+The root `[patch.crates-io]` mapping makes the product and registry platform
+packages use the same six patched packages. Other gpui-pre dependencies are
+resolved from crates.io, including utility, collection, macro, scheduling,
+platform, and metrics packages. Their registry checksums are enforced by Cargo.
+The old 18-directory CE closure is not the new dependency boundary.
 
-The workspace root declares the closure as local path dependencies and keeps
-the GPUI crates non-publishable. Several vendored manifests therefore have
-small integration-only changes such as `publish = false`, workspace dependency
-inheritance, an explicit Apache-2.0 license for `gpui_shared_string`, and
-OxideTerm-compatible dependency versions. These manifest changes are part of
-the vendor delta and must be reviewed during every refresh.
+### Migration disposition
+
+| Category | Disposition |
+| --- | --- |
+| Six package sources and manifests | Adopt the published 0.3.12 source and package metadata; reconcile local integration changes against that source |
+| CE backdrop/content filters, extended colors, and window capabilities | Retain as community-derived local patches; preserve their original license and attribution |
+| Framework and native fixes described below | Preserve the product contract in the corresponding patched core/backend; use upstream equivalents only when the complete contract is present |
+| Utility/platform dependencies outside the six packages | Use registry implementations instead of carrying the old local CE package layout |
+| Product API differences | Adapt product call sites to 0.3.12; do not introduce unused framework compatibility code |
+| Platform qualification | Native compilation, framework tests, and manual renderer/input checks remain separate verification gates |
+
+The inventory below describes the required semantics, not a claim that a source
+merge has already passed platform validation. Review the final diff for each
+category and record any upstream-equivalent replacement explicitly.
+
+### 0.3.12 integration
+
+- Apple text shaping moved from `gpui_macos/src/text_system.rs` to
+  `gpui_apple/src/text_system.rs`; the letter-spacing and duplicate-font logging
+  patches follow that implementation. Metal and CoreVideo use objc2 retained
+  objects, including native video buffers supplied by the background player.
+- The upstream executor-based animation clock replaces the equivalent local
+  clock patch. Content-hash layout caching remains a local extension after its
+  removal upstream and uses the new single-threaded cache ownership.
+- Explicitly declared WebP images retain their single-frame contract; resource
+  images still animate. The existing resource/declared-image regression covers
+  pixels, delays and resized output, replacing upstream's conflicting new
+  clipboard-animation expectation. Animation decoding keeps the local memory budget.
+- macOS supports the new Metal display-link frame source while retaining the
+  closed-window callback guards, accessibility-cycle cleanup, and lazy filter
+  and path texture allocation.
+- Linux GPU device requirements persist on the platform across the new
+  headless/windowed connection lifecycle. WGPU 30 surface configuration follows
+  upstream; device-loss recovery retains bounded, non-blocking retries and
+  software adapters rather than introducing a render-thread sleep.
+- `xim-ctext` and `zed-xim` are separately patched MIT dependencies. Compound
+  text accepts both 7-bit and 8-bit Chinese/Korean segments without overflow.
+  Malformed text returns `InvalidCompoundText`; synchronous commits are still
+  acknowledged, and X11 retains the connection for subsequent valid input.
+  Decoder tests and real client commit/preedit dispatch tests cover these paths.
 
 ## Renderer Baseline: No Blade
 
@@ -69,10 +96,18 @@ The renderer layout is now:
 - macOS: `gpui_macos` with the extracted `gpui_apple` Metal renderer;
 - Windows: `gpui_windows`, using Direct3D 11;
 
-Backdrop filtering is already provided by the pinned GPUI-CE baseline. The
-OxideTerm UI uses the upstream `backdrop_blur` style path. There is no local
-`PaintBackdropBlur` scene primitive or renderer-specific backdrop-blur patch to
-preserve.
+Backdrop and content filtering, extended color support, and the associated
+window capabilities originated in the prior GPUI-CE layer. They must remain
+available after moving to gpui-pre through the locally patched core and
+renderers; they are not guaranteed by the pristine gpui-pre publication.
+Retain the style-to-scene and shader/backend behavior together, with the
+community source attribution and license.
+
+Public `Rgba` and `Hsla` use gpui-pre's native types and conversions so the
+published macro crate and GPUI Kit share the same color API. Palette remains
+an implementation detail of the retained CE alpha-compositing equations;
+it is no longer exported as the public color representation. `SceneHsla`
+continues to encode the renderer's four-scalar shader layout.
 
 ### WGPU shader-transfer contract
 
@@ -102,6 +137,15 @@ the actual WGPU uniform.
 
 ## Local Patch Inventory
 
+### Native fullscreen exit failure delivery
+
+The macOS window delegate posts the window-scoped
+`MACOS_WINDOW_DID_FAIL_TO_EXIT_FULLSCREEN_NOTIFICATION` from GPUI's platform API
+after releasing its native-state lock. Desktop presence uses it to cancel a deferred
+hide and permit a later close attempt. AppKit's successful-exit notification remains
+the only path that hides a window after leaving its fullscreen Space. The failure
+event does not hide, close, or retry the window itself.
+
 Every source file changed by OxideTerm should retain an English modification
 notice near the top. The sections below define the behavior to preserve; line
 numbers are intentionally omitted because upstream refreshes move code.
@@ -118,6 +162,11 @@ supports idle benchmarks whose contract is the absence of draw and presentation 
 setup has settled. Named stage samples are merged only after a timed iterator returns, keeping
 histogram aggregation outside the measurement while allowing product benchmarks to split their
 own synchronous pipelines.
+
+The 0.3.7 benchmark dispatcher delivers scheduled frames and activates benchmark windows.
+Terminal fixtures let the next-frame viewport update and resize debounce finish before
+calibration; the warm-cache benchmark checks that its grid remains unchanged across measurement.
+Compare performance only after both versions have settled at the same viewport and grid size.
 
 ### Pointer capture and Windows cursor recovery
 
@@ -157,6 +206,15 @@ constant-buffer slot `b1`; leaving `BlurParams` bound makes primitives after a b
 invalid batch offset, so a modal backdrop can appear while its foreground panel is blank. Preserve
 the restoration when changing blur passes or batch submission.
 
+`gpui_windows/build.rs` precompiles the retained `blur_downsample`, `blur`, and
+`blur_composite` vertex/fragment entry points for release builds. Debug builds
+compile these at runtime, so the Windows platform check also checks the release
+backend to catch missing generated shader bindings before packaging.
+
+`DirectXRenderer::render_to_image` is available under either `cfg(test)` or
+`test-support`. The renderer's own pixel tests compile in ordinary library test
+builds, even when a test-name filter skips their execution.
+
 ### Native window movement, resizing, and ownership
 
 Windows client-decorated windows perform eight-direction outer-frame hit testing instead of
@@ -170,6 +228,43 @@ X11 and Wayland retain their native compositor move and resize protocols. Dialog
 ownership is added to the parent registry only after renderer and platform setup succeeds. Keep
 registration at that commit boundary: registering earlier can leave a destroyed child recorded as
 blocking, causing the parent window to reject all later input.
+
+### Optional continuous Bézier corners
+
+`crates/gpui-ce/gpui/src/scene.rs` defines `CornerShape`, and
+`crates/gpui-ce/gpui/src/window.rs` exposes `Window::set_corner_shape`.
+Circular corners remain the default. The application maps its persisted
+`appearance.cornerStyle` setting to this window-local option for both main and
+detached windows; the existing radius setting continues to control corner size.
+Changing the shape invalidates cached element scenes. Equal-radius circles and
+capsules retain their circular arcs in either mode.
+
+Preserve the following parts together during framework refreshes:
+
+- The continuous contour uses two mirrored cubic Bézier segments per corner,
+  with zero curvature where they meet the straight edges. Metal, HLSL, and WGSL
+  evaluate the same contour; ordinary circular distance calculations remain
+  available through the default branch.
+- Quads, shadows, polychrome sprites, backdrop filters, and filter boundaries
+  carry an explicit `corner_shape` value (`0` circular, `1` continuous). Fills,
+  equal- and unequal-width borders, image clipping, rounded subtree clipping,
+  and blur compositing use that choice. Blurred shadows use a horizontal
+  intersection of the same curve rather than the circular shadow formula.
+- `gpui_apple/src/metal_renderer.rs`, `gpui_windows/src/directx_renderer.rs`, and
+  `gpui_wgpu/src/wgpu_renderer.rs` pass the shape through their scene and blur
+  uploads. Keep their corresponding shader declarations synchronized with the
+  core structures and WGPU transfer structures.
+- The quad transfer record is 176 bytes, including initialized padding; the
+  fixed WebGL decoder in `gpui_wgpu/src/shaders_webgl.wgsl` consumes 11 texels per
+  quad. Shadow and polychrome-sprite records reuse their former padding word.
+  Blur uniforms are 96 bytes. Preserve the Naga offset/stride audits and WebGL
+  decoder checks when changing these layouts.
+
+`continuous_corners_preserve_circles_and_capsules` protects shape selection.
+The Metal headless regression `corner_contours_match_across_paint_paths` checks
+actual pixels for fills, rounded clips, images, sharp and blurred shadows, and
+equal- and unequal-width borders. Settings persistence, the selector, and its
+11 localized labels remain product-owned rather than framework APIs.
 
 ### Transparent border-only quad overdraw
 
@@ -201,6 +296,11 @@ not retrieve a pending quit; the forwarding regression test uses an unfiltered r
 of in-draw animation wakeups, and propagation of the quit code to the main loop.
 
 ### Native Windows thread-pool dispatch
+
+The gpui-pre 0.3.7 source already uses the native Win32 thread-pool APIs and
+priority mapping. Its failed-submission path permits a raw runnable leak;
+OxideTerm's explicit failed-submission and failed-timer cleanup remains a
+local ownership patch rather than an upstream-equivalent replacement.
 
 `crates/gpui-ce/gpui_windows/src/dispatcher.rs` schedules background work with the native
 Win32 thread-pool API instead of the WinRT `Windows::System::Threading` projection:
@@ -290,7 +390,9 @@ merely to simplify resize handling.
 ### macOS text-system feature
 
 `crates/oxideterm-gpui-platform/Cargo.toml` must enable the vendored
-`gpui_platform/font-kit` feature. Without it, GPUI-CE constructs
+`gpui_platform/font-kit` feature through the `gpui-pre-platform` package alias.
+The target already forwards this feature to its macOS backend. Without it,
+both the previous CE source and the target construct
 `NoopTextSystem` on macOS: layout surfaces and SVG assets remain visible, but
 all glyph-backed text and icons disappear.
 
@@ -320,6 +422,17 @@ still use monotonic wall time, while `TestAppContext` can advance the same clock
 deterministically. Do not restore direct `Instant::now` or `Instant::elapsed`
 calls in these element paths: doing so disconnects animation state from GPUI's
 timer scheduler and makes retargeting, pause, and resume tests timing-dependent.
+
+### Anonymous hover updates
+
+Anonymous elements with hover styles in `src/elements/div.rs` retain the painted hover state
+in their mouse listener and notify the owning view on transitions. Session Manager rows use
+these elements without IDs. The regression checks their painted backgrounds when entering,
+moving between, and leaving rows, including repeated movement without extra redraws inside a row.
+
+`InteractiveElement::update_hover_style` lets menu action decorators refine or clear an
+existing hover style. Keep the duplicate registration assertion on `hover` for callers that
+do not explicitly compose styles.
 
 ### Nested scroll ownership
 
@@ -352,9 +465,20 @@ fonts and fonts without the requested glyph are excluded. Successful fallback
 uses debug logging; asset listing/loading failures and usvg's unresolved-glyph
 warnings remain visible.
 
-`crates/gpui-ce/gpui_macos/src/text_system.rs` logs successful PostScript-name
+`crates/gpui-ce/gpui_apple/src/text_system.rs` logs successful PostScript-name
 deduplication at debug level. Invalid-font and missing-required-glyph diagnostics
 remain warnings.
+
+### Apple CoreText fallback face identity
+
+`gpui_apple/src/text_system.rs` indexes raster fonts by their retained Core
+Graphics face, not their PostScript name or CoreText point size. A system font
+and a bundled subset can share a name while assigning different IDs to the
+same glyphs. The cache keeps the face CoreText selected so bounds and
+rasterization interpret those IDs against the correct glyph table. Family
+selection, fallback ordering, and OpenType shaping options are unchanged.
+The macOS regression shapes through a data-backed fallback with two synthetic
+same-name faces that swap glyph IDs. It also checks reuse at different sizes.
 
 ### Zero-area SVG paint semantics
 
@@ -370,7 +494,7 @@ at the window paint boundary, where logical layout bounds have been snapped to d
 Preserve the explicit temporary bindings that release internal locks before processing owned
 results or entering later dispatch work:
 
-- `crates/gpui-ce/gpui_macos/src/text_system.rs` releases the font database read lock before
+- `crates/gpui-ce/gpui_apple/src/text_system.rs` releases the font database read lock before
   extending the family-name result;
 - `crates/gpui-ce/gpui_macos/src/window.rs` releases the window-state lock before returning from
   the input method command branches;
@@ -399,7 +523,7 @@ Preserve these teardown boundaries across vendor refreshes (see #599).
 ### Windows DirectWrite callback and glyph readback safety
 
 `crates/gpui-ce/gpui_windows/src/direct_write.rs` carries the Windows text-rendering hardening
-landed in `zed-industries/zed@89e8a4b9ec7e` after the pinned GPUI-CE baseline:
+landed in `zed-industries/zed@89e8a4b9ec7e` after the historical GPUI-CE baseline:
 
 - the renderer context passed to `IDWriteTextLayout::Draw` is a mutable binding and the callback
   pointer is derived from `&raw mut`, because `DrawGlyphRun` appends shaped runs and advances the
@@ -413,7 +537,12 @@ landed in `zed-industries/zed@89e8a4b9ec7e` after the pinned GPUI-CE baseline:
 
 The mutable-pointer provenance fix prevents optimized Windows builds from treating callback writes
 as undefined behavior, which can otherwise surface as missing, stale, or misplaced terminal glyphs.
-Preserve this patch until the next audited GPUI-CE baseline contains the equivalent upstream fix.
+The pristine gpui-pre 0.3.7 source already contains mutable callback-pointer
+provenance, null-aware glyph-array conversion, and staging-texture unmapping.
+Those parts use upstream equivalents. Its font-face cache still stores only
+the resolved font ID under a pointer-address key; retaining the callback COM
+face identity remains an OxideTerm local patch. Check these parts separately
+when refreshing instead of treating the entire category as already upstream.
 
 ### DynamicTexture and renderer resource generations
 
@@ -478,7 +607,7 @@ generation of zero.
 
 ### WGPU backend selection and recovery
 
-The GPUI-CE WGPU path carries OxideTerm-specific VM and recovery behavior:
+The locally patched WGPU path carries OxideTerm-specific VM and recovery behavior:
 
 - `crates/gpui-ce/gpui_wgpu/src/wgpu_context.rs`
   - recognizes the case-insensitive
@@ -518,36 +647,23 @@ The GPUI-CE WGPU path carries OxideTerm-specific VM and recovery behavior:
 Do not restore the old hard-coded `ZED_DEVICE_ID` environment-variable
 contract. The product-facing names are intentionally scoped to OxideTerm.
 
-Other inherited diagnostic controls are also product-scoped:
+Inherited diagnostic controls were not all product-renamed in the previous
+source. Both that source and the migration target retain `ZED_HEADLESS`,
+`ZED_MEASUREMENTS`, and `ZED_ALLOW_ROOT`. Keep the implemented names;
+do not add OxideTerm aliases or remove inherited behavior merely to match the
+previous ledger's inaccurate description. Renderer-specific OxideTerm GPU
+selection and font support overrides remain separate local contracts.
 
-- `crates/gpui-ce/gpui/src/platform.rs` uses `OXIDETERM_GPUI_HEADLESS`;
-- `crates/gpui-ce/gpui_wgpu/src/wgpu_renderer.rs` uses the
-  `OXIDETERM_FONTS_GAMMA`, `OXIDETERM_FONTS_GRAYSCALE_ENHANCED_CONTRAST`, and
-  `OXIDETERM_FONTS_SUBPIXEL_ENHANCED_CONTRAST` support overrides;
-- `crates/gpui-ce/gpui_ce_util/src/lib.rs` uses `OXIDETERM_MEASUREMENTS`;
-- `crates/gpui-ce/gpui_zed_util/src/util.rs` uses `OXIDETERM_ALLOW_ROOT`.
+### Linux display-backend startup selection
 
-Do not reintroduce inherited public `ZED_*` aliases. A refresh must audit the
-complete vendor closure, not only the renderer crates.
-
-### Linux display-backend startup fallback
-
-Linux desktop startup must not panic merely because `WAYLAND_DISPLAY` is set
-while the selected compositor omits a GPUI-required global. Preserve these
-rules across vendor refreshes:
-
-- `crates/gpui-ce/gpui_linux/src/linux/wayland/client.rs` returns a diagnostic
-  error when the Wayland connection, registry, event sources, `wl_seat`,
-  `wl_compositor`, `wl_shm`, or `xdg_wm_base` cannot be initialized;
-- `crates/gpui-ce/gpui_linux/src/linux.rs` logs that Wayland initialization
-  failed and falls back to X11 when that backend is compiled;
-- if both desktop backends fail, the terminal diagnostic includes both errors
-  instead of preserving an opaque Wayland `unwrap()` panic.
-
-WSLg is a known reason for `WAYLAND_DISPLAY` to be present without a
-`wl_seat`. Keep the fallback capability-based rather than hard-coding a WSL
-environment check, so remote, nested, kiosk, and future compositors receive the
-same behavior.
+The previous ledger incorrectly claimed a Wayland-initialization fallback to
+X11. The original code and the target select one backend in
+`gpui_linux/src/linux.rs`; choosing Wayland calls `WaylandClient::new()`
+without an initialization-error fallback to X11. This migration preserves the
+implemented selection behavior. It does not implement the previously described
+fallback or claim that a missing Wayland global is recovered through X11.
+Any future startup fallback is a separate behavioral change requiring native
+evidence and an explicit patch.
 
 ### Wayland window-state restoration
 
@@ -624,28 +740,7 @@ list's ownership of scrolling.
 
 These aliases are migration compatibility layers, not new GPUI abstractions.
 Remove either alias only after all OxideTerm call sites have moved to the
-GPUI-CE API and the full workspace builds without it.
-
-## Relative Mouse Capture
-
-`PlatformWindow::capture_relative_mouse` and its `Window` wrapper return an
-owned `PlatformMouseCapture` guard. Dropping the guard releases capture;
-native focus loss and window teardown also release it. Capture generations
-prevent an obsolete guard from releasing a newer capture.
-
-`MouseMoveEvent::relative_delta` carries native relative motion independently
-of desktop scaling. macOS uses cursor disassociation and event deltas, Windows
-uses Raw Input and cursor confinement, Wayland uses the relative-pointer and
-pointer-constraints protocols, and X11 uses XI2 raw motion with a confined grab.
-Unsupported platforms return an error rather than simulating relative input
-from absolute coordinates. Preserve the event field in synthetic input too.
-
-SPICE mode negotiation, capture initiation, release shortcuts and remote input
-forwarding remain owned by the application. Windows and macOS application
-checks and Linux backend compilation have passed. Native GUI capture behavior
-still requires platform verification before release. The application rejects
-server-mode pointer actions until capture is active and releases capture when
-a desktop session moves to another window.
+gpui-pre API and the full workspace builds without it.
 
 ## Product-Owned Remote Desktop Integration
 
@@ -673,89 +768,72 @@ framebuffer uses `DynamicTexture`.
 
 ## Refresh Procedure
 
-Refresh the vendor only on an isolated migration branch or worktree.
+Refresh only in an isolated migration branch or worktree.
 
-1. Check out the candidate GPUI-CE commit in a clean temporary directory and
-   record its full commit ID.
-2. Recompute the dependency closure from the candidate manifests. Any addition
-   to or removal from the 18-crate closure requires an explicit review of why it
-   is needed, its license, and whether it becomes a shipped target.
-3. Record the pristine Git tree ID for every imported crate
-   in `UPSTREAM_BASELINE.toml` before applying local patches.
-4. Refresh only the declared crate directories. Do not import font assets,
-   excluded examples, performance tooling, Blade code, or unrelated Zed
-   application crates.
-5. Reapply the manifest integration and each local patch category in this
-   ledger as a separate, reviewable change. Prefer an upstream equivalent when
-   it satisfies the complete product contract.
-6. Review every upstream renderer split independently: WGPU, Metal, Direct3D,
-   the test atlas, and cursor handling. Do not assume a trait change reached all
-   backends.
-7. Reapply the product-owned remote desktop integration only in the OxideTerm
-   crates. Verify that ordinary dirty updates retain the same dynamic texture
-   identity.
-8. Update `Cargo.lock`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, packaged license
-   files, and native-package verification lists.
-9. Update the pinned commit, tree IDs, import date, and this ledger only after
-   the resulting source and package checks pass.
-10. Inspect the final diff against both the previous OxideTerm vendor snapshot
-    and the pristine candidate commit. Unexplained local differences are a
-    failed refresh.
-
-Never copy the candidate tree over the current vendor tree and assume the local
-patches survived. The manifest and source deltas in this ledger are intentional
-and must be reviewed explicitly.
+1. Select the gpui-pre publication version and obtain the six pristine registry
+   archives. Verify their registry checksums and Zed metadata before importing.
+2. Update only the six recorded local patch directories. Keep other package
+   dependencies registry-resolved; do not import unrelated application crates,
+   examples, font assets, Blade code, or an assumed fixed dependency closure.
+3. Reconcile each local patch above with the candidate source and preserve
+   GPUI-CE attribution for carried community features. Record a verified
+   upstream equivalent instead of silently losing a product contract.
+4. Review WGPU, Metal, Direct3D, headless atlas, and cursor behavior independently.
+   A core trait change does not prove all native backends implement it.
+5. Adapt product API calls in product crates. Keep remote desktop framebuffer
+   ownership outside the framework and verify stable dynamic texture identity.
+6. Resolve Cargo.lock, refresh legal notices and package checks, and run the
+   relevant framework, product, and target-native validations.
+7. Inspect the final diff against both the previous vendor snapshot and the
+   pristine registry source. Record actual validation results separately from
+   the intended patch inventory.
 
 ## Verification
 
-Verify provenance against the clean upstream checkout:
+Verify package metadata, root patch mappings, locked local resolutions, and
+license copies:
 
 ```sh
-python3 scripts/quality/verify_gpui_vendor.py \
-  --zed-checkout /path/to/clean/zed \
-  --gpui-ce-checkout /path/to/clean/gpui-ce
+python3 scripts/quality/verify_gpui_vendor.py
+python3 scripts/quality/verify_gpui_vendor.py --registry-archives /path/to/pristine-archives
 ```
 
-Verify formatting, the vendor crates, and product integration:
+The archive directory contains `<package-name>.crate` files for the six listed
+packages. The optional `--gpui-ce-checkout` argument verifies the retained
+historical root and Apache licenses against the recorded CE commit.
 
 ```sh
 cargo fmt --check
-cargo check --locked -p gpui -p gpui_platform -p gpui_wgpu
-cargo test --locked -p gpui --lib
-cargo test --locked -p gpui_wgpu --lib
+cargo check --locked -p gpui-pre -p gpui-pre-platform -p gpui-pre-wgpu
+cargo test --locked -p gpui-pre --lib
+cargo test --locked -p gpui-pre-wgpu --lib
 cargo check --locked -p oxideterm-gpui-app
 cargo test --locked -p oxideterm-gpui-remote-desktop --lib
 cargo test --locked -p oxideterm-render-policy --lib
 git diff --check
 ```
 
-Run target-native renderer checks on their actual operating systems:
-
-```sh
-# macOS
-cargo check --locked -p gpui_macos
-cargo test --locked -p gpui_macos --lib
-
-# Windows
-cargo check --locked -p gpui_windows
-cargo test --locked -p gpui_windows --lib
-
-# Linux or FreeBSD with the configured display dependencies
-cargo check --locked -p gpui_linux
-```
-
-Verify notices and packaged legal documents:
-
-```sh
-python3 scripts/release/generate_third_party_notices.py --check
-python3 -m unittest \
-  scripts.tests.test_package_native \
-  scripts.tests.test_verify_native_package
-```
+Run platform backends on their matching host: `gpui-pre-macos` on macOS,
+`gpui-pre-windows` on Windows, and `gpui-pre-linux` with its configured
+display dependencies on Linux or FreeBSD. Verify notices with
+`python3 scripts/release/generate_third_party_notices.py --check` and the native
+packaging helper suites.
 
 The remote desktop regression suite must prove full-frame creation, dirty-region
 application, texture identity reuse, renderer-generation full refresh, retry
 after upload failure, and texture retirement. VM qualification remains a
 separate runtime gate: exercise Vulkan and OpenGL fallback on representative
-VMware, VirtualBox, Hyper-V, and QEMU/virtio configurations rather than treating
-successful compilation as proof of driver compatibility.
+VMware, VirtualBox, Hyper-V, and QEMU/virtio configurations. Compilation alone
+does not verify driver compatibility.
+
+### Continuous-corner validation — 2026-11-03
+
+Passed on macOS: application compilation with `cargo check`, settings
+serialization/default checks, circle/capsule preservation, Metal shader
+compilation and headless pixel regression, the WGPU test suite including
+Naga/WebGL transfer checks, and the 11-locale audit. The Metal output was also
+visually inspected without launching another application instance.
+
+Windows Rust/HLSL compilation, native Windows/Linux rendering, and interactive
+application acceptance remain pending. Run those checks on the matching hosts
+before marking the patch platform-qualified.

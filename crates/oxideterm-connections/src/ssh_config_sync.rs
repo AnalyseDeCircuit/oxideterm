@@ -392,6 +392,8 @@ mod tests {
         let mut store = ConnectionStore::load(store_path.clone()).unwrap();
         store
             .upsert(SaveConnectionRequest {
+                pre_connect_command: None,
+                totp_credential_id: None,
                 id: None,
                 name: "production".to_string(),
                 group: None,
@@ -415,6 +417,7 @@ mod tests {
                 ssh_algorithms: crate::SshAlgorithmPreferences::default(),
                 x11_forwarding: crate::ConnectionX11ForwardingOptions::default(),
                 dedicated_new_terminal_connection: false,
+                open_sftp_on_connect: false,
                 ssh_channel_strategy: crate::SshChannelStrategy::default(),
                 post_connect_command: None,
                 terminal: ConnectionTerminalOptions::default(),

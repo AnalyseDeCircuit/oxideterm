@@ -1,5 +1,27 @@
 {
   "sidebar": {
+    "background_tasks": {
+      "summary": "背景工作：{{count}}",
+      "search": "搜尋背景工作…",
+      "transferring": "傳輸中",
+      "reconnecting": "正在重新連線"
+    },
+    "tab_scope": {
+      "show_all": "顯示全部",
+      "count_all": "· {{total}}",
+      "count_filtered": "· {{visible}}/{{total}}",
+      "all_tooltip": "顯示目前視窗的全部 {{total}} 個分頁。",
+      "filtered_tooltip": "僅顯示「{{scope}}」的分頁（{{visible}}/{{total}}）。其他分頁仍保持開啟。",
+      "all": "全部分頁",
+      "global": "全域頁面",
+      "local": "本機終端機",
+      "connection": "連線",
+      "empty": "此範圍內尚無分頁",
+      "search": "搜尋分頁範圍…",
+      "categories": "分類",
+      "connections": "連線",
+      "hint": "↑↓ 選擇 · Enter 切換 · Esc 取消"
+    },
     "search": {
       "title": "搜尋工作階段",
       "placeholder": "搜尋工作階段…",
@@ -13,6 +35,7 @@
       "connected_first": "已連線優先"
     },
     "actions": {
+      "enter_zen": "進入禪模式",
       "expand": "展開側邊欄",
       "collapse": "收合側邊欄",
       "new_local_terminal": "新增本機終端機",
@@ -41,22 +64,23 @@
       "import_tooltip": "從 .oxide 檔案匯入",
       "export_tooltip": "匯出為 .oxide 檔案",
       "host_tools": "主機工具",
+      "more_tools": "更多工具",
       "knowledge": "知識庫",
       "host_monitor": "監控",
       "gpu": "GPU / NPU",
       "processes": "程序",
       "services": "服務",
       "logs": "日誌",
-      "tmux": "tmux",
+      "tmux": "終端多工器",
       "docker": "Docker",
-      "tmux_management": "tmux 管理",
+      "tmux_management": "終端多工器",
       "docker_management": "Docker 管理",
       "session_manager": "工作階段管理器",
       "open_session_manager": "開啟工作階段管理器",
       "plugins": "外掛",
       "activity": "活動",
-      "event_log": "事件日誌",
-      "notifications": "通知中心",
+      "event_log": "稽核",
+      "notifications": "通知與稽核",
       "saved_connections": "已儲存的連線",
       "forwarding": "連接埠轉發",
       "ports": "連接埠",
@@ -65,18 +89,30 @@
       "packages": "套件"
     },
     "tooltips": {
+      "select_sessions": "選擇工作階段節點",
+      "switch_to_light": "切換為淺色主題",
+      "switch_to_dark": "切換為深色主題",
       "settings": "設定",
       "ai_hint": "OxideSens",
+      "ai_disabled": "OxideSens（未啟用，點擊查看說明）",
+      "host_tool_local_target": "{{tool}}（{{target}}）",
       "switch_tree": "切換到樹形視圖",
-      "switch_focus": "切換到聚焦視圖",
+      "switch_host": "切換到主機視圖",
       "new_connection": "新建連線",
+      "open_in_tab": "在標籤頁中開啟",
+      "sort": "排序",
       "lock_app": "鎖定 OxideTerm",
       "setup_app_lock": "設定應用程式鎖定",
-      "collapse": "收起"
+      "collapse": "收起",
+      "select_connections": "選擇連線"
     },
     "active_sessions": "使用中的工作階段",
+    "active_session_count": "{{count}} 個作用中工作階段",
     "no_sessions": "無工作階段",
     "add_new_connection": "按 + 新增連線",
+    "host_connection": {
+      "local_machine": "本機"
+    },
     "host_gpu": {
       "count_suffix": "個加速裝置",
       "refresh_interval": "每 2 秒更新",
@@ -85,11 +121,35 @@
       "unsupported": "此作業系統暫不支援 GPU / NPU 監控。",
       "no_devices": "未發現受支援的 GPU / NPU 裝置。",
       "error": "GPU / NPU 查詢失敗：{{error}}",
-      "actions": { "refresh": "重新整理 GPU / NPU 資料" },
-      "summary": { "utilization": "平均使用率", "memory": "裝置記憶體", "temperature": "最高溫度", "power": "總功耗" },
-      "columns": { "device": "裝置", "utilization": "使用率", "memory": "顯示記憶體" },
-      "details": { "uuid": "UUID", "driver": "驅動程式", "performance_state": "效能狀態", "health": "健康狀態", "temperature": "溫度", "power": "功耗", "fan": "風扇" },
-      "processes": { "title": "運算程序", "empty": "目前沒有運算程序使用此裝置。" }
+      "actions": {
+        "refresh": "重新整理 GPU / NPU 資料"
+      },
+      "summary": {
+        "utilization": "平均使用率",
+        "memory": "裝置記憶體",
+        "shared_memory": "已用統一記憶體",
+        "temperature": "最高溫度",
+        "power": "總功耗"
+      },
+      "columns": {
+        "device": "裝置",
+        "utilization": "使用率",
+        "memory": "記憶體"
+      },
+      "details": {
+        "uuid": "UUID",
+        "driver": "驅動程式",
+        "performance_state": "效能狀態",
+        "health": "健康狀態",
+        "temperature": "溫度",
+        "power": "功耗",
+        "fan": "風扇"
+      },
+      "processes": {
+        "unavailable": "此裝置暫不提供程序使用量資料。",
+        "title": "運算程序",
+        "empty": "目前沒有運算程序使用此裝置。"
+      }
     },
     "host_processes": {
       "search_placeholder": "搜尋程序...",
@@ -149,12 +209,15 @@
       }
     },
     "host_docker": {
+      "daemon_unavailable": "Docker 服務未啟動或無法連線，請檢查服務狀態後重試。",
       "search_placeholder": "搜尋容器...",
       "count_suffix": "個容器",
       "sampling": "正在採樣 Docker 容器...",
       "empty": "沒有符合的容器",
       "unavailable": "此主機上 Docker 無法使用。",
       "error": "Docker 命令失敗：{{error}}",
+      "incomplete": "未能取得完整的容器清單，請重新整理後重試。",
+      "output_limit": "主機採樣輸出超過上限，無法載入容器清單。",
       "columns": {
         "container": "容器 / 映像檔",
         "image": "映像檔",
@@ -334,8 +397,99 @@
         "unknown_error": "未知錯誤"
       }
     },
+    "multiplexer": {
+      "refresh": "重新整理工作階段",
+      "open": "開啟終端機",
+      "focus": "聚焦",
+      "new_workspace": "新增工作區",
+      "new_tab": "新增分頁",
+      "split": "分割窗格",
+      "loading": "載入中…",
+      "empty": "沒有符合的工作階段",
+      "unavailable": "所選主機未安裝此多工器。",
+      "failed": "命令執行失敗，請檢查已安裝的版本及工作階段狀態。",
+      "server_not_running": "多工器伺服器未執行。點擊附加按鈕啟動它。",
+      "sampling": "正在擷取多工器工作階段…",
+      "error": "多工器指令失敗：{{error}}",
+      "sessions_title": "工作階段",
+      "search_empty": "無符合項目",
+      "search_child_empty": "該工作階段中沒有符合的物件",
+      "workspace_empty": "該工作階段中沒有工作區",
+      "last_refreshed": "更新於",
+      "attach_title": "多工器",
+      "focused": "焦點",
+      "restore_error": "還原錯誤",
+      "orphan_agent": "未關聯代理",
+      "row_space": "工作區",
+      "row_tab": "分頁",
+      "row_pane": "窗格",
+      "tabs_suffix": "個分頁",
+      "tabs_suffix_one": "個分頁",
+      "panes_suffix": "個窗格",
+      "panes_suffix_one": "個窗格",
+      "status": {
+        "working": "執行中",
+        "blocked": "已封鎖",
+        "idle": "閒置",
+        "done": "已完成",
+        "unknown": "未知"
+      },
+      "actions": {
+        "refresh": "重新整理",
+        "agent_attach": "附加到代理",
+        "session_attach": "附加到工作階段",
+        "session_stop": "停止工作階段",
+        "session_delete": "刪除工作階段",
+        "new_session": "新增工作階段",
+        "new_workspace": "新增工作區",
+        "rename": "重新命名",
+        "close": "關閉",
+        "send": "執行指令",
+        "read": "讀取輸出"
+      },
+      "confirm": {
+        "title": "確認多工器操作",
+        "cancel": "取消",
+        "run": "確認",
+        "close_workspace": "關閉工作階段 {{session}} 中的工作區 {{name}}（{{target}}）？其中的所有分頁與窗格都會停止。",
+        "close_tab": "關閉工作階段 {{session}} 中的分頁 {{name}}（{{target}}）？其中的所有窗格都會停止。",
+        "close_pane": "關閉工作階段 {{session}} 中的窗格 {{name}}（{{target}}）？其中的工作會停止。",
+        "stop_session": "停止工作階段 {{name}}？該工作階段中的所有工作區與代理都會停止。",
+        "delete_session": "刪除已停止的工作階段 {{name}}？該工作階段的已儲存狀態會被移除。"
+      },
+      "inputs": {
+        "new_session": "新增工作階段",
+        "new_session_hint": "工作階段名稱",
+        "new_workspace": "新增工作區",
+        "new_workspace_hint": "名稱 [/遠端路徑]",
+        "rename_workspace": "重新命名工作區",
+        "rename_tab": "重新命名分頁",
+        "rename_pane": "重新命名窗格",
+        "rename_hint": "新名稱",
+        "run_pane": "在窗格中執行指令",
+        "run_pane_hint": "要輸入窗格的指令",
+        "error_required": "請先輸入值。",
+        "error_rejected": "多工器拒絕了此值。"
+      },
+      "read": {
+        "title": "輸出：{{pane}}",
+        "loading": "正在載入輸出…",
+        "empty": "目前沒有輸出。",
+        "close": "關閉"
+      },
+      "toast": {
+        "snapshot_already_running": "已有多工器快照正在載入。",
+        "connection_missing": "所選連線已無法使用。",
+        "action_already_running": "已有多工器操作正在執行。",
+        "action_failed": "多工器操作失敗。",
+        "action_succeeded": "多工器操作已完成：{{target}}。",
+        "read_already_running": "已有窗格輸出正在載入。",
+        "read_failed": "讀取窗格輸出失敗。",
+        "attach_opened": "已在終端機視窗開啟多工器。"
+      }
+    },
     "host_tmux": {
-      "search_placeholder": "搜尋 tmux...",
+      "search_placeholder": "搜尋工作階段…",
       "count_suffix": "個會話",
       "loading": "正在載入 tmux 會話...",
       "empty": "沒有符合的 tmux 會話",
@@ -554,6 +708,8 @@
       "actions": {
         "refresh": "重新整理連接埠",
         "diagnostic": "開啟診斷終端",
+        "kill_process": "關閉處理程序",
+        "copy_kill_command": "複製關閉處理程序命令",
         "copy_endpoint": "複製位址",
         "jump_process": "查找行程"
       },
@@ -567,6 +723,7 @@
         "exec_terminal_missing": "沒有可用的 SSH 終端路由可用於診斷。",
         "diagnostic_opened": "已開啟連接埠診斷。",
         "copied_endpoint": "已複製 {{endpoint}}。",
+        "kill_command_copied": "已複製：{{command}}",
         "partial_support": "{{os}} 上的連接埠檢查為部分支援。",
         "unknown_error": "未知的連接埠掃描錯誤。"
       }
@@ -677,7 +834,8 @@
         "dnf": "dnf",
         "yum": "yum",
         "pacman": "pacman",
-        "brew": "Homebrew"
+        "brew": "Homebrew",
+        "winget": "winget"
       },
       "columns": {
         "package": "套件",
@@ -699,8 +857,16 @@
       },
       "actions": {
         "refresh": "重新整理套件",
+        "uninstall": "解除安裝應用程式",
+        "upgrade": "更新套件",
         "inspect": "開啟套件詳細資訊",
+        "copy_id": "複製套件 ID",
         "copy_name": "複製套件名稱"
+      },
+      "confirm": {
+        "uninstall_title": "解除安裝應用程式",
+        "uninstall_description": "解除安裝 {{name}}？winget 會將其從此主機移除。",
+        "uninstall": "解除安裝"
       },
       "inspect_title": "套件詳細資訊",
       "toast": {
@@ -713,16 +879,39 @@
         "inspect_unsupported": "暫不支援 {{manager}} 的套件詳細資訊命令。",
         "inspect_opened": "已開啟 {{name}} 的詳細資訊。",
         "copied_name": "已複製 {{name}}。",
+        "copied_id": "已複製 {{id}}。",
+        "uninstall_opened": "正在終端機中解除安裝 {{name}}。",
+        "uninstall_unsupported": "不支援透過 {{manager}} 解除安裝。",
+        "upgrade_opened": "正在更新 {{name}}。",
+        "upgrade_unsupported": "暫不支援更新 {{manager}} 套件。",
         "partial_support": "{{os}} 上的套件檢查為唯讀支援。",
         "unknown_error": "未知的套件掃描錯誤。"
       }
     }
   },
   "sessions": {
+    "selection": {
+      "count": "已選 {{count}} / {{total}}",
+      "select_all": "全選",
+      "remove": "移除",
+      "exit": "退出"
+    },
+    "remove": {
+      "title": "移除工作階段節點",
+      "body": "將關閉 {{count}} 個作用中工作階段。",
+      "warning": "此操作無法復原，終端機的回捲緩衝會一併銷毀。"
+    },
+    "menu": {
+      "remove_selected": "移除所選（{{count}}）",
+      "remove_others": "移除其他（{{count}}）",
+      "remove_inactive": "移除未活動（{{count}}）"
+    },
     "tree": {
+      "terminal": "終端機 #{{number}}",
       "no_sessions": "無工作階段",
       "click_to_add": "按 + 新增連線",
       "actions": {
+        "open_session": "開啟工作階段",
         "new_terminal": "新終端機",
         "sftp": "SFTP",
         "disconnect": "斷開",
@@ -736,17 +925,6 @@
         "connect": "連線",
         "save_as_connection": "儲存為連線..."
       }
-    },
-    "focused_list": {
-      "all_servers": "所有伺服器",
-      "child": "子節點",
-      "children": "子節點",
-      "no_child_nodes": "此節點沒有子節點",
-      "no_servers": "尚無伺服器",
-      "add_by_drilling": "您可以透過深入連線來新增子節點",
-      "click_to_add": "點擊 + 新增連線",
-      "terminal": "終端機 #{{number}}",
-      "close_terminal": "關閉終端機"
     },
     "actions": {
       "connect": "連線",
@@ -769,10 +947,6 @@
       "not_found": "找不到該已儲存連線。",
       "missing_credentials": "此已儲存連線缺少連線所需的憑證。",
       "materialize_failed": "無法將該已儲存連線加入工作階段樹。"
-    },
-    "breadcrumb": {
-      "back_to_root": "返回根檢視",
-      "all_servers": "所有伺服器"
     }
   }
 }

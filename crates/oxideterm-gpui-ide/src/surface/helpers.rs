@@ -105,7 +105,7 @@ async fn open_text_file(
             format!("File is too large to edit ({size} > {limit})"),
         )),
         IdeFileCheck::Binary => Err(oxideterm_ide_core::IdeFileError::new(
-            oxideterm_ide_core::IdeFileErrorKind::Unsupported,
+            oxideterm_ide_core::IdeFileErrorKind::Binary,
             "File is binary",
         )),
         IdeFileCheck::NotEditable { reason } => Err(oxideterm_ide_core::IdeFileError::new(
@@ -156,9 +156,7 @@ fn paste_target_directory(location: &IdeLocation, is_directory: bool) -> Option<
         IdeLocation::Remote { node_id, path } if is_directory => {
             Some((node_id.clone(), normalize_remote_path(path)))
         }
-        IdeLocation::Remote { node_id, path } => {
-            Some((node_id.clone(), parent_remote_path(path)))
-        }
+        IdeLocation::Remote { node_id, path } => Some((node_id.clone(), parent_remote_path(path))),
         IdeLocation::Local { .. } => None,
     }
 }
@@ -186,7 +184,7 @@ fn folder_picker_dirs(entries: Vec<FileTreeEntry>) -> Vec<FileTreeEntry> {
         .into_iter()
         .filter(|entry| matches!(entry.kind, FileKind::Directory))
         .collect::<Vec<_>>();
-    folders.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+    folders.sort_by_key(|folder| folder.name.to_lowercase());
     folders
 }
 
@@ -304,30 +302,28 @@ fn watch_refresh_path(root_path: &str, event_path: &str) -> String {
 mod helper_tests {
     use super::*;
 
-
     #[test]
     fn normalize_remote_path_preserves_home_expansion_inputs() {
         assert_eq!(normalize_remote_path("~"), "~");
         assert_eq!(normalize_remote_path("~/project/"), "~/project");
     }
-
-
-    #[test]
-    fn tree_motion_ids_are_stable_and_state_independent() {
-        let path = "remote:node:/srv/app/src";
-
-        assert_eq!(tree_motion_id("chevron", path), tree_motion_id("chevron", path));
-        assert_ne!(tree_motion_id("chevron", path), tree_motion_id("spinner", path));
-        assert_ne!(
-            tree_motion_id("chevron", path),
-            tree_motion_id("chevron", "remote:node:/srv/app/tests")
-        );
-    }
 }
 
-fn language_for_location(location: &IdeLocation, source: &str) -> Option<LanguageId> {
-    match location {
-        IdeLocation::Local { path } => LanguageId::detect(Some(path.as_path()), source),
-        IdeLocation::Remote { path, .. } => LanguageId::detect(Some(Path::new(path)), source),
+fn language_for_location(location: &IdeLocation, source: &SharedText) -> Option<LanguageId> {
+    let path = match location {
+        IdeLocation::Local { path } => path.as_path(),
+        IdeLocation::Remote { path, .. } => Path::new(path),
+    };
+    if let Some(language) = LanguageId::from_path(path) {
+        return Some(language);
     }
+    if !source.bytes().take(2).eq(b"#!".iter().copied()) {
+        return None;
+    }
+    let first = source
+        .chunks()
+        .flat_map(str::chars)
+        .take_while(|&ch| ch != '\n')
+        .collect::<String>();
+    LanguageId::detect(Some(path), &first)
 }

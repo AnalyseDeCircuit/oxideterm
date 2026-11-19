@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct ProfileCredentialRestoreSummary {
     pub restored: usize,
     pub cleared: usize,
@@ -8,7 +8,7 @@ pub struct ProfileCredentialRestoreSummary {
 }
 
 /// New slots are staged separately; old slots remain usable until metadata commits.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 #[must_use]
 pub struct PreparedProfileCredentials {
     created: Vec<String>,
@@ -108,13 +108,50 @@ fn update_reference(
     global: &mut Option<SavedUpstreamProxyConfig>,
 ) -> Result<()> {
     match &target.owner {
+        CredentialOwner::PluginConnection(id) => {
+            let profile = data
+                .plugin_profiles
+                .iter_mut()
+                .find(|p| &p.id == id)
+                .context("Plugin connection is unavailable")?;
+            let CredentialSlot::PluginField(field) = &target.slot else {
+                bail!("Invalid plugin credential slot");
+            };
+            let slot = profile
+                .credential_refs
+                .get_mut(field)
+                .context("Plugin credential field is unavailable")?;
+            *slot = reference;
+        }
+        CredentialOwner::Totp(id) => {
+            let credential = data
+                .totp_credentials
+                .iter_mut()
+                .find(|p| &p.id == id)
+                .context("TOTP credential is unavailable")?;
+            credential.secret_reference = reference.unwrap_or_default();
+        }
         CredentialOwner::Connection(id) => {
             let p = data
                 .connections
                 .iter_mut()
                 .find(|p| &p.id == id)
                 .context("Connection is unavailable")?;
-            set_policy_reference(&mut p.upstream_proxy, reference)?;
+            match target.slot {
+                CredentialSlot::Primary => set_auth_reference(&mut p.auth, reference)?,
+                CredentialSlot::Hop(i) => set_auth_reference(
+                    &mut p
+                        .proxy_chain
+                        .get_mut(i)
+                        .context("SSH hop is unavailable")?
+                        .auth,
+                    reference,
+                )?,
+                CredentialSlot::UpstreamProxy => {
+                    set_policy_reference(&mut p.upstream_proxy, reference)?
+                }
+                _ => bail!("Invalid SSH credential slot"),
+            }
         }
         CredentialOwner::Mosh(id) => {
             let p = data
@@ -239,6 +276,18 @@ impl ConnectionStore {
         selection: &CredentialSyncSelection,
         global_proxy: &mut Option<SavedUpstreamProxyConfig>,
     ) -> Result<PreparedProfileCredentials> {
+        self.prepare_profile_credentials_with_journal(secrets, selection, global_proxy, |_| Ok(()))
+    }
+
+    /// Record each new slot durably before touching the protected store so a
+    /// later process can remove creations interrupted by a crash.
+    pub fn prepare_profile_credentials_with_journal(
+        &mut self,
+        secrets: &[EncryptedPortableSecret],
+        selection: &CredentialSyncSelection,
+        global_proxy: &mut Option<SavedUpstreamProxyConfig>,
+        mut record_creation: impl FnMut(&str) -> Result<()>,
+    ) -> Result<PreparedProfileCredentials> {
         let available = self
             .credential_bindings(global_proxy.as_ref())
             .into_iter()
@@ -260,12 +309,19 @@ impl ConnectionStore {
             if !seen.insert(target.clone()) {
                 bail!("Duplicate portable credential target");
             }
-            if !selection.contains(&target.owner) || !available.contains_key(&target) {
+            if !self.credential_selected(selection, &target.owner)
+                || !available.contains_key(&target)
+            {
                 prepared.summary.skipped += 1;
                 continue;
             }
             if secret.kind == CLEARED_PROFILE_CREDENTIAL_KIND && !secret.secret.is_empty() {
                 bail!("Credential deletion must not contain a value");
+            }
+            if let CredentialOwner::Totp(_) = &target.owner {
+                if target.slot != CredentialSlot::Primary {
+                    bail!("Invalid TOTP credential slot");
+                }
             }
             selected.push((target, secret));
         }
@@ -284,8 +340,26 @@ impl ConnectionStore {
                         "oxide_sync_credential"
                     };
                     let reference = format!("{prefix}_{}", Uuid::new_v4());
-                    self.keychain
-                        .store(&reference, &SecretString::from(secret.secret.as_str()))?;
+                    let value = if let CredentialOwner::Totp(id) = &target.owner {
+                        let credential = self
+                            .data
+                            .totp_credentials
+                            .iter()
+                            .find(|p| &p.id == id)
+                            .context("TOTP credential is unavailable")?;
+                        let generator = crate::totp::TotpGenerator::parse(
+                            &secret.secret,
+                            credential.parameters,
+                        )?;
+                        if generator.parameters() != credential.parameters {
+                            bail!("TOTP secret parameters do not match its metadata");
+                        }
+                        SecretString::from(generator.encoded_secret())
+                    } else {
+                        SecretString::from(secret.secret.as_str())
+                    };
+                    record_creation(&reference)?;
+                    self.keychain.store(&reference, &value)?;
                     prepared.created.push(reference.clone());
                     Some(reference)
                 };
@@ -318,9 +392,18 @@ impl ConnectionStore {
     }
 
     pub fn rollback_profile_credentials(&self, prepared: PreparedProfileCredentials) -> Result<()> {
+        self.remove_staged_profile_credential_slots(&prepared.created)
+    }
+
+    pub fn remove_staged_profile_credential_slots(&self, references: &[String]) -> Result<()> {
         let mut failed = false;
-        for reference in prepared.created {
-            failed |= self.keychain.delete(&reference).is_err();
+        for reference in references {
+            if !reference.starts_with("oxide_sync_credential_")
+                && !reference.starts_with("oxide_global_proxy_")
+            {
+                bail!("Invalid staged credential slot");
+            }
+            failed |= self.keychain.delete(reference).is_err();
         }
         if failed {
             bail!("Failed to remove staged credential slots");

@@ -3,11 +3,14 @@
 
 use std::{sync::Arc, time::Duration};
 
-use oxideterm_connection_monitor::{ResourceSampleShell, ResourceSampler, ResourceSamplerFuture};
+use oxideterm_connection_monitor::{
+    RESOURCE_CHANNEL_OPEN_TIMEOUT, ResourceSampleError, ResourceSampleShell, ResourceSampler,
+    ResourceSamplerFuture,
+};
 
 use crate::{
     ConnectionConsumer, DedicatedConnectionLease, ManagedKeyResolver, NodeId, NodeRouter,
-    SshConnectionHandle, SshPromptHandler, SshShellChannel,
+    SshConnectionHandle, SshPromptHandler, SshShellChannel, SshTransportError,
 };
 
 pub struct DedicatedNodeResourceSampler {
@@ -53,18 +56,18 @@ impl ResourceSampler for DedicatedNodeResourceSampler {
                     .map_err(|error| error.to_string())?,
             );
             let connection = lease.handle().clone();
-            match tokio::time::timeout(
-                timeout,
-                connection.open_persistent_shell_channel(init_command),
-            )
-            .await
+            match connection
+                .open_sampling_shell_channel(init_command, false, timeout)
+                .await
             {
-                Ok(Ok(shell)) => Ok(Box::new(SshResourceSampleShell {
+                Ok(shell) => Ok(Box::new(SshResourceSampleShell {
                     shell,
                     fallback: None,
+                    init_command: init_command.to_owned(),
+                    pty_attempted: false,
                     _connection_owner: Some(lease),
                 }) as Box<dyn ResourceSampleShell>),
-                Ok(Err(_)) | Err(_) => Ok(Box::new(SshExecResourceSampleShell {
+                Err(_) => Ok(Box::new(SshExecResourceSampleShell {
                     connection,
                     _connection_owner: Some(lease),
                 }) as Box<dyn ResourceSampleShell>),
@@ -80,16 +83,15 @@ impl ResourceSampler for SshConnectionHandle {
         timeout: Duration,
     ) -> ResourceSamplerFuture<'a, Result<Box<dyn ResourceSampleShell>, String>> {
         Box::pin(async move {
-            match tokio::time::timeout(timeout, self.open_persistent_shell_channel(init_command))
+            match self
+                .open_sampling_shell_channel(init_command, false, timeout)
                 .await
             {
-                Ok(Ok(shell)) => Ok(Box::new(SshResourceSampleShell {
+                Ok(shell) => Ok(Box::new(SshResourceSampleShell {
                     shell,
                     fallback: Some(self.clone()),
-                    _connection_owner: None,
-                }) as Box<dyn ResourceSampleShell>),
-                Ok(Err(_error)) => Ok(Box::new(SshExecResourceSampleShell {
-                    connection: self.clone(),
+                    init_command: init_command.to_owned(),
+                    pty_attempted: false,
                     _connection_owner: None,
                 }) as Box<dyn ResourceSampleShell>),
                 Err(_) => Ok(Box::new(SshExecResourceSampleShell {
@@ -104,6 +106,8 @@ impl ResourceSampler for SshConnectionHandle {
 struct SshResourceSampleShell {
     shell: SshShellChannel,
     fallback: Option<SshConnectionHandle>,
+    init_command: String,
+    pty_attempted: bool,
     _connection_owner: Option<Arc<DedicatedConnectionLease>>,
 }
 
@@ -114,7 +118,7 @@ impl ResourceSampleShell for SshResourceSampleShell {
         end_marker: &'a str,
         timeout: Duration,
         max_output_size: usize,
-    ) -> ResourceSamplerFuture<'a, Result<String, String>> {
+    ) -> ResourceSamplerFuture<'a, Result<String, ResourceSampleError>> {
         Box::pin(async move {
             match self
                 .shell
@@ -122,15 +126,51 @@ impl ResourceSampleShell for SshResourceSampleShell {
                 .await
             {
                 Ok(output) => Ok(output),
+                Err(SshTransportError::SampleOutputLimit { channel_reusable }) => {
+                    Err(ResourceSampleError::OutputLimit { channel_reusable })
+                }
                 // Multiplexed servers may fall back to one-shot exec. A
                 // single-channel lease fails instead of opening a second channel.
-                Err(error) => match self.fallback.as_ref() {
-                    Some(fallback) => fallback
-                        .run_command(command, timeout, max_output_size)
-                        .await
-                        .map_err(|error| error.to_string()),
-                    None => Err(error.to_string()),
-                },
+                Err(error) => {
+                    // Replace only this sampler's channel on the authenticated transport.
+                    // Dedicated single-channel leases must not open another channel.
+                    if !self.pty_attempted
+                        && let Some(connection) = self.fallback.as_ref()
+                    {
+                        self.pty_attempted = true;
+                        let _ = tokio::time::timeout(timeout, self.shell.close()).await;
+                        if let Ok(shell) = connection
+                            .open_sampling_shell_channel(
+                                &self.init_command,
+                                true,
+                                RESOURCE_CHANNEL_OPEN_TIMEOUT,
+                            )
+                            .await
+                        {
+                            self.shell = shell;
+                            match self
+                                .shell
+                                .sample_until(command, end_marker, timeout, max_output_size)
+                                .await
+                            {
+                                Ok(output) => return Ok(output),
+                                Err(SshTransportError::SampleOutputLimit { channel_reusable }) => {
+                                    return Err(ResourceSampleError::OutputLimit {
+                                        channel_reusable,
+                                    });
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                    }
+                    match self.fallback.as_ref() {
+                        Some(fallback) => {
+                            sample_exec(fallback, command, end_marker, timeout, max_output_size)
+                                .await
+                        }
+                        None => Err(error.to_string().into()),
+                    }
+                }
             }
         })
     }
@@ -149,19 +189,54 @@ impl ResourceSampleShell for SshExecResourceSampleShell {
     fn sample_until<'a>(
         &'a mut self,
         command: &'a str,
-        _end_marker: &'a str,
+        end_marker: &'a str,
         timeout: Duration,
         max_output_size: usize,
-    ) -> ResourceSamplerFuture<'a, Result<String, String>> {
+    ) -> ResourceSamplerFuture<'a, Result<String, ResourceSampleError>> {
         Box::pin(async move {
-            self.connection
-                .run_command(command, timeout, max_output_size)
-                .await
-                .map_err(|error| error.to_string())
+            sample_exec(
+                &self.connection,
+                command,
+                end_marker,
+                timeout,
+                max_output_size,
+            )
+            .await
         })
     }
 
     fn close<'a>(&'a mut self) -> ResourceSamplerFuture<'a, Result<(), String>> {
         Box::pin(async { Ok(()) })
     }
+}
+
+async fn sample_exec(
+    connection: &SshConnectionHandle,
+    command: &str,
+    end_marker: &str,
+    timeout: Duration,
+    max_output_size: usize,
+) -> Result<String, ResourceSampleError> {
+    let output = connection
+        .run_command_capture(command, timeout, max_output_size)
+        .await
+        .map_err(|error| ResourceSampleError::Failed(error.to_string()))?;
+    if output.truncated {
+        return Err(ResourceSampleError::OutputLimit {
+            channel_reusable: true,
+        });
+    }
+    if output.exit_code.is_some_and(|code| code != 0) {
+        return Err(ResourceSampleError::Failed("Sample command failed".into()));
+    }
+    if !output
+        .stdout
+        .lines()
+        .any(|line| line.trim_end_matches('\r') == end_marker)
+    {
+        return Err(ResourceSampleError::Failed(
+            "Sample ended without its completion marker".into(),
+        ));
+    }
+    Ok(output.stdout)
 }

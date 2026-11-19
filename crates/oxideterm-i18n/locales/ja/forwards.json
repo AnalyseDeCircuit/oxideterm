@@ -1,4 +1,20 @@
 {
+  "ssh_tunnel": {
+    "start_selected": "選択したトンネルを開始",
+    "start_failed": "トンネルを開始できませんでした。",
+    "description": "保存済みの SSH ホストを経由してポートを転送します。",
+    "title": "SSH トンネル",
+    "name": "トンネル名",
+    "group": "グループ",
+    "group_invalid": "グループのパスに空の階層を含めることはできません。",
+    "host": "SSH ホスト",
+    "choose_host": "保存済みの SSH ホストを選択",
+    "startup": "アプリの起動時に接続",
+    "missing_host": "保存済みの SSH ホストが見つかりません。",
+    "name_required": "トンネル名を入力してください。名前とグループに改行は使用できません。",
+    "address_required": "有効な待ち受けアドレスと転送先アドレスを入力してください。",
+    "save_failed": "SSH トンネルを更新できませんでした。"
+  },
   "copy_address": "アドレスをコピー",
   "copied": "コピーしました",
   "forwards": {
@@ -9,13 +25,13 @@
       "vscode": "VS Code (8080)"
     },
     "table": {
-      "title": "アクティブな転送",
+      "title": "ポート転送",
       "type": "タイプ",
       "local_address": "ローカルアドレス",
       "remote_address": "リモートアドレス",
       "status": "ステータス",
       "actions": "アクション",
-      "no_forwards": "アクティブなポート転送がありません"
+      "no_forwards": "ポート転送ルールはありません"
     },
     "type": {
       "local": "ローカル",
@@ -50,6 +66,7 @@
       "cancel": "キャンセル",
       "type": "タイプ",
       "create_forward": "転送を作成",
+      "save_and_start": "保存して開始",
       "creating": "作成中...",
       "save_changes": "変更を保存",
       "saving": "保存中...",
@@ -101,7 +118,7 @@
       "alreadyForwarded": "転送済み"
     },
     "messages": {
-      "node_not_ready": "転送を管理する前に、このノードのアクティブな SSH ターミナルを開いてください。",
+      "node_not_ready": "SSH 接続を開始できません。このサーバーに接続してから再試行してください。",
       "connection_not_ready": "SSH 接続はまだ準備できていません。",
       "created": "転送を作成しました",
       "updated": "転送を更新しました",

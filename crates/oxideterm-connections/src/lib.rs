@@ -1,3 +1,4 @@
+mod batch;
 mod connection_import;
 mod connection_transport;
 mod draft;
@@ -9,6 +10,13 @@ mod ssh_config_sync;
 mod ssh_keys;
 mod ssh_paths;
 mod store;
+pub mod totp;
+pub use batch::{
+    BatchAddResult, BatchDataParse, BatchDataRow, BatchDuplicateNamePolicy,
+    BatchExistingConnection, BatchIssue, BatchIssueKind, BatchPreview, BatchPreviewRow,
+    BatchRowAuth, BatchRowStatus, BatchTemplate, MAX_BATCH_ROWS, ResolvedBatchRow, apply_batch,
+    normalize_batch_tags, parse_batch_data, parse_batch_template, resolve_batch_rows,
+};
 pub use connection_import::{
     ConnectionImportApplyRequest, ConnectionImportApplyResult, ConnectionImportDuplicateStrategy,
     ConnectionImportErrorInfo, ConnectionImportPreview, ConnectionImportSource,
@@ -16,10 +24,10 @@ pub use connection_import::{
     apply_connection_import, preview_connection_import,
 };
 pub use connection_transport::{
-    ConnectionTransport, MOSH_DEFAULT_PORT_TEXT, RDP_DEFAULT_PORT_TEXT, SPICE_DEFAULT_PORT_TEXT,
-    SSH_DEFAULT_PORT_TEXT, TELNET_DEFAULT_PORT_TEXT, TransportUsernameTransition,
-    VNC_DEFAULT_PORT_TEXT, transport_default_port, transport_is_persistable,
-    transport_port_replacement, transport_username_transition,
+    ConnectionTransport, MOSH_DEFAULT_PORT_TEXT, RDP_DEFAULT_PORT_TEXT, SSH_DEFAULT_PORT_TEXT,
+    TELNET_DEFAULT_PORT_TEXT, TransportUsernameTransition, VNC_DEFAULT_PORT_TEXT,
+    transport_default_port, transport_is_persistable, transport_port_replacement,
+    transport_username_transition,
 };
 pub use draft::{
     ConnectionAuthDraft, ConnectionAuthDraftKind, ConnectionDraft, IMPORTED_GROUP, ProxyHopDraft,
@@ -40,6 +48,7 @@ pub use ssh_config_sync::{
 pub use ssh_keys::{SshKeyInfo, list_available_ssh_keys};
 pub use store::{
     ApplySavedConnectionsSyncOutcome, ApplySavedConnectionsSyncSnapshotResult, AuthType,
+    BLE_ATT_MTU_MAX, BLE_ATT_MTU_MIN, BleProfile, BleProfilesSyncSnapshot,
     CLEARED_PROFILE_CREDENTIAL_KIND, CONFIG_VERSION, ConnectionCredentialSlot, ConnectionInfo,
     ConnectionOptions, ConnectionStore, ConnectionStoreCheckpoint, ConnectionStoreData,
     ConnectionTerminalBackspaceSequence, ConnectionTerminalDeleteSequence,
@@ -48,22 +57,26 @@ pub use store::{
     CredentialSyncSelection, CredentialTarget, DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS,
     DEFAULT_X11_UNTRUSTED_TIMEOUT_SECONDS, DeletedConnectionTombstone, FtpProfile,
     FtpProfilesSyncSnapshot, FtpSecurity, GLOBAL_UPSTREAM_PROXY_PASSWORD_KEYCHAIN_ID,
-    LOCAL_SHELL_PRIVILEGE_CONNECTION_ID, LocalSyncMetadata, ManagedSshKeyInfo, ManagedSshKeyOrigin,
-    ManagedSshKeyUsage, MoshIpFamily, MoshPredictionMode, MoshProfile, MoshProfilesSyncSnapshot,
-    MoshUdpPortSelection, PROFILE_CREDENTIAL_KIND, PreparedProfileCredentials,
-    PreparedSavedConnectionsSync, PrivilegeCredentialKind, ProfileCredentialRestoreSummary,
-    ProxyHopInfo, RemoteDesktopProfile, RemoteDesktopProfilesSyncSnapshot, SaveConnectionRequest,
-    SaveFtpProfileRequest, SaveMoshProfileRequest, SavePrivilegeCredentialRequest,
-    SaveRemoteDesktopProfileRequest, SaveSerialProfileRequest, SaveStandaloneSftpProfileRequest,
-    SaveTelnetProfileRequest, SavedAuth, SavedConnection, SavedConnectionRuntimeSecrets,
-    SavedConnectionSyncRecord, SavedConnectionsConflictStrategy, SavedConnectionsSyncCleanup,
-    SavedConnectionsSyncSnapshot, SavedMoshProfileRuntimeSecrets, SavedPrivilegeCredential,
-    SavedProxyCommand, SavedProxyHop, SavedStandaloneSftpEndpointRuntimeSecrets,
-    SavedStandaloneSftpProfileRuntimeSecrets, SavedUpstreamProxyAuth, SavedUpstreamProxyConfig,
-    SavedUpstreamProxyPolicy, SavedUpstreamProxyProtocol, SerialFlowControl, SerialLineEnding,
-    SerialParity, SerialProfile, SerialProfilesSyncSnapshot, SshAlgorithmPreferences,
-    SshChannelStrategy, StandaloneSftpEndpoint, StandaloneSftpProfile,
+    LOCAL_SHELL_PRIVILEGE_CONNECTION_ID, LocalSyncMetadata, LocalTerminalProfile,
+    ManagedSshKeyInfo, ManagedSshKeyOrigin, ManagedSshKeySyncRecord, ManagedSshKeyUsage,
+    MoshIpFamily, MoshPredictionMode, MoshProfile, MoshProfilesSyncSnapshot, MoshUdpPortSelection,
+    PROFILE_CREDENTIAL_KIND, PluginConnectionProfile, PreparedProfileCredentials,
+    PreparedSavedConnectionsSync, PrivilegeCredentialSyncRecord, PrivilegePromptType,
+    PrivilegeResponseMode, ProfileCredentialRestoreSummary, ProxyHopInfo, RemoteDesktopProfile,
+    RemoteDesktopProfilesSyncSnapshot, ResolvedConnectionConfiguration, SaveBleProfileRequest,
+    SaveConnectionRequest, SaveFtpProfileRequest, SaveLocalTerminalProfileRequest,
+    SaveMoshProfileRequest, SavePrivilegeCredentialRequest, SaveRemoteDesktopProfileRequest,
+    SaveSerialProfileRequest, SaveStandaloneSftpProfileRequest, SaveTelnetProfileRequest,
+    SavedAuth, SavedConnection, SavedConnectionRuntimeSecrets, SavedConnectionSyncRecord,
+    SavedConnectionsConflictStrategy, SavedConnectionsSyncCleanup, SavedConnectionsSyncSnapshot,
+    SavedMoshProfileRuntimeSecrets, SavedPrivilegeCredential, SavedProxyCommand, SavedProxyHop,
+    SavedStandaloneSftpEndpointRuntimeSecrets, SavedStandaloneSftpProfileRuntimeSecrets,
+    SavedUpstreamProxyAuth, SavedUpstreamProxyConfig, SavedUpstreamProxyPolicy,
+    SavedUpstreamProxyProtocol, SerialDisplayMode, SerialFlowControl, SerialLineEnding,
+    SerialParity, SerialProfile, SerialProfilesSyncSnapshot, SerialSendMode,
+    SshAlgorithmPreferences, SshChannelStrategy, StandaloneSftpEndpoint, StandaloneSftpProfile,
     StandaloneSftpProfilesSyncSnapshot, StandaloneSftpTransferMode, TelnetProfile,
     TelnetProfilesSyncSnapshot, default_telnet_upstream_proxy, is_profile_credential,
-    validate_group_name,
+    privilege_host_pattern_matches, privilege_host_scope_matches, validate_group_name,
 };
+pub use store::{SSH_COMMON_PRIVILEGE_SCOPE_ID, TotpBinding, TotpResolver};

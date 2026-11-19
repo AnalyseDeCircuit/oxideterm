@@ -17,6 +17,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         match event {
+            runtime_entity::WorkspaceRuntimeEvent::LatencyUpdated => cx.notify(),
             runtime_entity::WorkspaceRuntimeEvent::EffectsReady => {
                 let effects = self
                     .workspace_runtime
@@ -24,6 +25,7 @@ impl WorkspaceApp {
                 let changed = effects.into_iter().fold(false, |changed, effect| {
                     self.apply_workspace_runtime_effect(effect, window, cx) || changed
                 });
+                self.start_waiting_tunnel_connections(cx);
                 if changed {
                     self.refresh_ssh_terminal_input_locks(cx);
                     cx.notify();
@@ -290,6 +292,25 @@ impl WorkspaceApp {
                     error,
                     action,
                 } => {
+                    for session_id in self
+                        .workspace_runtime
+                        .read(cx)
+                        .ssh_terminal_session_ids_for_node(&node_id)
+                    {
+                        if let Some(location) = self.tab_host.read(cx).terminal_location(session_id)
+                            && let Some(pane) = self
+                                .tab_host
+                                .read(cx)
+                                .terminal_pane_for_target(location.pane_id, session_id)
+                        {
+                            // The queued opens for this node are dropped below, so the panes
+                            // still waiting for them must return to a retryable state. A shell
+                            // that already started keeps its StartingShell progress.
+                            pane.update(cx, |pane, cx| {
+                                pane.clear_ssh_reconnect_waiting(cx);
+                            });
+                        }
+                    }
                     let active_reconnect_job = !matches!(
                         &action,
                         runtime_entity::ReconnectFailureAction::InitialConnect
@@ -301,9 +322,7 @@ impl WorkspaceApp {
                     let connection_failure_notice = (!active_reconnect_job)
                         .then(|| self.connection_failure_notice_for_node(&node_id, &error, cx))
                         .flatten();
-                    self.workspace_runtime.update(cx, |runtime, _cx| {
-                        runtime.abort_connection_chain_for_node(&node_id);
-                    });
+                    self.abort_failed_connection_chain(&node_id, cx);
                     if !connection_chain_node {
                         self.workspace_runtime.update(cx, |runtime, _cx| {
                             runtime.unlock_connecting_node(&node_id);
@@ -502,10 +521,16 @@ impl WorkspaceApp {
                     .ssh_nodes
                     .get(&node_id)
                     .map(|node| node.readiness.clone());
+                if matches!(state, NodeReadiness::Error | NodeReadiness::Disconnected)
+                    && let Some(node) = self.ssh_nodes.get_mut(&node_id)
+                {
+                    node.pending_auth_save_target = None;
+                }
                 if let Some(node) = self.ssh_nodes.get_mut(&node_id) {
                     node.readiness = state.clone();
                 }
                 self.sync_ai_runtime_node_owner(&node_id, &state, cx);
+                self.resume_forward_starts(&node_id, &state, cx);
                 if node_readiness_became_ready(previous.as_ref(), &state) {
                     // Registry readiness, not shell lifetime, restores shared
                     // forwards and completes the connection trace.
@@ -640,6 +665,7 @@ impl WorkspaceApp {
                     node.readiness = state.clone();
                 }
                 self.sync_ai_runtime_node_owner(&node_id, &state, cx);
+                self.resume_forward_starts(&node_id, &state, cx);
                 if node_readiness_became_ready(previous.as_ref(), &state) {
                     self.restore_forwarding_session_for_node(&node_id, cx);
                     self.workspace_runtime.update(cx, |runtime, cx| {
@@ -767,7 +793,7 @@ impl WorkspaceApp {
             .origin
             .saved_connection_id()
             .and_then(|id| self.connection_store.get(id))
-            .map(|connection| connection.name.clone())
+            .map(|connection| new_connection::ssh_connection_display_title(&connection.name))
             .unwrap_or_else(|| format!("{}@{}", snapshot.username, snapshot.host));
         let ssh_channel_strategy = snapshot
             .origin
@@ -790,6 +816,7 @@ impl WorkspaceApp {
                 ssh_channel_strategy,
                 terminal_ids: Vec::new(),
                 readiness: snapshot.readiness,
+                pending_auth_save_target: None,
             },
         );
         true
@@ -804,12 +831,14 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         if !matches!(state, NodeReadiness::Ready) {
-            self.ai_runtime_context
+            self.ai
+                .authority
                 .update(cx, |runtime, _cx| runtime.revoke_node_connection(node_id));
             return;
         }
         let Some(connection_id) = self.node_router.connection_id_for_node(node_id) else {
-            self.ai_runtime_context
+            self.ai
+                .authority
                 .update(cx, |runtime, _cx| runtime.revoke_node_connection(node_id));
             return;
         };
@@ -825,7 +854,7 @@ impl WorkspaceApp {
             )
             .ok()
         });
-        self.ai_runtime_context.update(cx, |runtime, _cx| {
+        self.ai.authority.update(cx, |runtime, _cx| {
             runtime.register_node_connection(node_id.clone(), connection_id, label, resource_ref);
         });
     }
@@ -841,12 +870,14 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         if !ready {
-            self.ai_runtime_context
+            self.ai
+                .authority
                 .update(cx, |runtime, _cx| runtime.revoke_sftp_session(node_id));
             return;
         }
         let Some(session_generation) = session_generation else {
-            self.ai_runtime_context
+            self.ai
+                .authority
                 .update(cx, |runtime, _cx| runtime.revoke_sftp_session(node_id));
             return;
         };
@@ -862,7 +893,7 @@ impl WorkspaceApp {
             )
             .ok()
         });
-        self.ai_runtime_context.update(cx, |runtime, _cx| {
+        self.ai.authority.update(cx, |runtime, _cx| {
             runtime.register_sftp_session(
                 node_id.clone(),
                 connection_id,
@@ -892,7 +923,7 @@ impl WorkspaceApp {
             );
         for affected_node_id in &affected {
             self.ensure_workspace_ssh_node_from_runtime(affected_node_id);
-            self.ai_runtime_context.update(cx, |runtime, _cx| {
+            self.ai.authority.update(cx, |runtime, _cx| {
                 runtime.revoke_node_connection(affected_node_id)
             });
             self.mark_ide_interrupted_for_node(affected_node_id, cx);
@@ -934,46 +965,8 @@ impl WorkspaceApp {
                 continue;
             };
             let old_session_id = TerminalSessionId(raw_old_session_id);
-            let Some(location) = self.tab_host.read(cx).terminal_location(old_session_id) else {
-                continue;
-            };
-            let tab_id = location.tab_id;
-            let old_pane_id = location.pane_id;
-            let allow_dedicated_connection = remounted > 0;
-            let Ok((new_pane_id, new_session_id)) = self
-                .create_ssh_terminal_pane_for_existing_node(
-                    node_id,
-                    None,
-                    allow_dedicated_connection,
-                    window,
-                    cx,
-                )
-            else {
-                continue;
-            };
-
-            let replaced = self.tab_host.update(cx, |tab_host, _| {
-                tab_host.replace_terminal_session(
-                    tab_id,
-                    old_session_id,
-                    old_pane_id,
-                    new_pane_id,
-                    new_session_id,
-                )
-            });
-            if let Some(replaced_pane_id) = replaced {
-                self.remount_public_mcp_terminal_session(old_session_id, new_session_id, cx);
-                if let Some(pane) = self.remove_terminal_pane(&replaced_pane_id, cx) {
-                    let _ = pane.update(cx, |pane, _cx| pane.shutdown());
-                }
-                self.bind_terminal_location(tab_id, new_pane_id, new_session_id, cx);
-                self.unregister_ssh_terminal_session(old_session_id, cx);
+            if self.reconnect_ssh_terminal_session(old_session_id, node_id, cx) {
                 remounted += 1;
-            } else {
-                if let Some(pane) = self.remove_terminal_pane(&new_pane_id, cx) {
-                    let _ = pane.update(cx, |pane, _cx| pane.shutdown());
-                }
-                self.unregister_ssh_terminal_session(new_session_id, cx);
             }
         }
         if remounted > 0 {
@@ -1411,17 +1404,15 @@ impl WorkspaceApp {
             .reconnect_job_is_current(node_id, worker_job_id)
     }
 
-    fn cleanup_stale_reconnect_forward_restores(&self, created_forwards: Vec<(String, String)>) {
+    fn cleanup_stale_reconnect_forward_restores(
+        &self,
+        created_forwards: Vec<(Arc<oxideterm_forwarding::ForwardingManager>, String)>,
+    ) {
         if created_forwards.is_empty() {
             return;
         }
-        let forwarding_registry = self.forwarding_service.registry().clone();
         self.forwarding_runtime.spawn(async move {
-            for (session_id, rule_id) in created_forwards {
-                if let Some(manager) = forwarding_registry.get(&session_id) {
-                    let _ = manager.delete_forward(&rule_id).await;
-                }
-            }
+            forwards::cleanup_reconnect_created_forwards(&created_forwards).await;
         });
     }
 
@@ -1442,7 +1433,7 @@ impl WorkspaceApp {
         restored: u32,
         detail: String,
         job_id: String,
-        created_forwards: Vec<(String, String)>,
+        created_forwards: Vec<(Arc<oxideterm_forwarding::ForwardingManager>, String)>,
         bindings: Vec<(String, String, ConnectionConsumer)>,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -1560,7 +1551,10 @@ impl WorkspaceApp {
         true
     }
 
-    fn node_connection_is_active_or_connecting(&self, node_id: &NodeId) -> bool {
+    pub(in crate::workspace) fn node_connection_is_active_or_connecting(
+        &self,
+        node_id: &NodeId,
+    ) -> bool {
         let Some(connection_id) = self.node_router.connection_id_for_node(node_id) else {
             return false;
         };
@@ -1629,12 +1623,28 @@ impl WorkspaceApp {
             Some(step.trace_plan.as_ref()),
             cx,
         ) {
-            self.workspace_runtime.update(cx, |runtime, _cx| {
-                runtime.abort_connection_chain_for_node(&step.node_id);
-            });
+            self.abort_failed_connection_chain(&step.node_id, cx);
             return false;
         }
         true
+    }
+
+    fn abort_failed_connection_chain(&mut self, failed: &NodeId, cx: &mut Context<Self>) {
+        let step = self.workspace_runtime.read(cx).connection_chain_next_step();
+        if self.workspace_runtime.update(cx, |runtime, _| {
+            runtime.abort_connection_chain_for_node(failed)
+        }) && let Some(step) = step
+            && let Some(index) = step
+                .trace_plan
+                .node_ids
+                .iter()
+                .position(|node| node == failed)
+        {
+            // A failed jump host never produces a readiness event for the unreached target.
+            for node in &step.trace_plan.node_ids[index..] {
+                self.fail_queued_tunnels(node, cx);
+            }
+        }
     }
 
     fn advance_connection_chain_after_node_connected(
@@ -1709,8 +1719,9 @@ impl WorkspaceApp {
         self.begin_connection_trace_for_node(node_id, trace_plan, parent_id.as_ref(), cx);
         let managed_key_resolver =
             oxideterm_session_adapter::managed_key_resolver_from_store(&self.connection_store);
+        let i18n = self.i18n.clone();
         let start_result = self.workspace_runtime.update(cx, |runtime, _cx| {
-            runtime.start_node_transport(node_id, managed_key_resolver)
+            runtime.start_node_transport(node_id, managed_key_resolver, i18n)
         });
         if let Err(error) = start_result {
             let detail = match error {

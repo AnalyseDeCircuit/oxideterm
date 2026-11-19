@@ -18,6 +18,12 @@ pub struct NativePluginManifest {
     pub description: Option<String>,
     #[serde(default)]
     pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub main: Option<String>,
     #[serde(default)]
@@ -72,14 +78,34 @@ pub struct NativePluginRuntime {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NativePluginRuntimeKind {
+    Language,
     Wasm,
     Process,
+    Acp,
+    RemoteDesktop,
+    TerminalTransport,
+    Helper,
     ManifestOnly,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativePluginContributes {
+    #[serde(default)]
+    pub connections: Option<Vec<crate::NativePluginConnectionDef>>,
+    /// Package-relative media imported into the user's background gallery on installation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backgrounds: Option<Vec<String>>,
+    #[serde(default)]
+    pub helper: Option<NativePluginHelperDef>,
+    #[serde(default)]
+    pub terminal_transport: Option<NativePluginTerminalTransportDef>,
+    #[serde(default)]
+    pub remote_desktop: Option<NativePluginRemoteDesktopDef>,
+    #[serde(default)]
+    pub file_previews: Option<Vec<NativePluginFilePreviewDef>>,
+    #[serde(default)]
+    pub language: Option<NativePluginLanguage>,
     #[serde(default)]
     pub tabs: Option<Vec<NativePluginTabDef>>,
     #[serde(default)]
@@ -100,6 +126,66 @@ pub struct NativePluginContributes {
     pub api_commands: Option<Vec<String>>,
     #[serde(default)]
     pub host_monitors: Option<Vec<NativePluginHostMonitorDef>>,
+    #[serde(default)]
+    pub terminal_toolbar: Option<Vec<NativePluginTerminalToolbarActionDef>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePluginHelperDef {
+    pub feature: String,
+    pub protocol: String,
+    pub protocol_version: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePluginRemoteDesktopDef {
+    pub protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
+    pub protocol_version: u32,
+    #[serde(default)]
+    pub capabilities: oxideterm_remote_desktop::RemoteDesktopProviderCapabilities,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePluginTerminalTransportDef {
+    pub protocol: String,
+    pub protocol_version: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePluginLanguage {
+    #[serde(flatten)]
+    pub definition: crate::NativePluginLanguageDefinition,
+    pub highlights: String,
+    pub parser_sha256: String,
+    pub highlights_sha256: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub injections: Vec<NativePluginInjectedLanguage>,
+}
+
+/// Embedded grammars belong to their parent package, with independently verified assets.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePluginInjectedLanguage {
+    pub id: String,
+    pub grammar_name: Option<String>,
+    pub parser: String,
+    pub highlights: String,
+    pub query: String,
+    pub parser_sha256: String,
+    pub highlights_sha256: String,
+    pub query_sha256: String,
+}
+
+/// A paginated file renderer invoked through the process plugin protocol.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePluginFilePreviewDef {
+    pub mime_types: Vec<String>,
+    pub command: String,
 }
 
 /// Declares one activity-bar action that dispatches a plugin runtime command.
@@ -169,6 +255,46 @@ pub struct NativePluginTabDef {
     pub icon: String,
 }
 
+/// A multi-state toolbar chip a plugin adds to every terminal pane. Label
+/// keys resolve in the plugin's own locale bundle (`manifest.locales`), which
+/// the host reads from the package directory so the chip follows the app
+/// locale even while the plugin runtime is stopped. The host assigns no
+/// meaning to the state id strings: it cycles through `states` in declaration
+/// order and demotes to `default_state`. It does interpret the per-state
+/// `overlay` flag, described below.
+///
+/// When a state is marked `overlay`, the host provides the anchor primitive:
+/// it pins the workspace-unique overlay card to the pane that entered the
+/// state, gates rendering on that pane's focus, draws the card chrome, and
+/// delivers visibility events. The card's content and refresh semantics
+/// belong entirely to the plugin, which renders `overlay_tab`'s runtime view.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePluginTerminalToolbarActionDef {
+    pub id: String,
+    pub label_key: String,
+    pub states: Vec<NativePluginTerminalToolbarStateDef>,
+    pub default_state: String,
+    /// Locale-bundle key for the tooltip shown while the plugin is unavailable.
+    #[serde(default)]
+    pub disabled_hint_key: Option<String>,
+    /// Contributed tab id whose runtime view fills the overlay card body.
+    /// Required when one of `states` declares `overlay`.
+    #[serde(default)]
+    pub overlay_tab: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePluginTerminalToolbarStateDef {
+    pub id: String,
+    pub label_key: String,
+    /// Entering this state anchors the plugin's overlay card to the pane.
+    /// At most one state per action may set it.
+    #[serde(default)]
+    pub overlay: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct NativePluginSidebarDef {
     pub id: String,
@@ -217,6 +343,8 @@ pub struct NativePluginShortcutDef {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativePluginDeclarativeUiSchema {
+    #[serde(default)]
+    pub translations: HashMap<String, HashMap<String, String>>,
     #[serde(default = "default_declarative_ui_component_version")]
     pub component_version: u8,
     #[serde(default = "default_declarative_ui_kind")]
@@ -257,6 +385,9 @@ pub struct NativePluginDeclarativeUiControl {
     pub placeholder: Option<String>,
     #[serde(default)]
     pub icon: Option<String>,
+    /// Hover hint for static readouts; the host renders the tooltip chrome.
+    #[serde(default)]
+    pub tooltip: Option<String>,
     #[serde(default)]
     pub variant: Option<String>,
     #[serde(default)]
@@ -275,6 +406,10 @@ pub struct NativePluginDeclarativeUiControl {
     pub options: Option<Vec<NativePluginDeclarativeUiOption>>,
     #[serde(default)]
     pub rows: Option<Vec<Value>>,
+    #[serde(default)]
+    pub row_key: Option<String>,
+    #[serde(default)]
+    pub selectable: bool,
     #[serde(default)]
     pub columns: Option<Vec<String>>,
     #[serde(default)]

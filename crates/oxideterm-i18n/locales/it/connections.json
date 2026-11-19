@@ -43,7 +43,6 @@
       "loading": "Caricamento statistiche...",
       "idle_timeout": "Inattiva: {{min}}min",
       "idle_timeout_never": "Inattiva: nessun timeout",
-      "capacity": "Capacità: {{capacity}}",
       "active": "Attive",
       "idle": "Inattive",
       "reconnecting": "Riconnessione",
@@ -60,7 +59,8 @@
       "overview_error": "Errore",
       "overview_refresh_interval": "Aggiornamento ogni {{seconds}} secondi",
       "topology_nodes_edges": "Nodes: {{nodes}} • Edges: {{edges}}",
-      "topology_roots_children": "{{roots}} roots / {{children}} children"
+      "topology_roots_children": "{{roots}} roots / {{children}} children",
+      "ide": "IDE"
     },
     "status": {
       "reconnecting_title": "Riconnessione in corso",
@@ -71,6 +71,23 @@
       "no_connection_id": "Nessun ID connessione assegnato dopo la riconnessione."
     },
     "failedFetchStats": "Impossibile recuperare le statistiche",
+      "ble": {
+        "resolve": {
+              "no_adapters": "Nessun adattatore Bluetooth disponibile",
+              "adapter_open_failed": "Apertura dell'adattatore BLE non riuscita: {error}",
+              "device_enumeration_failed": "Enumerazione dei dispositivi BLE non riuscita: {error}",
+              "scan_failed": "Scansione BLE non riuscita: {error}",
+              "no_device_matched": "Nessun dispositivo BLE nel raggio corrisponde al profilo ({identity})",
+              "ambiguous_device": "Più dispositivi BLE corrispondono a {identity}; ripeti la scansione e seleziona un dispositivo.",
+              "device_busy": "Questo dispositivo BLE ({device}) è già aperto; chiudi il relativo terminale prima di riaprirlo.",
+              "cancelled": "Connessione BLE annullata",
+              "connect_failed": "Connessione del dispositivo BLE non riuscita: {error}",
+              "service_discovery_failed": "Individuazione dei servizi non riuscita: {error}",
+              "service_mismatch": "Dispositivo corrispondente ma non pubblicizza il servizio di destinazione {uuid}",
+              "direct_connect_failed": "Connessione diretta a {identity} non riuscita: {reason}. Riprovare oppure cercare il dispositivo tramite una nuova connessione.",
+              "invalid_service_uuid": "UUID del servizio non valido: {uuid}"
+        }
+      },
     "errors": {
       "chain_busy_desc": "Un'altra catena di connessione è già in corso. Attendi.",
       "chain_busy_title": "Operazione in corso",
@@ -125,6 +142,12 @@
         "no_common": "nessun algoritmo {{kind}} comune"
       },
       "stage": {
+        "ble_opening_adapter": "Apertura dell'adattatore Bluetooth",
+        "ble_direct_connect": "Connessione diretta (scansione ignorata)",
+        "ble_scanning": "Ricerca dei dispositivi Bluetooth",
+        "ble_matching": "Identificazione del dispositivo",
+        "ble_verifying_service": "Verifica del servizio",
+        "ble_ready": "Pronto",
         "authentication": "Autenticazione",
         "kerberos_credentials": "Verifica delle credenziali Kerberos",
         "gssapi_exchange": "Scambio dei token GSSAPI",

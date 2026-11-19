@@ -1,17 +1,18 @@
+use super::session_manager::{
+    SessionManagerDisplayItem, SessionManagerOpenTarget, saved_session_manager_items,
+};
 use super::*;
 mod entity;
 
 pub(in crate::workspace) use entity::CommandPaletteEntity;
-use entity::CommandPaletteView;
+use entity::{CommandPaletteView, PaletteContent};
 use oxideterm_connections::{resolve_ssh_config_alias, saved_connection_from_ssh_host};
 use oxideterm_gpui_settings_view::{OXIDE_THEME_IDS, built_in_theme_exists, is_oxide_theme};
-use oxideterm_gpui_ui::{
-    modal::{
-        dialog_content, dismissible_command_palette_backdrop, dismissible_dialog_backdrop,
-        overlay_content_boundary, rounded_shell_child_radius,
-    },
-    text_input::text_input_value_segments,
+use oxideterm_gpui_ui::modal::{
+    TauriBackdropRole, dialog_content, overlay_content_boundary, rounded_shell_child_radius,
+    staged_overlay_root, staged_overlay_scrim,
 };
+use oxideterm_gpui_ui::motion::{ExitPhase, MotionDuration};
 use oxideterm_remote_desktop::{RemoteDesktopConnectionProfile, RemoteDesktopProtocol};
 use oxideterm_ssh_launch::{format_user_host_port_target, parse_explicit_user_host_port_target};
 use oxideterm_theme::BUILT_IN_THEMES;
@@ -20,10 +21,17 @@ use oxideterm_workspace::{
 };
 use std::borrow::Cow;
 
-const COMMAND_PALETTE_WIDTH: f32 = 560.0; // Tauri DialogContent max-w-[560px].
-const COMMAND_PALETTE_FALLBACK_TOP: f32 = 96.0;
-const COMMAND_PALETTE_TOP_RATIO: f32 = 0.15; // Tauri DialogContent top-[15%] translate-y-0.
-const COMMAND_PALETTE_LIST_MAX_HEIGHT: f32 = 400.0; // Tauri CommandList max-h-[min(50vh,400px)] cap.
+const COMMAND_PALETTE_MIN_WIDTH: f32 = 560.0;
+const COMMAND_PALETTE_MAX_WIDTH: f32 = 960.0;
+const COMPACT_PALETTE_MIN_WIDTH: f32 = 360.0;
+const COMPACT_PALETTE_MAX_WIDTH: f32 = 480.0;
+const COMMAND_PALETTE_CONNECTION_PREVIEW_HEIGHT: f32 = 80.0;
+const COMMAND_PALETTE_TOP_RATIO: f32 = 0.14;
+const COMMAND_PALETTE_VIEWPORT_HEIGHT_RATIO: f32 = 0.58;
+const COMPACT_PALETTE_VIEWPORT_HEIGHT_RATIO: f32 = 0.45;
+const COMMAND_PALETTE_LIST_MAX_HEIGHT: f32 = 640.0; // Up to 20 rows (20 * 32px) on large displays.
+const COMPACT_PALETTE_LIST_MAX_HEIGHT: f32 = 448.0; // Up to 14 rows (14 * 32px) for compact pickers.
+const COMMAND_PALETTE_LIST_PADDING_Y: f32 = 4.0;
 const COMMAND_PALETTE_INPUT_HEIGHT: f32 = 40.0; // Tauri CommandInput h-10.
 const COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT: f32 = 32.0; // Tauri CommandItem py-1.5 + text-sm line height.
 const COMMAND_PALETTE_VIRTUAL_OVERSCAN: usize = 8; // Browser CommandList keeps a small DOM buffer around the viewport.
@@ -42,6 +50,8 @@ enum PaletteSection {
     Commands,
     Sessions,
     Connections,
+    Transfers,
+    Reconnects,
     #[allow(dead_code)]
     Plugins,
     Help,
@@ -55,6 +65,8 @@ struct PaletteItem {
     icon: LucideIcon,
     detail: Option<String>,
     shortcut: Option<String>,
+    count: Option<String>,
+    active: bool,
     value: String,
     action: PaletteAction,
     disabled: bool,
@@ -62,9 +74,14 @@ struct PaletteItem {
 
 #[derive(Clone)]
 enum PaletteAction {
+    SelectQuickBarCategory(Option<String>),
+    SelectTabScope(tabs::TabScope),
+    BackgroundTask(background_tasks::BackgroundTaskTarget),
     Keybinding(&'static str),
     ActivateTab(TabId),
     OpenSavedConnection(String),
+    OpenSavedLocalTerminal(String),
+    OpenSavedProfile(SessionManagerOpenTarget),
     QuickConnectHost {
         username: String,
         host: String,
@@ -132,7 +149,10 @@ struct RankedItem {
 
 #[derive(Clone)]
 enum CommandPaletteVirtualRow {
-    Heading(PaletteSection),
+    Heading {
+        section: PaletteSection,
+        show_separator: bool,
+    },
     Item {
         ranked: RankedItem,
         item_index: usize,
@@ -151,7 +171,82 @@ enum ShortcutsModalVirtualRow {
 }
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn open_quick_bar_category_picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare_modal_interaction_boundary(cx);
+        let selected = self
+            .settings_store
+            .settings()
+            .terminal
+            .command_bar
+            .quick_bar_category
+            .as_deref();
+        let index = self
+            .quick_bar_category_choices(cx)
+            .iter()
+            .position(|(id, _, _)| id.as_deref() == selected)
+            .unwrap_or(0);
+        self.command_palette.update(cx, |palette, cx| {
+            palette.open_quick_bar_categories(cx);
+            palette.set_selected_index(index, cx);
+        });
+        self.scroll_selected_command_palette_item_into_view(cx);
+        self.clear_ime_selection();
+        self.show_active_input_caret(cx);
+        self.needs_active_pane_focus = false;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn open_tab_scope_picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.prepare_modal_interaction_boundary(cx);
+        let scope = self.tab_host.read(cx).scope();
+        let index = self
+            .tab_scope_choices(cx)
+            .iter()
+            .position(|(choice, _, _)| choice == scope)
+            .unwrap_or(0);
+        self.command_palette.update(cx, |palette, cx| {
+            palette.open_tab_scopes(cx);
+            palette.set_selected_index(index, cx);
+        });
+        self.scroll_selected_command_palette_item_into_view(cx);
+        self.clear_ime_selection();
+        self.show_active_input_caret(cx);
+        self.needs_active_pane_focus = false;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn open_background_task_picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        self.prepare_modal_interaction_boundary(cx);
+        self.command_palette
+            .update(cx, |palette, cx| palette.open_background_tasks(cx));
+        self.clear_ime_selection();
+        self.show_active_input_caret(cx);
+        self.needs_active_pane_focus = false;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
     pub(super) fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
         self.bootstrap_native_plugin_runtime(cx);
         self.prepare_modal_interaction_boundary(cx);
         let auto_load_hosts = self.settings_store.settings().ssh_config.auto_load_hosts;
@@ -167,8 +262,9 @@ impl WorkspaceApp {
     }
 
     pub(super) fn close_command_palette(&mut self, cx: &mut Context<Self>) {
+        let delay = self.palette_exit_delay(cx);
         self.command_palette.update(cx, |palette, cx| {
-            palette.close(cx);
+            palette.begin_close(delay, cx);
         });
         self.ime_marked_text = None;
         cx.notify();
@@ -192,6 +288,12 @@ impl WorkspaceApp {
 
     pub(super) fn open_shortcuts_modal(&mut self, cx: &mut Context<Self>) {
         self.release_active_remote_desktop_inputs(cx);
+        self.shortcuts_modal.exit_task = None;
+        self.shortcuts_modal.presence.reopen();
+        if !self.shortcuts_modal.open {
+            self.shortcuts_modal.motion_generation =
+                self.shortcuts_modal.motion_generation.wrapping_add(1);
+        }
         self.shortcuts_modal.open = true;
         self.shortcuts_modal.query.clear();
         self.shortcuts_modal.scroll_handle = UniformListScrollHandle::new();
@@ -199,11 +301,44 @@ impl WorkspaceApp {
         cx.notify();
     }
 
+    fn palette_exit_delay(&self, cx: &App) -> Duration {
+        if self.tokens.motion.enabled && !cx.reduce_motion() {
+            oxideterm_gpui_ui::motion::exit_settle_duration(&self.tokens, MotionDuration::Control)
+        } else {
+            Duration::ZERO
+        }
+    }
+
     pub(super) fn close_shortcuts_modal(&mut self, cx: &mut Context<Self>) {
-        self.shortcuts_modal.open = false;
-        self.shortcuts_modal.query.clear();
+        if !self.shortcuts_modal.open {
+            return;
+        }
+        let Some(generation) = self.shortcuts_modal.presence.begin_exit() else {
+            return;
+        };
         self.ime_marked_text = None;
+        let delay = self.palette_exit_delay(cx);
+        if delay.is_zero() {
+            self.finish_shortcuts_modal_exit(generation, cx);
+            return;
+        }
+        let timer = cx.background_executor().timer(delay);
+        self.shortcuts_modal.exit_task = Some(cx.spawn(async move |weak, cx| {
+            timer.await;
+            let _ = weak.update(cx, |this, cx| {
+                this.finish_shortcuts_modal_exit(generation, cx);
+            });
+        }));
         cx.notify();
+    }
+
+    fn finish_shortcuts_modal_exit(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.shortcuts_modal.presence.finish_exit(generation) {
+            self.shortcuts_modal.open = false;
+            self.shortcuts_modal.query.clear();
+            self.shortcuts_modal.exit_task = None;
+            cx.notify();
+        }
     }
 
     pub(super) fn handle_command_palette_key(
@@ -212,6 +347,21 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::keybindings::keystroke_matches_action(
+            &event.keystroke,
+            "app.commandPalette",
+            &self.settings_store.settings().keybindings.overrides,
+        ) {
+            if self.command_palette.read(cx).is_closing() {
+                self.open_command_palette(window, cx);
+            } else {
+                self.close_command_palette(cx);
+            }
+            return;
+        }
+        if self.command_palette.read(cx).is_closing() {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         match key {
             "escape" if !event.keystroke.modifiers.platform => self.close_command_palette(cx),
@@ -219,57 +369,22 @@ impl WorkspaceApp {
                 self.execute_selected_command_palette_item(window, cx);
             }
             "arrowdown" | "down" => {
-                let count = self.filtered_command_palette_items(cx).len();
-                let changed = self.command_palette.update(cx, |palette, cx| {
-                    palette.move_selection_forward(count, 1, cx)
-                });
-                if changed {
-                    self.scroll_selected_command_palette_item_into_view(cx);
-                }
+                self.move_command_palette_selection(PaletteStep::Forward(1), cx);
             }
             "arrowup" | "up" => {
-                let count = self.filtered_command_palette_items(cx).len();
-                let changed = self.command_palette.update(cx, |palette, cx| {
-                    palette.move_selection_backward(count, 1, cx)
-                });
-                if changed {
-                    self.scroll_selected_command_palette_item_into_view(cx);
-                }
+                self.move_command_palette_selection(PaletteStep::Backward(1), cx);
             }
             "pagedown" => {
-                let count = self.filtered_command_palette_items(cx).len();
-                let changed = self.command_palette.update(cx, |palette, cx| {
-                    palette.move_selection_forward(count, 8, cx)
-                });
-                if changed {
-                    self.scroll_selected_command_palette_item_into_view(cx);
-                }
+                self.move_command_palette_selection(PaletteStep::Forward(8), cx);
             }
             "pageup" => {
-                let count = self.filtered_command_palette_items(cx).len();
-                let changed = self.command_palette.update(cx, |palette, cx| {
-                    palette.move_selection_backward(count, 8, cx)
-                });
-                if changed {
-                    self.scroll_selected_command_palette_item_into_view(cx);
-                }
+                self.move_command_palette_selection(PaletteStep::Backward(8), cx);
             }
             "home" => {
-                let changed = self
-                    .command_palette
-                    .update(cx, |palette, cx| palette.select_first(cx));
-                if changed {
-                    self.scroll_selected_command_palette_item_into_view(cx);
-                }
+                self.move_command_palette_selection(PaletteStep::First, cx);
             }
             "end" => {
-                let count = self.filtered_command_palette_items(cx).len();
-                let changed = self
-                    .command_palette
-                    .update(cx, |palette, cx| palette.select_last(count, cx));
-                if changed {
-                    self.scroll_selected_command_palette_item_into_view(cx);
-                }
+                self.move_command_palette_selection(PaletteStep::Last, cx);
             }
             "backspace" if !event.keystroke.modifiers.platform => {
                 self.command_palette
@@ -288,11 +403,33 @@ impl WorkspaceApp {
         }
     }
 
+    fn move_command_palette_selection(&mut self, step: PaletteStep, cx: &mut Context<Self>) {
+        let ranked_items = self.ranked_command_palette_items(cx);
+        let current = self.command_palette.read(cx).selected_index();
+        let Some(target) = next_enabled_palette_index(&ranked_items, current, step) else {
+            return;
+        };
+        let changed = self
+            .command_palette
+            .update(cx, |palette, cx| palette.set_selected_index(target, cx));
+        if changed {
+            self.scroll_command_palette_items_into_view(&ranked_items, cx);
+        }
+    }
+
     fn scroll_selected_command_palette_item_into_view(&self, cx: &Context<Self>) {
         let ranked_items = self.ranked_command_palette_items(cx);
+        self.scroll_command_palette_items_into_view(&ranked_items, cx);
+    }
+
+    fn scroll_command_palette_items_into_view(
+        &self,
+        ranked_items: &[RankedItem],
+        cx: &Context<Self>,
+    ) {
         let palette = self.command_palette.read(cx);
         if let Some(child_index) =
-            command_palette_scroll_child_index(&ranked_items, palette.selected_index())
+            command_palette_scroll_child_index(ranked_items, palette.selected_index())
         {
             // Tauri cmdk reveals the selected item automatically; GPUI scroll
             // children include section headings, so we map the selected item
@@ -318,49 +455,28 @@ impl WorkspaceApp {
         line_height: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let visually_empty = value.is_empty();
-        let display = if visually_empty { placeholder } else { value };
-        let selected_range = self.ime_selected_range_for_target(target, cx);
-        let selection_range = selected_range
-            .as_ref()
-            .filter(|range| range.start < range.end)
-            .cloned();
-        let caret_offset = selected_range
-            .as_ref()
-            .filter(|range| range.start == range.end)
-            .map(|range| range.start);
-        let marked_text = self.marked_text_for_target(target, cx).unwrap_or_default();
         self.text_input_with_workspace_ime(
             target,
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .text_size(px(text_size))
-                .line_height(px(line_height))
-                .text_color(if visually_empty {
-                    rgb(self.tokens.ui.text_muted)
-                } else {
-                    rgb(self.tokens.ui.text)
-                })
-                .overflow_hidden()
-                .child(text_input_value_segments(
-                    &self.tokens,
-                    &display,
-                    visually_empty,
-                    selection_range,
-                    caret_offset,
-                    self.input_caret.visible(),
-                ))
-                .when(!marked_text.is_empty(), |input| {
-                    input.child(
-                        div()
-                            .underline()
-                            .text_color(rgb(self.tokens.ui.text))
-                            .child(marked_text.to_string()),
-                    )
-                }),
+            self.workspace_text_input(
+                target,
+                oxideterm_gpui_ui::text_input::TextInputView {
+                    value: &value,
+                    placeholder,
+                    focused: true,
+                    caret_visible: self.input_caret.visible(),
+                    secret: false,
+                    selected_all: false,
+                    selected_range: self.ime_selected_range_for_target(target, cx),
+                    marked_text: self.marked_text_for_target(target, cx),
+                },
+            )
+            .flex_1()
+            .min_w_0()
+            .border_0()
+            .bg(gpui::rgba(0x00000000))
+            .px(px(0.0))
+            .text_size(px(text_size))
+            .line_height(px(line_height)),
             |_this, _cx| {},
             cx,
         )
@@ -372,6 +488,21 @@ impl WorkspaceApp {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {
+        if crate::keybindings::keystroke_matches_action(
+            &event.keystroke,
+            "app.showShortcuts",
+            &self.settings_store.settings().keybindings.overrides,
+        ) {
+            if self.shortcuts_modal.presence.phase() == ExitPhase::Exiting {
+                self.open_shortcuts_modal(cx);
+            } else {
+                self.close_shortcuts_modal(cx);
+            }
+            return;
+        }
+        if self.shortcuts_modal.presence.phase() == ExitPhase::Exiting {
+            return;
+        }
         let key = event.keystroke.key.as_str();
         match key {
             "escape" if !event.keystroke.modifiers.platform => self.close_shortcuts_modal(cx),
@@ -403,9 +534,17 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         let items = self.filtered_command_palette_items(cx);
-        let execution = self
-            .command_palette
-            .update(cx, |palette, cx| palette.take_selected_action(&items, cx));
+        let current = self.command_palette.read(cx).selected_index();
+        let target_index = items
+            .iter()
+            .position(|item| !item.disabled)
+            .filter(|_| items.get(current).is_some_and(|item| item.disabled))
+            .unwrap_or(current);
+        let close_delay = self.palette_exit_delay(cx);
+        let execution = self.command_palette.update(cx, |palette, cx| {
+            let _ = palette.set_selected_index(target_index, cx);
+            palette.take_selected_action(&items, close_delay, cx)
+        });
         let Some(execution) = execution else {
             return;
         };
@@ -418,9 +557,10 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let execution = self
-            .command_palette
-            .update(cx, |palette, cx| palette.take_item_action(&item, cx));
+        let close_delay = self.palette_exit_delay(cx);
+        let execution = self.command_palette.update(cx, |palette, cx| {
+            palette.take_item_action(&item, close_delay, cx)
+        });
         let Some(execution) = execution else {
             return;
         };
@@ -433,16 +573,49 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.record_command_palette_mru(&execution.id, cx);
+        if !matches!(
+            execution.action,
+            PaletteAction::SelectTabScope(_)
+                | PaletteAction::BackgroundTask(_)
+                | PaletteAction::SelectQuickBarCategory(_)
+        ) {
+            self.record_command_palette_mru(&execution.id, cx);
+        }
         self.ime_marked_text = None;
 
         match execution.action {
+            PaletteAction::SelectQuickBarCategory(category) => {
+                let category = category.filter(|id| {
+                    self.terminal
+                        .read(cx)
+                        .quick_commands
+                        .store
+                        .categories
+                        .iter()
+                        .any(|c| c.id == *id)
+                });
+                self.edit_settings(
+                    |settings| settings.terminal.command_bar.quick_bar_category = category,
+                    cx,
+                );
+                self.needs_active_pane_focus = true;
+            }
+            PaletteAction::SelectTabScope(scope) => self.select_tab_scope(scope, window, cx),
+            PaletteAction::BackgroundTask(target) => {
+                self.reveal_background_task(target, window, cx)
+            }
             PaletteAction::Keybinding(action_id) => {
                 let _ = self.dispatch_keybinding_action(action_id, window, cx);
             }
             PaletteAction::ActivateTab(tab_id) => self.set_active_tab(tab_id, window, cx),
             PaletteAction::OpenSavedConnection(connection_id) => {
                 self.open_saved_connection_from_palette(connection_id, window, cx);
+            }
+            PaletteAction::OpenSavedLocalTerminal(profile_id) => {
+                self.open_saved_local_terminal_profile(&profile_id, window, cx);
+            }
+            PaletteAction::OpenSavedProfile(target) => {
+                self.open_session_manager_target_with_sftp(target, false, window, cx);
             }
             PaletteAction::QuickConnectHost {
                 username,
@@ -513,7 +686,7 @@ impl WorkspaceApp {
                     cx,
                 );
             }
-            PaletteAction::ShowWelcome => self.open_onboarding_from_palette(cx),
+            PaletteAction::ShowWelcome => self.open_onboarding_from_palette(Some(window), cx),
             PaletteAction::ShowVersionMigration => self.open_version_migration_from_palette(cx),
             PaletteAction::RuntimePluginCommand { plugin_id, command } => {
                 self.dispatch_native_plugin_command(plugin_id, command, cx);
@@ -620,7 +793,7 @@ impl WorkspaceApp {
         confirmed: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let delay = oxideterm_gpui_ui::motion::duration(
+        let delay = oxideterm_gpui_ui::motion::exit_settle_duration(
             &self.tokens,
             oxideterm_gpui_ui::motion::MotionDuration::Control,
         );
@@ -629,6 +802,16 @@ impl WorkspaceApp {
         });
         if matches!(effect, Some(WorkspaceOverlayConfirmEffect::ResetSettings)) {
             self.edit_settings(|settings| *settings = PersistedSettings::default(), cx);
+        }
+        if let Some(WorkspaceOverlayConfirmEffect::ClearCommandHistory { all }) = effect {
+            if all {
+                self.terminal_history_store.clear();
+                for history in self.ssh_terminal_command_histories.values() {
+                    history.clear();
+                }
+            } else if let Some(history) = self.active_command_history(cx) {
+                history.clear();
+            }
         }
         started
     }
@@ -640,7 +823,22 @@ impl WorkspaceApp {
         let Some(snapshot) = self.overlay.read(cx).confirm_snapshot() else {
             return div().into_any_element();
         };
-        if !matches!(snapshot.kind, WorkspaceOverlayConfirmKind::SettingsReset) {
+        let clear_history = matches!(
+            snapshot.kind,
+            WorkspaceOverlayConfirmKind::CommandHistoryClear { .. }
+        );
+        let clear_current = matches!(
+            snapshot.kind,
+            WorkspaceOverlayConfirmKind::CommandHistoryClear { all: false }
+        );
+        let title_key = if clear_current {
+            "terminal.history.clear_current"
+        } else if clear_history {
+            "terminal.history.clear_all"
+        } else {
+            "command_palette.cmd_reset_settings"
+        };
+        if !clear_history && !matches!(snapshot.kind, WorkspaceOverlayConfirmKind::SettingsReset) {
             return div().into_any_element();
         }
         oxideterm_gpui_ui::confirm::confirm_dialog_with_focus_motion(
@@ -649,20 +847,22 @@ impl WorkspaceApp {
             snapshot.phase,
             ConfirmDialogView {
                 variant: ConfirmDialogVariant::Danger,
-                title: div()
-                    .child(self.i18n.t("command_palette.cmd_reset_settings"))
-                    .into_any_element(),
+                title: div().child(self.i18n.t(title_key)).into_any_element(),
                 description: Some(
                     div()
-                        .child(self.i18n.t("command_palette.confirm_reset_settings"))
+                        .child(self.i18n.t(if clear_current {
+                            "terminal.history.clear_confirm_current"
+                        } else if clear_history {
+                            "terminal.history.clear_confirm"
+                        } else {
+                            "command_palette.confirm_reset_settings"
+                        }))
                         .into_any_element(),
                 ),
                 cancel_label: div()
                     .child(self.i18n.t("common.actions.cancel"))
                     .into_any_element(),
-                confirm_label: div()
-                    .child(self.i18n.t("command_palette.cmd_reset_settings"))
-                    .into_any_element(),
+                confirm_label: div().child(self.i18n.t(title_key)).into_any_element(),
             },
             snapshot.focused_action,
             cx.listener(|this, _event, _window, cx| {
@@ -709,10 +909,9 @@ impl WorkspaceApp {
         // the shortcut closes an active split pane in terminal tabs, while the
         // palette command directly closes all tabs except the active tab.
         let tab_ids = self
-            .tabs(cx)
-            .iter()
-            .filter(|tab| tab.id != active_tab_id)
-            .map(|tab| tab.id)
+            .main_tabs(cx)
+            .filter(|(_, tab)| tab.id != active_tab_id)
+            .map(|(_, tab)| tab.id)
             .collect::<Vec<_>>();
         for tab_id in tab_ids {
             self.close_tab_by_id(tab_id, window, cx);
@@ -720,7 +919,10 @@ impl WorkspaceApp {
     }
 
     fn close_all_tabs_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tab_ids = self.tabs(cx).iter().map(|tab| tab.id).collect::<Vec<_>>();
+        let tab_ids = self
+            .main_tabs(cx)
+            .map(|(_, tab)| tab.id)
+            .collect::<Vec<_>>();
         for tab_id in tab_ids {
             self.close_tab_by_id(tab_id, window, cx);
         }
@@ -850,6 +1052,146 @@ impl WorkspaceApp {
     }
 
     fn ranked_command_palette_items(&self, cx: &Context<Self>) -> Vec<RankedItem> {
+        if self.command_palette.read(cx).is_background_task_picker() {
+            let query = self.command_palette.read(cx).query();
+            return self
+                .background_task_choices(cx)
+                .into_iter()
+                .filter_map(|(target, label, detail, icon)| {
+                    let value = format!("{label} {detail}");
+                    let matched = command_palette_match(&label, &value, query)?;
+                    let section = match &target {
+                        background_tasks::BackgroundTaskTarget::Transfer(_) => {
+                            PaletteSection::Transfers
+                        }
+                        background_tasks::BackgroundTaskTarget::Reconnect(_) => {
+                            PaletteSection::Reconnects
+                        }
+                    };
+                    let id = match &target {
+                        background_tasks::BackgroundTaskTarget::Transfer(id) => {
+                            format!("background-transfer:{id}")
+                        }
+                        background_tasks::BackgroundTaskTarget::Reconnect(node) => {
+                            format!("background-reconnect:{}", node.0)
+                        }
+                    };
+                    Some(RankedItem {
+                        score: matched.score,
+                        highlights: matched.highlights,
+                        item: PaletteItem {
+                            id,
+                            label,
+                            section,
+                            icon,
+                            detail: Some(detail),
+                            shortcut: None,
+                            count: None,
+                            active: false,
+                            value,
+                            action: PaletteAction::BackgroundTask(target),
+                            disabled: false,
+                        },
+                    })
+                })
+                .collect();
+        }
+        if self.command_palette.read(cx).is_quick_bar_category_picker() {
+            let query = self.command_palette.read(cx).query();
+            let active_category = self
+                .settings_store
+                .settings()
+                .terminal
+                .command_bar
+                .quick_bar_category
+                .as_deref();
+            let quick_commands = &self.terminal.read(cx).quick_commands.store.commands;
+            return self
+                .quick_bar_category_choices(cx)
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, (id, label, icon))| {
+                    let matched = command_palette_match(&label, &label, query)?;
+                    let count = match id.as_deref() {
+                        Some(cat_id) => quick_commands
+                            .iter()
+                            .filter(|cmd| cmd.category == cat_id)
+                            .count(),
+                        None => quick_commands.len(),
+                    };
+                    let active = id.as_deref() == active_category;
+                    Some(RankedItem {
+                        score: matched.score,
+                        highlights: matched.highlights,
+                        item: PaletteItem {
+                            id: format!("quick-bar-category-{index}"),
+                            value: label.clone(),
+                            label,
+                            icon,
+                            detail: None,
+                            section: PaletteSection::Commands,
+                            shortcut: None,
+                            count: Some(count.to_string()),
+                            active,
+                            action: PaletteAction::SelectQuickBarCategory(id),
+                            disabled: false,
+                        },
+                    })
+                })
+                .collect();
+        }
+        if self.command_palette.read(cx).is_tab_scope_picker() {
+            let query = self.command_palette.read(cx).query();
+            let active_scope = self.tab_host.read(cx).scope().clone();
+            let (total_tabs, scope_counts) = self.tab_scope_counts(cx);
+            return self
+                .tab_scope_choices(cx)
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, (scope, label, detail))| {
+                    let value = format!("{label} {}", detail.as_deref().unwrap_or_default());
+                    let matched = command_palette_match(&label, &value, query)?;
+                    let icon = match &scope {
+                        tabs::TabScope::All => LucideIcon::Layers,
+                        tabs::TabScope::Affinity(tabs::TabAffinity::Global) => {
+                            LucideIcon::AppWindow
+                        }
+                        tabs::TabScope::Affinity(tabs::TabAffinity::LocalTerminal) => {
+                            LucideIcon::Terminal
+                        }
+                        _ => LucideIcon::Server,
+                    };
+                    let count = match &scope {
+                        tabs::TabScope::All => total_tabs,
+                        tabs::TabScope::Affinity(affinity) => {
+                            scope_counts.get(affinity).copied().unwrap_or(0)
+                        }
+                    };
+                    let active = scope == active_scope;
+                    Some(RankedItem {
+                        score: matched.score,
+                        highlights: matched.highlights,
+                        item: PaletteItem {
+                            id: format!("tab-scope-{index}"),
+                            label,
+                            detail,
+                            icon,
+                            section: if index < 3 {
+                                PaletteSection::Commands
+                            } else {
+                                PaletteSection::Connections
+                            },
+                            shortcut: None,
+                            count: Some(count.to_string()),
+                            active,
+                            value,
+                            action: PaletteAction::SelectTabScope(scope),
+                            disabled: false,
+                        },
+                    })
+                })
+                .collect();
+        }
         let (raw_query, ssh_config_hosts) = {
             let palette = self.command_palette.read(cx);
             (palette.query().to_string(), palette.ssh_config_hosts())
@@ -861,19 +1203,23 @@ impl WorkspaceApp {
             if let Some(item) = self.quick_connect_item(&query) {
                 ranked.push(RankedItem {
                     item,
-                    score: 2.0,
+                    score: 4.0,
                     highlights: Vec::new(),
                 });
             }
         }
 
-        let command_items = self.command_palette_command_items();
-        let session_items = self.command_palette_session_items(cx);
-        let mut connection_items = self.command_palette_connection_items();
+        let mut command_items = self.command_palette_command_items();
+        let mut session_items = self.command_palette_session_items(cx);
+        let mut connection_items = Self::command_palette_connection_items(
+            &self.connection_store,
+            self.saved_ssh_tunnels(),
+        );
         connection_items.extend(self.command_palette_ssh_config_items(&ssh_config_hosts));
-        let plugin_items = self.command_palette_plugin_items(cx);
-        let help_items = self.command_palette_help_items();
+        let mut plugin_items = self.command_palette_plugin_items(cx);
+        let mut help_items = self.command_palette_help_items();
 
+        let mut recent_ids = HashSet::new();
         if mode == PaletteMode::All && query.is_empty() {
             let mut by_id = HashMap::<String, PaletteItem>::new();
             for item in command_items
@@ -893,6 +1239,7 @@ impl WorkspaceApp {
                 .take(5)
             {
                 if let Some(mut item) = by_id.get(id).cloned() {
+                    recent_ids.insert(item.id.clone());
                     item.section = PaletteSection::Recent;
                     ranked.push(RankedItem {
                         item,
@@ -900,6 +1247,13 @@ impl WorkspaceApp {
                         highlights: Vec::new(),
                     });
                 }
+            }
+            if !recent_ids.is_empty() {
+                command_items.retain(|item| !recent_ids.contains(&item.id));
+                session_items.retain(|item| !recent_ids.contains(&item.id));
+                connection_items.retain(|item| !recent_ids.contains(&item.id));
+                plugin_items.retain(|item| !recent_ids.contains(&item.id));
+                help_items.retain(|item| !recent_ids.contains(&item.id));
             }
         }
 
@@ -917,6 +1271,9 @@ impl WorkspaceApp {
             ranked.extend(rank_palette_section(help_items, &query));
         }
 
+        if !query.trim().is_empty() {
+            sort_palette_results(&mut ranked);
+        }
         ranked.truncate(80);
         ranked
     }
@@ -934,6 +1291,8 @@ impl WorkspaceApp {
                 icon: LucideIcon::Monitor,
                 detail: None,
                 shortcut: None,
+                count: None,
+                active: false,
                 value: format!("quick_remote_desktop {target}"),
                 action: PaletteAction::OpenRemoteDesktopConnection(profile),
                 disabled: false,
@@ -948,6 +1307,8 @@ impl WorkspaceApp {
                 icon: LucideIcon::Zap,
                 detail: None,
                 shortcut: None,
+                count: None,
+                active: false,
                 value: format!("quick_connect {target}"),
                 action: PaletteAction::QuickConnectHost {
                     username,
@@ -993,6 +1354,8 @@ impl WorkspaceApp {
             icon: spec.icon,
             detail: None,
             shortcut,
+            count: None,
+            active: false,
             value: format!("{} {}", label, spec.id),
             action: spec.action,
             disabled: false,
@@ -1000,14 +1363,17 @@ impl WorkspaceApp {
     }
 
     fn command_palette_session_items(&self, cx: &App) -> Vec<PaletteItem> {
+        let active_tab_id = self.active_tab_id(cx);
         self.tabs(cx)
             .iter()
             .map(|tab| {
                 let detail = match tab.kind {
+                    TabKind::Workspace => self.i18n.t("tabbar.workspace"),
                     TabKind::LocalTerminal => self.i18n.t("layout.empty.new_local_terminal"),
                     TabKind::SshTerminal => self.i18n.t("command_palette.session_ssh_terminal"),
                     TabKind::MoshTerminal => self.i18n.t("terminal.typeMosh"),
                     TabKind::Settings => self.i18n.t("settings_view.title"),
+                    TabKind::Onboarding => self.i18n.t("onboarding.welcome"),
                     TabKind::SessionManager => self.i18n.t("sidebar.panels.saved_connections"),
                     TabKind::Runtime => self.i18n.t("sidebar.panels.runtime"),
                     TabKind::ConnectionPool => self.i18n.t("sidebar.panels.runtime_overview"),
@@ -1033,7 +1399,9 @@ impl WorkspaceApp {
                     icon: tab_kind_icon(&tab.kind),
                     detail: Some(detail),
                     shortcut: None,
-                    value: format!("{} session tab {}", tab.title, tab.id.0),
+                    count: None,
+                    active: active_tab_id == Some(tab.id),
+                    value: tab.title.clone(),
                     action: PaletteAction::ActivateTab(tab.id),
                     disabled: false,
                 }
@@ -1041,28 +1409,110 @@ impl WorkspaceApp {
             .collect()
     }
 
-    fn command_palette_connection_items(&self) -> Vec<PaletteItem> {
-        self.connection_store
-            .connection_infos()
+    fn command_palette_connection_items(
+        store: &ConnectionStore,
+        tunnels: Vec<oxideterm_forwarding::PersistedForward>,
+    ) -> Vec<PaletteItem> {
+        saved_session_manager_items(store, tunnels)
             .into_iter()
-            .map(|conn| {
-                let label =
-                    command_palette_connection_label(&conn.name, &conn.username, &conn.host);
-                let detail = command_palette_connection_detail(
-                    &conn.name,
-                    &conn.username,
-                    &conn.host,
-                    conn.port,
-                );
+            .map(|item| {
+                let (prefix, icon) = match &item {
+                    SessionManagerDisplayItem::Connection(_) => ("conn", LucideIcon::Server),
+                    SessionManagerDisplayItem::LocalTerminal(_) => {
+                        ("local-profile", LucideIcon::Terminal)
+                    }
+                    SessionManagerDisplayItem::Tunnel(_) => ("tunnel", LucideIcon::Network),
+                    SessionManagerDisplayItem::Plugin(_) => ("plugin-profile", LucideIcon::Puzzle),
+                    SessionManagerDisplayItem::Serial(_) => ("serial-profile", LucideIcon::Radio),
+                    SessionManagerDisplayItem::Ble(_) => ("ble-profile", LucideIcon::Bluetooth),
+                    SessionManagerDisplayItem::Telnet(_) => {
+                        ("telnet-profile", LucideIcon::Terminal)
+                    }
+                    SessionManagerDisplayItem::Ftp(_) => ("ftp-profile", LucideIcon::FolderSync),
+                    SessionManagerDisplayItem::Mosh(_) => ("mosh-profile", LucideIcon::Wifi),
+                    SessionManagerDisplayItem::StandaloneSftp(_) => {
+                        ("sftp-profile", LucideIcon::FolderSync)
+                    }
+                    SessionManagerDisplayItem::RemoteDesktop(_) => {
+                        ("remote-desktop-profile", LucideIcon::Monitor)
+                    }
+                    SessionManagerDisplayItem::SshConfig(_) => {
+                        ("ssh-config", LucideIcon::FileTerminal)
+                    }
+                };
+                let (label, mut detail, action) = match &item {
+                    SessionManagerDisplayItem::Connection(conn) => {
+                        let label = command_palette_connection_label(
+                            &conn.name,
+                            &conn.username,
+                            &conn.host,
+                        );
+                        let mut detail = command_palette_connection_detail(
+                            &conn.name,
+                            &conn.username,
+                            &conn.host,
+                            conn.port,
+                        );
+                        for tag in &conn.tags {
+                            if !tag.is_empty() {
+                                detail.push(' ');
+                                detail.push_str(tag);
+                            }
+                        }
+                        (
+                            label,
+                            detail,
+                            PaletteAction::OpenSavedConnection(conn.id.clone()),
+                        )
+                    }
+                    SessionManagerDisplayItem::LocalTerminal(profile) => (
+                        profile.name.clone(),
+                        format!(
+                            "{} {}",
+                            profile.shell_id.as_deref().unwrap_or_default(),
+                            profile.cwd.as_deref().unwrap_or_default()
+                        )
+                        .trim()
+                        .to_string(),
+                        PaletteAction::OpenSavedLocalTerminal(profile.id.clone()),
+                    ),
+                    _ => {
+                        let mut detail = item.subtitle();
+                        if let SessionManagerDisplayItem::RemoteDesktop(profile) = &item {
+                            detail = format!(
+                                "{} · {detail}",
+                                profile.protocol.provider_id().to_uppercase()
+                            );
+                        }
+                        let label = if item.name().trim().is_empty() {
+                            detail.clone()
+                        } else {
+                            item.name().to_string()
+                        };
+                        (
+                            label,
+                            detail,
+                            PaletteAction::OpenSavedProfile(item.open_target()),
+                        )
+                    }
+                };
+                if let Some(group) = item.group().filter(|group| !group.is_empty()) {
+                    if !detail.is_empty() {
+                        detail.push(' ');
+                    }
+                    detail.push_str(group);
+                }
                 PaletteItem {
-                    id: format!("conn:{}", conn.id),
-                    label: label,
+                    id: format!("{prefix}:{}", item.id()),
+                    label,
                     section: PaletteSection::Connections,
-                    icon: LucideIcon::Server,
+                    icon,
                     detail: Some(detail),
                     shortcut: None,
-                    value: conn.search_text(),
-                    action: PaletteAction::OpenSavedConnection(conn.id),
+                    count: None,
+                    active: false,
+                    value: item.search_text(),
+                    action,
                     disabled: false,
                 }
             })
@@ -1089,14 +1539,20 @@ impl WorkspaceApp {
                 } else {
                     format!("{user}@{hostname}:{port}")
                 };
+                let detail = format!(
+                    "{} {detail}",
+                    self.i18n.t("command_palette.ssh_config_source")
+                );
                 PaletteItem {
                     id: format!("ssh-config:{alias}"),
                     label: alias.clone(),
                     section: PaletteSection::Connections,
                     icon: LucideIcon::FileTerminal,
-                    detail: Some(self.i18n.t("command_palette.ssh_config_source")),
+                    detail: Some(detail.clone()),
                     shortcut: None,
-                    value: format!("{alias} {detail} {hostname} {user} ssh config"),
+                    count: None,
+                    active: false,
+                    value: format!("{alias} {detail}"),
                     action: PaletteAction::QuickConnectAlias(alias),
                     disabled: false,
                 }
@@ -1118,6 +1574,8 @@ impl WorkspaceApp {
                 icon: LucideIcon::Puzzle,
                 detail: Some(self.i18n.t("plugin.command_runtime_pending")),
                 shortcut: None,
+                count: None,
+                active: false,
                 value: format!(
                     "{} {} {}",
                     command.plugin_name, command.plugin_id, command.command
@@ -1140,6 +1598,8 @@ impl WorkspaceApp {
                 icon: LucideIcon::Puzzle,
                 detail: Some(self.i18n.t("plugin.command_detail")),
                 shortcut: command.shortcut.clone(),
+                count: None,
+                active: false,
                 value: format!(
                     "{} {} {} {}",
                     command.plugin_name, command.plugin_id, command.command, command.label
@@ -1173,6 +1633,8 @@ impl WorkspaceApp {
                         )
                     })
                     .map(|combo| crate::keybindings::format_combo(&combo)),
+                count: None,
+                active: false,
                 value: format!(
                     "{} {} {} {}",
                     keybinding.plugin_name,
@@ -1201,6 +1663,8 @@ impl WorkspaceApp {
                     icon: LucideIcon::Keyboard,
                     detail: Some(self.i18n.t("plugin.terminal_shortcut_pending")),
                     shortcut: Some(shortcut.definition.key.clone()),
+                    count: None,
+                    active: false,
                     value: format!(
                         "{} {} {} {}",
                         shortcut.plugin_name,
@@ -1219,29 +1683,103 @@ impl WorkspaceApp {
         format!("{}: {target}", self.i18n.t("command_palette.quick_connect"))
     }
 
-    pub(super) fn render_command_palette(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_command_palette(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ranked_items = self.ranked_command_palette_items(cx);
+        if self.command_palette.read(cx).is_background_task_picker() {
+            self.command_palette.update(cx, |palette, cx| {
+                let index = palette
+                    .selected_index()
+                    .min(ranked_items.len().saturating_sub(1));
+                palette.set_selected_index(index, cx);
+            });
+        }
         let palette: CommandPaletteView = self.command_palette.read(cx).view();
+        let selected_index = resolve_command_palette_selected_index(
+            &ranked_items,
+            self.command_palette.read(cx).selected_index(),
+        );
+        let selected_connection = selected_index
+            .and_then(|index| ranked_items.get(index))
+            .filter(|ranked| {
+                matches!(
+                    ranked.item.action,
+                    PaletteAction::OpenSavedConnection(_) | PaletteAction::OpenSavedProfile(_)
+                ) && (ranked.item.label.chars().count() > 40
+                    || ranked
+                        .item
+                        .detail
+                        .as_deref()
+                        .is_some_and(|detail| detail.chars().count() > 56))
+            })
+            .map(|ranked| &ranked.item);
+        let preview =
+            selected_connection.map(|item| command_palette_connection_preview(&self.tokens, item));
+        let viewport = window.viewport_size();
+        let compact = palette.content != PaletteContent::Commands;
+        let palette_top = if compact {
+            self.window_titlebar_height(window) + 4.0
+        } else {
+            f32::from(viewport.height) * COMMAND_PALETTE_TOP_RATIO
+        };
+        let preview_height = if preview.is_some() {
+            COMMAND_PALETTE_CONNECTION_PREVIEW_HEIGHT
+        } else {
+            0.0
+        };
+        let list_max_height = command_palette_list_max_height(
+            f32::from(viewport.height),
+            palette_top,
+            preview_height,
+            compact,
+        );
         let mode = palette.mode;
-        let query_placeholder = self.i18n.t(command_palette_placeholder_key(mode));
+        let query_placeholder = self.i18n.t(match palette.content {
+            PaletteContent::TabScopes => "sidebar.tab_scope.search",
+            PaletteContent::QuickBarCategories => "terminal.quick_commands.search_groups",
+            PaletteContent::BackgroundTasks => "sidebar.background_tasks.search",
+            PaletteContent::Commands => command_palette_placeholder_key(mode),
+        });
         let rows = Arc::new(command_palette_virtual_rows(ranked_items));
         let row_count = rows.len();
-        let rows_height = (row_count as f32 * COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT)
-            .min(COMMAND_PALETTE_LIST_MAX_HEIGHT);
+        let rows_height =
+            (row_count as f32 * COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT).min(list_max_height);
         let virtual_rows = rows;
         let entity = cx.entity();
+        let divider_color = rgba((self.tokens.ui.border << 8) | 0x59);
+        let footer_bg = rgba((self.tokens.ui.bg_panel << 8) | 0x26);
+        let footer_left = self.i18n.t(if compact {
+            "sidebar.tab_scope.hint"
+        } else {
+            "command_palette.mode_hint"
+        });
+        let footer_right = if compact {
+            if palette.content == PaletteContent::TabScopes {
+                let host = self.tab_host.read(cx);
+                let visible = host.main_tabs().count();
+                let total = host.unfiltered_main_tabs().count();
+                Some(format!("{visible}/{total}"))
+            } else {
+                None
+            }
+        } else {
+            Some(self.i18n.t("command_palette.footer_hint"))
+        };
 
         let panel = dialog_content(&self.tokens)
-            .w(px(COMMAND_PALETTE_WIDTH))
-            .rounded(px(self.tokens.radii.lg))
-            .shadow_xl()
+            .w(px(if compact {
+                compact_palette_panel_width(f32::from(viewport.width))
+            } else {
+                command_palette_panel_width(f32::from(viewport.width))
+            }))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .rounded(px(self.tokens.radii.md))
-                    .bg(rgb(self.tokens.ui.bg))
                     .child(
                         div()
                             .h(px(COMMAND_PALETTE_INPUT_HEIGHT))
@@ -1249,11 +1787,11 @@ impl WorkspaceApp {
                             .flex()
                             .items_center()
                             .border_b_1()
-                            .border_color(rgb(self.tokens.ui.border))
+                            .border_color(divider_color)
                             // The search row is the first painted child inside
                             // the rounded command palette shell; match the
                             // shell's inner curve instead of the outer border.
-                            .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.md)))
+                            .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.lg)))
                             .when(mode != PaletteMode::All, |row| {
                                 row.child(self.render_command_palette_mode_badge(mode))
                             })
@@ -1266,47 +1804,54 @@ impl WorkspaceApp {
                                     WorkspaceImeTarget::CommandPalette,
                                     palette.raw_query,
                                     query_placeholder,
-                                    14.0,
+                                    self.tokens.metrics.ui_text_sm,
                                     20.0,
                                     cx,
                                 ),
                             )),
                     )
                     .child(
-                        div()
-                            .relative()
-                            .id("command-palette-scroll")
-                            .w_full()
-                            .h(px(rows_height))
-                            .max_h(px(COMMAND_PALETTE_LIST_MAX_HEIGHT))
-                            .child(tauri_virtual_uniform_list(
-                                "command-palette-virtual-list",
-                                row_count,
-                                palette.scroll_handle.clone(),
-                                TauriVirtualListSpec::new(
-                                    px(COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT),
-                                    COMMAND_PALETTE_VIRTUAL_OVERSCAN,
-                                ),
-                                move |range, _window, cx| {
-                                    range
-                                        .map(|row_index| {
-                                            let row = virtual_rows[row_index].clone();
-                                            entity.update(cx, |this, cx| {
-                                                this.render_command_palette_virtual_row(row, cx)
+                        div().py(px(COMMAND_PALETTE_LIST_PADDING_Y)).child(
+                            div()
+                                .relative()
+                                .id("command-palette-scroll")
+                                .w_full()
+                                .h(px(rows_height))
+                                .max_h(px(list_max_height))
+                                .child(tauri_virtual_uniform_list(
+                                    "command-palette-virtual-list",
+                                    row_count,
+                                    palette.scroll_handle.clone(),
+                                    TauriVirtualListSpec::new(
+                                        px(COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT),
+                                        COMMAND_PALETTE_VIRTUAL_OVERSCAN,
+                                    ),
+                                    move |range, _window, cx| {
+                                        range
+                                            .map(|row_index| {
+                                                let row = virtual_rows[row_index].clone();
+                                                entity.update(cx, |this, cx| {
+                                                    this.render_command_palette_virtual_row(
+                                                        row,
+                                                        selected_index,
+                                                        cx,
+                                                    )
+                                                })
                                             })
-                                        })
-                                        .collect::<Vec<_>>()
-                                },
-                            )),
+                                            .collect::<Vec<_>>()
+                                    },
+                                )),
+                        ),
                     )
+                    .when_some(preview, |root, preview| root.child(preview))
                     .when_some(palette.error, |root, error| {
                         root.child(
                             div()
                                 .border_t_1()
-                                .border_color(rgb(self.tokens.ui.border))
+                                .border_color(divider_color)
                                 .px(px(12.0))
                                 .py(px(8.0))
-                                .text_size(px(12.0))
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
                                 .text_color(rgb(self.tokens.ui.error))
                                 .child(error),
                         )
@@ -1314,34 +1859,43 @@ impl WorkspaceApp {
                     .child(
                         div()
                             .border_t_1()
-                            .border_color(rgb(self.tokens.ui.border))
+                            .border_color(divider_color)
+                            .bg(footer_bg)
+                            .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.lg)))
                             .px(px(12.0))
                             .py(px(6.0))
                             .flex()
                             .items_center()
+                            .justify_between()
                             .gap(px(12.0))
-                            .text_size(px(11.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .line_height(px(16.0))
                             .text_color(rgb(self.tokens.ui.text_muted))
                             .child(self.render_display_text_with_role(
                                 SelectableTextRole::NonSelectable,
                                 "command-palette-footer",
                                 "hint",
-                                self.i18n.t("command_palette.footer_hint"),
+                                footer_left,
                                 self.tokens.ui.text_muted,
                                 cx,
-                            )),
+                            ))
+                            .when_some(footer_right, |footer, right_label| {
+                                footer.child(
+                                    div()
+                                        .flex_none()
+                                        .when(compact, |el| {
+                                            el.font_family(settings_mono_font_family(
+                                                self.settings_store.settings(),
+                                            ))
+                                        })
+                                        .child(right_label),
+                                )
+                            }),
                     ),
             );
-        let palette_top = self
-            .ai_entity
-            .read(cx)
-            .chat_ui()
-            .overlay_window_size
-            .map(|(_, height)| height * COMMAND_PALETTE_TOP_RATIO)
-            .unwrap_or(COMMAND_PALETTE_FALLBACK_TOP);
 
-        dismissible_command_palette_backdrop()
+        let visible = palette.phase == ExitPhase::Visible;
+        staged_overlay_root()
             .items_start()
             .justify_center()
             .on_mouse_down(
@@ -1360,25 +1914,37 @@ impl WorkspaceApp {
                     cx.stop_propagation();
                 }),
             )
-            .child(
+            .child(staged_overlay_scrim(
+                &self.tokens,
+                ("command-palette-scrim", palette.motion_generation),
+                TauriBackdropRole::CommandPalette,
+                visible,
+            ))
+            .child(oxideterm_gpui_ui::motion::zoom_fade_y(
+                &self.tokens,
+                ("command-palette-panel-motion", palette.motion_generation),
                 div()
                     .mt(px(palette_top))
                     .child(overlay_content_boundary(panel)),
-            )
+                -6.0,
+                0.95,
+                gpui::point(0.5, 0.0),
+                MotionDuration::Control,
+                visible,
+            ))
             .into_any_element()
     }
 
     fn render_command_palette_mode_badge(&self, mode: PaletteMode) -> AnyElement {
         div()
-            .ml(px(8.0))
-            .mr(px(2.0))
+            .mr(px(8.0))
             .rounded(px(self.tokens.radii.xs))
             .bg(rgba(
                 (self.tokens.ui.accent << 8) | COMMAND_PALETTE_MODE_BADGE_ALPHA,
             ))
             .px(px(6.0))
             .py(px(2.0))
-            .text_size(px(12.0))
+            .text_size(px(self.tokens.metrics.ui_text_xs))
             .font_family(settings_mono_font_family(self.settings_store.settings()))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(rgb(self.tokens.ui.accent))
@@ -1394,18 +1960,35 @@ impl WorkspaceApp {
     fn render_command_palette_section_heading(
         &self,
         section: PaletteSection,
+        show_separator: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let label = self.i18n.t(section_label_key(section));
+        let key = if self.command_palette.read(cx).is_quick_bar_category_picker() {
+            "terminal.quick_commands.groups"
+        } else if self.command_palette.read(cx).is_tab_scope_picker() {
+            if section == PaletteSection::Connections {
+                "sidebar.tab_scope.connections"
+            } else {
+                "sidebar.tab_scope.categories"
+            }
+        } else {
+            section_label_key(section)
+        };
+        let label = self.i18n.t(key);
         div()
             .w_full()
             .h(px(COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT))
-            .px(px(12.0))
+            .px(px(14.0))
+            .when(show_separator, |heading| {
+                heading
+                    .border_t_1()
+                    .border_color(rgba((self.tokens.ui.border << 8) | 0x40))
+            })
             .flex()
             .items_center()
-            .text_size(px(12.0))
+            .text_size(px(self.tokens.metrics.ui_text_2xs))
             .line_height(px(16.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(rgb(self.tokens.ui.text_muted))
             .child(self.render_display_text_with_role(
                 SelectableTextRole::NonSelectable,
@@ -1418,36 +2001,88 @@ impl WorkspaceApp {
             .into_any_element()
     }
 
+    fn render_shortcut_keycap(
+        &self,
+        shortcut: String,
+        a11y_label: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let content = if let Some(label) = a11y_label {
+            self.render_selectable_display_text(
+                "shortcuts-modal-shortcut",
+                label,
+                shortcut,
+                self.tokens.ui.text_muted,
+                cx,
+            )
+        } else {
+            div().child(shortcut).into_any_element()
+        };
+        div()
+            .flex_none()
+            .rounded(px(self.tokens.radii.sm))
+            .border_1()
+            .border_color(rgba((self.tokens.ui.border << 8) | 0x80))
+            .bg(rgb(self.tokens.ui.bg_panel))
+            .px(px(6.0))
+            .py(px(2.0))
+            .font_family(settings_mono_font_family(self.settings_store.settings()))
+            .text_size(px(self.tokens.metrics.ui_text_2xs))
+            .line_height(px(14.0))
+            .text_color(rgb(self.tokens.ui.text_muted))
+            .child(content)
+            .into_any_element()
+    }
+
     fn render_command_palette_row(
         &self,
         ranked: &RankedItem,
         index: usize,
+        selected_index: Option<usize>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let selected = index == self.command_palette.read(cx).selected_index();
+        let disabled = ranked.item.disabled;
+        let selected = !disabled && selected_index == Some(index);
         let item = ranked.item.clone();
         let mut label_row = div().flex().flex_1().items_center().min_w_0().child(
-            self.render_highlighted_palette_text(&ranked.item.label, &ranked.highlights, selected),
+            self.render_highlighted_palette_text(
+                &ranked.item.label,
+                &ranked.highlights,
+                selected,
+                disabled,
+                false,
+            ),
         );
         if let Some(detail) = ranked.item.detail.as_ref() {
             label_row = label_row.child(
                 div()
-                    .ml(px(4.0))
+                    .ml(px(8.0))
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.0))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
                     .line_height(px(16.0))
                     .text_color(rgb(self.tokens.ui.text_muted))
-                    .child(detail.clone()),
+                    .child(self.render_highlighted_palette_text(
+                        detail,
+                        &palette_detail_highlights(detail, self.command_palette.read(cx).query()),
+                        false,
+                        disabled,
+                        true,
+                    )),
             );
         }
-        div()
+        let hover_bg = self.tokens.ui.bg_hover;
+        let has_trailing = ranked.item.count.is_some()
+            || ranked.item.active
+            || disabled
+            || ranked.item.shortcut.is_some();
+
+        let row_pill = div()
             .id(("command-palette-row", index))
-            // Tauri CommandItem is a full-width flex row; this keeps its
-            // CommandShortcut ml-auto at the panel edge instead of after text.
             .w_full()
-            .h(px(COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT))
-            .px(px(12.0))
+            .h_full()
+            .px(px(8.0))
+            .rounded(px(self.tokens.radii.sm))
             .flex()
             .items_center()
             .gap(px(COMMAND_PALETTE_ITEM_GAP))
@@ -1458,23 +2093,34 @@ impl WorkspaceApp {
             })
             .text_color(if selected {
                 rgb(self.tokens.ui.accent)
+            } else if disabled {
+                rgb(self.tokens.ui.text_muted)
             } else {
                 rgb(self.tokens.ui.text)
             })
-            .cursor(CursorStyle::PointingHand)
-            .on_mouse_move(
-                cx.listener(move |this, _event: &MouseMoveEvent, _window, cx| {
-                    this.command_palette
-                        .update(cx, |palette, cx| palette.set_selected_index(index, cx));
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _event, window, cx| {
-                    this.execute_command_palette_item(item.clone(), window, cx);
-                    cx.stop_propagation();
-                }),
-            )
+            .when(!selected && !disabled, |row| {
+                row.hover(move |row| row.bg(rgb(hover_bg)))
+            })
+            .cursor(if disabled {
+                CursorStyle::Arrow
+            } else {
+                CursorStyle::PointingHand
+            })
+            .when(!disabled, |row| {
+                row.on_mouse_move(
+                    cx.listener(move |this, _event: &MouseMoveEvent, _window, cx| {
+                        this.command_palette
+                            .update(cx, |palette, cx| palette.set_selected_index(index, cx));
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _event, window, cx| {
+                        this.execute_command_palette_item(item.clone(), window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+            })
             .child(self.render_command_palette_icon_slot(
                 ranked.item.icon,
                 if selected {
@@ -1484,44 +2130,73 @@ impl WorkspaceApp {
                 },
             ))
             .child(label_row)
-            .when(ranked.item.disabled, |row| {
-                row.child(
-                    div()
-                        .ml_auto()
-                        .rounded(px(self.tokens.radii.xs))
-                        .bg(rgb(self.tokens.ui.bg_panel))
-                        .px(px(6.0))
-                        .py(px(3.0))
-                        .text_size(px(11.0))
-                        .text_color(rgb(self.tokens.ui.text_muted))
-                        .child(self.i18n.t("common.disabled")),
-                )
-            })
-            .when_some(ranked.item.shortcut.as_ref(), |row, shortcut| {
-                row.child(
-                    div()
-                        .ml_auto()
-                        .flex_none()
-                        .text_size(px(12.0))
-                        .line_height(px(16.0))
-                        .text_color(rgb(self.tokens.ui.text_muted))
-                        .child(shortcut.clone()),
-                )
-            })
+            .when(has_trailing, |row| {
+                let mut trailing = div()
+                    .ml_auto()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0));
+                if let Some(count) = ranked.item.count.as_ref() {
+                    trailing = trailing.child(
+                        div()
+                            .font_family(settings_mono_font_family(self.settings_store.settings()))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(if ranked.item.active {
+                                self.tokens.ui.accent
+                            } else {
+                                self.tokens.ui.text_muted
+                            }))
+                            .child(count.clone()),
+                    );
+                }
+                if ranked.item.active {
+                    trailing = trailing.child(Self::render_lucide_icon(
+                        LucideIcon::Check,
+                        13.0,
+                        rgb(self.tokens.ui.accent),
+                    ));
+                }
+                if disabled {
+                    trailing = trailing.child(
+                        div()
+                            .rounded(px(self.tokens.radii.xs))
+                            .bg(rgb(self.tokens.ui.bg_panel))
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(self.i18n.t("common.disabled")),
+                    );
+                }
+                if let Some(shortcut) = ranked.item.shortcut.as_ref() {
+                    trailing =
+                        trailing.child(self.render_shortcut_keycap(shortcut.clone(), None, cx));
+                }
+                row.child(trailing)
+            });
+
+        div()
+            .w_full()
+            .h(px(COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT))
+            .px(px(6.0))
+            .child(row_pill)
             .into_any_element()
     }
 
     fn render_command_palette_virtual_row(
         &self,
         row: CommandPaletteVirtualRow,
+        selected_index: Option<usize>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match row {
-            CommandPaletteVirtualRow::Heading(section) => {
-                self.render_command_palette_section_heading(section, cx)
-            }
+            CommandPaletteVirtualRow::Heading {
+                section,
+                show_separator,
+            } => self.render_command_palette_section_heading(section, show_separator, cx),
             CommandPaletteVirtualRow::Item { ranked, item_index } => {
-                self.render_command_palette_row(&ranked, item_index, cx)
+                self.render_command_palette_row(&ranked, item_index, selected_index, cx)
             }
             CommandPaletteVirtualRow::Empty => {
                 let query = self.command_palette.read(cx).query().to_string();
@@ -1531,7 +2206,7 @@ impl WorkspaceApp {
                     .px(px(16.0))
                     .flex()
                     .items_center()
-                    .text_size(px(14.0))
+                    .text_size(px(self.tokens.metrics.ui_text_sm))
                     .text_color(rgb(self.tokens.ui.text_muted))
                     .child(self.render_selectable_display_text(
                         "command-palette-empty",
@@ -1566,31 +2241,54 @@ impl WorkspaceApp {
         text: &str,
         highlights: &[usize],
         selected: bool,
+        disabled: bool,
+        muted: bool,
     ) -> AnyElement {
-        let mut label = div()
-            .flex()
-            .items_center()
+        let highlight_set = highlights.iter().copied().collect::<HashSet<_>>();
+        let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+        // Search returns character indices; styled text uses UTF-8 byte ranges.
+        for (index, (offset, ch)) in text.char_indices().enumerate() {
+            if highlight_set.contains(&index) {
+                let end = offset + ch.len_utf8();
+                if let Some(previous) = ranges.last_mut()
+                    && previous.end == offset
+                {
+                    previous.end = end;
+                } else {
+                    ranges.push(offset..end);
+                }
+            }
+        }
+        let highlighted = gpui::StyledText::new(text.to_owned()).with_highlights(
+            ranges.into_iter().map(|range| {
+                (
+                    range,
+                    gpui::HighlightStyle {
+                        color: Some(rgb(self.tokens.ui.accent).into()),
+                        font_weight: Some(gpui::FontWeight::SEMIBOLD),
+                        ..Default::default()
+                    },
+                )
+            }),
+        );
+        div()
             .min_w_0()
             .truncate()
-            .text_size(px(14.0))
-            .line_height(px(20.0));
-        let highlight_set = highlights.iter().copied().collect::<HashSet<_>>();
-        for (index, ch) in text.chars().enumerate() {
-            let highlighted = highlight_set.contains(&index);
-            label = label.child(
-                div()
-                    .text_color(if highlighted || selected {
-                        rgb(self.tokens.ui.accent)
-                    } else {
-                        rgb(self.tokens.ui.text)
-                    })
-                    .when(highlighted, |part| {
-                        part.font_weight(gpui::FontWeight::SEMIBOLD)
-                    })
-                    .child(ch.to_string()),
-            );
-        }
-        label.into_any_element()
+            .text_size(px(if muted {
+                self.tokens.metrics.ui_text_xs
+            } else {
+                self.tokens.metrics.ui_text_sm
+            }))
+            .line_height(px(if muted { 16.0 } else { 20.0 }))
+            .text_color(rgb(if selected {
+                self.tokens.ui.accent
+            } else if muted || disabled {
+                self.tokens.ui.text_muted
+            } else {
+                self.tokens.ui.text
+            }))
+            .child(highlighted)
+            .into_any_element()
     }
 
     pub(super) fn render_shortcuts_modal(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1606,7 +2304,110 @@ impl WorkspaceApp {
             .min(SHORTCUTS_MODAL_LIST_MAX_HEIGHT);
         let virtual_rows = rows;
         let entity = cx.entity();
-        dismissible_dialog_backdrop()
+        let visible = self.shortcuts_modal.presence.phase() == ExitPhase::Visible;
+        let card = overlay_content_boundary(
+            dialog_content(&self.tokens)
+                .w(px(600.0))
+                .child(
+                    div()
+                        .h(px(44.0))
+                        .px(px(16.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .border_b_1()
+                        .border_color(rgb(self.tokens.ui.border))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::Search,
+                            16.0,
+                            rgb(self.tokens.ui.text_muted),
+                        ))
+                        .child(self.render_overlay_query_input(
+                            WorkspaceImeTarget::ShortcutsModalSearch,
+                            self.shortcuts_modal.query.clone(),
+                            query_placeholder,
+                            self.tokens.metrics.ui_text_sm,
+                            20.0,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .flex_none()
+                                .rounded(px(self.tokens.radii.sm))
+                                .border_1()
+                                .border_color(rgb(self.tokens.ui.border))
+                                .bg(rgb(self.tokens.ui.bg))
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .font_family(settings_mono_font_family(
+                                    self.settings_store.settings(),
+                                ))
+                                .text_size(px(10.0))
+                                .text_color(rgb(self.tokens.ui.text_muted))
+                                .child(if cfg!(target_os = "macos") {
+                                    "⌘/".to_string()
+                                } else {
+                                    "Ctrl+/".to_string()
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .h(px(rows_height))
+                        .max_h(px(SHORTCUTS_MODAL_LIST_MAX_HEIGHT))
+                        .px(px(16.0))
+                        .py(px(4.0))
+                        .child(tauri_virtual_uniform_list(
+                            "shortcuts-modal-virtual-list",
+                            row_count,
+                            self.shortcuts_modal.scroll_handle.clone(),
+                            TauriVirtualListSpec::new(
+                                px(SHORTCUTS_MODAL_VIRTUAL_ROW_HEIGHT),
+                                SHORTCUTS_MODAL_VIRTUAL_OVERSCAN,
+                            ),
+                            move |range, _window, cx| {
+                                range
+                                    .map(|row_index| {
+                                        let row = virtual_rows[row_index].clone();
+                                        entity.update(cx, |this, cx| {
+                                            this.render_shortcuts_modal_virtual_row(row, cx)
+                                        })
+                                    })
+                                    .collect::<Vec<_>>()
+                            },
+                        )),
+                )
+                .child(
+                    div()
+                        .px(px(16.0))
+                        .py(px(12.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .border_t_1()
+                        .border_color(rgb(self.tokens.ui.border))
+                        .bg(rgb(self.tokens.ui.bg_panel))
+                        // This footer paints against the shared DialogContent
+                        // bottom edge, so it must own the same clipped inner
+                        // corners as Tauri's rounded dialog shell.
+                        .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))
+                        .text_size(px(11.0))
+                        .text_color(rgb(self.tokens.ui.text_muted))
+                        .child(self.i18n.t("shortcuts_modal.footer_hint"))
+                        .child(
+                            div()
+                                .font_family(settings_mono_font_family(
+                                    self.settings_store.settings(),
+                                ))
+                                .child(format!(
+                                    "{} {}",
+                                    shortcut_count,
+                                    self.i18n.t("shortcuts_modal.shortcut_count")
+                                )),
+                        ),
+                ),
+        );
+        staged_overlay_root()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event, window, cx| {
@@ -1623,107 +2424,27 @@ impl WorkspaceApp {
                     cx.stop_propagation();
                 }),
             )
-            .child(overlay_content_boundary(
-                dialog_content(&self.tokens)
-                    .w(px(600.0))
-                    .child(
-                        div()
-                            .h(px(44.0))
-                            .px(px(16.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(12.0))
-                            .border_b_1()
-                            .border_color(rgb(self.tokens.ui.border))
-                            .child(Self::render_lucide_icon(
-                                LucideIcon::Search,
-                                16.0,
-                                rgb(self.tokens.ui.text_muted),
-                            ))
-                            .child(self.render_overlay_query_input(
-                                WorkspaceImeTarget::ShortcutsModalSearch,
-                                self.shortcuts_modal.query.clone(),
-                                query_placeholder,
-                                self.tokens.metrics.ui_text_sm,
-                                20.0,
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .rounded(px(self.tokens.radii.sm))
-                                    .border_1()
-                                    .border_color(rgb(self.tokens.ui.border))
-                                    .bg(rgb(self.tokens.ui.bg))
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .font_family(settings_mono_font_family(
-                                        self.settings_store.settings(),
-                                    ))
-                                    .text_size(px(10.0))
-                                    .text_color(rgb(self.tokens.ui.text_muted))
-                                    .child(if cfg!(target_os = "macos") {
-                                        "⌘/".to_string()
-                                    } else {
-                                        "Ctrl+/".to_string()
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h(px(rows_height))
-                            .max_h(px(SHORTCUTS_MODAL_LIST_MAX_HEIGHT))
-                            .px(px(16.0))
-                            .py(px(4.0))
-                            .child(tauri_virtual_uniform_list(
-                                "shortcuts-modal-virtual-list",
-                                row_count,
-                                self.shortcuts_modal.scroll_handle.clone(),
-                                TauriVirtualListSpec::new(
-                                    px(SHORTCUTS_MODAL_VIRTUAL_ROW_HEIGHT),
-                                    SHORTCUTS_MODAL_VIRTUAL_OVERSCAN,
-                                ),
-                                move |range, _window, cx| {
-                                    range
-                                        .map(|row_index| {
-                                            let row = virtual_rows[row_index].clone();
-                                            entity.update(cx, |this, cx| {
-                                                this.render_shortcuts_modal_virtual_row(row, cx)
-                                            })
-                                        })
-                                        .collect::<Vec<_>>()
-                                },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .px(px(16.0))
-                            .py(px(12.0))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .border_t_1()
-                            .border_color(rgb(self.tokens.ui.border))
-                            .bg(rgb(self.tokens.ui.bg_panel))
-                            // This footer paints against the shared DialogContent
-                            // bottom edge, so it must own the same clipped inner
-                            // corners as Tauri's rounded dialog shell.
-                            .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))
-                            .text_size(px(11.0))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(self.i18n.t("shortcuts_modal.footer_hint"))
-                            .child(
-                                div()
-                                    .font_family(settings_mono_font_family(
-                                        self.settings_store.settings(),
-                                    ))
-                                    .child(format!(
-                                        "{} {}",
-                                        shortcut_count,
-                                        self.i18n.t("shortcuts_modal.shortcut_count")
-                                    )),
-                            ),
-                    ),
+            .child(staged_overlay_scrim(
+                &self.tokens,
+                (
+                    "shortcuts-modal-scrim",
+                    self.shortcuts_modal.motion_generation,
+                ),
+                TauriBackdropRole::Dialog,
+                visible,
+            ))
+            .child(oxideterm_gpui_ui::motion::zoom_fade_y(
+                &self.tokens,
+                (
+                    "shortcuts-modal-motion",
+                    self.shortcuts_modal.motion_generation,
+                ),
+                div().child(card),
+                8.0,
+                0.95,
+                gpui::point(0.5, 0.5),
+                MotionDuration::Control,
+                visible,
             ))
             .into_any_element()
     }
@@ -1928,27 +2649,7 @@ impl WorkspaceApp {
                         cx,
                     )),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .ml_auto()
-                    .rounded(px(self.tokens.radii.sm))
-                    .border_1()
-                    .border_color(rgb(self.tokens.ui.border))
-                    .bg(rgb(self.tokens.ui.bg_panel))
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .font_family(settings_mono_font_family(self.settings_store.settings()))
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .text_color(rgb(self.tokens.ui.text_muted))
-                    .child(self.render_selectable_display_text(
-                        "shortcuts-modal-shortcut",
-                        &row.label,
-                        row.shortcut.clone(),
-                        self.tokens.ui.text_muted,
-                        cx,
-                    )),
-            )
+            .child(self.render_shortcut_keycap(row.shortcut, Some(&row.label), cx))
             .into_any_element()
     }
 
@@ -2039,6 +2740,105 @@ fn command_palette_scroll_child_index(
     None
 }
 
+#[derive(Clone, Copy)]
+enum PaletteStep {
+    Forward(usize),
+    Backward(usize),
+    First,
+    Last,
+}
+
+fn resolve_command_palette_selected_index(
+    ranked_items: &[RankedItem],
+    selected_index: usize,
+) -> Option<usize> {
+    if ranked_items.is_empty() {
+        return None;
+    }
+    if let Some(item) = ranked_items.get(selected_index)
+        && !item.item.disabled
+    {
+        return Some(selected_index);
+    }
+    ranked_items.iter().position(|ranked| !ranked.item.disabled)
+}
+
+fn next_enabled_palette_index(
+    ranked_items: &[RankedItem],
+    current: usize,
+    step: PaletteStep,
+) -> Option<usize> {
+    if ranked_items.is_empty() {
+        return None;
+    }
+    let last = ranked_items.len() - 1;
+    let current = current.min(last);
+    match step {
+        PaletteStep::First => ranked_items.iter().position(|ranked| !ranked.item.disabled),
+        PaletteStep::Last => ranked_items
+            .iter()
+            .rposition(|ranked| !ranked.item.disabled),
+        PaletteStep::Forward(delta) => {
+            let start = current.saturating_add(delta).min(last);
+            (start..=last)
+                .find(|&idx| !ranked_items[idx].item.disabled)
+                .or_else(|| {
+                    ((current + 1)..start)
+                        .rev()
+                        .find(|&idx| !ranked_items[idx].item.disabled)
+                })
+        }
+        PaletteStep::Backward(delta) => {
+            let start = current.saturating_sub(delta);
+            (0..=start)
+                .rev()
+                .find(|&idx| !ranked_items[idx].item.disabled)
+                .or_else(|| ((start + 1)..current).find(|&idx| !ranked_items[idx].item.disabled))
+        }
+    }
+}
+
+fn compact_palette_panel_width(viewport_width: f32) -> f32 {
+    (viewport_width * 0.36)
+        .round()
+        .clamp(COMPACT_PALETTE_MIN_WIDTH, COMPACT_PALETTE_MAX_WIDTH)
+        .min((viewport_width - 16.0).max(0.0))
+}
+
+fn command_palette_list_max_height(
+    viewport_height: f32,
+    palette_top: f32,
+    preview_height: f32,
+    compact: bool,
+) -> f32 {
+    let (ratio, cap) = if compact {
+        (
+            COMPACT_PALETTE_VIEWPORT_HEIGHT_RATIO,
+            COMPACT_PALETTE_LIST_MAX_HEIGHT,
+        )
+    } else {
+        (
+            COMMAND_PALETTE_VIEWPORT_HEIGHT_RATIO,
+            COMMAND_PALETTE_LIST_MAX_HEIGHT,
+        )
+    };
+    let proportional_target = viewport_height * ratio;
+    let available = (viewport_height
+        - palette_top
+        - COMMAND_PALETTE_INPUT_HEIGHT
+        - preview_height
+        - COMMAND_PALETTE_LIST_PADDING_Y * 2.0
+        - 48.0)
+        .max(0.0);
+    snap_command_palette_list_height(proportional_target.min(available), cap)
+}
+
+fn snap_command_palette_list_height(available_height: f32, max_height: f32) -> f32 {
+    let capped = available_height.max(0.0).min(max_height);
+    let whole_rows = (capped / COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT).floor();
+    whole_rows * COMMAND_PALETTE_VIRTUAL_ROW_HEIGHT
+}
+
 fn command_palette_virtual_rows(ranked_items: Vec<RankedItem>) -> Vec<CommandPaletteVirtualRow> {
     if ranked_items.is_empty() {
         return vec![CommandPaletteVirtualRow::Empty];
@@ -2048,8 +2848,12 @@ fn command_palette_virtual_rows(ranked_items: Vec<RankedItem>) -> Vec<CommandPal
     let mut previous_section = None;
     for (index, ranked) in ranked_items.into_iter().enumerate() {
         if previous_section != Some(ranked.item.section) {
+            let show_separator = previous_section.is_some();
             previous_section = Some(ranked.item.section);
-            rows.push(CommandPaletteVirtualRow::Heading(ranked.item.section));
+            rows.push(CommandPaletteVirtualRow::Heading {
+                section: ranked.item.section,
+                show_separator,
+            });
         }
         rows.push(CommandPaletteVirtualRow::Item {
             ranked,
@@ -2080,20 +2884,83 @@ fn shortcuts_modal_virtual_rows(
     rows
 }
 
+fn command_palette_panel_width(viewport_width: f32) -> f32 {
+    (viewport_width * 0.65)
+        .clamp(COMMAND_PALETTE_MIN_WIDTH, COMMAND_PALETTE_MAX_WIDTH)
+        .min((viewport_width - 32.0).max(0.0))
+}
+
+fn command_palette_connection_preview(
+    tokens: &oxideterm_theme::ThemeTokens,
+    item: &PaletteItem,
+) -> gpui::Stateful<gpui::Div> {
+    // Keep the list stationary while keyboard selection changes. Long names wrap
+    // and scroll here instead of being truncated again in the detail view.
+    div()
+        .id((
+            gpui::ElementId::from("command-palette-connection-preview"),
+            item.id.clone(),
+        ))
+        .w_full()
+        .h(px(COMMAND_PALETTE_CONNECTION_PREVIEW_HEIGHT))
+        .overflow_y_scroll()
+        .border_t_1()
+        .border_color(rgb(tokens.ui.border))
+        .px(px(12.0))
+        .py(px(8.0))
+        .text_size(px(12.0))
+        .line_height(px(18.0))
+        .whitespace_normal()
+        .child(
+            div()
+                .w_full()
+                .text_color(rgb(tokens.ui.text))
+                .child(item.label.clone()),
+        )
+        .when_some(item.detail.as_ref(), |preview, detail| {
+            preview.child(
+                div()
+                    .w_full()
+                    .text_color(rgb(tokens.ui.text_muted))
+                    .child(detail.clone()),
+            )
+        })
+}
+
 fn rank_palette_section(items: Vec<PaletteItem>, query: &str) -> Vec<RankedItem> {
     let mut ranked = items
         .into_iter()
         .filter_map(|item| rank_palette_item(item, query))
         .collect::<Vec<_>>();
     if !query.is_empty() {
-        ranked.sort_by(|left, right| {
-            right
-                .score
-                .partial_cmp(&left.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        sort_palette_results(&mut ranked);
     }
     ranked
+}
+
+fn palette_detail_highlights(detail: &str, raw_query: &str) -> Vec<usize> {
+    let (_, query) = parse_command_palette_query(raw_query);
+    let mut highlights = Vec::new();
+    for term in query.split_whitespace() {
+        if let Some(matched) = command_palette_match(detail, detail, term) {
+            if matched.score >= 1.0 {
+                highlights.extend(matched.highlights);
+            }
+        }
+    }
+    highlights.sort_unstable();
+    highlights.dedup();
+    highlights
+}
+
+fn sort_palette_results(ranked: &mut [RankedItem]) {
+    ranked.sort_by(|left, right| {
+        right.score.total_cmp(&left.score).then_with(|| {
+            let left_active = left.item.section == PaletteSection::Sessions;
+            let right_active = right.item.section == PaletteSection::Sessions;
+            right_active.cmp(&left_active)
+        })
+    });
 }
 
 fn rank_palette_item(item: PaletteItem, query: &str) -> Option<RankedItem> {
@@ -2146,6 +3013,8 @@ fn section_label_key(section: PaletteSection) -> &'static str {
         PaletteSection::Commands => "command_palette.section_commands",
         PaletteSection::Sessions => "command_palette.section_sessions",
         PaletteSection::Connections => "command_palette.section_connections",
+        PaletteSection::Transfers => "sftp.queue.title",
+        PaletteSection::Reconnects => "sidebar.background_tasks.reconnecting",
         PaletteSection::Plugins => "command_palette.section_plugins",
         PaletteSection::Help => "command_palette.section_help",
     }
@@ -2162,6 +3031,7 @@ fn command_palette_placeholder_key(mode: PaletteMode) -> &'static str {
 
 fn tab_kind_icon(kind: &TabKind) -> LucideIcon {
     match kind {
+        TabKind::Workspace => LucideIcon::AppWindow,
         TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal => {
             LucideIcon::Terminal
         }
@@ -2180,6 +3050,7 @@ fn tab_kind_icon(kind: &TabKind) -> LucideIcon {
         TabKind::Knowledge => LucideIcon::BookOpen,
         TabKind::RemoteDesktop => LucideIcon::Monitor,
         TabKind::Settings => LucideIcon::Settings,
+        TabKind::Onboarding => LucideIcon::Sparkles,
         TabKind::SessionManager => LucideIcon::LayoutList,
     }
 }
@@ -2214,6 +3085,55 @@ fn command_palette_specs() -> Vec<CommandSpec> {
             LucideIcon::Plus,
         ),
         CommandSpec {
+            id: "cmd:open_connection_manager",
+            label_key: "command_palette.cmd_open_connection_manager".into(),
+            icon: LucideIcon::FolderOpen,
+            shortcut_action: None,
+            action: PaletteAction::OpenSessionManager,
+        },
+        keybinding_command(
+            "cmd:settings",
+            "command_palette.cmd_settings",
+            "app.settings",
+            LucideIcon::Settings,
+        ),
+        keybinding_command(
+            "cmd:toggle_sidebar",
+            "command_palette.cmd_toggle_sidebar",
+            "app.toggleSidebar",
+            LucideIcon::PanelLeft,
+        ),
+        keybinding_command(
+            "cmd:split_horizontal",
+            "command_palette.cmd_split_horizontal",
+            "split.horizontal",
+            LucideIcon::SplitSquareHorizontal,
+        ),
+        keybinding_command(
+            "cmd:split_vertical",
+            "command_palette.cmd_split_vertical",
+            "split.vertical",
+            LucideIcon::SplitSquareVertical,
+        ),
+        keybinding_command(
+            "cmd:zen_mode",
+            "command_palette.cmd_zen_mode",
+            "app.zenMode",
+            LucideIcon::AppWindow,
+        ),
+        keybinding_command(
+            "cmd:toggle_ai_sidebar",
+            "command_palette.cmd_toggle_ai_sidebar",
+            "palette.aiSidebar",
+            LucideIcon::PanelLeft,
+        ),
+        keybinding_command(
+            "cmd:toggle_panel",
+            "command_palette.cmd_toggle_panel",
+            "palette.eventLog",
+            LucideIcon::LayoutList,
+        ),
+        CommandSpec {
             id: "cmd:open_telnet_terminal",
             label_key: Cow::Borrowed("command_palette.cmd_open_telnet_terminal"),
             icon: LucideIcon::Network,
@@ -2241,12 +3161,6 @@ fn command_palette_specs() -> Vec<CommandSpec> {
             shortcut_action: None,
             action: PaletteAction::OpenRemoteDesktopPreview(RemoteDesktopProtocol::Vnc),
         },
-        keybinding_command(
-            "cmd:settings",
-            "command_palette.cmd_settings",
-            "app.settings",
-            LucideIcon::Settings,
-        ),
         CommandSpec {
             id: "cmd:manage_terminal_triggers",
             label_key: Cow::Borrowed("command_palette.cmd_manage_terminal_triggers"),
@@ -2254,30 +3168,6 @@ fn command_palette_specs() -> Vec<CommandSpec> {
             shortcut_action: None,
             action: PaletteAction::ManageTerminalTriggers,
         },
-        keybinding_command(
-            "cmd:toggle_sidebar",
-            "command_palette.cmd_toggle_sidebar",
-            "app.toggleSidebar",
-            LucideIcon::PanelLeft,
-        ),
-        keybinding_command(
-            "cmd:zen_mode",
-            "command_palette.cmd_zen_mode",
-            "app.zenMode",
-            LucideIcon::AppWindow,
-        ),
-        keybinding_command(
-            "cmd:toggle_panel",
-            "command_palette.cmd_toggle_panel",
-            "palette.eventLog",
-            LucideIcon::LayoutList,
-        ),
-        keybinding_command(
-            "cmd:toggle_ai_sidebar",
-            "command_palette.cmd_toggle_ai_sidebar",
-            "palette.aiSidebar",
-            LucideIcon::PanelLeft,
-        ),
         CommandSpec {
             id: "cmd:close_tab",
             label_key: "command_palette.cmd_close_tab".into(),
@@ -2285,18 +3175,6 @@ fn command_palette_specs() -> Vec<CommandSpec> {
             shortcut_action: Some("app.closeTab"),
             action: PaletteAction::CloseTab,
         },
-        keybinding_command(
-            "cmd:split_horizontal",
-            "command_palette.cmd_split_horizontal",
-            "split.horizontal",
-            LucideIcon::SplitSquareHorizontal,
-        ),
-        keybinding_command(
-            "cmd:split_vertical",
-            "command_palette.cmd_split_vertical",
-            "split.vertical",
-            LucideIcon::SplitSquareVertical,
-        ),
         keybinding_command(
             "cmd:broadcast_toggle",
             "command_palette.cmd_broadcast_toggle",
@@ -2341,13 +3219,6 @@ fn command_palette_specs() -> Vec<CommandSpec> {
             "app.navForward",
             LucideIcon::ArrowRight,
         ),
-        CommandSpec {
-            id: "cmd:open_connection_manager",
-            label_key: "command_palette.cmd_open_connection_manager".into(),
-            icon: LucideIcon::FolderOpen,
-            shortcut_action: None,
-            action: PaletteAction::OpenSessionManager,
-        },
         CommandSpec {
             id: "cmd:theme_next",
             label_key: "command_palette.cmd_theme_next".into(),
@@ -2633,4 +3504,459 @@ fn shortcut_reference_rows() -> Vec<(
             ],
         ),
     ]
+}
+
+#[cfg(test)]
+mod panel_layout_tests {
+    use super::*;
+    use gpui::{Render, ScrollHandle, TestAppContext, size};
+
+    #[test]
+    fn all_saved_connection_types_are_searchable_with_distinct_open_targets() {
+        use oxideterm_connections::*;
+        use oxideterm_forwarding::{ForwardRule, ForwardType, PersistedForward, SshTunnelProfile};
+        use serde_json::json;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("connections.json");
+        let now = chrono::Utc::now();
+        let mut data = json!({
+            "connections": [{"host":"ssh.example","username":"operator","auth":{"type":"agent"},"created_at":now}],
+            "local_terminal_profiles": [{"shell_id":"zsh","cwd":"/work","created_at":now,"updated_at":now}],
+            "serial_profiles": [SerialProfile::new("", "/dev/ttyUSB0")],
+            "ble_profiles": [BleProfile::new("", "0000180f-0000-1000-8000-00805f9b34fb")],
+            "telnet_profiles": [TelnetProfile::new("", "telnet.example", 23)],
+            "mosh_profiles": [MoshProfile::new("", "mosh.example", 22, "operator", SavedAuth::Agent)],
+            "standalone_sftp_profiles": [StandaloneSftpProfile::new("", "sftp.example", 22, "operator", SavedAuth::Agent)],
+            "ftp_profiles": [FtpProfile::new("".into(), "ftp.example".into(), "operator".into(), FtpSecurity::Plain)],
+            "plugin_profiles": [{"plugin_id":"test.provider","type_id":"device","config":{},"credential_refs":{},"created_at":now,"updated_at":now}],
+            "remote_desktop_profiles": [
+                RemoteDesktopProfile::new("", RemoteDesktopProtocol::Rdp, "rdp.example", 3389),
+                RemoteDesktopProfile::new("", RemoteDesktopProtocol::Vnc, "vnc.example", 5900)
+            ]
+        });
+        // Reused IDs across profile stores must not collide in search or recent items.
+        for profiles in data.as_object_mut().unwrap().values_mut() {
+            for (index, profile) in profiles.as_array_mut().unwrap().iter_mut().enumerate() {
+                profile["id"] = json!(if index == 0 { "shared" } else { "vnc" });
+                profile["name"] = json!("shared target");
+                profile["group"] = json!("production");
+            }
+        }
+        std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+        let store = ConnectionStore::load(path).unwrap();
+        let tunnel = PersistedForward {
+            id: "shared".into(),
+            session_id: String::new(),
+            owner_connection_id: Some("shared".into()),
+            forward_type: ForwardType::Local,
+            rule: ForwardRule::local("127.0.0.1", 15432, "db.example", 5432),
+            created_at: now,
+            updated_at: None,
+            auto_start: false,
+            version: 1,
+            tunnel: Some(SshTunnelProfile {
+                name: "shared target".into(),
+                group: Some("production".into()),
+                connect_on_startup: false,
+            }),
+        };
+        let items = WorkspaceApp::command_palette_connection_items(&store, vec![tunnel]);
+        let mut results = rank_palette_section(items.clone(), "shared target");
+        results.sort_by(|a, b| a.item.id.cmp(&b.item.id));
+        let actual = results
+            .iter()
+            .map(|result| {
+                let target = match &result.item.action {
+                    PaletteAction::OpenSavedConnection(id) => {
+                        SessionManagerOpenTarget::Connection(id.clone())
+                    }
+                    PaletteAction::OpenSavedLocalTerminal(id) => {
+                        SessionManagerOpenTarget::LocalTerminal(id.clone())
+                    }
+                    PaletteAction::OpenSavedProfile(target) => target.clone(),
+                    _ => panic!("saved result must open a saved target"),
+                };
+                (result.item.id.as_str(), target)
+            })
+            .collect::<Vec<_>>();
+        use SessionManagerOpenTarget as Target;
+        assert_eq!(
+            actual,
+            vec![
+                ("ble-profile:shared", Target::Ble("shared".into())),
+                ("conn:shared", Target::Connection("shared".into())),
+                ("ftp-profile:shared", Target::Ftp("shared".into())),
+                (
+                    "local-profile:shared",
+                    Target::LocalTerminal("shared".into())
+                ),
+                ("mosh-profile:shared", Target::Mosh("shared".into())),
+                ("plugin-profile:shared", Target::Plugin("shared".into())),
+                (
+                    "remote-desktop-profile:shared",
+                    Target::RemoteDesktop("shared".into())
+                ),
+                (
+                    "remote-desktop-profile:vnc",
+                    Target::RemoteDesktop("vnc".into())
+                ),
+                ("serial-profile:shared", Target::Serial("shared".into())),
+                (
+                    "sftp-profile:shared",
+                    Target::StandaloneSftp("shared".into())
+                ),
+                ("telnet-profile:shared", Target::Telnet("shared".into())),
+                ("tunnel:shared", Target::Tunnel("shared".into())),
+            ]
+        );
+        let results = rank_palette_section(items, "rdp.example production");
+        assert_eq!(
+            results
+                .iter()
+                .map(|r| r.item.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["remote-desktop-profile:shared"]
+        );
+        assert_eq!(
+            results[0].item.detail.as_deref(),
+            Some("RDP · rdp.example:3389 production")
+        );
+    }
+
+    #[gpui::test]
+    fn saved_rdp_open_and_ssh_config_search_use_existing_palette_flows(cx: &mut TestAppContext) {
+        let executable = std::env::current_exe().unwrap();
+        let fixture_key = "OXIDETERM_PALETTE_TEST_DIR";
+        let Some(fixture_dir) = std::env::var_os(fixture_key) else {
+            // Workspace storage is process-wide; keep the fixture out of the user's profile.
+            let directory = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
+            let child = directory.path().join(executable.file_name().unwrap());
+            std::fs::hard_link(&executable, &child).unwrap();
+            std::fs::write(directory.path().join("portable"), []).unwrap();
+            let output = std::process::Command::new(child)
+                .arg(cx.test_function_name().unwrap())
+                .arg("--nocapture")
+                .env(fixture_key, directory.path())
+                .env_remove("APPIMAGE")
+                .current_dir(directory.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        };
+        let settings_path = default_settings_path();
+        assert!(settings_path.starts_with(PathBuf::from(fixture_dir)));
+        let mut settings = SettingsStore::load_from_path(&settings_path).unwrap();
+        settings.settings_mut().ssh_config.auto_load_hosts = false;
+        settings.save().unwrap();
+        cx.executor().allow_parking();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(workspace, window, cx)
+        });
+        let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
+        let hosts = [oxideterm_connections::SshConfigHost {
+            alias: "prod".into(),
+            hostname: Some("db.example".into()),
+            user: Some("operator".into()),
+            ..Default::default()
+        }];
+        workspace.update(cx, |workspace, _| {
+            workspace.settings_store.settings_mut().ssh_config.auto_load_hosts = true;
+            for (locale, query, detail) in [
+                (oxideterm_i18n::Locale::En, "#prod ssh config", "SSH Config host operator@db.example:22"),
+                (oxideterm_i18n::Locale::ZhCn, "#prod SSH 配置", "SSH 配置主机 operator@db.example:22"),
+            ] {
+                workspace.i18n.set_locale(locale);
+                let (_, query) = parse_command_palette_query(query);
+                let results = rank_palette_section(workspace.command_palette_ssh_config_items(&hosts), &query);
+                assert_eq!(results.iter().map(|result| result.item.id.as_str()).collect::<Vec<_>>(), vec!["ssh-config:prod"]);
+                assert_eq!(results[0].item.detail.as_deref(), Some(detail));
+                assert_eq!(results[0].score, 1.0);
+                assert!(matches!(&results[0].item.action, PaletteAction::QuickConnectAlias(alias) if alias == "prod"));
+            }
+        });
+        cx.update(|window, cx| workspace.update(cx, |workspace, cx| {
+            workspace.settings_store.settings_mut().ssh_config.auto_load_hosts = false;
+            workspace.connection_store.upsert_remote_desktop_profile(
+                oxideterm_connections::SaveRemoteDesktopProfileRequest {
+                    pre_connect_command: None,
+                    id: Some("palette-rdp".into()),
+                    name: "Palette Desktop".into(),
+                    protocol: RemoteDesktopProtocol::Rdp,
+                    host: "desktop.example".into(),
+                    port: 3390,
+                    username: Some("operator".into()),
+                    ssh_gateway_connection_id: Some("gateway-profile".into()),
+                    ..Default::default()
+                }
+            ).unwrap();
+            workspace.open_command_palette(window, cx);
+            workspace.command_palette.update(cx, |palette, cx| palette.push_query_text("#Palette Desktop", cx));
+            let results = workspace.filtered_command_palette_items(cx);
+            assert_eq!(results.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), vec!["remote-desktop-profile:palette-rdp"]);
+            workspace.execute_selected_command_palette_item(window, cx);
+            let form = workspace.connection_form_state(cx).form.as_ref().expect("missing RDP password opens the existing connection form");
+            assert_eq!(form.transport, crate::workspace::new_connection::NewConnectionTransport::Rdp);
+            assert_eq!(form.host, "desktop.example");
+            assert_eq!(form.port, "3390");
+            assert_eq!(form.username, "operator");
+            assert_eq!(form.remote_desktop_profile_id.as_deref(), Some("palette-rdp"));
+            assert_eq!(form.remote_desktop_ssh_gateway_connection_id.as_deref(), Some("gateway-profile"));
+            assert_eq!(form.focused_field, NewConnectionField::Password);
+            assert_eq!(form.error.as_deref(), Some(workspace.i18n.t("modals.new_connection.remote_desktop_password_required").as_str()));
+            workspace.open_command_palette(window, cx);
+            let initial_items = workspace.ranked_command_palette_items(cx);
+            let recent = initial_items.iter().filter(|result| result.item.section == PaletteSection::Recent).collect::<Vec<_>>();
+            assert_eq!(recent.iter().map(|r| r.item.id.as_str()).collect::<Vec<_>>(), vec!["remote-desktop-profile:palette-rdp"]);
+            assert!(matches!(&recent[0].item.action, PaletteAction::OpenSavedProfile(SessionManagerOpenTarget::RemoteDesktop(id)) if id == "palette-rdp"));
+            assert!(
+                !initial_items
+                    .iter()
+                    .any(|result| result.item.section == PaletteSection::Connections && result.item.id == "remote-desktop-profile:palette-rdp"),
+                "MRU item should not repeat inside its home section when query is empty"
+            );
+        }));
+    }
+
+    #[test]
+    fn saved_local_profiles_are_searchable_without_running_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ConnectionStore::load(dir.path().join("connections.json")).unwrap();
+        for (id, name, shell_id, cwd) in [
+            ("linux", "wsl", "wsl-ubuntu", "~/work"),
+            ("ps", "PowerShell", "pwsh", "C:/work"),
+            ("cmd", "Command Prompt", "cmd", "C:/work"),
+        ] {
+            store
+                .upsert_local_terminal_profile(
+                    oxideterm_connections::SaveLocalTerminalProfileRequest {
+                        pre_connect_command: None,
+                        id: Some(id.into()),
+                        name: name.into(),
+                        shell_id: Some(shell_id.into()),
+                        cwd: Some(cwd.into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        for (query, expected) in [("wsl", vec!["wsl", "PowerShell"]), ("ubuntu", vec!["wsl"])] {
+            let results = rank_palette_section(
+                WorkspaceApp::command_palette_connection_items(&store, Vec::new()),
+                query,
+            );
+            assert_eq!(
+                results
+                    .iter()
+                    .map(|r| r.item.label.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert!(
+                matches!(&results[0].item.action, PaletteAction::OpenSavedLocalTerminal(id) if id == "linux")
+            );
+            assert_eq!(results[0].item.detail.as_deref(), Some("wsl-ubuntu ~/work"));
+        }
+    }
+
+    #[test]
+    fn search_ranks_across_sections_and_prefers_active_sessions_only_for_ties() {
+        let mut ranked = Vec::new();
+        for (id, label, section) in [
+            ("auxiliary", "demo-worker-off", PaletteSection::Sessions),
+            ("saved", "demo-worker-on", PaletteSection::Connections),
+            ("active", "demo-worker-on", PaletteSection::Sessions),
+        ] {
+            let item = PaletteItem {
+                id: id.into(),
+                label: label.into(),
+                section,
+                icon: LucideIcon::Terminal,
+                detail: Some("zone-on".into()),
+                shortcut: None,
+                count: None,
+                active: false,
+                value: format!("{label} zone-on"),
+                action: PaletteAction::OpenSavedConnection(id.into()),
+                disabled: false,
+            };
+            ranked.extend(rank_palette_section(vec![item], "demo on"));
+        }
+        sort_palette_results(&mut ranked);
+        assert_eq!(
+            ranked
+                .iter()
+                .map(|result| result.item.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["active", "saved", "auxiliary"]
+        );
+        assert_eq!(
+            palette_detail_highlights("operator@db.example:22 zone-on", "#demo on"),
+            vec![28, 29]
+        );
+        let rows = command_palette_virtual_rows(ranked.clone());
+        for index in 0..ranked.len() {
+            let row_index = command_palette_scroll_child_index(&ranked, index).unwrap();
+            assert!(
+                matches!(&rows[row_index], CommandPaletteVirtualRow::Item { ranked: row, item_index }
+                if *item_index == index && row.item.id == ranked[index].item.id)
+            );
+        }
+    }
+
+    struct PalettePreviewLayout {
+        scroll: ScrollHandle,
+    }
+
+    impl Render for PalettePreviewLayout {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let tokens = oxideterm_theme::default_tokens();
+            let connection = PaletteItem {
+                id: "conn:long-name".into(),
+                label: format!("{}-user_prod", "x".repeat(512)),
+                section: PaletteSection::Connections,
+                icon: LucideIcon::Server,
+                detail: Some("operator@db.example:2222".into()),
+                shortcut: None,
+                count: None,
+                active: false,
+                value: String::new(),
+                action: PaletteAction::OpenSavedConnection("long-name".into()),
+                disabled: false,
+            };
+            div()
+                .size_full()
+                .flex()
+                .justify_center()
+                .items_start()
+                .child(
+                    dialog_content(&tokens)
+                        .w(px(command_palette_panel_width(f32::from(
+                            window.viewport_size().width,
+                        ))))
+                        .debug_selector(|| "palette-panel".into())
+                        .child(
+                            command_palette_connection_preview(&tokens, &connection)
+                                .track_scroll(&self.scroll)
+                                .debug_selector(|| "connection-preview".into()),
+                        ),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn palette_resizes_and_long_connection_details_wrap_without_growing_the_panel(
+        cx: &mut TestAppContext,
+    ) {
+        let scroll = ScrollHandle::new();
+        let (_, cx) = cx.add_window_view(|_, _| PalettePreviewLayout {
+            scroll: scroll.clone(),
+        });
+        for (viewport, expected_width) in [
+            (420.0, 388.0),
+            (800.0, 560.0),
+            (1200.0, 780.0),
+            (1800.0, 960.0),
+        ] {
+            cx.simulate_resize(size(px(viewport), px(800.0)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let panel = cx.debug_bounds("palette-panel").unwrap();
+            let preview = cx.debug_bounds("connection-preview").unwrap();
+            assert_eq!(panel.size.width, px(expected_width), "viewport={viewport}");
+            assert!(panel.origin.x >= px(16.0) && panel.right() <= px(viewport - 16.0));
+            assert_eq!(preview.size.height, px(80.0));
+            assert!(
+                scroll.max_offset().y > px(0.0),
+                "long text must remain scrollable"
+            );
+            assert_eq!(
+                scroll.max_offset().x,
+                px(0.0),
+                "long text must wrap inside the preview"
+            );
+        }
+    }
+
+    #[test]
+    fn palette_list_snaps_to_whole_rows_and_navigation_skips_disabled_items() {
+        assert_eq!(
+            command_palette_list_max_height(720.0, 720.0 * COMMAND_PALETTE_TOP_RATIO, 0.0, false),
+            416.0
+        );
+        assert_eq!(
+            command_palette_list_max_height(900.0, 900.0 * COMMAND_PALETTE_TOP_RATIO, 0.0, false),
+            512.0
+        );
+        assert_eq!(
+            command_palette_list_max_height(1200.0, 1200.0 * COMMAND_PALETTE_TOP_RATIO, 0.0, false),
+            640.0
+        );
+        assert_eq!(
+            command_palette_list_max_height(900.0, 40.0, 0.0, true),
+            384.0
+        );
+        assert_eq!(compact_palette_panel_width(1200.0), 432.0);
+
+        let ranked = vec![true, false, true, false]
+            .into_iter()
+            .enumerate()
+            .map(|(index, disabled)| RankedItem {
+                score: 1.0,
+                highlights: Vec::new(),
+                item: PaletteItem {
+                    id: format!("item-{index}"),
+                    label: format!("Item {index}"),
+                    section: if index < 2 {
+                        PaletteSection::Commands
+                    } else {
+                        PaletteSection::Connections
+                    },
+                    icon: LucideIcon::Terminal,
+                    detail: None,
+                    shortcut: None,
+                    count: None,
+                    active: false,
+                    value: String::new(),
+                    action: PaletteAction::CloseTab,
+                    disabled,
+                },
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(resolve_command_palette_selected_index(&ranked, 0), Some(1));
+        assert_eq!(
+            next_enabled_palette_index(&ranked, 1, PaletteStep::Forward(1)),
+            Some(3)
+        );
+        assert_eq!(
+            next_enabled_palette_index(&ranked, 3, PaletteStep::Backward(1)),
+            Some(1)
+        );
+        assert_eq!(
+            next_enabled_palette_index(&ranked, 1, PaletteStep::Last),
+            Some(3)
+        );
+
+        let rows = command_palette_virtual_rows(ranked);
+        assert!(matches!(
+            rows.first(),
+            Some(CommandPaletteVirtualRow::Heading {
+                section: PaletteSection::Commands,
+                show_separator: false,
+            })
+        ));
+        assert!(matches!(
+            rows.get(3),
+            Some(CommandPaletteVirtualRow::Heading {
+                section: PaletteSection::Connections,
+                show_separator: true,
+            })
+        ));
+    }
 }

@@ -1,4 +1,8 @@
 impl TerminalSessionBackend for LocalPtySession {
+    fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        self.audit.clone()
+    }
+
     fn kind(&self) -> TerminalSessionKind {
         TerminalSessionKind::LocalPty
     }
@@ -13,6 +17,10 @@ impl TerminalSessionBackend for LocalPtySession {
 
     fn process_info(&self) -> TerminalProcessInfo {
         LocalPtySession::process_info(self)
+    }
+
+    fn launch_shell(&self) -> Option<crate::ShellInfo> {
+        Some(LocalPtySession::launch_shell(self).clone())
     }
 
     fn process_info_probe(&self) -> Option<TerminalProcessProbe> {
@@ -79,6 +87,10 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::set_output_events_enabled(self, enabled);
     }
 
+    fn set_palette(&mut self, palette: TerminalPalette) {
+        LocalPtySession::set_palette(self, palette);
+    }
+
     fn set_trigger_rules(
         &mut self,
         rules: Option<Arc<oxideterm_terminal_triggers::CompiledTriggerSet>>,
@@ -117,8 +129,8 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::tmux_state(self)
     }
 
-    fn tmux_action(&mut self, action: crate::TmuxAction) -> Result<bool> {
-        LocalPtySession::tmux_action(self, action)
+    fn tmux_action(&mut self, action: crate::TmuxAction, audit: oxideterm_audit::AuditOperation) -> Result<bool> {
+        LocalPtySession::tmux_action(self, action, audit)
     }
 
     fn tmux_separator_at(&self, col: usize, row: usize) -> Option<crate::TmuxSeparator> {
@@ -139,6 +151,10 @@ impl TerminalSessionBackend for LocalPtySession {
 
     fn resize_with_cell_size(&mut self, resize: TerminalResize) -> Result<()> {
         self.apply_resize(resize)
+    }
+
+    fn request_resize(&mut self, resize: TerminalResize) -> Result<()> {
+        LocalPtySession::request_resize(self, resize)
     }
 
     fn scroll_lines(&mut self, delta: i32) {
@@ -193,6 +209,19 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::clear_buffer(self);
     }
 
+    fn history_capture(
+        &self,
+        alternate: bool,
+        screen: bool,
+        previous: Option<&crate::TerminalHistoryStamp>,
+        byte_limit: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<crate::TerminalHistoryCapture, crate::TerminalHistoryError> {
+        let term = self.display_term();
+        let term = term.lock();
+        crate::history::freeze_history(&term, alternate, screen, previous, byte_limit, cancelled)
+    }
+
     fn buffer_text(&self) -> String {
         let term = self.display_term();
         let term = term.lock();
@@ -207,6 +236,10 @@ impl TerminalSessionBackend for LocalPtySession {
 
     fn snapshot(&self) -> TerminalSnapshot {
         LocalPtySession::snapshot(self)
+    }
+
+    fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
+        LocalPtySession::snapshot_consuming_damage(self)
     }
 
     fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
@@ -225,8 +258,9 @@ impl TerminalSessionBackend for LocalPtySession {
         &self,
         display_offset: usize,
         rows: usize,
+        previous: Option<&TerminalSnapshot>,
     ) -> TerminalSnapshot {
-        LocalPtySession::snapshot_with_display_offset(self, display_offset, rows)
+        LocalPtySession::snapshot_with_display_offset(self, display_offset, rows, previous)
     }
 
     fn terminate_active_task(&mut self) -> Result<()> {

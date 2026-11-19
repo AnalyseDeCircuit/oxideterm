@@ -1,11 +1,4 @@
-use std::{
-    borrow::Cow,
-    collections::{HashMap, VecDeque},
-    env,
-    path::PathBuf,
-    sync::Arc,
-    thread::JoinHandle,
-};
+use std::{borrow::Cow, collections::HashMap, env, path::PathBuf, sync::Arc, thread::JoinHandle};
 
 use alacritty_terminal::term::cell::Cell as AlacrittyCell;
 use alacritty_terminal::{
@@ -13,34 +6,46 @@ use alacritty_terminal::{
     grid::{Dimensions, Scroll},
     index::Line,
     sync::FairMutex,
-    term::{Config, Osc52, Term, TermDamage, cell::Flags},
+    term::{Config, Osc52, Term, TermDamage, cell::Flags, color::Colors},
     tty::{self, Shell},
 };
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use oxideterm_modem_transfer::{ModemTransfer, ModemTransferRequest};
 use oxideterm_terminal_encoding::{EncodingHint, TerminalInputEncoder};
-use oxideterm_terminal_graphics::{
-    DEFAULT_STORAGE_LIMIT_MB, GraphicsCursor, TerminalGraphicsEvent, TerminalImagePlacement,
-};
+use oxideterm_terminal_graphics::{GraphicsCursor, TerminalGraphicsEvent, TerminalImagePlacement};
 
 mod activity;
 mod backpressure;
 mod color;
 mod command_sender;
 mod data;
+mod history;
+mod logical_context;
+pub use history::{
+    TerminalHistoryCapture, TerminalHistoryError, TerminalHistoryRow, TerminalHistoryStamp,
+};
+pub mod command_completion;
 mod editor_integration;
+mod integration_scripts;
+mod local_command;
 mod local_graphics_event_loop;
 mod local_shell;
 mod local_shell_integration;
 mod privilege_prompt;
 mod process;
 mod process_lifecycle;
+mod recording_output;
+#[cfg(test)]
+#[path = "../tests/support/recording.rs"]
+mod recording_test_support;
 mod remote_shell_integration;
 mod search;
 mod selection;
 mod session;
+mod shell_channel;
 mod shell_completion;
+pub use shell_channel::{ShellChannel, ShellChannelAcquisition};
 mod shell_integration;
 mod tmux;
 
@@ -55,17 +60,26 @@ pub use command_sender::{
     TerminalSenderPlanError, build_terminal_sender_plan,
 };
 pub use data::{
-    GraphicsOptions, KittyFileTransmissionControl, TerminalAttrs, TerminalCell, TerminalColor,
-    TerminalCursorShape, TerminalImageAnimationState, TerminalImageData, TerminalImageFrame,
-    TerminalImageId, TerminalImageProtocol, TerminalImageSnapshot, TerminalRow,
-    TerminalSearchMatch, TerminalSearchRange, TerminalSnapshot, TerminalStyleOrigin,
+    GraphicsOptions, KittyFileTransmissionControl, KittyFileTransmissionPrompt, TerminalAttrs,
+    TerminalCell, TerminalColor, TerminalCursorShape, TerminalImageAnimationState,
+    TerminalImageData, TerminalImageFrame, TerminalImageId, TerminalImageProtocol,
+    TerminalImageSnapshot, TerminalLogicalContext, TerminalLogicalContextRow,
+    TerminalLogicalMember, TerminalRow, TerminalSearchMatch, TerminalSearchRange, TerminalSnapshot,
+    TerminalStyleOrigin,
 };
 pub use editor_integration::{
     EMACS_FREE_TYPE_INTEGRATION_SOURCE, TerminalEditorApplication, TerminalEditorCapabilities,
     TerminalEditorClipboardEvent, TerminalEditorClipboardOperation, TerminalEditorIntegrationEvent,
     TerminalEditorMode, TerminalEditorSelection, VIM_FREE_TYPE_INTEGRATION_SOURCE,
 };
-pub use local_shell::{LocalPtyConfig, ShellInfo, default_shell, scan_shells};
+pub use local_command::{
+    LocalCommandFailure, PRE_CONNECT_COMMAND_MAX_BYTES, PRE_CONNECT_COMMAND_TIMEOUT,
+    normalize_pre_connect_command, pre_connect_failure_message, run_pre_connect_command_async,
+    run_pre_connect_command_cancellable,
+};
+pub use local_shell::{
+    LocalCommand, LocalPtyConfig, ShellInfo, default_shell, is_shell_executable, scan_shells,
+};
 pub use local_shell_integration::TerminalCwdIntegrationLaunchState;
 pub use oxideterm_modem_transfer::{
     DetectedModemProtocol, ModemTransferDirection,
@@ -82,20 +96,32 @@ pub use privilege_prompt::{
 pub use process::{TerminalLifecycle, TerminalProcessInfo, TerminalProcessProbe};
 pub use remote_shell_integration::{
     REMOTE_SHELL_INTEGRATION_RELATIVE_DIR, REMOTE_SHELL_INTEGRATION_VERSION,
-    RemoteShellIntegrationState, RemoteShellIntegrationStatus, RemoteShellKind,
-    inspect_remote_shell_integration, install_remote_shell_integration,
+    RemoteShellIntegrationError, RemoteShellIntegrationState, RemoteShellIntegrationStatus,
+    RemoteShellKind, inspect_remote_shell_integration, install_remote_shell_integration,
     remove_remote_shell_integration,
 };
-pub use search::TerminalSearchSource;
+pub use search::{
+    TerminalSearchOptions, TerminalSearchQuery, TerminalSearchResult, TerminalSearchSource,
+};
 pub use selection::TerminalSelectionRange;
+// Re-exported so UI layers can hold the scan adapter without depending on
+// oxideterm-ble directly alongside oxideterm-terminal.
+pub use oxideterm_ble::BleAdapterGuard;
 pub use session::{
+    BLE_GATT_PROPERTY_INDICATE, BLE_GATT_PROPERTY_NOTIFY, BLE_GATT_PROPERTY_READ,
+    BLE_GATT_PROPERTY_WRITE, BLE_GATT_PROPERTY_WRITE_WITHOUT_RESPONSE,
+};
+pub use session::{
+    BleConnectionStatus, BleGattCharacteristicInfo, BleGattError, BleGattHandle,
+    BleGattServiceInfo, BleResolveError, BleResolveStage, BleResolvedLink, BleSessionConfig,
     MoshConnectionStatus, MoshPredictionDisplay, MoshTerminalConfig, SerialControlLine,
     SerialControlState, SerialDisplayMode, SerialError, SerialErrorCode, SerialFlowControl,
     SerialLineEnding, SerialParity, SerialPortInfo, SerialRuntimeOptions, SerialSendMode,
-    SerialSessionConfig, SshPtySession, SshSessionConfig, TelnetControlCommand,
+    SerialSessionConfig, SshPtySession, SshSessionConfig, TelnetControlCommand, TelnetLineEndings,
     TelnetLoginCredentials, TelnetSessionConfig, TerminalDrainBudget, TerminalDrainReport,
     TerminalMagicKind, TerminalOutputProcessor, TerminalResize, TerminalSession,
-    TerminalSessionBackend, TerminalSessionKind, TerminalSessionStatus, serial_list_ports,
+    TerminalSessionBackend, TerminalSessionKind, TerminalSessionStatus,
+    ble_device_reservation_label, ble_resolve_profile_to_session, serial_list_ports,
 };
 pub use shell_completion::{
     TerminalShellParseResult, TerminalShellToken, escape_terminal_path_for_shell,
@@ -106,12 +132,12 @@ pub use shell_integration::{
     ShellIntegrationEvent, ShellIntegrationEventKind, ShellIntegrationLifecycleState,
     ShellIntegrationSource, ShellIntegrationStatus, TerminalCommandMark,
     TerminalCommandMarkClosedBy, TerminalCommandMarkConfidence, TerminalCommandMarkDetectionSource,
-    TerminalCommandMarkEvent,
+    TerminalCommandMarkEvent, TerminalCommandPosition,
 };
 
+pub use color::TerminalPalette;
 use color::{
-    OXIDETERM_DARK_THEME, attrs_from_flags, color_for_alacritty_request_with_override,
-    style_colors_for_cell, style_origin_for_cell,
+    attrs_from_flags, color_for_alacritty_request, style_colors_for_cell, style_origin_for_cell,
 };
 use local_graphics_event_loop::{
     LocalGraphicsEventLoop, LocalGraphicsMsg, LocalGraphicsNotifier, LocalPtyReadReport,

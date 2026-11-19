@@ -3,7 +3,7 @@ use super::*;
 
 use oxideterm_gpui_ui::button::ButtonVariant;
 use oxideterm_gpui_ui::context_menu::{
-    ContextMenuItemKind, context_menu_content, context_menu_event_boundary, context_menu_item,
+    context_menu_content, context_menu_event_boundary, context_menu_item_with_icon,
     context_menu_separator,
 };
 use oxideterm_gpui_ui::modal::overlay_content_boundary;
@@ -13,17 +13,9 @@ const TAB_CONTEXT_MENU_SPLIT_WIDTH: f32 = 320.0;
 const TAB_CONTEXT_MENU_HEIGHT: f32 = 136.0;
 const TAB_CONTEXT_MENU_RENAME_HEIGHT: f32 = 168.0;
 const TAB_CONTEXT_MENU_SPLIT_HEIGHT: f32 = 72.0;
+const TAB_CONTEXT_MENU_SWITCH_HEIGHT: f32 = 32.0;
 const TAB_CONTEXT_MENU_MARGIN: f32 = 8.0;
 
-fn terminal_session_kinds_can_merge(
-    source: Option<oxideterm_terminal::TerminalSessionKind>,
-    target: Option<oxideterm_terminal::TerminalSessionKind>,
-) -> bool {
-    // A tab has one transport contract, so a merge must not create mixed close or tool behavior.
-    source
-        .zip(target)
-        .is_some_and(|(source_kind, target_kind)| source_kind == target_kind)
-}
 const TAB_RENAME_DIALOG_WIDTH: f32 = 420.0;
 const TAB_HANDOFF_PREVIEW_WIDTH_EXTRA: f32 = 96.0;
 const TAB_HANDOFF_PREVIEW_MIN_WIDTH: f32 = 220.0;
@@ -32,6 +24,19 @@ const TAB_HANDOFF_PREVIEW_HEIGHT: f32 = 48.0;
 const TAB_HANDOFF_VIEWPORT_MARGIN: f32 = 8.0;
 const TAB_HANDOFF_POINTER_OFFSET_Y: f32 = 14.0;
 const TAB_HANDOFF_CORNER_RADIUS: f32 = 16.0;
+
+fn detached_tab_window_root(
+    background_color: gpui::Rgba,
+    background: Option<AnyElement>,
+    content: AnyElement,
+) -> gpui::Div {
+    div()
+        .size_full()
+        .relative()
+        .bg(background_color)
+        .when_some(background, |root, background| root.child(background))
+        .child(content)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct TabWindowHandoffRect {
@@ -88,17 +93,6 @@ fn interpolate_tab_window_handoff_rect(
     }
 }
 
-fn tab_return_visible_insertion_index(pointer_x: f32, tab_widths: &[f32]) -> usize {
-    let mut tab_left = 0.0;
-    for (visible_index, width) in tab_widths.iter().copied().enumerate() {
-        if pointer_x < tab_left + width * 0.5 {
-            return visible_index;
-        }
-        tab_left += width;
-    }
-    tab_widths.len()
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DetachedTabSurfaceRoute {
     Settings,
@@ -146,11 +140,7 @@ impl WorkspaceApp {
         } else {
             self.sidebar_width
         };
-        let right_offset = if self.context_sidebar_visible() {
-            self.ai_entity.read(cx).chat_ui().sidebar_width
-        } else {
-            0.0
-        };
+        let right_offset = self.context_sidebar_occupied_width(cx);
         let width = (f32::from(window_bounds.size.width) - left_offset - right_offset).max(0.0);
         self.main_window_tabbar_drop_bounds = Some(Bounds::new(
             gpui::point(
@@ -167,6 +157,9 @@ impl WorkspaceApp {
         event: &MouseDownEvent,
         cx: &mut Context<Self>,
     ) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
         self.main_window_tabs.context_menu = Some(TabContextMenu {
             tab_id,
             x: f32::from(event.position.x),
@@ -179,21 +172,11 @@ impl WorkspaceApp {
         self.main_window_tabs.context_menu.take().is_some()
     }
 
-    fn terminal_tab_active_session_kind(
-        &self,
-        tab_id: TabId,
-        cx: &App,
-    ) -> Option<oxideterm_terminal::TerminalSessionKind> {
-        let tab = self.tab_by_id(tab_id, cx)?;
-        let pane_id = tab.active_pane_id?;
-        self.tab_host
-            .read(cx)
-            .panes()
-            .get(&pane_id)
-            .map(|pane| pane.read(cx).session_kind())
+    fn can_combine_tabs(&self, source: TabId, target: TabId, cx: &App) -> bool {
+        self.tab_host.read(cx).can_combine_pages(source, target)
     }
 
-    pub(in crate::workspace) fn merge_terminal_tab_into_active_split(
+    pub(in crate::workspace) fn merge_tab_into_active_split(
         &mut self,
         source_tab_id: TabId,
         direction: SplitDirection,
@@ -203,30 +186,164 @@ impl WorkspaceApp {
         let Some(target_tab_id) = self.active_tab_id(cx) else {
             return false;
         };
-        let same_session_kind = terminal_session_kinds_can_merge(
-            self.terminal_tab_active_session_kind(source_tab_id, cx),
-            self.terminal_tab_active_session_kind(target_tab_id, cx),
-        );
-        if !same_session_kind {
+        self.combine_tabs(source_tab_id, target_tab_id, direction, window, cx)
+    }
+
+    fn combine_tabs(
+        &mut self,
+        source_tab_id: TabId,
+        target_tab_id: TabId,
+        direction: SplitDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.combine_tabs_at(
+            source_tab_id,
+            target_tab_id,
+            None,
+            direction,
+            false,
+            window,
+            cx,
+        )
+    }
+
+    pub(in crate::workspace) fn combine_tabs_at(
+        &mut self,
+        source_tab_id: TabId,
+        target_tab_id: TabId,
+        target_pane: Option<PaneId>,
+        direction: SplitDirection,
+        before: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.can_combine_tabs(source_tab_id, target_tab_id, cx) {
             return false;
         }
-        let group_id = self.alloc_pane_id(cx);
-        let merged = self.tab_host.update(cx, |tab_host, _cx| {
-            tab_host.merge_terminal_tab_as_split(source_tab_id, target_tab_id, group_id, direction)
-        });
-        let Some(active_pane_id) = merged else {
+        let previous = self.active_tab_id(cx);
+        let Some((tab, removed)) = self.tab_host.update(cx, |host, _| {
+            if target_pane.is_none() && !before {
+                host.combine_pages(source_tab_id, target_tab_id, direction)
+            } else {
+                host.combine_pages_at(source_tab_id, target_tab_id, target_pane, direction, before)
+            }
+        }) else {
             return false;
         };
-
-        self.close_tab_context_menu();
-        self.set_main_window_active_tab(Some(target_tab_id), cx);
-        self.sync_active_tab_surface(cx);
-        self.needs_active_pane_focus = true;
-        if let Some(pane) = self.tab_host.read(cx).panes().get(&active_pane_id).cloned() {
-            pane.update(cx, |pane, cx| pane.focus(window, cx));
+        for id in removed {
+            self.ai
+                .authority
+                .update(cx, |runtime, _| runtime.revoke_app_surface(id));
         }
+        self.register_tab_surface(&tab, cx);
+        self.close_tab_context_menu();
+        self.reveal_tab_scope(tab.id, cx);
+        self.apply_main_window_active_tab_change(previous, Some(tab.id), cx);
+        self.sync_active_tab_surface(cx);
+        self.focus_tab_terminal(tab.id, window, cx);
         cx.notify();
         true
+    }
+
+    pub(in crate::workspace) fn tile_selected_terminal_panes(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panes = self.selected_terminal_tile_panes(cx);
+        let previous = self.active_tab_id(cx);
+        let title = self.i18n.t("terminal.broadcast.tiled_title");
+        let viewport = window.viewport_size();
+        let Some((tab, removed)) = self.tab_host.update(cx, |host, _| {
+            host.tile_terminal_panes(&panes, title, viewport.width >= viewport.height)
+        }) else {
+            cx.notify();
+            return;
+        };
+        for id in removed {
+            self.ai
+                .authority
+                .update(cx, |runtime, _| runtime.revoke_app_surface(id));
+        }
+        self.register_tab_surface(&tab, cx);
+        self.dismiss_terminal_broadcast_menu(cx);
+        self.close_tab_context_menu();
+        self.finish_split_drag(cx);
+        self.reveal_tab_scope(tab.id, cx);
+        self.apply_main_window_active_tab_change(previous, Some(tab.id), cx);
+        self.sync_active_tab_surface(cx);
+        self.focus_tab_terminal(tab.id, window, cx);
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn selected_terminal_tile_panes(&self, cx: &App) -> Vec<PaneId> {
+        let terminal = self.terminal.read(cx);
+        let members = terminal
+            .sync_groups()
+            .panes(terminal.selected_broadcast_group_id());
+        // Match the visible checklist order, not the set's iteration order.
+        self.terminal_broadcast_entries(cx)
+            .into_iter()
+            .filter(|entry| members.contains(&entry.pane_id))
+            .map(|entry| entry.pane_id)
+            .collect()
+    }
+
+    pub(in crate::workspace) fn move_terminal_pane_out(
+        &mut self,
+        source_id: TabId,
+        pane_id: PaneId,
+        new_window: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session_id) = self
+            .tab_by_id(source_id, cx)
+            .and_then(|tab| tab.root_pane.as_ref())
+            .and_then(|root| root.session_id_for_pane(pane_id))
+        else {
+            return;
+        };
+        let Some(kind) = self.terminal_tab_kind_for_pane(pane_id, cx) else {
+            return;
+        };
+        let Some(main_window) = self
+            .window_registry
+            .handle_for_role(window_registry::WindowRole::Main)
+        else {
+            return;
+        };
+        let tab_id = self.alloc_tab_id(cx);
+        let tab = Tab {
+            id: tab_id,
+            kind,
+            title: self.terminal_pane_label(pane_id, cx),
+            title_source: TabTitleSource::Static,
+            root_pane: Some(PaneNode::leaf(pane_id, session_id)),
+            active_pane_id: Some(pane_id),
+        };
+        if !self.tab_host.update(cx, |host, _| {
+            host.move_terminal_pane_to_tab(source_id, pane_id, tab.clone(), main_window)
+        }) {
+            return;
+        }
+        self.register_tab_surface(&tab, cx);
+        self.set_main_window_active_tab(Some(tab_id), cx);
+        self.sync_active_tab_surface(cx);
+        if new_window {
+            self.detach_tab_to_window(tab_id, None, window, cx);
+        } else if let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() {
+            if main_window.window_id() == window.window_handle().window_id() {
+                pane.update(cx, |pane, cx| pane.focus(window, cx));
+            } else {
+                let _ = main_window.update(cx, |_, window, cx| {
+                    window.activate_window();
+                    pane.update(cx, |pane, cx| pane.focus(window, cx));
+                });
+            }
+        }
+        cx.notify();
     }
 
     pub(in crate::workspace) fn begin_tab_rename(
@@ -238,7 +355,10 @@ impl WorkspaceApp {
         let Some(title) = self.tab_by_id(tab_id, cx).and_then(|tab| {
             matches!(
                 tab.kind,
-                TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal
+                TabKind::LocalTerminal
+                    | TabKind::SshTerminal
+                    | TabKind::MoshTerminal
+                    | TabKind::Workspace
             )
             .then(|| tab.title.clone())
         }) else {
@@ -330,20 +450,21 @@ impl WorkspaceApp {
         let dialog = self.tab_rename_dialog.as_ref()?;
         let target = WorkspaceImeTarget::TabRename;
         let submit_disabled = dialog.draft.trim().is_empty();
-        let input = text_input(
-            &self.tokens,
-            TextInputView {
-                value: dialog.draft.as_str(),
-                placeholder: self.i18n.t("tabbar.rename_tab_placeholder"),
-                focused: true,
-                caret_visible: self.input_caret.visible(),
-                secret: false,
-                selected_all: false,
-                selected_range: self.ime_selected_range_for_target(target, cx),
-                marked_text: self.marked_text_for_target(target, cx),
-            },
-        )
-        .h(px(34.0));
+        let input = self
+            .workspace_text_input(
+                target,
+                TextInputView {
+                    value: dialog.draft.as_str(),
+                    placeholder: self.i18n.t("tabbar.rename_tab_placeholder"),
+                    focused: true,
+                    caret_visible: self.input_caret.visible(),
+                    secret: false,
+                    selected_all: false,
+                    selected_range: self.ime_selected_range_for_target(target, cx),
+                    marked_text: self.marked_text_for_target(target, cx),
+                },
+            )
+            .h(px(34.0));
         let input = self.text_input_with_workspace_ime(
             target,
             input,
@@ -395,7 +516,7 @@ impl WorkspaceApp {
                     )
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .child(self.i18n.t("tabbar.rename_tab_description")),
                     ),
@@ -415,18 +536,22 @@ impl WorkspaceApp {
                     .child(rename_action),
             );
 
-        Some(
-            oxideterm_gpui_ui::modal::dismissible_dialog_backdrop()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _event, window, cx| {
-                        this.cancel_tab_rename(window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .child(oxideterm_gpui_ui::modal::overlay_content_boundary(content))
-                .into_any_element(),
-        )
+        Some(oxideterm_gpui_ui::modal::staged_dialog_overlay(
+            &self.tokens,
+            "tab-rename-dialog",
+            oxideterm_gpui_ui::modal::TauriBackdropRole::Dialog,
+            oxideterm_gpui_ui::modal::staged_overlay_root().on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event, window, cx| {
+                    this.cancel_tab_rename(window, cx);
+                    cx.stop_propagation();
+                }),
+            ),
+            overlay_content_boundary(content),
+            8.0,
+            oxideterm_gpui_ui::motion::MotionDuration::Control,
+            true,
+        ))
     }
 
     pub(in crate::workspace) fn detach_tab_to_window(
@@ -439,6 +564,8 @@ impl WorkspaceApp {
         let Some(tab_index) = self.tab_index_by_id(tab_id, cx) else {
             return;
         };
+        // Capture the rendered width before the tab leaves the main strip.
+        let exiting_visual = self.tab_exit_visual(tab_index, window, cx);
         let Some(tabs::TabDetachTransition {
             mount_id,
             selection,
@@ -451,12 +578,14 @@ impl WorkspaceApp {
         self.apply_main_window_active_tab_change(selection.previous, selection.current, cx);
         let window_registration =
             self.reserve_workspace_window(window_registry::WindowRole::Detached { tab_id });
-        // Capture the source tab before it leaves the live strip. The snapshot
-        // is committed only after native window creation succeeds.
-        let exiting_visual = self.tab_exit_visual(tab_index, cx);
-
         self.sync_active_tab_surface(cx);
-        self.focus_active_pane(window, cx);
+        if self
+            .window_registry
+            .handle_for_role(window_registry::WindowRole::Main)
+            .is_some_and(|main| main.window_id() == window.window_handle().window_id())
+        {
+            self.focus_active_pane(window, cx);
+        }
 
         let session = cx.entity();
         let bounds = window.bounds();
@@ -526,6 +655,7 @@ impl WorkspaceApp {
                     return;
                 }
                 self.sync_ide_surface_mount(tab_id, cx);
+                self.sync_knowledge_cache_visibility(cx);
                 self.sync_host_tools_lifecycle(false, cx);
                 self.bind_remote_desktop_window(tab_id, detached_window_handle, cx);
                 self.resume_remote_desktop_frame_delivery(tab_id, cx);
@@ -592,7 +722,7 @@ impl WorkspaceApp {
             .handle_for_role(window_registry::WindowRole::Main)
             .map(|handle| handle.window_id());
         if let Some(main_window_id) = main_window_id {
-            let transferred = self.ai_entity.update(cx, |ai, cx| {
+            let transferred = self.knowledge_page(cx).update(cx, |ai, cx| {
                 ai.transfer_knowledge_document_dialog_owner(source_window_id, main_window_id, cx)
             });
             if transferred {
@@ -607,12 +737,14 @@ impl WorkspaceApp {
         if let Some(transition) = transition {
             // Close the source shell directly; re-entering its handle from its own event fails.
             self.apply_tab_mount_cleanup(transition.cleanup, Some(current_window), cx);
+            self.reveal_tab_scope(tab_id, cx);
             self.apply_main_window_active_tab_change(
                 transition.selection.previous,
                 transition.selection.current,
                 cx,
             );
             self.detached_tab_return_drag = None;
+            self.split_drop_target = None;
             self.sync_active_tab_surface(cx);
             cx.notify();
         }
@@ -627,7 +759,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.release_settings_select_window(window_id);
-        let dismissed_document_dialog = self.ai_entity.update(cx, |ai, cx| {
+        let dismissed_document_dialog = self.knowledge_page(cx).update(cx, |ai, cx| {
             ai.dismiss_knowledge_document_dialog_for_window(window_id, cx)
         });
         if dismissed_document_dialog {
@@ -640,6 +772,7 @@ impl WorkspaceApp {
         });
         if let Some(transition) = transition {
             self.detached_tab_return_drag = None;
+            self.split_drop_target = None;
             self.finish_tab_removal(transition, None, None, cx);
         }
     }
@@ -649,6 +782,8 @@ impl WorkspaceApp {
         tab_id: TabId,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.tab_host
+            .update(cx, |host, _| host.focus_content_page(tab_id));
         let Some(handle) = self.tab_host.read(cx).detached_window_handle(tab_id) else {
             return false;
         };
@@ -745,34 +880,21 @@ impl WorkspaceApp {
         .detach();
     }
 
-    fn detached_tab_return_visible_index(&self, screen_x: f32, cx: &App) -> Option<usize> {
-        let drop_bounds = self.main_window_tabbar_drop_bounds.as_ref()?;
-        let scroll_x = f32::from(-self.main_window_tabs.scroll_handle.offset().x).max(0.0);
-        let pointer_x = screen_x - f32::from(drop_bounds.origin.x) + scroll_x
-            - self.tokens.metrics.tabbar_leading_offset;
-        let outside_main_tabs = self.tab_host.read(cx).outside_main_tab_ids();
-        let visible_widths = self
-            .tabs(cx)
-            .iter()
-            .filter(|tab| !outside_main_tabs.contains(&tab.id))
-            .map(|tab| self.tab_visual_width(tab))
-            .collect::<Vec<_>>();
-        Some(tab_return_visible_insertion_index(
-            pointer_x,
-            &visible_widths,
-        ))
-    }
-
     pub(in crate::workspace) fn start_detached_tab_return_drag(
         &mut self,
         tab_id: TabId,
+        native_window_move: bool,
         event: &MouseDownEvent,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         let screen_point = Self::detached_window_screen_point(window, event.position);
+        self.main_window_tabs.drag = None;
+        self.split_drop_target = None;
         self.detached_tab_return_drag = Some(DetachedTabReturnDrag {
             tab_id,
+            source_bounds: window.bounds(),
+            native_window_move,
             start_screen_x: f32::from(screen_point.x),
             start_screen_y: f32::from(screen_point.y),
             current_screen_x: f32::from(screen_point.x),
@@ -796,9 +918,21 @@ impl WorkspaceApp {
         if drag.tab_id != tab_id {
             return;
         }
+        if self
+            .tab_host
+            .read(cx)
+            .detached_window_handle(tab_id)
+            .is_some_and(|handle| handle.window_id() == window.window_handle().window_id())
+        {
+            drag.source_bounds = window.bounds();
+        }
 
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.cancel_tab_merge_drag(cx);
+            return;
+        }
         let was_active = drag.active;
-        let previous_placeholder = self.detached_tab_return_placeholder(cx);
+        let previous_placeholder = self.tab_strip_layout(window, cx).return_index();
         drag.current_screen_x = f32::from(screen_point.x);
         drag.current_screen_y = f32::from(screen_point.y);
         let delta_x = drag.current_screen_x - drag.start_screen_x;
@@ -807,7 +941,10 @@ impl WorkspaceApp {
         // so ordinary titlebar clicks do not accidentally dock the tab.
         drag.active = delta_x.hypot(delta_y) > TAB_DRAG_THRESHOLD_PX;
         self.detached_tab_return_drag = Some(drag);
-        let next_placeholder = self.detached_tab_return_placeholder(cx);
+        if drag.active {
+            self.update_detached_split_destination(tab_id, screen_point, cx);
+        }
+        let next_placeholder = self.tab_strip_layout(window, cx).return_index();
         if drag.active != was_active || previous_placeholder != next_placeholder {
             // Repaint only when the pointer crosses an insertion midpoint or
             // enters/leaves the drop strip, not for every native window move.
@@ -823,12 +960,24 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> bool {
         let screen_point = Self::detached_window_screen_point(window, event.position);
+        if let Some(drag) = self.detached_tab_return_drag.as_mut() {
+            drag.current_screen_x = f32::from(screen_point.x);
+            drag.current_screen_y = f32::from(screen_point.y);
+        }
+        let return_index = self.tab_strip_layout(window, cx).return_index();
         let Some(drag) = self.detached_tab_return_drag.take() else {
             return false;
         };
-        if drag.tab_id != tab_id || !drag.active {
+        if drag.tab_id != tab_id
+            || !drag.active
+            || (!drag.native_window_move && drag.source_bounds.contains(&screen_point))
+        {
+            self.split_drop_target = None;
             cx.notify();
             return false;
+        }
+        if self.finish_tab_split_drop(tab_id, screen_point, window, cx) {
+            return true;
         }
         let should_return = self
             .main_window_tabbar_drop_bounds
@@ -836,9 +985,7 @@ impl WorkspaceApp {
             .is_some_and(|bounds| bounds.contains(&screen_point));
         if should_return {
             let handoff_origin = self.detached_tab_return_handoff_origin(screen_point, window);
-            if let Some(visible_index) =
-                self.detached_tab_return_visible_index(f32::from(screen_point.x), cx)
-            {
+            if let Some(visible_index) = return_index {
                 self.move_tab_to_visible_index(tab_id, visible_index, cx);
             }
             self.begin_detached_tab_return_handoff(tab_id, handoff_origin, cx);
@@ -848,28 +995,6 @@ impl WorkspaceApp {
             cx.notify();
             false
         }
-    }
-
-    fn detached_tab_return_drag_screen_point(&self) -> Option<Point<Pixels>> {
-        let drag = self.detached_tab_return_drag?;
-        drag.active
-            .then(|| gpui::point(px(drag.current_screen_x), px(drag.current_screen_y)))
-    }
-
-    pub(super) fn detached_tab_return_placeholder(
-        &self,
-        cx: &App,
-    ) -> Option<DetachedTabReturnPlaceholder> {
-        let drag = self.detached_tab_return_drag?;
-        let screen_point = self.detached_tab_return_drag_screen_point()?;
-        let drop_bounds = self.main_window_tabbar_drop_bounds.as_ref()?;
-        if !drop_bounds.contains(&screen_point) {
-            return None;
-        }
-        Some(DetachedTabReturnPlaceholder {
-            tab_id: drag.tab_id,
-            visible_index: self.detached_tab_return_visible_index(f32::from(screen_point.x), cx)?,
-        })
     }
 
     fn render_tab_window_handoff_surface(
@@ -905,7 +1030,7 @@ impl WorkspaceApp {
             .child(
                 div()
                     .min_w(px(0.0))
-                    .truncate()
+                    .whitespace_nowrap()
                     .text_size(px(self.tokens.metrics.tab_font_size))
                     .text_color(rgb(theme.text))
                     .child(title),
@@ -918,7 +1043,7 @@ impl WorkspaceApp {
                     &self.tokens,
                     oxideterm_gpui_ui::motion::MotionDuration::Overlay,
                 ))
-                .with_easing(oxideterm_gpui_ui::motion::ease_in_out_cubic),
+                .with_easing(oxideterm_gpui_ui::motion::ease_settle),
                 move |surface, progress| {
                     let surface = surface.opacity(1.0 - progress);
                     if !spatial {
@@ -947,7 +1072,7 @@ impl WorkspaceApp {
     ) -> Option<AnyElement> {
         let handoff = self.detached_tab_return_handoff?;
         let tab = self.tab_by_id(handoff.tab_id, cx)?;
-        let tab_index = self.tab_index_by_id(handoff.tab_id, cx)?;
+        let tab_bounds = self.tab_strip_layout(window, cx).bounds(handoff.tab_id)?;
         let window_bounds = window.bounds();
         let origin = TabWindowHandoffRect {
             left: handoff.origin.screen_left - f32::from(window_bounds.origin.x),
@@ -955,23 +1080,14 @@ impl WorkspaceApp {
             width: handoff.origin.width,
             height: handoff.origin.height,
         };
-        let outside_main_tabs = self.tab_host.read(cx).outside_main_tab_ids();
-        let preceding_width = self
-            .tabs(cx)
-            .iter()
-            .take(tab_index)
-            .filter(|candidate| !outside_main_tabs.contains(&candidate.id))
-            .map(|candidate| self.tab_visual_width(candidate))
-            .sum::<f32>();
         let target = TabWindowHandoffRect {
-            left: self.tabbar_left_x() + self.tokens.metrics.tabbar_leading_offset
-                - self.tabbar_effective_scroll_x(window, cx)
-                + preceding_width,
+            left: self.tabbar_left_x() - self.tabbar_effective_scroll_x(window, cx)
+                + tab_bounds.start,
             top: self
                 .main_window_tabbar_drop_bounds
                 .map(|bounds| f32::from(bounds.origin.y - window_bounds.origin.y))
                 .unwrap_or_else(|| self.window_titlebar_height(window)),
-            width: self.tab_visual_width(tab),
+            width: tab_bounds.end - tab_bounds.start,
             height: self.tokens.metrics.tabbar_height,
         };
         Some(self.render_tab_window_handoff_surface(
@@ -1049,7 +1165,6 @@ impl WorkspaceApp {
                     .gap(px(2.0))
                     .child(
                         div()
-                            .truncate()
                             .text_size(px(self.tokens.metrics.tab_font_size))
                             .line_height(px(18.0))
                             .text_color(rgb(theme.text))
@@ -1131,7 +1246,6 @@ impl WorkspaceApp {
                     .gap(px(2.0))
                     .child(
                         div()
-                            .truncate()
                             .text_size(px(self.tokens.metrics.tab_font_size))
                             .line_height(px(18.0))
                             .text_color(rgb(theme.text))
@@ -1183,20 +1297,27 @@ impl WorkspaceApp {
         let renamable = self.tab_by_id(menu.tab_id, cx).is_some_and(|tab| {
             matches!(
                 tab.kind,
-                TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal
+                TabKind::LocalTerminal
+                    | TabKind::SshTerminal
+                    | TabKind::MoshTerminal
+                    | TabKind::Workspace
             )
         });
         let active_tab_id = self.active_tab_id(cx);
-        let can_split_into_active = active_tab_id.is_some_and(|active_tab_id| {
-            terminal_session_kinds_can_merge(
-                self.terminal_tab_active_session_kind(menu.tab_id, cx),
-                self.terminal_tab_active_session_kind(active_tab_id, cx),
-            ) && self
-                .tab_host
-                .read(cx)
-                .can_merge_terminal_tab_as_split(menu.tab_id, active_tab_id)
-        });
+        let can_split_into_active =
+            active_tab_id.is_some_and(|target| self.can_combine_tabs(menu.tab_id, target, cx));
+        let merge_targets = if active_tab_id == Some(menu.tab_id) {
+            self.main_tabs(cx)
+                .filter(|(_, tab)| self.can_combine_tabs(menu.tab_id, tab.id, cx))
+                .map(|(_, tab)| (tab.id, self.tab_display_title(tab)))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         self.tab_by_id(menu.tab_id, cx)?;
+        let is_session_manager = self
+            .tab_by_id(menu.tab_id, cx)
+            .is_some_and(|tab| matches!(tab.kind, TabKind::SessionManager));
         let viewport = window.viewport_size();
         let mut menu_height = if renamable {
             TAB_CONTEXT_MENU_RENAME_HEIGHT
@@ -1206,7 +1327,12 @@ impl WorkspaceApp {
         if can_split_into_active {
             menu_height += TAB_CONTEXT_MENU_SPLIT_HEIGHT;
         }
-        let menu_width = if can_split_into_active {
+        if is_session_manager {
+            menu_height += TAB_CONTEXT_MENU_SWITCH_HEIGHT;
+        }
+        menu_height += merge_targets.len() as f32 * TAB_CONTEXT_MENU_SPLIT_HEIGHT;
+        menu_height = menu_height.min(f32::from(viewport.height) - TAB_CONTEXT_MENU_MARGIN * 2.0);
+        let menu_width = if can_split_into_active || !merge_targets.is_empty() {
             TAB_CONTEXT_MENU_SPLIT_WIDTH
         } else {
             TAB_CONTEXT_MENU_WIDTH
@@ -1222,115 +1348,202 @@ impl WorkspaceApp {
         );
         let detached = self.tab_host.read(cx).is_detached(menu.tab_id);
         let menu_body = context_menu_event_boundary(
-            context_menu_content(&self.tokens)
-                .w(px(menu_width))
-                .when(renamable, |content| {
-                    content.child(
-                        context_menu_item(
+            div().child(
+                context_menu_content(&self.tokens)
+                    .w(px(menu_width))
+                    .id("tab-context-menu-content")
+                    .max_h(px(menu_height))
+                    .overflow_y_scroll()
+                    .when(renamable, |content| {
+                        content.child(
+                            context_menu_item_with_icon(
+                                &self.tokens,
+                                "lucide/pencil.svg",
+                                self.i18n.t("tabbar.rename_tab"),
+                                false,
+                                false,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _event, window, cx| {
+                                    this.begin_tab_rename(menu.tab_id, window, cx);
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        )
+                    })
+                    .when(can_split_into_active, |content| {
+                        content
+                            .child(context_menu_separator(&self.tokens))
+                            .child(
+                                context_menu_item_with_icon(
+                                    &self.tokens,
+                                    "lucide/square-split-horizontal.svg",
+                                    self.i18n.t("tabbar.split_into_active_horizontal"),
+                                    false,
+                                    false,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _event, window, cx| {
+                                        this.merge_tab_into_active_split(
+                                            menu.tab_id,
+                                            SplitDirection::Horizontal,
+                                            window,
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                context_menu_item_with_icon(
+                                    &self.tokens,
+                                    "lucide/square-split-vertical.svg",
+                                    self.i18n.t("tabbar.split_into_active_vertical"),
+                                    false,
+                                    false,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _event, window, cx| {
+                                        this.merge_tab_into_active_split(
+                                            menu.tab_id,
+                                            SplitDirection::Vertical,
+                                            window,
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                            )
+                    })
+                    .children(
+                        merge_targets
+                            .into_iter()
+                            .flat_map(|(target, title)| {
+                                [SplitDirection::Horizontal, SplitDirection::Vertical]
+                                    .into_iter()
+                                    .map(move |direction| (target, title.clone(), direction))
+                            })
+                            .map(|(target, title, direction)| {
+                                let icon_path = match direction {
+                                    SplitDirection::Horizontal => {
+                                        "lucide/square-split-horizontal.svg"
+                                    }
+                                    SplitDirection::Vertical => "lucide/square-split-vertical.svg",
+                                };
+                                context_menu_item_with_icon(
+                                    &self.tokens,
+                                    icon_path,
+                                    self.i18n_replace(
+                                        match direction {
+                                            SplitDirection::Horizontal => {
+                                                "tabbar.merge_into_horizontal"
+                                            }
+                                            SplitDirection::Vertical => {
+                                                "tabbar.merge_into_vertical"
+                                            }
+                                        },
+                                        &[("title", title)],
+                                    ),
+                                    false,
+                                    false,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.combine_tabs(
+                                            menu.tab_id,
+                                            target,
+                                            direction,
+                                            window,
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                            }),
+                    )
+                    .child(
+                        context_menu_item_with_icon(
                             &self.tokens,
-                            self.i18n.t("tabbar.rename_tab"),
-                            ContextMenuItemKind::Plain,
+                            if detached {
+                                "lucide/arrow-left-right.svg"
+                            } else {
+                                "lucide/external-link.svg"
+                            },
+                            if detached {
+                                self.i18n.t("tabbar.return_to_main_window")
+                            } else {
+                                self.i18n.t("tabbar.detach_to_window")
+                            },
                             false,
                             false,
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _event, window, cx| {
-                                this.begin_tab_rename(menu.tab_id, window, cx);
+                                this.close_tab_context_menu();
+                                if detached {
+                                    this.return_detached_tab_to_main(menu.tab_id, window, cx);
+                                } else {
+                                    this.detach_tab_to_window(menu.tab_id, None, window, cx);
+                                }
                                 cx.stop_propagation();
                             }),
                         ),
                     )
-                })
-                .when(can_split_into_active, |content| {
-                    content
-                        .child(context_menu_separator(&self.tokens))
-                        .child(
-                            context_menu_item(
+                    .when(is_session_manager, |content| {
+                        content.child(
+                            context_menu_item_with_icon(
                                 &self.tokens,
-                                self.i18n.t("tabbar.split_into_active_horizontal"),
-                                ContextMenuItemKind::Plain,
+                                "lucide/panel-left.svg",
+                                self.i18n.t("tabbar.switch_to_sidebar"),
                                 false,
                                 false,
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _event, window, cx| {
-                                    this.merge_terminal_tab_into_active_split(
-                                        menu.tab_id,
-                                        SplitDirection::Horizontal,
-                                        window,
-                                        cx,
-                                    );
+                                    this.close_tab_context_menu();
+                                    // Closing the tab parks the sidebar on Active
+                                    // Sessions (finish_tab_removal); mark the handoff
+                                    // so the panel stays on the session manager and
+                                    // the sidebar form takes over without a flip.
+                                    this.session_manager_handoff_to_sidebar = true;
+                                    this.request_close_tab_by_id(menu.tab_id, window, cx);
+                                    this.session_manager_handoff_to_sidebar = false;
+                                    // The panel may have been on another section when
+                                    // the handoff started; the sidebar form must be
+                                    // the visible surface afterwards.
+                                    if this.active_sidebar_section != SidebarSection::Connections {
+                                        this.set_sidebar_section(SidebarSection::Connections, cx);
+                                    }
                                     cx.stop_propagation();
                                 }),
                             ),
                         )
-                        .child(
-                            context_menu_item(
-                                &self.tokens,
-                                self.i18n.t("tabbar.split_into_active_vertical"),
-                                ContextMenuItemKind::Plain,
-                                false,
-                                false,
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _event, window, cx| {
-                                    this.merge_terminal_tab_into_active_split(
-                                        menu.tab_id,
-                                        SplitDirection::Vertical,
-                                        window,
-                                        cx,
-                                    );
-                                    cx.stop_propagation();
-                                }),
-                            ),
+                    })
+                    .child(context_menu_separator(&self.tokens))
+                    .child(
+                        context_menu_item_with_icon(
+                            &self.tokens,
+                            "lucide/x.svg",
+                            self.i18n.t("tabbar.close_tab"),
+                            true,
+                            false,
                         )
-                })
-                .child(
-                    context_menu_item(
-                        &self.tokens,
-                        if detached {
-                            self.i18n.t("tabbar.return_to_main_window")
-                        } else {
-                            self.i18n.t("tabbar.detach_to_window")
-                        },
-                        ContextMenuItemKind::Plain,
-                        false,
-                        false,
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _event, window, cx| {
-                            this.close_tab_context_menu();
-                            if detached {
-                                this.return_detached_tab_to_main(menu.tab_id, window, cx);
-                            } else {
-                                this.detach_tab_to_window(menu.tab_id, None, window, cx);
-                            }
-                            cx.stop_propagation();
-                        }),
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event, window, cx| {
+                                this.close_tab_context_menu();
+                                this.request_close_tab_by_id(menu.tab_id, window, cx);
+                                cx.stop_propagation();
+                            }),
+                        ),
                     ),
-                )
-                .child(context_menu_separator(&self.tokens))
-                .child(
-                    context_menu_item(
-                        &self.tokens,
-                        self.i18n.t("tabbar.close_tab"),
-                        ContextMenuItemKind::Plain,
-                        false,
-                        false,
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _event, window, cx| {
-                            this.close_tab_context_menu();
-                            this.close_tab_by_id(menu.tab_id, window, cx);
-                            cx.stop_propagation();
-                        }),
-                    ),
-                ),
+            ),
         );
         let menu_body = overlay_content_boundary(menu_body);
 
@@ -1341,7 +1554,13 @@ impl WorkspaceApp {
                         .anchor(Corner::TopLeft)
                         .position(gpui::point(px(placement.x), px(placement.y)))
                         .position_mode(AnchoredPositionMode::Window)
-                        .child(menu_body),
+                        .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                            &self.tokens,
+                            ("tab-context-menu-motion", menu.tab_id.0),
+                            div().child(menu_body),
+                            -4.0,
+                            gpui::point(0.0, 0.0),
+                        )),
                 )
                 .with_priority(oxideterm_gpui_ui::modal::TAURI_POPOVER_LAYER_PRIORITY),
                 cx,
@@ -1358,6 +1577,8 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.advance_theme_transition(window, cx);
+        self.sync_terminal_render_caches(cx);
         let active_ime_target =
             self.active_ime_target_for_window(window.window_handle().window_id(), cx);
         self.workspace_input.update(cx, |input, cx| {
@@ -1374,7 +1595,7 @@ impl WorkspaceApp {
             );
         }
         // Release TabHost's read guard before rendering without cloning the
-        // complete Tab; the pane tree is bounded to four panes.
+        // complete Tab; the pane tree is bounded by MAX_PANES_PER_TAB.
         let Some((title, tab_kind, root_pane)) = self.tab_by_id(tab_id, cx).map(|tab| {
             (
                 self.tab_display_title(tab),
@@ -1387,7 +1608,7 @@ impl WorkspaceApp {
         window.set_window_title(&SharedString::from(title.clone()));
 
         let content =
-            self.render_detached_tab_content(tab_id, &tab_kind, root_pane.as_ref(), window, cx);
+            self.render_tab_content_for_id(tab_id, &tab_kind, root_pane.as_ref(), window, cx);
         let content = self.wrap_content_background(
             window_background,
             content,
@@ -1396,27 +1617,31 @@ impl WorkspaceApp {
             cx,
         );
         let has_background_image = self.background_surface_active(tab_background_key(&tab_kind));
-        let titlebar_visible = self.window_titlebar_visible(window);
+        let window_background_layer =
+            self.render_workspace_window_background(window_background, window, cx);
+        let has_window_background = window_background_layer.is_some();
 
         let window_content = div()
             .size_full()
             .relative()
             .flex()
             .flex_col()
-            .bg(oxideterm_gpui_ui::color_for_background(
-                self.tokens.ui.bg,
-                has_background_image,
-                0xd9,
-            ))
-            .when(titlebar_visible, |root| {
-                root.child(self.render_detached_tab_title_bar(
-                    tab_id,
-                    title.clone(),
+            // Tab surfaces own their tint above a window-scoped image, just as in the main window.
+            .when(!has_window_background, |root| {
+                root.bg(oxideterm_gpui_ui::color_for_background(
+                    self.tokens.ui.bg,
                     has_background_image,
-                    window,
-                    cx,
+                    0xd9,
                 ))
             })
+            // Returning a detached tab is a workspace action and remains available in fullscreen.
+            .child(self.render_detached_tab_title_bar(
+                tab_id,
+                title.clone(),
+                has_background_image,
+                window,
+                cx,
+            ))
             .child(div().flex_1().min_h(px(0.0)).child(content))
             .when_some(
                 self.render_detached_tab_return_drag_preview(tab_id, window, cx),
@@ -1457,32 +1682,32 @@ impl WorkspaceApp {
         let settings_select_overlay = self.render_settings_select_overlay(window, cx);
 
         // Keep the native window base opaque while its workspace content fades in.
-        div()
-            .size_full()
-            .relative()
-            .track_focus(&self.focus_handle)
-            .bg(oxideterm_gpui_ui::color_for_background(
-                self.tokens.ui.bg,
-                has_background_image,
-                0xd9,
-            ))
-            .child(window_content)
-            .when_some(entry_handoff, |root, handoff| root.child(handoff))
-            // Detached tabs use their own native window root as the modal portal.
-            .children(tab_window_modals)
-            .when(self.mermaid_zoom.is_some(), |root| {
-                root.child(self.render_mermaid_zoom_modal(window, cx))
-            })
-            .when_some(settings_select_overlay, |root, overlay| root.child(overlay))
-            .child(WorkspaceImeElement::new(
-                cx.entity(),
-                self.focus_handle.clone(),
-                window.window_handle().window_id(),
-            ))
-            .into_any_element()
+        detached_tab_window_root(
+            rgb(self.tokens.ui.bg),
+            window_background_layer,
+            window_content,
+        )
+        .track_focus(&self.focus_handle)
+        .when_some(entry_handoff, |root, handoff| root.child(handoff))
+        // Detached tabs use their own native window root as the modal portal.
+        .children(tab_window_modals)
+        .when(self.mermaid_zoom.is_some(), |root| {
+            root.child(self.render_mermaid_zoom_modal(window, cx))
+        })
+        .when_some(settings_select_overlay, |root, overlay| root.child(overlay))
+        .when_some(
+            self.render_native_plugin_select_overlay(window, cx),
+            |root, overlay| root.child(overlay),
+        )
+        .child(WorkspaceImeElement::new(
+            cx.entity(),
+            self.focus_handle.clone(),
+            window.window_handle().window_id(),
+        ))
+        .into_any_element()
     }
 
-    fn render_detached_tab_content(
+    pub(in crate::workspace) fn render_tab_content_for_id(
         &mut self,
         tab_id: TabId,
         kind: &TabKind,
@@ -1491,7 +1716,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match detached_tab_surface_route(tab_id, kind) {
-            DetachedTabSurfaceRoute::Settings => return self.render_settings_surface(cx),
+            DetachedTabSurfaceRoute::Settings => return self.render_settings_surface(),
             DetachedTabSurfaceRoute::Ide(tab_id) => {
                 return self.render_ide_surface_for_tab(tab_id, cx);
             }
@@ -1502,17 +1727,13 @@ impl WorkspaceApp {
                 return self.render_forwards_surface_for_tab(tab_id, window, cx);
             }
             DetachedTabSurfaceRoute::Knowledge(_tab_id) => {
-                return self.render_knowledge_workspace_surface(
-                    KnowledgeWorkspaceLayout::DetachedWindow,
-                    window,
-                    cx,
-                );
+                return self.render_knowledge_workspace_surface();
             }
             DetachedTabSurfaceRoute::Other => {}
         }
         match (kind, root_pane) {
             (TabKind::FileManager, _) => self.render_file_manager_surface(window, cx),
-            (TabKind::Graphics, _) => self.render_graphics_surface(window, cx),
+            (TabKind::Graphics, _) => self.render_graphics_surface(),
             (TabKind::Runtime, _) => self.render_connection_runtime_surface(cx),
             (TabKind::ConnectionPool, _) => {
                 // Detached windows can outlive the UI route that created them.
@@ -1529,9 +1750,11 @@ impl WorkspaceApp {
             (TabKind::Plugin { plugin_id, tab_id }, _) => {
                 self.render_native_plugin_tab_surface(plugin_id, tab_id, cx)
             }
-            (TabKind::CloudSync, _) => self.render_cloud_sync_surface(cx),
+            (TabKind::CloudSync, _) => self.render_cloud_sync_surface(),
             (TabKind::RemoteDesktop, _) => self.render_remote_desktop_surface(tab_id, window, cx),
-            (_, Some(root_pane)) => self.render_detached_terminal_surface(tab_id, root_pane, cx),
+            (_, Some(root_pane)) => {
+                self.render_detached_terminal_surface(tab_id, root_pane, window, cx)
+            }
             _ => self.render_empty_workspace(f32::from(window.viewport_size().width), cx),
         }
     }
@@ -1547,8 +1770,10 @@ impl WorkspaceApp {
         let theme = self.tokens.ui;
         let button_layout = sidebar::client_titlebar_button_layout(cx);
         let supported_controls = window.window_controls();
+        let show_window_controls = self.window_titlebar_controls_visible(window);
         div()
             .h(px(self.tokens.metrics.titlebar_height))
+            .flex_none()
             .w_full()
             .flex()
             .items_center()
@@ -1561,10 +1786,15 @@ impl WorkspaceApp {
             ))
             // Linux controls must begin at the configured edge; keep the
             // existing traffic-light/title inset on the other desktop shells.
-            .when(!cfg!(target_os = "linux"), |bar| bar.pl(px(72.0)))
+            .when(!cfg!(target_os = "linux") && show_window_controls, |bar| {
+                bar.pl(px(72.0))
+            })
+            .when(!show_window_controls, |bar| {
+                bar.pl(px(self.tokens.spacing.three))
+            })
             .text_size(px(self.tokens.metrics.titlebar_label_font_size))
             .text_color(rgb(theme.text))
-            .when(cfg!(target_os = "linux"), |bar| {
+            .when(cfg!(target_os = "linux") && show_window_controls, |bar| {
                 bar.child(self.render_client_titlebar_controls(
                     button_layout.left,
                     supported_controls,
@@ -1574,6 +1804,15 @@ impl WorkspaceApp {
                     cx,
                 ))
             })
+            .child(self.terminal_sync_action_button(
+                self.i18n.t("tabbar.drag_to_dock"),
+                true,
+                move |this, event, window, cx| {
+                    this.start_detached_tab_return_drag(tab_id, false, event, window, cx);
+                    cx.stop_propagation();
+                },
+                cx,
+            ))
             .child(
                 div()
                     .id(("detached-tab-title-drag", tab_id.0))
@@ -1585,35 +1824,45 @@ impl WorkspaceApp {
                     .occlude()
                     // Windows moves client-decorated windows through native
                     // HTCAPTION handling; consuming mouse-down in GPUI blocks it.
-                    .when(cfg!(target_os = "windows"), |region| {
-                        region.window_control_area(gpui::WindowControlArea::Drag)
-                    })
-                    .when(!cfg!(target_os = "windows"), |region| {
-                        region
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                    if sidebar::handle_window_drag_mouse_down(event, window) {
+                    .when(
+                        cfg!(target_os = "windows") && show_window_controls,
+                        |region| region.window_control_area(gpui::WindowControlArea::Drag),
+                    )
+                    .when(
+                        !cfg!(target_os = "windows") && show_window_controls,
+                        |region| {
+                            region
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                        if sidebar::handle_window_drag_mouse_down(event, window) {
+                                            cx.stop_propagation();
+                                            return;
+                                        }
+                                        this.start_detached_tab_return_drag(
+                                            tab_id, true, event, window, cx,
+                                        );
                                         cx.stop_propagation();
-                                        return;
-                                    }
-                                    this.start_detached_tab_return_drag(tab_id, event, window, cx);
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .on_mouse_move(cx.listener(
-                                move |this, event: &MouseMoveEvent, window, cx| {
-                                    this.update_detached_tab_return_drag(tab_id, event, window, cx);
-                                },
-                            ))
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener(move |this, event: &MouseUpEvent, window, cx| {
-                                    this.finish_detached_tab_return_drag(tab_id, event, window, cx);
-                                    cx.stop_propagation();
-                                }),
-                            )
-                    })
+                                    }),
+                                )
+                                .on_mouse_move(cx.listener(
+                                    move |this, event: &MouseMoveEvent, window, cx| {
+                                        this.update_detached_tab_return_drag(
+                                            tab_id, event, window, cx,
+                                        );
+                                    },
+                                ))
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                                        this.finish_detached_tab_return_drag(
+                                            tab_id, event, window, cx,
+                                        );
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                        },
+                    )
                     .child(div().min_w(px(0.0)).truncate().child(title)),
             )
             .child(
@@ -1642,7 +1891,7 @@ impl WorkspaceApp {
                     ),
             )
             .when(
-                cfg!(any(target_os = "windows", target_os = "linux")),
+                cfg!(any(target_os = "windows", target_os = "linux")) && show_window_controls,
                 |bar| {
                     bar.child(self.render_detached_client_titlebar_controls(
                         button_layout.right,
@@ -1653,7 +1902,7 @@ impl WorkspaceApp {
                 },
             )
             .when(
-                cfg!(target_os = "linux") && supported_controls.window_menu,
+                cfg!(target_os = "linux") && show_window_controls && supported_controls.window_menu,
                 |bar| {
                     bar.on_mouse_down(MouseButton::Right, |event, window, cx| {
                         window.show_window_menu(event.position);
@@ -1720,14 +1969,61 @@ impl WorkspaceApp {
 mod tests {
     use super::*;
 
-    #[test]
-    fn return_insertion_index_follows_the_pointer_between_tab_midpoints() {
-        let widths = [100.0, 160.0, 120.0];
+    struct BackgroundWindow {
+        background: Entity<Option<&'static str>>,
+        _observation: Subscription,
+    }
 
-        assert_eq!(tab_return_visible_insertion_index(0.0, &widths), 0);
-        assert_eq!(tab_return_visible_insertion_index(80.0, &widths), 1);
-        assert_eq!(tab_return_visible_insertion_index(200.0, &widths), 2);
-        assert_eq!(tab_return_visible_insertion_index(500.0, &widths), 3);
+    impl Render for BackgroundWindow {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let background = self.background.read(cx).map(|name| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .debug_selector(move || name.into())
+                    .into_any_element()
+            });
+            detached_tab_window_root(
+                rgb(0x101010),
+                background,
+                div()
+                    .size_full()
+                    .debug_selector(|| "tab-content".into())
+                    .into_any_element(),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn detached_window_background_changes_and_clears_across_windows(cx: &mut gpui::TestAppContext) {
+        let background = cx.new(|_| Some("first-background"));
+        let mut windows = Vec::new();
+        for _ in 0..2 {
+            let source = background.clone();
+            let window = cx.add_window(move |_, cx| BackgroundWindow {
+                _observation: window_shell::observe_window_session(&source, cx),
+                background: source,
+            });
+            windows.push(gpui::VisualTestContext::from_window(window.into(), cx));
+        }
+        for selected in [Some("first-background"), Some("second-background"), None] {
+            background.update(cx, |background, cx| {
+                *background = selected;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            for window in &mut windows {
+                let content = window.debug_bounds("tab-content").unwrap();
+                for name in ["first-background", "second-background"] {
+                    assert_eq!(
+                        window.debug_bounds(name),
+                        (selected == Some(name)).then_some(content)
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -1750,27 +2046,5 @@ mod tests {
             detached_tab_surface_route(tab_id, &TabKind::Forwards),
             DetachedTabSurfaceRoute::Forwards(tab_id)
         );
-    }
-
-    #[test]
-    fn existing_terminal_merge_requires_matching_transport_kinds() {
-        use oxideterm_terminal::TerminalSessionKind;
-
-        assert!(terminal_session_kinds_can_merge(
-            Some(TerminalSessionKind::Serial),
-            Some(TerminalSessionKind::Serial),
-        ));
-        assert!(terminal_session_kinds_can_merge(
-            Some(TerminalSessionKind::SshPty),
-            Some(TerminalSessionKind::SshPty),
-        ));
-        assert!(!terminal_session_kinds_can_merge(
-            Some(TerminalSessionKind::Serial),
-            Some(TerminalSessionKind::LocalPty),
-        ));
-        assert!(!terminal_session_kinds_can_merge(
-            None,
-            Some(TerminalSessionKind::Serial),
-        ));
     }
 }

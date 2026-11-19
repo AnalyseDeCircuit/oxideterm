@@ -11,6 +11,7 @@ const EVENT_BYTES: usize = 1024 * 1024;
 
 struct Control {
     boundary: u64,
+    wait_for_output: bool,
     bytes: usize,
     apply: Box<dyn FnOnce(&mut SshPtyCore) -> Result<()> + Send>,
 }
@@ -22,6 +23,8 @@ struct Controls {
 }
 
 struct Status {
+    shell_owned: Option<tokio::sync::watch::Receiver<bool>>,
+    audit: Option<oxideterm_audit::AuditContext>,
     title: Option<String>,
     lifecycle: TerminalLifecycle,
     interactive: bool,
@@ -41,6 +44,7 @@ struct Shared {
     events: Mutex<Vec<TerminalEvent>>,
     event_bytes: std::sync::atomic::AtomicUsize,
     status: Mutex<Status>,
+    tmux_display: Arc<crate::tmux::TmuxDisplay>,
     ready_trzsz: Mutex<VecDeque<TrzszTransfer>>,
     wake: crate::activity::TerminalActivitySender,
     ui: crate::activity::TerminalActivitySender,
@@ -104,12 +108,32 @@ impl SshPtySession {
         ))
     }
 
+    pub(crate) fn new_with_audit(
+        config: SshSessionConfig,
+        audit: Option<oxideterm_audit::AuditContext>,
+        cols: usize,
+        rows: usize,
+        graphics: GraphicsOptions,
+        encoding: TerminalEncoding,
+        scrollback: usize,
+        initial_palette: TerminalPalette,
+    ) -> Self {
+        let mut core =
+            SshPtyCore::new_with_audit(config, audit, cols, rows, graphics, encoding, scrollback);
+        // Initialize before the parser worker can publish a default-colored frame.
+        // Later palette changes remain queued to avoid blocking the UI on parsing.
+        core.set_palette(initial_palette);
+        Self::from_core(core)
+    }
+
     fn from_core(core: SshPtyCore) -> Self {
         reap_workers();
         let runtime = core.runtime.clone();
         let (ui, activity) = crate::activity::terminal_activity_channel();
         let wake_rx = core.activity_receiver();
         let status = Status {
+            shell_owned: None,
+            audit: core.audit_context(),
             title: core.title(),
             lifecycle: core.lifecycle(),
             interactive: core.is_interactive(),
@@ -118,6 +142,7 @@ impl SshPtySession {
         };
         let shared = Arc::new(Shared {
             wake: core.activity.clone(),
+            tmux_display: core.parser_state.tmux_display.clone(),
             core: FairMutex::new(core),
             controls: Default::default(),
             cancelled: AtomicBool::new(false),
@@ -204,6 +229,34 @@ impl SshPtySession {
         bytes: usize,
         apply: impl FnOnce(&mut SshPtyCore) -> Result<()> + Send + 'static,
     ) -> Result<()> {
+        self.enqueue_request(bytes, true, apply)
+    }
+
+    fn enqueue_input(
+        &self,
+        bytes: usize,
+        apply: impl FnOnce(&mut SshPtyCore) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        if self
+            .shared
+            .status
+            .lock()
+            .expect("SSH parser status")
+            .shell_owned
+            .as_ref()
+            .is_some_and(|released| !*released.borrow())
+        {
+            anyhow::bail!("Terminal channel is owned by an IDE");
+        }
+        self.enqueue_request(bytes, false, apply)
+    }
+
+    fn enqueue_request(
+        &self,
+        bytes: usize,
+        wait_for_output: bool,
+        apply: impl FnOnce(&mut SshPtyCore) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
         if self.shared.cancelled.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -232,6 +285,7 @@ impl SshPtySession {
             .map_or(0, |boundary| boundary.capture());
         controls.queue.push_back(Control {
             boundary,
+            wait_for_output,
             bytes,
             apply: Box::new(apply),
         });
@@ -340,13 +394,38 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                 shared.failed.store(true, Ordering::Release);
             }
             let events_full = shared.event_bytes.load(Ordering::Acquire) >= EVENT_BYTES;
+            let recording_ready = core.parser_state.flush_recording();
+            if (events_full || !recording_ready) && core.parser_state.pending_writes.is_empty() {
+                // Input acts on the currently displayed terminal state. It must
+                // still allow Ctrl-C while persistence or UI consumption pauses.
+                let input = if control
+                    .as_ref()
+                    .is_some_and(|(next, _)| !next.wait_for_output)
+                {
+                    control.take().map(|(next, _)| next)
+                } else {
+                    let mut queue = shared.controls.lock().expect("SSH parser controls");
+                    let index = queue.queue.iter().position(|next| !next.wait_for_output);
+                    index
+                        .and_then(|index| queue.queue.remove(index))
+                        .inspect(|next| {
+                            queue.bytes -= next.bytes;
+                        })
+                };
+                if let Some(input) = input {
+                    if (input.apply)(&mut core).is_err() {
+                        shared.failed.store(true, Ordering::Release);
+                    }
+                    progress = true;
+                }
+            }
             if !core.parser_state.pending_writes.is_empty() {
                 wait_writer = core
                     .parser_state
                     .command_tx
                     .clone()
                     .zip(core.runtime.clone());
-            } else if !events_full && !core.parser_state.transfer_input_full() {
+            } else if !events_full && recording_ready && !core.parser_state.transfer_input_full() {
                 if control.as_ref().is_some_and(|(_, boundary)| {
                     core.consumed_sequence >= *boundary || !core.lifecycle.is_running()
                 }) {
@@ -436,6 +515,7 @@ fn finish_worker(shared: &Shared) {
         }
         core.parser_state.interrupt_trzsz_transfer();
         core.parser_state.interrupt_modem_transfer();
+        core.parser_state.interrupt_recording();
         core.output_queue.clear();
         core.output_queue_bytes = 0;
         core.parser_state.retire_transport();
@@ -520,10 +600,14 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) {
         }
         status.lifecycle = core.lifecycle();
         status.interactive = core.is_interactive();
+        if !core.parser_state.shell_channel_active() {
+            status.shell_owned = None;
+        }
         status.mode = core.mode();
         if core.handle.is_none() {
             status.connection = None;
         } else if status.connection.is_none() {
+            status.audit = core.audit_context();
             status.connection = core.ssh_connection_handle();
         }
     }
@@ -565,6 +649,16 @@ fn event_bytes(event: &TerminalEvent) -> usize {
             crate::TerminalCommandMarkEvent::Created(mark)
             | crate::TerminalCommandMarkEvent::Closed(mark),
         ) => mark.command_id.capacity() + mark.command.as_ref().map_or(0, String::capacity),
+        TerminalEvent::CommandMark(crate::TerminalCommandMarkEvent::Reflowed { marks, .. }) => {
+            marks.capacity() * std::mem::size_of::<crate::TerminalCommandMark>()
+                + marks
+                    .iter()
+                    .map(|mark| {
+                        mark.command_id.capacity()
+                            + mark.command.as_ref().map_or(0, String::capacity)
+                    })
+                    .sum::<usize>()
+        }
         TerminalEvent::TriggerMatched(event) => event.retained_bytes(),
         // Prompt text is bounded by its scanner, and the remaining variants
         // carry fixed metadata or shared protocol handles.
@@ -590,6 +684,31 @@ fn event_bytes(event: &TerminalEvent) -> usize {
 }
 
 impl TerminalSessionBackend for SshPtySession {
+    fn reconnect_ssh(&mut self, config: SshSessionConfig) -> Result<()> {
+        let shared = Arc::downgrade(&self.shared);
+        self.enqueue(0, move |core| {
+            core.reconnect(config)?;
+            if let Some(shared) = shared.upgrade() {
+                // Output sequence numbers start over for the new channel. Queued UI controls
+                // must not wait for an output boundary belonging to the preceding shell.
+                shared
+                    .output_boundary
+                    .lock()
+                    .expect("SSH output boundary")
+                    .take();
+                shared
+                    .output_cancel
+                    .lock()
+                    .expect("SSH output cancellation")
+                    .take();
+                for control in &mut shared.controls.lock().expect("SSH parser controls").queue {
+                    control.boundary = 0;
+                }
+            }
+            Ok(())
+        })
+    }
+
     fn kind(&self) -> TerminalSessionKind {
         self.shared.core.lock().kind()
     }
@@ -623,33 +742,97 @@ impl TerminalSessionBackend for SshPtySession {
         None
     }
 
+    fn shell_channel_owned(&self) -> bool {
+        self.shared
+            .status
+            .lock()
+            .expect("SSH parser status")
+            .shell_owned
+            .as_ref()
+            .is_some_and(|released| !*released.borrow())
+    }
+
+    fn acquire_shell_channel(&mut self) -> Result<crate::ShellChannelAcquisition> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let owner = Arc::downgrade(&self.shared);
+        self.enqueue(0, move |core| {
+            let mut result = core.parser_state.acquire_shell_channel();
+            if let Ok(channel) = &mut result {
+                if let Some(shared) = owner.upgrade() {
+                    // Input gating and startup completion observe the same exact lease release.
+                    shared.status.lock().expect("SSH parser status").shell_owned =
+                        Some(channel.release_receiver());
+                }
+                channel.set_audit_context(core.audit_context());
+                let released_owner = owner.clone();
+                channel.set_release_handler(Arc::new(move || {
+                    if let Some(shared) = released_owner.upgrade() {
+                        // An unused lease can be released without any transport output.
+                        // Wake the parser to publish its new input ownership immediately.
+                        shared.wake.notify();
+                        shared.ui.notify();
+                    }
+                }));
+                channel.set_failure_handler(Arc::new(move || {
+                    if let Some(shared) = owner.upgrade() {
+                        // Cancellation bypasses the bounded input queue, so a failed
+                        // upload cannot leave an unrecovered PTY alive behind queued data.
+                        shared.cancelled.store(true, Ordering::Release);
+                        if let Some(cancel) = shared
+                            .output_cancel
+                            .lock()
+                            .expect("SSH output cancellation")
+                            .as_ref()
+                        {
+                            cancel.cancel();
+                        }
+                        shared.wake.notify();
+                        shared.ui.notify();
+                    }
+                }));
+            }
+            let _ = tx.send(result);
+            Ok(())
+        })?;
+        Ok(rx)
+    }
+
     fn write_input(&mut self, bytes: &[u8]) -> Result<()> {
         let bytes = Zeroizing::new(bytes.to_vec());
         let cost = bytes.len();
-        self.enqueue(cost, move |core| core.write_input(&bytes))
+        self.enqueue_input(cost, move |core| core.write_input(&bytes))
     }
 
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
         let bytes = Zeroizing::new(bytes.to_vec());
         let cost = bytes.len();
-        self.enqueue(cost, move |core| core.write_protocol_bytes(&bytes))
+        self.enqueue_input(cost, move |core| core.write_protocol_bytes(&bytes))
     }
 
     fn write_text(&mut self, text: &str) -> Result<()> {
         let text = Zeroizing::new(text.to_string());
         let cost = text.len();
-        self.enqueue(cost, move |core| core.write_text(&text))
+        self.enqueue_input(cost, move |core| core.write_text(&text))
     }
 
     fn paste_text(&mut self, text: &str) -> Result<()> {
         let text = Zeroizing::new(text.to_string());
         let cost = text.len();
-        self.enqueue(cost, move |core| core.paste_text(&text))
+        self.enqueue_input(cost, move |core| core.paste_text(&text))
     }
 
     fn set_encoding(&mut self, encoding: TerminalEncoding) {
         self.enqueue_control(0, move |core| {
             core.set_encoding(encoding);
+            Ok(())
+        });
+    }
+
+    fn set_palette(&mut self, palette: TerminalPalette) {
+        // The worker publishes damage and wakes the UI after applying the palette;
+        // the UI must remain free to draw its previous snapshot while parsing is busy.
+        self.enqueue_control(0, move |core| {
+            core.set_palette(palette);
             Ok(())
         });
     }
@@ -753,10 +936,15 @@ impl TerminalSessionBackend for SshPtySession {
     }
 
     fn tmux_state(&self) -> Option<crate::TmuxUiState> {
-        self.shared.core.lock().tmux_state()
+        // Drawing a deferred snapshot must not wait for the parser's core lock.
+        self.shared.tmux_display.ui_state()
     }
 
-    fn tmux_action(&mut self, action: crate::TmuxAction) -> Result<bool> {
+    fn tmux_action(
+        &mut self,
+        action: crate::TmuxAction,
+        audit: oxideterm_audit::AuditOperation,
+    ) -> Result<bool> {
         let cost = match &action {
             crate::TmuxAction::RunCommand(text)
             | crate::TmuxAction::RenameSession { name: text, .. }
@@ -764,11 +952,19 @@ impl TerminalSessionBackend for SshPtySession {
             _ => 0,
         };
         if self.shared.core.lock().tmux_state().is_none() {
+            audit.finish(
+                oxideterm_audit::AuditOutcome::Unchanged,
+                oxideterm_audit::AuditEvidence::Dispatch,
+                None,
+                None,
+            );
             return Ok(false);
         }
         let action = Zeroizing::new(action);
         self.enqueue(cost, move |core| {
-            core.parser_state.tmux_action_ref(&action).map(|_| ())
+            core.parser_state
+                .tmux_action_ref(&action, audit)
+                .map(|_| ())
         })?;
         Ok(true)
     }
@@ -864,6 +1060,19 @@ impl TerminalSessionBackend for SshPtySession {
         self.shared.core.lock().command_output_text(mark)
     }
 
+    fn history_capture(
+        &self,
+        alternate: bool,
+        screen: bool,
+        previous: Option<&crate::TerminalHistoryStamp>,
+        byte_limit: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<crate::TerminalHistoryCapture, crate::TerminalHistoryError> {
+        self.shared
+            .core
+            .lock()
+            .history_capture(alternate, screen, previous, byte_limit, cancelled)
+    }
     fn buffer_text(&self) -> String {
         self.shared.core.lock().buffer_text()
     }
@@ -872,23 +1081,41 @@ impl TerminalSessionBackend for SshPtySession {
         self.shared.core.lock().snapshot()
     }
 
+    fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
+        self.shared.core.lock().snapshot_consuming_damage()
+    }
+
     fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
         self.shared.core.lock().snapshot_incremental(previous)
     }
 
-    fn snapshot_with_display_offset(&self, display_offset: usize, rows: usize) -> TerminalSnapshot {
+    fn snapshot_with_display_offset(
+        &self,
+        display_offset: usize,
+        rows: usize,
+        previous: Option<&TerminalSnapshot>,
+    ) -> TerminalSnapshot {
         self.shared
             .core
             .lock()
-            .snapshot_with_display_offset(display_offset, rows)
+            .snapshot_with_display_offset(display_offset, rows, previous)
     }
 
     fn terminate_active_task(&mut self) -> Result<()> {
-        self.enqueue(0, move |core| core.terminate_active_task())
+        self.enqueue_input(0, move |core| core.terminate_active_task())
     }
 
     fn kill_active_task(&mut self) -> Result<()> {
-        self.enqueue(0, move |core| core.kill_active_task())
+        self.enqueue_input(0, move |core| core.kill_active_task())
+    }
+
+    fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        self.shared
+            .status
+            .lock()
+            .expect("SSH parser status")
+            .audit
+            .clone()
     }
 
     fn ssh_connection_handle(&self) -> Option<SshConnectionHandle> {

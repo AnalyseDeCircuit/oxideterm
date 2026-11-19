@@ -1,3 +1,9 @@
+const SYNC_BEGIN: &[u8] = b"\x1b[?2026h";
+const SYNC_END: &[u8] = b"\x1b[?2026l";
+// Match the ANSI processor's bounded synchronized-update window.
+const SYNC_LIMIT: usize = 0x20_0000;
+const SYNC_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(150);
+
 struct PlacementOptions {
     move_cursor: bool,
     cols: Option<usize>,
@@ -9,46 +15,22 @@ struct PlacementOptions {
     z_index: i32,
 }
 
-enum KittyDecodeResult {
-    Image {
-        image: TerminalImageData,
-        placement: Option<TerminalImagePlacement>,
-        advance: Vec<u8>,
-    },
-    ImageUpdated {
-        image: TerminalImageData,
-    },
-    Placement {
-        placement: TerminalImagePlacement,
-        advance: Vec<u8>,
-    },
-}
-
 fn terminal_image_data_from_decoded(
     id: TerminalImageId,
     protocol: TerminalImageProtocol,
     decoded: DecodedPixels,
     name: Option<String>,
 ) -> TerminalImageData {
-    let rgba: Arc<[u8]> = decoded.rgba.into();
+    let rgba = decoded.rgba;
     let frames: Vec<TerminalImageFrame> = decoded
         .frames
         .into_iter()
-        .enumerate()
-        .map(|(index, frame)| {
-            // Reuse the primary static buffer for the first animation frame so
-            // the always-present still preview does not duplicate frame zero.
-            let frame_rgba = if index == 0 && frame.rgba.as_slice() == rgba.as_ref() {
-                rgba.clone()
-            } else {
-                frame.rgba.into()
-            };
-            TerminalImageFrame {
-                rgba: frame_rgba,
-                delay_ms_numerator: frame.delay_ms_numerator,
-                delay_ms_denominator: frame.delay_ms_denominator,
-                gapless: false,
-            }
+        .map(|frame| TerminalImageFrame {
+            memory: Some(frame.memory),
+            rgba: frame.rgba,
+            delay_ms_numerator: frame.delay_ms_numerator,
+            delay_ms_denominator: frame.delay_ms_denominator,
+            gapless: false,
         })
         .collect();
     let animation = TerminalImageAnimationState {
@@ -56,8 +38,10 @@ fn terminal_image_data_from_decoded(
         loading: false,
         current_frame: 0,
         loop_limit: None,
+        ..Default::default()
     };
     TerminalImageData {
+        memory: Some(decoded.memory),
         id,
         protocol,
         version: 0,
@@ -71,13 +55,49 @@ fn terminal_image_data_from_decoded(
 }
 
 impl GraphicsIngress {
+    /// Incomplete escapes and chunked uploads belong to the preceding shell.
+    pub fn reset_stream(&mut self) {
+        self.options.kitty_file_transmission.reset_session();
+        self.clear_pending_stream();
+    }
+
+    pub fn end_stream(&mut self) {
+        self.options.kitty_file_transmission.close_session();
+        self.clear_pending_stream();
+    }
+
+    fn clear_pending_stream(&mut self) {
+        self.state = ParserState::Ground;
+        self.utf8_remaining = 0;
+        self.kitty_chunks.clear();
+        self.sync_buffer = None;
+        self.sync_deadline = None;
+    }
+
     pub fn new(options: GraphicsOptions) -> Self {
         Self {
             options,
             state: ParserState::Ground,
-            next_image_id: 1,
+            utf8_remaining: 0,
+            next_image_id: u64::from(u32::MAX) + 1,
             kitty_chunks: HashMap::new(),
             kitty_images: HashMap::new(),
+            kitty_numbers: HashMap::new(),
+            kitty_wire_ids: HashMap::new(),
+            kitty_placements: Vec::new(),
+            sixel_placements: Vec::new(),
+            sixel_state: None,
+            next_placement_serial: 1,
+            grid_events: None,
+            alternate_screen: false,
+            placeholder_rows: HashMap::new(),
+            placeholder_rendered: HashMap::new(),
+            placeholders_changed: false,
+            placeholder_index_incomplete: false,
+            image_order: VecDeque::new(),
+            storage_bytes: 0,
+            sync_buffer: None,
+            sync_deadline: None,
         }
     }
 
@@ -137,13 +157,68 @@ impl GraphicsIngress {
         F: FnMut(TerminalGraphicsSegment<'a>),
         C: FnMut() -> GraphicsCursor,
     {
+        self.advance_ordered_inner(bytes, &mut emit, &mut cursor);
+    }
+
+    /// Advance the ingress state for a verbatim text chunk without touching the grid.
+    /// On success the caller must apply queued grid changes before and after parsing it.
+    pub fn try_advance_plain_bytes(&mut self, bytes: &[u8]) -> bool {
         if !self.options.enabled
-            || (!bytes.is_empty()
-                && matches!(self.state, ParserState::Ground)
-                && memchr::memchr(0x1b, bytes).is_none())
+            || self.sync_buffer.is_some()
+            || bytes.is_empty()
+            || !matches!(self.state, ParserState::Ground)
         {
-            // Borrow only in Ground: a previous chunk may still own an incomplete protocol.
+            return false;
+        }
+
+        // Leave possible OSC/DCS/APC prefixes and split escapes to the ordered parser.
+        if memchr::memchr2(0x1b, 0x90, bytes).is_some()
+            && (bytes.last() == Some(&0x1b)
+                || memchr::memmem::find(bytes, b"\x1b]").is_some()
+                || memchr::memchr3_iter(b'P', b'?', 0x90, bytes).any(|index| {
+                    match bytes[index] {
+                        b'P' => index > 0 && bytes[index - 1] == 0x1b,
+                        0x90 => utf8_tail_pending(&bytes[..index], self.utf8_remaining) == 0,
+                        _ => index >= 2 && bytes[index - 2..].starts_with(SYNC_BEGIN),
+                    }
+                })
+                || memchr::memmem::find(bytes, b"\x1b_").is_some()
+                || (2..SYNC_BEGIN.len()).any(|len| {
+                    bytes.len() >= len && SYNC_BEGIN.starts_with(&bytes[bytes.len() - len..])
+                }))
+        {
+            return false;
+        }
+
+        self.utf8_remaining = utf8_tail_pending(bytes, self.utf8_remaining);
+        true
+    }
+
+    fn advance_ordered_inner<'a>(
+        &mut self,
+        bytes: &'a [u8],
+        mut emit: &mut dyn FnMut(TerminalGraphicsSegment<'a>),
+        mut cursor: &mut dyn FnMut() -> GraphicsCursor,
+    ) {
+        self.emit_grid_changes(&mut emit);
+        if !self.options.enabled {
             emit(TerminalGraphicsSegment::Terminal(bytes.into()));
+            return;
+        }
+
+        if self
+            .sync_deadline
+            .is_some_and(|deadline| deadline <= std::time::Instant::now())
+        {
+            self.commit_synchronized(&mut emit, &mut cursor);
+        }
+
+        if self.try_advance_plain_bytes(bytes) {
+            emit(TerminalGraphicsSegment::Terminal(bytes.into()));
+            if self.grid_events.is_some() {
+                let _ = cursor();
+            }
+            self.emit_grid_changes(&mut emit);
             return;
         }
 
@@ -151,18 +226,68 @@ impl GraphicsIngress {
         let mut result = GraphicsAdvance::default();
         let mut index = 0;
         while index < bytes.len() {
+            if let Some(buffer) = &mut self.sync_buffer {
+                buffer.push(bytes[index]);
+                index += 1;
+                if buffer.ends_with(SYNC_BEGIN) {
+                    let len = buffer.len() - SYNC_BEGIN.len();
+                    buffer.truncate(len);
+                    self.sync_deadline = Some(std::time::Instant::now() + SYNC_TIMEOUT);
+                } else if buffer.ends_with(SYNC_END) {
+                    let len = buffer.len() - SYNC_END.len();
+                    buffer.truncate(len);
+                    self.commit_synchronized(&mut emit, &mut cursor);
+                } else if buffer.len() >= SYNC_LIMIT {
+                    self.commit_synchronized(&mut emit, &mut cursor);
+                }
+                continue;
+            }
+            if let ParserState::Osc(data) = &mut self.state {
+                // OSC payload is opaque until BEL or ESC. Keep the scalar path's
+                // exact admission boundary so its next byte still triggers discard.
+                let available = encoded_storage_limit()
+                    .saturating_sub(1)
+                    .saturating_sub(data.len());
+                let end = index + available.min(bytes.len() - index);
+                let run_len = memchr::memchr2(0x07, 0x1b, &bytes[index..end])
+                    .unwrap_or(end - index);
+                if run_len != 0 {
+                    data.extend_from_slice(&bytes[index..index + run_len]);
+                    index += run_len;
+                    continue;
+                }
+            }
             if matches!(self.state, ParserState::Ground) {
                 let remaining = &bytes[index..];
-                let Some(escape_offset) = memchr::memchr(0x1b, remaining) else {
+                let escape = memchr::memchr2_iter(0x1b, 0x90, remaining).find(|index| {
+                    remaining[*index] == 0x1b
+                        || utf8_tail_pending(&remaining[..*index], self.utf8_remaining) == 0
+                });
+                let Some(escape_offset) = escape else {
                     // Ordinary terminal output does not need graphics state-machine work.
+                    self.utf8_remaining = utf8_tail_pending(remaining, self.utf8_remaining);
                     terminal_bytes.extend_from_slice(remaining);
                     break;
                 };
                 terminal_bytes.extend_from_slice(&remaining[..escape_offset]);
+                self.utf8_remaining = 0;
                 index += escape_offset;
             }
 
             let was_terminal_state = matches!(self.state, ParserState::Ground | ParserState::Esc);
+            if matches!(
+                (&self.state, bytes[index]),
+                (
+                    ParserState::DcsEsc(_) | ParserState::ApcEsc(_) | ParserState::OscEsc(_),
+                    b'\\'
+                ) | (ParserState::Dcs(_), 0x9c)
+                    | (ParserState::Osc(_), 0x07)
+            ) {
+                // Apply the preceding grid changes before the command creates new
+                // resources. A queued reset must never erase that command's anchors.
+                let _ = cursor();
+                self.emit_grid_changes(&mut emit);
+            }
             self.advance_byte(bytes[index], &mut cursor, &mut result);
             terminal_bytes.append(&mut result.terminal_bytes);
             if !result.events.is_empty() {
@@ -174,6 +299,21 @@ impl GraphicsIngress {
                 // Preserve protocol ordering for callers that must synchronize
                 // graphics state with terminal side effects such as screen swaps.
                 for event in result.events.drain(..) {
+                    self.account_image_event(&event);
+                    emit(TerminalGraphicsSegment::Event(event));
+                }
+                // Eviction must release both the parser's animation source and the
+                // consumer's image/placements. Do this after the entire command,
+                // including its placement, so an evicted image cannot be re-placed.
+                for id in self.evict_images_over_budget() {
+                    emit(TerminalGraphicsSegment::Event(
+                        TerminalGraphicsEvent::Delete { id: Some(id) },
+                    ));
+                }
+                let mut cascading = Vec::new();
+                self.cascade_missing_parents(&mut cascading);
+                for event in cascading {
+                    self.account_image_event(&event);
                     emit(TerminalGraphicsSegment::Event(event));
                 }
             } else if was_terminal_state
@@ -190,6 +330,173 @@ impl GraphicsIngress {
         if !terminal_bytes.is_empty() {
             emit(TerminalGraphicsSegment::Terminal(terminal_bytes.into()));
         }
+        if self.grid_events.is_some() {
+            // The final text segment can change placeholders without another graphics command.
+            let _ = cursor();
+        }
+        self.emit_grid_changes(&mut emit);
+    }
+
+    pub fn sync_deadline(&self) -> Option<std::time::Instant> {
+        self.sync_deadline
+    }
+
+    fn account_image_event(&mut self, event: &TerminalGraphicsEvent) {
+        match event {
+            TerminalGraphicsEvent::DeletePlacement { serial } => {
+                if let Some(grid) = &self.grid_events {
+                    grid.set_anchor(false, *serial, None);
+                    grid.set_anchor(true, *serial, None);
+                }
+            }
+            TerminalGraphicsEvent::ImageReady(image)
+            | TerminalGraphicsEvent::ImageUpdated(image) => {
+                let bytes = if image.frames.is_empty() {
+                    image.rgba.len()
+                } else {
+                    image.frames.iter().map(|frame| frame.rgba.len()).sum()
+                };
+                if let Some(entry) = self.image_order.iter_mut().find(|(id, _)| *id == image.id) {
+                    self.storage_bytes -= entry.1;
+                    entry.1 = bytes;
+                    if matches!(event, TerminalGraphicsEvent::ImageReady(_)) {
+                        self.image_order.retain(|(id, _)| *id != image.id);
+                        self.image_order.push_back((image.id, bytes));
+                    }
+                } else {
+                    self.image_order.push_back((image.id, bytes));
+                }
+                self.storage_bytes += bytes;
+            }
+            TerminalGraphicsEvent::Delete { id: Some(id) } => {
+                self.sixel_placements.retain(|p| {
+                    if p.id == *id
+                        && let Some(grid) = &self.grid_events
+                    {
+                        grid.set_anchor(p.alternate_screen, p.sixel.as_ref().unwrap().serial, None);
+                    }
+                    p.id != *id
+                });
+                self.track_sixel_screens();
+                if let Some(grid) = &self.grid_events {
+                    for placement in self.kitty_placements.iter().filter(|p| p.id == *id) {
+                        grid.set_anchor(
+                            placement.alternate_screen,
+                            placement.kitty.as_ref().unwrap().serial,
+                            None,
+                        );
+                    }
+                }
+                if let Some(index) = self.image_order.iter().position(|(entry, _)| entry == id) {
+                    self.storage_bytes -= self.image_order.remove(index).unwrap().1;
+                }
+                self.kitty_images.remove(id);
+                self.kitty_wire_ids.retain(|_, resource| resource != id);
+                self.kitty_placements.retain(|p| p.id != *id);
+                self.kitty_numbers.retain(|_, ids| {
+                    ids.retain(|entry| entry != id);
+                    !ids.is_empty()
+                });
+            }
+            TerminalGraphicsEvent::Delete { id: None } => {
+                if let Some(grid) = &self.grid_events {
+                    for p in &self.sixel_placements {
+                        grid.set_anchor(p.alternate_screen, p.sixel.as_ref().unwrap().serial, None);
+                    }
+                }
+                self.sixel_placements.clear();
+                self.track_sixel_screens();
+                self.image_order.clear();
+                self.storage_bytes = 0;
+                self.kitty_images.clear();
+                self.kitty_placements.clear();
+                self.kitty_numbers.clear();
+                self.kitty_wire_ids.clear();
+            }
+            _ => {}
+        }
+    }
+
+    fn evict_images_over_budget(&mut self) -> Vec<TerminalImageId> {
+        let limit = self.options.storage_limit_mb.max(1) as usize * 1024 * 1024;
+        let mut evicted = Vec::new();
+        while self.storage_bytes > limit
+            || self
+                .sixel_placements
+                .len()
+                .saturating_add(self.kitty_placements.len())
+                .saturating_mul(std::mem::size_of::<TerminalImagePlacement>() * 2)
+                > MAX_GRAPHICS_METADATA_MB as usize * 1024 * 1024
+            || self
+                .image_order
+                .len()
+                .saturating_mul(std::mem::size_of::<TerminalImageData>() * 2)
+                > MAX_GRAPHICS_METADATA_MB as usize * 1024 * 1024
+        {
+            let unplaced = self.image_order.iter().position(|(id, _)| {
+                self.kitty_images.contains_key(id)
+                    && self.kitty_placements.iter().all(|p| p.id != *id)
+            });
+            let Some((id, bytes)) = unplaced
+                .and_then(|index| self.image_order.remove(index))
+                .or_else(|| self.image_order.pop_front())
+            else {
+                break;
+            };
+            self.storage_bytes -= bytes;
+            self.sixel_placements.retain(|p| {
+                if p.id == id
+                    && let Some(grid) = &self.grid_events
+                {
+                    grid.set_anchor(p.alternate_screen, p.sixel.as_ref().unwrap().serial, None);
+                }
+                p.id != id
+            });
+            self.kitty_images.remove(&id);
+            self.kitty_wire_ids.retain(|_, resource| *resource != id);
+            if let Some(grid) = &self.grid_events {
+                for placement in self.kitty_placements.iter().filter(|p| p.id == id) {
+                    grid.set_anchor(
+                        placement.alternate_screen,
+                        placement.kitty.as_ref().unwrap().serial,
+                        None,
+                    );
+                }
+            }
+            self.kitty_placements.retain(|p| p.id != id);
+            self.kitty_numbers.retain(|_, ids| {
+                ids.retain(|entry| *entry != id);
+                !ids.is_empty()
+            });
+            evicted.push(id);
+        }
+        self.track_sixel_screens();
+        evicted
+    }
+
+    fn commit_synchronized<'a>(
+        &mut self,
+        emit: &mut impl FnMut(TerminalGraphicsSegment<'a>),
+        cursor: &mut impl FnMut() -> GraphicsCursor,
+    ) {
+        self.sync_deadline = None;
+        let Some(buffer) = self.sync_buffer.take() else {
+            return;
+        };
+        // Replay text and graphics together only after the frame is complete. Cursor
+        // movement must reach the ANSI model before decoding each image placement.
+        self.advance_ordered_inner(
+            &buffer,
+            &mut |segment| match segment {
+                TerminalGraphicsSegment::Terminal(bytes) => {
+                    emit(TerminalGraphicsSegment::Terminal(bytes.into_owned().into()))
+                }
+                TerminalGraphicsSegment::Event(event) => {
+                    emit(TerminalGraphicsSegment::Event(event))
+                }
+            },
+            cursor,
+        );
     }
 
     fn advance_byte<C>(&mut self, byte: u8, cursor: &mut C, result: &mut GraphicsAdvance)
@@ -197,12 +504,25 @@ impl GraphicsIngress {
         C: FnMut() -> GraphicsCursor,
     {
         let state = std::mem::replace(&mut self.state, ParserState::Ground);
+        // Reject before a full buffer's next push doubles its allocation.
+        if parser_state_len(&state) > encoded_storage_limit().saturating_sub(2) {
+            self.state = ParserState::DiscardString {
+                osc: matches!(state, ParserState::Osc(_) | ParserState::OscEsc(_)),
+                escape: byte == 0x1b,
+            };
+            result.events.push(TerminalGraphicsEvent::Error(
+                GraphicsError::StorageLimitExceeded.to_string(),
+            ));
+            return;
+        }
         match state {
             ParserState::Ground => match byte {
                 0x1b => self.state = ParserState::Esc,
+                0x90 => self.state = ParserState::Dcs(Vec::new()),
                 _ => result.terminal_bytes.push(byte),
             },
             ParserState::Esc => match byte {
+                b'[' => self.state = ParserState::SyncStart(b"\x1b[".to_vec()),
                 b']' => self.state = ParserState::Osc(Vec::new()),
                 b'P' => self.state = ParserState::Dcs(Vec::new()),
                 b'_' => self.state = ParserState::Apc(Vec::new()),
@@ -211,6 +531,17 @@ impl GraphicsIngress {
                     result.terminal_bytes.push(byte);
                 }
             },
+            ParserState::SyncStart(mut data) => {
+                data.push(byte);
+                if data == SYNC_BEGIN {
+                    self.sync_buffer = Some(Zeroizing::new(Vec::new()));
+                    self.sync_deadline = Some(std::time::Instant::now() + SYNC_TIMEOUT);
+                } else if SYNC_BEGIN.starts_with(&data) {
+                    self.state = ParserState::SyncStart(data);
+                } else {
+                    result.terminal_bytes.extend(data);
+                }
+            }
             ParserState::Osc(mut data) => match byte {
                 0x07 => self.dispatch_osc(data, cursor(), result),
                 0x1b => self.state = ParserState::OscEsc(data),
@@ -229,18 +560,20 @@ impl GraphicsIngress {
                 }
             },
             ParserState::Dcs(mut data) => match byte {
+                0x18 | 0x1a => {}
+                0x9c => self.dispatch_dcs(data, cursor(), result),
                 0x1b => self.state = ParserState::DcsEsc(data),
                 _ => {
                     data.push(byte);
                     self.state = self.parser_state_or_size_error(ParserState::Dcs(data), result);
                 }
             },
-            ParserState::DcsEsc(mut data) => match byte {
+            ParserState::DcsEsc(data) => match byte {
                 b'\\' => self.dispatch_dcs(data, cursor(), result),
                 _ => {
-                    data.push(0x1b);
-                    data.push(byte);
-                    self.state = self.parser_state_or_size_error(ParserState::Dcs(data), result);
+                    // ESC starts a new control sequence when it is not the string terminator.
+                    self.state = ParserState::Esc;
+                    self.advance_byte(byte, cursor, result);
                 }
             },
             ParserState::Apc(mut data) => match byte {
@@ -258,6 +591,17 @@ impl GraphicsIngress {
                     self.state = self.parser_state_or_size_error(ParserState::Apc(data), result);
                 }
             },
+            ParserState::DiscardString { osc, escape } => {
+                if !matches!(byte, 0x18 | 0x1a | 0x9c)
+                    && !(osc && byte == 0x07)
+                    && !(escape && byte == b'\\')
+                {
+                    self.state = ParserState::DiscardString {
+                        osc,
+                        escape: byte == 0x1b,
+                    };
+                }
+            }
         }
     }
 
@@ -266,7 +610,7 @@ impl GraphicsIngress {
         state: ParserState,
         result: &mut GraphicsAdvance,
     ) -> ParserState {
-        if parser_state_len(&state) <= encoded_storage_limit(self.options.storage_limit_mb) {
+        if parser_state_len(&state) <= encoded_storage_limit() {
             state
         } else {
             result.events.push(TerminalGraphicsEvent::Error(
@@ -329,7 +673,9 @@ impl GraphicsIngress {
             Ok((image, placement, advance)) => {
                 result.events.push(TerminalGraphicsEvent::ImageReady(image));
                 result.events.push(TerminalGraphicsEvent::Place(placement));
-                result.terminal_bytes.extend(advance);
+                if let Some(advance) = advance {
+                    result.events.push(advance);
+                }
             }
             Err(error) => result
                 .events
@@ -349,90 +695,7 @@ impl GraphicsIngress {
             result.terminal_bytes.extend_from_slice(b"\x1b\\");
             return;
         }
-
-        let (params, payload) = parse_kitty_command(&data[1..]);
-        match params.get("a").map(String::as_str).unwrap_or("t") {
-            "d" => {
-                let id = params
-                    .get("i")
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .map(TerminalImageId);
-                if let Some(id) = id {
-                    self.kitty_images.remove(&id);
-                } else {
-                    self.kitty_images.clear();
-                }
-                result.events.push(TerminalGraphicsEvent::Delete { id });
-                return;
-            }
-            "q" => {
-                let id = params
-                    .get("i")
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .unwrap_or_default();
-                result
-                    .events
-                    .push(TerminalGraphicsEvent::Respond(kitty_query_response(id)));
-                return;
-            }
-            "p" => {
-                match self.place_kitty_image(&params, cursor) {
-                    Ok((placement, advance)) => {
-                        result.events.push(TerminalGraphicsEvent::Place(placement));
-                        result.terminal_bytes.extend(advance);
-                    }
-                    Err(error) => result
-                        .events
-                        .push(TerminalGraphicsEvent::Error(error.to_string())),
-                }
-                return;
-            }
-            "a" => {
-                match self.control_kitty_animation(&params) {
-                    Ok(image) => result.events.push(TerminalGraphicsEvent::ImageUpdated(image)),
-                    Err(error) => result
-                        .events
-                        .push(TerminalGraphicsEvent::Error(error.to_string())),
-                }
-                return;
-            }
-            "c" => {
-                match self.compose_kitty_animation_frame(&params) {
-                    Ok(image) => result.events.push(TerminalGraphicsEvent::ImageUpdated(image)),
-                    Err(error) => result
-                        .events
-                        .push(TerminalGraphicsEvent::Error(error.to_string())),
-                }
-                return;
-            }
-            _ if payload.is_none() => return,
-            _ => {}
-        }
-
-        match self.decode_kitty(&data[1..], cursor) {
-            Ok(Some(KittyDecodeResult::Image {
-                image,
-                placement,
-                advance,
-            })) => {
-                result.events.push(TerminalGraphicsEvent::ImageReady(image));
-                if let Some(placement) = placement {
-                    result.events.push(TerminalGraphicsEvent::Place(placement));
-                }
-                result.terminal_bytes.extend(advance);
-            }
-            Ok(Some(KittyDecodeResult::ImageUpdated { image })) => {
-                result.events.push(TerminalGraphicsEvent::ImageUpdated(image));
-            }
-            Ok(Some(KittyDecodeResult::Placement { placement, advance })) => {
-                result.events.push(TerminalGraphicsEvent::Place(placement));
-                result.terminal_bytes.extend(advance);
-            }
-            Ok(None) => {}
-            Err(error) => result
-                .events
-                .push(TerminalGraphicsEvent::Error(error.to_string())),
-        }
+        self.dispatch_kitty(&data[1..], cursor, result);
     }
 
     fn decode_iterm2(
@@ -447,20 +710,28 @@ impl GraphicsIngress {
         let payload = BASE64
             .decode(&data[separator + 1..])
             .map_err(|_| GraphicsError::InvalidBase64)?;
-        enforce_storage_limit(payload.len(), self.options.storage_limit_mb)?;
+        enforce_storage_limit(payload.len(), MAX_TRANSFER_MB)?;
         let name = params
             .get("name")
             .and_then(|value| BASE64.decode(value).ok())
             .and_then(|bytes| String::from_utf8(bytes).ok());
-        let decoded = decode_image_bytes(&payload, self.options.pixel_limit)?;
+        let decoded = decode_image_bytes(
+            &payload,
+            self.options.pixel_limit,
+            self.options.storage_limit_mb,
+        )?;
         let width = params
             .get("width")
             .and_then(|value| parse_pixel_size(value, decoded.width));
         let height = params
             .get("height")
             .and_then(|value| parse_pixel_size(value, decoded.height));
-        let mut image =
-            terminal_image_data_from_decoded(self.next_id(), TerminalImageProtocol::Iterm2, decoded, name);
+        let mut image = terminal_image_data_from_decoded(
+            self.next_id(),
+            TerminalImageProtocol::Iterm2,
+            decoded,
+            name,
+        );
         image.width = width.unwrap_or(image.width);
         image.height = height.unwrap_or(image.height);
         let do_not_move = params
@@ -490,14 +761,102 @@ impl GraphicsIngress {
         &mut self,
         sequence: &[u8],
         cursor: GraphicsCursor,
-    ) -> Result<(TerminalImageData, TerminalImagePlacement, Vec<u8>), GraphicsError> {
-        enforce_storage_limit(sequence.len(), self.options.storage_limit_mb)?;
-        let decoded = icy_sixel::SixelImage::decode(sequence)
+    ) -> Result<
+        (
+            TerminalImageData,
+            TerminalImagePlacement,
+            Option<TerminalGraphicsEvent>,
+        ),
+        GraphicsError,
+    > {
+        use std::fmt::Write;
+        enforce_storage_limit(sequence.len(), MAX_TRANSFER_MB)?;
+        let state = self.sixel_state.get_or_insert_with(Default::default);
+        let (color_count, size) = self
+            .grid_events
+            .as_ref()
+            .map(|g| g.sixel_limits())
+            .unwrap_or((SIXEL_COLORS, [SIXEL_DIMENSION; 2]));
+        let scan = scan_sixel(
+            sequence,
+            self.options.pixel_limit,
+            self.options.storage_limit_mb,
+            color_count,
+        )?;
+        if scan.width > size[0] || scan.height > size[1] {
+            return Err(GraphicsError::PixelLimitExceeded);
+        }
+        let bytes = decoded_rgba_bytes(
+            scan.width,
+            scan.height,
+            self.options.pixel_limit,
+            self.options.storage_limit_mb,
+        )?;
+        let memory = reserve_pixels(bytes)?;
+        // Preallocate the validated canvas once. The dependency otherwise reallocates
+        // and copies the entire canvas on every horizontal or vertical expansion.
+        let _workspace = reserve_decode_workspace(
+            bytes
+                .saturating_add(sequence.len())
+                .saturating_add(16 * 1024),
+        )?;
+        let private = self
+            .grid_events
+            .as_ref()
+            .and_then(|g| g.sixel_mode(1070))
+            .unwrap_or(true);
+        let mut prepared = String::from("\x1bP9;1q");
+        if !private {
+            for (index, color) in state.colors.iter().enumerate() {
+                if let Some([space, a, b, c]) = color {
+                    let _ = write!(prepared, "#{index};{space};{a};{b};{c}");
+                }
+            }
+        }
+        let _ = write!(prepared, "#0\"1;1;{};{}", scan.width, scan.height);
+        let mut prepared = prepared.into_bytes();
+        prepared.extend_from_slice(&sequence[scan.payload..]);
+        let decoded = icy_sixel::SixelImage::decode(&prepared)
             .map_err(|error| GraphicsError::Decode(error.to_string()))?;
         let width = decoded.width as u32;
         let height = decoded.height as u32;
-        enforce_pixel_limit(width, height, self.options.pixel_limit)?;
+        if !private {
+            for (old, new) in state.colors.iter_mut().zip(scan.colors) {
+                if new.is_some() {
+                    *old = new;
+                }
+            }
+        }
+        let display_height = (height as usize)
+            .checked_mul(scan.aspect[0])
+            .map(|n| n.div_ceil(scan.aspect[1]))
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n <= SIXEL_DIMENSION)
+            .ok_or(GraphicsError::PixelLimitExceeded)?;
+        let fixed = self
+            .grid_events
+            .as_ref()
+            .and_then(|g| g.sixel_mode(80))
+            .unwrap_or(false);
+        let right = self
+            .grid_events
+            .as_ref()
+            .and_then(|g| g.sixel_mode(8452))
+            .unwrap_or(false);
+        let cursor_y = scan
+            .cursor_y
+            .checked_mul(scan.aspect[0])
+            .map(|n| n.div_ceil(scan.aspect[1]))
+            .filter(|n| *n <= SIXEL_DIMENSION as usize)
+            .ok_or(GraphicsError::PixelLimitExceeded)?;
+        let mut image_cursor = cursor;
+        if fixed {
+            image_cursor.line = 0;
+            image_cursor.row = 0;
+            image_cursor.col = 0;
+        }
         let image = TerminalImageData {
+            memory: Some(memory),
             id: self.next_id(),
             protocol: TerminalImageProtocol::Sixel,
             version: 0,
@@ -508,14 +867,14 @@ impl GraphicsIngress {
             animation: TerminalImageAnimationState::default(),
             name: None,
         };
-        let (placement, advance) = self.placement_for_image(
+        let (mut placement, _) = self.placement_for_image(
             image.id,
             image.protocol,
             width,
-            height,
-            cursor,
+            display_height,
+            image_cursor,
             PlacementOptions {
-                move_cursor: true,
+                move_cursor: false,
                 cols: None,
                 rows: None,
                 source_x: 0,
@@ -525,102 +884,53 @@ impl GraphicsIngress {
                 z_index: 0,
             },
         );
-        Ok((image, placement, advance))
-    }
-
-    fn decode_kitty(
-        &mut self,
-        data: &[u8],
-        cursor: GraphicsCursor,
-    ) -> Result<Option<KittyDecodeResult>, GraphicsError> {
-        let Some((params, payload)) = parse_kitty_params_and_payload(data) else {
-            return Ok(None);
-        };
-        let command_action = params.get("a").map(String::as_str).unwrap_or("t");
-        if command_action == "d" || command_action == "q" {
-            return Ok(None);
-        }
-        if command_action == "p" {
-            let (placement, advance) = self.place_kitty_image(&params, cursor)?;
-            return Ok(Some(KittyDecodeResult::Placement { placement, advance }));
-        }
-
-        let explicit_id = params
-            .get("i")
-            .and_then(|value| value.parse::<u64>().ok())
-            .unwrap_or_else(|| {
-                if self.kitty_chunks.len() == 1 {
-                    *self.kitty_chunks.keys().next().expect("pending kitty chunk")
-                } else {
-                    self.next_image_id
-                }
-            });
-        let more = params.get("m").is_some_and(|value| value == "1");
-        let mut assembly =
-            self.kitty_chunks
-                .remove(&explicit_id)
-                .unwrap_or_else(|| KittyChunkAssembly {
-                    params: params.clone(),
-                    encoded: Vec::new(),
-                });
-        for (key, value) in &params {
-            assembly.params.insert(key.clone(), value.clone());
-        }
-        assembly.encoded.extend_from_slice(payload);
-        if assembly.encoded.len() > encoded_storage_limit(self.options.storage_limit_mb) {
-            return Err(GraphicsError::StorageLimitExceeded);
-        }
-        if more {
-            self.kitty_chunks.insert(explicit_id, assembly);
-            return Ok(None);
-        }
-        let params = assembly.params;
-        let action = params.get("a").map(String::as_str).unwrap_or("t");
-        if action != "t" && action != "T" && action != "f" {
-            return Err(GraphicsError::UnsupportedImage);
-        }
-        let complete = decode_kitty_payload(
-            &params,
-            &assembly.encoded,
-            self.options.storage_limit_mb,
-            &self.options.kitty_file_transmission,
+        placement.cols = (width as usize).div_ceil(usize::from(cursor.cell_width.max(1)));
+        placement.rows = (display_height as usize).div_ceil(usize::from(cursor.cell_height.max(1)));
+        placement.sixel = Some(SixelPlacement {
+            serial: self.next_placement_serial,
+            fixed,
+            clip_top: 0,
+            clip_bottom: 0,
+            clip_left: 0,
+            clip_right: 0,
+            column_offset: 0,
+            background: (!scan.transparent).then(|| {
+                self.grid_events
+                    .as_ref()
+                    .map(|g| g.sixel_background())
+                    .unwrap_or(alacritty_terminal::vte::ansi::Color::Named(
+                        alacritty_terminal::vte::ansi::NamedColor::Background,
+                    ))
+            }),
+        });
+        self.next_placement_serial += 1;
+        enforce_storage_limit(
+            (self.sixel_placements.len() + 1)
+                .saturating_mul(std::mem::size_of::<TerminalImagePlacement>() * 2),
+            MAX_GRAPHICS_METADATA_MB,
         )?;
-
-        let decoded = match params.get("f").map(String::as_str) {
-            Some("24") => decode_raw_rgb(&complete, &params)?,
-            Some("32") => decode_raw_rgba(&complete, &params)?,
-            _ => decode_image_bytes(&complete, self.options.pixel_limit)?,
-        };
-        if action == "f" {
-            let image = self.add_kitty_animation_frame(&params, decoded)?;
-            return Ok(Some(KittyDecodeResult::ImageUpdated { image }));
+        if let Some(grid) = &self.grid_events
+            && !fixed
+        {
+            grid.set_anchor(
+                self.alternate_screen,
+                placement.sixel.as_ref().unwrap().serial,
+                Some(alacritty_terminal::index::Point::new(
+                    alacritty_terminal::index::Line(placement.line),
+                    alacritty_terminal::index::Column(placement.col),
+                )),
+            );
         }
-        let image_id = TerminalImageId(explicit_id);
-        self.next_image_id = self.next_image_id.max(explicit_id + 1);
-        let image =
-            terminal_image_data_from_decoded(image_id, TerminalImageProtocol::Kitty, decoded, None);
-        self.kitty_images.insert(image_id, image.clone());
-        if action == "t" {
-            return Ok(Some(KittyDecodeResult::Image {
-                image,
-                placement: None,
-                advance: Vec::new(),
-            }));
-        }
-        let placement_options = kitty_placement_options(&params, image.width, image.height, cursor);
-        let (placement, advance) = self.placement_for_image(
-            image.id,
-            image.protocol,
-            image.width,
-            image.height,
-            cursor,
-            placement_options,
-        );
-        Ok(Some(KittyDecodeResult::Image {
-            image,
-            placement: Some(placement),
-            advance,
-        }))
+        self.sixel_placements.push(placement.clone());
+        self.track_sixel_screens();
+        let advance = (!fixed).then_some(TerminalGraphicsEvent::SixelCursor {
+            rows: cursor_y.max(display_height as usize - 1)
+                / usize::from(cursor.cell_height.max(1)),
+            column: cursor
+                .col
+                .saturating_add(if right { placement.cols } else { 0 }),
+        });
+        Ok((image, placement, advance))
     }
 
     fn add_kitty_animation_frame(
@@ -633,8 +943,37 @@ impl GraphicsIngress {
             .kitty_images
             .get_mut(&image_id)
             .ok_or(GraphicsError::UnsupportedImage)?;
-        ensure_kitty_animation_root(image);
         let target_frame = parse_kitty_frame_index(params.get("r"));
+        let count = image.frames.len().max(1);
+        if target_frame.is_some_and(|frame| frame >= count)
+            || parse_kitty_frame_index(params.get("c")).is_some_and(|frame| frame >= count)
+        {
+            return Err(GraphicsError::ImageNotFound);
+        }
+        let dest_x = parse_u32(params.get("x")).unwrap_or_default();
+        let dest_y = parse_u32(params.get("y")).unwrap_or_default();
+        if dest_x.saturating_add(decoded.width) > image.width
+            || dest_y.saturating_add(decoded.height) > image.height
+        {
+            return Err(GraphicsError::InvalidCommand);
+        }
+        if target_frame.is_none() {
+            enforce_storage_limit(
+                (count + 1).saturating_mul(std::mem::size_of::<TerminalImageFrame>()),
+                MAX_GRAPHICS_METADATA_MB,
+            )?;
+            enforce_storage_limit(
+                (count + 1).saturating_mul(
+                    image.width as usize * image.height as usize * 4
+                        + std::mem::size_of::<TerminalImageFrame>(),
+                ),
+                self.options.storage_limit_mb,
+            )?;
+        }
+        let canvas_bytes = image.width as usize * image.height as usize * 4;
+        let memory = reserve_pixels(canvas_bytes)?;
+        let _workspace = reserve_decode_workspace(canvas_bytes)?;
+        ensure_kitty_animation_root(image);
         let mut canvas = if let Some(target_frame) = target_frame {
             image
                 .frames
@@ -652,13 +991,6 @@ impl GraphicsIngress {
         } else {
             vec![0; image.width as usize * image.height as usize * 4]
         };
-        let dest_x = parse_u32(params.get("x")).unwrap_or_default();
-        let dest_y = parse_u32(params.get("y")).unwrap_or_default();
-        if dest_x.saturating_add(decoded.width) > image.width
-            || dest_y.saturating_add(decoded.height) > image.height
-        {
-            return Err(GraphicsError::UnsupportedImage);
-        }
         let replace = params.get("X").is_some_and(|value| value == "1");
         blend_protocol_rgba_rect(
             &mut canvas,
@@ -678,6 +1010,7 @@ impl GraphicsIngress {
                 .get_mut(target_frame)
                 .ok_or(GraphicsError::UnsupportedImage)?;
             frame.rgba = canvas.into();
+            frame.memory = Some(memory);
             if let Some((delay_ms, gapless)) = gap {
                 frame.delay_ms_numerator = delay_ms;
                 frame.delay_ms_denominator = 1;
@@ -687,6 +1020,7 @@ impl GraphicsIngress {
         } else {
             let (delay_ms, gapless) = gap.unwrap_or((40, false));
             image.frames.push(TerminalImageFrame {
+                memory: Some(memory),
                 rgba: canvas.into(),
                 delay_ms_numerator: delay_ms,
                 delay_ms_denominator: 1,
@@ -696,6 +1030,7 @@ impl GraphicsIngress {
         };
         if frame_index == 0 {
             image.rgba = image.frames[0].rgba.clone();
+            image.memory = image.frames[0].memory.clone();
         }
         image.animation.current_frame = image
             .animation
@@ -713,19 +1048,29 @@ impl GraphicsIngress {
             .kitty_images
             .get_mut(&image_id)
             .ok_or(GraphicsError::UnsupportedImage)?;
+        let count = image.frames.len().max(1);
+        let state = parse_u32(params.get("s")).unwrap_or(0);
+        let seek = parse_kitty_frame_index(params.get("c"));
+        let affected = parse_kitty_frame_index(params.get("r"))
+            .unwrap_or(seek.unwrap_or(image.animation.current_frame));
+        if state > 3
+            || seek.is_some_and(|frame| frame >= count)
+            || (parse_kitty_frame_gap(params.get("z")).is_some() && affected >= count)
+        {
+            return Err(GraphicsError::InvalidCommand);
+        }
         ensure_kitty_animation_root(image);
+        image.animation.control_serial = image.animation.control_serial.wrapping_add(1);
+        image.animation.seek = None;
+        image.animation.reset_loops = params.get("s").is_some_and(|s| s == "1");
 
         if let Some(current_frame) = parse_kitty_frame_index(params.get("c")) {
-            if current_frame >= image.frames.len() {
-                return Err(GraphicsError::UnsupportedImage);
-            }
             image.animation.current_frame = current_frame;
-            image.animation.running = false;
+            image.animation.seek = Some(current_frame);
         }
         if let Some((delay_ms, gapless)) = parse_kitty_frame_gap(params.get("z")) {
-            let frame_index = parse_kitty_frame_index(params.get("r"))
-                .unwrap_or(image.animation.current_frame)
-                .min(image.frames.len().saturating_sub(1));
+            let frame_index =
+                parse_kitty_frame_index(params.get("r")).unwrap_or(image.animation.current_frame);
             if let Some(frame) = image.frames.get_mut(frame_index) {
                 frame.delay_ms_numerator = delay_ms;
                 frame.delay_ms_denominator = 1;
@@ -741,17 +1086,17 @@ impl GraphicsIngress {
                 2 => {
                     image.animation.running = true;
                     image.animation.loading = true;
-                    image.animation.loop_limit = Some(1);
                 }
                 3 => {
                     image.animation.running = true;
                     image.animation.loading = false;
-                    image.animation.loop_limit = kitty_loop_limit(params.get("v"));
                 }
-                _ => return Err(GraphicsError::UnsupportedImage),
+                0 => {}
+                _ => unreachable!(),
             }
-        } else if let Some(loop_limit) = kitty_loop_limit(params.get("v")) {
-            image.animation.loop_limit = Some(loop_limit);
+        }
+        if parse_u32(params.get("v")).is_some_and(|v| v > 0) {
+            image.animation.loop_limit = kitty_loop_limit(params.get("v"));
         }
         Ok(image.clone())
     }
@@ -765,13 +1110,12 @@ impl GraphicsIngress {
             .kitty_images
             .get_mut(&image_id)
             .ok_or(GraphicsError::UnsupportedImage)?;
-        ensure_kitty_animation_root(image);
         let source_frame =
             parse_kitty_frame_index(params.get("r")).ok_or(GraphicsError::UnsupportedImage)?;
         let dest_frame =
             parse_kitty_frame_index(params.get("c")).ok_or(GraphicsError::UnsupportedImage)?;
-        if source_frame >= image.frames.len() || dest_frame >= image.frames.len() {
-            return Err(GraphicsError::UnsupportedImage);
+        if source_frame >= image.frames.len().max(1) || dest_frame >= image.frames.len().max(1) {
+            return Err(GraphicsError::ImageNotFound);
         }
 
         let width = parse_u32(params.get("w"))
@@ -780,10 +1124,10 @@ impl GraphicsIngress {
         let height = parse_u32(params.get("h"))
             .filter(|height| *height > 0)
             .unwrap_or(image.height);
-        let source_x = parse_u32(params.get("x")).unwrap_or_default();
-        let source_y = parse_u32(params.get("y")).unwrap_or_default();
-        let dest_x = parse_u32(params.get("X")).unwrap_or_default();
-        let dest_y = parse_u32(params.get("Y")).unwrap_or_default();
+        let source_x = parse_u32(params.get("X")).unwrap_or_default();
+        let source_y = parse_u32(params.get("Y")).unwrap_or_default();
+        let dest_x = parse_u32(params.get("x")).unwrap_or_default();
+        let dest_y = parse_u32(params.get("y")).unwrap_or_default();
         if source_x.saturating_add(width) > image.width
             || source_y.saturating_add(height) > image.height
             || dest_x.saturating_add(width) > image.width
@@ -794,6 +1138,12 @@ impl GraphicsIngress {
             return Err(GraphicsError::UnsupportedImage);
         }
 
+        let canvas_bytes = image.width as usize * image.height as usize * 4;
+        let memory = reserve_pixels(canvas_bytes)?;
+        let _workspace = reserve_decode_workspace(
+            canvas_bytes.saturating_add(width as usize * height as usize * 4),
+        )?;
+        ensure_kitty_animation_root(image);
         let source_rect = copy_protocol_rgba_rect(
             &image.frames[source_frame].rgba,
             image.width,
@@ -819,8 +1169,10 @@ impl GraphicsIngress {
             replace,
         );
         dest.rgba = dest_rgba.into();
+        dest.memory = Some(memory);
         if dest_frame == 0 {
             image.rgba = dest.rgba.clone();
+            image.memory = dest.memory.clone();
         }
         Ok(image.clone())
     }
@@ -839,7 +1191,16 @@ impl GraphicsIngress {
             .kitty_images
             .get(&image_id)
             .ok_or(GraphicsError::UnsupportedImage)?;
-        let placement_options = kitty_placement_options(params, image.width, image.height, cursor);
+        if parse_u32(params.get("X")).unwrap_or(0) >= u32::from(cursor.cell_width.max(1))
+            || parse_u32(params.get("Y")).unwrap_or(0) >= u32::from(cursor.cell_height.max(1))
+            || parse_u32(params.get("x")).unwrap_or(0) >= image.width
+            || parse_u32(params.get("y")).unwrap_or(0) >= image.height
+        {
+            return Err(GraphicsError::InvalidCommand);
+        }
+        let mut placement_options =
+            kitty_placement_options(params, image.width, image.height, cursor);
+        placement_options.move_cursor = false;
         Ok(self.placement_for_image(
             image_id,
             TerminalImageProtocol::Kitty,
@@ -859,9 +1220,41 @@ impl GraphicsIngress {
         cursor: GraphicsCursor,
         options: PlacementOptions,
     ) -> (TerminalImagePlacement, Vec<u8>) {
-        let (default_cols, default_rows) = cursor.image_cells(options.source_width, options.source_height);
-        let cols = options.cols.unwrap_or(default_cols).clamp(1, cursor.cols.max(1));
-        let rows = options.rows.unwrap_or(default_rows).clamp(1, cursor.rows.max(1));
+        let (cols, rows) = if protocol == TerminalImageProtocol::Kitty {
+            (
+                options
+                    .cols
+                    .unwrap_or(
+                        options
+                            .source_width
+                            .div_ceil(u32::from(cursor.cell_width).max(1))
+                            as usize,
+                    )
+                    .max(1),
+                options
+                    .rows
+                    .unwrap_or(
+                        options
+                            .source_height
+                            .div_ceil(u32::from(cursor.cell_height).max(1))
+                            as usize,
+                    )
+                    .max(1),
+            )
+        } else {
+            let (default_cols, default_rows) =
+                cursor.image_cells(options.source_width, options.source_height);
+            (
+                options
+                    .cols
+                    .unwrap_or(default_cols)
+                    .clamp(1, cursor.cols.max(1)),
+                options
+                    .rows
+                    .unwrap_or(default_rows)
+                    .clamp(1, cursor.rows.max(1)),
+            )
+        };
         let placement = TerminalImagePlacement {
             id,
             protocol,
@@ -878,6 +1271,9 @@ impl GraphicsIngress {
             source_height: options.source_height,
             z_index: options.z_index,
             placeholder: self.options.show_placeholder,
+            kitty: None,
+            sixel: None,
+            alternate_screen: self.alternate_screen,
         };
         let advance = if options.move_cursor {
             advance_bytes(cursor.col, cols, rows, cursor.cols)
@@ -949,8 +1345,8 @@ fn complete_kitty_display_cells(
     match (cols, rows) {
         (Some(cols), None) => {
             let pixel_width = cols as u64 * u64::from(cursor.cell_width.max(1));
-            let pixel_height =
-                pixel_width.saturating_mul(u64::from(source_height)) / u64::from(source_width.max(1));
+            let pixel_height = pixel_width.saturating_mul(u64::from(source_height))
+                / u64::from(source_width.max(1));
             let rows = pixel_height
                 .div_ceil(u64::from(cursor.cell_height.max(1)))
                 .max(1) as usize;
@@ -958,8 +1354,8 @@ fn complete_kitty_display_cells(
         }
         (None, Some(rows)) => {
             let pixel_height = rows as u64 * u64::from(cursor.cell_height.max(1));
-            let pixel_width =
-                pixel_height.saturating_mul(u64::from(source_width)) / u64::from(source_height.max(1));
+            let pixel_width = pixel_height.saturating_mul(u64::from(source_width))
+                / u64::from(source_height.max(1));
             let cols = pixel_width
                 .div_ceil(u64::from(cursor.cell_width.max(1)))
                 .max(1) as usize;
@@ -970,7 +1366,8 @@ fn complete_kitty_display_cells(
 }
 
 fn parse_positive_usize(value: Option<&String>) -> Option<usize> {
-    value.and_then(|value| value.parse::<usize>().ok())
+    value
+        .and_then(|value| value.parse::<usize>().ok())
         .filter(|value| *value > 0)
 }
 
@@ -1005,13 +1402,14 @@ fn parse_kitty_frame_gap(value: Option<&String>) -> Option<(u32, bool)> {
 fn kitty_loop_limit(value: Option<&String>) -> Option<u32> {
     match value.and_then(|value| value.parse::<u32>().ok()) {
         Some(0) | Some(1) | None => None,
-        Some(limit) => Some(limit),
+        Some(limit) => Some(limit - 1),
     }
 }
 
 fn ensure_kitty_animation_root(image: &mut TerminalImageData) {
     if image.frames.is_empty() {
         image.frames.push(TerminalImageFrame {
+            memory: image.memory.clone(),
             rgba: image.rgba.clone(),
             delay_ms_numerator: 0,
             delay_ms_denominator: 1,
@@ -1104,8 +1502,7 @@ fn alpha_blend_protocol_rgba(dest: &mut [u8], source: &[u8]) {
     }
     for channel in 0..3 {
         let source_premultiplied = u32::from(source[channel]) * source_alpha;
-        let dest_premultiplied =
-            u32::from(dest[channel]) * dest_alpha * inverse_source_alpha / 255;
+        let dest_premultiplied = u32::from(dest[channel]) * dest_alpha * inverse_source_alpha / 255;
         dest[channel] = ((source_premultiplied + dest_premultiplied) / out_alpha) as u8;
     }
     dest[3] = out_alpha as u8;

@@ -1,5 +1,3 @@
-[workspace]
-
 [package]
 name = "zed-xim"
 description = "XIM protocol parser and handler with OxideTerm crash-safety fixes"

@@ -14,9 +14,10 @@ use oxideterm_ai::{
 };
 use oxideterm_settings::{
     DEFAULT_AI_TOOL_MAX_CALLS_PER_ROUND, DEFAULT_AI_TOOL_MAX_ROUNDS,
-    MAX_AI_TOOL_MAX_CALLS_PER_ROUND, MAX_AI_TOOL_MAX_ROUNDS, MAX_TERMINAL_FONT_WEIGHT,
-    MAX_TERMINAL_PADDING, MIN_AI_TOOL_MAX_CALLS_PER_ROUND, MIN_AI_TOOL_MAX_ROUNDS,
-    MIN_TERMINAL_FONT_WEIGHT, PersistedSettings, RECOMMENDED_FOCUS_HANDOFF_COMMANDS,
+    MAX_AI_TOOL_MAX_CALLS_PER_ROUND, MAX_AI_TOOL_MAX_ROUNDS, MAX_TERMINAL_CHARACTER_SPACING,
+    MAX_TERMINAL_FONT_WEIGHT, MAX_TERMINAL_PADDING, MIN_AI_TOOL_MAX_CALLS_PER_ROUND,
+    MIN_AI_TOOL_MAX_ROUNDS, MIN_TERMINAL_CHARACTER_SPACING, MIN_TERMINAL_FONT_WEIGHT,
+    MIN_TERMINAL_LINE_HEIGHT, PersistedSettings, RECOMMENDED_FOCUS_HANDOFF_COMMANDS,
     SettingsUpstreamProxyAuth, UpdateProxyMode, parse_terminal_session_log_content_template,
     parse_terminal_session_log_directory_template, parse_terminal_session_log_file_name_template,
     reindex_highlight_rules,
@@ -41,15 +42,25 @@ pub fn persisted_settings_input_value(
 ) -> Option<String> {
     let value = match input {
         SettingsInput::TerminalCustomFontFamily => settings.terminal.custom_font_family.clone(),
+        SettingsInput::TerminalCjkFontFamily => settings.terminal.cjk_font_family.clone(),
         SettingsInput::TerminalFontSize => settings.terminal.font_size.to_string(),
         SettingsInput::TerminalFontWeight => settings.terminal.font_weight.to_string(),
         SettingsInput::TerminalScrollback => settings.terminal.scrollback.to_string(),
+        SettingsInput::CommandHistoryRetention => settings
+            .terminal
+            .autosuggest
+            .history_retention_days
+            .to_string(),
+        SettingsInput::TerminalCharacterSpacing => {
+            compact_decimal(settings.terminal.character_spacing)
+        }
         SettingsInput::TerminalLineHeight => compact_decimal(settings.terminal.line_height),
         SettingsInput::TerminalPaddingHorizontal => {
             settings.terminal.padding_horizontal.to_string()
         }
         SettingsInput::TerminalPaddingVertical => settings.terminal.padding_vertical.to_string(),
         SettingsInput::IdeCustomFontFamily => settings.ide.custom_font_family.clone(),
+        SettingsInput::IdeCjkFontFamily => settings.ide.cjk_font_family.clone().unwrap_or_default(),
         SettingsInput::IdeFontWeight => settings
             .ide
             .font_weight
@@ -66,16 +77,42 @@ pub fn persisted_settings_input_value(
             .map(compact_decimal)
             .unwrap_or_default(),
         SettingsInput::AppearanceUiFont => settings.appearance.ui_font_family.clone(),
+        SettingsInput::BackgroundMaxWidth => settings
+            .terminal
+            .background_max_width
+            .map(|n| n.to_string())
+            .unwrap_or_default(),
+        SettingsInput::BackgroundMaxHeight => settings
+            .terminal
+            .background_max_height
+            .map(|n| n.to_string())
+            .unwrap_or_default(),
+        SettingsInput::BackgroundMaxFps => settings
+            .terminal
+            .background_max_fps
+            .map(|n| n.to_string())
+            .unwrap_or_default(),
+        SettingsInput::BackgroundEffectColor(index) => settings
+            .terminal
+            .background_effect
+            .as_ref()
+            .and_then(|effect| effect.colors)
+            .and_then(|colors| colors.get(index).copied())
+            .map(|color| format!("#{color:06x}"))
+            .unwrap_or_default(),
+        SettingsInput::BackgroundEffectMaxFps => settings
+            .terminal
+            .background_effect
+            .as_ref()
+            .and_then(|effect| effect.max_fps)
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
         SettingsInput::LocalDefaultCwd => settings
             .local_terminal
             .default_cwd
             .clone()
             .unwrap_or_default(),
-        SettingsInput::LocalGitBashPath => settings
-            .local_terminal
-            .git_bash_path
-            .clone()
-            .unwrap_or_default(),
+        SettingsInput::LocalShellPath(_) => return None,
         SettingsInput::LocalOhMyPoshTheme => settings
             .local_terminal
             .oh_my_posh_theme
@@ -83,7 +120,9 @@ pub fn persisted_settings_input_value(
             .unwrap_or_default(),
         SettingsInput::ConnectionDefaultUsername => settings.connection_defaults.username.clone(),
         SettingsInput::ConnectionDefaultPort => settings.connection_defaults.port.to_string(),
-        SettingsInput::ConnectionImportTargetGroup => return None,
+        SettingsInput::ConnectionImportTargetGroup | SettingsInput::KnownHostsSearch => {
+            return None;
+        }
         SettingsInput::NetworkProxyHost => settings
             .network
             .upstream_proxy
@@ -334,8 +373,72 @@ pub fn apply_persisted_settings_input_draft(
     draft: &str,
 ) -> SettingsInputDraftApply {
     match input {
+        SettingsInput::BackgroundEffectColor(index) => {
+            if index >= 2 {
+                return SettingsInputDraftApply::Invalid;
+            }
+            let color = if draft.trim().is_empty() {
+                None
+            } else {
+                let Some(color) = crate::parse_rgb24_hex(draft) else {
+                    return SettingsInputDraftApply::Invalid;
+                };
+                Some(color)
+            };
+            let effect = settings
+                .terminal
+                .background_effect
+                .get_or_insert_with(Default::default);
+            if let Some(color) = color {
+                let colors = effect.colors.get_or_insert([0x6fa8dc, 0x75c9bb]);
+                colors[index] = color;
+            } else {
+                effect.colors = None;
+            }
+            SettingsInputDraftApply::Applied
+        }
         SettingsInput::TerminalCustomFontFamily => {
             settings.terminal.custom_font_family = draft.trim().to_string();
+            SettingsInputDraftApply::Applied
+        }
+        SettingsInput::BackgroundMaxWidth
+        | SettingsInput::BackgroundMaxHeight
+        | SettingsInput::BackgroundMaxFps
+        | SettingsInput::BackgroundEffectMaxFps => {
+            let max = match input {
+                SettingsInput::BackgroundMaxFps => 240,
+                SettingsInput::BackgroundEffectMaxFps => 30,
+                _ => 8192,
+            };
+            let value = if draft.trim().is_empty() {
+                None
+            } else {
+                let Ok(value) = draft.trim().parse::<u32>() else {
+                    return SettingsInputDraftApply::Invalid;
+                };
+                if !(1..=max).contains(&value) {
+                    return SettingsInputDraftApply::Invalid;
+                }
+                Some(value)
+            };
+            match input {
+                SettingsInput::BackgroundMaxWidth => settings.terminal.background_max_width = value,
+                SettingsInput::BackgroundMaxHeight => {
+                    settings.terminal.background_max_height = value
+                }
+                SettingsInput::BackgroundEffectMaxFps => {
+                    settings
+                        .terminal
+                        .background_effect
+                        .get_or_insert_with(Default::default)
+                        .max_fps = value;
+                }
+                _ => settings.terminal.background_max_fps = value,
+            }
+            SettingsInputDraftApply::Applied
+        }
+        SettingsInput::TerminalCjkFontFamily => {
+            settings.terminal.cjk_font_family = draft.trim().to_string();
             SettingsInputDraftApply::Applied
         }
         SettingsInput::TerminalFontSize => parse_i64(draft)
@@ -350,8 +453,22 @@ pub fn apply_persisted_settings_input_draft(
         SettingsInput::TerminalScrollback => parse_i64(draft)
             .map(|value| settings.terminal.scrollback = value.clamp(500, 20_000))
             .into(),
+        SettingsInput::CommandHistoryRetention => parse_i64(draft)
+            .map(|value| {
+                settings.terminal.autosuggest.history_retention_days =
+                    value.clamp(0, u32::MAX as i64) as u32
+            })
+            .into(),
+        SettingsInput::TerminalCharacterSpacing => parse_f64(draft)
+            .map(|value| {
+                settings.terminal.character_spacing = value.clamp(
+                    MIN_TERMINAL_CHARACTER_SPACING,
+                    MAX_TERMINAL_CHARACTER_SPACING,
+                )
+            })
+            .into(),
         SettingsInput::TerminalLineHeight => parse_f64(draft)
-            .map(|value| settings.terminal.line_height = value.clamp(0.8, 2.0))
+            .map(|value| settings.terminal.line_height = value.clamp(MIN_TERMINAL_LINE_HEIGHT, 2.0))
             .into(),
         SettingsInput::TerminalPaddingHorizontal => parse_i64(draft)
             .map(|value| {
@@ -363,6 +480,10 @@ pub fn apply_persisted_settings_input_draft(
             .into(),
         SettingsInput::IdeCustomFontFamily => {
             settings.ide.custom_font_family = draft.trim().to_string();
+            SettingsInputDraftApply::Applied
+        }
+        SettingsInput::IdeCjkFontFamily => {
+            settings.ide.cjk_font_family = Some(draft.trim().to_string());
             SettingsInputDraftApply::Applied
         }
         SettingsInput::IdeFontWeight => {
@@ -405,10 +526,7 @@ pub fn apply_persisted_settings_input_draft(
             settings.local_terminal.default_cwd = non_empty_trimmed(draft);
             SettingsInputDraftApply::Applied
         }
-        SettingsInput::LocalGitBashPath => {
-            settings.local_terminal.git_bash_path = non_empty_trimmed(draft);
-            SettingsInputDraftApply::Applied
-        }
+        SettingsInput::LocalShellPath(_) => SettingsInputDraftApply::Unhandled,
         SettingsInput::LocalOhMyPoshTheme => {
             settings.local_terminal.oh_my_posh_theme = non_empty_trimmed(draft);
             SettingsInputDraftApply::Applied
@@ -420,7 +538,9 @@ pub fn apply_persisted_settings_input_draft(
         SettingsInput::ConnectionDefaultPort => parse_i64(draft)
             .map(|value| settings.connection_defaults.port = value.clamp(1, 65_535))
             .into(),
-        SettingsInput::ConnectionImportTargetGroup => SettingsInputDraftApply::Unhandled,
+        SettingsInput::ConnectionImportTargetGroup | SettingsInput::KnownHostsSearch => {
+            SettingsInputDraftApply::Unhandled
+        }
         SettingsInput::NetworkProxyHost => {
             edit_upstream_proxy(settings, |proxy| proxy.host = draft.trim().to_string())
         }
@@ -899,6 +1019,29 @@ mod tests {
                 "fontSize":null,"lineHeight":null,"agentMode":"ask","wordWrap":false
             })
         );
+        let mut settings = PersistedSettings::default();
+        apply_persisted_settings_input_draft(
+            &mut settings,
+            SettingsInput::TerminalCjkFontFamily,
+            "  Custom Terminal CJK  ",
+        );
+        apply_persisted_settings_input_draft(
+            &mut settings,
+            SettingsInput::IdeCjkFontFamily,
+            "  自定义编辑器字体  ",
+        );
+        assert_eq!(settings.terminal.cjk_font_family, "Custom Terminal CJK");
+        assert_eq!(
+            settings.ide.cjk_font_family.as_deref(),
+            Some("自定义编辑器字体")
+        );
+        assert_eq!(
+            persisted_settings_input_value(&settings, SettingsInput::IdeCjkFontFamily).as_deref(),
+            Some("自定义编辑器字体")
+        );
+        apply_persisted_settings_input_draft(&mut settings, SettingsInput::IdeCjkFontFamily, " ");
+        assert_eq!(settings.ide.cjk_font_family, Some(String::new()));
+        assert_eq!(settings.terminal.cjk_font_family, "Custom Terminal CJK");
     }
 
     #[test]
@@ -976,7 +1119,7 @@ mod tests {
     }
 
     #[test]
-    fn persisted_number_drafts_clamp_in_model_layer() {
+    fn persisted_number_drafts_clamp_valid_values_and_reject_invalid_text() {
         let mut settings = PersistedSettings::default();
 
         assert_eq!(
@@ -1003,12 +1146,67 @@ mod tests {
         assert_eq!(
             apply_persisted_settings_input_draft(
                 &mut settings,
+                SettingsInput::TerminalCharacterSpacing,
+                "1.08",
+            ),
+            SettingsInputDraftApply::Applied
+        );
+        assert_eq!(settings.terminal.character_spacing, 1.08);
+        assert_eq!(
+            persisted_settings_input_value(&settings, SettingsInput::TerminalCharacterSpacing)
+                .as_deref(),
+            Some("1.08")
+        );
+
+        assert_eq!(
+            apply_persisted_settings_input_draft(
+                &mut settings,
                 SettingsInput::TerminalScrollback,
                 "99999",
             ),
             SettingsInputDraftApply::Applied
         );
         assert_eq!(settings.terminal.scrollback, 20_000);
+        let original_port = settings.connection_defaults.port;
+        assert_eq!(
+            apply_persisted_settings_input_draft(
+                &mut settings,
+                SettingsInput::ConnectionDefaultPort,
+                "not-a-port",
+            ),
+            SettingsInputDraftApply::Invalid
+        );
+        assert_eq!(settings.connection_defaults.port, original_port);
+
+        settings.terminal.background_max_fps = Some(60);
+        for (draft, result, expected) in [
+            ("24", SettingsInputDraftApply::Applied, Some(24)),
+            ("31", SettingsInputDraftApply::Invalid, Some(24)),
+            ("", SettingsInputDraftApply::Applied, None),
+        ] {
+            assert_eq!(
+                apply_persisted_settings_input_draft(
+                    &mut settings,
+                    SettingsInput::BackgroundEffectMaxFps,
+                    draft,
+                ),
+                result
+            );
+            assert_eq!(
+                settings
+                    .terminal
+                    .background_effect
+                    .as_ref()
+                    .unwrap()
+                    .max_fps,
+                expected
+            );
+            assert_eq!(
+                settings.terminal.background_max_fps,
+                Some(60),
+                "effect limits must leave video playback limits unchanged"
+            );
+        }
     }
 
     #[test]
@@ -1080,23 +1278,6 @@ mod tests {
             settings.terminal.command_bar.focus_handoff_commands,
             ["codex", "vim", "custom-new"]
         );
-    }
-
-    #[test]
-    fn invalid_persisted_number_draft_is_reported_without_mutation() {
-        let mut settings = PersistedSettings::default();
-        let original = settings.connection_defaults.port;
-
-        assert_eq!(
-            apply_persisted_settings_input_draft(
-                &mut settings,
-                SettingsInput::ConnectionDefaultPort,
-                "not-a-port",
-            ),
-            SettingsInputDraftApply::Invalid
-        );
-
-        assert_eq!(settings.connection_defaults.port, original);
     }
 
     #[test]

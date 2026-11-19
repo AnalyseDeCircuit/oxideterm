@@ -2,6 +2,50 @@
 mod tests {
     use super::*;
 
+    pub(super) fn run_linux(program: &str, args: &[&str], input: &[u8]) -> std::process::Output {
+        use std::{
+            io::Write,
+            process::{Command, Stdio},
+        };
+        let mut command = if cfg!(target_os = "linux") {
+            Command::new(program)
+        } else {
+            let mut command = Command::new("docker");
+            command.args([
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "-i",
+                "python:3.6",
+                program,
+            ]);
+            command
+        };
+        let mut child = command
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("Linux tools or local Docker required");
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    #[test]
+    fn installed_agent_without_private_save_creation_requires_update() {
+        for compatibility_version in [4, 5] {
+            assert_eq!(
+                parse_remote_version_output(&format!("oxideterm-agent 2.2.4 compat {compatibility_version}")),
+                RemoteAgentInstallState::Incompatible(RemoteAgentVersionInfo {
+                    version: "2.2.4".into(), compatibility_version,
+                })
+            );
+        }
+        assert_eq!(parse_remote_version_output("oxideterm-agent 2.2.4 compat 6"), RemoteAgentInstallState::Current);
+    }
+
     #[test]
     fn maps_agent_symlink_directories_as_directories() {
         let node_id = NodeId::new("node-1");
@@ -47,6 +91,11 @@ mod tests {
         };
 
         assert!(!should_write_via_agent(Some(&sftp_version)));
+        let fingerprinted_sftp = SavedFileVersion {
+            etag: Some("sftp-sha256:fixture".into()),
+            ..sftp_version
+        };
+        assert!(!should_write_via_agent(Some(&fingerprinted_sftp)));
         assert!(should_write_via_agent(Some(&agent_version)));
         assert!(should_write_via_agent(None));
     }
@@ -58,6 +107,8 @@ mod tests {
         let (shutdown_tx, _shutdown_rx) = mpsc::channel::<()>(1);
         let (watch_tx, _) = broadcast::channel::<AgentWatchEvent>(1);
         let transport = AgentTransport {
+            _worker: None,
+            request_limit: None,
             write_tx,
             pending: Arc::new(Mutex::new(HashMap::new())),
             watch_tx,
@@ -262,6 +313,8 @@ mod tests {
             handle.connection_id().to_string(),
             AgentSession::new(
                 AgentTransport {
+                    _worker: None,
+                    request_limit: None,
                     write_tx,
                     pending: pending.clone(),
                     watch_tx: watch_tx.clone(),
@@ -389,33 +442,6 @@ mod tests {
                 )
             })
             .count()
-    }
-
-    #[tokio::test]
-    async fn ide_session_acquisition_registers_and_releases_ide_consumer() {
-        let registry = oxideterm_ssh::SshConnectionRegistry::default();
-        let router = NodeRouter::new(registry.clone());
-        let node_id = NodeId::new("node-ide");
-        let config = oxideterm_ssh::SshConfig::password("host", 22, "me", "pw");
-        router.upsert_node(node_id.clone(), config.clone());
-
-        let handle = registry.acquire(
-            config.clone(),
-            oxideterm_ssh::ConnectionConsumer::NodeRouter("node-ide".to_string()),
-        );
-        handle.set_physical(Arc::new(()));
-        registry.mark_state(handle.connection_id(), oxideterm_ssh::ConnectionState::Active);
-        router
-            .bind_connection(&node_id, handle.connection_id().to_string())
-            .unwrap();
-
-        let fs = NodeAgentIdeFileSystem::new(router, NodeAgentMode::Disabled);
-        fs.ensure_ide_session_for_node(&node_id).await.unwrap();
-
-        assert!(has_ide_consumer(&handle, "node-ide"));
-
-        fs.release_ide_consumer("node-ide");
-        assert!(!has_ide_consumer(&handle, "node-ide"));
     }
 
     #[tokio::test]
@@ -740,51 +766,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ide_session_on_proxy_child_consumes_child_connection() {
-        let registry = oxideterm_ssh::SshConnectionRegistry::default();
-        let router = NodeRouter::new(registry.clone());
-        let parent_id = NodeId::new("jump");
-        let child_id = NodeId::new("target");
-        let parent_config = oxideterm_ssh::SshConfig::password("jump", 22, "me", "pw");
-        let child_config = oxideterm_ssh::SshConfig::password("target", 22, "me", "pw");
-        router.upsert_node(parent_id.clone(), parent_config.clone());
-        router
-            .runtime_store()
-            .upsert_child_node(parent_id.clone(), child_id.clone(), child_config.clone())
-            .unwrap();
-
-        let parent = registry.acquire(
-            parent_config,
-            oxideterm_ssh::ConnectionConsumer::NodeRouter("jump".to_string()),
-        );
-        parent.set_physical(Arc::new(()));
-        registry.mark_state(parent.connection_id(), oxideterm_ssh::ConnectionState::Active);
-        router
-            .bind_connection(&parent_id, parent.connection_id().to_string())
-            .unwrap();
-
-        let child = registry.acquire(
-            child_config,
-            oxideterm_ssh::ConnectionConsumer::NodeRouter("target".to_string()),
-        );
-        child.set_physical(Arc::new(()));
-        registry.mark_state(child.connection_id(), oxideterm_ssh::ConnectionState::Active);
-        registry.set_parent_connection_id(
-            child.connection_id(),
-            Some(parent.connection_id().to_string()),
-        );
-        router
-            .bind_connection(&child_id, child.connection_id().to_string())
-            .unwrap();
-
-        let fs = NodeAgentIdeFileSystem::new(router, NodeAgentMode::Disabled);
-        fs.ensure_ide_session_for_node(&child_id).await.unwrap();
-
-        assert!(!has_ide_consumer(&parent, "target"));
-        assert!(has_ide_consumer(&child, "target"));
-    }
-
-    #[tokio::test]
     async fn terminal_consumer_release_does_not_kill_ide_remote_fs() {
         let registry = oxideterm_ssh::SshConnectionRegistry::default();
         let router = NodeRouter::new(registry.clone());
@@ -817,7 +798,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn parent_link_down_interrupts_child_ide_and_release_cleans_consumer() {
+    async fn proxy_child_ide_owns_child_connection_until_parent_link_down_and_release() {
         let registry = oxideterm_ssh::SshConnectionRegistry::default();
         let router = NodeRouter::new(registry.clone());
         let parent_id = NodeId::new("jump");
@@ -856,6 +837,7 @@ mod tests {
 
         let fs = NodeAgentIdeFileSystem::new(router.clone(), NodeAgentMode::Disabled);
         fs.ensure_ide_session_for_node(&child_id).await.unwrap();
+        assert!(!has_ide_consumer(&parent, "target"));
         assert!(has_ide_consumer(&child, "target"));
 
         registry.mark_link_down_cascade(parent.connection_id());

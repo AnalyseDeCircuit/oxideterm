@@ -72,6 +72,10 @@ impl ConnectionStore {
         &self.data.serial_profiles
     }
 
+    pub fn ble_profiles(&self) -> &[BleProfile] {
+        &self.data.ble_profiles
+    }
+
     pub fn telnet_profiles(&self) -> &[TelnetProfile] {
         &self.data.telnet_profiles
     }
@@ -81,10 +85,7 @@ impl ConnectionStore {
     }
 
     pub fn get_mosh_profile(&self, id: &str) -> Option<&MoshProfile> {
-        self.data
-            .mosh_profiles
-            .iter()
-            .find(|profile| profile.id == id)
+        self.data.mosh_profiles.iter().find(|profile| profile.id == id)
     }
 
     pub fn standalone_sftp_profiles(&self) -> &[StandaloneSftpProfile] {
@@ -145,12 +146,7 @@ impl ConnectionStore {
             Err(_keychain_error) => {
                 let _ = self.managed_keychain.delete(secret_id);
                 let (config_key, created_config_key) = get_or_create_config_encryption_key()?;
-                write_managed_ssh_key_secret_file(
-                    self.data_dir()?,
-                    secret_id,
-                    secret,
-                    &config_key,
-                )?;
+                write_managed_ssh_key_secret_file(self.data_dir()?, secret_id, secret, &config_key)?;
                 Ok(ManagedSshKeySecretWrite { created_config_key })
             }
         }
@@ -196,12 +192,16 @@ impl ConnectionStore {
             return Ok(());
         }
 
+        // Imports can reuse a slot whose earlier deletion was deferred. A live
+        // reference retires that cleanup request rather than its current secret.
+        let active_privilege_ids = collect_active_privilege_keychain_ids(&self.data);
         self.data.pending_keychain_cleanup = original_connection_ids
             .into_iter()
             .filter(|id| self.keychain.delete(id).is_err())
             .collect();
         self.data.pending_privilege_keychain_cleanup = original_privilege_ids
             .into_iter()
+            .filter(|id| !active_privilege_ids.contains(id))
             .filter(|id| self.privilege_keychain.delete(id).is_err())
             .collect();
         self.save()
@@ -216,165 +216,228 @@ impl ConnectionStore {
         &mut self,
         request: SaveConnectionRequest,
     ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
-        let group = normalize_optional_group_name(request.group.as_deref())?;
-        let notes = request.notes.and_then(|notes| {
-            let notes = notes.trim().to_string();
-            (!notes.is_empty()).then_some(notes)
-        });
-        let now = Utc::now();
-        let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
-        let previous_credentials =
-            self.stored_credential_targets(&CredentialOwner::Connection(id.clone()));
-        let old_keychain_ids = self
-            .get(&id)
-            .map(collect_connection_keychain_ids)
-            .unwrap_or_default();
-        let existing = self.get(&id).cloned();
-        let previous_last_used_at = existing.as_ref().and_then(|conn| conn.last_used_at);
-        let existing_auth = existing.as_ref().map(|conn| conn.auth.clone());
-        let mut options = existing
-            .as_ref()
-            .map(|conn| conn.options.clone())
-            .unwrap_or_default();
-        // Tauri preserves saved per-connection SSH options on edit and only
-        // overwrites fields carried by the current form. This keeps imported
-        // Tauri config tails such as compression/term_type from being dropped.
-        options.connect_timeout_seconds = (request.connect_timeout_seconds
-            != DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS)
-            .then_some(request.connect_timeout_seconds.max(1));
-        options.agent_forwarding = request.agent_forwarding;
-        options.identity_agent = request.identity_agent;
-        options.agent_forwarding_socket = request.agent_forwarding_socket;
-        options.legacy_ssh_compatibility = request.legacy_ssh_compatibility;
-        request.ssh_algorithms.validate()?;
-        options.ssh_algorithms = request.ssh_algorithms;
-        options.dedicated_new_terminal_connection = request.dedicated_new_terminal_connection;
-        options.ssh_channel_strategy = request.ssh_channel_strategy;
-        options.x11_forwarding = request.x11_forwarding;
-        if options.ssh_channel_strategy.requires_dedicated_consumers() {
-            // Shared forwarding channels are outside the single-channel contract.
-            options.agent_forwarding = false;
-            options.x11_forwarding = Default::default();
-        }
-        options.terminal = request.terminal;
-        let (auth, auth_secret) =
-            self.materialize_auth_with_runtime_secret(request.auth, existing_auth.as_ref())?;
-        let (proxy_chain, proxy_chain_secrets) =
-            self.materialize_proxy_chain_with_runtime_secrets(request.proxy_chain)?;
-        if !proxy_chain.is_empty() {
-            // A modern embedded route supersedes the legacy saved-connection reference.
-            options.jump_host = None;
-        }
-        let (upstream_proxy, upstream_proxy_secret) = self
-            .materialize_upstream_proxy_policy_with_runtime_secret(
-                request.upstream_proxy,
-                existing.as_ref().map(|conn| &conn.upstream_proxy),
-            )?;
-        let (proxy_command, proxy_command_secret) = self
-            .materialize_proxy_command_with_runtime_secret(
-                request.proxy_command,
-                existing
-                    .as_ref()
-                    .and_then(|connection| connection.proxy_command.as_ref()),
-            )?;
-        let next_keychain_ids = collect_keychain_ids_for_parts(
-            &auth,
-            &proxy_chain,
-            &upstream_proxy,
-            proxy_command.as_ref(),
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            request.id.as_deref(),
+            Some(&request.name),
         );
-        let post_connect_command = request.post_connect_command.and_then(|command| {
-            let command = command.trim().to_string();
-            (!command.is_empty()).then_some(command)
-        });
-        let icon = request.icon.and_then(|icon| {
-            let icon = icon.trim().to_string();
-            (!icon.is_empty()).then_some(icon)
-        });
-        // Tauri stores this command under options; the top-level field remains
-        // readable for old native plaintext stores but is no longer emitted.
-        options.post_connect_command = post_connect_command;
-        let connection = SavedConnection {
-            id: id.clone(),
-            version: existing
+        let audit_result = (|| {
+            let group = normalize_optional_group_name(request.group.as_deref())?;
+            let notes = request.notes.and_then(|notes| {
+                let notes = notes.trim().to_string();
+                (!notes.is_empty()).then_some(notes)
+            });
+            let now = Utc::now();
+            let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let previous_credentials =
+                self.stored_credential_targets(&CredentialOwner::Connection(id.clone()));
+            let old_keychain_ids = self
+                .get(&id)
+                .map(collect_connection_keychain_ids)
+                .unwrap_or_default();
+            let existing = self.get(&id).cloned();
+            let previous_last_used_at = existing.as_ref().and_then(|conn| conn.last_used_at);
+            let existing_auth = existing.as_ref().map(|conn| conn.auth.clone());
+            let mut options = existing
                 .as_ref()
-                .map(|conn| conn.version)
-                .unwrap_or(CONFIG_VERSION),
-            name: non_empty(request.name.trim(), "Connection name")?.to_string(),
-            group: group.clone(),
-            notes,
-            host: non_empty(request.host.trim(), "Host")?.to_string(),
-            port: request.port.max(1),
-            username: non_empty(request.username.trim(), "Username")?.to_string(),
-            auth,
-            proxy_chain,
-            upstream_proxy,
-            proxy_command,
-            options,
-            created_at: self.get(&id).map(|conn| conn.created_at).unwrap_or(now),
-            // Editing metadata must not change recent-connection ordering.
-            last_used_at: previous_last_used_at,
-            updated_at: Some(now),
-            color: request.color,
-            icon_background_color: request.icon_background_color,
-            icon,
-            tags: request.tags,
-            post_connect_command: None,
-            privilege_credentials: existing
-                .map(|conn| conn.privilege_credentials)
-                .unwrap_or_default(),
-        };
-        if let Some(index) = self.data.connections.iter().position(|conn| conn.id == id) {
-            self.data.connections[index] = connection;
-        } else {
-            self.data.connections.push(connection);
-        }
-        if let Some(group) = group {
-            self.ensure_group(group)?;
-        }
-        self.record_cleared_credentials(previous_credentials);
-        self.normalize();
-        self.save()?;
-        for keychain_id in old_keychain_ids
-            .iter()
-            .filter(|keychain_id| !next_keychain_ids.contains(*keychain_id))
-        {
-            let _ = self.keychain.delete(keychain_id);
-        }
-        Ok((
-            ConnectionInfo::from(self.get(&id).expect("connection saved")),
-            SavedConnectionRuntimeSecrets {
-                auth: auth_secret,
-                proxy_chain: proxy_chain_secrets,
-                upstream_proxy: upstream_proxy_secret,
-                proxy_command: proxy_command_secret,
-            },
-        ))
+                .map(|conn| conn.options.clone())
+                .unwrap_or_default();
+            // Tauri preserves saved per-connection SSH options on edit and only
+            // overwrites fields carried by the current form. This keeps imported
+            // Tauri config tails such as compression/term_type from being dropped.
+            options.connect_timeout_seconds = (request.connect_timeout_seconds
+                != DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS)
+                .then_some(request.connect_timeout_seconds.max(1));
+            options.agent_forwarding = request.agent_forwarding;
+            options.identity_agent = request.identity_agent;
+            options.agent_forwarding_socket = request.agent_forwarding_socket;
+            options.legacy_ssh_compatibility = request.legacy_ssh_compatibility;
+            request.ssh_algorithms.validate()?;
+            options.ssh_algorithms = request.ssh_algorithms;
+            options.totp_credential_id = request.totp_credential_id;
+            options.dedicated_new_terminal_connection = request.dedicated_new_terminal_connection;
+            options.open_sftp_on_connect = request.open_sftp_on_connect;
+            options.ssh_channel_strategy = request.ssh_channel_strategy;
+            options.x11_forwarding = request.x11_forwarding;
+            if options.ssh_channel_strategy.requires_dedicated_consumers() {
+                // Shared forwarding channels are outside the single-channel contract.
+                options.agent_forwarding = false;
+                options.x11_forwarding = Default::default();
+            }
+            options.terminal = request.terminal;
+            let (auth, auth_secret) =
+                self.materialize_auth_with_runtime_secret(request.auth, existing_auth.as_ref())?;
+            let (proxy_chain, proxy_chain_secrets) =
+                self.materialize_proxy_chain_with_runtime_secrets(request.proxy_chain)?;
+            if !proxy_chain.is_empty() {
+                // A modern embedded route supersedes the legacy saved-connection reference.
+                options.jump_host = None;
+            }
+            let (upstream_proxy, upstream_proxy_secret) = self
+                .materialize_upstream_proxy_policy_with_runtime_secret(
+                    request.upstream_proxy,
+                    existing.as_ref().map(|conn| &conn.upstream_proxy),
+                )?;
+            let (proxy_command, proxy_command_secret) = self
+                .materialize_proxy_command_with_runtime_secret(
+                    request.proxy_command,
+                    existing
+                        .as_ref()
+                        .and_then(|connection| connection.proxy_command.as_ref()),
+                )?;
+            let next_keychain_ids = collect_keychain_ids_for_parts(
+                &auth,
+                &proxy_chain,
+                &upstream_proxy,
+                proxy_command.as_ref(),
+            );
+            let post_connect_command = request.post_connect_command.and_then(|command| {
+                let command = command.trim().to_string();
+                (!command.is_empty()).then_some(command)
+            });
+            let icon = request.icon.and_then(|icon| {
+                let icon = icon.trim().to_string();
+                (!icon.is_empty()).then_some(icon)
+            });
+            // Tauri stores this command under options; the top-level field remains
+            // readable for old native plaintext stores but is no longer emitted.
+            options.post_connect_command = post_connect_command;
+            options.pre_connect_command =
+                normalize_optional_text(request.pre_connect_command);
+            let connection = SavedConnection {
+                id: id.clone(),
+                version: existing
+                    .as_ref()
+                    .map(|conn| conn.version)
+                    .unwrap_or(CONFIG_VERSION),
+                name: non_empty(request.name.trim(), "Connection name")?.to_string(),
+                group: group.clone(),
+                notes,
+                host: non_empty(request.host.trim(), "Host")?.to_string(),
+                port: request.port.max(1),
+                username: non_empty(request.username.trim(), "Username")?.to_string(),
+                auth,
+                proxy_chain,
+                upstream_proxy,
+                proxy_command,
+                options,
+                created_at: self.get(&id).map(|conn| conn.created_at).unwrap_or(now),
+                // Editing metadata must not change recent-connection ordering.
+                last_used_at: previous_last_used_at,
+                updated_at: Some(now),
+                color: request.color,
+                icon_background_color: request.icon_background_color,
+                icon,
+                tags: request.tags,
+                post_connect_command: None,
+                privilege_credentials: existing
+                    .map(|conn| conn.privilege_credentials)
+                    .unwrap_or_default(),
+            };
+            if let Some(index) = self.data.connections.iter().position(|conn| conn.id == id) {
+                self.data.connections[index] = connection;
+            } else {
+                self.data.connections.push(connection);
+            }
+            if let Some(group) = group {
+                self.ensure_group(group)?;
+            }
+            self.record_cleared_credentials(previous_credentials);
+            self.normalize();
+            self.save()?;
+            for keychain_id in old_keychain_ids
+                .iter()
+                .filter(|keychain_id| !next_keychain_ids.contains(*keychain_id))
+            {
+                let _ = self.keychain.delete(keychain_id);
+            }
+            Ok((
+                ConnectionInfo::from(self.get(&id).expect("connection saved")),
+                SavedConnectionRuntimeSecrets {
+                    auth: auth_secret,
+                    proxy_chain: proxy_chain_secrets,
+                    upstream_proxy: upstream_proxy_secret,
+                    proxy_command: proxy_command_secret,
+                },
+            ))
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn delete(&mut self, id: &str) -> Result<bool> {
-        let keychain_ids = self
-            .get(id)
-            .map(collect_connection_keychain_ids)
-            .unwrap_or_default();
-        let privilege_keychain_ids = self
-            .get(id)
-            .map(collect_privilege_keychain_ids)
-            .unwrap_or_default();
-        let deleted = self
-            .remove_connection_with_tombstone_at(id, Utc::now())
-            .is_some();
-        if deleted {
-            self.normalize();
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_delete",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let keychain_ids = self
+                .get(id)
+                .map(collect_connection_keychain_ids)
+                .unwrap_or_default();
+            let privilege_keychain_ids = self
+                .get(id)
+                .map(collect_privilege_keychain_ids)
+                .unwrap_or_default();
+            let deleted = self
+                .remove_connection_with_tombstone_at(id, Utc::now())
+                .is_some();
+            if deleted {
+                self.normalize();
+                self.save()?;
+                for keychain_id in keychain_ids {
+                    let _ = self.keychain.delete(&keychain_id);
+                }
+                for keychain_id in privilege_keychain_ids {
+                    let _ = self.privilege_keychain.delete(&keychain_id);
+                }
+            }
+            Ok(deleted)
+        })();
+        audit.changed(&audit_result);
+        audit_result
+    }
+
+    /// Replaces only the chosen authentication policy after its credentials have been confirmed.
+    pub fn set_connection_auth(&mut self, id: &str, auth: SavedAuth) -> Result<bool> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_set",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let Some(connection) = self.get(id) else {
+                return Ok(false);
+            };
+            let old_keychain_ids = collect_connection_keychain_ids(connection);
+            let previous_credentials =
+                self.stored_credential_targets(&CredentialOwner::Connection(id.to_string()));
+            let auth = self.materialize_auth(auth, Some(&connection.auth))?;
+            let connection = self
+                .data
+                .connections
+                .iter_mut()
+                .find(|connection| connection.id == id)
+                .expect("saved connection checked above");
+            connection.auth = auth;
+            connection.updated_at = Some(Utc::now());
+            let next_keychain_ids = collect_connection_keychain_ids(connection);
+            self.record_cleared_credentials(previous_credentials);
             self.save()?;
-            for keychain_id in keychain_ids {
-                let _ = self.keychain.delete(&keychain_id);
+            for keychain_id in old_keychain_ids
+                .iter()
+                .filter(|keychain_id| !next_keychain_ids.contains(*keychain_id))
+            {
+                let _ = self.keychain.delete(keychain_id);
             }
-            for keychain_id in privilege_keychain_ids {
-                let _ = self.privilege_keychain.delete(&keychain_id);
-            }
-        }
-        Ok(deleted)
+            Ok(true)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     /// Stores a new SSH credential in the selected protected slot without touching recency.
@@ -384,71 +447,82 @@ impl ConnectionStore {
         slot: ConnectionCredentialSlot,
         secret: &SecretString,
     ) -> Result<bool> {
-        let Some(connection) = self.get(id) else {
-            return Ok(false);
-        };
-        let current_auth = match slot {
-            ConnectionCredentialSlot::Primary => connection.auth.clone(),
-            ConnectionCredentialSlot::ProxyHop { index } => connection
-                .proxy_chain
-                .get(index)
-                .map(|hop| hop.auth.clone())
-                .ok_or_else(|| anyhow::anyhow!("Proxy hop credential slot not found"))?,
-            ConnectionCredentialSlot::UpstreamProxy => {
-                let SavedUpstreamProxyPolicy::Custom { proxy } = &connection.upstream_proxy else {
-                    bail!("The connection does not use a custom upstream proxy");
-                };
-                let SavedUpstreamProxyAuth::Password {
-                    username,
-                    keychain_id,
-                    ..
-                } = &proxy.auth
-                else {
-                    bail!("The custom upstream proxy is not configured for password auth");
-                };
-                let reference = keychain_id
-                    .clone()
-                    .unwrap_or_else(new_upstream_proxy_password_keychain_id);
-                let username = username.clone();
-                self.keychain.store(&reference, secret)?;
-                let connection = self
-                    .data
-                    .connections
-                    .iter_mut()
-                    .find(|connection| connection.id == id)
-                    .expect("saved connection checked above");
-                let SavedUpstreamProxyPolicy::Custom { proxy } = &mut connection.upstream_proxy
-                else {
-                    unreachable!("upstream proxy shape changed during one store update");
-                };
-                proxy.auth = SavedUpstreamProxyAuth::Password {
-                    username,
-                    keychain_id: Some(reference),
-                    plaintext_password: None,
-                };
-                connection.updated_at = Some(Utc::now());
-                self.save()?;
-                return Ok(true);
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_set",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let Some(connection) = self.get(id) else {
+                return Ok(false);
+            };
+            let current_auth = match slot {
+                ConnectionCredentialSlot::Primary => connection.auth.clone(),
+                ConnectionCredentialSlot::ProxyHop { index } => connection
+                    .proxy_chain
+                    .get(index)
+                    .map(|hop| hop.auth.clone())
+                    .ok_or_else(|| anyhow::anyhow!("Proxy hop credential slot not found"))?,
+                ConnectionCredentialSlot::UpstreamProxy => {
+                    let SavedUpstreamProxyPolicy::Custom { proxy } = &connection.upstream_proxy
+                    else {
+                        bail!("The connection does not use a custom upstream proxy");
+                    };
+                    let SavedUpstreamProxyAuth::Password {
+                        username,
+                        keychain_id,
+                        ..
+                    } = &proxy.auth
+                    else {
+                        bail!("The custom upstream proxy is not configured for password auth");
+                    };
+                    let reference = keychain_id
+                        .clone()
+                        .unwrap_or_else(new_upstream_proxy_password_keychain_id);
+                    let username = username.clone();
+                    self.keychain.store(&reference, secret)?;
+                    let connection = self
+                        .data
+                        .connections
+                        .iter_mut()
+                        .find(|connection| connection.id == id)
+                        .expect("saved connection checked above");
+                    let SavedUpstreamProxyPolicy::Custom { proxy } = &mut connection.upstream_proxy
+                    else {
+                        unreachable!("upstream proxy shape changed during one store update");
+                    };
+                    proxy.auth = SavedUpstreamProxyAuth::Password {
+                        username,
+                        keychain_id: Some(reference),
+                        plaintext_password: None,
+                    };
+                    connection.updated_at = Some(Utc::now());
+                    self.save()?;
+                    return Ok(true);
+                }
+            };
+            let (next_auth, reference) = auth_with_protected_credential(current_auth)?;
+            self.keychain.store(&reference, secret)?;
+            let connection = self
+                .data
+                .connections
+                .iter_mut()
+                .find(|connection| connection.id == id)
+                .expect("saved connection checked above");
+            match slot {
+                ConnectionCredentialSlot::Primary => connection.auth = next_auth,
+                ConnectionCredentialSlot::ProxyHop { index } => {
+                    connection.proxy_chain[index].auth = next_auth;
+                }
+                ConnectionCredentialSlot::UpstreamProxy => unreachable!("handled above"),
             }
-        };
-        let (next_auth, reference) = auth_with_protected_credential(current_auth)?;
-        self.keychain.store(&reference, secret)?;
-        let connection = self
-            .data
-            .connections
-            .iter_mut()
-            .find(|connection| connection.id == id)
-            .expect("saved connection checked above");
-        match slot {
-            ConnectionCredentialSlot::Primary => connection.auth = next_auth,
-            ConnectionCredentialSlot::ProxyHop { index } => {
-                connection.proxy_chain[index].auth = next_auth;
-            }
-            ConnectionCredentialSlot::UpstreamProxy => unreachable!("handled above"),
-        }
-        connection.updated_at = Some(Utc::now());
-        self.save()?;
-        Ok(true)
+            connection.updated_at = Some(Utc::now());
+            self.save()?;
+            Ok(true)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     /// Forgets one SSH credential reference and deletes its protected value after persistence.
@@ -457,95 +531,116 @@ impl ConnectionStore {
         id: &str,
         slot: ConnectionCredentialSlot,
     ) -> Result<bool> {
-        let previous_credentials =
-            self.stored_credential_targets(&CredentialOwner::Connection(id.to_string()));
-        let Some(connection) = self.get(id) else {
-            return Ok(false);
-        };
-        let (next_auth, reference) = match slot {
-            ConnectionCredentialSlot::Primary => {
-                auth_without_protected_credential(&connection.auth)
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_remove",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let previous_credentials =
+                self.stored_credential_targets(&CredentialOwner::Connection(id.to_string()));
+            let Some(connection) = self.get(id) else {
+                return Ok(false);
+            };
+            let (next_auth, reference) = match slot {
+                ConnectionCredentialSlot::Primary => {
+                    auth_without_protected_credential(&connection.auth)
+                }
+                ConnectionCredentialSlot::ProxyHop { index } => connection
+                    .proxy_chain
+                    .get(index)
+                    .map(|hop| auth_without_protected_credential(&hop.auth))
+                    .ok_or_else(|| anyhow::anyhow!("Proxy hop credential slot not found"))?,
+                ConnectionCredentialSlot::UpstreamProxy => {
+                    let SavedUpstreamProxyPolicy::Custom { proxy } = &connection.upstream_proxy
+                    else {
+                        bail!("The connection does not use a custom upstream proxy");
+                    };
+                    let SavedUpstreamProxyAuth::Password {
+                        username,
+                        keychain_id,
+                        ..
+                    } = &proxy.auth
+                    else {
+                        bail!("The custom upstream proxy is not configured for password auth");
+                    };
+                    let Some(reference) = keychain_id.clone() else {
+                        return Ok(false);
+                    };
+                    let username = username.clone();
+                    let connection = self
+                        .data
+                        .connections
+                        .iter_mut()
+                        .find(|connection| connection.id == id)
+                        .expect("saved connection checked above");
+                    let SavedUpstreamProxyPolicy::Custom { proxy } = &mut connection.upstream_proxy
+                    else {
+                        unreachable!("upstream proxy shape changed during one forget update");
+                    };
+                    proxy.auth = SavedUpstreamProxyAuth::Password {
+                        username,
+                        keychain_id: None,
+                        plaintext_password: None,
+                    };
+                    connection.updated_at = Some(Utc::now());
+                    self.record_cleared_credentials(previous_credentials);
+                    self.save()?;
+                    self.delete_or_queue_connection_keychain_entry(reference)?;
+                    return Ok(true);
+                }
+            };
+            let Some(reference) = reference else {
+                return Ok(false);
+            };
+            let connection = self
+                .data
+                .connections
+                .iter_mut()
+                .find(|connection| connection.id == id)
+                .expect("saved connection checked above");
+            match slot {
+                ConnectionCredentialSlot::Primary => connection.auth = next_auth,
+                ConnectionCredentialSlot::ProxyHop { index } => {
+                    connection.proxy_chain[index].auth = next_auth;
+                }
+                ConnectionCredentialSlot::UpstreamProxy => unreachable!("handled above"),
             }
-            ConnectionCredentialSlot::ProxyHop { index } => connection
-                .proxy_chain
-                .get(index)
-                .map(|hop| auth_without_protected_credential(&hop.auth))
-                .ok_or_else(|| anyhow::anyhow!("Proxy hop credential slot not found"))?,
-            ConnectionCredentialSlot::UpstreamProxy => {
-                let SavedUpstreamProxyPolicy::Custom { proxy } = &connection.upstream_proxy else {
-                    bail!("The connection does not use a custom upstream proxy");
-                };
-                let SavedUpstreamProxyAuth::Password {
-                    username,
-                    keychain_id,
-                    ..
-                } = &proxy.auth
-                else {
-                    bail!("The custom upstream proxy is not configured for password auth");
-                };
-                let Some(reference) = keychain_id.clone() else {
-                    return Ok(false);
-                };
-                let username = username.clone();
-                let connection = self
-                    .data
-                    .connections
-                    .iter_mut()
-                    .find(|connection| connection.id == id)
-                    .expect("saved connection checked above");
-                let SavedUpstreamProxyPolicy::Custom { proxy } = &mut connection.upstream_proxy
-                else {
-                    unreachable!("upstream proxy shape changed during one forget update");
-                };
-                proxy.auth = SavedUpstreamProxyAuth::Password {
-                    username,
-                    keychain_id: None,
-                    plaintext_password: None,
-                };
-                connection.updated_at = Some(Utc::now());
-                self.record_cleared_credentials(previous_credentials);
-                self.save()?;
-                self.delete_or_queue_connection_keychain_entry(reference)?;
-                return Ok(true);
-            }
-        };
-        let Some(reference) = reference else {
-            return Ok(false);
-        };
-        let connection = self
-            .data
-            .connections
-            .iter_mut()
-            .find(|connection| connection.id == id)
-            .expect("saved connection checked above");
-        match slot {
-            ConnectionCredentialSlot::Primary => connection.auth = next_auth,
-            ConnectionCredentialSlot::ProxyHop { index } => {
-                connection.proxy_chain[index].auth = next_auth;
-            }
-            ConnectionCredentialSlot::UpstreamProxy => unreachable!("handled above"),
-        }
-        connection.updated_at = Some(Utc::now());
-        self.record_cleared_credentials(previous_credentials);
-        self.save()?;
-        self.delete_or_queue_connection_keychain_entry(reference)?;
-        Ok(true)
+            connection.updated_at = Some(Utc::now());
+            self.record_cleared_credentials(previous_credentials);
+            self.save()?;
+            self.delete_or_queue_connection_keychain_entry(reference)?;
+            Ok(true)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     pub fn rename_connection(&mut self, id: &str, name: String) -> Result<bool> {
-        let Some(connection) = self
-            .data
-            .connections
-            .iter_mut()
-            .find(|connection| connection.id == id)
-        else {
-            return Ok(false);
-        };
-        connection.name = non_empty(name.trim(), "Connection name")?.to_string();
-        connection.updated_at = Some(Utc::now());
-        self.normalize();
-        self.save()?;
-        Ok(true)
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            Some(id),
+            Some(&name),
+        );
+        let audit_result = (|| {
+            let Some(connection) = self
+                .data
+                .connections
+                .iter_mut()
+                .find(|connection| connection.id == id)
+            else {
+                return Ok(false);
+            };
+            connection.name = non_empty(name.trim(), "Connection name")?.to_string();
+            connection.updated_at = Some(Utc::now());
+            self.normalize();
+            self.save()?;
+            Ok(true)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     pub fn ensure_group(&mut self, name: String) -> Result<()> {
@@ -558,90 +653,137 @@ impl ConnectionStore {
     }
 
     pub fn create_group(&mut self, name: String) -> Result<()> {
-        self.ensure_group(name)?;
-        self.save()
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            Some(&name),
+            None,
+        );
+        let audit_result = (|| {
+            self.ensure_group(name)?;
+            self.save()
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn delete_group(&mut self, name: &str) -> Result<()> {
-        let name = validate_group_name(name)?;
-        self.data
-            .groups
-            .retain(|group| !group_path_is_within(group, &name));
-        let now = Utc::now();
-        for conn in &mut self.data.connections {
-            if conn
-                .group
-                .as_deref()
-                .is_some_and(|group| group_path_is_within(group, &name))
-            {
-                conn.group = None;
-                conn.updated_at = Some(now);
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_delete",
+            Some(&name),
+            None,
+        );
+        let audit_result = (|| {
+            let name = validate_group_name(name)?;
+            self.data
+                .groups
+                .retain(|group| !group_path_is_within(group, &name));
+            let now = Utc::now();
+            for profile in &mut self.data.plugin_profiles {
+                if profile
+                    .group
+                    .as_deref()
+                    .is_some_and(|group| group_path_is_within(group, &name))
+                {
+                    profile.group = None;
+                    profile.updated_at = now;
+                }
             }
-        }
-        for profile in &mut self.data.serial_profiles {
-            if profile
-                .group
-                .as_deref()
-                .is_some_and(|group| group_path_is_within(group, &name))
-            {
-                profile.group = None;
-                profile.updated_at = now;
+            for conn in &mut self.data.connections {
+                if conn
+                    .group
+                    .as_deref()
+                    .is_some_and(|group| group_path_is_within(group, &name))
+                {
+                    conn.group = None;
+                    conn.updated_at = Some(now);
+                }
             }
-        }
-        for profile in &mut self.data.telnet_profiles {
-            if profile
-                .group
-                .as_deref()
-                .is_some_and(|group| group_path_is_within(group, &name))
-            {
-                profile.group = None;
-                profile.updated_at = now;
+            for profile in &mut self.data.serial_profiles {
+                if profile
+                    .group
+                    .as_deref()
+                    .is_some_and(|group| group_path_is_within(group, &name))
+                {
+                    profile.group = None;
+                    profile.updated_at = now;
+                }
             }
-        }
-        for profile in &mut self.data.ftp_profiles {
-            if profile
-                .group
-                .as_deref()
-                .is_some_and(|group| group_path_is_within(group, &name))
-            {
-                profile.group = None;
-                profile.updated_at = now;
+            for profile in &mut self.data.local_terminal_profiles {
+                if profile
+                    .group
+                    .as_deref()
+                    .is_some_and(|group| group_path_is_within(group, &name))
+                {
+                    profile.group = None;
+                    profile.updated_at = now;
+                }
             }
-        }
-        for profile in &mut self.data.mosh_profiles {
-            if profile
-                .group
-                .as_deref()
-                .is_some_and(|group| group_path_is_within(group, &name))
-            {
-                profile.group = None;
-                profile.updated_at = now;
+            for profile in &mut self.data.telnet_profiles {
+                if profile
+                    .group
+                    .as_deref()
+                    .is_some_and(|group| group_path_is_within(group, &name))
+                {
+                    profile.group = None;
+                    profile.updated_at = now;
+                }
             }
-        }
-        for profile in &mut self.data.standalone_sftp_profiles {
-            if profile
-                .group
-                .as_deref()
-                .is_some_and(|group| group_path_is_within(group, &name))
-            {
-                profile.group = None;
-                profile.updated_at = now;
+            for profile in &mut self.data.ftp_profiles {
+                if profile
+                    .group
+                    .as_deref()
+                    .is_some_and(|group| group_path_is_within(group, &name))
+                {
+                    profile.group = None;
+                    profile.updated_at = now;
+                }
             }
-        }
-        for profile in &mut self.data.remote_desktop_profiles {
-            if profile
-                .group
-                .as_deref()
-                .is_some_and(|group| group_path_is_within(group, &name))
-            {
-                profile.group = None;
-                profile.updated_at = now;
+            for profile in &mut self.data.mosh_profiles {
+                if profile
+                    .group
+                    .as_deref()
+                    .is_some_and(|group| group_path_is_within(group, &name))
+                {
+                    profile.group = None;
+                    profile.updated_at = now;
+                }
             }
-        }
-        self.save()
+            for profile in &mut self.data.standalone_sftp_profiles {
+                if profile
+                    .group
+                    .as_deref()
+                    .is_some_and(|group| group_path_is_within(group, &name))
+                {
+                    profile.group = None;
+                    profile.updated_at = now;
+                }
+            }
+            for profile in &mut self.data.remote_desktop_profiles {
+                if profile
+                    .group
+                    .as_deref()
+                    .is_some_and(|group| group_path_is_within(group, &name))
+                {
+                    profile.group = None;
+                    profile.updated_at = now;
+                }
+            }
+            self.save()
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn rename_group(&mut self, old_name: &str, new_name: String) -> Result<usize> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            None,
+            Some("group"),
+        );
+        let audit_result = (|| {
         let old_name = validate_group_name(old_name)?;
         let new_name = validate_group_name(&new_name)?;
         if old_name == new_name {
@@ -650,9 +792,12 @@ impl ConnectionStore {
         if group_path_is_within(&new_name, &old_name) {
             bail!("a group cannot be moved into its own subtree");
         }
-        if self.data.groups.iter().any(|group| {
-            group_path_is_within(group, &new_name) && !group_path_is_within(group, &old_name)
-        }) {
+        if self
+            .data
+            .groups
+            .iter()
+            .any(|group| group_path_is_within(group, &new_name) && !group_path_is_within(group, &old_name))
+        {
             bail!("the destination group already exists");
         }
 
@@ -676,6 +821,28 @@ impl ConnectionStore {
             }
         }
         for profile in &mut self.data.serial_profiles {
+            if let Some(renamed) = profile
+                .group
+                .as_deref()
+                .and_then(|group| rename_group_path(group, &old_name, &new_name))
+            {
+                profile.group = Some(renamed);
+                profile.updated_at = now;
+                updated += 1;
+            }
+        }
+        for profile in &mut self.data.plugin_profiles {
+            if let Some(renamed) = profile
+                .group
+                .as_deref()
+                .and_then(|group| rename_group_path(group, &old_name, &new_name))
+            {
+                profile.group = Some(renamed);
+                profile.updated_at = now;
+                updated += 1;
+            }
+        }
+        for profile in &mut self.data.local_terminal_profiles {
             if let Some(renamed) = profile
                 .group
                 .as_deref()
@@ -746,10 +913,22 @@ impl ConnectionStore {
             self.save()?;
         }
         Ok(updated)
+        })();
+        audit.finish(
+            match &audit_result {
+                Ok(0) => oxideterm_audit::AuditOutcome::Unchanged,
+                Ok(_) => oxideterm_audit::AuditOutcome::Succeeded,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        audit_result
     }
 
     pub fn move_to_group(&mut self, ids: &[String], group: Option<&str>) -> Result<usize> {
-        self.move_session_assets_to_group(ids, &[], &[], &[], &[], &[], &[], group)
+        self.move_session_assets_to_group(ids, &[], &[], &[], &[], &[], &[], &[], &[], &[], group)
     }
 
     /// Moves all saved Session Manager asset types in one metadata save.
@@ -757,16 +936,29 @@ impl ConnectionStore {
         &mut self,
         connection_ids: &[String],
         serial_profile_ids: &[String],
+        ble_profile_ids: &[String],
+        local_terminal_profile_ids: &[String],
         telnet_profile_ids: &[String],
         mosh_profile_ids: &[String],
         standalone_sftp_profile_ids: &[String],
         remote_desktop_ids: &[String],
         ftp_profile_ids: &[String],
+        plugin_profile_ids: &[String],
         group: Option<&str>,
     ) -> Result<usize> {
+        let original_groups = self.data.groups.clone();
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            None,
+            Some("group_assignment"),
+        );
+        let audit_result = (|| {
         let group = normalize_optional_group_name(group)?;
         let connection_id_set = connection_ids.iter().collect::<HashSet<_>>();
+        let local_terminal_profile_id_set = local_terminal_profile_ids.iter().collect::<HashSet<_>>();
         let serial_profile_id_set = serial_profile_ids.iter().collect::<HashSet<_>>();
+        let ble_profile_id_set = ble_profile_ids.iter().collect::<HashSet<_>>();
         let telnet_profile_id_set = telnet_profile_ids.iter().collect::<HashSet<_>>();
         let mosh_profile_id_set = mosh_profile_ids.iter().collect::<HashSet<_>>();
         let standalone_sftp_profile_id_set =
@@ -775,50 +967,71 @@ impl ConnectionStore {
         let ftp_profile_id_set = ftp_profile_ids.iter().collect::<HashSet<_>>();
         let now = Utc::now();
         let mut updated = 0;
+        for profile in &mut self.data.plugin_profiles {
+            if plugin_profile_ids.contains(&profile.id) && profile.group != group {
+                profile.group = group.clone();
+                profile.updated_at = now;
+                updated += 1;
+            }
+        }
         for conn in &mut self.data.connections {
-            if connection_id_set.contains(&conn.id) {
+            if connection_id_set.contains(&conn.id) && conn.group != group {
                 conn.group = group.clone();
                 conn.updated_at = Some(now);
                 updated += 1;
             }
         }
         for profile in &mut self.data.serial_profiles {
-            if serial_profile_id_set.contains(&profile.id) {
+            if serial_profile_id_set.contains(&profile.id) && profile.group != group {
+                profile.group = group.clone();
+                profile.updated_at = now;
+                updated += 1;
+            }
+        }
+        for profile in &mut self.data.ble_profiles {
+            if ble_profile_id_set.contains(&profile.id) && profile.group != group {
+                profile.group = group.clone();
+                profile.updated_at = now;
+                updated += 1;
+            }
+        }
+        for profile in &mut self.data.local_terminal_profiles {
+            if local_terminal_profile_id_set.contains(&profile.id) && profile.group != group {
                 profile.group = group.clone();
                 profile.updated_at = now;
                 updated += 1;
             }
         }
         for profile in &mut self.data.telnet_profiles {
-            if telnet_profile_id_set.contains(&profile.id) {
+            if telnet_profile_id_set.contains(&profile.id) && profile.group != group {
                 profile.group = group.clone();
                 profile.updated_at = now;
                 updated += 1;
             }
         }
         for profile in &mut self.data.mosh_profiles {
-            if mosh_profile_id_set.contains(&profile.id) {
+            if mosh_profile_id_set.contains(&profile.id) && profile.group != group {
                 profile.group = group.clone();
                 profile.updated_at = now;
                 updated += 1;
             }
         }
         for profile in &mut self.data.standalone_sftp_profiles {
-            if standalone_sftp_profile_id_set.contains(&profile.id) {
+            if standalone_sftp_profile_id_set.contains(&profile.id) && profile.group != group {
                 profile.group = group.clone();
                 profile.updated_at = now;
                 updated += 1;
             }
         }
         for profile in &mut self.data.ftp_profiles {
-            if ftp_profile_id_set.contains(&profile.id) {
+            if ftp_profile_id_set.contains(&profile.id) && profile.group != group {
                 profile.group = group.clone();
                 profile.updated_at = now;
                 updated += 1;
             }
         }
         for profile in &mut self.data.remote_desktop_profiles {
-            if remote_desktop_id_set.contains(&profile.id) {
+            if remote_desktop_id_set.contains(&profile.id) && profile.group != group {
                 profile.group = group.clone();
                 profile.updated_at = now;
                 updated += 1;
@@ -827,11 +1040,32 @@ impl ConnectionStore {
         if let Some(group) = group {
             self.ensure_group(group)?;
         }
-        self.save()?;
+        if updated > 0 {
+            self.save()?;
+        }
         Ok(updated)
+        })();
+        audit.finish(
+            match &audit_result {
+                Ok(0) if self.data.groups == original_groups => oxideterm_audit::AuditOutcome::Unchanged,
+                Ok(_) => oxideterm_audit::AuditOutcome::Succeeded,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        audit_result
     }
 
     pub fn duplicate(&mut self, id: &str) -> Result<Option<ConnectionInfo>> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_duplicate",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
         let Some(mut duplicate) = self.get(id).cloned() else {
             return Ok(None);
         };
@@ -853,6 +1087,18 @@ impl ConnectionStore {
         self.normalize();
         self.save()?;
         Ok(self.get(&duplicate_id).map(ConnectionInfo::from))
+        })();
+        audit.finish(
+            match &audit_result {
+                Ok(Some(_)) => oxideterm_audit::AuditOutcome::Succeeded,
+                Ok(None) => oxideterm_audit::AuditOutcome::Unchanged,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        audit_result
     }
 
     pub fn mark_used(&mut self, id: &str) -> Result<bool> {
@@ -872,6 +1118,17 @@ impl ConnectionStore {
         id: &str,
         rule_set_id: Option<String>,
     ) -> Result<bool> {
+        let previous = self.get(id)
+            .map(|connection| connection.options.terminal.highlight_rule_set.clone())
+            .or_else(|| self.data.telnet_profiles.iter().find(|profile| profile.id == id)
+                .map(|profile| profile.terminal.highlight_rule_set.clone()));
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            Some(id),
+            Some("terminal_highlight_rule_set"),
+        );
+        let audit_result = (|| {
         let rule_set_id = rule_set_id.and_then(|id| {
             let id = id.trim();
             (!id.is_empty()).then(|| id.to_string())
@@ -908,71 +1165,102 @@ impl ConnectionStore {
         profile.updated_at = Utc::now();
         self.save()?;
         Ok(true)
+        })();
+        let current = self.get(id)
+            .map(|connection| connection.options.terminal.highlight_rule_set.clone())
+            .or_else(|| self.data.telnet_profiles.iter().find(|profile| profile.id == id)
+                .map(|profile| profile.terminal.highlight_rule_set.clone()));
+        audit.finish(
+            match &audit_result {
+                Ok(true) if previous != current => oxideterm_audit::AuditOutcome::Succeeded,
+                Ok(_) => oxideterm_audit::AuditOutcome::Unchanged,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        audit_result
     }
 
     pub fn upsert_serial_profile(
         &mut self,
         request: SaveSerialProfileRequest,
     ) -> Result<SerialProfile> {
-        let group = normalize_optional_group_name(request.group.as_deref())?;
-        let now = Utc::now();
-        let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
-        let mut profile = self
-            .data
-            .serial_profiles
-            .iter()
-            .find(|profile| profile.id == id)
-            .cloned()
-            .unwrap_or_else(|| {
-                let mut profile = SerialProfile::new(request.name.trim(), request.port_path.trim());
-                profile.id = id.clone();
-                profile
-            });
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            request.id.as_deref(),
+            Some(&request.name),
+        );
+        let audit_result = (|| {
+            let group = normalize_optional_group_name(request.group.as_deref())?;
+            let now = Utc::now();
+            let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let mut profile = self
+                .data
+                .serial_profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .cloned()
+                .unwrap_or_else(|| {
+                    let mut profile =
+                        SerialProfile::new(request.name.trim(), request.port_path.trim());
+                    profile.id = id.clone();
+                    profile
+                });
 
-        profile.name = request.name.trim().to_string();
-        profile.group = group;
-        profile.notes = normalize_optional_text(request.notes);
-        profile.icon = normalize_optional_text(request.icon);
-        profile.color = normalize_optional_text(request.color);
-        profile.icon_background_color = normalize_optional_text(request.icon_background_color);
-        profile.port_path = request.port_path.trim().to_string();
-        profile.baud_rate = request.baud_rate.unwrap_or(115_200);
-        profile.data_bits = request.data_bits.unwrap_or(8);
-        profile.stop_bits = request.stop_bits.unwrap_or(1);
-        profile.parity = request.parity.unwrap_or(SerialParity::None);
-        profile.flow_control = request.flow_control.unwrap_or(SerialFlowControl::None);
-        if let Some(line_ending) = request.input_line_ending {
-            profile.input_line_ending = line_ending;
-        }
-        if let Some(line_ending) = request.output_line_ending {
-            profile.output_line_ending = line_ending;
-        }
-        profile.terminal = request.terminal;
-        profile.connect_on_open = request.connect_on_open.unwrap_or(false);
-        if !self
-            .data
-            .serial_profiles
-            .iter()
-            .any(|existing| existing.id == id)
-        {
-            profile.created_at = now;
-        }
-        profile.updated_at = now;
-        profile.validate()?;
+            profile.name = request.name.trim().to_string();
+            profile.group = group;
+            profile.notes = normalize_optional_text(request.notes);
+            profile.icon = normalize_optional_text(request.icon);
+            profile.color = normalize_optional_text(request.color);
+            profile.icon_background_color = normalize_optional_text(request.icon_background_color);
+            profile.port_path = request.port_path.trim().to_string();
+            profile.baud_rate = request.baud_rate.unwrap_or(115_200);
+            profile.data_bits = request.data_bits.unwrap_or(8);
+            profile.stop_bits = request.stop_bits.unwrap_or(1);
+            profile.parity = request.parity.unwrap_or(SerialParity::None);
+            profile.flow_control = request.flow_control.unwrap_or(SerialFlowControl::None);
+            if let Some(line_ending) = request.input_line_ending {
+                profile.input_line_ending = line_ending;
+            }
+            if let Some(line_ending) = request.output_line_ending {
+                profile.output_line_ending = line_ending;
+            }
+            profile.terminal = request.terminal;
+            profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
+            profile.connect_on_open = request.connect_on_open.unwrap_or(false);
+            if !self
+                .data
+                .serial_profiles
+                .iter()
+                .any(|existing| existing.id == id)
+            {
+                profile.created_at = now;
+            }
+            profile.updated_at = now;
+            profile.validate()?;
 
-        if let Some(existing) = self
-            .data
-            .serial_profiles
-            .iter_mut()
-            .find(|existing| existing.id == id)
-        {
-            *existing = profile.clone();
-        } else {
-            self.data.serial_profiles.push(profile.clone());
-        }
-        self.normalize();
-        self.save()?;
-        Ok(profile)
+            if let Some(existing) = self
+                .data
+                .serial_profiles
+                .iter_mut()
+                .find(|existing| existing.id == id)
+            {
+                *existing = profile.clone();
+            } else {
+                self.data.serial_profiles.push(profile.clone());
+            }
+            self.data
+                .serial_tombstones
+                .retain(|t| t.id != profile.id);
+            self.normalize();
+            self.save()?;
+            Ok(profile)
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     /// Persists terminal-side newline handling without replacing unrelated profile fields.
@@ -982,6 +1270,13 @@ impl ConnectionStore {
         input_line_ending: Option<SerialLineEnding>,
         output_line_ending: Option<SerialLineEnding>,
     ) -> Result<bool> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            Some(id),
+            Some("serial_line_endings"),
+        );
+        let audit_result = (|| {
         let Some(profile) = self
             .data
             .serial_profiles
@@ -990,10 +1285,10 @@ impl ConnectionStore {
         else {
             return Ok(false);
         };
-        let input_changed =
-            input_line_ending.is_some_and(|line_ending| profile.input_line_ending != line_ending);
-        let output_changed =
-            output_line_ending.is_some_and(|line_ending| profile.output_line_ending != line_ending);
+        let input_changed = input_line_ending
+            .is_some_and(|line_ending| profile.input_line_ending != line_ending);
+        let output_changed = output_line_ending
+            .is_some_and(|line_ending| profile.output_line_ending != line_ending);
         if !input_changed && !output_changed {
             return Ok(false);
         }
@@ -1006,16 +1301,36 @@ impl ConnectionStore {
         profile.updated_at = Utc::now();
         self.save()?;
         Ok(true)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     pub fn delete_serial_profile(&mut self, id: &str) -> Result<bool> {
-        let before = self.data.serial_profiles.len();
-        self.data.serial_profiles.retain(|profile| profile.id != id);
-        let deleted = self.data.serial_profiles.len() != before;
-        if deleted {
-            self.save()?;
-        }
-        Ok(deleted)
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_delete",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let before = self.data.serial_profiles.len();
+            self.data.serial_profiles.retain(|profile| profile.id != id);
+            let deleted = self.data.serial_profiles.len() != before;
+            if deleted {
+                self.data.serial_tombstones =
+                    active_connection_tombstones(&self.data.serial_tombstones);
+                self.data.serial_tombstones.retain(|t| t.id != id);
+                self.data.serial_tombstones.push(DeletedConnectionTombstone {
+                    id: id.to_owned(),
+                    deleted_at: Utc::now(),
+                });
+                self.save()?;
+            }
+            Ok(deleted)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     pub fn mark_serial_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -1034,96 +1349,373 @@ impl ConnectionStore {
         Ok(true)
     }
 
+    pub fn upsert_ble_profile(
+        &mut self,
+        request: SaveBleProfileRequest,
+    ) -> Result<BleProfile> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            request.id.as_deref(),
+            Some(&request.name),
+        );
+        let audit_result = (|| {
+            let group = normalize_optional_group_name(request.group.as_deref())?;
+            let now = Utc::now();
+            let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let mut profile = self
+                .data
+                .ble_profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .cloned()
+                .unwrap_or_else(|| {
+                    let mut profile =
+                        BleProfile::new(request.name.trim(), request.service_uuid.trim());
+                    profile.id = id.clone();
+                    profile
+                });
+
+            profile.name = request.name.trim().to_string();
+            profile.group = group;
+            profile.notes = normalize_optional_text(request.notes);
+            profile.icon = normalize_optional_text(request.icon);
+            profile.color = normalize_optional_text(request.color);
+            profile.icon_background_color = normalize_optional_text(request.icon_background_color);
+            profile.adapter_mac = normalize_optional_text(request.adapter_mac);
+            profile.device_mac = normalize_optional_text(request.device_mac);
+            profile.device_name = normalize_optional_text(request.device_name);
+            profile.platform_identifier = normalize_optional_text(request.platform_identifier);
+            profile.service_uuid = request.service_uuid.trim().to_string();
+            profile.terminal = request.terminal;
+            profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
+            if let Some(value) = request.input_line_ending {
+                profile.input_line_ending = value;
+            }
+            if let Some(value) = request.output_line_ending {
+                profile.output_line_ending = value;
+            }
+            if let Some(value) = request.send_mode {
+                profile.send_mode = value;
+            }
+            if let Some(value) = request.display_mode {
+                profile.display_mode = value;
+            }
+            if let Some(value) = request.local_echo {
+                profile.local_echo = value;
+            }
+            if let Some(value) = request.mtu {
+                profile.mtu = value.map(|mtu| mtu.clamp(BLE_ATT_MTU_MIN, BLE_ATT_MTU_MAX));
+            }
+            if let Some(value) = request.write_without_response {
+                profile.write_without_response = value;
+            }
+            profile.connect_on_open = request.connect_on_open.unwrap_or(false);
+            if !self.data.ble_profiles.iter().any(|existing| existing.id == id) {
+                profile.created_at = now;
+            }
+            profile.updated_at = now;
+            profile.validate()?;
+
+            if let Some(existing) = self
+                .data
+                .ble_profiles
+                .iter_mut()
+                .find(|existing| existing.id == id)
+            {
+                *existing = profile.clone();
+            } else {
+                self.data.ble_profiles.push(profile.clone());
+            }
+            self.data.ble_tombstones.retain(|t| t.id != profile.id);
+            self.normalize();
+            self.save()?;
+            Ok(profile)
+        })();
+        audit.result(&audit_result);
+        audit_result
+    }
+
+    pub fn delete_ble_profile(&mut self, id: &str) -> Result<bool> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_delete",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let before = self.data.ble_profiles.len();
+            self.data.ble_profiles.retain(|profile| profile.id != id);
+            let deleted = self.data.ble_profiles.len() != before;
+            if deleted {
+                self.data.ble_tombstones =
+                    active_connection_tombstones(&self.data.ble_tombstones);
+                self.data.ble_tombstones.retain(|t| t.id != id);
+                self.data.ble_tombstones.push(DeletedConnectionTombstone {
+                    id: id.to_owned(),
+                    deleted_at: Utc::now(),
+                });
+                self.normalize();
+                self.save()?;
+            }
+            Ok(deleted)
+        })();
+        audit.changed(&audit_result);
+        audit_result
+    }
+
+    pub fn mark_ble_profile_used(&mut self, id: &str) -> Result<bool> {
+        let Some(profile) = self
+            .data
+            .ble_profiles
+            .iter_mut()
+            .find(|profile| profile.id == id)
+        else {
+            return Ok(false);
+        };
+        let now = Utc::now();
+        profile.last_used_at = Some(now);
+        profile.updated_at = now;
+        self.save()?;
+        Ok(true)
+    }
+
     pub fn upsert_telnet_profile(
         &mut self,
         request: SaveTelnetProfileRequest,
     ) -> Result<TelnetProfile> {
-        let group = normalize_optional_group_name(request.group.as_deref())?;
-        let now = Utc::now();
-        let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
-        let previous_credentials =
-            self.stored_credential_targets(&CredentialOwner::Telnet(id.clone()));
-        let mut profile = self
-            .data
-            .telnet_profiles
-            .iter()
-            .find(|profile| profile.id == id)
-            .cloned()
-            .unwrap_or_else(|| {
-                let mut profile =
-                    TelnetProfile::new(request.name.trim(), request.host.trim(), request.port);
-                profile.id = id.clone();
-                profile
-            });
-        let old_proxy_ids = collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy);
-        profile.name = request.name.trim().to_string();
-        profile.group = group;
-        profile.notes = normalize_optional_text(request.notes);
-        profile.icon = normalize_optional_text(request.icon);
-        profile.color = normalize_optional_text(request.color);
-        profile.icon_background_color = normalize_optional_text(request.icon_background_color);
-        profile.host = request.host.trim().to_string();
-        profile.port = request.port;
-        profile.upstream_proxy = self.materialize_upstream_proxy_policy(
-            request
-                .upstream_proxy
-                .unwrap_or_else(|| profile.upstream_proxy.clone()),
-            Some(&profile.upstream_proxy),
-        )?;
-        let next_proxy_ids = collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy);
-        profile.terminal = request.terminal;
-        profile.connect_on_open = request.connect_on_open.unwrap_or(false);
-        if !self
-            .data
-            .telnet_profiles
-            .iter()
-            .any(|existing| existing.id == id)
-        {
-            profile.created_at = now;
-        }
-        profile.updated_at = now;
-        profile.validate()?;
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            request.id.as_deref(),
+            Some(&request.name),
+        );
+        let audit_result = (|| {
+            let group = normalize_optional_group_name(request.group.as_deref())?;
+            let now = Utc::now();
+            let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let previous_credentials =
+                self.stored_credential_targets(&CredentialOwner::Telnet(id.clone()));
+            let mut profile = self
+                .data
+                .telnet_profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .cloned()
+                .unwrap_or_else(|| {
+                    let mut profile =
+                        TelnetProfile::new(request.name.trim(), request.host.trim(), request.port);
+                    profile.id = id.clone();
+                    profile
+                });
+            let old_proxy_ids = collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy);
+            profile.name = request.name.trim().to_string();
+            profile.group = group;
+            profile.notes = normalize_optional_text(request.notes);
+            profile.icon = normalize_optional_text(request.icon);
+            profile.color = normalize_optional_text(request.color);
+            profile.icon_background_color = normalize_optional_text(request.icon_background_color);
+            profile.host = request.host.trim().to_string();
+            profile.port = request.port;
+            if let Some(value) = request.input_line_ending {
+                profile.input_line_ending = value;
+            }
+            if let Some(value) = request.output_line_ending {
+                profile.output_line_ending = value;
+            }
+            profile.upstream_proxy = self.materialize_upstream_proxy_policy(
+                request
+                    .upstream_proxy
+                    .unwrap_or_else(|| profile.upstream_proxy.clone()),
+                Some(&profile.upstream_proxy),
+            )?;
+            let next_proxy_ids = collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy);
+            profile.terminal = request.terminal;
+            profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
+            profile.connect_on_open = request.connect_on_open.unwrap_or(false);
+            if !self
+                .data
+                .telnet_profiles
+                .iter()
+                .any(|existing| existing.id == id)
+            {
+                profile.created_at = now;
+            }
+            profile.updated_at = now;
+            profile.validate()?;
 
-        if let Some(existing) = self
-            .data
-            .telnet_profiles
-            .iter_mut()
-            .find(|existing| existing.id == id)
-        {
-            *existing = profile.clone();
-        } else {
-            self.data.telnet_profiles.push(profile.clone());
-        }
-        self.record_cleared_credentials(previous_credentials);
-        self.normalize();
-        self.save()?;
-        for id in old_proxy_ids
-            .into_iter()
-            .filter(|id| !next_proxy_ids.contains(id))
-        {
-            self.delete_or_queue_connection_keychain_entry(id)?;
-        }
-        Ok(profile)
+            if let Some(existing) = self
+                .data
+                .telnet_profiles
+                .iter_mut()
+                .find(|existing| existing.id == id)
+            {
+                *existing = profile.clone();
+            } else {
+                self.data.telnet_profiles.push(profile.clone());
+            }
+            self.data
+                .telnet_tombstones
+                .retain(|t| t.id != profile.id);
+            self.record_cleared_credentials(previous_credentials);
+            self.normalize();
+            self.save()?;
+            for id in old_proxy_ids
+                .into_iter()
+                .filter(|id| !next_proxy_ids.contains(id))
+            {
+                self.delete_or_queue_connection_keychain_entry(id)?;
+            }
+            Ok(profile)
+        })();
+        audit.result(&audit_result);
+        audit_result
+    }
+
+    pub fn set_telnet_profile_line_endings(
+        &mut self,
+        id: &str,
+        input: Option<SerialLineEnding>,
+        output: Option<SerialLineEnding>,
+    ) -> Result<bool> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            Some(id),
+            Some("telnet_line_endings"),
+        );
+        let result = (|| {
+            let Some(profile) = self
+                .data
+                .telnet_profiles
+                .iter_mut()
+                .find(|profile| profile.id == id)
+            else {
+                return Ok(false);
+            };
+            if !input.is_some_and(|value| profile.input_line_ending != value)
+                && !output.is_some_and(|value| profile.output_line_ending != value)
+            {
+                return Ok(false);
+            }
+            if let Some(value) = input {
+                profile.input_line_ending = value;
+            }
+            if let Some(value) = output {
+                profile.output_line_ending = value;
+            }
+            profile.updated_at = Utc::now();
+            self.save()?;
+            Ok(true)
+        })();
+        audit.changed(&result);
+        result
+    }
+
+    /// Persists BLE transport runtime options (line endings, send/display mode,
+    /// local echo) on the matching profile. Returns `Ok(false)` when the profile
+    /// is missing or no field changed so callers can skip downstream work.
+    pub fn set_ble_profile_runtime_options(
+        &mut self,
+        id: &str,
+        input_line_ending: Option<SerialLineEnding>,
+        output_line_ending: Option<SerialLineEnding>,
+        send_mode: Option<SerialSendMode>,
+        display_mode: Option<SerialDisplayMode>,
+        local_echo: Option<bool>,
+    ) -> Result<bool> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            Some(id),
+            Some("ble_runtime_options"),
+        );
+        let result = (|| {
+            let Some(profile) = self
+                .data
+                .ble_profiles
+                .iter_mut()
+                .find(|profile| profile.id == id)
+            else {
+                return Ok(false);
+            };
+            let mut changed = false;
+            if let Some(value) = input_line_ending
+                && profile.input_line_ending != value
+            {
+                profile.input_line_ending = value;
+                changed = true;
+            }
+            if let Some(value) = output_line_ending
+                && profile.output_line_ending != value
+            {
+                profile.output_line_ending = value;
+                changed = true;
+            }
+            if let Some(value) = send_mode
+                && profile.send_mode != value
+            {
+                profile.send_mode = value;
+                changed = true;
+            }
+            if let Some(value) = display_mode
+                && profile.display_mode != value
+            {
+                profile.display_mode = value;
+                changed = true;
+            }
+            if let Some(value) = local_echo
+                && profile.local_echo != value
+            {
+                profile.local_echo = value;
+                changed = true;
+            }
+            if !changed {
+                return Ok(false);
+            }
+            profile.updated_at = Utc::now();
+            self.save()?;
+            Ok(true)
+        })();
+        audit.changed(&result);
+        result
     }
 
     pub fn delete_telnet_profile(&mut self, id: &str) -> Result<bool> {
-        let proxy_ids = self
-            .data
-            .telnet_profiles
-            .iter()
-            .find(|p| p.id == id)
-            .map(|p| collect_keychain_ids_for_upstream_proxy(&p.upstream_proxy))
-            .unwrap_or_default();
-        let before = self.data.telnet_profiles.len();
-        self.data.telnet_profiles.retain(|profile| profile.id != id);
-        let deleted = self.data.telnet_profiles.len() != before;
-        if deleted {
-            self.save()?;
-            for reference in proxy_ids {
-                self.delete_or_queue_connection_keychain_entry(reference)?;
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_delete",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let proxy_ids = self
+                .data
+                .telnet_profiles
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| collect_keychain_ids_for_upstream_proxy(&p.upstream_proxy))
+                .unwrap_or_default();
+            let before = self.data.telnet_profiles.len();
+            self.data.telnet_profiles.retain(|profile| profile.id != id);
+            let deleted = self.data.telnet_profiles.len() != before;
+            if deleted {
+                self.data.telnet_tombstones =
+                    active_connection_tombstones(&self.data.telnet_tombstones);
+                self.data.telnet_tombstones.retain(|t| t.id != id);
+                self.data.telnet_tombstones.push(DeletedConnectionTombstone {
+                    id: id.to_owned(),
+                    deleted_at: Utc::now(),
+                });
+                self.save()?;
+                for reference in proxy_ids {
+                    self.delete_or_queue_connection_keychain_entry(reference)?;
+                }
             }
-        }
-        Ok(deleted)
+            Ok(deleted)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     pub fn mark_telnet_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -1142,7 +1734,10 @@ impl ConnectionStore {
         Ok(true)
     }
 
-    pub fn upsert_mosh_profile(&mut self, request: SaveMoshProfileRequest) -> Result<MoshProfile> {
+    pub fn upsert_mosh_profile(
+        &mut self,
+        request: SaveMoshProfileRequest,
+    ) -> Result<MoshProfile> {
         self.upsert_mosh_profile_with_runtime_secrets(request)
             .map(|(profile, _secrets)| profile)
     }
@@ -1151,107 +1746,138 @@ impl ConnectionStore {
         &mut self,
         request: SaveMoshProfileRequest,
     ) -> Result<(MoshProfile, SavedMoshProfileRuntimeSecrets)> {
-        let group = normalize_optional_group_name(request.group.as_deref())?;
-        let now = Utc::now();
-        let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
-        let previous_credentials =
-            self.stored_credential_targets(&CredentialOwner::Mosh(id.clone()));
-        let existing = self.get_mosh_profile(&id).cloned();
-        let old_keychain_ids = existing
-            .as_ref()
-            .map(collect_mosh_keychain_ids)
-            .unwrap_or_default();
-        let (auth, auth_secret) = self.materialize_auth_with_runtime_secret(
-            request.auth,
-            existing.as_ref().map(|profile| &profile.auth),
-        )?;
-        let (proxy_chain, proxy_chain_secrets) =
-            self.materialize_proxy_chain_with_runtime_secrets(request.proxy_chain)?;
-        let mut next_keychain_ids = collect_keychain_ids_for_auth(&auth);
-        for hop in &proxy_chain {
-            next_keychain_ids.extend(collect_keychain_ids_for_auth(&hop.auth));
-        }
-        let mut profile = existing.unwrap_or_else(|| {
-            let mut profile = MoshProfile::new(
-                request.name.trim(),
-                request.host.trim(),
-                request.ssh_port,
-                request.username.trim(),
-                auth.clone(),
-            );
-            profile.id = id.clone();
-            profile
-        });
-        profile.name = request.name.trim().to_string();
-        profile.group = group.clone();
-        profile.notes = normalize_optional_text(request.notes);
-        profile.icon = normalize_optional_text(request.icon);
-        profile.color = normalize_optional_text(request.color);
-        profile.icon_background_color = normalize_optional_text(request.icon_background_color);
-        profile.host = request.host.trim().to_string();
-        profile.ssh_port = request.ssh_port;
-        profile.username = request.username.trim().to_string();
-        profile.auth = auth;
-        profile.proxy_chain = proxy_chain;
-        profile.server_executable = request.server_executable.trim().to_string();
-        profile.udp_host_override = normalize_optional_text(request.udp_host_override);
-        profile.udp_port = request.udp_port;
-        profile.ip_family = request.ip_family;
-        profile.prediction = request.prediction;
-        profile.locale = normalize_optional_text(request.locale);
-        profile.identity_agent = normalize_optional_text(request.identity_agent);
-        profile.legacy_ssh_compatibility = request.legacy_ssh_compatibility;
-        profile.terminal = request.terminal;
-        profile.updated_at = now;
-        profile.validate()?;
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            request.id.as_deref(),
+            Some(&request.name),
+        );
+        let audit_result = (|| {
+            let group = normalize_optional_group_name(request.group.as_deref())?;
+            let now = Utc::now();
+            let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let previous_credentials =
+                self.stored_credential_targets(&CredentialOwner::Mosh(id.clone()));
+            let existing = self.get_mosh_profile(&id).cloned();
+            let old_keychain_ids = existing
+                .as_ref()
+                .map(collect_mosh_keychain_ids)
+                .unwrap_or_default();
+            let (auth, auth_secret) = self.materialize_auth_with_runtime_secret(
+                request.auth,
+                existing.as_ref().map(|profile| &profile.auth),
+            )?;
+            let (proxy_chain, proxy_chain_secrets) =
+                self.materialize_proxy_chain_with_runtime_secrets(request.proxy_chain)?;
+            let mut next_keychain_ids = collect_keychain_ids_for_auth(&auth);
+            for hop in &proxy_chain {
+                next_keychain_ids.extend(collect_keychain_ids_for_auth(&hop.auth));
+            }
+            let mut profile = existing.unwrap_or_else(|| {
+                let mut profile = MoshProfile::new(
+                    request.name.trim(),
+                    request.host.trim(),
+                    request.ssh_port,
+                    request.username.trim(),
+                    auth.clone(),
+                );
+                profile.id = id.clone();
+                profile
+            });
+            profile.name = request.name.trim().to_string();
+            profile.group = group.clone();
+            profile.notes = normalize_optional_text(request.notes);
+            profile.icon = normalize_optional_text(request.icon);
+            profile.color = normalize_optional_text(request.color);
+            profile.icon_background_color = normalize_optional_text(request.icon_background_color);
+            profile.host = request.host.trim().to_string();
+            profile.ssh_port = request.ssh_port;
+            profile.username = request.username.trim().to_string();
+            profile.auth = auth;
+            profile.proxy_chain = proxy_chain;
+            profile.server_executable = request.server_executable.trim().to_string();
+            profile.udp_host_override = normalize_optional_text(request.udp_host_override);
+            profile.udp_port = request.udp_port;
+            profile.ip_family = request.ip_family;
+            profile.prediction = request.prediction;
+            profile.locale = normalize_optional_text(request.locale);
+            profile.identity_agent = normalize_optional_text(request.identity_agent);
+            profile.legacy_ssh_compatibility = request.legacy_ssh_compatibility;
+            profile.terminal = request.terminal;
+            profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
+            profile.updated_at = now;
+            profile.validate()?;
 
-        if let Some(existing) = self
-            .data
-            .mosh_profiles
-            .iter_mut()
-            .find(|existing| existing.id == id)
-        {
-            *existing = profile.clone();
-        } else {
-            profile.created_at = now;
-            self.data.mosh_profiles.push(profile.clone());
-        }
-        if let Some(group) = group {
-            self.ensure_group(group)?;
-        }
-        self.record_cleared_credentials(previous_credentials);
-        self.normalize();
-        self.save()?;
-        for stale_keychain_id in old_keychain_ids
-            .iter()
-            .filter(|keychain_id| !next_keychain_ids.contains(*keychain_id))
-        {
-            let _ = self.keychain.delete(stale_keychain_id);
-        }
-        Ok((
-            profile,
-            SavedMoshProfileRuntimeSecrets {
-                auth: auth_secret,
-                proxy_chain: proxy_chain_secrets,
-            },
-        ))
+            if let Some(existing) = self
+                .data
+                .mosh_profiles
+                .iter_mut()
+                .find(|existing| existing.id == id)
+            {
+                *existing = profile.clone();
+            } else {
+                profile.created_at = now;
+                self.data.mosh_profiles.push(profile.clone());
+            }
+            self.data
+                .mosh_tombstones
+                .retain(|t| t.id != profile.id);
+            if let Some(group) = group {
+                self.ensure_group(group)?;
+            }
+            self.record_cleared_credentials(previous_credentials);
+            self.normalize();
+            self.save()?;
+            for stale_keychain_id in old_keychain_ids
+                .iter()
+                .filter(|keychain_id| !next_keychain_ids.contains(*keychain_id))
+            {
+                let _ = self.keychain.delete(stale_keychain_id);
+            }
+            Ok((
+                profile,
+                SavedMoshProfileRuntimeSecrets {
+                    auth: auth_secret,
+                    proxy_chain: proxy_chain_secrets,
+                },
+            ))
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn delete_mosh_profile(&mut self, id: &str) -> Result<bool> {
-        let keychain_ids = self
-            .get_mosh_profile(id)
-            .map(collect_mosh_keychain_ids)
-            .unwrap_or_default();
-        let before = self.data.mosh_profiles.len();
-        self.data.mosh_profiles.retain(|profile| profile.id != id);
-        let deleted = self.data.mosh_profiles.len() != before;
-        if deleted {
-            self.save()?;
-            for keychain_id in keychain_ids {
-                let _ = self.keychain.delete(&keychain_id);
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_delete",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let keychain_ids = self
+                .get_mosh_profile(id)
+                .map(collect_mosh_keychain_ids)
+                .unwrap_or_default();
+            let before = self.data.mosh_profiles.len();
+            self.data.mosh_profiles.retain(|profile| profile.id != id);
+            let deleted = self.data.mosh_profiles.len() != before;
+            if deleted {
+                self.data.mosh_tombstones =
+                    active_connection_tombstones(&self.data.mosh_tombstones);
+                self.data.mosh_tombstones.retain(|t| t.id != id);
+                self.data.mosh_tombstones.push(DeletedConnectionTombstone {
+                    id: id.to_owned(),
+                    deleted_at: Utc::now(),
+                });
+                self.save()?;
+                for keychain_id in keychain_ids {
+                    let _ = self.keychain.delete(&keychain_id);
+                }
             }
-        }
-        Ok(deleted)
+            Ok(deleted)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     pub fn load_mosh_profile_runtime_secrets(
@@ -1276,21 +1902,31 @@ impl ConnectionStore {
         id: &str,
         secret: &SecretString,
     ) -> Result<bool> {
-        let Some(profile) = self.get_mosh_profile(id) else {
-            return Ok(false);
-        };
-        let (next_auth, reference) = auth_with_protected_credential(profile.auth.clone())?;
-        self.keychain.store(&reference, secret)?;
-        let profile = self
-            .data
-            .mosh_profiles
-            .iter_mut()
-            .find(|profile| profile.id == id)
-            .expect("Mosh profile checked above");
-        profile.auth = next_auth;
-        profile.updated_at = Utc::now();
-        self.save()?;
-        Ok(true)
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_set",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let Some(profile) = self.get_mosh_profile(id) else {
+                return Ok(false);
+            };
+            let (next_auth, reference) = auth_with_protected_credential(profile.auth.clone())?;
+            self.keychain.store(&reference, secret)?;
+            let profile = self
+                .data
+                .mosh_profiles
+                .iter_mut()
+                .find(|profile| profile.id == id)
+                .expect("Mosh profile checked above");
+            profile.auth = next_auth;
+            profile.updated_at = Utc::now();
+            self.save()?;
+            Ok(true)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     pub fn store_mosh_proxy_hop_credential(
@@ -1299,6 +1935,14 @@ impl ConnectionStore {
         hop_index: usize,
         secret: &SecretString,
     ) -> Result<bool> {
+        let mut audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_set",
+            Some(id),
+            Some("mosh_proxy_hop"),
+        );
+        audit.summary(&format!("mosh_proxy_hop:index={hop_index}"));
+        let audit_result = (|| {
         let Some(profile) = self.get_mosh_profile(id) else {
             return Ok(false);
         };
@@ -1319,36 +1963,60 @@ impl ConnectionStore {
         profile.updated_at = Utc::now();
         self.save()?;
         Ok(true)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     /// Forgets a Mosh primary credential without changing its recent-use timestamp.
     pub fn forget_mosh_profile_credential(&mut self, id: &str) -> Result<bool> {
-        let previous_credentials =
-            self.stored_credential_targets(&CredentialOwner::Mosh(id.to_string()));
-        let Some(profile) = self.get_mosh_profile(id) else {
-            return Ok(false);
-        };
-        let (next_auth, reference) = auth_without_protected_credential(&profile.auth);
-        let Some(reference) = reference else {
-            return Ok(false);
-        };
-        let profile = self
-            .data
-            .mosh_profiles
-            .iter_mut()
-            .find(|profile| profile.id == id)
-            .expect("Mosh profile checked above");
-        profile.auth = next_auth;
-        profile.updated_at = Utc::now();
-        self.record_cleared_credentials(previous_credentials);
-        self.save()?;
-        self.delete_or_queue_connection_keychain_entry(reference)?;
-        Ok(true)
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_remove",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let previous_credentials =
+                self.stored_credential_targets(&CredentialOwner::Mosh(id.to_string()));
+            let Some(profile) = self.get_mosh_profile(id) else {
+                return Ok(false);
+            };
+            let (next_auth, reference) = auth_without_protected_credential(&profile.auth);
+            let Some(reference) = reference else {
+                return Ok(false);
+            };
+            let profile = self
+                .data
+                .mosh_profiles
+                .iter_mut()
+                .find(|profile| profile.id == id)
+                .expect("Mosh profile checked above");
+            profile.auth = next_auth;
+            profile.updated_at = Utc::now();
+            self.record_cleared_credentials(previous_credentials);
+            self.save()?;
+            self.delete_or_queue_connection_keychain_entry(reference)?;
+            Ok(true)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
-    pub fn forget_mosh_proxy_hop_credential(&mut self, id: &str, hop_index: usize) -> Result<bool> {
-        let previous_credentials =
-            self.stored_credential_targets(&CredentialOwner::Mosh(id.to_string()));
+    pub fn forget_mosh_proxy_hop_credential(
+        &mut self,
+        id: &str,
+        hop_index: usize,
+    ) -> Result<bool> {
+        let mut audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_delete",
+            Some(id),
+            Some("mosh_proxy_hop"),
+        );
+        audit.summary(&format!("mosh_proxy_hop:index={hop_index}"));
+        let audit_result = (|| {
+        let previous_credentials = self.stored_credential_targets(&CredentialOwner::Mosh(id.to_string()));
         let Some(profile) = self.get_mosh_profile(id) else {
             return Ok(false);
         };
@@ -1373,6 +2041,9 @@ impl ConnectionStore {
         self.save()?;
         self.delete_or_queue_connection_keychain_entry(reference)?;
         Ok(true)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     pub fn mark_mosh_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -1406,149 +2077,165 @@ impl ConnectionStore {
         StandaloneSftpProfile,
         SavedStandaloneSftpProfileRuntimeSecrets,
     )> {
-        let group = normalize_optional_group_name(request.group.as_deref())?;
-        let now = Utc::now();
-        let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
-        let previous_credentials =
-            self.stored_credential_targets(&CredentialOwner::StandaloneSftp(id.clone()));
-        // Validate portable metadata before any temporary credential crosses into keychain.
-        non_empty(id.trim(), "Standalone SFTP profile id")?;
-        non_empty(request.name.trim(), "Standalone SFTP profile name")?;
-        non_empty(request.host.trim(), "Standalone SFTP host")?;
-        non_empty(request.username.trim(), "Standalone SFTP username")?;
-        if request.port == 0 {
-            bail!("Standalone SFTP port must be greater than zero");
-        }
-        if request.connect_timeout_seconds == 0 {
-            bail!("Standalone SFTP connect timeout must be greater than zero");
-        }
-        if request.transfer_mode == StandaloneSftpTransferMode::RemoteRemote {
-            request
-                .secondary_endpoint
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("Standalone SFTP secondary endpoint is required"))?
-                .validate()?;
-        }
-        let existing = self.get_standalone_sftp_profile(&id).cloned();
-        let old_keychain_ids = existing
-            .as_ref()
-            .map(collect_standalone_sftp_keychain_ids)
-            .unwrap_or_default();
-        let (auth, auth_secret) = self.materialize_auth_with_runtime_secret(
-            request.auth,
-            existing.as_ref().map(|profile| &profile.auth),
-        )?;
-        let (proxy_chain, proxy_chain_secrets) =
-            self.materialize_proxy_chain_with_runtime_secrets(request.proxy_chain)?;
-        let (upstream_proxy, upstream_proxy_secret) = self
-            .materialize_upstream_proxy_policy_with_runtime_secret(
-                request.upstream_proxy,
-                existing.as_ref().map(|profile| &profile.upstream_proxy),
-            )?;
-        let (proxy_command, proxy_command_secret) = self
-            .materialize_proxy_command_with_runtime_secret(
-                request.proxy_command,
-                existing
-                    .as_ref()
-                    .and_then(|profile| profile.proxy_command.as_ref()),
-            )?;
-        let (secondary_endpoint, secondary_endpoint_secrets) = match request.transfer_mode {
-            StandaloneSftpTransferMode::LocalRemote => (None, None),
-            StandaloneSftpTransferMode::RemoteRemote => {
-                let endpoint = request
-                    .secondary_endpoint
-                    .expect("secondary endpoint validated above");
-                let existing_endpoint = existing
-                    .as_ref()
-                    .and_then(|profile| profile.secondary_endpoint.as_ref());
-                let (endpoint, secrets) = self
-                    .materialize_standalone_sftp_endpoint_with_runtime_secrets(
-                        endpoint,
-                        existing_endpoint,
-                    )?;
-                (Some(endpoint), Some(secrets))
-            }
-        };
-        let mut next_keychain_ids = collect_keychain_ids_for_parts(
-            &auth,
-            &proxy_chain,
-            &upstream_proxy,
-            proxy_command.as_ref(),
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            request.id.as_deref(),
+            Some(&request.name),
         );
-        if let Some(endpoint) = &secondary_endpoint {
-            next_keychain_ids.extend(collect_keychain_ids_for_parts(
-                &endpoint.auth,
-                &endpoint.proxy_chain,
-                &endpoint.upstream_proxy,
-                endpoint.proxy_command.as_ref(),
-            ));
-        }
-        let mut profile = existing.unwrap_or_else(|| {
-            let mut profile = StandaloneSftpProfile::new(
-                request.name.trim(),
-                request.host.trim(),
-                request.port,
-                request.username.trim(),
-                auth.clone(),
+        let audit_result = (|| {
+            let group = normalize_optional_group_name(request.group.as_deref())?;
+            let now = Utc::now();
+            let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let previous_credentials =
+                self.stored_credential_targets(&CredentialOwner::StandaloneSftp(id.clone()));
+            // Validate portable metadata before any temporary credential crosses into keychain.
+            non_empty(id.trim(), "Standalone SFTP profile id")?;
+            non_empty(request.name.trim(), "Standalone SFTP profile name")?;
+            non_empty(request.host.trim(), "Standalone SFTP host")?;
+            non_empty(request.username.trim(), "Standalone SFTP username")?;
+            if request.port == 0 {
+                bail!("Standalone SFTP port must be greater than zero");
+            }
+            if request.connect_timeout_seconds == 0 {
+                bail!("Standalone SFTP connect timeout must be greater than zero");
+            }
+            if request.transfer_mode == StandaloneSftpTransferMode::RemoteRemote {
+                request
+                    .secondary_endpoint
+                    .as_ref()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("Standalone SFTP secondary endpoint is required")
+                    })?
+                    .validate()?;
+            }
+            let existing = self.get_standalone_sftp_profile(&id).cloned();
+            let old_keychain_ids = existing
+                .as_ref()
+                .map(collect_standalone_sftp_keychain_ids)
+                .unwrap_or_default();
+            let (auth, auth_secret) = self.materialize_auth_with_runtime_secret(
+                request.auth,
+                existing.as_ref().map(|profile| &profile.auth),
+            )?;
+            let (proxy_chain, proxy_chain_secrets) =
+                self.materialize_proxy_chain_with_runtime_secrets(request.proxy_chain)?;
+            let (upstream_proxy, upstream_proxy_secret) = self
+                .materialize_upstream_proxy_policy_with_runtime_secret(
+                    request.upstream_proxy,
+                    existing.as_ref().map(|profile| &profile.upstream_proxy),
+                )?;
+            let (proxy_command, proxy_command_secret) = self
+                .materialize_proxy_command_with_runtime_secret(
+                    request.proxy_command,
+                    existing
+                        .as_ref()
+                        .and_then(|profile| profile.proxy_command.as_ref()),
+                )?;
+            let (secondary_endpoint, secondary_endpoint_secrets) = match request.transfer_mode {
+                StandaloneSftpTransferMode::LocalRemote => (None, None),
+                StandaloneSftpTransferMode::RemoteRemote => {
+                    let endpoint = request
+                        .secondary_endpoint
+                        .expect("secondary endpoint validated above");
+                    let existing_endpoint = existing
+                        .as_ref()
+                        .and_then(|profile| profile.secondary_endpoint.as_ref());
+                    let (endpoint, secrets) = self
+                        .materialize_standalone_sftp_endpoint_with_runtime_secrets(
+                            endpoint,
+                            existing_endpoint,
+                        )?;
+                    (Some(endpoint), Some(secrets))
+                }
+            };
+            let mut next_keychain_ids = collect_keychain_ids_for_parts(
+                &auth,
+                &proxy_chain,
+                &upstream_proxy,
+                proxy_command.as_ref(),
             );
-            profile.id = id.clone();
-            profile
-        });
-        profile.name = request.name.trim().to_string();
-        profile.group = group.clone();
-        profile.notes = normalize_optional_text(request.notes);
-        profile.icon = normalize_optional_text(request.icon);
-        profile.color = normalize_optional_text(request.color);
-        profile.icon_background_color = normalize_optional_text(request.icon_background_color);
-        profile.host = request.host.trim().to_string();
-        profile.port = request.port;
-        profile.username = request.username.trim().to_string();
-        profile.auth = auth;
-        profile.connect_timeout_seconds = request.connect_timeout_seconds;
-        profile.proxy_chain = proxy_chain;
-        profile.upstream_proxy = upstream_proxy;
-        profile.proxy_command = proxy_command;
-        profile.identity_agent = normalize_optional_text(request.identity_agent);
-        profile.legacy_ssh_compatibility = request.legacy_ssh_compatibility;
-        profile.initial_remote_path = normalize_optional_text(request.initial_remote_path);
-        profile.transfer_mode = request.transfer_mode;
-        profile.secondary_endpoint = secondary_endpoint;
-        profile.updated_at = now;
-        profile.validate()?;
+            if let Some(endpoint) = &secondary_endpoint {
+                next_keychain_ids.extend(collect_keychain_ids_for_parts(
+                    &endpoint.auth,
+                    &endpoint.proxy_chain,
+                    &endpoint.upstream_proxy,
+                    endpoint.proxy_command.as_ref(),
+                ));
+            }
+            let mut profile = existing.unwrap_or_else(|| {
+                let mut profile = StandaloneSftpProfile::new(
+                    request.name.trim(),
+                    request.host.trim(),
+                    request.port,
+                    request.username.trim(),
+                    auth.clone(),
+                );
+                profile.id = id.clone();
+                profile
+            });
+            profile.name = request.name.trim().to_string();
+            profile.group = group.clone();
+            profile.notes = normalize_optional_text(request.notes);
+            profile.icon = normalize_optional_text(request.icon);
+            profile.color = normalize_optional_text(request.color);
+            profile.icon_background_color = normalize_optional_text(request.icon_background_color);
+            profile.host = request.host.trim().to_string();
+            profile.port = request.port;
+            profile.username = request.username.trim().to_string();
+            profile.auth = auth;
+            profile.connect_timeout_seconds = request.connect_timeout_seconds;
+            profile.proxy_chain = proxy_chain;
+            profile.upstream_proxy = upstream_proxy;
+            profile.proxy_command = proxy_command;
+            profile.identity_agent = normalize_optional_text(request.identity_agent);
+            profile.legacy_ssh_compatibility = request.legacy_ssh_compatibility;
+            profile.initial_remote_path = normalize_optional_text(request.initial_remote_path);
+            profile.transfer_mode = request.transfer_mode;
+            profile.secondary_endpoint = secondary_endpoint;
+            profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
+            profile.updated_at = now;
+            profile.validate()?;
 
-        if let Some(existing) = self
-            .data
-            .standalone_sftp_profiles
-            .iter_mut()
-            .find(|existing| existing.id == id)
-        {
-            *existing = profile.clone();
-        } else {
-            profile.created_at = now;
-            self.data.standalone_sftp_profiles.push(profile.clone());
-        }
-        if let Some(group) = group {
-            self.ensure_group(group)?;
-        }
-        self.record_cleared_credentials(previous_credentials);
-        self.normalize();
-        self.save()?;
-        for stale_keychain_id in old_keychain_ids
-            .iter()
-            .filter(|keychain_id| !next_keychain_ids.contains(*keychain_id))
-        {
-            let _ = self.keychain.delete(stale_keychain_id);
-        }
-        Ok((
-            profile,
-            SavedStandaloneSftpProfileRuntimeSecrets {
-                auth: auth_secret,
-                proxy_chain: proxy_chain_secrets,
-                upstream_proxy: upstream_proxy_secret,
-                proxy_command: proxy_command_secret,
-                secondary_endpoint: secondary_endpoint_secrets,
-            },
-        ))
+            if let Some(existing) = self
+                .data
+                .standalone_sftp_profiles
+                .iter_mut()
+                .find(|existing| existing.id == id)
+            {
+                *existing = profile.clone();
+            } else {
+                profile.created_at = now;
+                self.data.standalone_sftp_profiles.push(profile.clone());
+            }
+            self.data
+                .standalone_sftp_tombstones
+                .retain(|t| t.id != profile.id);
+            if let Some(group) = group {
+                self.ensure_group(group)?;
+            }
+            self.record_cleared_credentials(previous_credentials);
+            self.normalize();
+            self.save()?;
+            for stale_keychain_id in old_keychain_ids
+                .iter()
+                .filter(|keychain_id| !next_keychain_ids.contains(*keychain_id))
+            {
+                let _ = self.keychain.delete(stale_keychain_id);
+            }
+            Ok((
+                profile,
+                SavedStandaloneSftpProfileRuntimeSecrets {
+                    auth: auth_secret,
+                    proxy_chain: proxy_chain_secrets,
+                    upstream_proxy: upstream_proxy_secret,
+                    proxy_command: proxy_command_secret,
+                    secondary_endpoint: secondary_endpoint_secrets,
+                },
+            ))
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn load_standalone_sftp_profile_runtime_secrets(
@@ -1615,22 +2302,41 @@ impl ConnectionStore {
     }
 
     pub fn delete_standalone_sftp_profile(&mut self, id: &str) -> Result<bool> {
-        let keychain_ids = self
-            .get_standalone_sftp_profile(id)
-            .map(collect_standalone_sftp_keychain_ids)
-            .unwrap_or_default();
-        let before = self.data.standalone_sftp_profiles.len();
-        self.data
-            .standalone_sftp_profiles
-            .retain(|profile| profile.id != id);
-        let deleted = self.data.standalone_sftp_profiles.len() != before;
-        if deleted {
-            self.save()?;
-            for keychain_id in keychain_ids {
-                let _ = self.keychain.delete(&keychain_id);
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_delete",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let keychain_ids = self
+                .get_standalone_sftp_profile(id)
+                .map(collect_standalone_sftp_keychain_ids)
+                .unwrap_or_default();
+            let before = self.data.standalone_sftp_profiles.len();
+            self.data
+                .standalone_sftp_profiles
+                .retain(|profile| profile.id != id);
+            let deleted = self.data.standalone_sftp_profiles.len() != before;
+            if deleted {
+                self.data.standalone_sftp_tombstones =
+                    active_connection_tombstones(&self.data.standalone_sftp_tombstones);
+                self.data.standalone_sftp_tombstones.retain(|t| t.id != id);
+                self.data
+                    .standalone_sftp_tombstones
+                    .push(DeletedConnectionTombstone {
+                        id: id.to_owned(),
+                        deleted_at: Utc::now(),
+                    });
+                self.save()?;
+                for keychain_id in keychain_ids {
+                    let _ = self.keychain.delete(&keychain_id);
+                }
             }
-        }
-        Ok(deleted)
+            Ok(deleted)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     pub fn mark_standalone_sftp_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -1653,180 +2359,195 @@ impl ConnectionStore {
         &mut self,
         request: SaveRemoteDesktopProfileRequest,
     ) -> Result<RemoteDesktopProfile> {
-        let group = normalize_optional_group_name(request.group.as_deref())?;
-        let now = Utc::now();
-        let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
-        let previous_credentials =
-            self.stored_credential_targets(&CredentialOwner::RemoteDesktop(id.clone()));
-        let existing = self.get_remote_desktop_profile(&id).cloned();
-        let old_proxy_ids = existing
-            .as_ref()
-            .map(|profile| collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy))
-            .unwrap_or_default();
-        let policy = request.upstream_proxy.unwrap_or_else(|| {
-            existing
+        let before = request.id.as_deref()
+            .and_then(|id| self.get_remote_desktop_profile(id))
+            .map(|profile| (profile.session_options, profile.read_only));
+        let mut audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            request.id.as_deref(),
+            Some(&request.name),
+        );
+        let audit_result = (|| {
+            let group = normalize_optional_group_name(request.group.as_deref())?;
+            let now = Utc::now();
+            let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let previous_credentials =
+                self.stored_credential_targets(&CredentialOwner::RemoteDesktop(id.clone()));
+            let existing = self.get_remote_desktop_profile(&id).cloned();
+            let old_proxy_ids = existing
                 .as_ref()
-                .map(|profile| profile.upstream_proxy.clone())
-                .unwrap_or(SavedUpstreamProxyPolicy::Direct)
-        });
-        let existing_proxy = existing
-            .as_ref()
-            .map(|profile| profile.upstream_proxy.clone());
-        let old_credential_ref = existing
-            .as_ref()
-            .and_then(|profile| profile.credential_ref.clone());
-        let old_sasl_credential_ref = existing
-            .as_ref()
-            .and_then(|profile| profile.sasl_credential_ref.clone());
-        if request.clear_credential
-            && (request.credential.is_some() || request.credential_ref.is_some())
-        {
-            bail!("Cannot replace and clear a remote desktop credential in one update");
-        }
-        if request.clear_sasl_credential
-            && (request.sasl_credential.is_some() || request.sasl_credential_ref.is_some())
-        {
-            bail!("Cannot replace and clear a SPICE SASL credential in one update");
-        }
-        if request.protocol != oxideterm_remote_desktop::RemoteDesktopProtocol::Spice
-            && (request.sasl_credential.is_some() || request.sasl_credential_ref.is_some())
-        {
-            bail!("Only a SPICE profile can own a SASL credential");
-        }
-        let requested_credential_ref = normalize_optional_text(request.credential_ref);
-        let mut credential_ref = if request.clear_credential {
-            None
-        } else {
-            requested_credential_ref.or_else(|| old_credential_ref.clone())
-        };
-        if request.credential.is_some() && credential_ref.is_none() {
-            credential_ref = Some(remote_desktop_credential_ref(&id));
-        }
-        let requested_sasl_credential_ref = normalize_optional_text(request.sasl_credential_ref);
-        let mut sasl_credential_ref = if request.clear_sasl_credential
-            || request.protocol != oxideterm_remote_desktop::RemoteDesktopProtocol::Spice
-        {
-            None
-        } else {
-            requested_sasl_credential_ref.or_else(|| old_sasl_credential_ref.clone())
-        };
-        if request.sasl_credential.is_some() && sasl_credential_ref.is_none() {
-            sasl_credential_ref = Some(remote_desktop_sasl_credential_ref(&id));
-        }
+                .map(|profile| collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy))
+                .unwrap_or_default();
+            let policy = request.upstream_proxy.unwrap_or_else(|| {
+                existing
+                    .as_ref()
+                    .map(|profile| profile.upstream_proxy.clone())
+                    .unwrap_or(SavedUpstreamProxyPolicy::Direct)
+            });
+            let existing_proxy = existing
+                .as_ref()
+                .map(|profile| profile.upstream_proxy.clone());
+            let old_credential_ref = existing
+                .as_ref()
+                .and_then(|profile| profile.credential_ref.clone());
+            if request.clear_credential
+                && (request.credential.is_some() || request.credential_ref.is_some())
+            {
+                bail!("Cannot replace and clear a remote desktop credential in one update");
+            }
+            let requested_credential_ref = normalize_optional_text(request.credential_ref);
+            let mut credential_ref = if request.clear_credential {
+                None
+            } else {
+                requested_credential_ref.or_else(|| old_credential_ref.clone())
+            };
+            if request.credential.is_some() && credential_ref.is_none() {
+                credential_ref = Some(remote_desktop_credential_ref(&id));
+            }
 
-        let mut profile = existing.unwrap_or_else(|| {
-            let mut profile = RemoteDesktopProfile::new(
-                request.name.trim(),
-                request.protocol,
-                request.host.trim(),
-                request.port,
-            );
-            profile.id = id.clone();
-            profile
-        });
-        profile.name = request.name.trim().to_string();
-        profile.group = group.clone();
-        profile.notes = normalize_optional_text(request.notes);
-        profile.icon = normalize_optional_text(request.icon);
-        profile.color = normalize_optional_text(request.color);
-        profile.icon_background_color = normalize_optional_text(request.icon_background_color);
-        profile.protocol = request.protocol;
-        profile.host = request.host.trim().to_string();
-        profile.port = request.port;
-        profile.username = normalize_optional_text(request.username);
-        profile.domain = normalize_optional_text(request.domain);
-        profile.ssh_gateway_connection_id =
-            normalize_optional_text(request.ssh_gateway_connection_id);
-        profile.credential_ref = credential_ref.clone();
-        profile.upstream_proxy = policy;
-        profile.sasl_credential_ref = sasl_credential_ref.clone();
-        profile.read_only = request.read_only;
-        profile.session_options = request.session_options;
-        profile.updated_at = now;
-        profile.validate()?;
-        profile.upstream_proxy = self
-            .materialize_upstream_proxy_policy(profile.upstream_proxy, existing_proxy.as_ref())?;
-        let next_proxy_ids = collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy);
+            let mut profile = existing.unwrap_or_else(|| {
+                let mut profile = RemoteDesktopProfile::new(
+                    request.name.trim(),
+                    request.protocol,
+                    request.host.trim(),
+                    request.port,
+                );
+                profile.id = id.clone();
+                profile
+            });
+            profile.name = request.name.trim().to_string();
+            profile.group = group.clone();
+            profile.notes = normalize_optional_text(request.notes);
+            profile.icon = normalize_optional_text(request.icon);
+            profile.color = normalize_optional_text(request.color);
+            profile.icon_background_color = normalize_optional_text(request.icon_background_color);
+            profile.protocol = request.protocol;
+            profile.host = request.host.trim().to_string();
+            profile.port = request.port;
+            profile.username = normalize_optional_text(request.username);
+            profile.domain = normalize_optional_text(request.domain);
+            profile.ssh_gateway_connection_id =
+                normalize_optional_text(request.ssh_gateway_connection_id);
+            profile.credential_ref = credential_ref.clone();
+            profile.upstream_proxy = policy;
+            profile.read_only = request.read_only;
+            profile.session_options = request.session_options;
+            profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
+            profile.updated_at = now;
+            profile.validate()?;
+            profile.upstream_proxy = self.materialize_upstream_proxy_policy(
+                profile.upstream_proxy,
+                existing_proxy.as_ref(),
+            )?;
+            let next_proxy_ids = collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy);
 
-        if let (Some(credential), Some(reference)) =
-            (request.credential.as_ref(), credential_ref.as_deref())
-        {
-            // Validation runs first; only the protected backend receives a valid asset's secret.
-            self.keychain.store(reference, credential)?;
-        }
-        if let (Some(credential), Some(reference)) = (
-            request.sasl_credential.as_ref(),
-            sasl_credential_ref.as_deref(),
-        ) {
-            self.keychain.store(reference, credential)?;
-        }
+            if let (Some(credential), Some(reference)) =
+                (request.credential.as_ref(), credential_ref.as_deref())
+            {
+                // Validation runs first; only the protected backend receives a valid asset's secret.
+                self.keychain.store(reference, credential)?;
+            }
 
-        if let Some(existing) = self
-            .data
-            .remote_desktop_profiles
-            .iter_mut()
-            .find(|existing| existing.id == id)
-        {
-            *existing = profile.clone();
-        } else {
-            profile.created_at = now;
-            self.data.remote_desktop_profiles.push(profile.clone());
-        }
-        if let Some(group) = group {
-            self.ensure_group(group)?;
-        }
-        self.record_cleared_credentials(previous_credentials);
-        self.normalize();
-        self.save()?;
+            if let Some(existing) = self
+                .data
+                .remote_desktop_profiles
+                .iter_mut()
+                .find(|existing| existing.id == id)
+            {
+                *existing = profile.clone();
+            } else {
+                profile.created_at = now;
+                self.data.remote_desktop_profiles.push(profile.clone());
+            }
+            self.data
+                .remote_desktop_tombstones
+                .retain(|t| t.id != profile.id);
+            if let Some(group) = group {
+                self.ensure_group(group)?;
+            }
+            self.record_cleared_credentials(previous_credentials);
+            self.normalize();
+            self.save()?;
 
-        if old_credential_ref != credential_ref
-            && let Some(stale_reference) = old_credential_ref
-        {
-            self.delete_or_queue_connection_keychain_entry(stale_reference)?;
+            if old_credential_ref != credential_ref
+                && let Some(stale_reference) = old_credential_ref
+            {
+                self.delete_or_queue_connection_keychain_entry(stale_reference)?;
+            }
+            for id in old_proxy_ids
+                .into_iter()
+                .filter(|id| !next_proxy_ids.contains(id))
+            {
+                self.delete_or_queue_connection_keychain_entry(id)?;
+            }
+            Ok(profile)
+        })();
+        if let Ok(profile) = &audit_result {
+            let mut changes = Vec::new();
+            for (field, old, new) in [
+                ("clipboard.text", before.map(|(options, _)| options.clipboard.text), profile.session_options.clipboard.text),
+                ("clipboard.images", before.map(|(options, _)| options.clipboard.images), profile.session_options.clipboard.images),
+                ("clipboard.files", before.map(|(options, _)| options.clipboard.files), profile.session_options.clipboard.files),
+                ("read_only", before.map(|(_, read_only)| read_only), profile.read_only),
+            ] {
+                if old != Some(new) {
+                    changes.push(match old {
+                        Some(old) => format!("{field}:{old}->{new}"),
+                        None => format!("{field}:{new}"),
+                    });
+                }
+            }
+            if !changes.is_empty() {
+                audit.summary(&changes.join(","));
+            }
         }
-        for id in old_proxy_ids
-            .into_iter()
-            .filter(|id| !next_proxy_ids.contains(id))
-        {
-            self.delete_or_queue_connection_keychain_entry(id)?;
-        }
-        if old_sasl_credential_ref != sasl_credential_ref
-            && let Some(stale_reference) = old_sasl_credential_ref
-        {
-            self.delete_or_queue_connection_keychain_entry(stale_reference)?;
-        }
-        Ok(profile)
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn delete_remote_desktop_profile(&mut self, id: &str) -> Result<bool> {
-        let proxy_ids = self
-            .get_remote_desktop_profile(id)
-            .map(|profile| collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy))
-            .unwrap_or_default();
-        let credential_ref = self
-            .get_remote_desktop_profile(id)
-            .and_then(|profile| profile.credential_ref.clone());
-        let sasl_credential_ref = self
-            .get_remote_desktop_profile(id)
-            .and_then(|profile| profile.sasl_credential_ref.clone());
-        let before = self.data.remote_desktop_profiles.len();
-        self.data
-            .remote_desktop_profiles
-            .retain(|profile| profile.id != id);
-        let deleted = self.data.remote_desktop_profiles.len() != before;
-        if deleted {
-            self.save()?;
-            for reference in proxy_ids {
-                self.delete_or_queue_connection_keychain_entry(reference)?;
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_delete",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let proxy_ids = self
+                .get_remote_desktop_profile(id)
+                .map(|profile| collect_keychain_ids_for_upstream_proxy(&profile.upstream_proxy))
+                .unwrap_or_default();
+            let credential_ref = self
+                .get_remote_desktop_profile(id)
+                .and_then(|profile| profile.credential_ref.clone());
+            let before = self.data.remote_desktop_profiles.len();
+            self.data
+                .remote_desktop_profiles
+                .retain(|profile| profile.id != id);
+            let deleted = self.data.remote_desktop_profiles.len() != before;
+            if deleted {
+                self.data.remote_desktop_tombstones =
+                    active_connection_tombstones(&self.data.remote_desktop_tombstones);
+                self.data.remote_desktop_tombstones.retain(|t| t.id != id);
+                self.data
+                    .remote_desktop_tombstones
+                    .push(DeletedConnectionTombstone {
+                        id: id.to_owned(),
+                        deleted_at: Utc::now(),
+                    });
+                self.save()?;
+                for reference in proxy_ids {
+                    self.delete_or_queue_connection_keychain_entry(reference)?;
+                }
+                if let Some(reference) = credential_ref {
+                    self.delete_or_queue_connection_keychain_entry(reference)?;
+                }
             }
-            if let Some(reference) = credential_ref {
-                self.delete_or_queue_connection_keychain_entry(reference)?;
-            }
-            if let Some(reference) = sasl_credential_ref {
-                self.delete_or_queue_connection_keychain_entry(reference)?;
-            }
-        }
-        Ok(deleted)
+            Ok(deleted)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     pub fn mark_remote_desktop_profile_used(&mut self, id: &str) -> Result<bool> {
@@ -1850,12 +2571,21 @@ impl ConnectionStore {
         profile_id: &str,
         credential: &SecretString,
     ) -> Result<String> {
+        let mut audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_set",
+            Some(profile_id),
+            Some("remote_desktop_credential"),
+        );
+        let audit_result = (|| {
         let existing_ref = self
             .get_remote_desktop_profile(profile_id)
             .ok_or_else(|| anyhow::anyhow!("Remote desktop profile not found"))?
             .credential_ref
             .clone();
-        let reference = existing_ref.unwrap_or_else(|| remote_desktop_credential_ref(profile_id));
+        audit.summary(if existing_ref.is_some() { "credential:updated" } else { "credential:created" });
+        let reference =
+            existing_ref.unwrap_or_else(|| remote_desktop_credential_ref(profile_id));
         // Persist the secret before publishing its reference in profile metadata.
         self.keychain.store(&reference, credential)?;
         let profile = self
@@ -1868,6 +2598,9 @@ impl ConnectionStore {
         profile.updated_at = Utc::now();
         self.save()?;
         Ok(reference)
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn get_remote_desktop_credential(&self, profile_id: &str) -> Result<Option<SecretString>> {
@@ -1880,48 +2613,15 @@ impl ConnectionStore {
         self.keychain.get_optional(reference)
     }
 
-    pub fn get_remote_desktop_sasl_credential(
-        &self,
-        profile_id: &str,
-    ) -> Result<Option<SecretString>> {
-        let Some(reference) = self
-            .get_remote_desktop_profile(profile_id)
-            .and_then(|profile| profile.sasl_credential_ref.as_deref())
-        else {
-            return Ok(None);
-        };
-        self.keychain.get_optional(reference)
-    }
-
-    pub fn save_remote_desktop_sasl_credential(
-        &mut self,
-        profile_id: &str,
-        credential: &SecretString,
-    ) -> Result<String> {
-        let existing_ref = self
-            .get_remote_desktop_profile(profile_id)
-            .ok_or_else(|| anyhow::anyhow!("Remote desktop profile not found"))?
-            .sasl_credential_ref
-            .clone();
-        let reference =
-            existing_ref.unwrap_or_else(|| remote_desktop_sasl_credential_ref(profile_id));
-        // Publish the device-local reference only after the protected value exists.
-        self.keychain.store(&reference, credential)?;
-        let profile = self
-            .data
-            .remote_desktop_profiles
-            .iter_mut()
-            .find(|profile| profile.id == profile_id)
-            .expect("remote desktop profile checked above");
-        profile.sasl_credential_ref = Some(reference.clone());
-        profile.updated_at = Utc::now();
-        self.save()?;
-        Ok(reference)
-    }
-
     pub fn delete_remote_desktop_credential(&mut self, profile_id: &str) -> Result<bool> {
-        let previous_credentials =
-            self.stored_credential_targets(&CredentialOwner::RemoteDesktop(profile_id.to_string()));
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_delete",
+            Some(profile_id),
+            Some("remote_desktop_credential"),
+        );
+        let audit_result = (|| {
+        let previous_credentials = self.stored_credential_targets(&CredentialOwner::RemoteDesktop(profile_id.to_string()));
         let Some(profile) = self
             .data
             .remote_desktop_profiles
@@ -1938,24 +2638,9 @@ impl ConnectionStore {
         self.save()?;
         self.delete_or_queue_connection_keychain_entry(reference)?;
         Ok(true)
-    }
-
-    pub fn delete_remote_desktop_sasl_credential(&mut self, profile_id: &str) -> Result<bool> {
-        let Some(profile) = self
-            .data
-            .remote_desktop_profiles
-            .iter_mut()
-            .find(|profile| profile.id == profile_id)
-        else {
-            return Ok(false);
-        };
-        let Some(reference) = profile.sasl_credential_ref.take() else {
-            return Ok(false);
-        };
-        profile.updated_at = Utc::now();
-        self.save()?;
-        self.delete_or_queue_connection_keychain_entry(reference)?;
-        Ok(true)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     fn delete_or_queue_connection_keychain_entry(&mut self, reference: String) -> Result<()> {
@@ -1969,10 +2654,33 @@ impl ConnectionStore {
         Ok(())
     }
 
+    fn delete_or_queue_privilege_keychain_entry(&mut self, reference: String) -> Result<()> {
+        if self.privilege_keychain.delete(&reference).is_err()
+            && !self
+                .data
+                .pending_privilege_keychain_cleanup
+                .contains(&reference)
+        {
+            // Retain the request in memory even if persisting it also fails.
+            self.data
+                .pending_privilege_keychain_cleanup
+                .push(reference);
+            self.save()?;
+        }
+        Ok(())
+    }
+
     pub fn import_ssh_connection(
         &mut self,
         mut connection: SavedConnection,
     ) -> Result<ConnectionInfo> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_import",
+            None,
+            Some("ssh_connection"),
+        );
+        let audit_result = (|| {
         connection.id = Uuid::new_v4().to_string();
         connection.version = CONFIG_VERSION;
         connection.created_at = Utc::now();
@@ -1995,12 +2703,22 @@ impl ConnectionStore {
         self.normalize();
         self.save()?;
         Ok(self.get(&id).map(ConnectionInfo::from).expect("imported"))
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn upsert_imported_connection(
         &mut self,
         mut connection: SavedConnection,
     ) -> Result<ConnectionInfo> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_import",
+            None,
+            Some("ssh_connection"),
+        );
+        let audit_result = (|| {
         let group = normalize_optional_group_name(connection.group.as_deref())?;
         let now = Utc::now();
         if connection.id.trim().is_empty() {
@@ -2073,6 +2791,9 @@ impl ConnectionStore {
         Ok(ConnectionInfo::from(
             self.get(&id).expect("connection imported"),
         ))
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn upsert_imported_connections_transaction(
@@ -2087,6 +2808,13 @@ impl ConnectionStore {
         connections: Vec<SavedConnection>,
         managed_keys: Vec<ImportedManagedSshKey>,
     ) -> Result<Vec<ConnectionInfo>> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_import",
+            None,
+            Some("connection_bundle"),
+        );
+        let audit_result = (|| {
         let mut connections = connections;
         for connection in &mut connections {
             if connection.id.trim().is_empty() {
@@ -2097,18 +2825,10 @@ impl ConnectionStore {
         }
         let original_data = self.data.clone();
         let original_keychain = self.snapshot_keychain_entries(&original_data)?;
-        let imported_privilege_keychain_ids = collect_imported_privilege_keychain_ids(&connections);
-        let existing_privilege_keychain_ids = original_data
-            .connections
-            .iter()
-            .flat_map(collect_privilege_keychain_ids)
-            .chain(
-                original_data
-                    .local_privilege_credentials
-                    .iter()
-                    .filter_map(|credential| credential.keychain_id.clone()),
-            )
-            .collect::<HashSet<_>>();
+        let imported_privilege_keychain_ids =
+            collect_imported_privilege_keychain_ids(&connections);
+        let existing_privilege_keychain_ids =
+            collect_active_privilege_keychain_ids(&original_data);
         let overwritten_privilege_keychain_ids = imported_privilege_keychain_ids
             .intersection(&existing_privilege_keychain_ids)
             .cloned()
@@ -2121,15 +2841,14 @@ impl ConnectionStore {
         let mut touched_managed_secret_ids = HashSet::new();
         let mut created_managed_secret_config_key = false;
         let mut stale_old_keychain_ids = HashSet::new();
+        let mut stale_old_privilege_keychain_ids = HashSet::new();
         let mut imported_ids = Vec::new();
 
         let result = (|| {
             for managed_key in managed_keys {
                 touched_managed_secret_ids.insert(managed_key.key.secret_id.clone());
-                let secret_write = self.store_managed_ssh_key_secret(
-                    &managed_key.key.secret_id,
-                    &managed_key.secret,
-                )?;
+                let secret_write =
+                    self.store_managed_ssh_key_secret(&managed_key.key.secret_id, &managed_key.secret)?;
                 created_managed_secret_config_key |= secret_write.created_config_key;
                 self.data
                     .managed_ssh_keys
@@ -2141,7 +2860,21 @@ impl ConnectionStore {
                 touched_keychain_ids.extend(staged.touched_keychain_ids);
                 touched_privilege_keychain_ids.extend(staged.touched_privilege_keychain_ids);
                 stale_old_keychain_ids.extend(staged.stale_old_keychain_ids);
+                stale_old_privilege_keychain_ids
+                    .extend(staged.stale_old_privilege_keychain_ids);
                 imported_ids.push(staged.id);
+            }
+            for keychain_id in stale_old_privilege_keychain_ids {
+                if !self
+                    .data
+                    .pending_privilege_keychain_cleanup
+                    .contains(&keychain_id)
+                {
+                    // Persist cleanup in the same transaction that retires the reference.
+                    self.data
+                        .pending_privilege_keychain_cleanup
+                        .push(keychain_id);
+                }
             }
             self.normalize();
             self.save()?;
@@ -2152,24 +2885,18 @@ impl ConnectionStore {
             self.data = original_data;
             let mut rollback_errors = Vec::new();
             if let Err(rollback_error) = self.save() {
-                rollback_errors.push(format!(
-                    "connection file restore failed: {rollback_error:#}"
-                ));
+                rollback_errors.push(format!("connection file restore failed: {rollback_error:#}"));
             }
             if let Err(rollback_error) =
                 self.rollback_keychain_entries(&touched_keychain_ids, &original_keychain)
             {
-                rollback_errors.push(format!(
-                    "connection credential restore failed: {rollback_error:#}"
-                ));
+                rollback_errors.push(format!("connection credential restore failed: {rollback_error:#}"));
             }
             if let Err(rollback_error) = self.rollback_privilege_keychain_entries(
                 &touched_privilege_keychain_ids,
                 &original_privilege_keychain,
             ) {
-                rollback_errors.push(format!(
-                    "privilege credential restore failed: {rollback_error:#}"
-                ));
+                rollback_errors.push(format!("privilege credential restore failed: {rollback_error:#}"));
             }
             if let Err(rollback_error) = self.rollback_managed_keychain_entries(
                 &touched_managed_secret_ids,
@@ -2192,11 +2919,15 @@ impl ConnectionStore {
         for keychain_id in &stale_old_keychain_ids {
             let _ = self.keychain.delete(keychain_id);
         }
+        let _ = self.retry_persisted_keychain_cleanup();
 
         Ok(imported_ids
             .iter()
             .filter_map(|id| self.get(id).map(ConnectionInfo::from))
             .collect())
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn get_connection_password(&self, id: &str) -> Result<SecretString> {
@@ -2222,72 +2953,162 @@ impl ConnectionStore {
         &mut self,
         request: SavePrivilegeCredentialRequest,
     ) -> Result<SavedPrivilegeCredential> {
-        let connection_id = non_empty(request.connection_id.trim(), "Connection id")?.to_string();
-        let label = non_empty(request.label.trim(), "Credential label")?.to_string();
-        let now = Utc::now();
-        let credential_id = request
-            .credential_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let keychain_id = privilege_keychain_id(&connection_id, &credential_id);
-
-        if let Some(secret) = request.secret.as_ref() {
-            // The explicit-click privilege secret is written to the dedicated
-            // namespace before metadata is persisted, matching the Tauri
-            // boundary where SavedConnection never owns the secret value.
-            self.privilege_keychain.store(&keychain_id, secret)?;
-        }
-
-        let credentials = self.privilege_credentials_for_scope_mut(&connection_id)?;
-        let existing = credentials
-            .iter()
-            .find(|credential| credential.id == credential_id)
-            .cloned();
-        let prompt_patterns =
-            normalize_privilege_prompt_patterns(request.kind, request.prompt_patterns);
-        let keychain_id = if request.secret.is_some() {
-            Some(keychain_id)
-        } else {
-            existing
-                .as_ref()
-                .and_then(|credential| credential.keychain_id.clone())
-        };
-        let credential = SavedPrivilegeCredential {
-            id: credential_id.clone(),
-            connection_id,
-            label,
-            kind: request.kind,
-            username_hint: request
-                .username_hint
+        let mut audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_set",
+            Some(&request.connection_id),
+            Some("privilege_credential"),
+        );
+        let audit_result = (|| {
+            let connection_id =
+                non_empty(request.connection_id.trim(), "Connection id")?.to_string();
+            let label = non_empty(request.label.trim(), "Credential label")?.to_string();
+            let credential_id = request
+                .credential_id
                 .as_deref()
                 .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(ToOwned::to_owned),
-            prompt_patterns,
-            keychain_id,
-            plaintext_secret: None,
-            enabled: request.enabled,
-            require_click_to_send: request.require_click_to_send,
-            created_at: existing
+                .filter(|id| !id.is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| Uuid::new_v4().to_string());
+            let existing = self
+                .privilege_credentials_for_scope(&connection_id)?
+                .iter()
+                .find(|credential| credential.id == credential_id)
+                .cloned();
+            audit.summary(if existing.is_some() {
+                "credential:updated"
+            } else {
+                "credential:created"
+            });
+            let host_patterns = if connection_id == SSH_COMMON_PRIVILEGE_SCOPE_ID {
+                let mut patterns = normalize_privilege_host_patterns(request.host_patterns);
+                // `*` is the canonical all-host marker. Keep click-only shared
+                // credentials in that form so a reload does not report an empty
+                // scope that the UI renders as `*` anyway.
+                if patterns.is_empty() && request.require_click_to_send {
+                    patterns.push("*".to_string());
+                }
+                patterns
+            } else {
+                // Host patterns only partition the shared SSH scope. A
+                // connection-specific credential already has an exact owner.
+                Vec::new()
+            };
+            if connection_id == SSH_COMMON_PRIVILEGE_SCOPE_ID
+                && !request.require_click_to_send
+                && host_patterns.is_empty()
+            {
+                bail!("Automatic privilege fill requires a host pattern or a connection scope");
+            }
+            let second_factor_patterns = normalize_privilege_second_factor_patterns(
+                request.response_mode,
+                request.second_factor_patterns,
+            );
+            let second_factor_user_hint = if request.response_mode.waits_for_totp() {
+                request
+                    .second_factor_user_hint
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|hint| !hint.is_empty())
+                    .map(ToOwned::to_owned)
+            } else {
+                None
+            };
+            let totp_credential_id = if request.response_mode.uses_totp() {
+                request
+                    .totp_credential_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(ToOwned::to_owned)
+            } else {
+                None
+            };
+            if request.response_mode.uses_totp() && totp_credential_id.is_none() {
+                bail!("TOTP response modes require a verification code credential");
+            }
+            if let Some(totp_credential_id) = totp_credential_id.as_deref()
+                && !self
+                    .data
+                    .totp_credentials
+                    .iter()
+                    .any(|credential| credential.id == totp_credential_id)
+            {
+                bail!("TOTP credential not found");
+            }
+            let new_reference = request
+                .secret
                 .as_ref()
-                .map(|credential| credential.created_at)
-                .unwrap_or(now),
-            updated_at: now,
-        };
-        if let Some(index) = credentials
-            .iter()
-            .position(|candidate| candidate.id == credential_id)
-        {
-            credentials[index] = credential.clone();
-        } else {
-            credentials.push(credential.clone());
-        }
-        self.touch_privilege_scope(&credential.connection_id);
-        self.save()?;
-        Ok(credential)
+                .map(|_| format!("privilege-{}", Uuid::new_v4()));
+            if let (Some(secret), Some(reference)) = (&request.secret, &new_reference) {
+                // Stage a new slot so failed metadata writes leave the old password usable.
+                self.privilege_keychain.store(reference, secret)?;
+            }
+            let now = Utc::now();
+            let credential = SavedPrivilegeCredential {
+                id: credential_id,
+                connection_id,
+                label,
+                prompt_type: request.prompt_type,
+                response_mode: request.response_mode,
+                username_hint: request
+                    .username_hint
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|hint| !hint.is_empty())
+                    .map(ToOwned::to_owned),
+                prompt_patterns: normalize_privilege_prompt_patterns(
+                    request.prompt_type,
+                    request.prompt_patterns,
+                ),
+                host_patterns,
+                second_factor_patterns,
+                second_factor_user_hint,
+                totp_credential_id,
+                keychain_id: new_reference
+                    .clone()
+                    .or_else(|| existing.as_ref().and_then(|old| old.keychain_id.clone())),
+                plaintext_secret: None,
+                enabled: request.enabled,
+                require_click_to_send: request.require_click_to_send,
+                created_at: existing.as_ref().map(|old| old.created_at).unwrap_or(now),
+                updated_at: now,
+            };
+            let mut candidate = self.clone();
+            let credentials =
+                candidate.privilege_credentials_for_scope_mut(&credential.connection_id)?;
+            if let Some(index) = credentials.iter().position(|old| old.id == credential.id) {
+                credentials[index] = credential.clone();
+            } else {
+                credentials.push(credential.clone());
+            }
+            if new_reference.is_some()
+                && let Some(reference) = existing.and_then(|old| old.keychain_id)
+            {
+                candidate
+                    .data
+                    .pending_privilege_keychain_cleanup
+                    .push(reference);
+            }
+            candidate.touch_privilege_scope(&credential.connection_id);
+            if let Err(error) = candidate.save() {
+                // A failed cleanup must not replace the metadata persistence error.
+                if let Some(reference) = new_reference
+                    && let Err(cleanup_error) =
+                        self.delete_or_queue_privilege_keychain_entry(reference)
+                {
+                    return Err(anyhow::anyhow!(
+                        "{error:#}; staged privilege secret cleanup remains in memory because its retry record could not be saved: {cleanup_error:#}"
+                    ));
+                }
+                return Err(error);
+            }
+            self.data = candidate.data;
+            let _ = self.retry_persisted_keychain_cleanup();
+            Ok(credential)
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn delete_privilege_credential(
@@ -2295,17 +3116,39 @@ impl ConnectionStore {
         connection_id: &str,
         credential_id: &str,
     ) -> Result<bool> {
-        let credentials = self.privilege_credentials_for_scope_mut(connection_id)?;
-        let before = credentials.len();
-        credentials.retain(|credential| credential.id != credential_id);
-        let removed = before != credentials.len();
-        if removed {
-            self.touch_privilege_scope(connection_id);
-            let keychain_id = privilege_keychain_id(connection_id, credential_id);
-            let _ = self.privilege_keychain.delete(&keychain_id);
-            self.save()?;
-        }
-        Ok(removed)
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_delete",
+            Some(connection_id),
+            Some("privilege_credential"),
+        );
+        let audit_result = (|| {
+            let Some(credential) = self
+                .privilege_credentials_for_scope(connection_id)?
+                .iter()
+                .find(|credential| credential.id == credential_id)
+                .cloned()
+            else {
+                return Ok(false);
+            };
+            let mut candidate = self.clone();
+            candidate
+                .privilege_credentials_for_scope_mut(connection_id)?
+                .retain(|credential| credential.id != credential_id);
+            if let Some(reference) = credential.keychain_id {
+                candidate
+                    .data
+                    .pending_privilege_keychain_cleanup
+                    .push(reference);
+            }
+            candidate.touch_privilege_scope(connection_id);
+            candidate.save()?;
+            self.data = candidate.data;
+            let _ = self.retry_persisted_keychain_cleanup();
+            Ok(true)
+        })();
+        audit.changed(&audit_result);
+        audit_result
     }
 
     pub fn get_privilege_credential_secret(
@@ -2313,6 +3156,13 @@ impl ConnectionStore {
         connection_id: &str,
         credential_id: &str,
     ) -> Result<SecretString> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Security,
+            "credential_read",
+            Some(connection_id),
+            Some("privilege_credential"),
+        );
+        let audit_result = (|| {
         let credential = self
             .privilege_credentials_for_scope(connection_id)?
             .iter()
@@ -2328,6 +3178,9 @@ impl ConnectionStore {
         // This read method is only for the UI-confirmed fill path. Callers must
         // immediately write to PTY and drop the returned SecretString.
         self.privilege_keychain.get(keychain_id)
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     fn privilege_credentials_for_scope(
@@ -2339,6 +3192,9 @@ impl ConnectionStore {
             // connection. They still reuse the same metadata shape and
             // keychain-only secret boundary as SSH privilege credentials.
             return Ok(&self.data.local_privilege_credentials);
+        }
+        if connection_id == SSH_COMMON_PRIVILEGE_SCOPE_ID {
+            return Ok(&self.data.ssh_common_privilege_credentials);
         }
         self.get(connection_id)
             .map(|connection| &connection.privilege_credentials)
@@ -2354,6 +3210,9 @@ impl ConnectionStore {
             // level list while secrets remain in the dedicated privilege
             // keychain service.
             return Ok(&mut self.data.local_privilege_credentials);
+        }
+        if connection_id == SSH_COMMON_PRIVILEGE_SCOPE_ID {
+            return Ok(&mut self.data.ssh_common_privilege_credentials);
         }
         self.data
             .connections
@@ -2378,22 +3237,28 @@ impl ConnectionStore {
     }
 
     pub fn get_saved_auth_password(&self, auth: &SavedAuth) -> Result<SecretString> {
+        self.get_saved_auth_password_optional(auth)?
+            .ok_or_else(|| anyhow::anyhow!("Password not saved for this connection"))
+    }
+
+    /// Distinguishes a missing credential from a locked or unavailable secret store.
+    pub fn get_saved_auth_password_optional(&self, auth: &SavedAuth) -> Result<Option<SecretString>> {
         let auth = auth.conventional_fallback();
         if auth.uses_empty_password() {
-            return Ok(SecretString::default());
+            return Ok(Some(SecretString::default()));
         }
         match auth {
             SavedAuth::Password {
                 keychain_id: Some(keychain_id),
                 ..
-            } => self.keychain.get(keychain_id),
+            } => self.keychain.get_optional(keychain_id),
             SavedAuth::Password {
                 plaintext_password: Some(password),
                 ..
-            } => Ok(password.clone()),
+            } => Ok(Some(password.clone())),
             SavedAuth::Password {
                 keychain_id: None, ..
-            } => bail!("Password not saved for this connection"),
+            } => Ok(None),
             _ => bail!("Connection does not use password auth"),
         }
     }
@@ -2585,41 +3450,50 @@ impl ConnectionStore {
             .context("failed to load ProxyCommand from protected storage")
     }
 
-    pub fn save_global_upstream_proxy_password(
-        &mut self,
-        password: &SecretString,
-    ) -> Result<String> {
+    pub fn save_global_upstream_proxy_password(&mut self, password: &SecretString) -> Result<String> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_set",
+            None,
+            Some("global_proxy_credential"),
+        );
+        let audit_result = (|| {
         // Reuse this device's current slot, including one allocated by cloud restore.
-        let reference = self
-            .data
-            .synced_global_proxy_reference
-            .clone()
+        let reference = self.data.synced_global_proxy_reference.clone()
             .unwrap_or_else(|| GLOBAL_UPSTREAM_PROXY_PASSWORD_KEYCHAIN_ID.to_string());
         self.keychain.store(&reference, password)?;
         self.data.global_proxy_credential_revision = Uuid::new_v4().to_string();
         self.data.global_proxy_credential_cleared = false;
         self.save()?;
         Ok(reference)
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn delete_global_upstream_proxy_password(&mut self) -> Result<()> {
-        self.keychain
-            .delete(GLOBAL_UPSTREAM_PROXY_PASSWORD_KEYCHAIN_ID)?;
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "credential_delete",
+            None,
+            Some("global_proxy_credential"),
+        );
+        let audit_result = (|| {
+        self.keychain.delete(GLOBAL_UPSTREAM_PROXY_PASSWORD_KEYCHAIN_ID)?;
         if let Some(reference) = self.data.synced_global_proxy_reference.take() {
             self.keychain.delete(&reference)?;
         }
         self.data.global_proxy_credential_revision = Uuid::new_v4().to_string();
         self.data.global_proxy_credential_cleared = true;
         self.save()
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn get_global_upstream_proxy_password(&self, keychain_id: &str) -> Result<SecretString> {
         if keychain_id != GLOBAL_UPSTREAM_PROXY_PASSWORD_KEYCHAIN_ID
-            && keychain_id
-                .strip_prefix("oxide_global_proxy_")
-                .and_then(|id| Uuid::parse_str(id).ok())
-                .is_none()
-        {
+            && keychain_id.strip_prefix("oxide_global_proxy_").and_then(|id| Uuid::parse_str(id).ok()).is_none() {
             bail!("Invalid global upstream proxy keychain id");
         }
         self.keychain.get(keychain_id)
@@ -2631,13 +3505,21 @@ impl ConnectionStore {
         name: Option<String>,
         passphrase: Option<SecretString>,
     ) -> Result<ManagedSshKeyInfo> {
-        self.create_managed_ssh_key(
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "key_import",
+            None,
+            None,
+        );
+        let audit_result = self.create_managed_ssh_key(
             private_key,
             name,
             passphrase,
             ManagedSshKeyOrigin::PastedText,
             "Managed SSH Key",
-        )
+        );
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn create_managed_ssh_key_from_file(
@@ -2646,19 +3528,28 @@ impl ConnectionStore {
         name: Option<String>,
         passphrase: Option<SecretString>,
     ) -> Result<ManagedSshKeyInfo> {
-        let path = path.as_ref();
-        let fallback_name = fallback_name_from_path(path);
-        let private_key =
-            SecretString::from(fs::read_to_string(path).with_context(|| {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "key_import",
+            None,
+            None,
+        );
+        let audit_result = (|| {
+            let path = path.as_ref();
+            let fallback_name = fallback_name_from_path(path);
+            let private_key = SecretString::from(fs::read_to_string(path).with_context(|| {
                 format!("failed to read SSH private key file {}", path.display())
             })?);
-        self.create_managed_ssh_key(
-            private_key,
-            name,
-            passphrase,
-            ManagedSshKeyOrigin::ImportedFile,
-            &fallback_name,
-        )
+            self.create_managed_ssh_key(
+                private_key,
+                name,
+                passphrase,
+                ManagedSshKeyOrigin::ImportedFile,
+                &fallback_name,
+            )
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn managed_ssh_keys(&self) -> Vec<ManagedSshKeyInfo> {
@@ -2679,17 +3570,27 @@ impl ConnectionStore {
     }
 
     pub fn rename_managed_ssh_key(&mut self, id: &str, name: String) -> Result<ManagedSshKeyInfo> {
-        let key = self
-            .data
-            .managed_ssh_keys
-            .iter_mut()
-            .find(|key| key.id == id)
-            .ok_or_else(|| anyhow::anyhow!("Managed SSH key not found"))?;
-        key.name = managed_key_display_name(Some(name), "Managed SSH Key");
-        key.updated_at = Utc::now();
-        let info = ManagedSshKeyInfo::from(&*key);
-        self.save()?;
-        Ok(info)
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            Some(id),
+            Some(&name),
+        );
+        let audit_result = (|| {
+            let key = self
+                .data
+                .managed_ssh_keys
+                .iter_mut()
+                .find(|key| key.id == id)
+                .ok_or_else(|| anyhow::anyhow!("Managed SSH key not found"))?;
+            key.name = managed_key_display_name(Some(name), "Managed SSH Key");
+            key.updated_at = Utc::now();
+            let info = ManagedSshKeyInfo::from(&*key);
+            self.save()?;
+            Ok(info)
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn managed_ssh_key_usage(&self, id: &str) -> Result<ManagedSshKeyUsage> {
@@ -2704,30 +3605,40 @@ impl ConnectionStore {
         id: &str,
         force: bool,
     ) -> Result<ManagedSshKeyDeleteResult> {
-        let usage = self.managed_ssh_key_usage(id)?;
-        if usage.count > 0 && !force {
-            bail!(
-                "Managed SSH key is used by {} saved connection entries",
-                usage.count
-            );
-        }
-        let index = self
-            .data
-            .managed_ssh_keys
-            .iter()
-            .position(|key| key.id == id)
-            .ok_or_else(|| anyhow::anyhow!("Managed SSH key not found"))?;
-        let removed = self.data.managed_ssh_keys.remove(index);
-        if let Err(error) = self.save() {
-            self.data.managed_ssh_keys.push(removed);
-            return Err(error);
-        }
-        self.delete_managed_ssh_key_secret(&removed.secret_id)?;
-        Ok(ManagedSshKeyDeleteResult {
-            deleted: true,
-            key_id: id.to_string(),
-            usage,
-        })
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "key_delete",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let usage = self.managed_ssh_key_usage(id)?;
+            if usage.count > 0 && !force {
+                bail!(
+                    "Managed SSH key is used by {} saved connection entries",
+                    usage.count
+                );
+            }
+            let index = self
+                .data
+                .managed_ssh_keys
+                .iter()
+                .position(|key| key.id == id)
+                .ok_or_else(|| anyhow::anyhow!("Managed SSH key not found"))?;
+            let removed = self.data.managed_ssh_keys.remove(index);
+            if let Err(error) = self.save() {
+                self.data.managed_ssh_keys.push(removed);
+                return Err(error);
+            }
+            self.delete_managed_ssh_key_secret(&removed.secret_id)?;
+            Ok(ManagedSshKeyDeleteResult {
+                deleted: true,
+                key_id: id.to_string(),
+                usage,
+            })
+        })();
+        audit.result(&audit_result);
+        audit_result
     }
 
     pub fn resolve_managed_ssh_key_private_key(&self, id: &str) -> Result<SecretString> {
@@ -2742,8 +3653,7 @@ impl ConnectionStore {
             &private_key,
             &managed_key.fingerprint,
             managed_key.requires_passphrase,
-        )?
-        else {
+        )? else {
             // Secret material leaves the managed backend only at the SSH auth boundary.
             // Callers must decode/use it immediately and must not persist this value.
             return Ok(private_key);
@@ -2766,36 +3676,25 @@ impl ConnectionStore {
         origin: ManagedSshKeyOrigin,
         fallback_name: &str,
     ) -> Result<ManagedSshKeyInfo> {
-        let decoded_key = decode_managed_private_key(&private_key, passphrase.as_ref())?;
-        let fingerprint = fingerprint_public_key(decoded_key.public_key());
-        let public_key = public_key_line_from_private_key(&decoded_key);
+        let ImportedManagedSshKey { key, secret } = prepare_managed_ssh_key(
+            private_key,
+            managed_key_display_name(name, fallback_name),
+            passphrase.as_ref(),
+            origin,
+            false,
+        )?;
         if let Some(existing) = self
             .data
             .managed_ssh_keys
             .iter()
-            .find(|key| key.fingerprint == fingerprint)
+            .find(|existing| existing.fingerprint == key.fingerprint)
         {
             bail!("Managed SSH key already exists: {}", existing.name);
         }
 
-        let id = Uuid::new_v4().to_string();
-        let secret_id = format!("managed-key-{id}");
         // Private key material crosses into the managed secret backend here;
         // ConnectionStoreData keeps only metadata and the secret id.
-        let secret_write = self.store_managed_ssh_key_secret(&secret_id, &private_key)?;
-
-        let now = Utc::now();
-        let key = ManagedSshKey {
-            id,
-            secret_id,
-            name: managed_key_display_name(name, fallback_name),
-            fingerprint,
-            public_key,
-            requires_passphrase: managed_key_requires_passphrase(&private_key, passphrase.as_ref()),
-            origin,
-            created_at: now,
-            updated_at: now,
-        };
+        let secret_write = self.store_managed_ssh_key_secret(&key.secret_id, &secret)?;
         let info = ManagedSshKeyInfo::from(&key);
         self.data.managed_ssh_keys.push(key);
         if let Err(error) = self.save() {
@@ -3014,10 +3913,7 @@ impl ConnectionStore {
         }
     }
 
-    fn materialize_proxy_chain(
-        &self,
-        proxy_chain: Vec<SavedProxyHop>,
-    ) -> Result<Vec<SavedProxyHop>> {
+    fn materialize_proxy_chain(&self, proxy_chain: Vec<SavedProxyHop>) -> Result<Vec<SavedProxyHop>> {
         self.materialize_proxy_chain_with_runtime_secrets(proxy_chain)
             .map(|(proxy_chain, _secrets)| proxy_chain)
     }
@@ -3033,6 +3929,7 @@ impl ConnectionStore {
             let (auth, runtime_secret) =
                 self.materialize_auth_with_runtime_secret(hop.auth, None)?;
             materialized.push(SavedProxyHop {
+                totp_credential_id: hop.totp_credential_id,
                 host: non_empty(hop.host.trim(), "Proxy host")?.to_string(),
                 port: hop.port.max(1),
                 username: non_empty(hop.username.trim(), "Proxy username")?.to_string(),
@@ -3063,7 +3960,9 @@ impl ConnectionStore {
         existing_policy: Option<&SavedUpstreamProxyPolicy>,
     ) -> Result<(SavedUpstreamProxyPolicy, Option<SecretString>)> {
         match policy {
-            SavedUpstreamProxyPolicy::UseGlobal => Ok((SavedUpstreamProxyPolicy::UseGlobal, None)),
+            SavedUpstreamProxyPolicy::UseGlobal => {
+                Ok((SavedUpstreamProxyPolicy::UseGlobal, None))
+            }
             SavedUpstreamProxyPolicy::Direct => Ok((SavedUpstreamProxyPolicy::Direct, None)),
             SavedUpstreamProxyPolicy::Custom { proxy } => {
                 let (auth, runtime_secret) = self
@@ -3228,6 +4127,10 @@ impl ConnectionStore {
             .as_ref()
             .map(collect_connection_keychain_ids)
             .unwrap_or_default();
+        let old_privilege_keychain_ids = existing
+            .as_ref()
+            .map(collect_privilege_keychain_ids)
+            .unwrap_or_default();
         let existing_auth = existing.as_ref().map(|conn| conn.auth.clone());
 
         connection.version = CONFIG_VERSION;
@@ -3250,6 +4153,7 @@ impl ConnectionStore {
             let hop_auth = self.materialize_auth(hop.auth, None)?;
             touched_keychain_ids.extend(collect_keychain_ids_for_auth(&hop_auth));
             proxy_chain.push(SavedProxyHop {
+                totp_credential_id: hop.totp_credential_id,
                 host: non_empty(hop.host.trim(), "Proxy host")?.to_string(),
                 port: hop.port.max(1),
                 username: non_empty(hop.username.trim(), "Proxy username")?.to_string(),
@@ -3296,9 +4200,45 @@ impl ConnectionStore {
         } else if connection.created_at.timestamp() <= 0 {
             connection.created_at = now;
         }
-        let (privilege_credentials, touched_privilege_keychain_ids) = self
-            .materialize_privilege_credentials(&connection.id, connection.privilege_credentials)?;
+        for credential in &mut connection.privilege_credentials {
+            if credential.plaintext_secret.is_none() && credential.keychain_id.is_none()
+            {
+                let credential_connection_id =
+                    privilege_credential_connection_id(&credential.connection_id, &connection.id);
+                let existing_credential = existing.as_ref().and_then(|existing_connection| {
+                    existing_connection
+                        .privilege_credentials
+                        .iter()
+                        .find(|candidate| {
+                            candidate.id == credential.id
+                                && candidate.prompt_type == credential.prompt_type
+                                && candidate.response_mode == credential.response_mode
+                                && privilege_credential_connection_id(
+                                    &candidate.connection_id,
+                                    &existing_connection.id,
+                                ) == credential_connection_id
+                        })
+                });
+                if let Some(existing_credential) = existing_credential {
+                    // Metadata-only imports do not carry secrets. Reuse a local
+                    // reference only when the credential identity and prompt scope
+                    // still match; otherwise the old entry must be retired.
+                    credential.keychain_id = existing_credential.keychain_id.clone();
+                }
+            }
+        }
+        let (privilege_credentials, touched_privilege_keychain_ids) =
+            self.materialize_privilege_credentials(&connection.id, connection.privilege_credentials)?;
         connection.privilege_credentials = privilege_credentials;
+        let next_privilege_keychain_ids = connection
+            .privilege_credentials
+            .iter()
+            .filter_map(|credential| credential.keychain_id.clone())
+            .collect::<HashSet<_>>();
+        let stale_old_privilege_keychain_ids = old_privilege_keychain_ids
+            .into_iter()
+            .filter(|keychain_id| !next_privilege_keychain_ids.contains(keychain_id))
+            .collect::<Vec<_>>();
         connection.updated_at = Some(now);
 
         let next_keychain_ids = collect_keychain_ids_for_parts(
@@ -3331,6 +4271,7 @@ impl ConnectionStore {
             touched_keychain_ids,
             touched_privilege_keychain_ids,
             stale_old_keychain_ids,
+            stale_old_privilege_keychain_ids,
         })
     }
 
@@ -3399,8 +4340,12 @@ impl ConnectionStore {
         let mut errors = Vec::new();
         for keychain_id in touched_keychain_ids {
             let result = match original_keychain.get(keychain_id) {
-                Some(Some(secret)) => self.keychain.store(keychain_id, secret),
-                Some(None) | None => self.keychain.delete(keychain_id),
+                Some(Some(secret)) => {
+                    self.keychain.store(keychain_id, secret)
+                }
+                Some(None) | None => {
+                    self.keychain.delete(keychain_id)
+                }
             };
             if let Err(error) = result {
                 errors.push(error.to_string());
@@ -3417,8 +4362,12 @@ impl ConnectionStore {
         let mut errors = Vec::new();
         for keychain_id in touched_keychain_ids {
             let result = match original_keychain.get(keychain_id) {
-                Some(Some(secret)) => self.privilege_keychain.store(keychain_id, secret),
-                Some(None) | None => self.privilege_keychain.delete(keychain_id),
+                Some(Some(secret)) => {
+                    self.privilege_keychain.store(keychain_id, secret)
+                }
+                Some(None) | None => {
+                    self.privilege_keychain.delete(keychain_id)
+                }
             };
             if let Err(error) = result {
                 errors.push(error.to_string());
@@ -3435,10 +4384,12 @@ impl ConnectionStore {
         let mut errors = Vec::new();
         for secret_id in touched_secret_ids {
             let result = match original_keychain.get(secret_id) {
-                Some(Some(secret)) => self
-                    .store_managed_ssh_key_secret(secret_id, secret)
-                    .map(|_| ()),
-                Some(None) | None => self.delete_managed_ssh_key_secret(secret_id),
+                Some(Some(secret)) => {
+                    self.store_managed_ssh_key_secret(secret_id, secret).map(|_| ())
+                }
+                Some(None) | None => {
+                    self.delete_managed_ssh_key_secret(secret_id)
+                }
             };
             if let Err(error) = result {
                 errors.push(error.to_string());
@@ -3564,14 +4515,13 @@ impl ConnectionStore {
         self.data.connection_tombstones =
             active_connection_tombstones(&self.data.connection_tombstones);
         self.data.ftp_tombstones = active_connection_tombstones(&self.data.ftp_tombstones);
-        self.data.recent.retain(|recent_id| {
-            self.data
-                .connections
-                .iter()
-                .any(|conn| &conn.id == recent_id)
-        });
+        self.data.local_terminal_tombstones = active_connection_tombstones(&self.data.local_terminal_tombstones);
+        self.data
+            .recent
+            .retain(|recent_id| self.data.connections.iter().any(|conn| &conn.id == recent_id));
         self.data.recent.dedup();
-        self.data.groups.sort_by_key(|left| left.to_lowercase());
+        self.data
+            .groups.sort_by_key(|left| left.to_lowercase());
         self.data.groups.dedup();
         let implicit_groups = self
             .data
@@ -3589,12 +4539,7 @@ impl ConnectionStore {
             .serial_profiles
             .iter()
             .filter_map(|profile| profile.group.clone())
-            .chain(
-                self.data
-                    .ftp_profiles
-                    .iter()
-                    .filter_map(|profile| profile.group.clone()),
-            )
+            .chain(self.data.ftp_profiles.iter().filter_map(|profile|profile.group.clone()))
             .chain(
                 self.data
                     .telnet_profiles
@@ -3619,6 +4564,24 @@ impl ConnectionStore {
                     .iter()
                     .filter_map(|profile| profile.group.clone()),
             )
+            .chain(
+                self.data
+                    .ble_profiles
+                    .iter()
+                    .filter_map(|profile| profile.group.clone()),
+            )
+            .chain(
+                self.data
+                    .local_terminal_profiles
+                    .iter()
+                    .filter_map(|profile| profile.group.clone()),
+            )
+            .chain(
+                self.data
+                    .plugin_profiles
+                    .iter()
+                    .filter_map(|profile| profile.group.clone()),
+            )
             .collect::<Vec<_>>();
         for group in implicit_local_groups {
             if !self.data.groups.contains(&group) {
@@ -3634,25 +4597,27 @@ impl ConnectionStore {
         }
         self.data
             .connections
-            .sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+            .sort_by_key(|connection| connection.name.to_lowercase());
+        self.data.local_terminal_profiles.sort_by_key(|profile| profile.name.to_lowercase());
         self.data
             .serial_profiles
-            .sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+            .sort_by_key(|profile| profile.name.to_lowercase());
         self.data
             .telnet_profiles
-            .sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+            .sort_by_key(|profile| profile.name.to_lowercase());
         self.data
             .remote_desktop_profiles
-            .sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+            .sort_by_key(|profile| profile.name.to_lowercase());
         self.data
             .mosh_profiles
-            .sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+            .sort_by_key(|profile| profile.name.to_lowercase());
         self.data
             .standalone_sftp_profiles
-            .sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+            .sort_by_key(|profile| profile.name.to_lowercase());
         self.data
-            .ftp_profiles
-            .sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+            .ble_profiles
+            .sort_by_key(|profile| profile.name.to_lowercase());
+        self.data.ftp_profiles.sort_by_key(|profile| profile.name.to_lowercase());
     }
 
     fn add_connection(&mut self, connection: SavedConnection) {
@@ -3725,8 +4690,8 @@ mod persistence_safety_tests {
         )
         .unwrap();
         for bytes in [b"{ not valid json".to_vec(), future] {
-            let path = std::env::temp_dir()
-                .join(format!("oxideterm-rejected-{}.json", uuid::Uuid::new_v4()));
+            let path =
+                std::env::temp_dir().join(format!("oxideterm-rejected-{}.json", uuid::Uuid::new_v4()));
             fs::write(&path, &bytes).unwrap();
             let result = ConnectionStore::load(&path);
             let preserved = fs::read(&path).unwrap();

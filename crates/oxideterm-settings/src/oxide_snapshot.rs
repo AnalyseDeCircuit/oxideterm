@@ -42,6 +42,7 @@ const TERMINAL_APPEARANCE_KEYS: &[&str] = &[
     "fontFamily",
     "customFontFamily",
     "fontSize",
+    "characterSpacing",
     "lineHeight",
     "paddingHorizontal",
     "paddingVertical",
@@ -68,6 +69,7 @@ const TERMINAL_BEHAVIOR_KEYS: &[&str] = &[
     "copyOnSelect",
     "middleClickPaste",
     "rightClickPaste",
+    "rightClickPasteRespectsMouseTracking",
     "openLinksWithModifier",
     "selectionRequiresShift",
     "autosuggest",
@@ -75,6 +77,7 @@ const TERMINAL_BEHAVIOR_KEYS: &[&str] = &[
     "commandMarks",
     "highlightRules",
     "inBandTransfer",
+    "xmodemBlockSize",
     "sessionLog",
     "terminalEncoding",
     "backspaceSequence",
@@ -83,6 +86,7 @@ const TERMINAL_BEHAVIOR_KEYS: &[&str] = &[
     "unicode",
 ];
 const APPEARANCE_KEYS: &[&str] = &[
+    "theme",
     "sidebarCollapsedDefault",
     "uiDensity",
     "borderRadius",
@@ -129,6 +133,7 @@ const AI_KEYS: &[&str] = &[
 ];
 const SFTP_KEYS: &[&str] = &[
     "presentation",
+    "sidebarViewMode",
     "maxConcurrentTransfers",
     "directoryParallelism",
     "speedLimitEnabled",
@@ -143,6 +148,7 @@ const IDE_KEYS: &[&str] = &[
     "wordWrap",
 ];
 const LOCAL_TERMINAL_KEYS: &[&str] = &[
+    // shellPaths is device-local: neither cloud sync nor .oxide imports may replace it.
     "defaultShellId",
     "recentShellIds",
     "defaultCwd",
@@ -202,6 +208,15 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Materializes the released shared theme before snapshot fields are filtered by section.
+pub fn migrate_legacy_theme_selection(settings: &mut Value) {
+    if settings.pointer("/appearance/theme").is_none()
+        && let Some(theme) = settings.pointer("/terminal/theme").cloned()
+    {
+        ensure_object_path(settings, &["appearance"]).insert("theme".to_string(), theme);
+    }
+}
+
 pub fn merge_oxide_settings_snapshot(
     current: &PersistedSettings,
     snapshot_json: &str,
@@ -209,7 +224,7 @@ pub fn merge_oxide_settings_snapshot(
 ) -> Result<PersistedSettings> {
     let parsed: Value =
         serde_json::from_str(snapshot_json).context("failed to parse app settings snapshot")?;
-    let (snapshot_settings, snapshot_sections) =
+    let (mut snapshot_settings, snapshot_sections) =
         if parsed.get("format").and_then(Value::as_str) == Some(OXIDE_SETTINGS_FORMAT) {
             let settings = parsed
                 .get("settings")
@@ -241,6 +256,21 @@ pub fn merge_oxide_settings_snapshot(
                     .collect(),
             )
         };
+
+    // Materialize the released shared theme before current settings fill this key.
+    // Copying sections below still limits it to imports that include appearance.
+    migrate_legacy_theme_selection(&mut snapshot_settings);
+    let snapshot_version = snapshot_settings
+        .get("version")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if snapshot_version < 4 {
+        crate::normalize::migrate_legacy_terminal_line_height(
+            &mut snapshot_settings,
+            current.terminal.font_family,
+        );
+        crate::normalize::migrate_legacy_terminal_character_spacing(&mut snapshot_settings);
+    }
 
     let requested = selected_sections
         .cloned()
@@ -287,7 +317,22 @@ fn copy_section(
             copy_object_keys(source, target, &["terminal"], TERMINAL_APPEARANCE_KEYS)
         }
         "terminalBehavior" => {
-            copy_object_keys(source, target, &["terminal"], TERMINAL_BEHAVIOR_KEYS)
+            copy_object_keys(source, target, &["terminal"], TERMINAL_BEHAVIOR_KEYS);
+            // A legacy snapshot that explicitly chooses right-click paste chose
+            // to override mouse tracking; don't inherit the destination's new mode.
+            if source
+                .pointer("/terminal/rightClickPaste")
+                .and_then(Value::as_bool)
+                == Some(true)
+                && source
+                    .pointer("/terminal/rightClickPasteRespectsMouseTracking")
+                    .is_none()
+            {
+                ensure_object_path(target, &["terminal"]).insert(
+                    "rightClickPasteRespectsMouseTracking".to_string(),
+                    Value::Bool(false),
+                );
+            }
         }
         "appearance" => copy_object_keys(source, target, &["appearance"], APPEARANCE_KEYS),
         "connections" => {
@@ -436,6 +481,78 @@ mod tests {
     use crate::{Language, PersistedSettings};
 
     #[test]
+    fn theme_snapshot_preserves_independent_choices_and_section_boundaries() {
+        let mut settings = PersistedSettings::default();
+        settings.appearance.theme = "github-dark".into();
+        settings.terminal.theme = "monokai".into();
+        let snapshot = export_oxide_settings_snapshot_json(&settings, None, false).unwrap();
+        let value: Value = serde_json::from_str(&snapshot).unwrap();
+        assert_eq!(
+            value.pointer("/settings/appearance/theme"),
+            Some(&json!("github-dark"))
+        );
+        assert_eq!(
+            value.pointer("/settings/terminal/theme"),
+            Some(&json!("monokai"))
+        );
+        for (section, application, terminal) in [
+            ("appearance", "github-dark", "default"),
+            ("terminalAppearance", "default", "monokai"),
+        ] {
+            let selected = HashSet::from([section.to_string()]);
+            let restored = merge_oxide_settings_snapshot(
+                &PersistedSettings::default(),
+                &snapshot,
+                Some(&selected),
+            )
+            .unwrap();
+            assert_eq!(restored.appearance.theme, application, "{section}");
+            assert_eq!(restored.terminal.theme, terminal, "{section}");
+        }
+
+        let mut current = PersistedSettings::default();
+        current.appearance.theme = "solarized-light".into();
+        current.terminal.font_size = 19;
+        // Released backups stored one shared theme, including in sectioned exports.
+        let legacy_settings = json!({"terminal": {"theme": "monokai"}});
+        for legacy in [
+            legacy_settings.clone(),
+            json!({
+                "format": OXIDE_SETTINGS_FORMAT,
+                "sectionIds": ["appearance", "terminalAppearance"],
+                "settings": legacy_settings,
+            }),
+        ] {
+            for (sections, application, terminal) in [
+                (None, "monokai", "monokai"),
+                (Some(vec!["appearance"]), "monokai", "default"),
+                (
+                    Some(vec!["terminalAppearance"]),
+                    "solarized-light",
+                    "monokai",
+                ),
+                (Some(vec!["general"]), "solarized-light", "default"),
+            ] {
+                let selected = sections.map(|sections| {
+                    sections
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect::<HashSet<_>>()
+                });
+                let restored =
+                    merge_oxide_settings_snapshot(&current, &legacy.to_string(), selected.as_ref())
+                        .unwrap();
+                assert_eq!(
+                    restored.appearance.theme, application,
+                    "{legacy}: {selected:?}"
+                );
+                assert_eq!(restored.terminal.theme, terminal, "{legacy}: {selected:?}");
+                assert_eq!(restored.terminal.font_size, 19);
+            }
+        }
+    }
+
+    #[test]
     fn merge_sectioned_snapshot_applies_only_selected_sections() {
         let current = PersistedSettings::default();
         let snapshot = json!({
@@ -446,7 +563,8 @@ mod tests {
                 "general": { "language": "en" },
                 "terminal": {
                     "fontSize": 18,
-                    "highlightTabOnNewOutput": false
+                    "highlightTabOnNewOutput": false,
+                    "xmodemBlockSize": "1024"
                 },
                 "ai": { "enabled": true, "enabledConfirmed": true }
             }
@@ -463,6 +581,14 @@ mod tests {
         assert_eq!(merged.general.language, Language::En);
         assert_eq!(merged.terminal.font_size, current.terminal.font_size);
         assert!(!merged.terminal.highlight_tab_on_new_output);
+        assert_eq!(
+            merged.terminal.xmodem_block_size,
+            crate::XmodemBlockSize::Bytes1024
+        );
+        let exported =
+            export_oxide_settings_snapshot_json(&merged, Some(&selected), false).unwrap();
+        let exported: Value = serde_json::from_str(&exported).unwrap();
+        assert_eq!(exported["settings"]["terminal"]["xmodemBlockSize"], "1024");
         assert!(merged.ai.enabled);
     }
 
@@ -499,6 +625,38 @@ mod tests {
     }
 
     #[test]
+    fn importing_local_terminal_settings_keeps_this_devices_shell_paths() {
+        let mut current = PersistedSettings::default();
+        current
+            .local_terminal
+            .shell_paths
+            .insert("zsh".into(), "/this-device/bin/zsh".into());
+        let imported = merge_oxide_settings_snapshot(
+            &current,
+            &json!({
+                "format": OXIDE_SETTINGS_FORMAT,
+                "version": OXIDE_SETTINGS_VERSION,
+                "sectionIds": ["localTerminal"],
+                "settings": {"localTerminal": {
+                    "defaultShellId": "zsh",
+                    "shellPaths": {"zsh": "/other-device/bin/zsh", "bash": "/other-device/bin/bash"}
+                }}
+            })
+            .to_string(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            imported.local_terminal.default_shell_id.as_deref(),
+            Some("zsh")
+        );
+        assert_eq!(
+            imported.local_terminal.shell_paths,
+            std::collections::BTreeMap::from([("zsh".into(), "/this-device/bin/zsh".into())])
+        );
+    }
+
+    #[test]
     fn export_selected_extended_sections() {
         let mut settings = PersistedSettings::default();
         settings.ai.enabled = true;
@@ -507,12 +665,29 @@ mod tests {
             json!({"id":"grok-provider","type":"xai","apiProtocol":"responses","baseUrl":"https://api.x.ai/v1","models":["grok-4.6"]}),
         ];
         settings.settings_navigation.groups = vec![vec!["terminal".to_string()]];
+        settings.network.upstream_proxy = Some(
+            serde_json::from_value(json!({
+                "protocol": "socks5",
+                "host": "proxy.test",
+                "port": 1080,
+                "auth": {
+                    "type": "password",
+                    "username": "user",
+                    "keychain_id": "device-secret-reference"
+                }
+            }))
+            .expect("proxy settings"),
+        );
         settings.local_terminal.default_cwd = Some("/tmp".to_string());
+        settings
+            .local_terminal
+            .shell_paths
+            .insert("zsh".into(), "/device-a/bin/zsh".into());
         settings
             .local_terminal
             .custom_env_vars
             .insert("FOO".to_string(), Value::String("bar".to_string()));
-        let selected = ["ai", "localTerminal", "nativePreferences"]
+        let selected = ["network", "ai", "localTerminal", "nativePreferences"]
             .into_iter()
             .map(str::to_string)
             .collect::<HashSet<_>>();
@@ -520,6 +695,16 @@ mod tests {
         let exported =
             export_oxide_settings_snapshot_json(&settings, Some(&selected), false).expect("export");
         let parsed: Value = serde_json::from_str(&exported).expect("json");
+        assert!(!exported.contains("device-secret-reference"));
+        assert!(
+            parsed["settings"]["localTerminal"]
+                .get("shellPaths")
+                .is_none()
+        );
+        assert_eq!(
+            parsed["settings"]["network"]["upstreamProxy"]["host"],
+            "proxy.test"
+        );
         let restored = merge_oxide_settings_snapshot(
             &PersistedSettings::default(),
             &exported,
@@ -542,7 +727,7 @@ mod tests {
 
         assert_eq!(
             section_ids,
-            vec!["ai", "localTerminal", "nativePreferences"]
+            vec!["network", "ai", "localTerminal", "nativePreferences"]
         );
         assert!(parsed["settings"].get("ai").is_some());
         assert!(parsed["settings"]["ai"].get("acpAgents").is_some());

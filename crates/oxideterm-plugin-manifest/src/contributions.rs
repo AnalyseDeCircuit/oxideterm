@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::manifest::{
     NativePluginActivityBarItemDef, NativePluginAiToolDef, NativePluginDeclarativeUiSchema,
     NativePluginHostMonitorDef, NativePluginSettingDef, NativePluginShortcutDef,
-    NativePluginSidebarDef, NativePluginTabDef,
+    NativePluginSidebarDef, NativePluginTabDef, NativePluginTerminalToolbarActionDef,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +80,13 @@ pub struct NativePluginHostMonitorContribution {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct NativePluginTerminalToolbarActionContribution {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub definition: NativePluginTerminalToolbarActionDef,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct NativePluginRuntimeCommandContribution {
     pub plugin_id: String,
     pub plugin_name: String,
@@ -124,6 +131,8 @@ pub struct NativePluginRuntimeContextMenuItem {
     pub label: String,
     pub icon: Option<String>,
     pub enabled: bool,
+    pub tab_id: Option<String>,
+    pub control_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

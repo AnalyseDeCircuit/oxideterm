@@ -134,6 +134,10 @@ impl TextEditorView {
     ) {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
+        if key == "escape" && self.close_search(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let commits_platform_text = input::keystroke_commits_platform_text(&event.keystroke);
         if !commits_platform_text {
             // Navigation and command keys do not pass through the platform
@@ -156,34 +160,41 @@ impl TextEditorView {
                     EditorShortcut::Undo => self.undo(cx),
                     EditorShortcut::Redo => self.redo(cx),
                     EditorShortcut::AddNextMatch => self.add_next_find_match_as_cursor(cx),
-                    // The IDE owns the search UI and handles this on the bubble path.
-                    EditorShortcut::Find => return,
+                    EditorShortcut::Find => {
+                        if !self.open_search(cx) {
+                            return;
+                        }
+                    }
                 }
                 cx.stop_propagation();
                 return;
             }
         } else {
-            if matches_tauri_plain_mod_key(key, modifiers, "s") {
+            if matches_tauri_plain_mod_key(key, modifiers, "f", cx) && self.open_search(cx) {
+                cx.stop_propagation();
+                return;
+            }
+            if matches_tauri_plain_mod_key(key, modifiers, "s", cx) {
                 self.save(window, cx);
                 return;
             }
-            if matches_tauri_plain_mod_key(key, modifiers, "c") {
+            if matches_tauri_plain_mod_key(key, modifiers, "c", cx) {
                 self.copy_selection_to_clipboard(cx);
                 return;
             }
-            if matches_tauri_plain_mod_key(key, modifiers, "x") {
+            if matches_tauri_plain_mod_key(key, modifiers, "x", cx) {
                 self.cut_selection_to_clipboard(cx);
                 return;
             }
-            if matches_tauri_plain_mod_key(key, modifiers, "v") {
+            if matches_tauri_plain_mod_key(key, modifiers, "v", cx) {
                 self.paste_from_clipboard(cx);
                 return;
             }
-            if matches_tauri_plain_mod_key(key, modifiers, "a") {
+            if matches_tauri_plain_mod_key(key, modifiers, "a", cx) {
                 self.select_all(cx);
                 return;
             }
-            if matches_tauri_mod_key(key, modifiers, "z") {
+            if matches_tauri_mod_key(key, modifiers, "z", cx) {
                 if modifiers.shift {
                     self.redo(cx);
                 } else {
@@ -191,11 +202,11 @@ impl TextEditorView {
                 }
                 return;
             }
-            if matches_tauri_plain_mod_key(key, modifiers, "y") {
+            if matches_tauri_plain_mod_key(key, modifiers, "y", cx) {
                 self.redo(cx);
                 return;
             }
-            if matches_tauri_plain_mod_key(key, modifiers, "d") {
+            if matches_tauri_plain_mod_key(key, modifiers, "d", cx) {
                 self.add_next_find_match_as_cursor(cx);
                 return;
             }
@@ -337,15 +348,17 @@ impl TextEditorView {
     fn after_history_change(&mut self, cx: &mut Context<Self>) {
         self.request_syntax(None, true, cx);
         self.clear_folds_after_buffer_change();
-        self.refresh_find_matches();
+        self.refresh_find_matches(cx);
         self.secondary_selections.clear();
         self.save_status = if self.buffer.is_dirty() {
             EditorSaveStatus::Dirty
         } else {
             EditorSaveStatus::Clean
         };
-        self.viewport
-            .clamp(self.document_row_count(), self.metrics.line_height);
+        if self.render_cache_active {
+            self.viewport
+                .clamp(self.document_row_count(), self.metrics.line_height);
+        }
         cx.notify();
     }
 
@@ -367,12 +380,22 @@ impl TextEditorView {
     }
 }
 
-fn matches_tauri_plain_mod_key(key: &str, modifiers: Modifiers, expected_key: &str) -> bool {
-    matches_tauri_mod_key(key, modifiers, expected_key) && !modifiers.shift
+fn matches_tauri_plain_mod_key(
+    key: &str,
+    modifiers: Modifiers,
+    expected_key: &str,
+    cx: &gpui::App,
+) -> bool {
+    matches_tauri_mod_key(key, modifiers, expected_key, cx) && !modifiers.shift
 }
 
-fn matches_tauri_mod_key(key: &str, modifiers: Modifiers, expected_key: &str) -> bool {
+fn matches_tauri_mod_key(
+    key: &str,
+    modifiers: Modifiers,
+    expected_key: &str,
+    cx: &gpui::App,
+) -> bool {
     // CodeMirror's `Mod-*` maps to Command on macOS and Control on
     // Windows/Linux; GPUI exposes that same intent as the secondary modifier.
-    modifiers.secondary() && !modifiers.alt && key.eq_ignore_ascii_case(expected_key)
+    modifiers.secondary(cx) && !modifiers.alt && key.eq_ignore_ascii_case(expected_key)
 }

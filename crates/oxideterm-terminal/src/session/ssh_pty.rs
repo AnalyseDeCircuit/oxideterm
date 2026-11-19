@@ -19,6 +19,7 @@ impl PendingSshOutput {
 }
 
 pub(crate) struct SshPtyCore {
+    audit: Option<oxideterm_audit::AuditContext>,
     config: SshSessionConfig,
     parser_state: SshParser,
     activity: crate::activity::TerminalActivitySender,
@@ -46,6 +47,7 @@ impl SshPtyCore {
     ) -> Self {
         Self::new_inner(
             config,
+            None,
             cols,
             rows,
             graphics_options,
@@ -53,6 +55,19 @@ impl SshPtyCore {
             scrollback_lines,
             true,
         )
+    }
+
+    pub(crate) fn new_with_audit(
+        config: SshSessionConfig,
+        audit: Option<oxideterm_audit::AuditContext>,
+        cols: usize,
+        rows: usize,
+        graphics_options: GraphicsOptions,
+        encoding: TerminalEncoding,
+        scrollback_lines: usize,
+    ) -> Self {
+        Self::new_inner(config, audit, cols, rows, graphics_options, encoding,
+            scrollback_lines, true)
     }
 
     #[cfg(test)]
@@ -67,6 +82,7 @@ impl SshPtyCore {
         // State-only tests must not create a runtime or attempt a network connection.
         Self::new_inner(
             config,
+            None,
             cols,
             rows,
             graphics_options,
@@ -78,6 +94,7 @@ impl SshPtyCore {
 
     fn new_inner(
         mut config: SshSessionConfig,
+        audit: Option<oxideterm_audit::AuditContext>,
         cols: usize,
         rows: usize,
         graphics_options: GraphicsOptions,
@@ -85,6 +102,7 @@ impl SshPtyCore {
         scrollback_lines: usize,
         start_connection: bool,
     ) -> Self {
+        let audit = audit.or_else(|| config.audit_context());
         let resize = TerminalResize::new(cols, rows, 0, 0);
         let (parser_state, activity) = SshParser::new(
             &config,
@@ -104,7 +122,44 @@ impl SshPtyCore {
         } else {
             None
         };
-        let runtime_handle = runtime.as_ref().map(|runtime| runtime.handle().clone());
+        let (connect_tx, connect_rx) = unbounded();
+        drop(connect_tx);
+        let mut core = Self {
+            audit,
+            parser_state,
+            config,
+            activity,
+            lifecycle: TerminalLifecycle::Running,
+            runtime,
+            connect_task: None,
+            consumed_sequence: 0,
+            last_parse_completed: None,
+            connect_rx,
+            handle: None,
+            layout_resize_seen: false,
+            post_connect_input_sent: false,
+            output_queue: VecDeque::new(),
+            output_queue_bytes: 0,
+        };
+        if start_connection {
+            core.start_connection();
+        }
+        core
+    }
+
+    fn start_connection(&mut self) {
+        let previous_task = self.connect_task.take();
+        if let Some(task) = &previous_task {
+            task.abort();
+        }
+        let config = &mut self.config;
+        let resize = self.parser_state.resize;
+        let activity = self.activity.clone();
+        let runtime_handle = self
+            .runtime
+            .as_ref()
+            .map(|runtime| runtime.handle().clone());
+        let connect_audit = self.audit.clone();
         let mut connect_task = None;
         let (connect_tx, connect_rx) = unbounded();
         if let Some(runtime_handle) = runtime_handle {
@@ -118,13 +173,18 @@ impl SshPtyCore {
             } else {
                 (resize.cols as u32, resize.rows as u32)
             };
-            let connect_activity = activity.clone();
+            let connect_activity = activity;
             connect_task = Some(runtime_handle.spawn(async move {
+                // A cancelled startup must release its consumer before the next acquire.
+                if let Some(task) = previous_task {
+                    let _ = task.await;
+                }
                 let result = match connection {
                     Some(SshSessionConnection::New(mut ssh_config)) => {
                         ssh_config.cols = cols;
                         ssh_config.rows = rows;
-                        let mut client = SshTransportClient::new(ssh_config);
+                        let mut client = SshTransportClient::new(ssh_config)
+                            .with_audit_context(connect_audit.clone());
                         if let Some(prompt_handler) = prompt_handler {
                             client = client.with_prompt_handler(prompt_handler);
                         }
@@ -175,7 +235,8 @@ impl SshPtyCore {
                     }) => {
                         config.cols = cols;
                         config.rows = rows;
-                        let mut client = SshTransportClient::new(config);
+                        let mut client = SshTransportClient::new(config)
+                            .with_audit_context(connect_audit.clone());
                         if let Some(prompt_handler) = prompt_handler {
                             client = client.with_prompt_handler(prompt_handler);
                         }
@@ -207,27 +268,34 @@ impl SshPtyCore {
                 let _ = connect_tx.send(result);
                 connect_activity.notify();
             }));
-        } else if start_connection {
+        } else {
             let _ = connect_tx.send(Err("failed to initialize SSH runtime".to_string()));
             activity.notify();
         }
 
-        Self {
-            parser_state,
-            config,
-            activity,
-            lifecycle: TerminalLifecycle::Running,
-            runtime,
-            connect_task,
-            consumed_sequence: 0,
-            last_parse_completed: None,
-            connect_rx,
-            handle: None,
-            layout_resize_seen: false,
-            post_connect_input_sent: false,
-            output_queue: VecDeque::new(),
-            output_queue_bytes: 0,
-        }
+        self.connect_task = connect_task;
+        self.connect_rx = connect_rx;
+    }
+
+    fn reconnect(&mut self, mut config: SshSessionConfig) -> Result<()> {
+        // Retire this channel's lease before reacquiring the same consumer identity.
+        // The node and any SFTP/forwarding consumers retain their own transport owners.
+        self.handle.take();
+        self.parser_state.restart_transport(config.trzsz_policy());
+        self.output_queue.clear();
+        self.output_queue_bytes = 0;
+        self.consumed_sequence = 0;
+        self.last_parse_completed = None;
+        self.post_connect_input_sent = false;
+        self.runtime = config.runtime.take().or_else(|| self.runtime.take());
+        self.config = config;
+        self.lifecycle = TerminalLifecycle::Running;
+        self.parser_state
+            .pending_events
+            .push(TerminalEvent::SessionRestarted);
+        self.start_connection();
+        self.activity.notify();
+        Ok(())
     }
 
     fn title_text(&self) -> String {
@@ -241,6 +309,13 @@ impl SshPtyCore {
 
         match result {
             Ok(mut handle) => {
+                // The established transport supplies the recording identity; keep this pane's consumer ID.
+                let mut audit = handle.audit_context().or_else(|| self.audit.clone());
+                if let Some(context) = &mut audit {
+                    context.consumer_id = self.audit.as_ref().and_then(|owner| owner.consumer_id.clone());
+                }
+                self.audit = audit;
+                self.parser_state.set_recording_context(self.audit.as_ref());
                 let activity = self.activity.clone();
                 handle
                     .output_rx
@@ -270,8 +345,7 @@ impl SshPtyCore {
             }
             Err(error) => {
                 self.lifecycle = TerminalLifecycle::Exited(None);
-                self.parser_state.transport_running = false;
-                self.parser_state.tmux_display.reset();
+                self.parser_state.finish_transport();
                 self.parser_state.feed_utf8_terminal_output(
                     format!("\r\nSSH connection failed: {error}\r\n").as_bytes(),
                 );
@@ -318,7 +392,22 @@ impl SshPtyCore {
     ) -> TerminalDrainReport {
         let started = Instant::now();
         let mut report = TerminalDrainReport::default();
+        if let Some(status) = self
+            .handle
+            .as_ref()
+            .and_then(SshPtyHandle::take_x11_forwarding_status)
+        {
+            self.parser_state
+                .pending_events
+                .push(TerminalEvent::X11ForwardingStatus(status));
+            report.mark_changed();
+        }
         loop {
+            // The parser has already consumed this suffix. Retry persistence
+            // before reading more transport bytes or marking EOF as complete.
+            if !self.parser_state.flush_recording() {
+                break;
+            }
             if budget.time_exhausted(started)
                 || report.drained_bytes >= budget.max_bytes
                 || report.events_drained >= budget.max_events
@@ -376,9 +465,19 @@ impl SshPtyCore {
                 }
                 Err(TryRecvError::Disconnected) => {
                     if self.lifecycle.is_running() {
+                        if self.parser_state.flush_buffered_modem_output(false) {
+                            report.mark_changed();
+                        }
+                        if !self.parser_state.flush_recording() {
+                            break;
+                        }
+                        if self.handle.as_ref().is_some_and(SshPtyHandle::shell_started) {
+                            self.parser_state.close_recording();
+                        } else {
+                            self.parser_state.interrupt_recording();
+                        }
                         self.lifecycle = TerminalLifecycle::Exited(None);
-                        self.parser_state.transport_running = false;
-                        self.parser_state.tmux_display.reset();
+                        self.parser_state.finish_transport();
                         let event = if self
                             .handle
                             .as_ref()
@@ -508,6 +607,20 @@ impl TerminalSessionBackend for SshPtyCore {
         std::mem::take(&mut self.parser_state.pending_events)
     }
 
+    fn shell_channel_owned(&self) -> bool {
+        self.parser_state.shell_channel_active()
+    }
+
+    fn acquire_shell_channel(&mut self) -> Result<crate::ShellChannelAcquisition> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let mut result = self.parser_state.acquire_shell_channel();
+        if let Ok(channel) = &mut result {
+            channel.set_audit_context(self.audit_context());
+        }
+        let _ = tx.send(result);
+        Ok(rx)
+    }
+
     fn write_input(&mut self, bytes: &[u8]) -> Result<()> {
         self.parser_state.write_input(bytes)
     }
@@ -526,6 +639,10 @@ impl TerminalSessionBackend for SshPtyCore {
 
     fn set_encoding(&mut self, encoding: TerminalEncoding) {
         self.parser_state.set_encoding(encoding)
+    }
+
+    fn set_palette(&mut self, palette: TerminalPalette) {
+        self.parser_state.set_palette(palette)
     }
 
     fn set_output_processor(&mut self, processor: Option<TerminalOutputProcessor>) {
@@ -594,8 +711,8 @@ impl TerminalSessionBackend for SshPtyCore {
         self.parser_state.tmux_state()
     }
 
-    fn tmux_action(&mut self, action: crate::TmuxAction) -> Result<bool> {
-        self.parser_state.tmux_action(action)
+    fn tmux_action(&mut self, action: crate::TmuxAction, audit: oxideterm_audit::AuditOperation) -> Result<bool> {
+        self.parser_state.tmux_action(action, audit)
     }
 
     fn tmux_separator_at(&self, col: usize, row: usize) -> Option<crate::TmuxSeparator> {
@@ -615,8 +732,20 @@ impl TerminalSessionBackend for SshPtyCore {
     }
 
     fn resize_with_cell_size(&mut self, resize: TerminalResize) -> Result<()> {
+        let opening_shell = self.lifecycle.is_running()
+            && self
+                .handle
+                .as_ref()
+                .is_none_or(|handle| !handle.shell_started());
         self.layout_resize_seen = true;
         self.parser_state.resize_with_cell_size(resize)?;
+        if opening_shell {
+            // A larger viewport can pull history back onto the screen before login output arrives.
+            self.parser_state
+                .term
+                .lock()
+                .reset_session_preserving_history();
+        }
         // Deferred SSH sessions use this first real GPUI layout resize as the
         // remote PTY allocation boundary. Post-connect input must follow it so
         // the transport cannot fall back to a synthetic 120x40 shell.
@@ -665,6 +794,7 @@ impl TerminalSessionBackend for SshPtyCore {
                 cell_height: self.parser_state.resize.cell_height,
             },
             &self.parser_state.graphics,
+            &self.parser_state.palette,
             delta,
             previous,
         )
@@ -744,6 +874,19 @@ impl TerminalSessionBackend for SshPtyCore {
         command_output_text_from_term(&term, mark)
     }
 
+    fn history_capture(
+        &self,
+        alternate: bool,
+        screen: bool,
+        previous: Option<&crate::TerminalHistoryStamp>,
+        byte_limit: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<crate::TerminalHistoryCapture, crate::TerminalHistoryError> {
+        let term = self.parser_state.display_term();
+        let term = term.lock();
+        crate::history::freeze_history(&term, alternate, screen, previous, byte_limit, cancelled)
+    }
+
     fn buffer_text(&self) -> String {
         let term = self.parser_state.display_term();
         let term = term.lock();
@@ -762,7 +905,36 @@ impl TerminalSessionBackend for SshPtyCore {
         }
         let term = self.parser_state.display_term();
         let term = term.lock();
-        snapshot_from_term(&term, size, &self.parser_state.graphics)
+        snapshot_from_term(
+            &term,
+            size,
+            &self.parser_state.graphics,
+            &self.parser_state.palette,
+        )
+    }
+
+    fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
+        let size = TerminalSize {
+            cols: self.parser_state.resize.cols,
+            rows: self.parser_state.resize.rows,
+            cell_width: self.parser_state.resize.cell_width,
+            cell_height: self.parser_state.resize.cell_height,
+        };
+        if let Some(snapshot) = self.parser_state.tmux_display.snapshot(size, None) {
+            return snapshot;
+        }
+        let term = self.parser_state.display_term();
+        let mut term = term.lock();
+        let snapshot = snapshot_from_term(
+            &term,
+            size,
+            &self.parser_state.graphics,
+            &self.parser_state.palette,
+        );
+        // Reset under the same lock so the stamped snapshot is an exact
+        // baseline and later output accumulates fresh damage.
+        term.reset_damage();
+        snapshot
     }
 
     fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
@@ -781,10 +953,21 @@ impl TerminalSessionBackend for SshPtyCore {
         }
         let term = self.parser_state.display_term();
         let mut term = term.lock();
-        incremental_snapshot_from_term(&mut term, size, &self.parser_state.graphics, previous)
+        incremental_snapshot_from_term(
+            &mut term,
+            size,
+            &self.parser_state.graphics,
+            &self.parser_state.palette,
+            previous,
+        )
     }
 
-    fn snapshot_with_display_offset(&self, display_offset: usize, rows: usize) -> TerminalSnapshot {
+    fn snapshot_with_display_offset(
+        &self,
+        display_offset: usize,
+        rows: usize,
+        previous: Option<&TerminalSnapshot>,
+    ) -> TerminalSnapshot {
         let size = TerminalSize {
             cols: self.parser_state.resize.cols,
             rows,
@@ -803,8 +986,10 @@ impl TerminalSessionBackend for SshPtyCore {
                 ..size
             },
             &self.parser_state.graphics,
+            &self.parser_state.palette,
             display_offset,
             rows,
+            previous,
         )
     }
 
@@ -820,13 +1005,17 @@ impl TerminalSessionBackend for SshPtyCore {
         if matches!(self.lifecycle, TerminalLifecycle::Closed) {
             return;
         }
+        self.parser_state.interrupt_recording();
         let _ = self.send_command(SshTransportCommand::Close);
         self.parser_state.command_tx = None;
         self.handle = None;
 
         self.lifecycle = TerminalLifecycle::Closed;
-        self.parser_state.transport_running = false;
-        self.parser_state.tmux_display.reset();
+        self.parser_state.finish_transport();
+    }
+
+    fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        self.audit.clone()
     }
 
     fn ssh_connection_handle(&self) -> Option<SshConnectionHandle> {
@@ -841,12 +1030,16 @@ mod ssh_startup_tests {
     use super::*;
 
     #[test]
-    fn failed_ssh_startup_does_not_emit_normal_child_exit() {
+    fn failed_ssh_startup_revokes_kitty_authority_without_a_child_exit() {
+        let graphics = GraphicsOptions::default();
+        let control = graphics.kitty_file_transmission.clone();
+        let old_prompt = control.authorization_prompt().unwrap();
+        assert!(old_prompt.resolve(true).unwrap());
         let mut session = SshPtyCore::new_disconnected_for_test(
             SshSessionConfig::new("localhost", 22, "test"),
             80,
             24,
-            GraphicsOptions::default(),
+            graphics,
             TerminalEncoding::Utf8,
             1000,
         );
@@ -859,6 +1052,10 @@ mod ssh_startup_tests {
             session.lifecycle(),
             TerminalLifecycle::Exited(None)
         ));
+        assert!(!old_prompt.resolve(true).unwrap());
+        control.request_authorization();
+        assert!(control.pending_authorization_prompt().is_none());
+        assert!(control.authorization_prompt().is_none());
         let events = session.take_events();
         assert!(
             events
@@ -896,6 +1093,69 @@ mod ssh_output_protocol_tests {
         session.set_output_processor(Some(Arc::new(|bytes| bytes.to_ascii_uppercase())));
         session.set_output_events_enabled(true);
         session
+    }
+
+    #[test]
+    fn ssh_parser_records_display_output_after_trzsz_filter_without_ui_events() {
+        use oxideterm_audit::{
+            AuditContext, AuditKeyProvider, AuditPolicy, AuditService, AuditSource,
+            RecordingState, StoredRecordingFrameKind,
+        };
+        use zeroize::Zeroizing;
+
+        struct Keys;
+        impl AuditKeyProvider for Keys {
+            fn load(&self, _: &str) -> std::result::Result<Zeroizing<Vec<u8>>, oxideterm_audit::AuditError> {
+                Ok(Zeroizing::new(vec![13; 32]))
+            }
+            fn create(&self, id: &str) -> std::result::Result<Zeroizing<Vec<u8>>, oxideterm_audit::AuditError> {
+                self.load(id)
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let service = AuditService::with_key_provider(directory.path().join("audit.db"), Keys).unwrap();
+        let client = service.client();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(client.set_policy(AuditPolicy {
+            enabled: true,
+            record_output: true,
+            ..Default::default()
+        })).unwrap();
+        let context = AuditContext::new(client.clone(), AuditSource::User)
+            .session("ssh", "test@example.invalid:22").consumer();
+        let mut session = session();
+        session.set_output_events_enabled(false);
+        session.parser_state.set_recording_context(Some(&context));
+        session.parser_state.feed_transport_output(b"visible-shell-output\r\n");
+        let handshake = b"::TRZSZ:TRANSFER:R:1.1.6:9\n";
+        let config = b"#CFG:eJyrVkrKzEssqlSySkvMKU7VUUrJLEpNLsmHi9QCANctDJE=\n";
+        session.parser_state.feed_transport_output(handshake);
+        let _transfer = session.take_trzsz_transfer().expect("transfer worker");
+        session.parser_state.feed_transport_output(config);
+        session.parser_state.close_recording();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let recording_id = loop {
+            let list = runtime.block_on(client.list_recordings(None, 10)).unwrap();
+            if let Some(recording) = list.recordings.first()
+                && recording.state == RecordingState::Finished
+            {
+                break recording.id.clone();
+            }
+            assert!(Instant::now() < deadline, "SSH parser recording should close");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let page = runtime.block_on(client.read_recording_page(recording_id, None, None, 10)).unwrap();
+        let output: Vec<u8> = page.chunks.iter().flat_map(|chunk| &chunk.frames)
+            .filter_map(|frame| match &frame.kind {
+                StoredRecordingFrameKind::Output(bytes) => Some(bytes.as_slice()),
+                _ => None,
+            }).flatten().copied().collect();
+        assert!(output.windows(b"VISIBLE-SHELL-OUTPUT".len())
+            .any(|window| window == b"VISIBLE-SHELL-OUTPUT"));
+        assert!(!output.windows(config.len()).any(|window| window == config));
+        assert!(session.take_events().into_iter().all(|event| !matches!(event, TerminalEvent::Output(_))));
     }
 
     #[test]

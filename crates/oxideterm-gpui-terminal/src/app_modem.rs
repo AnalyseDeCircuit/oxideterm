@@ -1,3 +1,4 @@
+use crate::modem_worker::ModemFailure;
 use oxideterm_modem_transfer::{DetectedModemProtocol, ModemTransfer, ModemTransferDirection};
 use oxideterm_terminal::TerminalModemTransferRequest;
 
@@ -14,9 +15,31 @@ impl TerminalPane {
         };
         let result = self.terminal.lock().begin_modem_transfer(request.clone());
         match result {
-            Ok(Some(transfer)) => self.handle_modem_transfer_prompt(request, transfer, cx),
+            Ok(Some(transfer)) => self.handle_modem_transfer_prompt(
+                request,
+                transfer,
+                oxideterm_audit::AuditSource::User,
+                cx,
+            ),
             Ok(None) => {}
-            Err(_) => self.manual_modem_transfer_failed(cx),
+            Err(_) => {
+                if let Some(mut context) = self.terminal.lock().audit_context() {
+                    context.source = oxideterm_audit::AuditSource::User;
+                    context
+                        .operation(
+                            oxideterm_audit::AuditCategory::File,
+                            "file_transfer",
+                            Some(&format!("protocol={protocol:?}; direction={direction:?}")),
+                        )
+                        .finish(
+                            oxideterm_audit::AuditOutcome::Failed,
+                            oxideterm_audit::AuditEvidence::Lifecycle,
+                            None,
+                            None,
+                        );
+                }
+                self.manual_modem_transfer_failed(cx);
+            }
         }
     }
 
@@ -33,6 +56,7 @@ impl TerminalPane {
         &mut self,
         request: TerminalModemTransferRequest,
         transfer: ModemTransfer,
+        source: oxideterm_audit::AuditSource,
         cx: &mut Context<Self>,
     ) {
         if self.modem_prompt_active {
@@ -42,13 +66,29 @@ impl TerminalPane {
 
         self.modem_prompt_active = true;
         self.modem_connection_lost = false;
+        self.modem_audit_connection_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.modem_transfer = Some(transfer.clone());
+        let audit = self.terminal.lock().audit_context().map(|mut context| {
+            context.source = source;
+            context.operation(
+                oxideterm_audit::AuditCategory::File,
+                "file_transfer",
+                Some(&format!(
+                    "protocol={:?}; direction={:?}",
+                    request.protocol, request.direction
+                )),
+            )
+        });
+        self.modem_audit_operation_id = audit
+            .as_ref()
+            .and_then(|operation| operation.id().map(str::to_owned));
 
         let receiver = match request.direction {
             ModemTransferDirection::Upload => cx.prompt_for_paths(PathPromptOptions {
                 files: true,
                 directories: false,
-                multiple: request.protocol != oxideterm_modem_transfer::DetectedModemProtocol::Xmodem,
+                multiple: request.protocol
+                    != oxideterm_modem_transfer::DetectedModemProtocol::Xmodem,
                 prompt: Some(SharedString::from(
                     self.preferences
                         .trzsz_labels
@@ -69,12 +109,15 @@ impl TerminalPane {
             }),
         };
 
+        let connection_lost = self.modem_audit_connection_lost.clone();
+        let cancel_context = self.terminal.lock().audit_context();
+        let audit_parent_id = self.modem_audit_operation_id.clone();
+        // Both manual and detected transfers capture the setting before the worker starts.
+        let xmodem_block_size = self.preferences.xmodem_block_size;
         cx.spawn(async move |weak, cx| {
             let selection = match receiver.await {
                 Ok(Ok(Some(paths))) => match request.direction {
-                    ModemTransferDirection::Upload => ModemPromptSelection::UploadFiles(
-                        paths,
-                    ),
+                    ModemTransferDirection::Upload => ModemPromptSelection::UploadFiles(paths),
                     ModemTransferDirection::Download => paths
                         .into_iter()
                         .next()
@@ -83,6 +126,25 @@ impl TerminalPane {
                 },
                 _ => ModemPromptSelection::Cancelled,
             };
+            if matches!(&selection, ModemPromptSelection::Cancelled)
+                && !connection_lost.load(std::sync::atomic::Ordering::Acquire)
+                && let Some(mut context) = cancel_context
+            {
+                context.source = oxideterm_audit::AuditSource::User;
+                context.parent_id = audit_parent_id;
+                context
+                    .operation(
+                        oxideterm_audit::AuditCategory::File,
+                        "file_transfer_cancel",
+                        Some("file_selection_cancelled"),
+                    )
+                    .finish(
+                        oxideterm_audit::AuditOutcome::CancelRequested,
+                        oxideterm_audit::AuditEvidence::Request,
+                        None,
+                        None,
+                    );
+            }
 
             let (event_tx, event_rx) = std::sync::mpsc::channel();
             let transfer_status = transfer.clone();
@@ -92,6 +154,11 @@ impl TerminalPane {
                         transfer,
                         request,
                         selection,
+                        xmodem_block_size,
+                        audit,
+                        connection_lost,
+                        payload_bytes: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                        completed_files: None,
                     },
                     event_tx,
                 );
@@ -132,6 +199,7 @@ impl TerminalPane {
                                 let _ = this.handle_modem_worker_event(event, cx);
                                 this.terminal.lock().finish_modem_transfer();
                                 this.modem_prompt_active = false;
+                                this.modem_audit_operation_id = None;
                                 this.modem_connection_lost = false;
                                 this.modem_progress = None;
                                 this.modem_transfer = None;
@@ -178,9 +246,8 @@ impl TerminalPane {
                     }
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                         transfer_status.stop();
-                        pending_completion = Some(ModemWorkerEvent::Failed(
-                            "The modem worker stopped unexpectedly".to_string(),
-                        ));
+                        pending_completion =
+                            Some(ModemWorkerEvent::Failed(ModemFailure::WorkerStopped));
                     }
                 }
             }
@@ -218,11 +285,21 @@ impl TerminalPane {
                 }
                 true
             }
-            ModemWorkerEvent::Failed(_message) => {
+            ModemWorkerEvent::Failed(reason) => {
                 if !self.modem_connection_lost {
+                    let labels = &self.preferences.modem_labels;
+                    let detail = match reason {
+                        ModemFailure::Timeout => &labels.timeout,
+                        ModemFailure::Protocol => &labels.protocol_error,
+                        ModemFailure::FileIo => &labels.file_error,
+                        ModemFailure::FileTooLarge => &labels.file_too_large,
+                        ModemFailure::BufferOverflow => &labels.buffer_overflow,
+                        ModemFailure::WorkerStopped => &labels.worker_stopped,
+                    }
+                    .clone();
                     self.emit_trzsz_notice(
                         self.preferences.trzsz_labels.failed_title.clone(),
-                        None,
+                        Some(detail),
                         TerminalNoticeVariant::Error,
                     );
                 }
@@ -250,6 +327,22 @@ impl TerminalPane {
             return;
         }
         if let Some(transfer) = &self.modem_transfer {
+            if let Some(mut context) = self.terminal.lock().audit_context() {
+                context.source = oxideterm_audit::AuditSource::User;
+                context.parent_id = self.modem_audit_operation_id.clone();
+                context
+                    .operation(
+                        oxideterm_audit::AuditCategory::File,
+                        "file_transfer_cancel",
+                        None,
+                    )
+                    .finish(
+                        oxideterm_audit::AuditOutcome::CancelRequested,
+                        oxideterm_audit::AuditEvidence::Request,
+                        None,
+                        None,
+                    );
+            }
             transfer.stop();
         }
         self.terminal.lock().interrupt_modem_transfer();
@@ -262,6 +355,24 @@ impl TerminalPane {
             return;
         }
         self.modem_connection_lost = true;
+        self.modem_audit_connection_lost
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(mut context) = self.terminal.lock().audit_context() {
+            context.source = oxideterm_audit::AuditSource::System;
+            context.parent_id = self.modem_audit_operation_id.clone();
+            context
+                .operation(
+                    oxideterm_audit::AuditCategory::File,
+                    "file_transfer_interrupt",
+                    Some("connection_lost"),
+                )
+                .finish(
+                    oxideterm_audit::AuditOutcome::Sent,
+                    oxideterm_audit::AuditEvidence::Request,
+                    None,
+                    None,
+                );
+        }
         if let Some(transfer) = &self.modem_transfer {
             transfer.stop();
         }

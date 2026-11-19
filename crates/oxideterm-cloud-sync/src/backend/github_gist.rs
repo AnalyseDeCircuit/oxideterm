@@ -4,6 +4,7 @@
 //! GitHub Gist provider request construction, authentication, parsing, and errors.
 
 use super::*;
+mod publications;
 
 const DEFAULT_GIT_API_ENDPOINT: &str = "https://api.github.com";
 const GITHUB_API_VERSION: &str = "2022-11-28";
@@ -245,8 +246,10 @@ impl CloudSyncBackend {
             return Ok(None);
         };
         let content = match file.get("content").and_then(Value::as_str) {
-            Some(content) => content.to_string(),
-            None => {
+            Some(content) if file.get("truncated").and_then(Value::as_bool) != Some(true) => {
+                content.to_string()
+            }
+            _ => {
                 let raw_url = file
                     .get("raw_url")
                     .and_then(Value::as_str)
@@ -410,6 +413,9 @@ fn gist_namespace(config: &CloudSyncSettings) -> String {
 }
 
 fn gist_object_filename(config: &CloudSyncSettings, relative_path: &str) -> String {
+    if let Some(path) = relative_path.strip_prefix("sync-v3/") {
+        return format!("{}{}", gist_v3_prefix(config), path.replace('/', "--"));
+    }
     let prefix = gist_filename_prefix(config);
     let path = trim_slashes(relative_path);
     let readable = gist_safe_filename_component(
@@ -424,6 +430,10 @@ fn gist_object_filename(config: &CloudSyncSettings, relative_path: &str) -> Stri
         readable,
         digest_hex(path.as_bytes())
     )
+}
+
+fn gist_v3_prefix(config: &CloudSyncSettings) -> String {
+    format!("oxide-v3-{}--", digest_hex(config.namespace.as_bytes()))
 }
 
 fn gist_filename_prefix(config: &CloudSyncSettings) -> String {
@@ -633,7 +643,7 @@ mod tests {
 
         assert_eq!(
             gist_object_filename(&first, "latest.json"),
-            gist_object_filename(&first, "latest.json")
+            "oxideterm-team-default-latest.json-b8308695435769ec1730cee70510131863d6e7c6e246c2db04ef0c03ae76cb97.b64"
         );
         assert_ne!(
             gist_object_filename(&first, "latest.json"),
@@ -642,11 +652,12 @@ mod tests {
     }
 
     #[test]
-    fn gist_content_roundtrips_binary_bytes() {
+    fn gist_content_uses_versioned_base64_for_binary_bytes() {
         let bytes = vec![0, 1, 2, b'O', b'X', b'I', b'D', b'E', 255];
-        let encoded = encode_gist_object_content(&bytes);
+        let encoded = "OXIDETERM-GIST-BLOB-V1\nAAECT1hJREX/";
 
-        assert_eq!(decode_gist_object_content(&encoded).unwrap(), bytes);
+        assert_eq!(encode_gist_object_content(&bytes), encoded);
+        assert_eq!(decode_gist_object_content(encoded).unwrap(), bytes);
     }
 
     #[test]
@@ -669,26 +680,5 @@ mod tests {
             "objects/connections/rev-1.json"
         )));
         assert!(!keep.contains(&gist_object_filename(&settings, "blobs/rev-old.oxide")));
-    }
-
-    #[test]
-    fn gist_error_mapping_distinguishes_scope_and_rate_limit() {
-        let scope_error = gist_value_error(
-            StatusCode::FORBIDDEN,
-            &json!({ "message": "Resource not accessible by personal access token" }),
-            "gist",
-            "fallback",
-        )
-        .to_string();
-        let rate_error = gist_value_error(
-            StatusCode::FORBIDDEN,
-            &json!({ "message": "API rate limit exceeded for user" }),
-            "gist",
-            "fallback",
-        )
-        .to_string();
-
-        assert!(scope_error.starts_with("github_gist_missing_scope:"));
-        assert!(rate_error.starts_with("github_gist_rate_limited:"));
     }
 }

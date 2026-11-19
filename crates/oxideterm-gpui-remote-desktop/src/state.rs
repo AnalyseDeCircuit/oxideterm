@@ -786,6 +786,10 @@ impl RemoteDesktopViewState {
             .map_or(true, |awaiting_epoch| awaiting_epoch == graphics_epoch)
     }
 
+    pub(crate) fn status(&self) -> RemoteDesktopSessionStatus {
+        self.status
+    }
+
     pub fn snapshot(&self) -> RemoteDesktopViewSnapshot {
         RemoteDesktopViewSnapshot {
             title: self.title.clone(),
@@ -1374,41 +1378,6 @@ mod tests {
     }
 
     #[test]
-    fn frame_update_patches_existing_frame() {
-        let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Rdp);
-        let size = RemoteDesktopSize {
-            width: 2,
-            height: 1,
-        };
-        state.apply_event(RemoteDesktopHelperEvent::Frame {
-            frame: RemoteDesktopFrame::new(
-                size,
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![1, 1, 1, 1, 2, 2, 2, 2],
-            ),
-        });
-
-        state.apply_event(RemoteDesktopHelperEvent::FrameUpdate {
-            update: RemoteDesktopFrameUpdate::new(
-                size,
-                RemoteDesktopRect::new(1, 0, 1, 1),
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![9, 9, 9, 9],
-            ),
-        });
-
-        assert_eq!(state.frame_size(), Some(size));
-        assert_eq!(
-            frame_bgra_bytes(&state),
-            [1, 1, 1, 1, 9, 9, 9, 9].as_slice()
-        );
-        let public_snapshot = state.frame_snapshot().expect("frame should be cached");
-        assert_eq!(public_snapshot.generation, 2);
-        assert_eq!(public_snapshot.graphics_epoch, 0);
-        assert_eq!(public_snapshot.bgra_bytes, vec![1, 1, 1, 1, 9, 9, 9, 9]);
-    }
-
-    #[test]
     fn resize_transition_keeps_old_frame_until_new_epoch_base_arrives() {
         let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Rdp);
         let size = RemoteDesktopSize {
@@ -1522,61 +1491,44 @@ mod tests {
     }
 
     #[test]
-    fn full_frame_update_without_base_establishes_frame() {
-        let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Rdp);
-        let size = RemoteDesktopSize {
-            width: 2,
-            height: 1,
-        };
-
-        state.apply_event(RemoteDesktopHelperEvent::FrameUpdate {
-            update: RemoteDesktopFrameUpdate::new(
-                size,
-                RemoteDesktopRect::new(0, 0, 2, 1),
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![0x30, 0x20, 0x10, 0xff, 0x60, 0x50, 0x40, 0xff],
-            ),
-        });
-
-        assert_eq!(state.frame_size(), Some(size));
-        assert_eq!(
-            frame_bgra_bytes(&state),
-            [0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xff].as_slice()
-        );
-    }
-
-    #[test]
-    fn full_frame_update_replaces_mismatched_base_frame() {
-        let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Rdp);
-        state.apply_event(RemoteDesktopHelperEvent::Frame {
-            frame: RemoteDesktopFrame::new(
-                RemoteDesktopSize {
-                    width: 1,
-                    height: 1,
-                },
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![1, 1, 1, 0xff],
-            ),
-        });
+    fn full_frame_update_recovers_missing_or_mismatched_base() {
         let new_size = RemoteDesktopSize {
             width: 2,
             height: 1,
         };
-
-        state.apply_event(RemoteDesktopHelperEvent::FrameUpdate {
-            update: RemoteDesktopFrameUpdate::new(
-                new_size,
-                RemoteDesktopRect::new(0, 0, 2, 1),
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![2, 2, 2, 0xff, 3, 3, 3, 0xff],
-            ),
-        });
-
-        assert_eq!(state.snapshot().size, Some(new_size));
-        assert_eq!(
-            frame_bgra_bytes(&state),
-            [2, 2, 2, 0xff, 3, 3, 3, 0xff].as_slice()
-        );
+        for has_mismatched_base in [false, true] {
+            let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Rdp);
+            if has_mismatched_base {
+                state.apply_event(RemoteDesktopHelperEvent::Frame {
+                    frame: RemoteDesktopFrame::new(
+                        RemoteDesktopSize {
+                            width: 1,
+                            height: 1,
+                        },
+                        RemoteDesktopFrameFormat::Rgba8,
+                        vec![1, 1, 1, 0xff],
+                    ),
+                });
+            }
+            state.apply_event(RemoteDesktopHelperEvent::FrameUpdate {
+                update: RemoteDesktopFrameUpdate::new(
+                    new_size,
+                    RemoteDesktopRect::new(0, 0, 2, 1),
+                    RemoteDesktopFrameFormat::Rgba8,
+                    vec![0x30, 0x20, 0x10, 0xff, 0x60, 0x50, 0x40, 0xff],
+                ),
+            });
+            assert_eq!(
+                state.frame_size(),
+                Some(new_size),
+                "mismatched base: {has_mismatched_base}"
+            );
+            assert_eq!(state.snapshot().size, Some(new_size));
+            assert_eq!(
+                frame_bgra_bytes(&state),
+                [0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xff]
+            );
+        }
     }
 
     #[test]
@@ -1611,43 +1563,17 @@ mod tests {
         let after = frame_texture(&state);
         assert!(Arc::ptr_eq(&before, &after));
         assert_eq!(
-            frame_bgra_bytes(&state),
-            [
-                0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xff, 0x70, 0x80, 0x90, 0xff, 0xcc, 0xbb,
-                0xaa, 0xdd,
-            ]
-            .as_slice()
+            state.frame_snapshot(),
+            Some(RemoteDesktopFrameSnapshot {
+                size,
+                graphics_epoch: 0,
+                generation: 2,
+                bgra_bytes: vec![
+                    0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xff, 0x70, 0x80, 0x90, 0xff, 0xcc,
+                    0xbb, 0xaa, 0xdd,
+                ],
+            })
         );
-    }
-
-    #[test]
-    fn dirty_update_reuses_dynamic_texture() {
-        let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Rdp);
-        let size = RemoteDesktopSize {
-            width: 300,
-            height: 300,
-        };
-        state.apply_event(RemoteDesktopHelperEvent::Frame {
-            frame: RemoteDesktopFrame::new(
-                size,
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![0; RemoteDesktopFrame::expected_len(size).unwrap()],
-            ),
-        });
-        let before = frame_texture(&state);
-
-        state.apply_event(RemoteDesktopHelperEvent::FrameUpdate {
-            update: RemoteDesktopFrameUpdate::new(
-                size,
-                RemoteDesktopRect::new(10, 10, 1, 1),
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![0xaa, 0xbb, 0xcc, 0xdd],
-            ),
-        });
-
-        let after = frame_texture(&state);
-        assert!(Arc::ptr_eq(&before, &after));
-        assert_eq!(pending_texture_update_count(&state), 1);
     }
 
     #[test]
@@ -1724,41 +1650,10 @@ mod tests {
         let updates = drain_pending_texture_updates(&state);
         assert_eq!(updates.len(), 1);
         assert_eq!(updates[0].rect, RemoteDesktopRect::new(0, 0, 2, 1));
-        assert_eq!(updates[0].bytes.as_ref(), frame_bgra_bytes(&state));
-    }
-
-    #[test]
-    fn pending_texture_regions_clear_only_after_upload_acknowledgement() {
-        let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Rdp);
-        let size = RemoteDesktopSize {
-            width: 2,
-            height: 1,
-        };
-        state.apply_event(RemoteDesktopHelperEvent::Frame {
-            frame: RemoteDesktopFrame::new(
-                size,
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![0; RemoteDesktopFrame::expected_len(size).unwrap()],
-            ),
-        });
-        drain_pending_texture_updates(&state);
-
-        state.apply_event(RemoteDesktopHelperEvent::FrameUpdate {
-            update: RemoteDesktopFrameUpdate::new(
-                size,
-                RemoteDesktopRect::new(1, 0, 1, 1),
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![0xaa, 0xbb, 0xcc, 0xdd],
-            ),
-        });
-
-        let surface = state.frame_surface().expect("frame should be cached");
-        let updates = surface.pending_texture_uploads(TEST_RENDERER_RESOURCE_GENERATION);
-        assert_eq!(updates.len(), 1);
-        assert_eq!(pending_texture_update_count(&state), 1);
-
-        surface.acknowledge_texture_upload(&updates[0]);
-        assert_eq!(pending_texture_update_count(&state), 0);
+        assert_eq!(
+            updates[0].bytes.as_ref(),
+            &[0, 0, 0, 0xff, 0xcc, 0xbb, 0xaa, 0xdd]
+        );
     }
 
     #[test]
@@ -1796,45 +1691,64 @@ mod tests {
 
     #[test]
     fn upload_acknowledgement_does_not_drop_new_dirty_regions() {
-        let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Rdp);
-        let size = RemoteDesktopSize {
-            width: 4,
-            height: 1,
-        };
-        state.apply_event(RemoteDesktopHelperEvent::Frame {
-            frame: RemoteDesktopFrame::new(
-                size,
+        for (format, renderer_generation, expected_uploaded_rect) in [
+            (
                 RemoteDesktopFrameFormat::Rgba8,
-                vec![0; RemoteDesktopFrame::expected_len(size).unwrap()],
-            ),
-        });
-        drain_pending_texture_updates(&state);
-
-        state.apply_event(RemoteDesktopHelperEvent::FrameUpdate {
-            update: RemoteDesktopFrameUpdate::new(
-                size,
+                30,
                 RemoteDesktopRect::new(0, 0, 1, 1),
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![0x30, 0x20, 0x10, 0xff],
             ),
-        });
-        let surface = state.frame_surface().expect("frame should be cached");
-        let first_upload = surface.pending_texture_uploads(TEST_RENDERER_RESOURCE_GENERATION);
-
-        state.apply_event(RemoteDesktopHelperEvent::FrameUpdate {
-            update: RemoteDesktopFrameUpdate::new(
-                size,
-                RemoteDesktopRect::new(2, 0, 1, 1),
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![0x60, 0x50, 0x40, 0xff],
+            (
+                RemoteDesktopFrameFormat::Bgra8,
+                31,
+                RemoteDesktopRect::new(0, 0, 4, 1),
             ),
-        });
-        surface.acknowledge_texture_upload(&first_upload[0]);
+        ] {
+            let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Rdp);
+            let size = RemoteDesktopSize {
+                width: 4,
+                height: 1,
+            };
+            state.apply_event(RemoteDesktopHelperEvent::Frame {
+                frame: RemoteDesktopFrame::new(
+                    size,
+                    format,
+                    vec![0; RemoteDesktopFrame::expected_len(size).unwrap()],
+                ),
+            });
+            drain_pending_texture_updates_for_renderer(&state, 30);
 
-        let remaining = surface.pending_texture_uploads(TEST_RENDERER_RESOURCE_GENERATION);
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].rect, RemoteDesktopRect::new(2, 0, 1, 1));
-        assert_eq!(remaining[0].bytes.as_ref(), [0x40, 0x50, 0x60, 0xff]);
+            state.apply_event(RemoteDesktopHelperEvent::FrameUpdate {
+                update: RemoteDesktopFrameUpdate::new(
+                    size,
+                    RemoteDesktopRect::new(0, 0, 1, 1),
+                    RemoteDesktopFrameFormat::Rgba8,
+                    vec![0x30, 0x20, 0x10, 0xff],
+                ),
+            });
+            let surface = state.frame_surface().expect("frame should be cached");
+            let first_upload = surface.pending_texture_uploads(renderer_generation);
+            assert_eq!(
+                first_upload.len(),
+                1,
+                "renderer generation {renderer_generation}"
+            );
+            assert_eq!(first_upload[0].rect, expected_uploaded_rect);
+
+            state.apply_event(RemoteDesktopHelperEvent::FrameUpdate {
+                update: RemoteDesktopFrameUpdate::new(
+                    size,
+                    RemoteDesktopRect::new(2, 0, 1, 1),
+                    RemoteDesktopFrameFormat::Rgba8,
+                    vec![0x60, 0x50, 0x40, 0xff],
+                ),
+            });
+            surface.acknowledge_texture_upload(&first_upload[0]);
+
+            let remaining = surface.pending_texture_uploads(renderer_generation);
+            assert_eq!(remaining.len(), 1);
+            assert_eq!(remaining[0].rect, RemoteDesktopRect::new(2, 0, 1, 1));
+            assert_eq!(remaining[0].bytes.as_ref(), [0x40, 0x50, 0x60, 0xff]);
+        }
     }
 
     #[test]
@@ -1891,48 +1805,6 @@ mod tests {
 
         surface.acknowledge_texture_upload(&retry[0]);
         assert!(surface.pending_texture_uploads(21).is_empty());
-    }
-
-    #[test]
-    fn renderer_generation_acknowledgement_preserves_new_dirty_region() {
-        let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Rdp);
-        let size = RemoteDesktopSize {
-            width: 4,
-            height: 1,
-        };
-        state.apply_event(RemoteDesktopHelperEvent::Frame {
-            frame: RemoteDesktopFrame::new(
-                size,
-                RemoteDesktopFrameFormat::Bgra8,
-                vec![0; RemoteDesktopFrame::expected_len(size).unwrap()],
-            ),
-        });
-        drain_pending_texture_updates_for_renderer(&state, 30);
-        state.apply_event(RemoteDesktopHelperEvent::FrameUpdate {
-            update: RemoteDesktopFrameUpdate::new(
-                size,
-                RemoteDesktopRect::new(0, 0, 1, 1),
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![0x30, 0x20, 0x10, 0xff],
-            ),
-        });
-        let surface = state.frame_surface().expect("frame should be cached");
-        let generation_refresh = surface.pending_texture_uploads(31);
-
-        state.apply_event(RemoteDesktopHelperEvent::FrameUpdate {
-            update: RemoteDesktopFrameUpdate::new(
-                size,
-                RemoteDesktopRect::new(2, 0, 1, 1),
-                RemoteDesktopFrameFormat::Rgba8,
-                vec![0x60, 0x50, 0x40, 0xff],
-            ),
-        });
-        surface.acknowledge_texture_upload(&generation_refresh[0]);
-
-        let remaining = surface.pending_texture_uploads(31);
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].rect, RemoteDesktopRect::new(2, 0, 1, 1));
-        assert_eq!(remaining[0].bytes.as_ref(), [0x40, 0x50, 0x60, 0xff]);
     }
 
     #[test]

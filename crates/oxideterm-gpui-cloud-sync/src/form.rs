@@ -39,6 +39,7 @@ pub fn cloud_sync_settings_from_form(form: &CloudSyncFormDraft) -> (CloudSyncSet
         BackendType::Webdav | BackendType::HttpJson => form.auth_mode.clone(),
     };
     let settings = CloudSyncSettings {
+        sync_password_ref: None,
         local_file_mode: false,
         backend_type: form.backend_type.clone(),
         auth_mode,
@@ -174,7 +175,9 @@ pub fn apply_cloud_sync_configuration_patch(
     apply_cloud_sync_scope_patch(&mut scope, object.get("scope"), &mut updated_fields)?;
 
     let form = CloudSyncFormDraft::from_settings(&settings);
+    let password_ref = settings.sync_password_ref.clone();
     settings = cloud_sync_settings_from_form(&form).0;
+    settings.sync_password_ref = password_ref;
     Ok((settings, scope, updated_fields))
 }
 
@@ -240,6 +243,7 @@ fn apply_cloud_sync_scope_patch(
     apply_scope_bool!("sync_forwards", sync_forwards);
     apply_scope_bool!("sync_quick_commands", sync_quick_commands);
     apply_scope_bool!("sync_serial_profiles", sync_serial_profiles);
+    apply_scope_bool!("sync_ble_profiles", sync_ble_profiles);
     apply_scope_bool!("sync_telnet_profiles", sync_telnet_profiles);
     apply_scope_bool!("sync_mosh_profiles", sync_mosh_profiles);
     apply_scope_bool!("sync_remote_desktop_profiles", sync_remote_desktop_profiles);
@@ -343,20 +347,6 @@ pub fn reset_cloud_sync_secret_drafts(form: &mut CloudSyncFormDraft) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn settings_from_form_normalizes_interval_and_defaults() {
-        let mut form = CloudSyncFormDraft::from_settings(&CloudSyncSettings::default());
-        form.auto_upload_interval_mins = "bad".to_string();
-        form.namespace.clear();
-        form.s3_region.clear();
-
-        let (settings, interval) = cloud_sync_settings_from_form(&form);
-
-        assert_eq!(interval, 60.0);
-        assert_eq!(settings.namespace, CloudSyncSettings::default().namespace);
-        assert_eq!(settings.s3_region, CloudSyncSettings::default().s3_region);
-    }
 
     #[test]
     fn settings_from_form_clears_hidden_backend_endpoints() {

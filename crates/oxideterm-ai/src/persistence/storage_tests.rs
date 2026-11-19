@@ -5,6 +5,71 @@ use redb::ReadableTableMetadata;
 // durable writes of oversized messages share CPU and disk with other CI tests.
 const WRITER_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "manual redb page-cache memory and read/write comparison"]
+fn database_page_cache_memory() {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Stats {
+        blocks: u32,
+        live: usize,
+        peak: usize,
+        allocated: usize,
+    }
+    unsafe extern "C" {
+        fn malloc_zone_statistics(zone: *mut std::ffi::c_void, stats: *mut Stats);
+    }
+    fn live() -> usize {
+        let mut stats = Stats::default();
+        unsafe { malloc_zone_statistics(std::ptr::null_mut(), &mut stats) };
+        stats.live
+    }
+    const TABLE: TableDefinition<u64, &[u8]> = TableDefinition::new("payload");
+    let directory = tempfile::tempdir().unwrap();
+    for budget in [
+        1024 * 1024 * 1024,
+        HISTORY_PAGE_CACHE_BYTES,
+        64 * 1024 * 1024,
+        8 * 1024 * 1024,
+    ] {
+        let path = directory.path().join(format!("cache-{budget}.redb"));
+        let baseline = live();
+        let db = Database::builder()
+            .set_cache_size(budget)
+            .create(&path)
+            .unwrap();
+        let start = std::time::Instant::now();
+        for batch in 0..16u64 {
+            let tx = db.begin_write().unwrap();
+            {
+                let mut table = tx.open_table(TABLE).unwrap();
+                for key in batch * 128..(batch + 1) * 128 {
+                    table
+                        .insert(key, vec![key as u8; 65536].as_slice())
+                        .unwrap();
+                }
+            }
+            tx.commit().unwrap();
+        }
+        let write_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let start = std::time::Instant::now();
+        for _ in 0..2 {
+            let tx = db.begin_read().unwrap();
+            let table = tx.open_table(TABLE).unwrap();
+            for key in 0..2048u64 {
+                let value = table.get(key).unwrap().unwrap();
+                assert_eq!(value.value(), vec![key as u8; 65536]);
+            }
+        }
+        eprintln!(
+            "DATABASE_CACHE budget={budget} live_delta={} write_ms={write_ms:.3} scans_ms={:.3}",
+            live().saturating_sub(baseline),
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+}
+
 fn empty_conversation() -> AiConversation {
     let mut state = AiChatState::default();
     state.create_conversation("history".into(), Some("Original".into()), 1, None);
@@ -23,76 +88,107 @@ fn put(index: usize, revision: u64) -> HistoryMutation {
 }
 
 #[test]
-fn explicit_mutations_keep_newer_indices_and_deleted_histories_closed() {
+fn image_input_storage_reopens_exports_and_releases_only_the_last_reference() {
     let dir = tempfile::tempdir().unwrap();
-    let store = ConversationStore::open(dir.path().join("v4.redb")).unwrap();
+    let path = dir.path().join("images.redb");
+    let store = ConversationStore::open(path.clone()).unwrap();
+    let image = crate::AiImageAttachment::new(
+        "screenshot.png".into(),
+        "image/png".into(),
+        200,
+        100,
+        b"pixel",
+        b"thumb",
+    )
+    .unwrap();
+    let id = image.id.clone();
+    let mut first = message(0);
+    first.content.clear();
+    crate::set_message_images(&mut first, vec![image.clone()]);
     store
         .apply(vec![
             HistoryMutation::Create {
                 conversation: empty_conversation(),
                 revision: 1,
             },
-            put(0, 2),
-            put(1, 3),
+            HistoryMutation::PutMessage {
+                conversation_id: "history".into(),
+                branch_id: "main".into(),
+                message: first,
+                revision: 2,
+            },
         ])
         .unwrap();
+    let mut second = message(1);
+    crate::set_message_images(&mut second, vec![image.preview_only()]);
     store
-        .apply(vec![HistoryMutation::Rename {
+        .apply(vec![HistoryMutation::PutMessage {
             conversation_id: "history".into(),
-            title: "Latest".into(),
-            updated_at: 3,
+            branch_id: "main".into(),
+            message: second,
+            revision: 3,
+        }])
+        .unwrap();
+    drop(store);
+    let store = ConversationStore::open(path).unwrap();
+    let first = store.message_by_id("history", "main", "message-0").unwrap();
+    assert_eq!(crate::message_images(&first)[0], image.preview_only());
+    let page = store.message_page("history", "main", None, 50).unwrap();
+    let descriptor = &page.messages[0];
+    let view = store
+        .message_view("history", &descriptor.storage_id, descriptor.revision, None)
+        .unwrap();
+    assert_eq!(
+        crate::message_images(&view.message)[0],
+        image.preview_only()
+    );
+    assert_eq!(
+        store.image_bytes("history", &id).unwrap().as_ref(),
+        b"pixel"
+    );
+    let model = store
+        .model_context("history", "main", 10000, "openai", "gpt-4o")
+        .unwrap();
+    assert_eq!(
+        crate::message_images(&model.messages[0])[0].data.as_deref(),
+        Some("cGl4ZWw=")
+    );
+    assert_eq!(model.messages[0].model.as_deref(), Some("gpt-4o"));
+    let exported = store.export_conversation("history", "main").unwrap();
+    assert_eq!(crate::message_images(&exported.messages[0])[0], image);
+    store
+        .apply(vec![HistoryMutation::Fork {
+            conversation_id: "history".into(),
+            source_branch: "main".into(),
+            branch_id: "retry".into(),
+            through_sequence: Some(0),
             revision: 4,
         }])
         .unwrap();
     store
-        .apply(vec![
-            put(0, 2),
-            HistoryMutation::Rename {
-                conversation_id: "history".into(),
-                title: "Stale".into(),
-                updated_at: 1,
-                revision: 1,
-            },
-        ])
-        .unwrap();
-    let page = store.page("history", "main", None, 50).unwrap();
-    assert_eq!(
-        page.messages
-            .iter()
-            .map(|message| message.content.as_str())
-            .collect::<Vec<_>>(),
-        vec!["text-0", "text-1"]
-    );
-    assert_eq!(
-        store
-            .conversation_head("history")
-            .unwrap()
-            .unwrap()
-            .conversation
-            .title,
-        "Latest"
-    );
-    store
-        .apply(vec![HistoryMutation::DeleteConversation {
+        .apply(vec![HistoryMutation::DeleteBranch {
             conversation_id: "history".into(),
+            branch_id: "main".into(),
             revision: 5,
         }])
         .unwrap();
+    assert_eq!(
+        store.image_bytes("history", &id).unwrap().as_ref(),
+        b"pixel"
+    );
     store
-        .apply(vec![
-            put(2, 6),
-            HistoryMutation::Create {
-                conversation: empty_conversation(),
-                revision: 1,
-            },
-        ])
+        .apply(vec![HistoryMutation::DeleteMessage {
+            conversation_id: "history".into(),
+            branch_id: "retry".into(),
+            message_id: "message-0".into(),
+            revision: 6,
+        }])
         .unwrap();
-    assert!(store.conversation_head("history").unwrap().is_none());
-    assert!(store.list_heads(None, 10).unwrap().is_empty());
+    assert!(store.image_bytes("history", &id).is_err());
 }
 
 #[test]
-fn independent_late_message_updates_survive_newer_metadata_and_deleted_ids_stay_closed() {
+fn independent_revisions_reject_stale_updates_and_keep_deleted_messages_and_histories_closed() {
     let dir = tempfile::tempdir().unwrap();
     let store = ConversationStore::open(dir.path().join("v4.redb")).unwrap();
     store
@@ -145,6 +241,27 @@ fn independent_late_message_updates_survive_newer_metadata_and_deleted_ids_stay_
     );
     store
         .apply(vec![
+            put(0, 2),
+            HistoryMutation::Rename {
+                conversation_id: "history".into(),
+                title: "Stale".into(),
+                updated_at: 1,
+                revision: 1,
+            },
+        ])
+        .unwrap();
+    assert_eq!(
+        store
+            .page("history", "main", None, 50)
+            .unwrap()
+            .messages
+            .iter()
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>(),
+        vec!["late but current message revision", "text-1"]
+    );
+    store
+        .apply(vec![
             HistoryMutation::DeleteMessage {
                 conversation_id: "history".into(),
                 branch_id: "main".into(),
@@ -167,6 +284,23 @@ fn independent_late_message_updates_survive_newer_metadata_and_deleted_ids_stay_
     let head = store.conversation_head("history").unwrap().unwrap();
     assert_eq!(head.conversation.title, "Renamed");
     assert_eq!(head.conversation.turn_count, 1);
+    store
+        .apply(vec![HistoryMutation::DeleteConversation {
+            conversation_id: "history".into(),
+            revision: 53,
+        }])
+        .unwrap();
+    store
+        .apply(vec![
+            put(2, 54),
+            HistoryMutation::Create {
+                conversation: empty_conversation(),
+                revision: 1,
+            },
+        ])
+        .unwrap();
+    assert!(store.conversation_head("history").unwrap().is_none());
+    assert!(store.list_heads(None, 10).unwrap().is_empty());
 }
 
 #[test]
@@ -1715,10 +1849,12 @@ fn model_context_reads_beyond_the_ui_page_and_keeps_complete_tool_groups() {
         "message-12"
     );
     let full = store
-        .model_context("history", "main", usize::MAX, "openai")
+        .model_context("history", "main", usize::MAX, "openai", "gpt-4o")
         .unwrap();
     assert_eq!(full.messages[0].id, "message-0");
-    let recent = store.model_context("history", "main", 1, "openai").unwrap();
+    let recent = store
+        .model_context("history", "main", 1, "openai", "gpt-4o")
+        .unwrap();
     assert_eq!(
         recent
             .messages
@@ -1789,6 +1925,7 @@ fn archives_keep_all_originals_and_branch_text_out_of_the_loaded_message() {
         original_count: Some(2105),
         compacted_at_ms: Some(2),
         original_user_count: None,
+        images: Vec::new(),
         original_ref: None,
         original_messages: Some((0..2105).map(message).collect()),
     });
@@ -1920,6 +2057,7 @@ fn compaction_references_the_retained_suffix_and_preserves_appends_and_later_for
         kind: "compaction-anchor".into(),
         original_count: None,
         original_user_count: None,
+        images: Vec::new(),
         compacted_at_ms: Some(8),
         original_messages: None,
         original_ref: None,
@@ -2138,76 +2276,7 @@ fn import_uses_bounded_byte_batches_without_reordering_equal_timestamps() {
 }
 
 #[test]
-fn activity_windows_keep_text_and_tool_cards_together_live_and_after_reload() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = ConversationStore::open(dir.path().join("v4.redb")).unwrap();
-    let mut item = message(0);
-    item.role = AiChatRole::Assistant;
-    item.content.clear();
-    item.tool_calls = vec![serde_json::json!({
-        "id":"lookup", "name":"search", "arguments":"{}", "status":"success",
-        "result":{"data":"found"}
-    })];
-    let parts = serde_json::json!([
-        {"type":"text", "text":"I will check."},
-        {"type":"tool_call", "id":"lookup"},
-        {"type":"tool_result", "toolCallId":"lookup", "output":"found"},
-        {"type":"text", "text":"Here is the answer."}
-    ]);
-    store
-        .apply(vec![HistoryMutation::Create {
-            conversation: empty_conversation(),
-            revision: 1,
-        }])
-        .unwrap();
-    for structured in [false, true] {
-        let revision = if structured { 3 } else { 2 };
-        item.turn = structured.then(|| serde_json::json!({"parts":parts}));
-        store
-            .apply(vec![HistoryMutation::PutMessage {
-                conversation_id: "history".into(),
-                branch_id: "main".into(),
-                message: item.clone(),
-                revision,
-            }])
-            .unwrap();
-        let descriptor = store
-            .message_page("history", "main", None, 1)
-            .unwrap()
-            .messages
-            .remove(0);
-        let live = live_message_view(&item, "history", revision, None).unwrap();
-        let stored = store
-            .message_view("history", &descriptor.storage_id, revision, None)
-            .unwrap();
-        for (view, historical) in [(&live, false), (&*stored, true)] {
-            assert_eq!(view.first_section, 0);
-            let expected = if historical {
-                serde_json::json!({"id":"lookup", "name":"search", "arguments":"{}", "status":"success", "result":{"data":"found"}, "historical":true, "actionable":false})
-            } else {
-                serde_json::json!({"id":"lookup", "name":"search", "arguments":"{}", "status":"success", "result":{"data":"found"}})
-            };
-            assert_eq!(view.message.tool_calls, vec![expected]);
-            assert!(view.more.is_empty());
-            if structured {
-                assert_eq!(
-                    view.message.turn.as_ref().unwrap()["parts"],
-                    serde_json::json!([
-                        {"type":"text", "text":"I will check."},
-                        {"type":"tool_call", "id":"lookup"},
-                        {"type":"text", "text":"Here is the answer."}
-                    ])
-                );
-            } else {
-                assert_eq!(view.message.content, "");
-                assert!(view.message.turn.is_none());
-            }
-        }
-    }
-}
-
-#[test]
-fn default_message_views_include_all_activity_and_complete_tool_output() {
+fn default_message_views_keep_complete_activity_and_tool_cards_live_and_after_reload() {
     let dir = tempfile::tempdir().unwrap();
     let store = ConversationStore::open(dir.path().join("v4.redb")).unwrap();
     let mut item = message(0);
@@ -2224,53 +2293,73 @@ fn default_message_views_include_all_activity_and_complete_tool_output() {
     parts.push(serde_json::json!({"type":"tool_call", "id":"read"}));
     parts.push(serde_json::json!({"type":"tool_result", "toolCallId":"read", "output":output}));
     parts.push(serde_json::json!({"type":"text", "text":item.content}));
-    item.turn = Some(serde_json::json!({"parts":parts}));
     store
-        .apply(vec![
-            HistoryMutation::Create {
-                conversation: empty_conversation(),
-                revision: 1,
-            },
-            HistoryMutation::PutMessage {
+        .apply(vec![HistoryMutation::Create {
+            conversation: empty_conversation(),
+            revision: 1,
+        }])
+        .unwrap();
+
+    for (revision, structured, empty_content) in
+        [(2, true, false), (3, false, false), (4, false, true)]
+    {
+        item.turn = structured.then(|| serde_json::json!({"parts":parts}));
+        if empty_content {
+            item.content.clear();
+        }
+        store
+            .apply(vec![HistoryMutation::PutMessage {
                 conversation_id: "history".into(),
                 branch_id: "main".into(),
                 message: item.clone(),
-                revision: 2,
-            },
-        ])
-        .unwrap();
-    let description = store
-        .message_page("history", "main", None, 1)
-        .unwrap()
-        .messages
-        .remove(0);
-    let live = live_message_view(&item, "history", 2, None).unwrap();
-    let stored = store
-        .message_view("history", &description.storage_id, 2, None)
-        .unwrap();
-    for view in [&live, &*stored] {
-        assert_eq!(view.first_section, 0);
-        let mut expected = (0..40)
-            .map(|index| serde_json::json!({"type":"text", "text":format!("activity {index}")}))
-            .collect::<Vec<_>>();
-        expected.push(serde_json::json!({"type":"tool_call", "id":"read"}));
-        expected.push(serde_json::json!({"type":"text", "text":"正文🙂".repeat(30_000)}));
-        assert_eq!(
-            view.message.turn.as_ref().unwrap()["parts"],
-            Value::Array(expected)
-        );
-        assert_eq!(
-            view.message.tool_calls[0]["result"],
-            serde_json::json!({"output":"完整输出🙂".repeat(30_000), "entries":(0..80).collect::<Vec<_>>()})
-        );
-        assert!(
-            view.more.is_empty(),
-            "default display must not require continuation controls"
-        );
+                revision,
+            }])
+            .unwrap();
+        let description = store
+            .message_page("history", "main", None, 1)
+            .unwrap()
+            .messages
+            .remove(0);
+        let live = live_message_view(&item, "history", revision, None).unwrap();
+        let stored = store
+            .message_view("history", &description.storage_id, revision, None)
+            .unwrap();
+        for (view, historical) in [(&live, false), (&*stored, true)] {
+            assert_eq!(view.first_section, 0);
+            let mut expected_call = serde_json::json!({
+                "id":"read", "name":"read_file", "arguments":"{}", "status":"success",
+                "result":{"output":"完整输出🙂".repeat(30_000), "entries":(0..80).collect::<Vec<_>>()}
+            });
+            if historical {
+                expected_call["historical"] = Value::Bool(true);
+                expected_call["actionable"] = Value::Bool(false);
+            }
+            assert_eq!(view.message.tool_calls, vec![expected_call]);
+            if structured {
+                let mut expected = (0..40)
+                    .map(|index| serde_json::json!({"type":"text", "text":format!("activity {index}")}))
+                    .collect::<Vec<_>>();
+                expected.push(serde_json::json!({"type":"tool_call", "id":"read"}));
+                expected.push(serde_json::json!({"type":"text", "text":"正文🙂".repeat(30_000)}));
+                assert_eq!(
+                    view.message.turn.as_ref().unwrap()["parts"],
+                    Value::Array(expected)
+                );
+            } else {
+                let expected = if empty_content {
+                    String::new()
+                } else {
+                    "正文🙂".repeat(30_000)
+                };
+                assert_eq!(view.message.content, expected);
+                assert!(view.message.turn.is_none());
+            }
+            assert!(
+                view.more.is_empty(),
+                "default display must not require continuation controls"
+            );
+        }
     }
-    item.turn = None;
-    let view = live_message_view(&item, "history", 3, None).unwrap();
-    assert_eq!(view.message.content, "正文🙂".repeat(30_000));
 }
 
 #[test]

@@ -7,8 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     BufferOffset, EditTransaction, EditorError, LineCol, Selection, TextEdit, TextRange,
-    line_index::{compute_line_starts, update_line_starts_after_edits},
-    piece_table::PieceTableTextBuffer,
+    line_index::LineIndex, piece_table::PieceTableTextBuffer,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -23,7 +22,7 @@ struct HistoryEntry {
 pub struct TextBuffer {
     storage: PieceTableTextBuffer,
     text_cache: RefCell<Option<Arc<str>>>,
-    line_starts: Vec<usize>,
+    line_starts: LineIndex,
     version: u64,
     content_revision: u64,
     saved_revision: u64,
@@ -31,6 +30,37 @@ pub struct TextBuffer {
     undo_stack: Vec<HistoryEntry>,
     redo_stack: Vec<HistoryEntry>,
     changes: Option<Vec<BufferChange>>,
+}
+
+/// Immutable piece snapshot. Text allocations are shared; history and line indexes are not copied.
+#[derive(Clone, Debug)]
+pub struct TextSnapshot {
+    storage: PieceTableTextBuffer,
+}
+
+impl TextSnapshot {
+    pub fn len(&self) -> usize {
+        self.storage.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.storage.is_empty()
+    }
+
+    pub fn chunks(&self) -> impl Iterator<Item = &str> {
+        self.storage.chunks()
+    }
+
+    /// Materialize only for a consumer whose API requires contiguous text.
+    pub fn with_text<R>(&self, f: impl FnOnce(&str) -> R) -> R {
+        let mut chunks = self.chunks();
+        let first = chunks.next().unwrap_or_default();
+        if chunks.next().is_none() {
+            f(first)
+        } else {
+            f(&self.storage.to_text())
+        }
+    }
 }
 
 /// Coordinate changes only; readers do not need another copy of edited text.
@@ -106,7 +136,7 @@ impl TextBuffer {
 
     pub fn new(text: impl Into<Arc<str>>) -> Self {
         let text = text.into();
-        let line_starts = compute_line_starts(&text);
+        let line_starts = LineIndex::new(&text);
         let storage = PieceTableTextBuffer::new(text);
         let text_cache = RefCell::new(Some(storage.original.clone()));
         Self {
@@ -136,6 +166,51 @@ impl TextBuffer {
             .clone()
     }
 
+    pub fn shared_snapshot(&self) -> TextSnapshot {
+        TextSnapshot {
+            storage: self.storage.clone(),
+        }
+    }
+
+    pub fn shared_text(&self) -> crate::SharedText {
+        self.storage.shared_text()
+    }
+
+    pub fn from_shared_text(text: crate::SharedText) -> Self {
+        let line_starts = LineIndex::from_chunks(text.chunks(), text.len());
+        let storage = PieceTableTextBuffer::from_shared_text(text);
+        let text_cache = if storage.add.is_empty() {
+            Some(storage.original.clone())
+        } else {
+            None
+        };
+        Self {
+            storage,
+            text_cache: RefCell::new(text_cache),
+            line_starts,
+            version: 0,
+            content_revision: 0,
+            saved_revision: 0,
+            next_content_revision: 1,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            changes: None,
+        }
+    }
+
+    /// Drop only the contiguous read cache; pieces and undo history retain ownership.
+    pub fn release_text_cache(&self) {
+        let mut cache = self.text_cache.borrow_mut();
+        // Shared save/workspace snapshots already own these bytes. Keep their
+        // identity instead of allocating a duplicate on the next read.
+        if cache
+            .as_ref()
+            .is_some_and(|text| Arc::strong_count(text) == 1)
+        {
+            cache.take();
+        }
+    }
+
     pub fn with_text<R>(&self, f: impl FnOnce(&str) -> R) -> R {
         if self.text_cache.borrow().is_none() {
             *self.text_cache.borrow_mut() = Some(self.storage.to_text().into());
@@ -144,6 +219,67 @@ impl TextBuffer {
         f(cache
             .as_deref()
             .expect("text cache should be materialized before callback"))
+    }
+
+    /// Contiguous access for one operation, without retaining a document-sized copy.
+    pub fn with_temporary_text<R>(&self, f: impl FnOnce(&str) -> R) -> R {
+        let cache = self.text_cache.borrow();
+        if let Some(text) = cache.as_deref() {
+            f(text)
+        } else {
+            f(&self.storage.to_text())
+        }
+    }
+
+    pub(crate) fn chunks(&self) -> impl Iterator<Item = &str> {
+        self.storage.chunks()
+    }
+
+    pub fn utf16_offset(&self, byte: usize) -> usize {
+        let mut remaining = byte.min(self.len());
+        let mut units = 0;
+        for chunk in self.chunks() {
+            let end = crate::utf16::floor_char_boundary(chunk, remaining.min(chunk.len()));
+            units += chunk[..end].encode_utf16().count();
+            if remaining <= chunk.len() {
+                break;
+            }
+            remaining -= chunk.len();
+        }
+        units
+    }
+
+    /// Offsets inside a surrogate pair resolve to its starting byte, as required by the editor adapter.
+    pub fn byte_offset_for_utf16(&self, offset: usize) -> usize {
+        let mut units = 0;
+        let mut base = 0;
+        for chunk in self.chunks() {
+            if chunk.is_ascii() {
+                if offset - units <= chunk.len() {
+                    return base + offset - units;
+                }
+                units += chunk.len();
+            } else {
+                for (byte, ch) in chunk.char_indices() {
+                    let next = units + ch.len_utf16();
+                    if next > offset {
+                        return base + byte;
+                    }
+                    if next == offset {
+                        return base + byte + ch.len_utf8();
+                    }
+                    units = next;
+                }
+            }
+            base += chunk.len();
+        }
+        self.len()
+    }
+
+    pub fn slice_utf16(&self, range: std::ops::Range<usize>) -> String {
+        let start = self.byte_offset_for_utf16(range.start);
+        let end = self.byte_offset_for_utf16(range.end);
+        self.storage.slice_to_string(start..end)
     }
 
     pub fn len(&self) -> usize {
@@ -176,14 +312,27 @@ impl TextBuffer {
     }
 
     pub fn line_text(&self, line: usize) -> Option<String> {
-        let start = *self.line_starts.get(line)?;
+        let start = self.line_starts.get(line)?;
         let end = self.line_end_offset(line)?.0;
         Some(self.storage.slice_to_string(start..end))
     }
 
+    pub fn word_at(&self, offset: BufferOffset) -> String {
+        let byte = offset.0.min(self.len());
+        let line = self.line_starts.line_for_offset(byte);
+        let start = self.line_starts.get(line).unwrap();
+        self.with_line_text(line, |text| {
+            crate::word_at(text, BufferOffset(byte - start))
+        })
+        .unwrap_or_default()
+    }
+
     pub fn with_line_text<R>(&self, line: usize, f: impl FnOnce(&str) -> R) -> Option<R> {
-        let start = *self.line_starts.get(line)?;
+        let start = self.line_starts.get(line)?;
         let end = self.line_end_offset(line)?.0;
+        if let Some(text) = self.storage.borrow_range(start..end) {
+            return Some(f(text));
+        }
         if start == 0 && end == self.storage.len() {
             // A single-line document is already the requested row; cache it for repeated paints.
             return Some(self.with_text(f));
@@ -206,11 +355,10 @@ impl TextBuffer {
         self.with_text(|text| {
             (0..self.line_starts.len())
                 .map(|line| {
-                    let start = self.line_starts[line];
+                    let start = self.line_starts.get(line).unwrap();
                     let end = self
                         .line_starts
                         .get(line + 1)
-                        .copied()
                         .map(|next| next.saturating_sub(1))
                         .unwrap_or_else(|| text.len())
                         .max(start);
@@ -224,15 +372,15 @@ impl TextBuffer {
 
     pub fn offset_to_line_col(&self, offset: BufferOffset) -> Result<LineCol, EditorError> {
         self.validate_offset(offset)?;
-        let line = match self.line_starts.binary_search(&offset.0) {
-            Ok(line) => line,
-            Err(next_line) => next_line.saturating_sub(1),
-        };
-        Ok(LineCol::new(line, offset.0 - self.line_starts[line]))
+        let line = self.line_starts.line_for_offset(offset.0);
+        Ok(LineCol::new(
+            line,
+            offset.0 - self.line_starts.get(line).unwrap(),
+        ))
     }
 
     pub fn line_col_to_offset(&self, position: LineCol) -> Result<BufferOffset, EditorError> {
-        let start = *self
+        let start = self
             .line_starts
             .get(position.line)
             .ok_or(EditorError::InvalidLine {
@@ -259,12 +407,12 @@ impl TextBuffer {
     }
 
     pub fn line_start_offset(&self, line: usize) -> Option<BufferOffset> {
-        self.line_starts.get(line).copied().map(BufferOffset)
+        self.line_starts.get(line).map(BufferOffset)
     }
 
     pub fn line_end_offset(&self, line: usize) -> Option<BufferOffset> {
-        let start = *self.line_starts.get(line)?;
-        let next_start = self.line_starts.get(line + 1).copied();
+        let start = self.line_starts.get(line)?;
+        let next_start = self.line_starts.get(line + 1);
         let end = next_start
             .map(|next| next.saturating_sub(1))
             .unwrap_or_else(|| self.storage.len());
@@ -275,26 +423,28 @@ impl TextBuffer {
         if self.validate_offset(offset).is_err() || offset.0 >= self.storage.len() {
             return BufferOffset(self.storage.len());
         }
-        self.with_text(|text| {
-            let remaining = &text[offset.0..];
-            let next_len = remaining.graphemes(true).next().map(str::len).unwrap_or(0);
-            BufferOffset((offset.0 + next_len).min(text.len()))
-        })
+        let line = self.line_starts.line_for_offset(offset.0);
+        let end = self.line_starts.get(line + 1).unwrap_or(self.len());
+        let remaining = self.storage.slice_to_string(offset.0..end);
+        let next_len = remaining.graphemes(true).next().map(str::len).unwrap_or(0);
+        BufferOffset(offset.0 + next_len)
     }
 
     pub fn previous_grapheme_offset(&self, offset: BufferOffset) -> BufferOffset {
         if self.validate_offset(offset).is_err() || offset.0 == 0 {
             return BufferOffset::ZERO;
         }
-        self.with_text(|text| {
-            let prefix = &text[..offset.0];
-            let previous_len = prefix
-                .graphemes(true)
-                .next_back()
-                .map(str::len)
-                .unwrap_or(0);
-            BufferOffset(offset.0.saturating_sub(previous_len))
-        })
+        // Newlines terminate grapheme context, including regional-indicator runs.
+        // Include the preceding physical line when the caret follows its newline.
+        let line = self.line_starts.line_for_offset(offset.0 - 1);
+        let start = self.line_starts.get(line).unwrap();
+        let prefix = self.storage.slice_to_string(start..offset.0);
+        let previous_len = prefix
+            .graphemes(true)
+            .next_back()
+            .map(str::len)
+            .unwrap_or(0);
+        BufferOffset(offset.0.saturating_sub(previous_len))
     }
 
     pub fn apply_transaction(&mut self, transaction: EditTransaction) -> Result<(), EditorError> {
@@ -378,29 +528,17 @@ impl TextBuffer {
                     .collect(),
             });
         }
-        let mut inverse = Vec::with_capacity(edits.len());
         let mut delta: isize = 0;
 
         for edit in &edits {
-            let original = self.storage.slice_to_string(edit.range.as_range());
-            let start_after = apply_delta(edit.range.start.0, delta)?;
-            let end_after = start_after + edit.replacement.len();
-            inverse.push(TextEdit::new(
-                TextRange::new(BufferOffset(start_after), BufferOffset(end_after)),
-                original,
-            ));
             delta += edit.replacement.len() as isize - edit.range.len() as isize;
         }
 
-        update_line_starts_after_edits(&mut self.line_starts, &edits);
+        let new_len = apply_delta(self.len(), delta)?;
+        self.line_starts.update(&edits, new_len);
 
-        for edit in edits.iter().rev() {
-            self.storage
-                .replace(edit.range.as_range(), &edit.replacement);
-        }
-        // Syntax, save, search, and IME still require contiguous text at their
-        // API boundary. Keep that as an explicit on-demand cache instead of
-        // forcing every edit through full-document materialization.
+        let inverse = self.storage.replace_batch(&edits, new_len);
+        // Invalidate optional contiguous consumers without rebuilding text for shared readers.
         *self.text_cache.borrow_mut() = None;
         self.storage.reclaim_unused_text();
         self.version = self.version.saturating_add(1);
@@ -447,8 +585,14 @@ fn normalize_edits_for_storage(
 
     let mut previous_end = BufferOffset::ZERO;
     for edit in &edits {
-        validate_offset_for_storage(storage, edit.range.start)?;
-        validate_offset_for_storage(storage, edit.range.end)?;
+        for offset in [edit.range.start, edit.range.end] {
+            if offset.0 > storage.len() {
+                return Err(EditorError::OffsetOutOfBounds {
+                    offset: offset.0,
+                    len: storage.len(),
+                });
+            }
+        }
         if edit.range.start > edit.range.end {
             return Err(EditorError::InvalidRange {
                 start: edit.range.start.0,
@@ -463,23 +607,25 @@ fn normalize_edits_for_storage(
         previous_end = edit.range.end;
     }
 
+    // Ordered boundaries share one forward walk, including undo on highly fragmented text.
+    let mut chunks = storage.chunks();
+    let mut chunk = chunks.next().unwrap_or_default();
+    let mut chunk_start = 0;
+    for offset in edits
+        .iter()
+        .flat_map(|edit| [edit.range.start.0, edit.range.end.0])
+    {
+        while offset > chunk_start + chunk.len() {
+            chunk_start += chunk.len();
+            chunk = chunks
+                .next()
+                .expect("validated offset has a containing piece");
+        }
+        if !chunk.is_char_boundary(offset - chunk_start) {
+            return Err(EditorError::InvalidUtf8Boundary { offset });
+        }
+    }
     Ok(edits)
-}
-
-fn validate_offset_for_storage(
-    storage: &PieceTableTextBuffer,
-    offset: BufferOffset,
-) -> Result<(), EditorError> {
-    if offset.0 > storage.len() {
-        return Err(EditorError::OffsetOutOfBounds {
-            offset: offset.0,
-            len: storage.len(),
-        });
-    }
-    if !storage.is_char_boundary(offset.0) {
-        return Err(EditorError::InvalidUtf8Boundary { offset: offset.0 });
-    }
-    Ok(())
 }
 
 fn apply_delta(offset: usize, delta: isize) -> Result<usize, EditorError> {
@@ -497,7 +643,7 @@ fn apply_delta(offset: usize, delta: isize) -> Result<usize, EditorError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Cursor, piece_table::PieceSource};
+    use crate::Cursor;
 
     #[test]
     fn unused_add_text_is_reclaimed_without_losing_history_or_snapshots() {
@@ -508,6 +654,12 @@ mod tests {
             .replace_selection(Selection::caret(BufferOffset(4)), &inserted)
             .unwrap();
         let snapshot = buffer.clone();
+        let shared = buffer.shared_snapshot();
+        assert!(Arc::ptr_eq(
+            &shared.storage.original,
+            &buffer.storage.original
+        ));
+        assert!(shared.storage.add[0].same_allocation(&buffer.storage.add[0]));
         buffer
             .replace_selection(
                 Selection::new(BufferOffset(8), BufferOffset(8 + middle.len())),
@@ -515,7 +667,16 @@ mod tests {
             )
             .unwrap();
         assert_eq!(buffer.text(), "baseleftright");
-        assert_eq!(buffer.storage.add, "leftright");
+        assert!(shared.storage.add[0].same_allocation(&buffer.storage.add[0]));
+        assert_eq!(
+            buffer.undo_stack.last().unwrap().edits[0]
+                .replacement
+                .chunks()
+                .next()
+                .unwrap()
+                .as_ptr(),
+            shared.storage.add[0].text().as_ptr().wrapping_add(4),
+        );
         buffer
             .replace_selection(Selection::caret(BufferOffset(8)), "!")
             .unwrap();
@@ -528,6 +689,10 @@ mod tests {
         assert_eq!(buffer.text(), "base");
         assert_eq!(buffer.storage.add.capacity(), 0);
         assert_eq!(snapshot.text(), format!("baseleft{middle}right"));
+        assert_eq!(
+            shared.with_text(str::to_owned),
+            format!("baseleft{middle}right")
+        );
         buffer.redo().unwrap();
         buffer.redo().unwrap();
         buffer.redo().unwrap();
@@ -547,10 +712,14 @@ mod tests {
         }
         assert_eq!(buffer.text(), "original");
         eprintln!(
-            "EDITOR_RETENTION text_bytes={} added_bytes={} added_capacity={} undo_entries={} redo_entries={}",
+            "EDITOR_RETENTION text_bytes={} added_bytes={} undo_entries={} redo_entries={}",
             buffer.len(),
-            buffer.storage.add.len(),
-            buffer.storage.add.capacity(),
+            buffer
+                .storage
+                .add
+                .iter()
+                .map(|chunk| chunk.text().len())
+                .sum::<usize>(),
             buffer.undo_stack.len(),
             buffer.redo_stack.len()
         );
@@ -596,7 +765,7 @@ mod tests {
         buffer
             .replace_selection(Selection::caret(BufferOffset(4)), "!")
             .unwrap();
-        assert_eq!(buffer.storage.original.as_ref(), "leftright");
+        assert_eq!(buffer.storage.original.len(), 4 + 3 * 1024 + 5);
         assert_eq!(buffer.text(), "left!right");
         assert_eq!(snapshot.as_ref(), "leftright");
         buffer.undo().unwrap();
@@ -678,23 +847,42 @@ mod tests {
     }
 
     #[test]
-    fn maps_unicode_offsets_to_line_columns() {
-        let buffer = TextBuffer::new("aé\n你b\nlast");
-
-        assert_eq!(
-            buffer.offset_to_line_col(BufferOffset(3)).unwrap(),
-            LineCol::new(0, 3)
-        );
-        assert_eq!(
-            buffer.offset_to_line_col(BufferOffset(4)).unwrap(),
-            LineCol::new(1, 0)
-        );
-        assert_eq!(
-            buffer.line_col_to_offset(LineCol::new(1, 3)).unwrap(),
-            BufferOffset(7)
-        );
-        assert_eq!(buffer.line_count(), 3);
-        assert_eq!(buffer.line_text(1), Some("你b".to_string()));
+    fn unicode_line_index_preserves_byte_columns_and_empty_final_lines() {
+        for (source, lines, char_counts, positions) in [
+            (
+                "aé\n你b\nlast",
+                vec!["aé", "你b", "last"],
+                vec![2, 2, 4],
+                vec![(3, 0, 3), (4, 1, 0), (7, 1, 3)],
+            ),
+            (
+                "aé\n你b\n",
+                vec!["aé", "你b", ""],
+                vec![2, 2, 0],
+                vec![(9, 2, 0)],
+            ),
+        ] {
+            let buffer = TextBuffer::new(source);
+            assert_eq!(buffer.line_char_counts(), char_counts, "{source:?}");
+            assert_eq!(
+                (0..buffer.line_count())
+                    .map(|line| buffer.line_text(line).unwrap())
+                    .collect::<Vec<_>>(),
+                lines
+            );
+            for (offset, line, column) in positions {
+                assert_eq!(
+                    buffer.offset_to_line_col(BufferOffset(offset)).unwrap(),
+                    LineCol::new(line, column)
+                );
+                assert_eq!(
+                    buffer
+                        .line_col_to_offset(LineCol::new(line, column))
+                        .unwrap(),
+                    BufferOffset(offset)
+                );
+            }
+        }
     }
 
     #[test]
@@ -732,26 +920,6 @@ mod tests {
     }
 
     #[test]
-    fn line_char_counts_match_visible_line_text() {
-        let buffer = TextBuffer::new("aé\n你b\n");
-
-        assert_eq!(buffer.line_char_counts(), vec![2, 2, 0]);
-    }
-
-    #[test]
-    fn trailing_newline_creates_empty_final_line() {
-        let buffer = TextBuffer::new("one\n");
-
-        assert_eq!(buffer.line_count(), 2);
-        assert_eq!(buffer.line_text(0), Some("one".to_string()));
-        assert_eq!(buffer.line_text(1), Some(String::new()));
-        assert_eq!(
-            buffer.line_col_to_offset(LineCol::new(1, 0)).unwrap(),
-            BufferOffset(4)
-        );
-    }
-
-    #[test]
     fn moves_by_grapheme_boundaries() {
         let buffer = TextBuffer::new("a🇨🇳é");
         let after_a = buffer.next_grapheme_offset(BufferOffset(0));
@@ -766,86 +934,169 @@ mod tests {
     }
 
     #[test]
-    fn applies_multiline_range_edits_and_updates_line_index() {
-        let mut buffer = TextBuffer::new("one\ntwo\nthree");
-
+    fn bounded_reads_preserve_unicode_without_retaining_a_full_text_copy() {
+        let mut buffer = TextBuffer::new("a🚀你\r\né\nend");
         buffer
-            .apply_transaction(EditTransaction::single(TextEdit::new(
-                TextRange::new(BufferOffset(4), BufferOffset(7)),
-                "2\nII",
-            )))
+            .replace_selection(Selection::caret(BufferOffset(5)), "🙂")
             .unwrap();
-
-        assert_eq!(buffer.text(), "one\n2\nII\nthree");
-        assert_eq!(buffer.line_count(), 4);
-        assert_eq!(buffer.line_text(2), Some("II".to_string()));
-        assert!(buffer.is_dirty());
-    }
-
-    #[test]
-    fn updates_line_index_across_deleted_and_inserted_newlines() {
-        let mut buffer = TextBuffer::new("alpha\nbravo\ncharlie\ndelta");
-
-        buffer
-            .apply_transaction(EditTransaction::single(TextEdit::new(
-                TextRange::new(BufferOffset(8), BufferOffset(20)),
-                "R\nS\nT\n",
-            )))
-            .unwrap();
-
-        assert_eq!(buffer.text(), "alpha\nbrR\nS\nT\ndelta");
-        assert_eq!(buffer.line_count(), 5);
-        assert_eq!(buffer.line_text(1), Some("brR".to_string()));
-        assert_eq!(buffer.line_text(2), Some("S".to_string()));
-        assert_eq!(buffer.line_text(3), Some("T".to_string()));
-        assert_eq!(buffer.line_text(4), Some("delta".to_string()));
+        assert_eq!(buffer.utf16_offset(9), 5);
+        assert_eq!(buffer.utf16_offset(8), 3);
+        assert_eq!(buffer.byte_offset_for_utf16(2), 1);
+        assert_eq!(buffer.byte_offset_for_utf16(4), 5);
+        assert_eq!(buffer.byte_offset_for_utf16(5), 9);
+        assert_eq!(buffer.slice_utf16(1..6), "🚀🙂你");
         assert_eq!(
-            buffer
-                .offset_to_line_col(BufferOffset(buffer.len()))
-                .unwrap(),
-            LineCol::new(4, 5)
+            buffer.next_grapheme_offset(BufferOffset(12)),
+            BufferOffset(14)
         );
-    }
-
-    #[test]
-    fn stores_edits_as_piece_table_appends() {
-        let mut buffer = TextBuffer::new("hello world");
-
-        buffer
-            .apply_transaction(EditTransaction::new(vec![
-                TextEdit::new(TextRange::new(BufferOffset(0), BufferOffset(5)), "hi"),
-                TextEdit::insert(BufferOffset(11), "!"),
-            ]))
-            .unwrap();
-
-        assert_eq!(buffer.text(), "hi world!");
-        assert_eq!(buffer.storage.original.as_ref(), "hello world");
-        assert!(buffer.storage.add.contains("hi"));
-        assert!(buffer.storage.add.contains('!'));
+        assert_eq!(
+            buffer.previous_grapheme_offset(BufferOffset(14)),
+            BufferOffset(12)
+        );
+        assert_eq!(
+            buffer.next_grapheme_offset(BufferOffset(14)),
+            BufferOffset(17)
+        );
+        assert_eq!(
+            buffer.previous_grapheme_offset(BufferOffset(17)),
+            BufferOffset(14)
+        );
+        assert_eq!(
+            buffer.find_all("你\r\né", crate::FindOptions::default())[0]
+                .range
+                .as_range(),
+            9..17
+        );
+        assert!(buffer.with_temporary_text(|text| text.ends_with("\nend")));
         assert!(
-            buffer
-                .storage
-                .pieces
-                .iter()
-                .any(|piece| piece.source == PieceSource::Add)
+            buffer.text_cache.borrow().is_none(),
+            "bounded read retained the full document"
         );
     }
 
     #[test]
-    fn piece_table_handles_middle_replacement_without_touching_original() {
-        let mut buffer = TextBuffer::new("alpha\nbeta\ngamma");
+    fn multiline_transactions_keep_line_indexes_and_saved_state_through_undo_redo() {
+        for (initial, edits, expected, lines) in [
+            (
+                "one\ntwo\nthree",
+                vec![(4, 7, "2\nII")],
+                "one\n2\nII\nthree",
+                vec!["one", "2", "II", "three"],
+            ),
+            (
+                "alpha\nbravo\ncharlie\ndelta",
+                vec![(8, 20, "R\nS\nT\n")],
+                "alpha\nbrR\nS\nT\ndelta",
+                vec!["alpha", "brR", "S", "T", "delta"],
+            ),
+            (
+                "alpha\nbeta\ngamma",
+                vec![(0, 5, "A"), (11, 11, "B2\n")],
+                "A\nbeta\nB2\ngamma",
+                vec!["A", "beta", "B2", "gamma"],
+            ),
+            (
+                "ab",
+                vec![(1, 1, "X"), (1, 1, "你\n"), (1, 2, "Z")],
+                "aX你\nZ",
+                vec!["aX你", "Z"],
+            ),
+            (
+                "aé\n你z",
+                vec![(8, 8, "!\n"), (1, 3, ""), (4, 7, "🙂")],
+                "a\n🙂z!\n",
+                vec!["a", "🙂z!", ""],
+            ),
+            (
+                "abcd",
+                vec![(0, 2, ""), (2, 2, "X\n"), (2, 4, "")],
+                "X\n",
+                vec!["X", ""],
+            ),
+            (
+                "",
+                vec![(0, 0, "a"), (0, 0, "\n中")],
+                "a\n中",
+                vec!["a", "中"],
+            ),
+        ] {
+            let mut buffer = TextBuffer::new(initial);
+            buffer.mark_saved();
+            let transaction = EditTransaction::new(
+                edits
+                    .into_iter()
+                    .map(|(start, end, text)| {
+                        TextEdit::new(TextRange::new(BufferOffset(start), BufferOffset(end)), text)
+                    })
+                    .collect(),
+            );
+            buffer.apply_transaction(transaction).unwrap();
+            assert_eq!(buffer.text(), expected, "{initial}");
+            assert!(buffer.is_dirty());
+            assert_eq!(
+                (0..buffer.line_count())
+                    .map(|line| buffer.line_text(line).unwrap())
+                    .collect::<Vec<_>>(),
+                lines
+            );
+            assert_eq!(
+                buffer
+                    .offset_to_line_col(BufferOffset(buffer.len()))
+                    .unwrap(),
+                LineCol::new(lines.len() - 1, lines.last().unwrap().len())
+            );
+            assert!(buffer.undo().unwrap());
+            assert_eq!(buffer.text(), initial);
+            assert!(!buffer.is_dirty());
+            assert!(buffer.redo().unwrap());
+            assert_eq!(buffer.text(), expected);
+            assert!(buffer.is_dirty());
+        }
+    }
 
+    #[test]
+    fn cross_piece_undo_shares_deleted_text_and_restores_lines_and_revision() {
+        let mut buffer = TextBuffer::new("ab\ncd");
         buffer
-            .apply_transaction(EditTransaction::single(TextEdit::new(
-                TextRange::new(BufferOffset(6), BufferOffset(10)),
-                "BETA\nextra",
-            )))
+            .replace_selection(Selection::caret(BufferOffset(1)), "é")
             .unwrap();
-
-        assert_eq!(buffer.text(), "alpha\nBETA\nextra\ngamma");
-        assert_eq!(buffer.storage.original.as_ref(), "alpha\nbeta\ngamma");
-        assert_eq!(buffer.line_count(), 4);
-        assert_eq!(buffer.line_text(2), Some("extra".to_string()));
+        buffer
+            .replace_selection(Selection::caret(BufferOffset(5)), "🙂\n")
+            .unwrap();
+        buffer.mark_saved();
+        let snapshot = buffer.shared_snapshot();
+        let source_pointers: Vec<_> = snapshot.chunks().skip(1).map(str::as_ptr).collect();
+        buffer.track_changes(true);
+        buffer
+            .replace_selection(Selection::new(BufferOffset(1), BufferOffset(11)), "")
+            .unwrap();
+        assert_eq!(buffer.text(), "ad");
+        let deleted = &buffer.undo_stack.last().unwrap().edits[0].replacement;
+        assert_eq!(
+            deleted.chunks().collect::<Vec<_>>(),
+            ["é", "b\n", "🙂\n", "c"]
+        );
+        assert_eq!(
+            deleted.chunks().map(str::as_ptr).collect::<Vec<_>>(),
+            source_pointers
+        );
+        assert_eq!(buffer.take_changes()[0].replacements, [(1..11, 0)]);
+        buffer.undo().unwrap();
+        assert_eq!(buffer.text(), "aéb\n🙂\ncd");
+        assert_eq!(
+            (0..buffer.line_count())
+                .map(|line| buffer.line_text(line).unwrap())
+                .collect::<Vec<_>>(),
+            ["aéb", "🙂", "cd"]
+        );
+        assert!(!buffer.is_dirty());
+        assert_eq!(buffer.take_changes()[0].replacements, [(1..1, 10)]);
+        buffer.redo().unwrap();
+        assert_eq!(buffer.text(), "ad");
+        assert_eq!(buffer.line_count(), 1);
+        assert!(buffer.is_dirty());
+        assert_eq!(buffer.take_changes()[0].replacements, [(1..11, 0)]);
+        assert_eq!(snapshot.with_text(str::to_owned), "aéb\n🙂\ncd");
     }
 
     #[test]
@@ -870,6 +1121,19 @@ mod tests {
             )))
             .unwrap_err();
         assert_eq!(error, EditorError::InvalidUtf8Boundary { offset: 1 });
+        unicode_buffer
+            .replace_selection(Selection::caret(BufferOffset(0)), "abc")
+            .unwrap();
+        let error = unicode_buffer
+            .apply_transaction(EditTransaction::new(vec![
+                TextEdit::new(TextRange::new(BufferOffset(0), BufferOffset(3)), ""),
+                TextEdit::insert(BufferOffset(4), "invalid"),
+            ]))
+            .unwrap_err();
+        assert_eq!(error, EditorError::InvalidUtf8Boundary { offset: 4 });
+        assert_eq!(unicode_buffer.text(), "abcéx");
+        unicode_buffer.undo().unwrap();
+        assert_eq!(unicode_buffer.text(), "éx");
     }
 
     #[test]
@@ -881,29 +1145,6 @@ mod tests {
 
         assert_eq!(buffer.text(), "hello OxideTerm");
         assert_eq!(next_selection, Selection::caret(BufferOffset(15)));
-    }
-
-    #[test]
-    fn undo_redo_restores_multiline_transaction() {
-        let mut buffer = TextBuffer::new("alpha\nbeta\ngamma");
-        buffer.mark_saved();
-
-        buffer
-            .apply_transaction(EditTransaction::new(vec![
-                TextEdit::new(TextRange::new(BufferOffset(0), BufferOffset(5)), "A"),
-                TextEdit::insert(BufferOffset(11), "B2\n"),
-            ]))
-            .unwrap();
-        assert_eq!(buffer.text(), "A\nbeta\nB2\ngamma");
-        assert!(buffer.is_dirty());
-
-        assert!(buffer.undo().unwrap());
-        assert_eq!(buffer.text(), "alpha\nbeta\ngamma");
-        assert!(!buffer.is_dirty());
-
-        assert!(buffer.redo().unwrap());
-        assert_eq!(buffer.text(), "A\nbeta\nB2\ngamma");
-        assert!(buffer.is_dirty());
     }
 
     #[test]

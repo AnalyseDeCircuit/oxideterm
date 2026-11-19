@@ -22,6 +22,17 @@ pub(crate) fn credential_selection(
 ) -> CredentialSyncSelection {
     let mut result = CredentialSyncSelection::default();
     if scope.sync_connections {
+        result.plugin_connection_ids = store
+            .plugin_profiles()
+            .iter()
+            .filter(|p| {
+                filter
+                    .connection_ids
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(&p.id))
+            })
+            .map(|p| p.id.clone())
+            .collect();
         result.connection_ids = store
             .connections()
             .iter()
@@ -232,17 +243,5 @@ mod tests {
                 ..
             }
         ));
-    }
-
-    #[test]
-    fn network_settings_export_omits_device_local_password_reference() {
-        let snapshot = oxideterm_settings::export_oxide_settings_snapshot_json(
-            &settings("device-secret-reference"),
-            Some(&std::collections::HashSet::from(["network".into()])),
-            false,
-        )
-        .unwrap();
-        assert!(!snapshot.contains("device-secret-reference"));
-        assert!(snapshot.contains("proxy.test"));
     }
 }

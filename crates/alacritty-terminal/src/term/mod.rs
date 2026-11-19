@@ -28,6 +28,7 @@ use crate::vte::ansi::{
 
 pub mod cell;
 pub mod color;
+pub mod graphics;
 pub mod search;
 
 /// Minimum number of columns.
@@ -91,6 +92,8 @@ bitflags! {
         const REPORT_ALTERNATE_KEYS   = 1 << 20;
         const REPORT_ALL_KEYS_AS_ESC  = 1 << 21;
         const REPORT_ASSOCIATED_TEXT  = 1 << 22;
+        const REPORT_COLOR_SCHEME     = 1 << 23;
+        const WIN32_INPUT             = 1 << 24;
         const MOUSE_MODE              = Self::MOUSE_REPORT_CLICK.bits() | Self::MOUSE_MOTION.bits() | Self::MOUSE_DRAG.bits();
         const KITTY_KEYBOARD_PROTOCOL = Self::DISAMBIGUATE_ESC_CODES.bits()
                                       | Self::REPORT_EVENT_TYPES.bits()
@@ -237,6 +240,7 @@ impl Iterator for TermDamageIterator<'_> {
 
 /// State of the terminal damage.
 struct TermDamageState {
+    graphics: Option<graphics::GraphicsGridEvents>,
     /// Hint whether terminal should be damaged entirely regardless of the actual damage changes.
     full: bool,
 
@@ -255,7 +259,7 @@ impl TermDamageState {
         let lines =
             (0..num_lines).map(|line| LineDamageBounds::undamaged(line, num_cols)).collect();
 
-        Self { full: true, scroll_up: 0, lines, last_cursor: Default::default() }
+        Self { full: true, scroll_up: 0, lines, last_cursor: Default::default(), graphics: None }
     }
 
     #[inline]
@@ -281,6 +285,7 @@ impl TermDamageState {
     /// Expand `line`'s damage to span at least `left` to `right` column.
     #[inline]
     fn damage_line(&mut self, line: usize, left: usize, right: usize) {
+        if let Some(events) = &self.graphics { events.dirty_row(line as i32); }
         self.lines[line].expand(left, right);
     }
 
@@ -320,6 +325,8 @@ pub struct Term<T> {
     /// Opposite of the active grid. While the alternate screen buffer is active, this will be the
     /// primary grid. Otherwise it is the alternate screen buffer.
     inactive_grid: Grid<Cell>,
+    history_identity: u64,
+    history_switches: u64,
 
     /// Index into `charsets`, pointing to what ASCII is currently being mapped to.
     active_charset: CharsetIndex,
@@ -359,6 +366,8 @@ pub struct Term<T> {
 
     /// Information about damaged cells.
     damage: TermDamageState,
+    resize_generation: u64,
+    graphics_events: Option<graphics::GraphicsGridEvents>,
 
     /// Config directly for the terminal.
     config: Config,
@@ -420,6 +429,48 @@ pub enum Osc52 {
 }
 
 impl<T> Term<T> {
+    pub fn graphics_events(&mut self) -> graphics::GraphicsGridEvents {
+        let events = self.graphics_events.get_or_insert_with(Default::default).clone();
+        events
+    }
+
+    /// Advance raster output without writing text or invoking newline-mode carriage returns.
+    pub fn advance_graphics_cursor(&mut self, rows: usize, column: usize)
+    where
+        T: EventListener,
+    {
+        for _ in 0..rows {
+            self.linefeed();
+        }
+        self.damage_cursor();
+        self.grid.cursor.point.column = Column(column.min(self.columns().saturating_sub(1)));
+        self.grid.cursor.input_needs_wrap = false;
+        self.damage_cursor();
+    }
+
+    pub fn capture_sixel_background(&self) {
+        if let Some(events) = &self.graphics_events {
+            events.capture_sixel_background(self.grid.cursor.template.bg);
+        }
+    }
+
+    fn record_graphics_change(&self, change: graphics::GraphicsGridChange) {
+        if let Some(events) = &self.graphics_events { events.record(change); }
+    }
+
+    #[inline]
+    fn erase_sixel(&self, top: i32, bottom: i32, left: usize, right: usize) {
+        if let Some(events) = &self.graphics_events {
+            events.erase_sixel(self.mode.contains(TermMode::ALT_SCREEN), top, bottom, left, right);
+        }
+    }
+
+    fn shift_sixel_columns(&self, line: i32, start: usize, count: usize, insert: bool) {
+        if let Some(events) = &self.graphics_events {
+            let delta = if insert { count as i32 } else { -(count as i32) };
+            events.shift_sixel(self.mode.contains(TermMode::ALT_SCREEN), line, start, self.columns(), delta);
+        }
+    }
     #[inline]
     pub fn scroll_display(&mut self, scroll: Scroll)
     where
@@ -459,9 +510,16 @@ impl<T> Term<T> {
 
         Term {
             inactive_grid,
+            history_identity: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
+            history_switches: 0,
             scroll_region,
             event_proxy,
             damage,
+            resize_generation: 0,
+            graphics_events: None,
             config,
             grid,
             tabs,
@@ -530,9 +588,15 @@ impl<T> Term<T> {
         self.damage.reset(self.columns());
     }
 
+    /// Forces the next damage query to report the full viewport, e.g. after palette changes.
     #[inline]
-    fn mark_fully_damaged(&mut self) {
+    pub fn mark_fully_damaged(&mut self) {
         self.damage.full = true;
+        if let Some(events) = &self.graphics_events
+            && events.has_placeholders()
+        {
+            for line in 0..self.screen_lines() { events.dirty_row(line as i32); }
+        }
     }
 
     /// Set new options for the [`Term`].
@@ -554,6 +618,8 @@ impl<T> Term<T> {
         } else {
             self.grid.update_history(self.config.scrolling_history);
         }
+        let primary = if self.mode.contains(TermMode::ALT_SCREEN) { &self.inactive_grid } else { &self.grid };
+        self.record_graphics_change(graphics::GraphicsGridChange::TrimHistory { topmost: primary.topmost_line().0 });
 
         if self.config.kitty_keyboard != old_config.kitty_keyboard {
             self.keyboard_mode_stack = Vec::new();
@@ -621,13 +687,13 @@ impl<T> Term<T> {
         let line_length = cmp::min(grid_line.line_length(), cols.end + 1);
 
         // Include wide char when trailing spacer is selected.
-        if grid_line[cols.start].flags.contains(Flags::WIDE_CHAR_SPACER) {
+        if grid_line.cell(cols.start).flags.contains(Flags::WIDE_CHAR_SPACER) {
             cols.start -= 1;
         }
 
         let mut tab_mode = false;
         for column in (cols.start.0..line_length.0).map(Column::from) {
-            let cell = &grid_line[column];
+            let cell = grid_line.cell(column);
 
             // Skip over cells until next tab-stop once a tab was found.
             if tab_mode {
@@ -655,7 +721,7 @@ impl<T> Term<T> {
 
         if cols.end >= self.columns() - 1
             && (line_length.0 == 0
-                || !self.grid[line][line_length - 1].flags.contains(Flags::WRAPLINE))
+                || !self.grid[line].cell(line_length - 1).flags.contains(Flags::WRAPLINE))
         {
             text.push('\n');
         }
@@ -663,10 +729,10 @@ impl<T> Term<T> {
         // If wide char is not part of the selection, but leading spacer is, include it.
         if line_length == self.columns()
             && line_length.0 >= 2
-            && grid_line[line_length - 1].flags.contains(Flags::LEADING_WIDE_CHAR_SPACER)
+            && grid_line.cell(line_length - 1).flags.contains(Flags::LEADING_WIDE_CHAR_SPACER)
             && include_wrapped_wide
         {
-            text.push(self.grid[line - 1i32][Column(0)].c);
+            text.push(self.grid[line - 1i32].cell(Column(0)).c);
         }
 
         text
@@ -686,6 +752,27 @@ impl<T> Term<T> {
         &self.grid
     }
 
+    pub fn history_identity(&self) -> u64 {
+        self.history_identity
+    }
+
+    pub fn history_switches(&self) -> u64 {
+        self.history_switches
+    }
+
+    /// Primary-screen annotations survive a resize while an alternate screen is active.
+    pub fn primary_grid(&self) -> &Grid<Cell> {
+        if self.mode.contains(TermMode::ALT_SCREEN) {
+            &self.inactive_grid
+        } else {
+            &self.grid
+        }
+    }
+
+    pub fn resize_generation(&self) -> u64 {
+        self.resize_generation
+    }
+
     /// Alternate-screen scrolling must not move primary-screen annotations.
     pub fn primary_scrolled_out_lines(&self) -> usize {
         if self.mode.contains(TermMode::ALT_SCREEN) {
@@ -698,6 +785,29 @@ impl<T> Term<T> {
     /// Mutable access to the raw grid data structure.
     pub fn grid_mut(&mut self) -> &mut Grid<Cell> {
         &mut self.grid
+    }
+
+    /// Start a new shell's modes without erasing the preceding session's output.
+    pub fn reset_session_preserving_history(&mut self)
+    where
+        T: EventListener,
+    {
+        if self.mode.contains(TermMode::ALT_SCREEN) {
+            self.swap_alt();
+        }
+        let empty = Grid::new(self.screen_lines(), self.columns(), 0);
+        let mut grid = mem::replace(&mut self.grid, empty);
+        self.reset_state();
+        grid.cursor.template = Cell::default();
+        grid.cursor.charsets = Default::default();
+        grid.cursor.input_needs_wrap = false;
+        grid.saved_cursor = grid.cursor.clone();
+        self.grid = grid;
+        // Login screens may move to the origin before drawing. Archive the old viewport first.
+        self.grid.clear_viewport();
+        self.grid.cursor.point = Point::default();
+        self.grid.saved_cursor = self.grid.cursor.clone();
+        self.mark_fully_damaged();
     }
 
     /// Resize terminal to new dimensions.
@@ -714,6 +824,7 @@ impl<T> Term<T> {
         }
 
         debug!("New num_cols is {num_cols} and num_lines is {num_lines}");
+        self.resize_generation = self.resize_generation.wrapping_add(1);
 
         // Move vi mode cursor with the content.
         let history_size = self.history_size();
@@ -723,8 +834,26 @@ impl<T> Term<T> {
         self.vi_mode_cursor.point.line += delta;
 
         let is_alt = self.mode.contains(TermMode::ALT_SCREEN);
+        let old_graphics = self.graphics_events.as_ref().map(|events| {
+            [(&self.grid, is_alt), (&self.inactive_grid, !is_alt)].map(|(grid, screen)| {
+                let anchors = events.anchors(screen);
+                if anchors.is_empty() { return (screen, Vec::new(), 0); }
+                let mut points = anchors.iter().map(|(_, point)| *point).collect::<Vec<_>>();
+                points.push(grid.cursor.point);
+                let mut logical = graphics::logical_positions(grid, &points);
+                let cursor_group = logical.pop().flatten().map_or(0, |p| p.0);
+                (screen, anchors.into_iter().zip(logical).map(|((id, _), logical)| (id, logical)).collect::<Vec<_>>(), cursor_group)
+            })
+        });
         self.grid.resize(!is_alt, num_lines, num_cols);
         self.inactive_grid.resize(is_alt, num_lines, num_cols);
+        if let (Some(events), Some(old)) = (&self.graphics_events, old_graphics) {
+            for (screen, points, cursor_group) in old {
+                if points.is_empty() { continue; }
+                let grid = if screen == is_alt { &self.grid } else { &self.inactive_grid };
+                events.reflow(screen, grid, &points, cursor_group);
+            }
+        }
 
         // Invalidate selection and tabs only when necessary.
         if old_cols != num_cols {
@@ -761,6 +890,7 @@ impl<T> Term<T> {
 
     /// Swap primary and alternate screen buffer.
     pub fn swap_alt(&mut self) {
+        self.history_switches = self.history_switches.wrapping_add(1);
         if !self.mode.contains(TermMode::ALT_SCREEN) {
             // Set alt screen cursor to the current primary screen cursor.
             self.inactive_grid.cursor = self.grid.cursor.clone();
@@ -779,6 +909,7 @@ impl<T> Term<T> {
 
         mem::swap(&mut self.grid, &mut self.inactive_grid);
         self.mode ^= TermMode::ALT_SCREEN;
+        self.record_graphics_change(graphics::GraphicsGridChange::Screen { alternate: self.mode.contains(TermMode::ALT_SCREEN) });
         self.selection = None;
         self.mark_fully_damaged();
     }
@@ -808,6 +939,7 @@ impl<T> Term<T> {
 
         // Scroll between origin and bottom
         self.grid.scroll_down(&region, lines);
+        self.record_graphics_change(graphics::GraphicsGridChange::Scroll { alternate: self.mode.contains(TermMode::ALT_SCREEN), start: origin.0, end: self.scroll_region.end.0, delta: lines as i32, topmost: self.grid.topmost_line().0, history: false });
         self.mark_fully_damaged();
     }
 
@@ -827,6 +959,7 @@ impl<T> Term<T> {
         self.selection = self.selection.take().and_then(|s| s.rotate(self, &region, lines as i32));
 
         self.grid.scroll_up(&region, lines);
+        self.record_graphics_change(graphics::GraphicsGridChange::Scroll { alternate: self.mode.contains(TermMode::ALT_SCREEN), start: origin.0, end: self.scroll_region.end.0, delta: -(lines as i32), topmost: self.grid.topmost_line().0, history: origin.0 == 0 && self.scroll_region.end.0 == self.screen_lines() as i32 && !self.mode.contains(TermMode::ALT_SCREEN) });
 
         // Scroll vi mode cursor.
         let viewport_top = Line(-(self.grid.display_offset() as i32));
@@ -955,7 +1088,7 @@ impl<T> Term<T> {
 
     /// Jump to the end of a wide cell.
     pub fn expand_wide(&self, mut point: Point, direction: Direction) -> Point {
-        let flags = self.grid[point.line][point.column].flags;
+        let flags = self.grid[point.line].cell(point.column).flags;
 
         match direction {
             Direction::Right if flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) => {
@@ -971,7 +1104,7 @@ impl<T> Term<T> {
                 }
 
                 let prev = point.sub(self, Boundary::Grid, 1);
-                if self.grid[prev].flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+                if self.grid.cell(prev).flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
                     point = prev;
                 }
             },
@@ -1044,6 +1177,14 @@ impl<T> Term<T> {
         let flags = self.grid.cursor.template.flags;
         let extra = self.grid.cursor.template.extra.clone();
 
+        if let Some(events) = &self.graphics_events
+            && events.has_sixel(self.mode.contains(TermMode::ALT_SCREEN)) {
+            let point = self.grid.cursor.point;
+            let flags = self.grid[point.line].cell(point.column).flags;
+            let left = point.column.0.saturating_sub(usize::from(flags.contains(Flags::WIDE_CHAR_SPACER)));
+            let right = (point.column.0 + 1 + usize::from(flags.contains(Flags::WIDE_CHAR))).min(self.columns());
+            self.erase_sixel(point.line.0, point.line.0 + 1, left, right);
+        }
         let mut cursor_cell = self.grid.cursor_cell();
 
         // Clear all related cells when overwriting a fullwidth cell.
@@ -1052,15 +1193,15 @@ impl<T> Term<T> {
             let wide = cursor_cell.flags.contains(Flags::WIDE_CHAR);
             let point = self.grid.cursor.point;
             if wide && point.column < self.last_column() {
-                self.grid[point.line][point.column + 1].flags.remove(Flags::WIDE_CHAR_SPACER);
+                self.grid[point.line].cell_mut(point.column + 1).flags.remove(Flags::WIDE_CHAR_SPACER);
             } else if point.column > 0 {
-                self.grid[point.line][point.column - 1].clear_wide();
+                self.grid[point.line].cell_mut(point.column - 1).clear_wide();
             }
 
             // Remove leading spacers.
             if point.column <= 1 && point.line != self.topmost_line() {
                 let column = self.last_column();
-                self.grid[point.line - 1i32][column].flags.remove(Flags::LEADING_WIDE_CHAR_SPACER);
+                self.grid[point.line - 1i32].cell_mut(column).flags.remove(Flags::LEADING_WIDE_CHAR_SPACER);
             }
 
             cursor_cell = self.grid.cursor_cell();
@@ -1095,27 +1236,10 @@ impl<T> Term<T> {
     }
 }
 
-impl<T> Dimensions for Term<T> {
-    #[inline]
-    fn columns(&self) -> usize {
-        self.grid.columns()
-    }
-
-    #[inline]
-    fn screen_lines(&self) -> usize {
-        self.grid.screen_lines()
-    }
-
-    #[inline]
-    fn total_lines(&self) -> usize {
-        self.grid.total_lines()
-    }
-}
-
-impl<T: EventListener> Handler for Term<T> {
+impl<T: EventListener> Term<T> {
     /// A character to be displayed.
     #[inline(never)]
-    fn input(&mut self, c: char) {
+    fn input_character(&mut self, c: char) {
         // Number of cells the char will occupy.
         let width = match c.width() {
             Some(width) => width,
@@ -1132,11 +1256,13 @@ impl<T: EventListener> Handler for Term<T> {
 
             // Put zerowidth characters over first fullwidth character cell.
             let line = self.grid.cursor.point.line;
-            if self.grid[line][column].flags.contains(Flags::WIDE_CHAR_SPACER) {
+            if self.grid[line].cell(column).flags.contains(Flags::WIDE_CHAR_SPACER) {
                 column.0 = column.saturating_sub(1);
             }
 
-            self.grid[line][column].push_zerowidth(c);
+            self.grid[line].cell_mut(column).push_zerowidth(c);
+            let width = if self.grid[line].cell(column).flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
+            self.erase_sixel(line.0, line.0 + 1, column.0, (column.0 + width).min(self.columns()));
             return;
         }
 
@@ -1150,7 +1276,8 @@ impl<T: EventListener> Handler for Term<T> {
         if self.mode.contains(TermMode::INSERT) && self.grid.cursor.point.column + width < columns {
             let line = self.grid.cursor.point.line;
             let col = self.grid.cursor.point.column;
-            let row = &mut self.grid[line][..];
+            self.shift_sixel_columns(line.0, col.0, width, true);
+            let row = self.grid[line].as_mut_slice();
 
             for col in (col.0..(columns - width)).rev() {
                 row.swap(col + width, col);
@@ -1193,11 +1320,56 @@ impl<T: EventListener> Handler for Term<T> {
         }
     }
 
+    // Keep placeholder bookkeeping out of the ordinary scalar writer.
+    fn input_graphics_character(&mut self, c: char) {
+        if c == '\u{10eeee}' && let Some(events) = &self.graphics_events {
+            events.enable_placeholders();
+            self.damage.graphics = Some(events.clone());
+        }
+        if let Some(events) = &self.damage.graphics { events.dirty_row(self.grid.cursor.point.line.0); }
+        self.input_character(c);
+        if let Some(events) = &self.damage.graphics { events.dirty_row(self.grid.cursor.point.line.0); }
+    }
+
+    /// Only host palette changes notify subscribers; application OSC changes do not.
+    pub fn notify_palette_changed(&mut self) {
+        if self.mode.contains(TermMode::REPORT_COLOR_SCHEME) {
+            self.private_device_status(996);
+        }
+    }
+}
+
+impl<T> Dimensions for Term<T> {
+    #[inline]
+    fn columns(&self) -> usize {
+        self.grid.columns()
+    }
+
+    #[inline]
+    fn screen_lines(&self) -> usize {
+        self.grid.screen_lines()
+    }
+
+    #[inline]
+    fn total_lines(&self) -> usize {
+        self.grid.total_lines()
+    }
+}
+
+impl<T: EventListener> Handler for Term<T> {
+    #[inline]
+    fn input(&mut self, c: char) {
+        if c == '\u{10eeee}' || self.damage.graphics.is_some() {
+            self.input_graphics_character(c);
+        } else {
+            self.input_character(c);
+        }
+    }
+
     /// A printable text span to write through the common single-column ASCII path.
     fn input_text(&mut self, text: &str) {
         let active_charset = self.grid.cursor.charsets[self.active_charset];
         let supports_batch = text.is_ascii()
-            && active_charset == StandardCharset::Ascii
             && self.mode.contains(TermMode::LINE_WRAP)
             && !self.mode.contains(TermMode::INSERT)
             && !self.grid.cursor.template.flags.intersects(
@@ -1222,29 +1394,56 @@ impl<T: EventListener> Handler for Term<T> {
             let line = self.grid.cursor.point.line;
             let start = self.grid.cursor.point.column.0;
             let write_len = (columns - start).min(bytes.len() - processed);
+            if let Some(events) = &self.damage.graphics { events.dirty_row(line.0); }
             let end = start + write_len;
-
-            // Scalar input repairs both halves of wide cells, so resume it before touching one.
-            let overlaps_wide_cell = self.grid[line][Column(start)..Column(end)]
-                .iter()
-                .any(|cell| cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER));
-            if overlaps_wide_cell {
-                for character in text[processed..].chars() {
-                    self.input(character);
-                }
-                return;
-            }
+            self.erase_sixel(line.0, line.0 + 1, start, end);
 
             let template = self.grid.cursor.template.clone();
-            for (cell, byte) in self.grid[line][Column(start)..Column(end)]
-                .iter_mut()
-                .zip(&bytes[processed..processed + write_len])
-            {
-                cell.c = *byte as char;
-                cell.fg = template.fg;
-                cell.bg = template.bg;
-                cell.flags = template.flags;
-                cell.extra.clone_from(&template.extra);
+            // This span will be written by either path. Inspect the writable screen cells
+            // directly instead of paying for history iteration on every ASCII span.
+            let cells = self.grid[line].cells_mut(start..end);
+            let mut written = 0;
+            // Keep charset mapping outside the ordinary ASCII fill loop.
+            if active_charset == StandardCharset::Ascii {
+                for (cell, byte) in cells
+                    .iter_mut()
+                    .zip(&bytes[processed..processed + write_len])
+                {
+                    if cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER) {
+                        break;
+                    }
+                    written += 1;
+                    cell.c = *byte as char;
+                    cell.fg = template.fg;
+                    cell.bg = template.bg;
+                    cell.flags = template.flags;
+                    cell.extra.clone_from(&template.extra);
+                }
+            } else {
+                for (cell, byte) in cells
+                    .iter_mut()
+                    .zip(&bytes[processed..processed + write_len])
+                {
+                    if cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER) {
+                        break;
+                    }
+                    written += 1;
+                    cell.c = active_charset.map(*byte as char);
+                    cell.fg = template.fg;
+                    cell.bg = template.bg;
+                    cell.flags = template.flags;
+                    cell.extra.clone_from(&template.extra);
+                }
+            }
+
+            if written < write_len {
+                // Repair the first overlapping wide cell at its actual cursor position.
+                // Completed cells need neither a second scan nor scalar rewriting.
+                self.grid.cursor.point.column = Column(start + written);
+                processed += written;
+                self.input(bytes[processed] as char);
+                processed += 1;
+                continue;
             }
 
             processed += write_len;
@@ -1261,7 +1460,9 @@ impl<T: EventListener> Handler for Term<T> {
     fn input_text_lines(&mut self, text: &str, line_count: usize, max_line_length: usize) {
         let active_charset = self.grid.cursor.charsets[self.active_charset];
         let full_scroll_region = Line(0)..Line(self.screen_lines() as i32);
+        // Scroll-before-write batching is equivalent only for images that scroll with text.
         let supports_batch = active_charset == StandardCharset::Ascii
+            && !self.graphics_events.as_ref().is_some_and(|e| e.has_fixed_sixel(self.mode.contains(TermMode::ALT_SCREEN)))
             && self.mode.contains(TermMode::LINE_WRAP)
             && !self.mode.contains(TermMode::INSERT)
             && !self.grid.cursor.input_needs_wrap
@@ -1312,7 +1513,9 @@ impl<T: EventListener> Handler for Term<T> {
             for offset in 0..batch_lines {
                 let line = next_ascii_line(text, &mut text_offset);
                 let line_index = first_line + offset as i32;
-                for (cell, byte) in self.grid[line_index][..Column(line.len())]
+                self.erase_sixel(line_index.0, line_index.0 + 1, 0, line.len());
+                if let Some(events) = &self.damage.graphics { events.dirty_row(line_index.0); }
+                for (cell, byte) in self.grid[line_index].cells_mut(0..line.len())
                     .iter_mut()
                     .zip(line.bytes())
                 {
@@ -1333,10 +1536,11 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn decaln(&mut self) {
         trace!("Decalnning");
+        self.erase_sixel(0, self.screen_lines() as i32, 0, self.columns());
 
         for line in (0..self.screen_lines()).map(Line::from) {
             for column in 0..self.columns() {
-                let cell = &mut self.grid[line][Column(column)];
+                let cell = self.grid[line].cell_mut(Column(column));
                 *cell = Cell::default();
                 cell.c = 'E';
             }
@@ -1389,9 +1593,10 @@ impl<T: EventListener> Handler for Term<T> {
         let num_cells = self.columns() - destination;
 
         let line = cursor.point.line;
+        self.shift_sixel_columns(line.0, source.0, count, true);
         self.damage.damage_line(line.0 as usize, 0, self.columns() - 1);
 
-        let row = &mut self.grid[line][..];
+        let row = self.grid[line].as_mut_slice();
 
         for offset in (0..num_cells).rev() {
             row.swap(destination + offset, source.0 + offset);
@@ -1451,7 +1656,11 @@ impl<T: EventListener> Handler for Term<T> {
         match intermediate {
             None => {
                 trace!("Reporting primary device attributes");
-                let text = String::from("\x1b[?6c");
+                let text = if self.graphics_events.as_ref().is_some_and(|e| e.sixel_enabled()) {
+                    String::from("\x1b[?62;4c")
+                } else {
+                    String::from("\x1b[?6c")
+                };
                 self.event_proxy.send_event(Event::PtyWrite(text));
             },
             Some('>') => {
@@ -1536,6 +1745,13 @@ impl<T: EventListener> Handler for Term<T> {
             },
             _ => debug!("unknown device status query: {arg}"),
         };
+    }
+
+    #[inline]
+    fn private_device_status(&mut self, arg: usize) {
+        if arg == 996 {
+            self.event_proxy.send_event(Event::ColorSchemeRequest);
+        }
     }
 
     #[inline]
@@ -1720,9 +1936,10 @@ impl<T: EventListener> Handler for Term<T> {
         // Cleared cells have current background color set.
         let bg = self.grid.cursor.template.bg;
         let line = cursor.point.line;
+        self.erase_sixel(line.0, line.0 + 1, start.0, end.0);
         self.damage.damage_line(line.0 as usize, start.0, end.0);
         let row = &mut self.grid[line];
-        for cell in &mut row[start..end] {
+        for cell in row.cells_mut(start.0..end.0) {
             *cell = bg.into();
         }
     }
@@ -1734,15 +1951,16 @@ impl<T: EventListener> Handler for Term<T> {
         let bg = cursor.template.bg;
 
         // Ensure deleting within terminal bounds.
-        let count = cmp::min(count, columns);
+        let count = cmp::min(count, columns - cursor.point.column.0);
 
         let start = cursor.point.column.0;
-        let end = cmp::min(start + count, columns - 1);
+        let end = start + count;
         let num_cells = columns - end;
 
         let line = cursor.point.line;
+        self.shift_sixel_columns(line.0, start, count, false);
         self.damage.damage_line(line.0 as usize, 0, self.columns() - 1);
-        let row = &mut self.grid[line][..];
+        let row = self.grid[line].as_mut_slice();
 
         for offset in 0..num_cells {
             row.swap(start + offset, end + offset);
@@ -1840,9 +2058,10 @@ impl<T: EventListener> Handler for Term<T> {
         };
 
         self.damage.damage_line(point.line.0 as usize, left.0, right.0 - 1);
+        self.erase_sixel(point.line.0, point.line.0 + 1, left.0, right.0);
 
         let row = &mut self.grid[point.line];
-        for cell in &mut row[left..right] {
+        for cell in row.cells_mut(left.0..right.0) {
             *cell = bg.into();
         }
 
@@ -1942,6 +2161,9 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn clear_screen(&mut self, mode: ansi::ClearMode) {
         trace!("Clearing screen: {mode:?}");
+        if matches!(mode, ansi::ClearMode::All | ansi::ClearMode::Saved) {
+            self.record_graphics_change(graphics::GraphicsGridChange::Clear { alternate: self.mode.contains(TermMode::ALT_SCREEN), history: matches!(mode, ansi::ClearMode::Saved) });
+        }
         let bg = self.grid.cursor.template.bg;
 
         let screen_lines = self.screen_lines();
@@ -1949,16 +2171,18 @@ impl<T: EventListener> Handler for Term<T> {
         match mode {
             ansi::ClearMode::Above => {
                 let cursor = self.grid.cursor.point;
+                self.erase_sixel(0, cursor.line.0, 0, self.columns());
+                self.erase_sixel(cursor.line.0, cursor.line.0 + 1, 0, cursor.column.0 + 1);
 
                 // If clearing more than one line.
-                if cursor.line > 1 {
+                if cursor.line > 0 {
                     // Fully clear all lines before the current line.
                     self.grid.reset_region(..cursor.line);
                 }
 
                 // Clear up to the current column in the current line.
                 let end = cmp::min(cursor.column + 1, Column(self.columns()));
-                for cell in &mut self.grid[cursor.line][..end] {
+                for cell in self.grid[cursor.line].cells_mut(0..end.0) {
                     *cell = bg.into();
                 }
 
@@ -1967,7 +2191,10 @@ impl<T: EventListener> Handler for Term<T> {
             },
             ansi::ClearMode::Below => {
                 let cursor = self.grid.cursor.point;
-                for cell in &mut self.grid[cursor.line][cursor.column..] {
+                let columns = self.columns();
+                self.erase_sixel(cursor.line.0, cursor.line.0 + 1, cursor.column.0, columns);
+                self.erase_sixel(cursor.line.0 + 1, screen_lines as i32, 0, columns);
+                for cell in self.grid[cursor.line].cells_mut(cursor.column.0..columns) {
                     *cell = bg.into();
                 }
 
@@ -1984,7 +2211,10 @@ impl<T: EventListener> Handler for Term<T> {
                 } else {
                     let old_offset = self.grid.display_offset();
 
-                    self.grid.clear_viewport();
+                    let scrolled = self.grid.clear_viewport();
+                    if scrolled > 0 {
+                        self.record_graphics_change(graphics::GraphicsGridChange::Scroll { alternate: false, start: 0, end: screen_lines as i32, delta: -(scrolled as i32), topmost: self.grid.topmost_line().0, history: true });
+                    }
 
                     // Compute number of lines scrolled by clearing the viewport.
                     let lines = self.grid.display_offset().saturating_sub(old_offset);
@@ -2026,6 +2256,7 @@ impl<T: EventListener> Handler for Term<T> {
     /// Reset all important fields in the term struct.
     #[inline]
     fn reset_state(&mut self) {
+        self.record_graphics_change(graphics::GraphicsGridChange::Reset);
         if self.mode.contains(TermMode::ALT_SCREEN) {
             mem::swap(&mut self.grid, &mut self.inactive_grid);
         }
@@ -2128,6 +2359,9 @@ impl<T: EventListener> Handler for Term<T> {
         let mode = match mode {
             PrivateMode::Named(mode) => mode,
             PrivateMode::Unknown(mode) => {
+                if self.graphics_events.as_ref().is_some_and(|e| e.set_sixel_mode(mode, true)) {
+                    return;
+                }
                 debug!("Ignoring unknown mode {mode} in set_private_mode");
                 return;
             },
@@ -2161,6 +2395,8 @@ impl<T: EventListener> Handler for Term<T> {
             },
             NamedPrivateMode::ReportFocusInOut => self.mode.insert(TermMode::FOCUS_IN_OUT),
             NamedPrivateMode::BracketedPaste => self.mode.insert(TermMode::BRACKETED_PASTE),
+            NamedPrivateMode::ReportColorScheme => self.mode.insert(TermMode::REPORT_COLOR_SCHEME),
+            NamedPrivateMode::Win32Input => self.mode.insert(TermMode::WIN32_INPUT),
             // Mouse encodings are mutually exclusive.
             NamedPrivateMode::SgrMouse => {
                 self.mode.remove(TermMode::UTF8_MOUSE);
@@ -2191,6 +2427,9 @@ impl<T: EventListener> Handler for Term<T> {
         let mode = match mode {
             PrivateMode::Named(mode) => mode,
             PrivateMode::Unknown(mode) => {
+                if self.graphics_events.as_ref().is_some_and(|e| e.set_sixel_mode(mode, false)) {
+                    return;
+                }
                 debug!("Ignoring unknown mode {mode} in unset_private_mode");
                 return;
             },
@@ -2220,6 +2459,8 @@ impl<T: EventListener> Handler for Term<T> {
             },
             NamedPrivateMode::ReportFocusInOut => self.mode.remove(TermMode::FOCUS_IN_OUT),
             NamedPrivateMode::BracketedPaste => self.mode.remove(TermMode::BRACKETED_PASTE),
+            NamedPrivateMode::ReportColorScheme => self.mode.remove(TermMode::REPORT_COLOR_SCHEME),
+            NamedPrivateMode::Win32Input => self.mode.remove(TermMode::WIN32_INPUT),
             NamedPrivateMode::SgrMouse => self.mode.remove(TermMode::SGR_MOUSE),
             NamedPrivateMode::Utf8Mouse => self.mode.remove(TermMode::UTF8_MOUSE),
             NamedPrivateMode::AlternateScroll => self.mode.remove(TermMode::ALTERNATE_SCROLL),
@@ -2236,6 +2477,16 @@ impl<T: EventListener> Handler for Term<T> {
     }
 
     #[inline]
+    fn graphics_attribute(&mut self, item: u16, action: u16, value: [u16; 2]) {
+        if let Some(response) = self
+            .graphics_events
+            .as_ref()
+            .and_then(|e| e.sixel_attribute(item, action, value))
+        {
+            self.event_proxy.send_event(Event::PtyWrite(response));
+        }
+    }
+
     fn report_private_mode(&mut self, mode: PrivateMode) {
         trace!("Reporting private mode {mode:?}");
         let state = match mode {
@@ -2275,9 +2526,16 @@ impl<T: EventListener> Handler for Term<T> {
                     self.mode.contains(TermMode::BRACKETED_PASTE).into()
                 },
                 NamedPrivateMode::SyncUpdate => ModeState::Reset,
+                NamedPrivateMode::ReportColorScheme => {
+                    self.mode.contains(TermMode::REPORT_COLOR_SCHEME).into()
+                },
                 NamedPrivateMode::ColumnMode => ModeState::NotSupported,
+                NamedPrivateMode::Win32Input => self.mode.contains(TermMode::WIN32_INPUT).into(),
             },
-            PrivateMode::Unknown(_) => ModeState::NotSupported,
+            PrivateMode::Unknown(mode) => self.graphics_events.as_ref()
+                .and_then(|e| e.sixel_mode(mode))
+                .map(ModeState::from)
+                .unwrap_or(ModeState::NotSupported),
         };
 
         self.event_proxy.send_event(Event::PtyWrite(format!(
@@ -2565,7 +2823,7 @@ impl RenderableCursor {
         // Cursor position.
         let vi_mode = term.mode().contains(TermMode::VI);
         let mut point = if vi_mode { term.vi_mode_cursor.point } else { term.grid.cursor.point };
-        if term.grid[point].flags.contains(Flags::WIDE_CHAR_SPACER) {
+        if term.grid.cell(point).flags.contains(Flags::WIDE_CHAR_SPACER) {
             point.column -= 1;
         }
 
@@ -2675,18 +2933,18 @@ pub mod test {
         for (line, text) in lines.iter().enumerate() {
             let line = Line(line as i32);
             if !text.ends_with('\r') && line + 1 != lines.len() {
-                term.grid[line][Column(num_cols - 1)].flags.insert(Flags::WRAPLINE);
+                term.grid[line].cell_mut(Column(num_cols - 1)).flags.insert(Flags::WRAPLINE);
             }
 
             let mut index = 0;
             for c in text.chars().take_while(|c| *c != '\r') {
-                term.grid[line][Column(index)].c = c;
+                term.grid[line].cell_mut(Column(index)).c = c;
 
                 // Handle fullwidth characters.
                 let width = c.width().unwrap();
                 if width == 2 {
-                    term.grid[line][Column(index)].flags.insert(Flags::WIDE_CHAR);
-                    term.grid[line][Column(index + 1)].flags.insert(Flags::WIDE_CHAR_SPACER);
+                    term.grid[line].cell_mut(Column(index)).flags.insert(Flags::WIDE_CHAR);
+                    term.grid[line].cell_mut(Column(index + 1)).flags.insert(Flags::WIDE_CHAR_SPACER);
                 }
 
                 index += width;
@@ -2710,6 +2968,27 @@ mod tests {
     use crate::term::cell::{Cell, Flags};
     use crate::term::test::TermSize;
     use crate::vte::ansi::{self, CharsetIndex, Handler, StandardCharset};
+
+    #[test]
+    fn win32_input_mode_negotiates_reports_and_resets() {
+        struct Replies(std::cell::RefCell<Vec<String>>);
+        impl EventListener for Replies {
+            fn send_event(&self, event: Event) {
+                if let Event::PtyWrite(reply) = event {
+                    self.0.borrow_mut().push(reply);
+                }
+            }
+        }
+        let mut term = Term::new(Config::default(), &TermSize::new(80, 24), Replies(Default::default()));
+        let mut parser = ansi::Processor::<ansi::StdSyncHandler>::new();
+        parser.advance(&mut term, b"\x1b[?9001$p\x1b[?9001h\x1b[?9001$p");
+        assert!(term.mode().contains(TermMode::WIN32_INPUT));
+        parser.advance(&mut term, b"\x1b[?9001l\x1b[?9001$p");
+        assert!(!term.mode().contains(TermMode::WIN32_INPUT));
+        parser.advance(&mut term, b"\x1b[?9001h\x1bc\x1b[?9001$p");
+        assert!(!term.mode().contains(TermMode::WIN32_INPUT));
+        assert_eq!(*term.event_proxy.0.borrow(), ["\x1b[?9001;2$y", "\x1b[?9001;1$y", "\x1b[?9001;2$y", "\x1b[?9001;2$y"]);
+    }
 
     fn assert_batch_input_matches_scalar(
         size: &TermSize,
@@ -2798,7 +3077,7 @@ mod tests {
     }
 
     #[test]
-    fn batch_input_resumes_scalar_path_for_complex_terminal_state() {
+    fn batch_input_preserves_complex_terminal_state() {
         let size = TermSize::new(8, 3);
         assert_batch_input_matches_scalar(&size, "ASCII中文e\u{301}", |_| {});
         assert_batch_input_matches_scalar(&size, "jklmnop", |term| {
@@ -2810,9 +3089,43 @@ mod tests {
         assert_batch_input_matches_scalar(&size, "insert", |term| {
             term.mode.insert(TermMode::INSERT);
         });
-        assert_batch_input_matches_scalar(&size, "overlap", |term| {
-            term.input('界');
-        });
+        for columns in [2, 8, 120] {
+            let size = TermSize::new(columns, 3);
+            for start in 0..columns {
+                for text in ["x", "overlap", "0123456789abcdefghijklmnop"] {
+                    assert_batch_input_matches_scalar(&size, text, |term| {
+                        for c in "a界e\u{301}中b文界".chars() {
+                            term.input(c);
+                        }
+                        term.goto(0, start);
+                        term.grid.cursor.template.fg = Color::Indexed(42);
+                        term.grid.cursor.template.set_hyperlink(Some(
+                            crate::term::cell::Hyperlink::new(
+                                Some("wide-overwrite"), "https://example.com".into(),
+                            ),
+                        ));
+                    });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn batch_dec_charset_matches_scalar_mapping_and_wrapping() {
+        let text: String = (0x20u8..=0x7e).map(char::from).collect();
+        for columns in [2, 7, 80] {
+            assert_batch_input_matches_scalar(&TermSize::new(columns, 3), &text, |term| {
+                term.configure_charset(
+                    CharsetIndex::G0,
+                    StandardCharset::SpecialCharacterAndLineDrawing,
+                );
+                term.grid
+                    .cursor
+                    .template
+                    .flags
+                    .insert(Flags::BOLD | Flags::UNDERLINE);
+            });
+        }
     }
 
     #[test]
@@ -2919,18 +3232,18 @@ mod tests {
                 continue;
             }
 
-            grid[Line(i)][Column(0)].c = '"';
+            grid[Line(i)].cell_mut(Column(0)).c = '"';
 
             for j in 1..4 {
-                grid[Line(i)][Column(j)].c = 'a';
+                grid[Line(i)].cell_mut(Column(j)).c = 'a';
             }
 
-            grid[Line(i)][Column(4)].c = '"';
+            grid[Line(i)].cell_mut(Column(4)).c = '"';
         }
-        grid[Line(2)][Column(0)].c = ' ';
-        grid[Line(2)][Column(4)].c = ' ';
-        grid[Line(2)][Column(4)].flags.insert(Flags::WRAPLINE);
-        grid[Line(3)][Column(0)].c = ' ';
+        grid[Line(2)].cell_mut(Column(0)).c = ' ';
+        grid[Line(2)].cell_mut(Column(4)).c = ' ';
+        grid[Line(2)].cell_mut(Column(4)).flags.insert(Flags::WRAPLINE);
+        grid[Line(3)].cell_mut(Column(0)).c = ' ';
 
         // Multiple lines contain an empty line.
         term.selection = Some(Selection::new(
@@ -2962,13 +3275,13 @@ mod tests {
         let mut grid: Grid<Cell> = Grid::new(3, 5, 0);
         for i in 0..5 {
             for j in 0..2 {
-                grid[Line(j)][Column(i)].c = 'a';
+                grid[Line(j)].cell_mut(Column(i)).c = 'a';
             }
         }
-        grid[Line(0)][Column(0)].c = '"';
-        grid[Line(0)][Column(3)].c = '"';
-        grid[Line(1)][Column(2)].c = '"';
-        grid[Line(0)][Column(4)].flags.insert(Flags::WRAPLINE);
+        grid[Line(0)].cell_mut(Column(0)).c = '"';
+        grid[Line(0)].cell_mut(Column(3)).c = '"';
+        grid[Line(1)].cell_mut(Column(2)).c = '"';
+        grid[Line(0)].cell_mut(Column(4)).flags.insert(Flags::WRAPLINE);
 
         let mut escape_chars = String::from("\"");
 
@@ -3009,10 +3322,10 @@ mod tests {
         let mut term = Term::new(Config::default(), &size, VoidListener);
         let mut grid: Grid<Cell> = Grid::new(1, 5, 0);
         for i in 0..5 {
-            grid[Line(0)][Column(i)].c = 'a';
+            grid[Line(0)].cell_mut(Column(i)).c = 'a';
         }
-        grid[Line(0)][Column(0)].c = '"';
-        grid[Line(0)][Column(3)].c = '"';
+        grid[Line(0)].cell_mut(Column(0)).c = '"';
+        grid[Line(0)].cell_mut(Column(3)).c = '"';
 
         mem::swap(&mut term.grid, &mut grid);
 
@@ -3030,17 +3343,17 @@ mod tests {
         let mut term = Term::new(Config::default(), &size, VoidListener);
         let grid = term.grid_mut();
         for i in 1..4 {
-            grid[Line(i)][Column(0)].c = '"';
+            grid[Line(i)].cell_mut(Column(0)).c = '"';
 
             for j in 1..4 {
-                grid[Line(i)][Column(j)].c = 'a';
+                grid[Line(i)].cell_mut(Column(j)).c = 'a';
             }
 
-            grid[Line(i)][Column(4)].c = '"';
+            grid[Line(i)].cell_mut(Column(4)).c = '"';
         }
-        grid[Line(2)][Column(2)].c = ' ';
-        grid[Line(2)][Column(4)].flags.insert(Flags::WRAPLINE);
-        grid[Line(3)][Column(4)].c = ' ';
+        grid[Line(2)].cell_mut(Column(2)).c = ' ';
+        grid[Line(2)].cell_mut(Column(4)).flags.insert(Flags::WRAPLINE);
+        grid[Line(3)].cell_mut(Column(4)).c = ' ';
 
         term.selection = Some(Selection::new(
             SelectionType::Block,
@@ -3089,7 +3402,7 @@ mod tests {
         term.configure_charset(CharsetIndex::G0, StandardCharset::SpecialCharacterAndLineDrawing);
         term.input('a');
 
-        assert_eq!(term.grid()[cursor].c, '▒');
+        assert_eq!(term.grid().cell(cursor).c, '▒');
     }
 
     #[test]

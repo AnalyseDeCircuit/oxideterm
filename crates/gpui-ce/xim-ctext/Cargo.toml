@@ -1,5 +1,3 @@
-[workspace]
-
 [package]
 name = "xim-ctext"
 description = "Compound Text encoder and decoder with CJK support"

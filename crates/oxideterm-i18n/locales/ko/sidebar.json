@@ -1,5 +1,27 @@
 {
   "sidebar": {
+    "background_tasks": {
+      "summary": "백그라운드 작업: {{count}}",
+      "search": "백그라운드 작업 검색…",
+      "transferring": "전송 중",
+      "reconnecting": "다시 연결 중"
+    },
+    "tab_scope": {
+      "show_all": "모두 표시",
+      "count_all": "· {{total}}",
+      "count_filtered": "· {{visible}}/{{total}}",
+      "all_tooltip": "이 창의 탭 {{total}}개를 모두 표시합니다.",
+      "filtered_tooltip": "“{{scope}}”의 탭만 표시 중입니다({{visible}}/{{total}}). 다른 탭도 열려 있습니다.",
+      "all": "모든 탭",
+      "global": "공통 페이지",
+      "local": "로컬 터미널",
+      "connection": "연결",
+      "empty": "이 범위에 탭이 없습니다",
+      "search": "탭 범위 검색…",
+      "categories": "분류",
+      "connections": "연결",
+      "hint": "↑↓ 선택 · Enter 전환 · Esc 취소"
+    },
     "search": {
       "title": "세션 검색",
       "placeholder": "세션 검색…",
@@ -13,6 +35,7 @@
       "connected_first": "연결된 세션 우선"
     },
     "actions": {
+      "enter_zen": "집중 모드 시작",
       "expand": "사이드바 펼치기",
       "collapse": "사이드바 접기",
       "new_local_terminal": "새 로컬 터미널",
@@ -41,22 +64,23 @@
       "import_tooltip": ".oxide 파일에서 가져오기",
       "export_tooltip": ".oxide 파일로 내보내기",
       "host_tools": "호스트 도구",
+      "more_tools": "더 많은 도구",
       "knowledge": "지식 베이스",
       "host_monitor": "모니터링",
       "gpu": "GPU / NPU",
       "processes": "프로세스",
       "services": "서비스",
       "logs": "로그",
-      "tmux": "tmux",
+      "tmux": "터미널 멀티플렉서",
       "docker": "Docker",
-      "tmux_management": "tmux 관리",
+      "tmux_management": "터미널 멀티플렉서",
       "docker_management": "Docker 관리",
       "session_manager": "세션 관리자",
       "open_session_manager": "세션 관리자 열기",
       "plugins": "플러그인",
       "activity": "활동",
-      "event_log": "이벤트 로그",
-      "notifications": "알림",
+      "event_log": "감사",
+      "notifications": "알림 및 감사",
       "saved_connections": "저장된 연결",
       "forwarding": "포트 포워딩",
       "ports": "포트",
@@ -65,18 +89,30 @@
       "packages": "패키지"
     },
     "tooltips": {
+      "select_sessions": "세션 노드 선택",
+      "switch_to_light": "밝은 테마로 전환",
+      "switch_to_dark": "어두운 테마로 전환",
       "settings": "설정",
       "ai_hint": "OxideSens",
+      "ai_disabled": "OxideSens(비활성화됨 — 클릭하여 설정 안내 보기)",
+      "host_tool_local_target": "{{tool}} ({{target}})",
       "switch_tree": "트리 보기",
-      "switch_focus": "포커스 보기",
+      "switch_host": "호스트 보기",
       "new_connection": "새 연결",
+      "open_in_tab": "탭에서 열기",
+      "sort": "정렬",
       "lock_app": "OxideTerm 잠그기",
       "setup_app_lock": "애플리케이션 잠금 설정",
-      "collapse": "접기"
+      "collapse": "접기",
+      "select_connections": "연결 선택"
     },
     "active_sessions": "활성 세션",
+    "active_session_count": "활성 세션: {{count}}",
     "no_sessions": "세션 없음",
     "add_new_connection": "+를 클릭하여 새 연결 추가",
+    "host_connection": {
+      "local_machine": "이 컴퓨터"
+    },
     "host_gpu": {
       "count_suffix": "가속기",
       "refresh_interval": "2초마다 업데이트",
@@ -85,11 +121,35 @@
       "unsupported": "이 운영 체제에서는 GPU / NPU 모니터링을 지원하지 않습니다.",
       "no_devices": "지원되는 GPU / NPU 장치를 찾지 못했습니다.",
       "error": "GPU / NPU 조회 실패: {{error}}",
-      "actions": { "refresh": "GPU / NPU 데이터 새로 고침" },
-      "summary": { "utilization": "평균 사용률", "memory": "장치 메모리", "temperature": "최고 온도", "power": "총 전력" },
-      "columns": { "device": "장치", "utilization": "사용률", "memory": "메모리" },
-      "details": { "uuid": "UUID", "driver": "드라이버", "performance_state": "성능 상태", "health": "상태", "temperature": "온도", "power": "전력", "fan": "팬" },
-      "processes": { "title": "연산 프로세스", "empty": "이 장치를 사용하는 연산 프로세스가 없습니다." }
+      "actions": {
+        "refresh": "GPU / NPU 데이터 새로 고침"
+      },
+      "summary": {
+        "utilization": "평균 사용률",
+        "memory": "장치 메모리",
+        "shared_memory": "사용 중인 공유 메모리",
+        "temperature": "최고 온도",
+        "power": "총 전력"
+      },
+      "columns": {
+        "device": "장치",
+        "utilization": "사용률",
+        "memory": "메모리"
+      },
+      "details": {
+        "uuid": "UUID",
+        "driver": "드라이버",
+        "performance_state": "성능 상태",
+        "health": "상태",
+        "temperature": "온도",
+        "power": "전력",
+        "fan": "팬"
+      },
+      "processes": {
+        "unavailable": "이 장치의 프로세스별 사용량을 확인할 수 없습니다.",
+        "title": "연산 프로세스",
+        "empty": "이 장치를 사용하는 연산 프로세스가 없습니다."
+      }
     },
     "host_processes": {
       "search_placeholder": "프로세스 검색...",
@@ -149,12 +209,15 @@
       }
     },
     "host_docker": {
+      "daemon_unavailable": "Docker가 실행 중이 아니거나 연결할 수 없습니다. Docker 서비스 상태를 확인한 후 다시 시도하세요.",
       "search_placeholder": "컨테이너 검색...",
       "count_suffix": "개 컨테이너",
       "sampling": "Docker 컨테이너를 수집 중...",
       "empty": "일치하는 컨테이너가 없습니다",
       "unavailable": "이 호스트에서 Docker를 사용할 수 없습니다.",
       "error": "Docker 명령 실패: {{error}}",
+      "incomplete": "전체 컨테이너 목록을 가져오지 못했습니다. 새로고침하여 다시 시도하세요.",
+      "output_limit": "호스트 데이터 수집이 출력 한도를 초과하여 컨테이너 목록을 불러오지 못했습니다.",
       "columns": {
         "container": "컨테이너 / 이미지",
         "image": "이미지",
@@ -334,8 +397,99 @@
         "unknown_error": "알 수 없는 오류"
       }
     },
+    "multiplexer": {
+      "refresh": "세션 새로 고침",
+      "open": "터미널 열기",
+      "focus": "초점 이동",
+      "new_workspace": "새 작업 공간",
+      "new_tab": "새 탭",
+      "split": "창 분할",
+      "loading": "불러오는 중…",
+      "empty": "일치하는 세션 없음",
+      "unavailable": "선택한 호스트에 이 멀티플렉서가 설치되어 있지 않습니다.",
+      "failed": "명령이 실패했습니다. 설치된 버전과 세션 상태를 확인하세요.",
+      "server_not_running": "멀티플렉서 서버가 실행 중이 아닙니다. 연결 버튼으로 시작하세요.",
+      "sampling": "멀티플렉서 세션을 불러오는 중…",
+      "error": "멀티플렉서 명령이 실패했습니다: {{error}}",
+      "sessions_title": "세션",
+      "search_empty": "일치하는 항목이 없습니다",
+      "search_child_empty": "이 세션에 일치하는 항목이 없습니다",
+      "workspace_empty": "이 세션에 작업 공간이 없습니다",
+      "last_refreshed": "갱신",
+      "attach_title": "멀티플렉서",
+      "focused": "포커스",
+      "restore_error": "복원 오류",
+      "orphan_agent": "연결되지 않은 에이전트",
+      "row_space": "작업 공간",
+      "row_tab": "탭",
+      "row_pane": "창",
+      "tabs_suffix": "탭",
+      "tabs_suffix_one": "탭",
+      "panes_suffix": "창",
+      "panes_suffix_one": "창",
+      "status": {
+        "working": "작업 중",
+        "blocked": "차단됨",
+        "idle": "대기",
+        "done": "완료",
+        "unknown": "알 수 없음"
+      },
+      "actions": {
+        "refresh": "새로 고침",
+        "agent_attach": "에이전트에 연결",
+        "session_attach": "세션에 연결",
+        "session_stop": "세션 중지",
+        "session_delete": "세션 삭제",
+        "new_session": "새 세션",
+        "new_workspace": "새 작업 공간",
+        "rename": "이름 변경",
+        "close": "닫기",
+        "send": "명령 실행",
+        "read": "출력 읽기"
+      },
+      "confirm": {
+        "title": "멀티플렉서 작업 확인",
+        "cancel": "취소",
+        "run": "확인",
+        "close_workspace": "세션 {{session}}의 작업 공간 {{name}}({{target}})을(를) 닫을까요? 내부의 모든 탭과 창이 중지됩니다.",
+        "close_tab": "세션 {{session}}의 탭 {{name}}({{target}})을(를) 닫을까요? 내부의 모든 창이 중지됩니다.",
+        "close_pane": "세션 {{session}}의 창 {{name}}({{target}})을(를) 닫을까요? 내부 작업이 중지됩니다.",
+        "stop_session": "세션 {{name}}을(를) 중지할까요? 세션의 모든 작업 공간과 에이전트가 중지됩니다.",
+        "delete_session": "중지된 세션 {{name}}을(를) 삭제할까요? 저장된 상태가 제거됩니다."
+      },
+      "inputs": {
+        "new_session": "새 세션",
+        "new_session_hint": "세션 이름",
+        "new_workspace": "새 작업 공간",
+        "new_workspace_hint": "이름 [/원격 경로]",
+        "rename_workspace": "작업 공간 이름 변경",
+        "rename_tab": "탭 이름 변경",
+        "rename_pane": "창 이름 변경",
+        "rename_hint": "새 이름",
+        "run_pane": "창에서 명령 실행",
+        "run_pane_hint": "창에 입력할 명령",
+        "error_required": "먼저 값을 입력하세요.",
+        "error_rejected": "멀티플렉서가 이 값을 거부했습니다."
+      },
+      "read": {
+        "title": "출력: {{pane}}",
+        "loading": "출력 불러오는 중…",
+        "empty": "출력이 없습니다.",
+        "close": "닫기"
+      },
+      "toast": {
+        "snapshot_already_running": "멀티플렉서 스냅샷을 이미 불러오는 중입니다.",
+        "connection_missing": "선택한 연결을 더 이상 사용할 수 없습니다.",
+        "action_already_running": "멀티플렉서 작업이 이미 실행 중입니다.",
+        "action_failed": "멀티플렉서 작업에 실패했습니다.",
+        "action_succeeded": "멀티플렉서 작업 완료: {{target}}.",
+        "read_already_running": "창 출력을 이미 불러오는 중입니다.",
+        "read_failed": "창 출력을 불러오지 못했습니다.",
+        "attach_opened": "터미널에서 멀티플렉서를 열었습니다."
+      }
+    },
     "host_tmux": {
-      "search_placeholder": "tmux 검색...",
+      "search_placeholder": "세션 검색…",
       "count_suffix": "개 세션",
       "loading": "tmux 세션을 불러오는 중...",
       "empty": "일치하는 tmux 세션이 없습니다",
@@ -554,6 +708,8 @@
       "actions": {
         "refresh": "포트 새로고침",
         "diagnostic": "진단 터미널 열기",
+        "kill_process": "프로세스 중지",
+        "copy_kill_command": "중지 명령 복사",
         "copy_endpoint": "주소 복사",
         "jump_process": "프로세스 찾기"
       },
@@ -567,6 +723,7 @@
         "exec_terminal_missing": "진단에 사용할 수 있는 SSH 터미널 경로가 없습니다.",
         "diagnostic_opened": "포트 진단을 열었습니다.",
         "copied_endpoint": "{{endpoint}} 복사됨.",
+        "kill_command_copied": "복사됨: {{command}}",
         "partial_support": "{{os}}에서는 포트 검사가 부분 지원됩니다.",
         "unknown_error": "알 수 없는 포트 스캔 오류입니다."
       }
@@ -677,7 +834,8 @@
         "dnf": "dnf",
         "yum": "yum",
         "pacman": "pacman",
-        "brew": "Homebrew"
+        "brew": "Homebrew",
+        "winget": "winget"
       },
       "columns": {
         "package": "패키지",
@@ -699,8 +857,16 @@
       },
       "actions": {
         "refresh": "패키지 새로고침",
+        "uninstall": "패키지 제거",
+        "upgrade": "패키지 업데이트",
         "inspect": "패키지 상세 열기",
+        "copy_id": "패키지 ID 복사",
         "copy_name": "패키지 이름 복사"
+      },
+      "confirm": {
+        "uninstall_title": "패키지 제거",
+        "uninstall_description": "{{name}}을(를) 제거할까요? winget이 이 호스트에서 제거합니다.",
+        "uninstall": "제거"
       },
       "inspect_title": "패키지 상세",
       "toast": {
@@ -713,16 +879,39 @@
         "inspect_unsupported": "{{manager}}의 패키지 상세 명령은 아직 지원되지 않습니다.",
         "inspect_opened": "{{name}} 상세를 열었습니다.",
         "copied_name": "{{name}}을(를) 복사했습니다.",
+        "copied_id": "{{id}}을(를) 복사했습니다.",
+        "uninstall_opened": "터미널에서 {{name}}을(를) 제거하는 중입니다.",
+        "uninstall_unsupported": "{{manager}}을(를) 통한 제거는 지원되지 않습니다.",
+        "upgrade_opened": "{{name}} 업데이트 중입니다.",
+        "upgrade_unsupported": "{{manager}} 패키지 업데이트는 아직 지원되지 않습니다.",
         "partial_support": "{{os}}의 패키지 검사는 읽기 전용으로 지원됩니다.",
         "unknown_error": "알 수 없는 패키지 스캔 오류입니다."
       }
     }
   },
   "sessions": {
+    "selection": {
+      "count": "선택 {{count}} / {{total}}",
+      "select_all": "모두 선택",
+      "remove": "제거",
+      "exit": "나가기"
+    },
+    "remove": {
+      "title": "세션 노드 제거",
+      "body": "활성 세션 {{count}}개를 닫습니다.",
+      "warning": "이 작업은 되돌릴 수 없으며, 해당 세션의 스크롤백이 삭제됩니다."
+    },
+    "menu": {
+      "remove_selected": "선택 항목 제거({{count}})",
+      "remove_others": "다른 항목 제거({{count}})",
+      "remove_inactive": "비활성 항목 제거({{count}})"
+    },
     "tree": {
+      "terminal": "터미널 #{{number}}",
       "no_sessions": "세션 없음",
       "click_to_add": "+를 클릭하여 새 연결 추가",
       "actions": {
+        "open_session": "세션 열기",
         "new_terminal": "새 터미널",
         "sftp": "SFTP",
         "disconnect": "연결 끊기",
@@ -736,17 +925,6 @@
         "connect": "연결",
         "save_as_connection": "연결로 저장..."
       }
-    },
-    "focused_list": {
-      "all_servers": "모든 서버",
-      "child": "하위",
-      "children": "하위",
-      "no_child_nodes": "이 노드에 하위 노드가 없습니다",
-      "no_servers": "서버가 없습니다",
-      "add_by_drilling": "드릴 다운으로 하위 노드를 추가할 수 있습니다",
-      "click_to_add": "+ 를 클릭하여 새 연결 추가",
-      "terminal": "터미널 #{{number}}",
-      "close_terminal": "터미널 닫기"
     },
     "actions": {
       "connect": "연결",
@@ -769,10 +947,6 @@
       "not_found": "저장된 연결을 찾을 수 없습니다.",
       "missing_credentials": "이 저장된 연결에는 접속에 필요한 자격 증명이 없습니다.",
       "materialize_failed": "저장된 연결을 세션 트리에 추가할 수 없습니다."
-    },
-    "breadcrumb": {
-      "back_to_root": "루트 뷰로 돌아가기",
-      "all_servers": "모든 서버"
     }
   }
 }

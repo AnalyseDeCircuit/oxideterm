@@ -229,51 +229,6 @@ pub struct RemoteDesktopRdpOptions {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum RemoteDesktopSpiceTransportSecurity {
-    #[default]
-    Plain,
-    Tls,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum RemoteDesktopSpiceSaslMode {
-    #[default]
-    Disabled,
-    Gssapi,
-    Password,
-}
-
-/// SPICE connection negotiation settings persisted without either secret value.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteDesktopSpiceOptions {
-    #[serde(default)]
-    pub transport_security: RemoteDesktopSpiceTransportSecurity,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tls_server_name: Option<String>,
-    #[serde(default)]
-    pub tls_root_certificates_der: Vec<Vec<u8>>,
-    #[serde(default)]
-    pub sasl_mode: RemoteDesktopSpiceSaslMode,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sasl_hostname: Option<String>,
-    #[serde(default = "default_spice_sasl_service")]
-    pub sasl_service: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sasl_authentication_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sasl_authorization_id: Option<String>,
-    #[serde(default)]
-    pub sasl_allow_gssapi: bool,
-}
-
-fn default_spice_sasl_service() -> String {
-    "spice".to_string()
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopSessionOptions {
     #[serde(default)]
@@ -286,8 +241,6 @@ pub struct RemoteDesktopSessionOptions {
     pub rdp: RemoteDesktopRdpOptions,
     #[serde(default)]
     pub vnc: RemoteDesktopVncOptions,
-    #[serde(default)]
-    pub spice: RemoteDesktopSpiceOptions,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -328,7 +281,6 @@ pub enum RemoteDesktopProtocol {
     #[default]
     Rdp,
     Vnc,
-    Spice,
 }
 
 impl RemoteDesktopProtocol {
@@ -337,7 +289,6 @@ impl RemoteDesktopProtocol {
         match scheme.to_ascii_lowercase().as_str() {
             "rdp" => Some(Self::Rdp),
             "vnc" => Some(Self::Vnc),
-            "spice" => Some(Self::Spice),
             _ => None,
         }
     }
@@ -346,7 +297,6 @@ impl RemoteDesktopProtocol {
         match self {
             Self::Rdp => "rdp",
             Self::Vnc => "vnc",
-            Self::Spice => "spice",
         }
     }
 
@@ -354,7 +304,6 @@ impl RemoteDesktopProtocol {
         match self {
             Self::Rdp => 3389,
             Self::Vnc => 5900,
-            Self::Spice => 5900,
         }
     }
 }
@@ -471,12 +420,12 @@ pub struct RemoteDesktopConnectionProfile {
     pub username: Option<String>,
     pub domain: Option<String>,
     pub credential_ref: Option<String>,
-    /// Protected-store reference for SASL password authentication.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sasl_credential_ref: Option<String>,
     pub read_only: bool,
     #[serde(default)]
     pub session_options: RemoteDesktopSessionOptions,
+    /// Local gate that must succeed before the provider opens this desktop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_connect_command: Option<String>,
 }
 
 impl RemoteDesktopConnectionProfile {
@@ -506,9 +455,9 @@ impl RemoteDesktopConnectionProfile {
             username: None,
             domain: None,
             credential_ref: None,
-            sasl_credential_ref: None,
             read_only: false,
             session_options: RemoteDesktopSessionOptions::default(),
+            pre_connect_command: None,
         })
     }
 
@@ -594,56 +543,57 @@ mod quick_connect_tests {
     }
 
     #[test]
-    fn quick_connect_resolves_protocol_ports_and_ipv6_authorities() {
-        for (query, protocol, host, port, target) in [
+    fn quick_connect_resolves_supported_authorities_and_rejects_unsafe_forms() {
+        for (query, expected) in [
             (
                 "vnc://example.com",
-                RemoteDesktopProtocol::Vnc,
-                "example.com",
-                5900,
-                "vnc://example.com:5900",
+                Some((
+                    RemoteDesktopProtocol::Vnc,
+                    "example.com",
+                    5900,
+                    "vnc://example.com:5900",
+                )),
             ),
             (
                 "rdp://example.com",
-                RemoteDesktopProtocol::Rdp,
-                "example.com",
-                3389,
-                "rdp://example.com:3389",
+                Some((
+                    RemoteDesktopProtocol::Rdp,
+                    "example.com",
+                    3389,
+                    "rdp://example.com:3389",
+                )),
             ),
             (
                 "vnc://example.com:5901",
-                RemoteDesktopProtocol::Vnc,
-                "example.com",
-                5901,
-                "vnc://example.com:5901",
+                Some((
+                    RemoteDesktopProtocol::Vnc,
+                    "example.com",
+                    5901,
+                    "vnc://example.com:5901",
+                )),
             ),
             (
                 "vnc://[::1]:5902",
-                RemoteDesktopProtocol::Vnc,
-                "::1",
-                5902,
-                "vnc://[::1]:5902",
+                Some((RemoteDesktopProtocol::Vnc, "::1", 5902, "vnc://[::1]:5902")),
             ),
+            ("vnc://example.com/screen", None),
+            ("vnc://user@example.com", None),
+            ("vnc://example.com:0", None),
+            ("vnc://example.com:not-a-port", None),
+            ("vnc://example .com", None),
+            ("ssh://example.com", None),
         ] {
-            let profile = RemoteDesktopConnectionProfile::parse_quick_connect(query).unwrap();
-            assert_eq!(profile.protocol, protocol);
-            assert_eq!(profile.endpoint, RemoteDesktopEndpoint::new(host, port));
-            assert_eq!(profile.label, target);
-            assert_eq!(profile.quick_connect_target(), target);
-        }
-    }
-
-    #[test]
-    fn quick_connect_rejects_unsafe_or_ambiguous_authorities() {
-        for query in [
-            "vnc://example.com/screen",
-            "vnc://user@example.com",
-            "vnc://example.com:0",
-            "vnc://example.com:not-a-port",
-            "vnc://example .com",
-            "ssh://example.com",
-        ] {
-            assert!(RemoteDesktopConnectionProfile::parse_quick_connect(query).is_none());
+            let profile = RemoteDesktopConnectionProfile::parse_quick_connect(query);
+            match expected {
+                Some((protocol, host, port, target)) => {
+                    let profile = profile.expect(query);
+                    assert_eq!(profile.protocol, protocol);
+                    assert_eq!(profile.endpoint, RemoteDesktopEndpoint::new(host, port));
+                    assert_eq!(profile.label, target);
+                    assert_eq!(profile.quick_connect_target(), target);
+                }
+                None => assert!(profile.is_none(), "{query}"),
+            }
         }
     }
 }
@@ -1348,52 +1298,47 @@ mod tests {
     }
 
     #[test]
-    fn adjacent_frame_updates_merge_into_union_rect() {
+    fn frame_updates_merge_only_when_the_union_has_no_missing_pixels() {
         let size = RemoteDesktopSize {
             width: 4,
             height: 2,
         };
-        let mut update = RemoteDesktopFrameUpdate::new(
-            size,
-            RemoteDesktopRect::new(0, 0, 1, 1),
-            RemoteDesktopFrameFormat::Rgba8,
-            vec![1, 1, 1, 1],
-        );
-        let incoming = RemoteDesktopFrameUpdate::new(
-            size,
-            RemoteDesktopRect::new(1, 0, 1, 1),
-            RemoteDesktopFrameFormat::Rgba8,
-            vec![2, 2, 2, 2],
-        );
-
-        assert!(update.merge(&incoming));
-
-        assert_eq!(update.rect, RemoteDesktopRect::new(0, 0, 2, 1));
-        assert_eq!(update.bytes, vec![1, 1, 1, 1, 2, 2, 2, 2]);
-    }
-
-    #[test]
-    fn sparse_frame_updates_do_not_merge_into_zero_filled_holes() {
-        let size = RemoteDesktopSize {
-            width: 4,
-            height: 2,
-        };
-        let mut update = RemoteDesktopFrameUpdate::new(
-            size,
-            RemoteDesktopRect::new(0, 0, 1, 1),
-            RemoteDesktopFrameFormat::Rgba8,
-            vec![1, 1, 1, 1],
-        );
-        let original = update.clone();
-        let incoming = RemoteDesktopFrameUpdate::new(
-            size,
-            RemoteDesktopRect::new(2, 0, 1, 1),
-            RemoteDesktopFrameFormat::Rgba8,
-            vec![2, 2, 2, 2],
-        );
-
-        assert!(!update.merge(&incoming));
-        assert_eq!(update, original);
+        for (incoming_x, expected) in [
+            (
+                1,
+                Some((
+                    RemoteDesktopRect::new(0, 0, 2, 1),
+                    vec![1, 1, 1, 1, 2, 2, 2, 2],
+                )),
+            ),
+            (2, None),
+        ] {
+            let mut update = RemoteDesktopFrameUpdate::new(
+                size,
+                RemoteDesktopRect::new(0, 0, 1, 1),
+                RemoteDesktopFrameFormat::Rgba8,
+                vec![1, 1, 1, 1],
+            );
+            let original = update.clone();
+            let incoming = RemoteDesktopFrameUpdate::new(
+                size,
+                RemoteDesktopRect::new(incoming_x, 0, 1, 1),
+                RemoteDesktopFrameFormat::Rgba8,
+                vec![2, 2, 2, 2],
+            );
+            assert_eq!(
+                update.merge(&incoming),
+                expected.is_some(),
+                "x={incoming_x}"
+            );
+            match expected {
+                Some((rect, bytes)) => {
+                    assert_eq!(update.rect, rect);
+                    assert_eq!(update.bytes, bytes);
+                }
+                None => assert_eq!(update, original),
+            }
+        }
     }
 
     #[test]

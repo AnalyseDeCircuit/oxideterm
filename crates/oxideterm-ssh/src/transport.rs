@@ -57,6 +57,7 @@ use crate::{
 };
 
 mod gssapi;
+mod totp;
 
 pub fn kerberos_credentials_available() -> bool {
     gssapi::credentials_available()
@@ -97,6 +98,8 @@ pub const DEFAULT_PTY_MODES: &[(Pty, u32)] = &[
 ];
 
 const NONE_AUTH_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const SHELL_OPEN_TIMEOUT: Duration = Duration::from_secs(8);
+const SHELL_CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 const PASSWORD_RETRY_DELAY: Duration = Duration::from_millis(500);
 const PASSWORD_AUTH_TIMEOUT: Duration = Duration::from_secs(30);
 const GSSAPI_AUTH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -195,8 +198,18 @@ pub enum SshTransportError {
     DnsResolution { address: String, message: String },
     #[error("SSH connection timed out")]
     Timeout,
+    #[error("Sample output exceeded the size limit")]
+    SampleOutputLimit { channel_reusable: bool },
+    #[error("No verified SSH command channel is available")]
+    CommandChannelUnavailable,
+    #[error("The server rejected the command request")]
+    CommandRejected,
+    #[error("The command may have executed, but its result could not be confirmed")]
+    CommandOutcomeUnknown,
     #[error("SSH connection failed: {0}")]
     ConnectionFailed(String),
+    #[error("SSH connection failed: {0}")]
+    Protocol(#[source] russh::Error),
     #[error(
         "SSH algorithm negotiation failed: no common {kind} algorithm. Client offered: {client_algorithms:?}; server offered: {server_algorithms:?}"
     )]
@@ -234,8 +247,13 @@ pub enum SshTransportError {
     Channel(String),
 }
 
+pub struct ManagedKeyMaterial {
+    pub private_key: Zeroizing<String>,
+    pub certificate: Option<String>,
+}
+
 pub type ManagedKeyResolver =
-    Arc<dyn Fn(&str) -> Result<Zeroizing<String>, SshTransportError> + Send + Sync>;
+    Arc<dyn Fn(&str) -> Result<ManagedKeyMaterial, SshTransportError> + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SshAlgorithmKind {
@@ -271,7 +289,7 @@ impl From<russh::Error> for SshTransportError {
                     server_algorithms: theirs,
                 }
             }
-            error => Self::ConnectionFailed(error.to_string()),
+            error => Self::Protocol(error),
         }
     }
 }
@@ -279,6 +297,7 @@ impl From<russh::Error> for SshTransportError {
 impl SshTransportError {
     pub(crate) fn with_context(self, context: impl Into<String>) -> Self {
         match self {
+            Self::Protocol(error) => Self::ConnectionFailed(format!("{}: {error}", context.into())),
             Self::ConnectionFailed(message) => {
                 Self::ConnectionFailed(format!("{}: {message}", context.into()))
             }
@@ -422,6 +441,34 @@ pub struct KeyboardInteractivePromptRequest {
 
 pub type KeyboardInteractiveResponses = Zeroizing<Vec<String>>;
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct SshPasswordPrompt {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+}
+
+impl SshPasswordPrompt {
+    pub fn challenge(&self) -> KeyboardInteractivePromptRequest {
+        KeyboardInteractivePromptRequest {
+            flow_id: uuid::Uuid::new_v4().to_string(),
+            name: format!("{}@{}:{}", self.username, self.host, self.port),
+            instructions: String::new(),
+            prompts: vec![KeyboardInteractivePrompt {
+                prompt: "ssh.form.password".into(),
+                echo: false,
+            }],
+            chained: false,
+        }
+    }
+}
+
+pub struct SshPasswordResponse {
+    pub password: Zeroizing<String>,
+    // The authentication attempt owns this callback and secret until full authentication succeeds.
+    pub on_authenticated: Option<Box<dyn FnOnce(Zeroizing<String>) + Send>>,
+}
+
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum SshPromptError {
     #[error("keyboard-interactive authentication cancelled")]
@@ -433,6 +480,43 @@ pub enum SshPromptError {
 }
 
 pub trait SshPromptHandler: Send + Sync {
+    fn security_key_provider(
+        &self,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<Arc<oxideterm_security_key::SecurityKeyProvider>, String>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async { Err(oxideterm_security_key::SecurityKeyError::Unavailable.to_string()) })
+    }
+
+    fn security_key_interaction(
+        &self,
+    ) -> Option<Arc<dyn oxideterm_security_key::SecurityKeyInteraction>> {
+        None
+    }
+    /// A successful login may bypass or replace configured credentials; persistence needs this distinction.
+    fn authentication_completed(&self, _configured_credentials_confirmed: bool) {}
+
+    fn password(
+        &self,
+        prompt: SshPasswordPrompt,
+    ) -> Pin<Box<dyn Future<Output = Result<SshPasswordResponse, SshPromptError>> + Send + '_>>
+    {
+        Box::pin(async move {
+            let mut responses = self.keyboard_interactive(prompt.challenge()).await?;
+            if responses.len() != 1 {
+                return Err(SshPromptError::Failed("Invalid password response".into()));
+            }
+            Ok(SshPasswordResponse {
+                password: Zeroizing::new(std::mem::take(&mut responses[0])),
+                on_authenticated: None,
+            })
+        })
+    }
+
     fn keyboard_interactive(
         &self,
         request: KeyboardInteractivePromptRequest,
@@ -442,11 +526,13 @@ pub trait SshPromptHandler: Send + Sync {
 }
 
 pub struct SshPtyHandle {
+    audit: Option<oxideterm_audit::AuditContext>,
     pub session_id: String,
     pub command_tx: mpsc::Sender<SshTransportCommand>,
     pub output_rx: SshOutputReceiver,
     auth_banners: AuthBannerSink,
     shell_started: Arc<AtomicBool>,
+    x11_status: Arc<parking_lot::Mutex<Option<X11ForwardingStatus>>>,
     ssh_connection: Option<SshConnectionHandle>,
     registry_release: Option<(SshConnectionRegistry, String, ConnectionConsumer)>,
 }
@@ -701,6 +787,54 @@ impl Drop for RegistryConsumerGuard {
 
 pub struct SshShellChannel {
     channel: Channel<client::Msg>,
+    with_pty: bool,
+}
+
+struct ShellSampleCapture<'a> {
+    output: Zeroizing<Vec<u8>>,
+    marker: &'a [u8],
+    marker_position: usize,
+    line_matches: bool,
+    limit: usize,
+    overflow: bool,
+}
+
+impl<'a> ShellSampleCapture<'a> {
+    fn new(marker: &'a str, limit: usize) -> Self {
+        Self {
+            output: Zeroizing::new(Vec::new()),
+            marker: marker.as_bytes(),
+            marker_position: 0,
+            line_matches: true,
+            limit,
+            overflow: false,
+        }
+    }
+
+    fn feed(&mut self, data: &[u8]) -> bool {
+        for &byte in data {
+            if self.output.len() < self.limit {
+                self.output.push(byte);
+            } else {
+                self.overflow = true;
+            }
+            if matches!(byte, b'\r' | b'\n') {
+                let done = self.line_matches && self.marker_position == self.marker.len();
+                self.marker_position = 0;
+                self.line_matches = true;
+                if done {
+                    return true;
+                }
+            } else if self.line_matches {
+                if self.marker.get(self.marker_position) == Some(&byte) {
+                    self.marker_position += 1;
+                } else {
+                    self.line_matches = false;
+                }
+            }
+        }
+        false
+    }
 }
 
 impl SshShellChannel {
@@ -711,28 +845,33 @@ impl SshShellChannel {
         timeout: Duration,
         max_output_size: usize,
     ) -> Result<String, SshTransportError> {
+        // PTY gateways consume terminal Enter (CR), while pipe shells consume LF.
+        let input: std::borrow::Cow<'_, str> = if self.with_pty {
+            std::borrow::Cow::Owned(command.replace("\r\n", "\n").replace('\n', "\r"))
+        } else {
+            std::borrow::Cow::Borrowed(command)
+        };
         self.channel
-            .data(command.as_bytes())
+            .data(input.as_bytes())
             .await
             .map_err(|error| SshTransportError::Channel(error.to_string()))?;
 
-        let mut output = Vec::new();
-        tokio::time::timeout(timeout, async {
+        let mut capture = ShellSampleCapture::new(end_marker, max_output_size);
+        let result = tokio::time::timeout(timeout, async {
             loop {
                 match self.channel.wait().await {
                     Some(ChannelMsg::Data { data }) => {
-                        output.extend_from_slice(&data);
-                        if output.len() > max_output_size {
-                            output.truncate(max_output_size);
-                            break;
-                        }
-                        if let Ok(text) = std::str::from_utf8(&output)
-                            && text.contains(end_marker)
-                        {
+                        // Continue draining after overflow so this persistent shell stays framed.
+                        if capture.feed(&data) {
                             break;
                         }
                     }
                     Some(ChannelMsg::ExtendedData { .. }) => {}
+                    Some(ChannelMsg::Failure) => {
+                        return Err(SshTransportError::Channel(
+                            "persistent shell request rejected".to_string(),
+                        ));
+                    }
                     Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) => {
                         return Err(SshTransportError::Channel(
                             "persistent shell channel closed".to_string(),
@@ -749,11 +888,32 @@ impl SshShellChannel {
             Ok(())
         })
         .await
-        .map_err(|_| SshTransportError::Timeout)??;
+        .map_err(|_| SshTransportError::Timeout)
+        .and_then(|result| result);
 
-        String::from_utf8(output).map_err(|error| {
-            SshTransportError::Channel(format!("remote shell output was not UTF-8: {error}"))
-        })
+        if result.is_err() && capture.overflow {
+            // Only retire the sampling channel, never the shared SSH connection.
+            let _ = tokio::time::timeout(timeout, self.channel.close()).await;
+        }
+        if capture.overflow {
+            return Err(SshTransportError::SampleOutputLimit {
+                channel_reusable: result.is_ok(),
+            });
+        }
+        result?;
+
+        String::from_utf8(std::mem::take(&mut *capture.output))
+            .map(|output| {
+                if self.with_pty {
+                    // Keep terminal Enter/echo framing out of the line-based metrics parser.
+                    output.replace("\r\n", "\n").replace('\r', "\n")
+                } else {
+                    output
+                }
+            })
+            .map_err(|error| {
+                SshTransportError::Channel(format!("remote shell output was not UTF-8: {error}"))
+            })
     }
 
     pub async fn close(&mut self) -> Result<(), SshTransportError> {
@@ -765,6 +925,14 @@ impl SshShellChannel {
 }
 
 impl SshPtyHandle {
+    pub fn take_x11_forwarding_status(&self) -> Option<X11ForwardingStatus> {
+        self.x11_status.lock().take()
+    }
+
+    pub fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        self.audit.clone()
+    }
+
     pub fn shell_started(&self) -> bool {
         self.shell_started.load(Ordering::Acquire)
     }
@@ -788,18 +956,27 @@ impl Drop for SshPtyHandle {
 
 #[derive(Clone)]
 pub struct SshTransportClient {
+    audit: Option<oxideterm_audit::AuditContext>,
     config: SshConfig,
     prompt_handler: Option<Arc<dyn SshPromptHandler>>,
     managed_key_resolver: Option<ManagedKeyResolver>,
     connection_progress: Option<ConnectionProgressReporter>,
 }
 
+mod command;
+pub use command::{SshCommandChannel, SshCommandExecution};
+
+mod latency;
+pub use latency::{SSH_LATENCY_TIMEOUT, SshLatencyMonitor, SshLatencySnapshot};
+
 include!("transport/connection.rs");
 include!("transport/signers.rs");
+include!("transport/security_key.rs");
 include!("transport/output.rs");
 include!("transport/x11.rs");
 include!("transport/client.rs");
 include!("transport/handler.rs");
+include!("transport/auth_audit.rs");
 include!("transport/auth.rs");
 include!("transport/paths.rs");
 include!("transport/proxy_command.rs");
@@ -808,6 +985,32 @@ include!("transport/proxy_command.rs");
 mod transport_lost_tests {
     use super::{RegistryConsumerGuard, SshTransportClient, ssh_channel_error_is_transport_lost};
     use crate::{ConnectionConsumer, SshConfig, SshConnectionRegistry};
+
+    #[test]
+    fn disconnect_diagnostics_preserve_protocol_details_without_remote_text() {
+        for (source, expected) in [
+            (
+                russh::Error::SshEncoding(ssh_encoding::Error::TrailingData { remaining: 4 }),
+                "encoding: unexpected trailing data at end of message (4 bytes)",
+            ),
+            (
+                russh::Error::IO(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "synthetic-password=do-not-log",
+                )),
+                "io: ConnectionReset, os_code=None",
+            ),
+            (
+                russh::Error::InvalidConfig("synthetic-token=do-not-log".into()),
+                "invalid_configuration",
+            ),
+        ] {
+            let super::SshTransportError::Protocol(source) = source.into() else {
+                panic!("disconnect diagnostics lost the typed protocol error");
+            };
+            assert_eq!(super::ssh_protocol_diagnostic(&source), expected);
+        }
+    }
 
     #[test]
     fn channel_error_classifier_matches_idle_closed_transport() {

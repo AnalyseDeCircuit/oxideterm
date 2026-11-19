@@ -23,10 +23,11 @@ use crate::{
     write_guard::{self, WriteGuardPlan},
 };
 
+mod batch;
 mod spec;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use spec::{connection_request_from_spec, connection_spec_from_direct_args, read_connection_spec};
 
@@ -117,6 +118,7 @@ pub fn run(command: ConnectionsCommand) -> CliResult<i32> {
         ConnectionsAction::Diff(args) => diff_connections_snapshot(args),
         ConnectionsAction::Validate(args) => connections_validate::run(args),
         ConnectionsAction::Create(args) => create_connection(args),
+        ConnectionsAction::BatchCreate(args) => batch::batch_create(args),
         ConnectionsAction::Edit(args) => edit_connection(args),
         ConnectionsAction::Delete(args) => delete_connection(args.query, args.write),
         ConnectionsAction::Rename(args) => rename_connection(args.query, args.name, args.write),
@@ -161,7 +163,8 @@ fn open_connection(args: ConnectionOpenArgs) -> CliResult<i32> {
 
 fn create_connection(args: ConnectionCreateArgs) -> CliResult<i32> {
     let spec = read_connection_input(args.spec_path, args.direct, args.write.json)?;
-    let request = connection_request_from_spec(spec, None, args.write.json)?;
+    let store = load_connection_store(args.write.json)?;
+    let request = connection_request_from_spec(spec, None, &store, args.write.json)?;
     let connection_name = request.name.clone();
     let change = ConnectionsChange {
         action: "create",
@@ -194,8 +197,16 @@ fn edit_connection(args: ConnectionEditArgs) -> CliResult<i32> {
             args.write.json,
         )
     })?;
-    let request = connection_request_from_spec(spec, Some(&existing), args.write.json)?;
+    let request = connection_request_from_spec(spec, Some(&existing), &store, args.write.json)?;
     let mut changes = Vec::new();
+    if existing.options.totp_credential_id != request.totp_credential_id {
+        changes.push(ConnectionsChange {
+            action: "editTotpCredential",
+            target: connection.id.clone(),
+            before: existing.options.totp_credential_id.clone(),
+            after: request.totp_credential_id.clone(),
+        });
+    }
     push_connection_field_change(
         &mut changes,
         &connection.id,
@@ -506,6 +517,28 @@ fn connections_snapshot_changes(snapshot: &SavedConnectionsSyncSnapshot) -> Vec<
                 .as_ref()
                 .map(|connection| connection.name.clone()),
         })
+        .chain(
+            snapshot
+                .plugin_profiles
+                .iter()
+                .map(|profile| ConnectionsChange {
+                    action: "snapshotUpsert",
+                    target: profile.id.clone(),
+                    before: None,
+                    after: Some(profile.name.clone()),
+                }),
+        )
+        .chain(
+            snapshot
+                .plugin_tombstones
+                .iter()
+                .map(|profile| ConnectionsChange {
+                    action: "snapshotDelete",
+                    target: profile.id.clone(),
+                    before: None,
+                    after: None,
+                }),
+        )
         .collect()
 }
 

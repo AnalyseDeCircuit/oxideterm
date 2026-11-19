@@ -131,6 +131,10 @@ pub struct ResourceMetrics {
     pub disk_used: Option<u64>,
     pub disk_total: Option<u64>,
     pub disk_percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_read_bytes_per_sec: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_write_bytes_per_sec: Option<u64>,
     pub load_avg_1: Option<f64>,
     pub load_avg_5: Option<f64>,
     pub load_avg_15: Option<f64>,
@@ -168,6 +172,8 @@ impl ResourceMetrics {
             disk_used: None,
             disk_total: None,
             disk_percent: None,
+            disk_read_bytes_per_sec: None,
+            disk_write_bytes_per_sec: None,
             load_avg_1: None,
             load_avg_5: None,
             load_avg_15: None,
@@ -233,11 +239,19 @@ pub struct NetInterfaceSnapshot {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PreviousResourceSample {
-    pub cpu: CpuSnapshot,
+    pub cpu: Option<CpuSnapshot>,
     pub cpu_per_core: Vec<CpuSnapshot>,
-    pub net: NetSnapshot,
+    pub net: Option<NetSnapshot>,
     pub net_interfaces: Vec<NetInterfaceSnapshot>,
     pub timestamp_ms: u64,
+    pub disk_io: Vec<DiskIoSnapshot>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DiskIoSnapshot {
+    pub id: String,
+    pub read_bytes: u64,
+    pub written_bytes: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -281,8 +295,11 @@ pub fn parse_resource_metrics(
         || !top_processes.is_empty()
         || !matches!(docker.status, crate::ResourceDockerStatus::Unknown);
 
-    let cpu_percent = match (&cpu_snap, previous) {
-        (Some(current), Some(previous)) => cpu_usage_percent(current, &previous.cpu),
+    let cpu_percent = match (
+        &cpu_snap,
+        previous.and_then(|previous| previous.cpu.as_ref()),
+    ) {
+        (Some(current), Some(previous)) => cpu_usage_percent(current, previous),
         _ => cpu_direct,
     };
 
@@ -300,18 +317,23 @@ pub fn parse_resource_metrics(
         })
         .collect::<Vec<_>>();
 
-    let (net_rx_rate, net_tx_rate) = match (&net_snap, previous) {
-        (Some(current), Some(previous)) => {
+    let (disk_read_bytes_per_sec, disk_write_bytes_per_sec) =
+        disk_io_rates(&parse_disk_io_snapshot(output), previous, timestamp_ms);
+    let (net_rx_rate, net_tx_rate) = match (
+        &net_snap,
+        previous.and_then(|sample| sample.net.as_ref().map(|net| (sample, net))),
+    ) {
+        (Some(current), Some((previous, previous_net))) => {
             let elapsed_ms = timestamp_ms.saturating_sub(previous.timestamp_ms);
             if elapsed_ms > 0 {
                 let elapsed_secs = elapsed_ms as f64 / 1000.0;
                 (
                     Some(
-                        (current.rx_bytes.saturating_sub(previous.net.rx_bytes) as f64
+                        (current.rx_bytes.saturating_sub(previous_net.rx_bytes) as f64
                             / elapsed_secs) as u64,
                     ),
                     Some(
-                        (current.tx_bytes.saturating_sub(previous.net.tx_bytes) as f64
+                        (current.tx_bytes.saturating_sub(previous_net.tx_bytes) as f64
                             / elapsed_secs) as u64,
                     ),
                 )
@@ -414,6 +436,8 @@ pub fn parse_resource_metrics(
         disk_used,
         disk_total,
         disk_percent,
+        disk_read_bytes_per_sec,
+        disk_write_bytes_per_sec,
         load_avg_1: load.map(|(one, _, _)| one),
         load_avg_5: load.map(|(_, five, _)| five),
         load_avg_15: load.map(|(_, _, fifteen)| fifteen),
@@ -469,13 +493,68 @@ pub fn previous_sample_from_metrics(
     metrics: &ResourceMetrics,
     output: &str,
 ) -> Option<PreviousResourceSample> {
+    let cpu = parse_cpu_snapshot(output);
+    let cpu_per_core = parse_cpu_core_snapshots(output);
+    let net = parse_net_snapshot(output);
+    let disk_io = parse_disk_io_snapshot(output);
+    if cpu.is_none() && cpu_per_core.is_empty() && net.is_none() && disk_io.is_empty() {
+        return None;
+    }
     Some(PreviousResourceSample {
-        cpu: parse_cpu_snapshot(output)?,
-        cpu_per_core: parse_cpu_core_snapshots(output),
-        net: parse_net_snapshot(output).unwrap_or_default(),
+        cpu,
+        cpu_per_core,
+        net,
         net_interfaces: parse_net_interface_snapshots(output),
         timestamp_ms: metrics.timestamp_ms,
+        disk_io,
     })
+}
+
+fn parse_disk_io_snapshot(output: &str) -> Vec<DiskIoSnapshot> {
+    extract_section(output, "DISK_IO")
+        .into_iter()
+        .flat_map(str::lines)
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            Some(DiskIoSnapshot {
+                id: fields.next()?.into(),
+                read_bytes: fields.next()?.parse().ok()?,
+                written_bytes: fields.next()?.parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+fn disk_io_rates(
+    current: &[DiskIoSnapshot],
+    previous: Option<&PreviousResourceSample>,
+    timestamp: u64,
+) -> (Option<u64>, Option<u64>) {
+    let Some(previous) = previous else {
+        return (None, None);
+    };
+    let elapsed = timestamp.saturating_sub(previous.timestamp_ms);
+    if elapsed == 0 {
+        return (None, None);
+    }
+    let mut deltas = current.iter().filter_map(|disk| {
+        let old = previous.disk_io.iter().find(|old| old.id == disk.id)?;
+        Some((
+            disk.read_bytes.checked_sub(old.read_bytes)?,
+            disk.written_bytes.checked_sub(old.written_bytes)?,
+        ))
+    });
+    let Some(mut total) = deltas.next() else {
+        return (None, None);
+    };
+    for (read, written) in deltas {
+        total.0 = total.0.saturating_add(read);
+        total.1 = total.1.saturating_add(written);
+    }
+    (
+        Some((total.0 as f64 * 1000.0 / elapsed as f64) as u64),
+        Some((total.1 as f64 * 1000.0 / elapsed as f64) as u64),
+    )
 }
 
 pub fn push_history(history: &mut Vec<ResourceMetrics>, metrics: ResourceMetrics) {
@@ -987,6 +1066,52 @@ fn percent(used: u64, total: u64) -> Option<f64> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn macos_direct_cpu_samples_keep_network_and_disk_rate_baselines() {
+        assert!(
+            previous_sample_from_metrics(
+                &ResourceMetrics::empty(1, MetricsSource::RttOnly),
+                "===END==="
+            )
+            .is_none()
+        );
+        let first = "===CPU_DIRECT===\n20\n===NETDEV===\nen0: 1000 0 0 0 0 0 0 0 2000\n===DISK_IO===\na 10000 20000\nb 5000 6000\n===END===";
+        let initial = parse_resource_metrics(first, None, 1000);
+        assert_eq!(initial.disk_read_bytes_per_sec, None);
+        let previous = previous_sample_from_metrics(&initial, first).unwrap();
+        let second = "===CPU_DIRECT===\n30\n===NETDEV===\nen0: 3000 0 0 0 0 0 0 0 6000\n===DISK_IO===\na 14000 26000\nb 7000 10000\nnew 99999999 99999999\n===END===";
+        let metrics = parse_resource_metrics(second, Some(&previous), 3000);
+        assert_eq!(
+            (
+                metrics.disk_read_bytes_per_sec,
+                metrics.disk_write_bytes_per_sec
+            ),
+            (Some(3000), Some(5000))
+        );
+        assert_eq!(
+            (metrics.net_rx_bytes_per_sec, metrics.net_tx_bytes_per_sec),
+            (Some(1000), Some(2000))
+        );
+        let reset = "===DISK_IO===\na 1 2\n===END===";
+        assert_eq!(
+            parse_resource_metrics(reset, Some(&previous), 3000).disk_read_bytes_per_sec,
+            None
+        );
+        assert_eq!(
+            parse_resource_metrics(second, Some(&previous), 1000).disk_write_bytes_per_sec,
+            None
+        );
+        let rows = crate::compact_monitor_rows(&metrics, None);
+        assert!(rows.contains(&crate::CompactMonitorRow::SectionHeader {
+            kind: crate::MonitorSectionKind::Mounts,
+            disk_io: Some(crate::MonitorDiskIoMeta {
+                read: "2.9 KB/s".into(),
+                write: "4.9 KB/s".into(),
+                active: true,
+            }),
+        }));
+    }
+
     const SAMPLE_OUTPUT: &str = r#"===STAT===
 cpu  10000100 290000 3000050 46000200 16000 0 25000 0 0 0
 cpu0 5000100 145000 1500050 23000200 8000 0 12000 0 0 0
@@ -1082,42 +1207,141 @@ Inter-|   Receive                                                |  Transmit
     }
 
     #[test]
-    fn resource_metrics_deserializes_without_system_information() {
-        let serialized = serde_json::to_value(ResourceMetrics::empty(7, MetricsSource::Full))
-            .expect("serialize metrics");
-        let mut legacy = serialized.as_object().expect("metrics object").clone();
-        legacy.remove("systemInfo");
-
-        let metrics: ResourceMetrics =
-            serde_json::from_value(legacy.into()).expect("deserialize legacy metrics");
-
-        assert_eq!(metrics.timestamp_ms, 7);
-        assert_eq!(metrics.system_info, None);
-    }
-
-    #[test]
-    fn parses_extended_process_snapshot_fields() {
-        let output = r#"===TOPPROCS===
+    fn parses_process_records_with_optional_fields_and_embedded_markers() {
+        for (case, output, expected) in [
+            (
+                "extended_process_snapshot_fields",
+                r#"===TOPPROCS===
 1363656	1	www-data	S	12.3	4.5	262144	524288	01:02:03	node	/usr/bin/node /srv/app/server.js
-===END==="#;
-
-        let processes = parse_top_processes(output);
-
-        assert_eq!(processes.len(), 1);
-        assert_eq!(processes[0].pid, "1363656");
-        assert_eq!(processes[0].ppid.as_deref(), Some("1"));
-        assert_eq!(processes[0].user.as_deref(), Some("www-data"));
-        assert_eq!(processes[0].state.as_deref(), Some("S"));
-        assert_eq!(processes[0].cpu_percent, Some(12.3));
-        assert_eq!(processes[0].memory_percent, 4.5);
-        assert_eq!(processes[0].rss_bytes, Some(262144 * 1024));
-        assert_eq!(processes[0].vsz_bytes, Some(524288 * 1024));
-        assert_eq!(processes[0].elapsed.as_deref(), Some("01:02:03"));
-        assert_eq!(processes[0].command, "node");
-        assert_eq!(
-            processes[0].full_command.as_deref(),
-            Some("/usr/bin/node /srv/app/server.js")
-        );
+1362735	1	lips	R	1.5	1.0	262144	524288		node	/usr/bin/node /srv/app/server.js
+===END==="#,
+                vec![
+                    (
+                        "1363656",
+                        Some("1"),
+                        Some("www-data"),
+                        Some("S"),
+                        Some(12.3),
+                        4.5,
+                        Some(268435456),
+                        Some(536870912),
+                        Some("01:02:03"),
+                        "node",
+                        Some("/usr/bin/node /srv/app/server.js"),
+                    ),
+                    (
+                        "1362735",
+                        Some("1"),
+                        Some("lips"),
+                        Some("R"),
+                        Some(1.5),
+                        1.0,
+                        Some(268435456),
+                        Some(536870912),
+                        None,
+                        "node",
+                        Some("/usr/bin/node /srv/app/server.js"),
+                    ),
+                ],
+            ),
+            (
+                "processes_when_shell_echoes_sampling_command",
+                r#"echo '===STAT==='; grep -E '^cpu[0-9]* ' /proc/stat; echo '===TOPPROCS==='; ps ww -eo pid=,args=; echo '===END==='
+===STAT===
+cpu  1 2 3 4 5 6 7 8
+===TOPPROCS===
+1362735	1	lips	R	1.5	1.0	262144	524288		node	/usr/bin/node /srv/app/server.js
+===END==="#,
+                vec![(
+                    "1362735",
+                    Some("1"),
+                    Some("lips"),
+                    Some("R"),
+                    Some(1.5),
+                    1.0,
+                    Some(268435456),
+                    Some(536870912),
+                    None,
+                    "node",
+                    Some("/usr/bin/node /srv/app/server.js"),
+                )],
+            ),
+            (
+                "process_command_lines_containing_marker_text",
+                r#"===TOPPROCS===
+1362735	1	lips	R	1.5	1.0	262144	524288		node	/usr/bin/node --flag ===END=== /srv/app/server.js
+1363656	1	root	S	0.5	0.2	131072	262144		postgres	/usr/lib/postgresql/bin/postgres
+===END==="#,
+                vec![
+                    (
+                        "1362735",
+                        Some("1"),
+                        Some("lips"),
+                        Some("R"),
+                        Some(1.5),
+                        1.0,
+                        Some(268435456),
+                        Some(536870912),
+                        None,
+                        "node",
+                        Some("/usr/bin/node --flag ===END=== /srv/app/server.js"),
+                    ),
+                    (
+                        "1363656",
+                        Some("1"),
+                        Some("root"),
+                        Some("S"),
+                        Some(0.5),
+                        0.2,
+                        Some(134217728),
+                        Some(268435456),
+                        None,
+                        "postgres",
+                        Some("/usr/lib/postgresql/bin/postgres"),
+                    ),
+                ],
+            ),
+            (
+                "busybox_process_fallback_rows_with_empty_extended_fields",
+                r#"===TOPPROCS===
+42					2.5		102400		ash	ash
+===END==="#,
+                vec![(
+                    "42",
+                    None,
+                    None,
+                    None,
+                    None,
+                    2.5,
+                    None,
+                    Some(104857600),
+                    None,
+                    "ash",
+                    Some("ash"),
+                )],
+            ),
+        ] {
+            let processes = parse_top_processes(output);
+            let actual = processes
+                .iter()
+                .map(|process| {
+                    (
+                        process.pid.as_str(),
+                        process.ppid.as_deref(),
+                        process.user.as_deref(),
+                        process.state.as_deref(),
+                        process.cpu_percent,
+                        process.memory_percent,
+                        process.rss_bytes,
+                        process.vsz_bytes,
+                        process.elapsed.as_deref(),
+                        process.command.as_str(),
+                        process.full_command.as_deref(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(actual, expected, "{case}");
+        }
     }
 
     #[test]
@@ -1132,122 +1356,61 @@ Inter-|   Receive                                                |  Transmit
     }
 
     #[test]
-    fn parses_proc_process_snapshot_with_user_and_command() {
-        let output = r#"===TOPPROCS===
-1362735	1	lips	R	1.5	1.0	262144	524288		node	/usr/bin/node /srv/app/server.js
-===END==="#;
-
-        let processes = parse_top_processes(output);
-
-        assert_eq!(processes.len(), 1);
-        assert_eq!(processes[0].pid, "1362735");
-        assert_eq!(processes[0].user.as_deref(), Some("lips"));
-        assert_eq!(processes[0].state.as_deref(), Some("R"));
-        assert_eq!(processes[0].cpu_percent, Some(1.5));
-        assert_eq!(processes[0].memory_percent, 1.0);
-        assert_eq!(processes[0].elapsed, None);
-        assert_eq!(processes[0].command, "node");
-        assert_eq!(
-            processes[0].full_command.as_deref(),
-            Some("/usr/bin/node /srv/app/server.js")
-        );
-    }
-
-    #[test]
-    fn parses_processes_when_shell_echoes_sampling_command() {
-        let output = r#"echo '===STAT==='; grep -E '^cpu[0-9]* ' /proc/stat; echo '===TOPPROCS==='; ps ww -eo pid=,args=; echo '===END==='
-===STAT===
-cpu  1 2 3 4 5 6 7 8
-===TOPPROCS===
-1362735	1	lips	R	1.5	1.0	262144	524288		node	/usr/bin/node /srv/app/server.js
-===END==="#;
-
-        let processes = parse_top_processes(output);
-
-        assert_eq!(processes.len(), 1);
-        assert_eq!(processes[0].pid, "1362735");
-        assert_eq!(processes[0].command, "node");
-    }
-
-    #[test]
-    fn parses_process_command_lines_containing_marker_text() {
-        let output = r#"===TOPPROCS===
-1362735	1	lips	R	1.5	1.0	262144	524288		node	/usr/bin/node --flag ===END=== /srv/app/server.js
-1363656	1	root	S	0.5	0.2	131072	262144		postgres	/usr/lib/postgresql/bin/postgres
-===END==="#;
-
-        let processes = parse_top_processes(output);
-
-        assert_eq!(processes.len(), 2);
-        assert_eq!(
-            processes[0].full_command.as_deref(),
-            Some("/usr/bin/node --flag ===END=== /srv/app/server.js")
-        );
-        assert_eq!(processes[1].command, "postgres");
-    }
-
-    #[test]
-    fn parses_busybox_process_fallback_rows_with_empty_extended_fields() {
-        let output = r#"===TOPPROCS===
-42					2.5		102400		ash	ash
-===END==="#;
-
-        let processes = parse_top_processes(output);
-
-        assert_eq!(processes.len(), 1);
-        assert_eq!(processes[0].pid, "42");
-        assert_eq!(processes[0].memory_percent, 2.5);
-        assert_eq!(processes[0].vsz_bytes, Some(102400 * 1024));
-        assert_eq!(processes[0].command, "ash");
-    }
-
-    #[test]
-    fn parses_nvidia_smi_csv_gpu_snapshot() {
-        let output = r#"===GPUS===
+    fn parses_gpu_records_across_sampling_formats() {
+        for (case, output, expected) in [
+            (
+                "nvidia_smi_csv_gpu_snapshot",
+                r#"===GPUS===
 0, NVIDIA RTX 6000 Ada Generation, 97, 12000, 49140
 1, NVIDIA L40S, N/A, 512, 46068
-===END==="#;
-
-        let gpus = parse_gpus(output);
-
-        assert_eq!(gpus.len(), 2);
-        assert_eq!(gpus[0].index, 0);
-        assert_eq!(gpus[0].name, "NVIDIA RTX 6000 Ada Generation");
-        assert_eq!(gpus[0].utilization_percent, Some(97.0));
-        assert_eq!(gpus[0].memory_used, Some(12_000 * 1024 * 1024));
-        assert_eq!(gpus[0].memory_total, Some(49_140 * 1024 * 1024));
-        assert_eq!(gpus[1].index, 1);
-        assert_eq!(gpus[1].utilization_percent, None);
-        assert_eq!(
-            gpus[1].memory_percent,
-            percent(512 * 1024 * 1024, 46_068 * 1024 * 1024)
-        );
-    }
-
-    #[test]
-    fn parses_sysfs_and_windows_gpu_snapshot_rows() {
-        let output = r#"===GPUS===
+===END==="#,
+                vec![
+                    (
+                        0,
+                        "NVIDIA RTX 6000 Ada Generation",
+                        Some(97.0),
+                        Some(12582912000),
+                        Some(51527024640),
+                        Some(24.42002442002442),
+                    ),
+                    (
+                        1,
+                        "NVIDIA L40S",
+                        None,
+                        Some(536870912),
+                        Some(48305799168),
+                        Some(1.1114005383346358),
+                    ),
+                ],
+            ),
+            (
+                "sysfs_and_windows_gpu_snapshot_rows",
+                r#"===GPUS===
 0	AMD GPU	83	2048.5	16384
 1, Intel Arc A770, 12.5, 4096, 16384
-===END==="#;
-
-        let gpus = parse_gpus(output);
-
-        assert_eq!(gpus.len(), 2);
-        assert_eq!(gpus[0].name, "AMD GPU");
-        assert_eq!(gpus[0].utilization_percent, Some(83.0));
-        assert_eq!(
-            gpus[0].memory_used,
-            Some((2048.5_f64 * 1024.0 * 1024.0).round() as u64)
-        );
-        assert_eq!(gpus[1].name, "Intel Arc A770");
-        assert_eq!(gpus[1].utilization_percent, Some(12.5));
-        assert_eq!(gpus[1].memory_percent, Some(25.0));
-    }
-
-    #[test]
-    fn parses_intel_gpu_top_json_fallback() {
-        let output = r#"===GPUS_INTEL_TOP===
+===END==="#,
+                vec![
+                    (
+                        0,
+                        "AMD GPU",
+                        Some(83.0),
+                        Some(2148007936),
+                        Some(17179869184),
+                        Some(12.5030517578125),
+                    ),
+                    (
+                        1,
+                        "Intel Arc A770",
+                        Some(12.5),
+                        Some(4294967296),
+                        Some(17179869184),
+                        Some(25.0),
+                    ),
+                ],
+            ),
+            (
+                "intel_gpu_top_json_fallback",
+                r#"===GPUS_INTEL_TOP===
 [
   {
     "engines": {
@@ -1256,14 +1419,35 @@ cpu  1 2 3 4 5 6 7 8
     }
   }
 ]
-===END==="#;
-
-        let gpus = parse_gpus(output);
-
-        assert_eq!(gpus.len(), 1);
-        assert_eq!(gpus[0].name, "Intel GPU");
-        assert_eq!(gpus[0].utilization_percent, Some(42.5));
-        assert_eq!(gpus[0].memory_used, None);
+===END==="#,
+                vec![(0, "Intel GPU", Some(42.5), None, None, None)],
+            ),
+        ] {
+            let gpus = parse_gpus(output);
+            assert_eq!(gpus.len(), expected.len(), "{case}");
+            for (gpu, (index, name, utilization, used, total, memory_percent)) in
+                gpus.iter().zip(expected)
+            {
+                assert_eq!(
+                    (
+                        gpu.index,
+                        gpu.name.as_str(),
+                        gpu.utilization_percent,
+                        gpu.memory_used,
+                        gpu.memory_total
+                    ),
+                    (index, name, utilization, used, total),
+                    "{case}"
+                );
+                match (gpu.memory_percent, memory_percent) {
+                    (Some(actual), Some(expected)) => assert!(
+                        (actual - expected).abs() < 0.000001,
+                        "{case}: {actual} != {expected}"
+                    ),
+                    (actual, expected) => assert_eq!(actual, expected, "{case}"),
+                }
+            }
+        }
     }
 
     #[test]

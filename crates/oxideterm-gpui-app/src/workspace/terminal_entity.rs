@@ -39,9 +39,7 @@ enum TerminalGitProbeDelivery {
 #[derive(Default)]
 /// Keeps broadcast selection semantics together so stale targets cannot widen a command.
 struct TerminalBroadcastState {
-    enabled: bool,
-    // Named groups resolve to a runtime snapshot so membership never owns connection startup.
-    targets: HashSet<PaneId>,
+    groups: super::terminal_sync_groups::TerminalSyncGroups,
     selected_group_id: Option<uuid::Uuid>,
     group_editor: Option<TerminalBroadcastGroupEditor>,
     menu_open: bool,
@@ -80,6 +78,7 @@ pub(in crate::workspace) struct WorkspaceTerminalEntity {
     pub(super) cwd_tx: delivery::ActiveDeliverySender<terminal_cwd::TerminalCwdDelivery>,
     pub(super) cwd_rx: std::sync::mpsc::Receiver<terminal_cwd::TerminalCwdDelivery>,
     pub(super) cwd_picker: terminal_cwd::TerminalCwdPickerState,
+    pub(super) last_ssh_terminal_panes: HashMap<NodeId, PaneId>,
     pub(super) cast_player: Option<terminal_cast::TerminalCastPlayerState>,
     pub(super) cast_seek_dragging: bool,
     pub(super) cast_tick_generation: u64,
@@ -159,6 +158,7 @@ impl WorkspaceTerminalEntity {
             cwd_tx,
             cwd_rx,
             cwd_picker: terminal_cwd::TerminalCwdPickerState::default(),
+            last_ssh_terminal_panes: HashMap::new(),
             cast_player: None,
             cast_seek_dragging: false,
             cast_tick_generation: 0,
@@ -172,7 +172,9 @@ impl WorkspaceTerminalEntity {
     }
 
     pub(in crate::workspace) fn broadcast_enabled(&self) -> bool {
-        self.broadcast.enabled
+        self.broadcast
+            .groups
+            .enabled(self.broadcast.selected_group_id)
     }
 
     pub(in crate::workspace) fn broadcast_menu_open(&self) -> bool {
@@ -183,12 +185,16 @@ impl WorkspaceTerminalEntity {
         self.cast_player.is_some()
     }
 
-    pub(in crate::workspace) fn broadcast_targets_empty(&self) -> bool {
-        self.broadcast.targets.is_empty()
+    pub(in crate::workspace) fn sync_groups(
+        &self,
+    ) -> &super::terminal_sync_groups::TerminalSyncGroups {
+        &self.broadcast.groups
     }
 
-    pub(in crate::workspace) fn broadcast_target_selected(&self, pane_id: PaneId) -> bool {
-        self.broadcast.targets.contains(&pane_id)
+    pub(in crate::workspace) fn sync_groups_mut(
+        &mut self,
+    ) -> &mut super::terminal_sync_groups::TerminalSyncGroups {
+        &mut self.broadcast.groups
     }
 
     pub(in crate::workspace) fn selected_broadcast_group_id(&self) -> Option<uuid::Uuid> {
@@ -241,12 +247,9 @@ impl WorkspaceTerminalEntity {
     }
 
     pub(in crate::workspace) fn toggle_broadcast(&mut self) {
-        self.broadcast.enabled = if self.broadcast.enabled {
-            false
-        } else {
-            self.broadcast.selected_group_id.is_none() || !self.broadcast.targets.is_empty()
-        };
-        self.broadcast.menu_open = false;
+        self.broadcast
+            .groups
+            .toggle_enabled(self.broadcast.selected_group_id);
     }
 
     pub(in crate::workspace) fn select_broadcast_group(
@@ -254,30 +257,14 @@ impl WorkspaceTerminalEntity {
         group_id: uuid::Uuid,
         targets: &[PaneId],
     ) {
+        self.broadcast.groups.initialize(Some(group_id), targets);
         self.broadcast.selected_group_id = Some(group_id);
-        self.broadcast.targets.clear();
-        self.broadcast.targets.extend(targets.iter().copied());
-        self.broadcast.enabled = !self.broadcast.targets.is_empty();
     }
 
     pub(in crate::workspace) fn clear_selected_broadcast_group(&mut self) {
+        // Selecting the temporary group does not stop any named group.
         self.broadcast.selected_group_id = None;
-        self.broadcast.targets.clear();
-        self.broadcast.enabled = false;
-    }
-
-    pub(in crate::workspace) fn refresh_selected_broadcast_group(
-        &mut self,
-        group_id: uuid::Uuid,
-        targets: &[PaneId],
-    ) {
-        if self.broadcast.selected_group_id != Some(group_id) {
-            return;
-        }
-        let was_enabled = self.broadcast.enabled;
-        self.broadcast.targets.clear();
-        self.broadcast.targets.extend(targets.iter().copied());
-        self.broadcast.enabled = was_enabled && !self.broadcast.targets.is_empty();
+        self.broadcast.groups.initialize(None, &[]);
     }
 
     pub(in crate::workspace) fn dismiss_broadcast_menu(&mut self) -> bool {
@@ -292,19 +279,17 @@ impl WorkspaceTerminalEntity {
     }
 
     pub(in crate::workspace) fn toggle_broadcast_target(&mut self, pane_id: PaneId) {
-        self.broadcast.selected_group_id = None;
-        if !self.broadcast.targets.remove(&pane_id) {
-            self.broadcast.targets.insert(pane_id);
+        let group = self.broadcast.selected_group_id;
+        if self
+            .broadcast
+            .groups
+            .member(pane_id)
+            .is_some_and(|member| member.group == group)
+        {
+            self.broadcast.groups.remove(pane_id);
+        } else {
+            self.broadcast.groups.add(group, pane_id);
         }
-        self.broadcast.enabled = !self.broadcast.targets.is_empty();
-        self.broadcast.menu_open = true;
-    }
-
-    pub(in crate::workspace) fn set_broadcast_targets(&mut self, targets: &[PaneId]) {
-        self.broadcast.selected_group_id = None;
-        self.broadcast.targets.clear();
-        self.broadcast.targets.extend(targets.iter().copied());
-        self.broadcast.enabled = !self.broadcast.targets.is_empty();
         self.broadcast.menu_open = true;
     }
 
@@ -312,32 +297,19 @@ impl WorkspaceTerminalEntity {
         &mut self,
         live_panes: &HashSet<PaneId>,
     ) {
-        self.broadcast
-            .targets
-            .retain(|pane_id| live_panes.contains(pane_id));
-        if self.broadcast.targets.is_empty() {
-            // An explicitly empty selection means "all" only while enabled.
-            // Disable after pruning so closed targets never widen the command.
-            self.broadcast.enabled = false;
-        }
+        self.broadcast.groups.retain_panes(live_panes);
     }
 
     pub(in crate::workspace) fn filter_broadcast_targets(
         &self,
+        source: PaneId,
         candidates: Vec<PaneId>,
     ) -> Vec<PaneId> {
-        if self.broadcast.targets.is_empty() {
-            if self.broadcast.selected_group_id.is_some() {
-                Vec::new()
-            } else {
-                candidates
-            }
-        } else {
-            candidates
-                .into_iter()
-                .filter(|pane_id| self.broadcast.targets.contains(pane_id))
-                .collect()
-        }
+        let targets: HashSet<_> = self.broadcast.groups.targets(source).into_iter().collect();
+        candidates
+            .into_iter()
+            .filter(|pane| targets.contains(pane))
+            .collect()
     }
 
     pub(in crate::workspace) fn project_snapshot(
@@ -831,7 +803,24 @@ impl WorkspaceTerminalEntity {
 }
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn remember_ssh_terminal_pane(&mut self, pane: PaneId, cx: &mut App) {
+        let Some(node) = self.session_id_for_pane(pane, cx).and_then(|session| {
+            self.workspace_runtime
+                .read(cx)
+                .ssh_terminal_node_id(session)
+        }) else {
+            return;
+        };
+        self.terminal.update(cx, |terminal, _cx| {
+            // Store only an identity; the file browser never retains a terminal or SSH node.
+            terminal.last_ssh_terminal_panes.insert(node, pane);
+        });
+    }
+
     pub(in crate::workspace) fn sync_active_terminal_metadata_context(&mut self, cx: &mut App) {
+        if let Some(pane) = self.active_pane_id(cx) {
+            self.remember_ssh_terminal_pane(pane, cx);
+        }
         let project_tasks_enabled = self.terminal_project_tasks_enabled();
         let git_key = self.active_terminal_git_key(cx);
         let project_key = project_tasks_enabled
@@ -870,6 +859,30 @@ pub(super) mod tests {
         _subscription: Subscription,
     }
 
+    fn record_terminal_events(
+        terminal: &Entity<WorkspaceTerminalEntity>,
+        cx: &mut TestAppContext,
+    ) -> Entity<TerminalEventRecorder> {
+        cx.new(|cx| {
+            let subscription = cx.subscribe(
+                terminal,
+                |recorder: &mut TerminalEventRecorder, _terminal, event, _cx| match event {
+                    WorkspaceTerminalEvent::GitMetadataChanged => {
+                        recorder.git_metadata_changes += 1;
+                    }
+                    WorkspaceTerminalEvent::ProjectMetadataChanged => {
+                        recorder.project_metadata_changes += 1;
+                    }
+                },
+            );
+            TerminalEventRecorder {
+                git_metadata_changes: 0,
+                project_metadata_changes: 0,
+                _subscription: subscription,
+            }
+        })
+    }
+
     pub(in crate::workspace) fn new_terminal_entity(
         cx: &mut TestAppContext,
     ) -> Entity<WorkspaceTerminalEntity> {
@@ -892,24 +905,7 @@ pub(super) mod tests {
     #[gpui::test]
     fn project_probe_state_and_delivery_are_entity_owned(cx: &mut TestAppContext) {
         let terminal = new_terminal_entity(cx);
-        let recorder = cx.new(|cx| {
-            let subscription = cx.subscribe(
-                &terminal,
-                |recorder: &mut TerminalEventRecorder, _terminal, event, _cx| match event {
-                    WorkspaceTerminalEvent::GitMetadataChanged => {
-                        recorder.git_metadata_changes += 1;
-                    }
-                    WorkspaceTerminalEvent::ProjectMetadataChanged => {
-                        recorder.project_metadata_changes += 1;
-                    }
-                },
-            );
-            TerminalEventRecorder {
-                git_metadata_changes: 0,
-                project_metadata_changes: 0,
-                _subscription: subscription,
-            }
-        });
+        let recorder = record_terminal_events(&terminal, cx);
         let key = ProjectProbeKey::new(ProjectProbeScope::Local, "/missing-project")
             .expect("project probe key");
         let (generation, sender) = terminal.update(cx, |terminal, cx| {
@@ -992,24 +988,7 @@ pub(super) mod tests {
     #[gpui::test]
     fn git_probe_state_and_delivery_are_entity_owned(cx: &mut TestAppContext) {
         let terminal = new_terminal_entity(cx);
-        let recorder = cx.new(|cx| {
-            let subscription = cx.subscribe(
-                &terminal,
-                |recorder: &mut TerminalEventRecorder, _terminal, event, _cx| match event {
-                    WorkspaceTerminalEvent::GitMetadataChanged => {
-                        recorder.git_metadata_changes += 1;
-                    }
-                    WorkspaceTerminalEvent::ProjectMetadataChanged => {
-                        recorder.project_metadata_changes += 1;
-                    }
-                },
-            );
-            TerminalEventRecorder {
-                git_metadata_changes: 0,
-                project_metadata_changes: 0,
-                _subscription: subscription,
-            }
-        });
+        let recorder = record_terminal_events(&terminal, cx);
         let key =
             GitProbeKey::new(GitProbeScope::Local, "/missing-repository").expect("git probe key");
         let (generation, sender) = terminal.update(cx, |terminal, _cx| {
@@ -1142,27 +1121,35 @@ pub(super) mod tests {
     }
 
     #[gpui::test]
-    fn named_broadcast_group_never_widens_after_targets_close(cx: &mut TestAppContext) {
+    fn selecting_another_group_does_not_retarget_input_and_closed_members_never_widen_it(
+        cx: &mut TestAppContext,
+    ) {
         let terminal = new_terminal_entity(cx);
-        let group_id = uuid::Uuid::new_v4();
-        let target = PaneId(42);
-
-        terminal.update(cx, |terminal, _cx| {
-            terminal.select_broadcast_group(group_id, &[target]);
-            assert!(terminal.broadcast_enabled());
-            terminal.toggle_broadcast();
+        let first = uuid::Uuid::from_u128(1);
+        let second = uuid::Uuid::from_u128(2);
+        let [a, b, c, d, outside] = [1, 2, 3, 4, 5].map(PaneId);
+        terminal.update(cx, |terminal, _| {
+            terminal.select_broadcast_group(first, &[a, b]);
             assert!(!terminal.broadcast_enabled());
-            assert_eq!(terminal.selected_broadcast_group_id(), Some(group_id));
             terminal.toggle_broadcast();
-            assert!(terminal.broadcast_enabled());
-            terminal.retain_live_broadcast_targets(&HashSet::new());
-            assert!(!terminal.broadcast_enabled());
-            assert!(
-                terminal
-                    .filter_broadcast_targets(vec![PaneId(7)])
-                    .is_empty()
+            terminal.select_broadcast_group(second, &[c, d]);
+            terminal.toggle_broadcast();
+            assert_eq!(terminal.selected_broadcast_group_id(), Some(second));
+            assert_eq!(
+                terminal.filter_broadcast_targets(a, vec![b, c, d, outside]),
+                vec![b]
             );
-            assert_eq!(terminal.selected_broadcast_group_id(), Some(group_id));
+            assert_eq!(
+                terminal.filter_broadcast_targets(c, vec![a, b, d, outside]),
+                vec![d]
+            );
+            assert_eq!(
+                terminal.filter_broadcast_targets(outside, vec![a, b, c, d]),
+                vec![]
+            );
+            terminal.retain_live_broadcast_targets(&HashSet::from([a, outside]));
+            assert_eq!(terminal.filter_broadcast_targets(a, vec![outside]), vec![]);
+            assert!(!terminal.broadcast_enabled());
         });
     }
 

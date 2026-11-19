@@ -1,47 +1,61 @@
 use super::*;
+use oxideterm_gpui_ui::IconButtonOptions;
 use oxideterm_gpui_ui::button::ButtonRadius;
-use oxideterm_gpui_ui::{IconButtonOptions, TreeBranchMetrics, tree_child};
+use oxideterm_gpui_ui::tree::{TreeGuideMetrics, tree_guide_child};
 
-// Active sessions are a high-frequency navigator, so keep its density closer
-// to a compact desktop connection list than to a settings or form surface.
-const SESSION_TREE_NODE_HEIGHT: f32 = 28.0;
-const SESSION_TREE_ITEM_HEIGHT: f32 = 24.0;
-const SESSION_TREE_TEXT_SIZE: f32 = 12.0;
-const SESSION_TREE_META_TEXT_SIZE: f32 = 10.0;
-const SESSION_TREE_ICON_SIZE: f32 = 14.0;
+// Active sessions are a high-frequency navigator, so keep its icon scale compact
+// while deriving row heights and typography from ThemeTokens.metrics.
+pub(super) const SESSION_TREE_ICON_SIZE: f32 = 14.0;
 const SESSION_TREE_CHILD_ICON_SIZE: f32 = 12.0;
 // Primary sidebar content needs a small inset below the header divider so the
 // first interactive surface does not visually merge with workspace chrome.
-const PRIMARY_SIDEBAR_CONTENT_TOP_INSET: f32 = 4.0;
-// Tauri FocusedNodeList uses accent/emerald alpha utility classes such as
-// `bg-oxide-accent/5`, `border-oxide-accent/50`, and `bg-emerald-500/20`.
-// Keep the translated alpha roles named so this card view does not drift into
-// feature-local magic colors.
-const SESSION_FOCUS_CARD_SELECTED_BG_ALPHA: u32 = 0x0d;
-const SESSION_FOCUS_CARD_SELECTED_BORDER_ALPHA: u32 = 0x80;
-const SESSION_FOCUS_CARD_BORDER_ALPHA: u32 = 0x80;
-const SESSION_FOCUS_TERMINAL_ACTIVE_BG_ALPHA: u32 = 0x1a;
-const SESSION_FOCUS_TERMINAL_BADGE_BG_ALPHA: u32 = 0x33;
-const SESSION_FOCUS_TERMINAL_BADGE_HOVER_ALPHA: u32 = 0x4d;
-const SESSION_FOCUS_ACTION_BG_ALPHA: u32 = 0x1a;
-const SESSION_FOCUS_ACTION_HOVER_ALPHA: u32 = 0x26;
-const SESSION_FOCUS_DIVIDER_ALPHA: u32 = 0x4d;
-// Tauri FocusedNodeList empty state uses `w-8 h-8 opacity-30`,
-// `text-sm`, `text-xs`, and `opacity-60` for the helper text.
-const SESSION_FOCUS_EMPTY_ICON_SIZE: f32 = 32.0;
-const SESSION_FOCUS_EMPTY_ICON_ALPHA: u32 = 0x4d;
-const SESSION_FOCUS_EMPTY_TITLE_TEXT_SIZE: f32 = 14.0;
-const SESSION_FOCUS_EMPTY_SUBTITLE_TEXT_SIZE: f32 = 12.0;
-const SESSION_FOCUS_EMPTY_SUBTITLE_ALPHA: f32 = 0.6;
-const SESSION_FOCUS_EMERALD: u32 = 0x10b981;
+pub(super) const PRIMARY_SIDEBAR_CONTENT_TOP_INSET: f32 = 4.0;
+pub(super) const SESSION_ROW_SELECTED_BG_ALPHA: u32 = 0x1a;
+// Fixed leading gutter for the Active Sessions multi-select column. Keeping one
+// width for selectable and non-selectable rows holds every title on the same
+// text baseline while the mode is open.
+pub(super) const SESSION_SELECTION_SLOT_WIDTH: f32 = 16.0;
 // Tauri EventLogPanel rows use `min-h-[24px]` with `px-3 py-1`; keep the
 // native estimate next to the shared virtual-list call so scroll-to-index and
 // sticky-bottom behavior stay browser-like.
-const EVENT_LOG_SIDEBAR_ROW_HEIGHT: f32 = 24.0;
-const EVENT_LOG_SIDEBAR_VIRTUAL_OVERSCAN: usize = 20;
-const EVENT_LOG_STICKY_BOTTOM_THRESHOLD_PX: f32 = 30.0;
 const EMBEDDED_SFTP_MIN_SESSION_FRACTION: f32 = 0.2;
 const EMBEDDED_SFTP_MAX_SESSION_FRACTION: f32 = 0.75;
+// Recess non-active context-rail buttons when AI is off or the workspace is not
+// focused on a terminal/host surface, while keeping full brightness on hover.
+pub(super) const CONTEXT_RAIL_MUTED_IDLE_OPACITY: f32 = 0.55;
+
+pub(super) fn context_rail_icon_color_hex(tokens: &ThemeTokens, active: bool, dimmed: bool) -> u32 {
+    if active {
+        tokens.ui.accent
+    } else if dimmed {
+        tokens.ui.text_muted
+    } else {
+        tokens.ui.text
+    }
+}
+
+pub(super) fn context_rail_icon_button_options(
+    workspace: &WorkspaceApp,
+    active: bool,
+    dimmed: bool,
+) -> IconButtonOptions {
+    let muted = !active && dimmed;
+    IconButtonOptions {
+        radius: ButtonRadius::Md,
+        has_background: active,
+        background: active
+            .then(|| workspace.settings_panel_background(workspace.tokens.ui.shell_active_bg())),
+        border: active.then(|| rgb(workspace.tokens.ui.border)),
+        hover_background: Some(rgb(workspace.tokens.ui.bg_hover)),
+        hover_opacity: muted.then_some(1.0),
+        idle_opacity: if muted {
+            CONTEXT_RAIL_MUTED_IDLE_OPACITY
+        } else {
+            1.0
+        },
+        ..IconButtonOptions::compact(workspace.tokens.metrics.activity_icon_size)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SidebarSection {
@@ -69,28 +83,12 @@ pub(super) enum ContextSidebarPanel {
     HostTools,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ContextSidebarTool {
-    Monitor,
-    Gpu,
-    Processes,
-    Services,
-    Logs,
-    Tmux,
-    Docker,
-    Ports,
-    Schedules,
-    Filesystems,
-    Packages,
-}
+pub(super) use oxideterm_gpui_host_tools::ContextSidebarTool;
 
 #[derive(Clone, Copy)]
 pub(in crate::workspace) struct SessionStatusStyle {
     icon: LucideIcon,
-    text_color: u32,
     dot_color: u32,
-    opacity: f32,
-    ring: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -102,7 +100,7 @@ pub(in crate::workspace) enum SessionActionVariant {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) enum ActiveSessionSidebarViewMode {
     Tree,
-    Focus,
+    Host,
 }
 
 impl SidebarSection {
@@ -111,6 +109,8 @@ impl SidebarSection {
             // The retired saved-connections sidebar now restores the active
             // session navigator while the full manager remains a workspace tab.
             "connections" | "saved" => Self::Sessions,
+            // The session manager sidebar body persists under its own key.
+            "session_manager" => Self::Connections,
             // Embedded SFTP now shares the active-sessions panel. Preserve the
             // old persisted key as a migration path instead of reopening a
             // retired standalone sidebar.
@@ -141,9 +141,10 @@ impl SidebarSection {
     pub(super) fn as_settings_key(self) -> &'static str {
         match self {
             Self::Sessions => "sessions",
-            // Keep the activity identity stable; persistence stores the
-            // effective Sessions panel instead of this tab-only entry.
-            Self::Connections => "saved",
+            // The session manager sidebar renders the saved-connections tree
+            // inline in the sidebar body; persist under a stable key so the
+            // retired "saved"/"connections" migrations stay distinct.
+            Self::Connections => "session_manager",
             Self::Forwards => "forwards",
             Self::Runtime => "runtime",
             Self::Terminal => "connection_pool",
@@ -166,13 +167,13 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn effective_sidebar_panel_section(&self) -> SidebarSection {
         match self.active_sidebar_section {
             SidebarSection::Sessions
+            | SidebarSection::Connections
             | SidebarSection::Forwards
             | SidebarSection::Extensions
             | SidebarSection::CloudSync => self.active_sidebar_section,
             // Tauri separates activity-bar tab buttons from sidebar sections.
             // Keep tab-only entries from replacing the Sessions sidebar body.
-            SidebarSection::Connections
-            | SidebarSection::Terminal
+            SidebarSection::Terminal
             | SidebarSection::Runtime
             | SidebarSection::Network
             | SidebarSection::Knowledge
@@ -189,20 +190,25 @@ impl WorkspaceApp {
 
 mod activity;
 mod ai;
+mod ai_header;
+mod ai_model_picker;
+mod ai_transcript;
 mod helpers;
 mod region;
-pub(in crate::workspace) use region::sidebar_resize_hotzone_chrome;
+mod session_selection;
+pub(in crate::workspace) use session_selection::SessionNodeSelection;
 mod sessions;
+pub(in crate::workspace) use sessions::SessionRowMenu;
 mod state;
 mod titlebar;
+mod tools;
 pub(in crate::workspace) use titlebar::{
     client_titlebar_button_layout, handle_window_drag_mouse_down,
 };
 
 pub(in crate::workspace) use ai::{
-    AcpApplicationToolTurn, AiCompactionDelivery, AiCompactionDeliverySender, AiInlinePanelState,
-    AiStreamDelivery, AiStreamDeliveryEvent, AiStreamDeliverySender, ai_now_ms,
-    handle_acp_application_tool_call,
+    AiChatPromptKeyAction, AiInputVisualLine, ai_chat_prompt_key_action,
+    ai_input_line_index_for_offset, ai_input_visual_lines,
 };
 use helpers::*;
 pub(in crate::workspace) use state::{
@@ -217,6 +223,7 @@ mod sidebar_persistence_tests {
     fn sidebar_sections_roundtrip_persisted_settings_keys() {
         let sections = [
             SidebarSection::Sessions,
+            SidebarSection::Connections,
             SidebarSection::Forwards,
             SidebarSection::Runtime,
             SidebarSection::Terminal,

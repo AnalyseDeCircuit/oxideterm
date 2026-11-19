@@ -2,10 +2,219 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use gpui::Task;
+use gpui::{Task, WeakEntity};
+use oxideterm_gpui_settings_view::{SettingsSelectAnchorExt, settings_slider_anchor_id};
+use oxideterm_gpui_ui::select::{OverlayAnchor, SelectAnchorId};
+
+impl WorkspaceApp {
+    pub(in crate::workspace) fn update_settings_select_anchor(
+        &mut self,
+        window_id: gpui::WindowId,
+        anchor: OverlayAnchor,
+        cx: &mut Context<Self>,
+    ) {
+        let is_open_select_in_other_window = self
+            .open_settings_select
+            .is_some_and(|select| select.anchor_id() == anchor.id)
+            && self.open_settings_select_owner_window_id != Some(window_id);
+        self.settings_select_anchors
+            .insert((window_id, anchor.id), anchor);
+        if is_open_select_in_other_window {
+            // The popup is mounted in the owning native window. Ignore a
+            // coincidental repaint from another window instead of replacing
+            // its coordinate space with foreign bounds.
+            return;
+        }
+        self.update_select_anchor(anchor, cx);
+    }
+
+    pub(in crate::workspace) fn update_select_anchor(
+        &mut self,
+        anchor: OverlayAnchor,
+        cx: &mut Context<Self>,
+    ) {
+        // Resolve new-connection anchors through their canonical mapping so a
+        // newly added select cannot silently lose its root-mounted overlay.
+        let should_notify = self
+            .open_settings_select
+            .is_some_and(|select| select.anchor_id() == anchor.id)
+            || self
+                .connection_form_state(cx)
+                .open_select
+                .is_some_and(|select| Self::new_connection_select_anchor_id(select) == anchor.id)
+            || matches!(
+                (self.cloud_sync.read(cx).view.open_select, anchor.id),
+                (
+                    Some(crate::workspace::cloud_sync::CloudSyncSelect::Backend),
+                    SelectAnchorId::CloudSyncBackend
+                ) | (
+                    Some(crate::workspace::cloud_sync::CloudSyncSelect::AuthMode),
+                    SelectAnchorId::CloudSyncAuthMode
+                ) | (
+                    Some(crate::workspace::cloud_sync::CloudSyncSelect::ConflictStrategy),
+                    SelectAnchorId::CloudSyncConflictStrategy
+                )
+            )
+            || (matches!(
+                anchor.id,
+                SelectAnchorId::AiPanelRoot
+                    | SelectAnchorId::AiConversationList
+                    | SelectAnchorId::AiChatMenu
+                    | SelectAnchorId::AiModelSelector
+                    | SelectAnchorId::AiInlineModelSelector
+                    | SelectAnchorId::AiReasoningMenu
+                    | SelectAnchorId::AiSafetyMenu
+                    | SelectAnchorId::AiContextPopover
+                    | SelectAnchorId::AiAutocomplete
+            ) && self.has_ai_sidebar_floating_overlay(cx))
+            || (anchor.id == SelectAnchorId::TerminalBroadcastMenu
+                && self.terminal.read(cx).broadcast_menu_open())
+            || (anchor.id == SelectAnchorId::TerminalCommandBar
+                && self.terminal.read(cx).quick_commands.is_open())
+            || (anchor.id == SelectAnchorId::TerminalCwdMenu
+                && self.terminal.read(cx).cwd_picker_open())
+            || (anchor.id == SelectAnchorId::TerminalGitBranchMenu
+                && self.terminal.read(cx).git_panel_open())
+            || (anchor.id == SelectAnchorId::TerminalProjectMenu
+                && self.terminal.read(cx).project_panel_open())
+            || (anchor.id == SelectAnchorId::SessionManagerViewMode
+                && self
+                    .connections
+                    .session_manager
+                    .read(cx)
+                    .view_mode_menu_open)
+            || (anchor.id == SelectAnchorId::ActiveSessionSort && self.session_sort_menu_open)
+            || (anchor.id == SelectAnchorId::SessionManagerSort
+                && self.connections.session_manager.read(cx).sort_menu_open)
+            || (anchor.id == SelectAnchorId::SessionManagerBatchMove
+                && self.connections.session_manager.read(cx).show_batch_move)
+            || (anchor.id == SelectAnchorId::SessionManagerBatchTemplate
+                && self
+                    .connections
+                    .session_manager
+                    .read(cx)
+                    .batch_add
+                    .as_ref()
+                    .is_some_and(|dialog| dialog.template_menu_open))
+            || (anchor.id == SelectAnchorId::SessionManagerBatchKeyAuth && {
+                // The key menu only owns a trigger while it is open; a
+                // closed menu must not claim the anchor.
+                let session_manager = self.connections.session_manager.read(cx);
+                session_manager.batch_add_uses_key_auth()
+                    && session_manager
+                        .batch_add
+                        .as_ref()
+                        .is_some_and(|dialog| dialog.key_menu_open)
+            })
+            || self
+                .settings_workspace
+                .read(cx)
+                .slider_drag()
+                .is_some_and(|slider| settings_slider_anchor_id(slider) == anchor.id);
+        if !should_notify && !select_anchor_tracks_while_closed(anchor.id) {
+            self.select_anchors.remove(&anchor.id);
+            return;
+        }
+        if self.select_anchors.get(&anchor.id) != Some(&anchor) {
+            self.select_anchors.insert(anchor.id, anchor);
+            if should_notify {
+                cx.notify();
+            }
+        }
+    }
+}
+
+pub(in crate::workspace) fn select_anchor_tracks_while_closed(anchor_id: SelectAnchorId) -> bool {
+    // Browser/Radix selects can synchronously read their trigger rect on the
+    // opening click. GPUI portals cannot, so modal select triggers keep a
+    // closed-state anchor cache without notifying; that makes first-click open
+    // immediate while scroll handlers still clear stale coordinates.
+    if anchor_id.is_settings_select_trigger()
+        || anchor_id.is_new_connection_select_trigger()
+        || anchor_id.is_cloud_sync_select_trigger()
+    {
+        return true;
+    }
+
+    // Sliders and non-settings overlays also need an anchor before pointer-down
+    // can open or drag them.
+    matches!(
+        anchor_id,
+        SelectAnchorId::ActiveSessionSort
+            | SelectAnchorId::SettingsAppearanceUiFontSizeSlider
+            | SelectAnchorId::SettingsAppearanceBorderRadiusSlider
+            | SelectAnchorId::OnboardingBorderRadiusSlider
+            | SelectAnchorId::SettingsAppearanceWindowOpacitySlider
+            | SelectAnchorId::VersionMigrationBorderRadiusSlider
+            | SelectAnchorId::SettingsAppearanceBackgroundOpacitySlider
+            | SelectAnchorId::SettingsAppearanceBackgroundBlurSlider
+            | SelectAnchorId::SettingsBackgroundReadability
+            | SelectAnchorId::SettingsBackgroundEffectStrength
+            | SelectAnchorId::SettingsBackgroundEffectSheen
+            | SelectAnchorId::SettingsBackgroundEffectSpeed
+            | SelectAnchorId::SettingsBackgroundEffectSize
+            | SelectAnchorId::SettingsBackgroundEffectBrightness
+            | SelectAnchorId::SettingsBackgroundEffectRoughness
+            | SelectAnchorId::SettingsBackgroundEffectDirection
+            | SelectAnchorId::SettingsBackgroundParticleCount
+            | SelectAnchorId::SettingsBackgroundCameraAmount
+            | SelectAnchorId::SettingsBackgroundCameraSpeed
+            | SelectAnchorId::SettingsTerminalFontSizeSlider
+            | SelectAnchorId::AiPanelRoot
+            | SelectAnchorId::AiConversationList
+            | SelectAnchorId::AiChatMenu
+            | SelectAnchorId::AiModelSelector
+            | SelectAnchorId::AiInlineModelSelector
+            | SelectAnchorId::AiReasoningMenu
+            | SelectAnchorId::AiSafetyMenu
+            | SelectAnchorId::AiContextPopover
+            | SelectAnchorId::AiAutocomplete
+            | SelectAnchorId::NewConnectionGroup
+            | SelectAnchorId::NewConnectionKeyAuthSource
+            | SelectAnchorId::NewConnectionManagedKey
+            | SelectAnchorId::NewConnectionTotp
+            | SelectAnchorId::NewConnectionJumpTotp
+            | SelectAnchorId::NewConnectionJumpSavedConnection
+            | SelectAnchorId::NewConnectionRemoteDesktopSshGateway
+            | SelectAnchorId::NewConnectionJumpKeyAuthSource
+            | SelectAnchorId::NewConnectionJumpManagedKey
+            | SelectAnchorId::NewConnectionSerialPort
+            | SelectAnchorId::NewConnectionSerialDataBits
+            | SelectAnchorId::NewConnectionSerialStopBits
+            | SelectAnchorId::NewConnectionSerialParity
+            | SelectAnchorId::NewConnectionSerialFlowControl
+            | SelectAnchorId::IdeAgentStatus
+            // Broadcast targets are rendered through the root backdrop, but
+            // Tauri/Radix positions them from the trigger button. Keep the
+            // closed trigger rect warm so the first pointer-down opens at the
+            // command-bar/tabbar button even when the AI sidebar changes root width.
+            | SelectAnchorId::TerminalBroadcastMenu
+            // Quick Commands uses Tauri's `min(860px, calc(100% - 1.5rem))`
+            // width against the command bar. Keep the bar rect warm so the
+            // first open and later resizes can compute the same adaptive width.
+            | SelectAnchorId::TerminalCommandBar
+            | SelectAnchorId::TerminalCwdMenu
+            | SelectAnchorId::TerminalGitBranchMenu
+            | SelectAnchorId::TerminalProjectMenu
+            | SelectAnchorId::TerminalCastSeekbar
+            | SelectAnchorId::RemoteDesktopResizeMenu(_)
+            // Session Manager toolbar menus use window-anchored overlays, so
+            // their trigger bounds must be cached before pointer-down.
+            | SelectAnchorId::SessionManagerViewMode
+            | SelectAnchorId::SessionManagerSort
+            | SelectAnchorId::SessionManagerSidebarSort
+            | SelectAnchorId::SessionManagerBatchMove
+    )
+}
 
 const WORKSPACE_NOTICE_TTL: Duration = Duration::from_secs(4);
+const PLUGIN_REQUIRED_NOTICE_TTL: Duration = Duration::from_secs(12);
 const TOOLTIP_DELAY: Duration = Duration::from_millis(300);
+const TOOLTIP_EXIT_DURATION: Duration = Duration::from_millis(90);
+const TOOLTIP_REENTRY_WINDOW: Duration = Duration::from_millis(250);
+const TOOLTIP_ENTER_OFFSET_Y: f32 = 3.0;
+const TOOLTIP_SWITCH_ROW_TOLERANCE: f32 = 12.0;
+const TOOLTIP_SWITCH_MAX_DISTANCE: f32 = 96.0;
 const CONNECTION_TRACE_UPDATE_COALESCE: Duration = Duration::from_millis(300);
 const CONNECTION_TRACE_SUCCESS_TTL: Duration = Duration::from_millis(900);
 const CONNECTION_TRACE_HISTORY_LIMIT: usize = 12;
@@ -23,6 +232,24 @@ pub(in crate::workspace) enum WorkspaceOverlayIntent {
     Notice {
         notice: TerminalNotice,
         ttl: Duration,
+    },
+    PluginRequired {
+        notice: TerminalNotice,
+        plugin_id: String,
+        label: String,
+        workspace: WeakEntity<WorkspaceApp>,
+    },
+    ShellIntegrationReady {
+        notice: TerminalNotice,
+        node_id: NodeId,
+        label: String,
+        workspace: WeakEntity<WorkspaceApp>,
+    },
+    AppearanceSetup {
+        notice: TerminalNotice,
+        scheme: Option<bool>,
+        label: String,
+        workspace: WeakEntity<WorkspaceApp>,
     },
     PluginProgress {
         key: String,
@@ -45,6 +272,7 @@ pub(in crate::workspace) enum WorkspaceOverlayIntent {
     ClearAllTooltips,
     ShowZenHint {
         ttl: Duration,
+        label: String,
     },
     ClearZenHint,
     ShowTerminalFontSizeHud {
@@ -56,11 +284,21 @@ pub(in crate::workspace) enum WorkspaceOverlayIntent {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::workspace) enum WorkspaceOverlayConfirmKind {
     SettingsReset,
+    CommandHistoryClear {
+        all: bool,
+    },
     LegalNotice,
+    ThirdPartyNotices,
     NativeUpdateReleaseNotes,
     NodeDisconnect {
         node_id: NodeId,
         display_name: Arc<str>,
+    },
+    /// Batch removal of Active Sessions node rows. The payload is captured when
+    /// the confirm opens; the executor re-reads the tree before each removal.
+    RemoveSessionNodes {
+        node_ids: Vec<NodeId>,
+        inactive_only: bool,
     },
 }
 
@@ -74,7 +312,16 @@ pub(in crate::workspace) struct WorkspaceOverlayConfirmSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::workspace) enum WorkspaceOverlayConfirmEffect {
     ResetSettings,
-    DisconnectNode { node_id: NodeId },
+    ClearCommandHistory {
+        all: bool,
+    },
+    DisconnectNode {
+        node_id: NodeId,
+    },
+    RemoveSessionNodes {
+        node_ids: Vec<NodeId>,
+        inactive_only: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -87,6 +334,7 @@ pub(in crate::workspace) enum WorkspaceOverlayConfirmKeyAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::workspace) enum WorkspaceOverlayConfirmOwnerKind {
     SettingsReset,
+    CommandHistoryClear,
     LegalNotice,
     NativeUpdateReleaseNotes,
     NodeDisconnect,
@@ -102,15 +350,35 @@ pub(in crate::workspace) struct WorkspaceOverlayConfirmOwnerSnapshot {
 struct OverlayToast {
     id: u64,
     notice: TerminalNotice,
+    action: Option<NoticeAction>,
     expires_at: Instant,
     remove_at: Option<Instant>,
     presence: oxideterm_gpui_ui::motion::ExitPresence,
+}
+
+#[derive(Clone, Debug)]
+struct NoticeAction {
+    target: NoticeActionTarget,
+    label: String,
+    workspace: WeakEntity<WorkspaceApp>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum NoticeActionTarget {
+    Plugin(String),
+    SshTerminal(NodeId),
+    AppearanceSettings(Option<bool>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct TerminalFontSizeHud {
     font_size: i64,
     generation: u64,
+    expires_at: Instant,
+}
+
+struct ZenHint {
+    label: String,
     expires_at: Instant,
 }
 
@@ -130,10 +398,36 @@ struct ActiveConnectionCard {
 
 #[derive(Clone, Debug)]
 struct WorkspaceTooltip {
+    generation: u64,
+    remove_at: Option<Instant>,
+    fade_from: f32,
+    opacity: std::rc::Rc<std::cell::Cell<f32>>,
+    position_from: gpui::Point<f32>,
+    position: std::rc::Rc<std::cell::Cell<gpui::Point<f32>>>,
+    switching: bool,
     id: String,
     label: String,
     x: f32,
     y: f32,
+}
+
+impl WorkspaceTooltip {
+    fn new(id: String, label: String, position: gpui::Point<f32>, generation: u64) -> Self {
+        let position_from = gpui::point(position.x, position.y + TOOLTIP_ENTER_OFFSET_Y);
+        Self {
+            generation,
+            remove_at: None,
+            fade_from: 0.0,
+            opacity: std::rc::Rc::new(std::cell::Cell::new(0.0)),
+            position_from,
+            position: std::rc::Rc::new(std::cell::Cell::new(position_from)),
+            switching: false,
+            id,
+            label,
+            x: position.x,
+            y: position.y,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -163,7 +457,8 @@ pub(in crate::workspace) struct WorkspaceOverlayEntity {
     tooltip: Option<WorkspaceTooltip>,
     tooltip_pending: Option<WorkspaceTooltipPending>,
     tooltip_generation: u64,
-    zen_hint_expires_at: Option<Instant>,
+    tooltip_warm_until: Option<Instant>,
+    zen_hint: Option<ZenHint>,
     terminal_font_size_hud: Option<TerminalFontSizeHud>,
     terminal_font_size_hud_generation: u64,
     confirm: Option<WorkspaceOverlayConfirmKind>,
@@ -221,7 +516,8 @@ impl WorkspaceOverlayEntity {
             tooltip: None,
             tooltip_pending: None,
             tooltip_generation: 0,
-            zen_hint_expires_at: None,
+            tooltip_warm_until: None,
+            zen_hint: None,
             terminal_font_size_hud: None,
             terminal_font_size_hud_generation: 0,
             confirm: None,
@@ -244,36 +540,95 @@ impl WorkspaceOverlayEntity {
     ) -> bool {
         let changed = match intent {
             WorkspaceOverlayIntent::Notice { notice, ttl } => {
-                self.push_notice(notice, ttl);
+                self.push_notice(notice, ttl, None, cx.background_executor().now());
+                true
+            }
+            WorkspaceOverlayIntent::PluginRequired {
+                notice,
+                plugin_id,
+                label,
+                workspace,
+            } => {
+                self.push_notice(
+                    notice,
+                    PLUGIN_REQUIRED_NOTICE_TTL,
+                    Some(NoticeAction {
+                        target: NoticeActionTarget::Plugin(plugin_id),
+                        label,
+                        workspace,
+                    }),
+                    cx.background_executor().now(),
+                );
+                true
+            }
+            WorkspaceOverlayIntent::ShellIntegrationReady {
+                notice,
+                node_id,
+                label,
+                workspace,
+            } => {
+                self.push_notice(
+                    notice,
+                    Duration::from_secs(12),
+                    Some(NoticeAction {
+                        target: NoticeActionTarget::SshTerminal(node_id),
+                        label,
+                        workspace,
+                    }),
+                    cx.background_executor().now(),
+                );
+                true
+            }
+            WorkspaceOverlayIntent::AppearanceSetup {
+                notice,
+                scheme,
+                label,
+                workspace,
+            } => {
+                self.push_notice(
+                    notice,
+                    Duration::from_secs(12),
+                    Some(NoticeAction {
+                        target: NoticeActionTarget::AppearanceSettings(scheme),
+                        label,
+                        workspace,
+                    }),
+                    cx.background_executor().now(),
+                );
                 true
             }
             WorkspaceOverlayIntent::PluginProgress { key, notice, ttl } => {
-                self.upsert_plugin_progress(key, notice, ttl);
+                self.upsert_plugin_progress(key, notice, ttl, cx.background_executor().now());
                 true
             }
             WorkspaceOverlayIntent::DismissPluginProgress { key } => {
-                self.dismiss_plugin_progress(&key, Instant::now())
+                self.dismiss_plugin_progress(&key, cx.background_executor().now())
             }
             WorkspaceOverlayIntent::ConnectionTraceEvents(events) => {
-                self.apply_connection_trace_events(events, Instant::now())
+                self.apply_connection_trace_events(events, cx.background_executor().now())
             }
             WorkspaceOverlayIntent::QueueTooltip { id, label, x, y } => {
-                self.queue_tooltip(id, label, x, y, Instant::now())
+                self.queue_tooltip(id, label, x, y, cx.background_executor().now())
             }
-            WorkspaceOverlayIntent::ClearTooltip { id } => self.clear_tooltip(&id),
+            WorkspaceOverlayIntent::ClearTooltip { id } => {
+                self.clear_tooltip(&id, cx.background_executor().now())
+            }
             WorkspaceOverlayIntent::ClearAllTooltips => self.clear_all_tooltips(),
-            WorkspaceOverlayIntent::ShowZenHint { ttl } => {
-                self.zen_hint_expires_at = Some(Instant::now() + ttl);
+            WorkspaceOverlayIntent::ShowZenHint { ttl, label } => {
+                self.zen_hint = Some(ZenHint {
+                    label,
+                    expires_at: cx.background_executor().now() + ttl,
+                });
                 true
             }
-            WorkspaceOverlayIntent::ClearZenHint => self.zen_hint_expires_at.take().is_some(),
+            WorkspaceOverlayIntent::ClearZenHint => self.zen_hint.take().is_some(),
             WorkspaceOverlayIntent::ShowTerminalFontSizeHud { font_size, ttl } => {
                 self.terminal_font_size_hud_generation =
                     self.terminal_font_size_hud_generation.wrapping_add(1);
                 self.terminal_font_size_hud = Some(TerminalFontSizeHud {
                     font_size,
                     generation: self.terminal_font_size_hud_generation,
-                    expires_at: Instant::now() + ttl,
+                    expires_at: cx.background_executor().now() + ttl,
                 });
                 true
             }
@@ -292,6 +647,15 @@ impl WorkspaceOverlayEntity {
     ) {
         if self.control_exit_duration != duration {
             self.control_exit_duration = duration;
+            if duration.is_zero()
+                && self
+                    .tooltip
+                    .as_ref()
+                    .is_some_and(|tooltip| tooltip.remove_at.is_some())
+            {
+                self.tooltip = None;
+                cx.notify();
+            }
             self.schedule_next_deadline(cx);
         }
     }
@@ -328,16 +692,23 @@ impl WorkspaceOverlayEntity {
             .as_ref()
             .map(|confirm| WorkspaceOverlayConfirmOwnerSnapshot {
                 kind: match confirm {
+                    WorkspaceOverlayConfirmKind::CommandHistoryClear { .. } => {
+                        WorkspaceOverlayConfirmOwnerKind::CommandHistoryClear
+                    }
                     WorkspaceOverlayConfirmKind::SettingsReset => {
                         WorkspaceOverlayConfirmOwnerKind::SettingsReset
                     }
-                    WorkspaceOverlayConfirmKind::LegalNotice => {
+                    WorkspaceOverlayConfirmKind::LegalNotice
+                    | WorkspaceOverlayConfirmKind::ThirdPartyNotices => {
                         WorkspaceOverlayConfirmOwnerKind::LegalNotice
                     }
                     WorkspaceOverlayConfirmKind::NativeUpdateReleaseNotes => {
                         WorkspaceOverlayConfirmOwnerKind::NativeUpdateReleaseNotes
                     }
-                    WorkspaceOverlayConfirmKind::NodeDisconnect { .. } => {
+                    WorkspaceOverlayConfirmKind::NodeDisconnect { .. }
+                    | WorkspaceOverlayConfirmKind::RemoveSessionNodes { .. } => {
+                        // Both node-scoped confirms own the window through the same
+                        // key handler; only their payload differs.
                         WorkspaceOverlayConfirmOwnerKind::NodeDisconnect
                     }
                 },
@@ -364,7 +735,9 @@ impl WorkspaceOverlayEntity {
         let actions = if matches!(
             confirm,
             WorkspaceOverlayConfirmKind::SettingsReset
+                | WorkspaceOverlayConfirmKind::CommandHistoryClear { .. }
                 | WorkspaceOverlayConfirmKind::NodeDisconnect { .. }
+                | WorkspaceOverlayConfirmKind::RemoveSessionNodes { .. }
         ) {
             &FULL_ACTIONS[..]
         } else {
@@ -412,6 +785,9 @@ impl WorkspaceOverlayEntity {
         self.confirm_focused_action = None;
         let effect = if confirmed {
             match confirm {
+                WorkspaceOverlayConfirmKind::CommandHistoryClear { all } => {
+                    Some(WorkspaceOverlayConfirmEffect::ClearCommandHistory { all: *all })
+                }
                 WorkspaceOverlayConfirmKind::SettingsReset => {
                     Some(WorkspaceOverlayConfirmEffect::ResetSettings)
                 }
@@ -420,7 +796,15 @@ impl WorkspaceOverlayEntity {
                         node_id: node_id.clone(),
                     })
                 }
+                WorkspaceOverlayConfirmKind::RemoveSessionNodes {
+                    node_ids,
+                    inactive_only,
+                } => Some(WorkspaceOverlayConfirmEffect::RemoveSessionNodes {
+                    node_ids: node_ids.clone(),
+                    inactive_only: *inactive_only,
+                }),
                 WorkspaceOverlayConfirmKind::LegalNotice
+                | WorkspaceOverlayConfirmKind::ThirdPartyNotices
                 | WorkspaceOverlayConfirmKind::NativeUpdateReleaseNotes => None,
             }
         } else {
@@ -431,8 +815,9 @@ impl WorkspaceOverlayEntity {
             self.finish_confirm_exit(generation, cx);
             return (true, effect);
         }
+        let timer = cx.background_executor().timer(delay);
         self.confirm_exit_task = Some(cx.spawn(async move |overlay, cx| {
-            Timer::after(delay).await;
+            timer.await;
             let _ = overlay.update(cx, |overlay, cx| {
                 overlay.finish_confirm_exit(generation, cx);
             });
@@ -456,7 +841,12 @@ impl WorkspaceOverlayEntity {
             delivery::drain_channel(&self.notice_rx, delivery::NOTIFICATION_DELIVERY_BUDGET);
         if !batch.items.is_empty() {
             for notice in batch.items {
-                self.push_notice(notice, WORKSPACE_NOTICE_TTL);
+                self.push_notice(
+                    notice,
+                    WORKSPACE_NOTICE_TTL,
+                    None,
+                    cx.background_executor().now(),
+                );
             }
             self.schedule_next_deadline(cx);
             cx.notify();
@@ -464,20 +854,33 @@ impl WorkspaceOverlayEntity {
         batch.outcome.backlog_remaining
     }
 
-    fn push_notice(&mut self, notice: TerminalNotice, ttl: Duration) {
+    fn push_notice(
+        &mut self,
+        notice: TerminalNotice,
+        ttl: Duration,
+        action: Option<NoticeAction>,
+        now: Instant,
+    ) {
         let id = self.next_toast_id;
         self.next_toast_id = self.next_toast_id.wrapping_add(1).max(1);
         self.standard_toasts.push(OverlayToast {
             id,
             notice,
-            expires_at: Instant::now() + ttl,
+            action,
+            expires_at: now + ttl,
             remove_at: None,
             presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
         });
     }
 
-    fn upsert_plugin_progress(&mut self, key: String, notice: TerminalNotice, ttl: Duration) {
-        let expires_at = Instant::now() + ttl;
+    fn upsert_plugin_progress(
+        &mut self,
+        key: String,
+        notice: TerminalNotice,
+        ttl: Duration,
+        now: Instant,
+    ) {
+        let expires_at = now + ttl;
         if let Some(toast) = self.plugin_progress_toasts.get_mut(&key) {
             toast.notice = notice;
             toast.expires_at = expires_at;
@@ -494,6 +897,7 @@ impl WorkspaceOverlayEntity {
             OverlayToast {
                 id,
                 notice,
+                action: None,
                 expires_at,
                 remove_at: None,
                 presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
@@ -504,22 +908,53 @@ impl WorkspaceOverlayEntity {
     fn queue_tooltip(&mut self, id: String, label: String, x: f32, y: f32, now: Instant) -> bool {
         if let Some(tooltip) = self.tooltip.as_mut()
             && tooltip.id == id
+            && tooltip.remove_at.is_none_or(|deadline| now < deadline)
         {
-            let changed = tooltip.label != label || tooltip.x != x || tooltip.y != y;
+            let resumed = tooltip.remove_at.take().is_some();
+            if resumed {
+                self.tooltip_generation = self.tooltip_generation.wrapping_add(1);
+                tooltip.generation = self.tooltip_generation;
+                tooltip.fade_from = tooltip.opacity.get();
+                tooltip.position_from = tooltip.position.get();
+                tooltip.switching = true;
+                tooltip.x = x;
+                tooltip.y = y;
+            }
+            // A visible hint stays still while the pointer moves within its trigger.
+            let changed = resumed || tooltip.label != label;
             tooltip.label = label;
-            tooltip.x = x;
-            tooltip.y = y;
             return changed;
         }
         if let Some(pending) = self.tooltip_pending.as_mut()
             && pending.id == id
         {
+            pending.label = label;
             pending.x = x;
             pending.y = y;
             return false;
         }
-        self.tooltip = None;
         self.tooltip_generation = self.tooltip_generation.wrapping_add(1);
+        let previous = self
+            .tooltip
+            .take()
+            .filter(|tooltip| tooltip.remove_at.is_none_or(|deadline| now < deadline));
+        let warm = previous.is_some() || self.tooltip_warm_until.is_some_and(|until| now < until);
+        if warm {
+            self.tooltip_pending = None;
+            let mut tooltip =
+                WorkspaceTooltip::new(id, label, gpui::point(x, y), self.tooltip_generation);
+            if let Some(previous) = previous
+                && (previous.y - y).abs() <= TOOLTIP_SWITCH_ROW_TOLERANCE
+                && (previous.x - x).abs() <= TOOLTIP_SWITCH_MAX_DISTANCE
+            {
+                tooltip.fade_from = previous.opacity.get();
+                tooltip.position_from = previous.position.get();
+                tooltip.position.set(tooltip.position_from);
+                tooltip.switching = true;
+            }
+            self.tooltip = Some(tooltip);
+            return true;
+        }
         self.tooltip_pending = Some(WorkspaceTooltipPending {
             id,
             label,
@@ -531,7 +966,7 @@ impl WorkspaceOverlayEntity {
         true
     }
 
-    fn clear_tooltip(&mut self, id: &str) -> bool {
+    fn clear_tooltip(&mut self, id: &str, now: Instant) -> bool {
         let mut changed = false;
         if self
             .tooltip_pending
@@ -542,19 +977,31 @@ impl WorkspaceOverlayEntity {
             self.tooltip_generation = self.tooltip_generation.wrapping_add(1);
             changed = true;
         }
-        if self
-            .tooltip
-            .as_ref()
-            .is_some_and(|tooltip| tooltip.id == id)
+        if let Some(tooltip) = self.tooltip.as_mut()
+            && tooltip.id == id
+            && tooltip.remove_at.is_none()
         {
-            self.tooltip = None;
+            self.tooltip_warm_until = Some(now + TOOLTIP_REENTRY_WINDOW);
+            if self.control_exit_duration.is_zero() {
+                self.tooltip = None;
+            } else {
+                self.tooltip_generation = self.tooltip_generation.wrapping_add(1);
+                tooltip.generation = self.tooltip_generation;
+                tooltip.fade_from = tooltip.opacity.get();
+                tooltip.position_from = tooltip.position.get();
+                tooltip.remove_at =
+                    Some(now + self.control_exit_duration.min(TOOLTIP_EXIT_DURATION));
+            }
             changed = true;
         }
         changed
     }
 
     fn clear_all_tooltips(&mut self) -> bool {
-        let changed = self.tooltip.take().is_some() || self.tooltip_pending.take().is_some();
+        self.tooltip_warm_until = None;
+        let visible = self.tooltip.take().is_some();
+        let pending = self.tooltip_pending.take().is_some();
+        let changed = visible || pending;
         if changed {
             self.tooltip_generation = self.tooltip_generation.wrapping_add(1);
         }
@@ -587,9 +1034,13 @@ impl WorkspaceOverlayEntity {
                     .step_index
                     .zip(event.total_steps)
                     .is_none_or(|(step, total)| step >= total);
-            if final_step_ready {
+            let ble_trace = connection_trace_transport(event.stage) == TraceTransport::Ble;
+            if final_step_ready && !ble_trace {
                 // A ready terminal is already the success confirmation. Remove
                 // its overlay in the same delivery instead of covering the pane.
+                // BLE is the exception: its scan→match→verify sequence can
+                // finish in milliseconds, so the card keeps the success state
+                // for CONNECTION_TRACE_SUCCESS_TTL to stay readable.
                 changed |= self.connection_trace_cards.remove(&attempt_id).is_some();
                 continue;
             }
@@ -606,7 +1057,6 @@ impl WorkspaceOverlayEntity {
                     self.connection_trace_cards.remove(&superseded_attempt_id);
                     self.dismissed_connection_traces
                         .retain(|dismissed| dismissed != &superseded_attempt_id);
-                    changed = true;
                 }
             }
             let trace = self
@@ -653,6 +1103,11 @@ impl WorkspaceOverlayEntity {
                             now + CONNECTION_TRACE_UPDATE_COALESCE,
                             trace.flush_generation,
                         ));
+                        // Scheduling the deadline is the only way `displayed` catches up
+                        // with `latest`; without marking the intent as changed the owner
+                        // never arms the timer, leaving the stage path frozen on the
+                        // first stage while the history list keeps updating.
+                        changed = true;
                     }
                 }
                 ConnectionTraceStatus::Ready => {
@@ -771,11 +1226,12 @@ impl WorkspaceOverlayEntity {
             return;
         };
         let generation = self.deadline_generation;
-        let delay = deadline.saturating_duration_since(Instant::now());
+        let delay = deadline.saturating_duration_since(cx.background_executor().now());
+        let timer = cx.background_executor().timer(delay);
         self.deadline_task = Some(cx.spawn(async move |overlay, cx| {
-            Timer::after(delay).await;
+            timer.await;
             let _ = overlay.update(cx, |overlay, cx| {
-                overlay.handle_deadline_generation(generation, Instant::now(), cx);
+                overlay.handle_deadline_generation(generation, cx.background_executor().now(), cx);
             });
         }));
     }
@@ -798,25 +1254,34 @@ impl WorkspaceOverlayEntity {
     fn process_due_deadlines(&mut self, now: Instant) -> bool {
         let mut changed = false;
         if self
+            .tooltip
+            .as_ref()
+            .is_some_and(|tooltip| tooltip.remove_at.is_some_and(|deadline| deadline <= now))
+        {
+            self.tooltip = None;
+            changed = true;
+        }
+        if self
             .tooltip_pending
             .as_ref()
             .is_some_and(|pending| pending.show_at <= now)
             && let Some(pending) = self.tooltip_pending.take()
             && pending.generation == self.tooltip_generation
         {
-            self.tooltip = Some(WorkspaceTooltip {
-                id: pending.id,
-                label: pending.label,
-                x: pending.x,
-                y: pending.y,
-            });
+            self.tooltip = Some(WorkspaceTooltip::new(
+                pending.id,
+                pending.label,
+                gpui::point(pending.x, pending.y),
+                pending.generation,
+            ));
             changed = true;
         }
         if self
-            .zen_hint_expires_at
-            .is_some_and(|expires_at| expires_at <= now)
+            .zen_hint
+            .as_ref()
+            .is_some_and(|hint| hint.expires_at <= now)
         {
-            self.zen_hint_expires_at = None;
+            self.zen_hint = None;
             changed = true;
         }
         if self
@@ -909,7 +1374,11 @@ impl WorkspaceOverlayEntity {
 
     fn next_deadline(&self) -> Option<Instant> {
         let mut next = self.tooltip_pending.as_ref().map(|pending| pending.show_at);
-        next = min_deadline(next, self.zen_hint_expires_at);
+        next = min_deadline(
+            next,
+            self.tooltip.as_ref().and_then(|tooltip| tooltip.remove_at),
+        );
+        next = min_deadline(next, self.zen_hint.as_ref().map(|hint| hint.expires_at));
         next = min_deadline(next, self.terminal_font_size_hud.map(|hud| hud.expires_at));
         for toast in &self.standard_toasts {
             next = min_deadline(
@@ -944,23 +1413,24 @@ impl WorkspaceOverlayEntity {
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font_family: SharedString,
-        native_update: Option<ToastView>,
+        native_update: AnyElement,
         show_connection_cards: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut layers = Vec::new();
         if let Some(tooltip) = self.tooltip.clone() {
-            layers.push(render_tooltip(tokens, tooltip));
+            layers.push(render_tooltip(
+                tokens,
+                tooltip,
+                self.control_exit_duration.min(TOOLTIP_EXIT_DURATION),
+            ));
         }
-        if self
-            .zen_hint_expires_at
-            .is_some_and(|expires_at| expires_at > Instant::now())
+        if let Some(hint) = &self.zen_hint
+            && hint.expires_at > cx.background_executor().now()
         {
-            layers.push(render_zen_hint(tokens, i18n));
+            layers.push(render_zen_hint(tokens, &hint.label));
         }
-        if let Some(toasts) = self.render_toasts(tokens, native_update, cx) {
-            layers.push(toasts);
-        }
+        layers.push(self.render_toasts(tokens, native_update, cx));
         // Connection cards use a deferred layer and must yield while the MFA dialog owns input.
         if show_connection_cards {
             if let Some(connection_cards) = self.render_connection_cards(tokens, i18n, cx) {
@@ -980,15 +1450,9 @@ impl WorkspaceOverlayEntity {
     fn render_toasts(
         &self,
         tokens: &ThemeTokens,
-        native_update: Option<ToastView>,
+        native_update: AnyElement,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if self.standard_toasts.is_empty()
-            && self.plugin_progress_toasts.is_empty()
-            && native_update.is_none()
-        {
-            return None;
-        }
+    ) -> AnyElement {
         let overlay = cx.entity();
         let standard = self.standard_toasts.iter().map(|toast| {
             let toast_id = toast.id;
@@ -1001,12 +1465,54 @@ impl WorkspaceOverlayEntity {
                 status_text: toast.notice.status_text.clone(),
                 progress: toast.notice.progress,
                 variant: toast_variant_from_terminal(toast.notice.variant),
-                actions: None,
+                actions: toast.action.as_ref().map(|action| {
+                    let action = action.clone();
+                    let overlay = overlay.clone();
+                    oxideterm_gpui_ui::button::button_with(
+                        tokens,
+                        action.label.clone(),
+                        oxideterm_gpui_ui::button::ButtonOptions {
+                            variant: oxideterm_gpui_ui::button::ButtonVariant::Outline,
+                            size: oxideterm_gpui_ui::button::ButtonSize::Sm,
+                            ..Default::default()
+                        },
+                    )
+                    .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                        let _ = action
+                            .workspace
+                            .update(cx, |workspace, cx| match &action.target {
+                                NoticeActionTarget::Plugin(plugin_id) => {
+                                    workspace.open_required_plugin(plugin_id, window, cx)
+                                }
+                                NoticeActionTarget::SshTerminal(node_id) => {
+                                    let _ = workspace.queue_ssh_terminal_tab_for_sidebar_node(
+                                        node_id.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                                NoticeActionTarget::AppearanceSettings(scheme) => {
+                                    workspace.open_appearance_settings(*scheme, window, cx);
+                                }
+                            });
+                        let _ = overlay.update(cx, |overlay, cx| {
+                            if overlay.begin_standard_exit(toast_id, cx.background_executor().now())
+                            {
+                                overlay.schedule_next_deadline(cx);
+                                cx.notify();
+                            }
+                        });
+                        cx.stop_propagation();
+                    })
+                    .into_any_element()
+                }),
                 close: Some(
                     toast_close(tokens)
                         .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
                             let _ = overlay.update(cx, |overlay, cx| {
-                                if overlay.begin_standard_exit(toast_id, Instant::now()) {
+                                if overlay
+                                    .begin_standard_exit(toast_id, cx.background_executor().now())
+                                {
                                     overlay.schedule_next_deadline(cx);
                                     cx.notify();
                                 }
@@ -1033,7 +1539,9 @@ impl WorkspaceOverlayEntity {
                     toast_close(tokens)
                         .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
                             let _ = overlay.update(cx, |overlay, cx| {
-                                if overlay.dismiss_plugin_progress(&key, Instant::now()) {
+                                if overlay
+                                    .dismiss_plugin_progress(&key, cx.background_executor().now())
+                                {
                                     overlay.schedule_next_deadline(cx);
                                     cx.notify();
                                 }
@@ -1044,7 +1552,9 @@ impl WorkspaceOverlayEntity {
                 ),
             }
         });
-        Some(toaster(tokens, standard.chain(plugin).chain(native_update)).into_any_element())
+        toaster(tokens, standard.chain(plugin))
+            .child(native_update)
+            .into_any_element()
     }
 
     fn render_connection_cards(
@@ -1116,6 +1626,10 @@ fn render_connection_card(
         ConnectionTraceStatus::Running | ConnectionTraceStatus::Cancelled => tokens.ui.accent,
     };
     let title = connection_trace_title(i18n, event);
+    let transport_badge = match connection_trace_transport(event.stage) {
+        TraceTransport::Ssh => "SSH",
+        TraceTransport::Ble => "BLE",
+    };
     let status = (event.status != ConnectionTraceStatus::Failed)
         .then(|| connection_trace_status_text(i18n, event));
     let endpoint = event.endpoint.clone();
@@ -1139,7 +1653,9 @@ fn render_connection_card(
     .debug_selector(|| "connection-card-close".to_string())
     .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
         let _ = overlay.update(cx, |overlay, cx| {
-            if overlay.dismiss_connection_trace(&attempt_id_for_close, Instant::now()) {
+            if overlay
+                .dismiss_connection_trace(&attempt_id_for_close, cx.background_executor().now())
+            {
                 overlay.schedule_next_deadline(cx);
                 cx.notify();
             }
@@ -1167,7 +1683,7 @@ fn render_connection_card(
                 .text_size(px(12.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(status_color))
-                .child("SSH"),
+                .child(transport_badge),
         )
         .child(
             div()
@@ -1190,7 +1706,7 @@ fn render_connection_card(
                         div()
                             .text_size(px(12.0))
                             .text_color(rgb(tokens.ui.text_muted))
-                            .child(format!("SSH  {endpoint}")),
+                            .child(format!("{transport_badge}  {endpoint}")),
                     )
                 })
                 .when_some(status, |header, status| {
@@ -1220,7 +1736,7 @@ fn render_connection_card(
     })
     .child(header)
     .child(render_connection_stage_path(
-        tokens, i18n, attempt_id, event,
+        tokens, i18n, attempt_id, event, history,
     ));
 
     if let Some(error_log) = render_connection_error_log(tokens, event) {
@@ -1237,13 +1753,79 @@ fn render_connection_card(
     )
 }
 
+// Attempts that skipped the scan window render a shorter path so no dead
+// node lingers for the scan stages they never entered.
+const BLE_DIRECT_STAGES: [(ConnectionTraceStage, &str); 3] = [
+    (
+        ConnectionTraceStage::BleOpeningAdapter,
+        "connections.trace.stage.ble_opening_adapter",
+    ),
+    (
+        ConnectionTraceStage::BleDirectConnect,
+        "connections.trace.stage.ble_direct_connect",
+    ),
+    (
+        ConnectionTraceStage::BleVerifyingService,
+        "connections.trace.stage.ble_verifying_service",
+    ),
+];
+
+const BLE_SCAN_STAGES: [(ConnectionTraceStage, &str); 4] = [
+    (
+        ConnectionTraceStage::BleOpeningAdapter,
+        "connections.trace.stage.ble_opening_adapter",
+    ),
+    (
+        ConnectionTraceStage::BleScanning,
+        "connections.trace.stage.ble_scanning",
+    ),
+    (
+        ConnectionTraceStage::BleMatching,
+        "connections.trace.stage.ble_matching",
+    ),
+    (
+        ConnectionTraceStage::BleVerifyingService,
+        "connections.trace.stage.ble_verifying_service",
+    ),
+];
+
+/// BLE stage vocabulary and current-node index for an attempt. Split from the
+/// renderer so the direct/scan fallback rules are testable without gpui.
+fn ble_stage_path(
+    event_stage: ConnectionTraceStage,
+    history: &VecDeque<ConnectionTraceEvent>,
+) -> (&'static [(ConnectionTraceStage, &'static str)], usize) {
+    // Once the attempt leaves the direct stage for a scan stage, the path
+    // falls back to the scan vocabulary.
+    let direct_path = event_stage == ConnectionTraceStage::BleDirectConnect
+        || (history
+            .iter()
+            .any(|entry| entry.stage == ConnectionTraceStage::BleDirectConnect)
+            && !matches!(
+                event_stage,
+                ConnectionTraceStage::BleScanning | ConnectionTraceStage::BleMatching
+            ));
+    let stages: &'static [(ConnectionTraceStage, &'static str)] = if direct_path {
+        &BLE_DIRECT_STAGES
+    } else {
+        &BLE_SCAN_STAGES
+    };
+    // Ready is past the last node so every node renders completed.
+    let current = stages
+        .iter()
+        .position(|(stage, _)| *stage == event_stage)
+        .unwrap_or(stages.len());
+    (stages, current)
+}
+
 fn render_connection_stage_path(
     tokens: &ThemeTokens,
     i18n: &I18n,
     attempt_id: &str,
     event: &ConnectionTraceEvent,
+    history: &VecDeque<ConnectionTraceEvent>,
 ) -> AnyElement {
-    const STAGES: [(ConnectionTraceStage, &str); 4] = [
+    const SSH_STAGES: [(ConnectionTraceStage, &str); 4] = [
         (
             ConnectionTraceStage::OpeningTransport,
             "connections.trace.stage.opening_transport",
@@ -1258,11 +1840,15 @@ fn render_connection_stage_path(
         ),
         (ConnectionTraceStage::Ready, "connections.trace.stage.ready"),
     ];
-    let current = connection_trace_path_index(event.stage);
+    let (stages, current): (&[(ConnectionTraceStage, &str)], usize) =
+        match connection_trace_transport(event.stage) {
+            TraceTransport::Ble => ble_stage_path(event.stage, history),
+            TraceTransport::Ssh => (&SSH_STAGES, connection_trace_path_index(event.stage)),
+        };
     let failed = event.status == ConnectionTraceStatus::Failed;
     let ready = event.status == ConnectionTraceStatus::Ready;
 
-    let nodes = STAGES
+    let nodes = stages
         .iter()
         .enumerate()
         .map(|(index, (_, label_key))| {
@@ -1292,24 +1878,28 @@ fn render_connection_stage_path(
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(color))
                 .child(marker_text);
-            let marker = if active && !failed && tokens.motion.enabled {
-                marker
-                    .with_animation(
-                        format!("connection-stage-{attempt_id}-{index}"),
-                        Animation::new(Duration::from_millis(1200)).repeat(),
-                        |marker, progress| {
-                            let wave = if progress < 0.5 {
-                                progress * 2.0
-                            } else {
-                                (1.0 - progress) * 2.0
-                            };
-                            marker.opacity(0.7 + wave * 0.3)
-                        },
-                    )
-                    .into_any_element()
-            } else {
-                marker.into_any_element()
-            };
+            let marker =
+                if active && !failed && tokens.motion.enabled && tokens.motion.spatial_enabled {
+                    marker
+                        .with_animation(
+                            format!("connection-stage-{attempt_id}-{index}"),
+                            Animation::new(oxideterm_gpui_ui::motion::scaled_duration(
+                                tokens, 1200,
+                            ))
+                            .repeat(),
+                            |marker, progress| {
+                                let wave = if progress < 0.5 {
+                                    progress * 2.0
+                                } else {
+                                    (1.0 - progress) * 2.0
+                                };
+                                marker.opacity(0.7 + wave * 0.3)
+                            },
+                        )
+                        .into_any_element()
+                } else {
+                    marker.into_any_element()
+                };
             div()
                 .flex_1()
                 .min_w_0()
@@ -1319,25 +1909,30 @@ fn render_connection_stage_path(
                 .gap(px(tokens.spacing.two))
                 .child(marker)
                 .child(
+                    // Full width + centered alignment so long translations
+                    // (ja/de) wrap inside the quarter-width cell instead of
+                    // spilling over the neighbouring stage labels.
                     div()
+                        .w_full()
+                        .px(px(2.0))
+                        .text_align(gpui::TextAlign::Center)
                         .text_size(px(12.0))
                         .text_color(rgb(color))
-                        .whitespace_nowrap()
                         .child(i18n.t(label_key)),
                 )
                 .into_any_element()
         })
         .collect::<Vec<_>>();
 
-    let current_connector = current.min(STAGES.len() - 1);
-    let connectors = (0..STAGES.len() - 1)
+    let current_connector = current.min(stages.len() - 1);
+    let connectors = (0..stages.len() - 1)
         .map(|index| {
             let complete = ready || index < current_connector;
             div()
                 .absolute()
                 .top(px(14.0))
-                .left(relative((index as f32 + 0.5) / STAGES.len() as f32))
-                .w(relative(1.0 / STAGES.len() as f32))
+                .left(relative((index as f32 + 0.5) / stages.len() as f32))
+                .w(relative(1.0 / stages.len() as f32))
                 .h(px(2.0))
                 .bg(rgb(if complete {
                     tokens.ui.success
@@ -1480,6 +2075,34 @@ fn connection_trace_path_index(stage: ConnectionTraceStage) -> usize {
         ConnectionTraceStage::Pty
         | ConnectionTraceStage::ShellReady
         | ConnectionTraceStage::Ready => 3,
+        // BLE stages are rendered through their own path; this SSH mapping is
+        // only reached if a BLE stage ever arrives on a non-BLE card.
+        ConnectionTraceStage::BleOpeningAdapter
+        | ConnectionTraceStage::BleDirectConnect
+        | ConnectionTraceStage::BleScanning
+        | ConnectionTraceStage::BleMatching
+        | ConnectionTraceStage::BleVerifyingService => 0,
+        ConnectionTraceStage::BleReady => 3,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TraceTransport {
+    Ssh,
+    Ble,
+}
+
+/// Derives the card flavor from the stage vocabulary so BLE progress events do
+/// not need a parallel event type just to change the badge and stage labels.
+fn connection_trace_transport(stage: ConnectionTraceStage) -> TraceTransport {
+    match stage {
+        ConnectionTraceStage::BleOpeningAdapter
+        | ConnectionTraceStage::BleDirectConnect
+        | ConnectionTraceStage::BleScanning
+        | ConnectionTraceStage::BleMatching
+        | ConnectionTraceStage::BleVerifyingService
+        | ConnectionTraceStage::BleReady => TraceTransport::Ble,
+        _ => TraceTransport::Ssh,
     }
 }
 
@@ -1512,24 +2135,106 @@ pub(super) fn coalesce_connection_trace_running_events(
     coalesced
 }
 
-fn render_tooltip(tokens: &ThemeTokens, tooltip: WorkspaceTooltip) -> AnyElement {
-    deferred(
+fn render_tooltip(
+    tokens: &ThemeTokens,
+    tooltip: WorkspaceTooltip,
+    exit_duration: Duration,
+) -> AnyElement {
+    let exiting = tooltip.remove_at.is_some();
+    let target = if exiting { 0.0 } else { 1.0 };
+    let target_position = if exiting {
+        tooltip.position_from
+    } else {
+        gpui::point(tooltip.x, tooltip.y)
+    };
+    let surface = tooltip_surface(tokens, tooltip.label, None)
+        .debug_selector(|| "workspace-tooltip-surface".into());
+    let anchored_surface = if !tokens.motion.enabled {
+        tooltip.opacity.set(target);
+        tooltip.position.set(target_position);
         anchored()
             .anchor(Corner::TopLeft)
-            .position(gpui::point(px(tooltip.x), px(tooltip.y)))
+            .position(gpui::point(px(target_position.x), px(target_position.y)))
             .position_mode(AnchoredPositionMode::Window)
-            .child(tooltip_content(tokens, tooltip.label, None)),
-    )
-    .with_priority(oxideterm_gpui_ui::modal::TAURI_TOOLTIP_LAYER_PRIORITY)
-    .into_any_element()
+            .child(surface.opacity(target))
+            .into_any_element()
+    } else {
+        let duration = if exiting {
+            exit_duration
+        } else {
+            oxideterm_gpui_ui::motion::duration(
+                tokens,
+                if tooltip.switching {
+                    oxideterm_gpui_ui::motion::MotionDuration::Control
+                } else {
+                    oxideterm_gpui_ui::motion::MotionDuration::Micro
+                },
+            )
+        };
+        let opacity = tooltip.opacity;
+        let from = tooltip.fade_from;
+        let position = tooltip.position;
+        let position_from = tooltip.position_from;
+        let spatial = tokens.motion.spatial_enabled;
+        let easing = if tooltip.switching && !exiting {
+            oxideterm_gpui_ui::motion::ease_in_out_cubic
+        } else {
+            oxideterm_gpui_ui::motion::ease_out_cubic
+        };
+        let surface = surface.with_animation(
+            ("workspace-tooltip-fade", tooltip.generation as usize),
+            Animation::new(duration).with_easing(easing),
+            move |surface, progress| {
+                let value = from + (target - from) * progress;
+                opacity.set(value);
+                oxideterm_gpui_ui::motion::surface_opacity(surface, value)
+            },
+        );
+        let anchor = anchored()
+            .anchor(Corner::TopLeft)
+            .position_mode(AnchoredPositionMode::Window)
+            .child(surface);
+        if spatial {
+            // Move the anchor so viewport fitting applies to every animation frame.
+            anchor
+                .with_animation(
+                    ("workspace-tooltip-position", tooltip.generation as usize),
+                    Animation::new(duration).with_easing(easing),
+                    move |anchor, progress| {
+                        let point = gpui::point(
+                            position_from.x + (target_position.x - position_from.x) * progress,
+                            position_from.y + (target_position.y - position_from.y) * progress,
+                        );
+                        position.set(point);
+                        anchor.position(gpui::point(px(point.x), px(point.y)))
+                    },
+                )
+                .into_any_element()
+        } else {
+            position.set(target_position);
+            anchor
+                .position(gpui::point(px(target_position.x), px(target_position.y)))
+                .into_any_element()
+        }
+    };
+    deferred(anchored_surface)
+        .with_priority(oxideterm_gpui_ui::modal::TAURI_TOOLTIP_LAYER_PRIORITY)
+        .into_any_element()
 }
 
-fn render_zen_hint(tokens: &ThemeTokens, i18n: &I18n) -> AnyElement {
-    let key = if cfg!(target_os = "macos") {
-        "zen_mode.hint"
-    } else {
-        "zen_mode.hint_other"
-    };
+fn render_zen_hint(tokens: &ThemeTokens, label: &str) -> AnyElement {
+    let card = div()
+        .rounded(px(tokens.radii.md))
+        .border_1()
+        .border_color(rgb(tokens.ui.border))
+        .bg(rgba((tokens.ui.bg_elevated << 8) | 0xe6))
+        .px(px(16.0))
+        .py(px(8.0))
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(rgb(tokens.ui.text_muted))
+        .shadow_lg()
+        .child(label.to_owned());
     div()
         .absolute()
         .left_0()
@@ -1537,20 +2242,15 @@ fn render_zen_hint(tokens: &ThemeTokens, i18n: &I18n) -> AnyElement {
         .bottom(px(24.0))
         .flex()
         .justify_center()
-        .child(
-            div()
-                .rounded(px(tokens.radii.md))
-                .border_1()
-                .border_color(rgb(tokens.ui.border))
-                .bg(rgba((tokens.ui.bg_elevated << 8) | 0xe6))
-                .px(px(16.0))
-                .py(px(8.0))
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .text_color(rgb(tokens.ui.text_muted))
-                .shadow_lg()
-                .child(i18n.t(key)),
-        )
+        .child(oxideterm_gpui_ui::motion::zoom_fade_in_y(
+            tokens,
+            "workspace-zen-hint",
+            card,
+            8.0,
+            0.94,
+            gpui::point(0.5, 1.0),
+            oxideterm_gpui_ui::motion::MotionDuration::Control,
+        ))
         .into_any_element()
 }
 
@@ -1587,6 +2287,8 @@ fn render_terminal_font_size_hud(
                 .text_color(rgb(tokens.ui.text_muted))
                 .child("px"),
         );
+    // Zoom the pill itself rather than fading the full-screen wrapper so font
+    // step updates scale cleanly around the badge center.
     let layer = div()
         .absolute()
         .top_0()
@@ -1596,15 +2298,18 @@ fn render_terminal_font_size_hud(
         .flex()
         .items_center()
         .justify_center()
-        .child(card);
-    deferred(oxideterm_gpui_ui::motion::fade_in(
-        tokens,
-        "terminal-font-size-hud",
-        layer,
-        oxideterm_gpui_ui::motion::MotionDuration::Control,
-    ))
-    .with_priority(oxideterm_gpui_ui::modal::TAURI_TOOLTIP_LAYER_PRIORITY)
-    .into_any_element()
+        .child(oxideterm_gpui_ui::motion::zoom_fade_in_y(
+            tokens,
+            "terminal-font-size-hud",
+            card,
+            6.0,
+            0.92,
+            gpui::point(0.5, 0.5),
+            oxideterm_gpui_ui::motion::MotionDuration::Micro,
+        ));
+    deferred(layer)
+        .with_priority(oxideterm_gpui_ui::modal::TAURI_TOOLTIP_LAYER_PRIORITY)
+        .into_any_element()
 }
 
 fn connection_trace_title(i18n: &I18n, event: &ConnectionTraceEvent) -> String {
@@ -1690,6 +2395,14 @@ pub(in crate::workspace) fn connection_trace_stage_key(
         ConnectionTraceStage::Pty => "connections.trace.stage.pty",
         ConnectionTraceStage::ShellReady => "connections.trace.stage.shell_ready",
         ConnectionTraceStage::Ready => "connections.trace.stage.ready",
+        ConnectionTraceStage::BleOpeningAdapter => "connections.trace.stage.ble_opening_adapter",
+        ConnectionTraceStage::BleDirectConnect => "connections.trace.stage.ble_direct_connect",
+        ConnectionTraceStage::BleScanning => "connections.trace.stage.ble_scanning",
+        ConnectionTraceStage::BleMatching => "connections.trace.stage.ble_matching",
+        ConnectionTraceStage::BleVerifyingService => {
+            "connections.trace.stage.ble_verifying_service"
+        }
+        ConnectionTraceStage::BleReady => "connections.trace.stage.ble_ready",
     }
 }
 
@@ -1706,6 +2419,605 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::*;
+
+    fn ble_trace_event(stage: ConnectionTraceStage) -> ConnectionTraceEvent {
+        ConnectionTraceEvent {
+            attempt_id: "attempt-1".to_string(),
+            node_id: NodeId::new("node-1"),
+            stage,
+            status: ConnectionTraceStatus::Running,
+            progress: 0.0,
+            elapsed_ms: 0,
+            detail: None,
+            label: None,
+            endpoint: None,
+            step_index: None,
+            total_steps: None,
+            mode: ConnectionTraceMode::Connect,
+        }
+    }
+
+    #[gpui::test]
+    fn running_stage_updates_arm_the_coalesced_flush(cx: &mut TestAppContext) {
+        let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::from_millis(90), cx));
+        overlay.update(cx, |overlay, _cx| {
+            let started = Instant::now();
+            assert!(overlay.apply_connection_trace_events(
+                vec![ble_trace_event(ConnectionTraceStage::BleOpeningAdapter)],
+                started,
+            ));
+
+            // A stage change only updates `latest`; the card must still report the
+            // intent as changed so the owner arms the coalescing timer.
+            let dispatched_at = started + Duration::from_millis(50);
+            assert!(overlay.apply_connection_trace_events(
+                vec![ble_trace_event(ConnectionTraceStage::BleScanning)],
+                dispatched_at,
+            ));
+            let card = overlay.connection_trace_cards.get("attempt-1").unwrap();
+            assert_eq!(card.latest.stage, ConnectionTraceStage::BleScanning);
+            assert_eq!(
+                card.displayed.as_ref().unwrap().stage,
+                ConnectionTraceStage::BleOpeningAdapter
+            );
+            assert!(card.flush_deadline.is_some());
+
+            assert!(overlay.process_due_deadlines(
+                dispatched_at + CONNECTION_TRACE_UPDATE_COALESCE + Duration::from_millis(1)
+            ));
+            let card = overlay.connection_trace_cards.get("attempt-1").unwrap();
+            assert_eq!(
+                card.displayed.as_ref().unwrap().stage,
+                ConnectionTraceStage::BleScanning
+            );
+            assert!(card.flush_deadline.is_none());
+
+            // A BLE ready event must keep the card for the success TTL: the
+            // scan→match→verify sequence can finish in milliseconds, so an
+            // immediate removal would flash the card instead of confirming it.
+            let mut ready = ble_trace_event(ConnectionTraceStage::BleReady);
+            ready.status = ConnectionTraceStatus::Ready;
+            let ready_at = dispatched_at + CONNECTION_TRACE_UPDATE_COALESCE;
+            assert!(overlay.apply_connection_trace_events(vec![ready], ready_at));
+            let card = overlay.connection_trace_cards.get("attempt-1").unwrap();
+            assert_eq!(
+                card.displayed.as_ref().unwrap().stage,
+                ConnectionTraceStage::BleReady
+            );
+            assert!(card.expires_at.is_some());
+
+            assert!(overlay.process_due_deadlines(ready_at + CONNECTION_TRACE_SUCCESS_TTL));
+            assert_eq!(
+                overlay
+                    .connection_trace_cards
+                    .get("attempt-1")
+                    .unwrap()
+                    .presence
+                    .phase(),
+                oxideterm_gpui_ui::motion::ExitPhase::Exiting
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn plugin_requirement_notices_route_install_and_enable_actions(cx: &mut TestAppContext) {
+        let executable = std::env::current_exe().unwrap();
+        let fixture_key = "OXIDETERM_CONNECTION_PLUGIN_NOTICE_TEST_DIR";
+        let Some(fixture_dir) = std::env::var_os(fixture_key) else {
+            // Portable storage keeps this real-workspace regression away from user plugins.
+            let directory = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
+            let child = directory.path().join(executable.file_name().unwrap());
+            fs::hard_link(&executable, &child).unwrap();
+            fs::write(directory.path().join("portable"), []).unwrap();
+            let output = std::process::Command::new(child)
+                .arg(cx.test_function_name().unwrap())
+                .arg("--nocapture")
+                .env(fixture_key, directory.path())
+                .env_remove("APPIMAGE")
+                .current_dir(directory.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        };
+        let settings_path = default_settings_path();
+        assert!(settings_path.starts_with(PathBuf::from(fixture_dir)));
+        let mut settings = SettingsStore::load_from_path(settings_path).unwrap();
+        settings.settings_mut().general.language = oxideterm_settings::Language::En;
+        settings.settings_mut().ssh_config.auto_load_hosts = false;
+        settings.settings_mut().onboarding_completed = true;
+        settings.save().unwrap();
+        // The full workspace owns real background workers and filesystem watches.
+        cx.executor().allow_parking();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(workspace, window, cx)
+        });
+        let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
+        for (protocol, name, id) in [
+            (
+                Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp),
+                "RDP",
+                "com.oxideterm.remote-desktop.rdp",
+            ),
+            (
+                Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc),
+                "VNC",
+                "com.oxideterm.remote-desktop.vnc",
+            ),
+            (None, "Mosh", "com.oxideterm.terminal.mosh"),
+            (None, "Codex", "com.oxideterm.acp.codex"),
+        ] {
+            cx.update(|window, cx| workspace.update(cx, |workspace, cx| {
+                let acp_agent_id = if id == "com.oxideterm.acp.codex" {
+                    workspace.edit_settings(|settings| oxideterm_settings_model::ai_add_acp_plugin_agent(settings, id, name), cx);
+                    Some(workspace.settings_store.settings().ai.acp_agents.iter()
+                        .find(|agent| agent.plugin_id.as_deref() == Some(id)).unwrap().id.clone())
+                } else { None };
+                if let Some(protocol) = protocol {
+                    workspace.open_remote_desktop_connection_for_connection(
+                        oxideterm_remote_desktop::RemoteDesktopConnectionProfile {
+                            pre_connect_command: None,
+                            id: "restored-profile".into(),
+                            label: "Restored profile".into(),
+                            protocol,
+                            endpoint: oxideterm_remote_desktop::RemoteDesktopEndpoint::for_protocol("fixture.invalid", protocol),
+                            transport_endpoint: None,
+                            socks_proxy: None,
+                            username: None,
+                            domain: None,
+                            credential_ref: None,
+                            read_only: false,
+                            session_options: Default::default(),
+                        }, None, None, None, window, cx,
+                    );
+                } else if let Some(agent_id) = &acp_agent_id {
+                    workspace.test_ai_acp_agent(agent_id.clone(), cx);
+                } else {
+                    workspace.show_required_plugin_notice(id, name, cx);
+                }
+                let overlay = workspace.overlay.read(cx);
+                let toast = overlay.standard_toasts.last().unwrap();
+                assert_eq!(toast.notice.title, format!("The {name} plugin is not installed. Install it from the plugin marketplace, then retry."));
+                let action = toast.action.as_ref().unwrap();
+                assert_eq!(action.target, NoticeActionTarget::Plugin(id.to_string()));
+                assert_eq!(action.label, "Plugin Marketplace");
+                assert_eq!(action.workspace.upgrade().unwrap().entity_id(), cx.entity().entity_id());
+                workspace.open_required_plugin(id, window, cx);
+                assert_eq!(workspace.plugin_manager_state(cx).active_tab, plugin_manager::NativePluginManagerTab::Marketplace);
+                assert_eq!(workspace.plugin_manager_state(cx).marketplace_search_draft, id);
+                let directory = plugin_host::native_plugins_dir(workspace.settings_store.path()).join(id);
+                fs::create_dir_all(directory.join("bin")).unwrap();
+                fs::write(directory.join("bin/helper"), b"disabled provider fixture").unwrap();
+                let (kind, contributes) = match protocol {
+                    Some(protocol) => ("remote-desktop", serde_json::json!({
+                        "remoteDesktop": {"protocol": protocol.provider_id(), "protocolVersion": 1}
+                    })),
+                    None if id == "com.oxideterm.terminal.mosh" => ("terminal-transport", serde_json::json!({
+                        "terminalTransport": {"protocol": "mosh", "protocolVersion": 1}
+                    })),
+                    None => ("acp", serde_json::Value::Null),
+                };
+                fs::write(directory.join("plugin.json"), serde_json::to_vec(&serde_json::json!({
+                    "id": id, "name": name, "version": "0.1.0",
+                    "runtime": {"kind": kind, "entry": "bin/helper"},
+                    "contributes": contributes,
+                    "engines": {"oxideterm": ">=2.2.2"}
+                })).unwrap()).unwrap();
+                let registry = plugin_host::NativePluginRegistry::discover(workspace.settings_store.path());
+                workspace.plugin_entity.update(cx, |plugins, cx| plugins.replace_registry(registry, cx));
+                if let Some(agent_id) = &acp_agent_id {
+                    workspace.test_ai_acp_agent(agent_id.clone(), cx);
+                } else {
+                    workspace.show_required_plugin_notice(id, name, cx);
+                }
+                let toast = workspace.overlay.read(cx).standard_toasts.last().unwrap();
+                assert_eq!(toast.notice.title, format!("The installed {name} plugin is unavailable. Enable or update it in Plugin Manager, then retry."));
+                assert_eq!(toast.action.as_ref().unwrap().label, "Manage plugin");
+                assert_eq!(toast.action.as_ref().unwrap().target, NoticeActionTarget::Plugin(id.to_string()));
+                workspace.open_required_plugin(id, window, cx);
+                assert_eq!(workspace.plugin_manager_state(cx).active_tab, plugin_manager::NativePluginManagerTab::Installed);
+            }));
+        }
+    }
+
+    #[gpui::test]
+    fn saved_local_profile_palette_failure_is_visible_without_session_manager(
+        cx: &mut TestAppContext,
+    ) {
+        let executable = std::env::current_exe().unwrap();
+        let fixture_key = "OXIDETERM_PALETTE_FAILURE_TEST_DIR";
+        let Some(fixture_dir) = std::env::var_os(fixture_key) else {
+            // The real workspace uses process-wide storage discovery. A separate
+            // portable process isolates it without changing the user's home or stores.
+            let directory = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
+            let child = directory.path().join(executable.file_name().unwrap());
+            fs::hard_link(&executable, &child).unwrap();
+            fs::write(directory.path().join("portable"), []).unwrap();
+            let output = std::process::Command::new(child)
+                .arg(cx.test_function_name().unwrap())
+                .arg("--nocapture")
+                .env(fixture_key, directory.path())
+                .env_remove("APPIMAGE")
+                .current_dir(directory.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "portable palette regression failed:\n{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        };
+        let fixture_dir = PathBuf::from(fixture_dir);
+        let settings_path = default_settings_path();
+        assert!(settings_path.starts_with(&fixture_dir));
+        let mut settings = SettingsStore::load_from_path(settings_path).unwrap();
+        settings.settings_mut().general.language = oxideterm_settings::Language::En;
+        settings.settings_mut().ssh_config.auto_load_hosts = false;
+        settings.save().unwrap();
+
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(workspace, window, cx)
+        });
+        let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
+        let directory = fixture_dir.join("saved-working-directory");
+        fs::create_dir(&directory).unwrap();
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace
+                    .tokens
+                    .apply_motion(oxideterm_theme::UiMotionProfile::Off);
+                assert!(
+                    workspace
+                        .tabs(cx)
+                        .iter()
+                        .all(|tab| tab.kind != TabKind::SessionManager)
+                );
+                workspace
+                    .connection_store
+                    .upsert_local_terminal_profile(
+                        oxideterm_connections::SaveLocalTerminalProfileRequest {
+                            pre_connect_command: None,
+                            name: "Unavailable palette profile".into(),
+                            cwd: Some(directory.to_string_lossy().into_owned()),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                fs::remove_dir(&directory).unwrap();
+                workspace.open_command_palette(window, cx);
+                workspace.command_palette.update(cx, |palette, cx| {
+                    palette.push_query_text("Unavailable palette profile", cx);
+                });
+                workspace.handle_command_palette_key(
+                    &KeyDownEvent {
+                        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    },
+                    window,
+                    cx,
+                );
+                assert!(!workspace.command_palette.read(cx).is_open());
+                assert!(
+                    workspace
+                        .tabs(cx)
+                        .iter()
+                        .all(|tab| tab.kind != TabKind::SessionManager)
+                );
+            });
+        });
+        cx.run_until_parked();
+        let overlay = workspace.read_with(cx, |workspace, _| workspace.overlay.clone());
+        overlay.read_with(cx, |overlay, _| {
+            assert_eq!(
+                overlay.standard_toasts.iter().map(|toast| (
+                    toast.notice.title.as_str(), toast.notice.variant
+                )).collect::<Vec<_>>(),
+                vec![(
+                    "The startup directory is unavailable. Edit the session to choose an existing directory.",
+                    TerminalNoticeVariant::Error,
+                )]
+            );
+        });
+        let error_background: gpui::Hsla = workspace.read_with(cx, |workspace, _| {
+            rgba((workspace.tokens.ui.error << 8) | 0x1a).into()
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| { quad.background.as_solid() == Some(error_background) }),
+                "the error toast must be painted in the current window"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn tooltip_delay_exit_reentry_and_replacement_cancel_stale_deadlines(cx: &mut TestAppContext) {
+        let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::from_millis(300), cx));
+        overlay.update(cx, |overlay, _| {
+            let start = Instant::now();
+            overlay.queue_tooltip("cloud".into(), "Cloud sync".into(), 10.0, 20.0, start);
+            overlay.process_due_deadlines(start + Duration::from_millis(299));
+            assert!(overlay.tooltip.is_none());
+            let shown = start + TOOLTIP_DELAY;
+            overlay.process_due_deadlines(shown);
+            assert_eq!(overlay.tooltip.as_ref().unwrap().label, "Cloud sync");
+            assert!(!overlay.queue_tooltip("cloud".into(), "Cloud sync".into(), 12.0, 22.0, shown));
+            assert_eq!(overlay.tooltip.as_ref().unwrap().x, 10.0);
+            overlay.clear_tooltip("cloud", shown);
+            assert_eq!(overlay.next_deadline(), Some(shown + TOOLTIP_EXIT_DURATION));
+            overlay.queue_tooltip(
+                "cloud".into(),
+                "Cloud sync".into(),
+                15.0,
+                25.0,
+                shown + Duration::from_millis(30),
+            );
+            overlay.process_due_deadlines(shown + TOOLTIP_EXIT_DURATION);
+            let tooltip = overlay.tooltip.as_ref().unwrap();
+            assert_eq!(
+                (tooltip.label.as_str(), tooltip.x, tooltip.y),
+                ("Cloud sync", 15.0, 25.0)
+            );
+            let switch = shown + Duration::from_millis(100);
+            overlay.queue_tooltip("tools".into(), "Host tools".into(), 80.0, 25.0, switch);
+            let tooltip = overlay.tooltip.as_ref().unwrap();
+            assert_eq!(tooltip.label, "Host tools");
+            assert!(tooltip.switching);
+            overlay.clear_tooltip("cloud", switch);
+            let exit = switch;
+            overlay.clear_tooltip("tools", exit);
+            overlay.clear_tooltip("tools", exit + Duration::from_millis(30));
+            overlay.process_due_deadlines(exit + Duration::from_millis(89));
+            assert_eq!(overlay.tooltip.as_ref().unwrap().id, "tools");
+            overlay.process_due_deadlines(exit + TOOLTIP_EXIT_DURATION);
+            assert!(overlay.tooltip.is_none());
+            let warm = exit + Duration::from_millis(100);
+            overlay.queue_tooltip("theme".into(), "Theme".into(), 110.0, 25.0, warm);
+            assert_eq!(overlay.tooltip.as_ref().unwrap().id, "theme");
+            overlay.clear_tooltip("theme", warm);
+            let cold = warm + TOOLTIP_REENTRY_WINDOW;
+            overlay.process_due_deadlines(cold);
+            overlay.queue_tooltip("late".into(), "Delayed again".into(), 0.0, 0.0, cold);
+            overlay.process_due_deadlines(cold + TOOLTIP_DELAY - Duration::from_millis(1));
+            assert!(overlay.tooltip.is_none());
+            overlay.process_due_deadlines(cold + TOOLTIP_DELAY);
+            assert_eq!(overlay.tooltip.as_ref().unwrap().label, "Delayed again");
+            overlay.clear_all_tooltips();
+            let cancelled = cold + TOOLTIP_DELAY;
+            overlay.queue_tooltip(
+                "cancelled".into(),
+                "Never shown".into(),
+                0.0,
+                0.0,
+                cancelled,
+            );
+            assert!(overlay.tooltip.is_none());
+            overlay.clear_tooltip("cancelled", cancelled);
+            overlay.process_due_deadlines(cancelled + TOOLTIP_DELAY);
+            assert!(overlay.tooltip.is_none());
+        });
+    }
+
+    struct TooltipMotionTestRoot {
+        tooltip: WorkspaceTooltip,
+        tokens: ThemeTokens,
+    }
+
+    impl Render for TooltipMotionTestRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(render_tooltip(
+                &self.tokens,
+                self.tooltip.clone(),
+                TOOLTIP_EXIT_DURATION,
+            ))
+        }
+    }
+
+    fn assert_tooltip_origin(cx: &mut gpui::VisualTestContext, x: f32, y: f32) {
+        let actual = cx.debug_bounds("workspace-tooltip-surface").unwrap().origin;
+        // GPUI's anchored layer rounds its positioning offset to logical pixels.
+        let tolerance = px(0.5);
+        let expected = gpui::point(px(x), px(y));
+        assert!(
+            (actual.x - expected.x).abs() <= tolerance
+                && (actual.y - expected.y).abs() <= tolerance,
+            "expected {expected:?} within {tolerance:?}, got {actual:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn tooltip_motion_resumes_from_the_rendered_position_and_opacity(cx: &mut TestAppContext) {
+        let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::from_millis(200), cx));
+        let start = Instant::now();
+        let tooltip = overlay.update(cx, |overlay, _| {
+            overlay.queue_tooltip("cloud".into(), "Cloud sync".into(), 10.0, 20.0, start);
+            overlay.process_due_deadlines(start + TOOLTIP_DELAY);
+            overlay.tooltip.clone().unwrap()
+        });
+        let opacity = tooltip.opacity.clone();
+        let position = tooltip.position.clone();
+        let (view, cx) = cx.add_window_view(|_, _| TooltipMotionTestRoot {
+            tooltip,
+            tokens: oxideterm_theme::default_tokens(),
+        });
+        cx.simulate_resize(gpui::size(px(640.0), px(480.0)));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        cx.executor().advance_clock(Duration::from_millis(45));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        assert!((opacity.get() - 0.875).abs() < 0.0001);
+        assert_eq!(position.get(), gpui::point(10.0, 20.375));
+        assert_tooltip_origin(cx, 10.0, 20.375);
+        view.update(cx, |view, cx| {
+            overlay.update(cx, |overlay, _| {
+                overlay.queue_tooltip(
+                    "tools".into(),
+                    "Host tools".into(),
+                    70.0,
+                    20.0,
+                    start + TOOLTIP_DELAY,
+                );
+                view.tooltip = overlay.tooltip.clone().unwrap();
+            });
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        assert_tooltip_origin(cx, 10.0, 20.375);
+        cx.executor().advance_clock(Duration::from_millis(75));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        let moving_position = view.read_with(cx, |view, _| view.tooltip.position.get());
+        assert_eq!(moving_position, gpui::point(40.0, 20.1875));
+        assert_tooltip_origin(cx, 40.0, 20.1875);
+        view.update(cx, |view, cx| {
+            overlay.update(cx, |overlay, _| {
+                overlay.clear_tooltip("tools", start + TOOLTIP_DELAY);
+                view.tooltip = overlay.tooltip.clone().unwrap();
+            });
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        let switched_opacity = view.read_with(cx, |view, _| view.tooltip.opacity.clone());
+        assert!((switched_opacity.get() - 0.9375).abs() < 0.0001);
+        cx.executor().advance_clock(Duration::from_millis(45));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!((switched_opacity.get() - 0.1171875).abs() < 0.0001);
+        assert_tooltip_origin(cx, 40.0, 20.1875);
+        view.update(cx, |view, cx| {
+            overlay.update(cx, |overlay, _| {
+                overlay.queue_tooltip(
+                    "tools".into(),
+                    "Host tools".into(),
+                    70.0,
+                    20.0,
+                    start + TOOLTIP_DELAY + Duration::from_millis(45),
+                );
+                view.tooltip = overlay.tooltip.clone().unwrap();
+            });
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!((switched_opacity.get() - 0.1171875).abs() < 0.0001);
+        assert_tooltip_origin(cx, 40.0, 20.1875);
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(switched_opacity.get(), 1.0);
+        assert_tooltip_origin(cx, 70.0, 20.0);
+
+        let edge = start + TOOLTIP_DELAY + TOOLTIP_REENTRY_WINDOW;
+        view.update(cx, |view, cx| {
+            overlay.update(cx, |overlay, _| {
+                overlay.queue_tooltip("caption".into(), "Caption button".into(), 650.0, 20.0, edge);
+                view.tooltip = overlay.tooltip.clone().unwrap();
+            });
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.executor().advance_clock(Duration::from_millis(120));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            overlay.update(cx, |overlay, _| {
+                overlay.queue_tooltip(
+                    "neighbor".into(),
+                    "A neighboring button with a longer hint".into(),
+                    620.0,
+                    20.0,
+                    edge + Duration::from_millis(120),
+                );
+                view.tooltip = overlay.tooltip.clone().unwrap();
+            });
+            cx.notify();
+        });
+        for elapsed in [0, 50, 50, 100] {
+            cx.executor().advance_clock(Duration::from_millis(elapsed));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let bounds = cx.debug_bounds("workspace-tooltip-surface").unwrap();
+            assert!(
+                bounds.left() >= px(0.0) && bounds.right() <= px(640.0),
+                "tooltip outside window: {bounds:?}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn tooltip_reduced_and_disabled_motion_do_not_shift_the_surface(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| TooltipMotionTestRoot {
+            tooltip: WorkspaceTooltip::new(
+                "hint".into(),
+                "Hint".into(),
+                gpui::point(30.0, 40.0),
+                0,
+            ),
+            tokens: oxideterm_theme::default_tokens(),
+        });
+        cx.simulate_resize(gpui::size(px(640.0), px(480.0)));
+        for (generation, profile, opacity) in [
+            (1, oxideterm_theme::UiMotionProfile::Off, 1.0),
+            (2, oxideterm_theme::UiMotionProfile::Reduced, 0.875),
+        ] {
+            view.update(cx, |view, cx| {
+                view.tokens.apply_motion(profile);
+                view.tooltip = WorkspaceTooltip::new(
+                    "hint".into(),
+                    "Hint".into(),
+                    gpui::point(30.0, 40.0),
+                    generation,
+                );
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.executor().advance_clock(Duration::from_millis(40));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(
+                cx.debug_bounds("workspace-tooltip-surface").unwrap().origin,
+                gpui::point(px(30.0), px(40.0))
+            );
+            view.read_with(cx, |view, _| {
+                assert!((view.tooltip.opacity.get() - opacity).abs() < 0.0001)
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn tooltip_animation_disabled_clears_visible_and_pending_prompts(cx: &mut TestAppContext) {
+        let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::ZERO, cx));
+        overlay.update(cx, |overlay, _| {
+            let now = Instant::now();
+            overlay.queue_tooltip("cloud".into(), "Cloud sync".into(), 0.0, 0.0, now);
+            let shown = now + TOOLTIP_DELAY;
+            overlay.process_due_deadlines(shown);
+            overlay.clear_tooltip("cloud", shown);
+            assert!(overlay.tooltip.is_none());
+            overlay.queue_tooltip("tools".into(), "Host tools".into(), 0.0, 0.0, shown);
+            assert_eq!(overlay.tooltip.as_ref().unwrap().label, "Host tools");
+            overlay.clear_all_tooltips();
+            overlay.process_due_deadlines(shown + TOOLTIP_DELAY);
+            assert!(overlay.tooltip.is_none());
+        });
+    }
 
     struct ConnectionCardTestRoot {
         overlay: Entity<WorkspaceOverlayEntity>,
@@ -1951,7 +3263,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn hidden_notice_delivery_continues_across_budgets(cx: &mut TestAppContext) {
+    fn hidden_notice_delivery_continues_across_budgets_and_expires_on_deadline(
+        cx: &mut TestAppContext,
+    ) {
         let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::ZERO, cx));
         let sender = cx.read(|cx| overlay.read(cx).notice_sender());
         for index in 0..130 {
@@ -1966,6 +3280,9 @@ mod tests {
             assert_eq!(overlay.standard_toasts[0].notice.title, "notice-0");
             assert_eq!(overlay.standard_toasts[129].notice.title, "notice-129");
         });
+        cx.executor().advance_clock(WORKSPACE_NOTICE_TTL);
+        cx.run_until_parked();
+        cx.read(|cx| assert!(overlay.read(cx).standard_toasts.is_empty()));
     }
 
     #[gpui::test]
@@ -2074,25 +3391,5 @@ mod tests {
                 (false, None)
             );
         });
-    }
-
-    #[gpui::test]
-    fn entity_release_cancels_retained_confirm_exit(cx: &mut TestAppContext) {
-        let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::ZERO, cx));
-        let (release_sender, release_receiver) = tokio::sync::oneshot::channel();
-        overlay.update(cx, |overlay, cx| {
-            // The task is retained by the confirmation owner, so releasing the
-            // Entity must drop the pending receiver.
-            overlay.confirm_exit_task = Some(cx.spawn(async move |_, _| {
-                let _ = release_receiver.await;
-            }));
-        });
-        cx.run_until_parked();
-
-        drop(overlay);
-        cx.update(|_| {});
-        cx.run_until_parked();
-
-        assert!(release_sender.send(()).is_err());
     }
 }

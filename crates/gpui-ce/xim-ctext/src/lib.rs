@@ -224,4 +224,29 @@ mod tests {
             Err(crate::DecodeError::UnsupportedEncoding)
         ));
     }
+
+    #[test]
+    fn chinese_and_korean_accept_seven_and_eight_bit_segments() {
+        for (bytes, expected) in [
+            (&b"\x1b$(AVPND\x1b%@"[..], "中文"),
+            (&b"\x1b$(A\xd6\xd0\xce\xc4\x1b%@"[..], "中文"),
+            (&b"\x1b$(C0!\x1b(B!"[..], "가!"),
+            (&b"\x1b$(C\xb0\xa1\x1b(B!"[..], "가!"),
+        ] {
+            assert_eq!(crate::compound_text_to_utf8(bytes).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn malformed_segments_return_errors_without_panicking() {
+        for bytes in [
+            &b"\x1b"[..],
+            &b"\x1b$"[..],
+            &b"\x1b$("[..],
+            &b"\x1b$(AV"[..],
+            &b"\x1b%G\xff\x1b%@"[..],
+        ] {
+            assert!(crate::compound_text_to_utf8(bytes).is_err(), "{:?}", bytes);
+        }
+    }
 }
