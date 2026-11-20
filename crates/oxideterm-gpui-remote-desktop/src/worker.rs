@@ -13,7 +13,7 @@ use std::{
 use oxideterm_remote_desktop::{
     RemoteDesktopConnectionProfile, RemoteDesktopFrameDeliverySlot, RemoteDesktopHelperEvent,
     RemoteDesktopHelperRequest, RemoteDesktopMonitorLayout, RemoteDesktopProviderManifest,
-    RemoteDesktopSize,
+    RemoteDesktopSecret, RemoteDesktopSize,
 };
 use oxideterm_workspace::TabId;
 use tokio::sync::Notify;
@@ -105,6 +105,7 @@ impl RemoteDesktopWorkerOwner {
         generation: u64,
         profile: RemoteDesktopConnectionProfile,
         provider: RemoteDesktopProviderManifest,
+        password: Option<RemoteDesktopSecret>,
         password_available: bool,
         frame_slot: RemoteDesktopFrameDeliverySlot,
         worker_wake: RemoteDesktopWorkerWake,
@@ -122,6 +123,7 @@ impl RemoteDesktopWorkerOwner {
                     generation,
                     profile,
                     provider,
+                    password,
                     password_available,
                     initial_size,
                     scale_factor,
@@ -208,6 +210,7 @@ fn run_remote_desktop_worker(
     generation: u64,
     profile: RemoteDesktopConnectionProfile,
     provider: RemoteDesktopProviderManifest,
+    password: Option<RemoteDesktopSecret>,
     password_available: bool,
     initial_size: RemoteDesktopSize,
     scale_factor: Option<u32>,
@@ -238,6 +241,7 @@ fn run_remote_desktop_worker(
             worker_id,
             profile,
             provider,
+            password,
             password_available,
             initial_size,
             scale_factor,

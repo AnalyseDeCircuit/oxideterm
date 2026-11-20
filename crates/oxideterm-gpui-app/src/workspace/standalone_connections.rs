@@ -19,6 +19,7 @@ pub(super) enum StandaloneConnectionKind {
     Ble,
     Rdp,
     Vnc,
+    Spice,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -1047,7 +1048,9 @@ impl StandaloneConnectionRegistry {
                 // Reacquire protected authentication data for each future connection attempt.
                 record.launch = StandaloneConnectionLaunch::SavedMosh { profile_id };
             }
-            StandaloneConnectionKind::Rdp | StandaloneConnectionKind::Vnc => {
+            StandaloneConnectionKind::Rdp
+            | StandaloneConnectionKind::Vnc
+            | StandaloneConnectionKind::Spice => {
                 record.launch = StandaloneConnectionLaunch::SavedRemoteDesktop { profile_id };
             }
         }

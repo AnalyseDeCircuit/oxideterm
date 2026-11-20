@@ -61,6 +61,10 @@ impl ConnectionFormView {
                 LucideIcon::Monitor,
                 self.i18n.t("modals.new_connection.transport_vnc"),
             ),
+            NewConnectionTransport::Spice => (
+                LucideIcon::Monitor,
+                self.i18n.t("modals.new_connection.transport_spice"),
+            ),
             NewConnectionTransport::WslGraphics => (
                 LucideIcon::AppWindow,
                 self.i18n.t("modals.new_connection.transport_wsl_graphics"),
@@ -209,6 +213,7 @@ impl ConnectionFormView {
             ),
             (NewConnectionTransport::Rdp, NewConnectionField::Host),
             (NewConnectionTransport::Vnc, NewConnectionField::Host),
+            (NewConnectionTransport::Spice, NewConnectionField::Host),
         ];
         if cfg!(target_os = "windows") {
             built_in_transports.push((
@@ -294,7 +299,9 @@ impl ConnectionFormView {
             let (icon, label) = self.transport_display_meta(transport);
             let active = tile_index == active_index;
             let tile = div()
-                .id(SharedString::from(format!("studio-transport-{transport:?}")))
+                .id(SharedString::from(format!(
+                    "studio-transport-{transport:?}"
+                )))
                 .debug_selector(|| format!("new-connection-transport-{transport:?}"))
                 .relative()
                 .flex_none()
@@ -306,7 +313,9 @@ impl ConnectionFormView {
                 .when(!active, |el| {
                     el.hover(|el| el.bg(rgba((theme.bg_hover << 8) | 0x99)))
                 })
-                .when(active, |el| el.child(render_active_protocol_surface(tile_index)))
+                .when(active, |el| {
+                    el.child(render_active_protocol_surface(tile_index))
+                })
                 .flex()
                 .flex_col()
                 .items_center()
@@ -650,7 +659,8 @@ impl ConnectionFormView {
                                             .child(title),
                                     )
                                     .when_some(
-                                        subtitle.filter(|s| !s.is_empty() && !shows_transport_strip),
+                                        subtitle
+                                            .filter(|s| !s.is_empty() && !shows_transport_strip),
                                         |col, desc| {
                                             col.child(
                                                 div()

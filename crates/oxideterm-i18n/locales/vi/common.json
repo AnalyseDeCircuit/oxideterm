@@ -1409,6 +1409,7 @@
   "remote_desktop": {
     "rdp_preview_title": "Xem trước RDP",
     "vnc_preview_title": "Xem trước VNC",
+    "spice_preview_title": "Xem trước SPICE",
     "provider_missing": "Trình cung cấp máy tính từ xa không khả dụng.",
     "plugin_ready": "Tiện ích máy tính từ xa đã được cài đặt và bật.",
     "plugin_required": "Cài đặt hoặc bật tiện ích máy tính từ xa trước khi kết nối.",

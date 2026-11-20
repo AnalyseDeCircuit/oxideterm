@@ -2361,7 +2361,7 @@ impl ConnectionStore {
     ) -> Result<RemoteDesktopProfile> {
         let before = request.id.as_deref()
             .and_then(|id| self.get_remote_desktop_profile(id))
-            .map(|profile| (profile.session_options, profile.read_only));
+            .map(|profile| (profile.session_options.clone(), profile.read_only));
         let mut audit = oxideterm_audit::AuditOperation::begin(
             oxideterm_audit::AuditCategory::Configuration,
             "configuration_save",
@@ -2486,10 +2486,10 @@ impl ConnectionStore {
         if let Ok(profile) = &audit_result {
             let mut changes = Vec::new();
             for (field, old, new) in [
-                ("clipboard.text", before.map(|(options, _)| options.clipboard.text), profile.session_options.clipboard.text),
-                ("clipboard.images", before.map(|(options, _)| options.clipboard.images), profile.session_options.clipboard.images),
-                ("clipboard.files", before.map(|(options, _)| options.clipboard.files), profile.session_options.clipboard.files),
-                ("read_only", before.map(|(_, read_only)| read_only), profile.read_only),
+                ("clipboard.text", before.as_ref().map(|(options, _)| options.clipboard.text), profile.session_options.clipboard.text),
+                ("clipboard.images", before.as_ref().map(|(options, _)| options.clipboard.images), profile.session_options.clipboard.images),
+                ("clipboard.files", before.as_ref().map(|(options, _)| options.clipboard.files), profile.session_options.clipboard.files),
+                ("read_only", before.as_ref().map(|(_, read_only)| *read_only), profile.read_only),
             ] {
                 if old != Some(new) {
                     changes.push(match old {

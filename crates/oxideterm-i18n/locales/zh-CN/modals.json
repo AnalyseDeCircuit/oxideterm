@@ -373,6 +373,7 @@
       "transport_ble": "BLE",
       "transport_rdp": "RDP",
       "transport_vnc": "VNC",
+      "transport_spice": "SPICE",
       "transport_wsl_graphics": "WSL 图形转发",
       "ble_column_actions": "操作",
       "ble_column_address": "地址",

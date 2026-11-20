@@ -1409,6 +1409,7 @@
   "remote_desktop": {
     "rdp_preview_title": "RDP Preview",
     "vnc_preview_title": "VNC Preview",
+    "spice_preview_title": "SPICE Preview",
     "provider_missing": "Remote desktop provider is unavailable.",
     "plugin_ready": "The remote desktop plugin is installed and enabled.",
     "plugin_required": "Install or enable the remote desktop plugin before connecting.",

@@ -1016,9 +1016,9 @@ fn plan_form_submission(
             NewConnectionTransport::Telnet => Some(FormSubmission::Telnet),
             NewConnectionTransport::Ble => Some(FormSubmission::Ble),
             NewConnectionTransport::Mosh => Some(FormSubmission::Mosh),
-            NewConnectionTransport::Rdp | NewConnectionTransport::Vnc => {
-                Some(FormSubmission::RemoteDesktop)
-            }
+            NewConnectionTransport::Rdp
+            | NewConnectionTransport::Vnc
+            | NewConnectionTransport::Spice => Some(FormSubmission::RemoteDesktop),
             NewConnectionTransport::WslGraphics => Some(FormSubmission::WslGraphics),
             _ => None,
         };
@@ -1697,7 +1697,7 @@ pub fn prepare_remote_desktop_form(
         credential: credential_to_save,
         clear_credential,
         read_only,
-        session_options: form.remote_desktop_session_options,
+        session_options: form.remote_desktop_session_options.clone(),
         pre_connect_command: (!form.pre_connect_command.trim().is_empty())
             .then(|| form.pre_connect_command.trim().to_string()),
     });
@@ -1716,7 +1716,7 @@ pub fn prepare_remote_desktop_form(
         read_only,
         // A reconnect reuses the profile, so keep the user's per-session
         // redirection choices on the profile instead of rebuilding defaults.
-        session_options: form.remote_desktop_session_options,
+        session_options: form.remote_desktop_session_options.clone(),
     };
     form.pending = true;
     form.error = None;

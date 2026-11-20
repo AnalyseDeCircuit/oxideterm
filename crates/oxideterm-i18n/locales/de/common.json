@@ -1409,6 +1409,7 @@
   "remote_desktop": {
     "rdp_preview_title": "RDP-Vorschau",
     "vnc_preview_title": "VNC-Vorschau",
+    "spice_preview_title": "SPICE-Vorschau",
     "provider_missing": "Remote-Desktop-Anbieter ist nicht verfügbar.",
     "plugin_ready": "Das Remotedesktop-Plugin ist installiert und aktiviert.",
     "plugin_required": "Installieren oder aktivieren Sie vor der Verbindung das Remotedesktop-Plugin.",

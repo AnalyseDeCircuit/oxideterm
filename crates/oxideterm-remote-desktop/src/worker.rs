@@ -57,6 +57,8 @@ pub struct RemoteDesktopWorkerConfig {
     pub profile: RemoteDesktopConnectionProfile,
     pub provider: RemoteDesktopProviderManifest,
     pub password_available: bool,
+    /// Credential material resolved by the UI for the initial connect attempt.
+    pub password: Option<RemoteDesktopSecret>,
     pub initial_size: RemoteDesktopSize,
     pub scale_factor: Option<u32>,
     pub monitor_layout: RemoteDesktopMonitorLayout,
@@ -90,6 +92,7 @@ fn run_remote_desktop_worker_with_close_grace(
             let connect = initial_connect_request(
                 &config.profile,
                 &config.provider,
+                config.password.as_ref(),
                 config.password_available,
                 config.initial_size,
                 config.scale_factor,
@@ -231,12 +234,13 @@ pub fn connect_request(
 pub fn initial_connect_request(
     profile: &RemoteDesktopConnectionProfile,
     provider: &RemoteDesktopProviderManifest,
+    password: Option<&RemoteDesktopSecret>,
     password_available: bool,
     initial_size: RemoteDesktopSize,
     scale_factor: Option<u32>,
     monitor_layout: RemoteDesktopMonitorLayout,
 ) -> RemoteDesktopHelperRequest {
-    let session_options = effective_session_options(profile.session_options, provider);
+    let session_options = effective_session_options(profile.session_options.clone(), provider);
     let monitor_layout = if session_options.display.use_all_monitors {
         monitor_layout
     } else {
@@ -256,6 +260,7 @@ pub fn initial_connect_request(
             .username
             .as_deref()
             .is_some_and(|username| !username.trim().is_empty()),
+        password: password.map(RemoteDesktopSecret::duplicate_for_reauthentication),
         size: RemoteDesktopSize::clamped(initial_size.width, initial_size.height),
         scale_factor,
         read_only: profile.read_only,
@@ -286,6 +291,8 @@ pub fn effective_session_options(
         rdp: requested.rdp,
         // VNC connection preferences are policy inputs, not negotiated provider capabilities.
         vnc: requested.vnc,
+        // SPICE negotiation settings are policy inputs, not provider capabilities.
+        spice: requested.spice,
     }
 }
 
@@ -491,6 +498,7 @@ mod tests {
         let request = initial_connect_request(
             &vnc_profile,
             &builtin_provider_manifest(RemoteDesktopProtocol::Vnc),
+            None,
             true,
             RemoteDesktopSize {
                 width: 1280,
@@ -542,6 +550,7 @@ mod tests {
                 disable_graphics_pipeline: true,
             },
             vnc: crate::RemoteDesktopVncOptions::default(),
+            spice: crate::RemoteDesktopSpiceOptions::default(),
         };
 
         let effective = effective_session_options(requested, &provider);

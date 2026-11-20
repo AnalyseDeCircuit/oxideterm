@@ -1409,6 +1409,7 @@
   "remote_desktop": {
     "rdp_preview_title": "RDP プレビュー",
     "vnc_preview_title": "VNC プレビュー",
+    "spice_preview_title": "SPICE プレビュー",
     "provider_missing": "リモートデスクトッププロバイダーを利用できません。",
     "plugin_ready": "リモートデスクトップのプラグインはインストール済みで有効です。",
     "plugin_required": "接続する前にリモートデスクトップのプラグインをインストールまたは有効にしてください。",

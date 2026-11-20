@@ -104,6 +104,9 @@ members = [
   "crates/gpui-ce/xim-ctext",
   "crates/gpui-ce/zed-xim",
   "crates/russh-sftp",
+  "crates/vendor/oxide-spice-protocol",
+  "crates/vendor/oxide-spice-helper-protocol",
+  "crates/oxideterm-spice",
 ]
 default-members = ["crates/oxideterm-gpui-app"]
 resolver = "2"

@@ -21,6 +21,7 @@ pub enum ConnectionTransport {
     Ble,
     Rdp,
     Vnc,
+    Spice,
     WslGraphics,
 }
 
@@ -39,7 +40,7 @@ pub fn transport_default_port(transport: ConnectionTransport) -> Option<&'static
         ConnectionTransport::Mosh => Some(MOSH_DEFAULT_PORT_TEXT),
         ConnectionTransport::Telnet => Some(TELNET_DEFAULT_PORT_TEXT),
         ConnectionTransport::Rdp => Some(RDP_DEFAULT_PORT_TEXT),
-        ConnectionTransport::Vnc => Some(VNC_DEFAULT_PORT_TEXT),
+        ConnectionTransport::Vnc | ConnectionTransport::Spice => Some(VNC_DEFAULT_PORT_TEXT),
         ConnectionTransport::Serial
         | ConnectionTransport::Ble
         | ConnectionTransport::WslGraphics => None,

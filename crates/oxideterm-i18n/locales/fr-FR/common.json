@@ -1409,6 +1409,7 @@
   "remote_desktop": {
     "rdp_preview_title": "Aperçu RDP",
     "vnc_preview_title": "Aperçu VNC",
+    "spice_preview_title": "Aperçu SPICE",
     "provider_missing": "Le fournisseur de bureau distant est indisponible.",
     "plugin_ready": "Le module de bureau à distance est installé et activé.",
     "plugin_required": "Installez ou activez le module de bureau à distance avant la connexion.",

@@ -15,6 +15,7 @@ pub const REMOTE_DESKTOP_PROVIDER_MANIFEST: &str = "remote_desktop_provider.json
 pub const REMOTE_DESKTOP_PLUGIN_PROTOCOL_VERSION: u32 = 1;
 const BUILTIN_RDP_PROVIDER_ID: &str = "builtin-rdp";
 const BUILTIN_VNC_PROVIDER_ID: &str = "builtin-vnc";
+const BUILTIN_SPICE_PROVIDER_ID: &str = "builtin-spice";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -195,6 +196,11 @@ fn builtin_provider_manifest_with_mode(
             "Built-in VNC Helper",
             "oxideterm-vnc-helper",
         ),
+        RemoteDesktopProtocol::Spice => (
+            BUILTIN_SPICE_PROVIDER_ID,
+            "Built-in SPICE Helper",
+            "oxideterm-spice-helper",
+        ),
     };
     let mut args = vec!["--stdio".to_string()];
     if fake_preview {
@@ -229,6 +235,7 @@ fn builtin_provider_capabilities(
         clipboard_files: true,
         // VNC exposes playback when the server confirms the QEMU Audio extension.
         audio_playback: true,
+        // SPICE Playback is implemented; guest Record input is not wired yet.
         audio_capture: matches!(protocol, RemoteDesktopProtocol::Rdp),
         // Both bundled clients can request dynamic size and monitor topology;
         // negotiated server support is reported separately per session.
@@ -244,6 +251,7 @@ pub fn builtin_provider_registry()
     RemoteDesktopProviderRegistry::from_manifests([
         builtin_provider_manifest(RemoteDesktopProtocol::Rdp),
         builtin_provider_manifest(RemoteDesktopProtocol::Vnc),
+        builtin_provider_manifest(RemoteDesktopProtocol::Spice),
     ])
 }
 

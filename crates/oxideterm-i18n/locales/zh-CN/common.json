@@ -1409,6 +1409,7 @@
   "remote_desktop": {
     "rdp_preview_title": "RDP 预览",
     "vnc_preview_title": "VNC 预览",
+    "spice_preview_title": "SPICE 预览",
     "provider_missing": "远程桌面提供器不可用。",
     "plugin_ready": "远程桌面插件已安装并启用。",
     "plugin_required": "连接前请安装或启用远程桌面插件。",

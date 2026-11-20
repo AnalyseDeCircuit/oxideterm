@@ -6961,6 +6961,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide-spice-helper-protocol"
+version = "0.1.1"
+dependencies = [
+ "oxide-spice-protocol",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "zeroize",
+]
+
+[[package]]
+name = "oxide-spice-protocol"
+version = "0.1.1"
+dependencies = [
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "oxideterm-acp-host-tools"
 version = "2.4.0"
 dependencies = [
@@ -8417,6 +8435,19 @@ dependencies = [
  "serde_yaml",
  "sha2 0.10.9",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "oxideterm-spice"
+version = "2.4.0"
+dependencies = [
+ "crossbeam-channel",
+ "oxide-spice-helper-protocol",
+ "oxideterm-pcm-audio",
+ "oxideterm-remote-desktop",
+ "tempfile",
+ "thiserror 2.0.20",
+ "zeroize",
 ]
 
 [[package]]

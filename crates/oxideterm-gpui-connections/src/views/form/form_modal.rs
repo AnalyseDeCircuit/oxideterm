@@ -264,6 +264,9 @@ impl ConnectionFormView {
                     NewConnectionTransport::Vnc => {
                         Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc)
                     }
+                    NewConnectionTransport::Spice => {
+                        Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Spice)
+                    }
                     _ => None,
                 }
             } else {
@@ -625,9 +628,7 @@ impl ConnectionFormView {
                     items.push(composer::CategoryNavItem {
                         drawer: Some(ConnectionFormDrawer::VncPreferences),
                         icon: LucideIcon::ShieldCheck,
-                        label: self
-                            .i18n
-                            .t("modals.new_connection.vnc_preferences_title"),
+                        label: self.i18n.t("modals.new_connection.vnc_preferences_title"),
                         summary: None,
                     });
                 }

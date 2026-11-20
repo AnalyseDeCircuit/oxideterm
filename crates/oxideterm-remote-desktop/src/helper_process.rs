@@ -131,11 +131,17 @@ pub fn resolve_remote_desktop_helper_command(command: &str) -> ResolvedRemoteDes
 }
 
 fn development_remote_desktop_helper_command(command: &str) -> Option<ResolvedRemoteDesktopHelper> {
-    if !cfg!(debug_assertions)
-        || !matches!(command, "oxideterm-rdp-helper" | "oxideterm-vnc-helper")
-    {
+    if !cfg!(debug_assertions) {
         return None;
     }
+    // The SPICE bridge owns a second process boundary and therefore lives in
+    // its own crate, so its package name differs from the helper binary name
+    // that the provider manifest launches.
+    let (package, bin) = match command {
+        "oxideterm-rdp-helper" | "oxideterm-vnc-helper" => (command, None),
+        "oxideterm-spice-helper" => ("oxideterm-spice", Some(command)),
+        _ => return None,
+    };
 
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -143,35 +149,41 @@ fn development_remote_desktop_helper_command(command: &str) -> Option<ResolvedRe
         .to_path_buf();
     if !workspace_root
         .join("crates")
-        .join(command)
+        .join(package)
         .join("Cargo.toml")
         .exists()
     {
         return None;
     }
 
-    if let Some(resolved) = fresh_development_helper_binary(&workspace_root, command) {
+    if let Some(resolved) = fresh_development_helper_binary(&workspace_root, package, command) {
         return Some(resolved);
     }
 
     // Debug runs execute current helper sources when no fresh binary exists.
+    let mut prefix_args = vec![
+        "run".to_string(),
+        "--quiet".to_string(),
+        "-p".to_string(),
+        package.to_string(),
+    ];
+    if let Some(bin) = bin {
+        prefix_args.push("--bin".to_string());
+        prefix_args.push(bin.to_string());
+    }
+    prefix_args.push("--".to_string());
     Some(ResolvedRemoteDesktopHelper {
         command: std::env::var_os("CARGO")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("cargo")),
-        prefix_args: vec![
-            "run".to_string(),
-            "--quiet".to_string(),
-            "-p".to_string(),
-            command.to_string(),
-            "--".to_string(),
-        ],
+        prefix_args,
         working_dir: Some(workspace_root),
     })
 }
 
 fn fresh_development_helper_binary(
     workspace_root: &Path,
+    package: &str,
     command: &str,
 ) -> Option<ResolvedRemoteDesktopHelper> {
     let candidate = workspace_root
@@ -179,7 +191,7 @@ fn fresh_development_helper_binary(
         .join("debug")
         .join(platform_helper_binary_name(command));
     let binary_modified = candidate.metadata().ok()?.modified().ok()?;
-    let helper_crate = workspace_root.join("crates").join(command);
+    let helper_crate = workspace_root.join("crates").join(package);
     let protocol_crate = workspace_root
         .join("crates")
         .join("oxideterm-remote-desktop");

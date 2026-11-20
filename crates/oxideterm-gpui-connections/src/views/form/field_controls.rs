@@ -183,6 +183,7 @@ fn default_icon_for_transport(transport: NewConnectionTransport) -> LucideIcon {
         NewConnectionTransport::Ble => LucideIcon::Bluetooth,
         NewConnectionTransport::Rdp
         | NewConnectionTransport::Vnc
+        | NewConnectionTransport::Spice
         | NewConnectionTransport::WslGraphics => LucideIcon::Monitor,
     }
 }
@@ -2798,7 +2799,8 @@ impl ConnectionFormView {
         };
         let port_placeholder = match protocol {
             oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp => RDP_DEFAULT_PORT_TEXT,
-            oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => VNC_DEFAULT_PORT_TEXT,
+            oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc
+            | oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => VNC_DEFAULT_PORT_TEXT,
         };
         let port_invalid =
             !port.trim().is_empty() && !port.trim().parse::<u16>().is_ok_and(|port| port > 0);
@@ -2904,6 +2906,9 @@ impl ConnectionFormView {
                     oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => {
                         self.environment.vnc_available
                     }
+                    // SPICE ships as a builtin provider, so the form never waits
+                    // for a plugin install; a missing helper surfaces on connect.
+                    oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => true,
                 };
                 div()
                     .flex()
@@ -2953,12 +2958,14 @@ impl ConnectionFormView {
                             ),
                         );
                         if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp {
-                            gateway = gateway.child(self.render_connection_hint(
-                                self.i18n
-                                    .t("modals.new_connection.remote_desktop_proxy_route_hint"),
-                            ));
-                            gateway = gateway
-                                .child(self.render_upstream_proxy_policy_section(false, cx));
+                            gateway = gateway.child(
+                                self.render_connection_hint(
+                                    self.i18n
+                                        .t("modals.new_connection.remote_desktop_proxy_route_hint"),
+                                ),
+                            );
+                            gateway =
+                                gateway.child(self.render_upstream_proxy_policy_section(false, cx));
                         }
                         gateway.into_any_element()
                     }

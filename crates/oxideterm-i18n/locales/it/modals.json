@@ -373,6 +373,7 @@
       "transport_ble": "BLE",
       "transport_rdp": "RDP",
       "transport_vnc": "VNC",
+      "transport_spice": "SPICE",
       "transport_wsl_graphics": "Grafica WSL",
       "ble_column_actions": "Azioni",
       "ble_column_address": "Indirizzo",

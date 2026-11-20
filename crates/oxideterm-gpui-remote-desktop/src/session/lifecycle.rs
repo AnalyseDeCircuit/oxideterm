@@ -700,6 +700,10 @@ impl RemoteDesktopSessionEntity {
         self.start_connection_audit("desktop_connect", None);
         let profile = self.profile.clone();
         let provider = self.provider.clone();
+        let password = self
+            .password
+            .as_ref()
+            .map(RemoteDesktopSecret::duplicate_for_reauthentication);
         let password_available = self
             .password
             .as_ref()
@@ -714,6 +718,7 @@ impl RemoteDesktopSessionEntity {
             generation,
             profile,
             provider,
+            password,
             password_available,
             frame_slot,
             worker_wake.clone(),
@@ -759,6 +764,10 @@ impl RemoteDesktopSessionEntity {
             initial_remote_desktop_sizes_for_session(self);
         let profile = self.profile.clone();
         let provider = self.provider.clone();
+        let password = self
+            .password
+            .as_ref()
+            .map(RemoteDesktopSecret::duplicate_for_reauthentication);
         let password_available = self
             .password
             .as_ref()
@@ -778,6 +787,7 @@ impl RemoteDesktopSessionEntity {
             generation,
             profile,
             provider,
+            password,
             password_available,
             frame_slot.clone(),
             worker_wake.clone(),

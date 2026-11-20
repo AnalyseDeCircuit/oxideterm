@@ -57,6 +57,7 @@ impl RemoteDesktopFakeBackend {
                 monitor_layout: _,
                 password_available: _,
                 username_available: _,
+                password: _,
             } => self.connect(protocol, endpoint, size, read_only),
             RemoteDesktopHelperRequest::Connect {
                 protocol,
@@ -115,6 +116,7 @@ impl RemoteDesktopFakeBackend {
                 }
             }
             RemoteDesktopHelperRequest::MouseMove { .. }
+            | RemoteDesktopHelperRequest::RelativeMouseMove { .. }
             | RemoteDesktopHelperRequest::MouseButton { .. }
             | RemoteDesktopHelperRequest::Wheel { .. }
             | RemoteDesktopHelperRequest::Key { .. }
@@ -164,6 +166,7 @@ impl RemoteDesktopFakeBackend {
         let protocol_bias = match self.protocol {
             RemoteDesktopProtocol::Rdp => 0x30,
             RemoteDesktopProtocol::Vnc => 0x80,
+            RemoteDesktopProtocol::Spice => 0xc0,
         };
 
         // The fake frame is deterministic so tests can validate lifecycle code

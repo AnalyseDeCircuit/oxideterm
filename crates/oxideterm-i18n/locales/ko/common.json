@@ -1409,6 +1409,7 @@
   "remote_desktop": {
     "rdp_preview_title": "RDP 미리보기",
     "vnc_preview_title": "VNC 미리보기",
+    "spice_preview_title": "SPICE 미리보기",
     "provider_missing": "원격 데스크톱 제공자를 사용할 수 없습니다.",
     "plugin_ready": "원격 데스크톱 플러그인이 설치되어 활성화되었습니다.",
     "plugin_required": "연결하기 전에 원격 데스크톱 플러그인을 설치하거나 활성화하세요.",

@@ -1409,6 +1409,7 @@
   "remote_desktop": {
     "rdp_preview_title": "Prévia RDP",
     "vnc_preview_title": "Prévia VNC",
+    "spice_preview_title": "Prévia SPICE",
     "provider_missing": "O provedor de área de trabalho remota está indisponível.",
     "plugin_ready": "O plugin de área de trabalho remota está instalado e ativado.",
     "plugin_required": "Instale ou ative o plugin de área de trabalho remota antes de conectar.",

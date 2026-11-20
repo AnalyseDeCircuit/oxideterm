@@ -138,6 +138,9 @@ impl WorkspaceApp {
             let kind = match profile.protocol {
                 RemoteDesktopProtocol::Rdp => standalone_connections::StandaloneConnectionKind::Rdp,
                 RemoteDesktopProtocol::Vnc => standalone_connections::StandaloneConnectionKind::Vnc,
+                RemoteDesktopProtocol::Spice => {
+                    standalone_connections::StandaloneConnectionKind::Spice
+                }
             };
             let launch = if let Some(profile_id) = saved_profile_id {
                 standalone_connections::StandaloneConnectionLaunch::SavedRemoteDesktop {
@@ -560,6 +563,9 @@ impl WorkspaceApp {
             let kind = match reconnect_profile.protocol {
                 RemoteDesktopProtocol::Rdp => standalone_connections::StandaloneConnectionKind::Rdp,
                 RemoteDesktopProtocol::Vnc => standalone_connections::StandaloneConnectionKind::Vnc,
+                RemoteDesktopProtocol::Spice => {
+                    standalone_connections::StandaloneConnectionKind::Spice
+                }
             };
             let launch = if let Some(profile_id) = saved_profile_id {
                 standalone_connections::StandaloneConnectionLaunch::SavedRemoteDesktop {

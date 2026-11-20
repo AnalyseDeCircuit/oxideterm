@@ -160,6 +160,11 @@ pub enum RemoteDesktopHelperRequest {
         /// without exposing the username during transport preflight.
         #[serde(default)]
         username_available: bool,
+        /// Credential material the application already resolved for this
+        /// attempt. Helpers that authenticate lazily ignore it and keep using
+        /// the follow-up `Connect` request instead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        password: Option<RemoteDesktopSecret>,
         size: RemoteDesktopSize,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scale_factor: Option<u32>,
@@ -195,6 +200,13 @@ pub enum RemoteDesktopHelperRequest {
     MouseMove {
         x: u32,
         y: u32,
+    },
+    /// Pointer motion for a locked pointer, in logical pixels since the
+    /// previous event. Servers that own the pointer position send deltas
+    /// instead of absolute coordinates.
+    RelativeMouseMove {
+        dx: f32,
+        dy: f32,
     },
     MouseButton {
         button: RemoteDesktopMouseButton,
@@ -261,6 +273,7 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 socks_proxy,
                 password_available,
                 username_available,
+                password,
                 size,
                 scale_factor,
                 read_only,
@@ -274,6 +287,7 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 .field("socks_proxy", socks_proxy)
                 .field("password_available", password_available)
                 .field("username_available", username_available)
+                .field("password", password)
                 .field("size", size)
                 .field("scale_factor", scale_factor)
                 .field("read_only", read_only)
@@ -328,6 +342,11 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 .debug_struct("MouseMove")
                 .field("x", x)
                 .field("y", y)
+                .finish(),
+            Self::RelativeMouseMove { dx, dy } => formatter
+                .debug_struct("RelativeMouseMove")
+                .field("dx", dx)
+                .field("dy", dy)
                 .finish(),
             Self::MouseButton { button, state } => formatter
                 .debug_struct("MouseButton")
@@ -750,6 +769,7 @@ mod tests {
             }),
             password_available: true,
             username_available: true,
+            password: None,
             size: RemoteDesktopSize {
                 width: 1280,
                 height: 720,

@@ -373,6 +373,7 @@
       "transport_ble": "BLE",
       "transport_rdp": "RDP",
       "transport_vnc": "VNC",
+      "transport_spice": "SPICE",
       "transport_wsl_graphics": "WSL 그래픽스",
       "ble_column_actions": "작업",
       "ble_column_address": "주소",

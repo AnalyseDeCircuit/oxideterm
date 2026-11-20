@@ -7,6 +7,7 @@ use oxideterm_connections::{
 use oxideterm_remote_desktop::{
     RemoteDesktopAudioOptions, RemoteDesktopClipboardOptions, RemoteDesktopDisplayOptions,
     RemoteDesktopProtocol, RemoteDesktopRdpNetworkProfile, RemoteDesktopRdpOptions,
+    RemoteDesktopSpiceOptions,
 };
 
 use super::{
@@ -133,6 +134,7 @@ fn remote_desktop_edit_form_restores_options_without_loading_secret() {
             image_quality: RemoteDesktopVncImageQuality::BestQuality,
             compression: RemoteDesktopVncCompression::High,
         },
+        spice: RemoteDesktopSpiceOptions::default(),
     };
     let now = Utc::now();
     let profile = RemoteDesktopProfile {
@@ -165,7 +167,7 @@ fn remote_desktop_edit_form_restores_options_without_loading_secret() {
             },
         },
         read_only: true,
-        session_options,
+        session_options: session_options.clone(),
         pre_connect_command: None,
         created_at: now,
         updated_at: now,

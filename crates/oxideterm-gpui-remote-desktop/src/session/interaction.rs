@@ -473,6 +473,8 @@ mod clipboard_tests {
     #[gpui::test]
     fn remote_window_routes_keyboard_and_clipboard_to_its_own_session(cx: &mut TestAppContext) {
         let mut windows = Vec::new();
+        // SPICE has no fake preview backend, so clipboard routing is exercised
+        // through the preview providers the offline registries expose.
         for protocol in [RemoteDesktopProtocol::Rdp, RemoteDesktopProtocol::Vnc] {
             let (tx, rx) = mpsc::channel();
             let handle = cx.add_window(|window, cx| {
@@ -483,10 +485,12 @@ mod clipboard_tests {
                     .unwrap();
                 let session = cx.new(|_| {
                     let mut session = RemoteDesktopSessionEntity::new(
-                        TabId(if protocol == RemoteDesktopProtocol::Rdp {
-                            71
-                        } else {
-                            72
+                        TabId(match protocol {
+                            RemoteDesktopProtocol::Rdp => 71,
+                            RemoteDesktopProtocol::Vnc => 72,
+                            RemoteDesktopProtocol::Spice => {
+                                unreachable!("SPICE has no preview provider")
+                            }
                         }),
                         preview_remote_desktop_profile(protocol),
                         provider,
@@ -585,7 +589,9 @@ mod clipboard_tests {
                         text: "remote paste".into(),
                     })
                 }
-                RemoteDesktopProtocol::Vnc => {
+                // SPICE exposes a clipboard channel like VNC, so paste travels as
+                // clipboard data plus the text fallback instead of a paste command.
+                RemoteDesktopProtocol::Vnc | RemoteDesktopProtocol::Spice => {
                     expected.push(RemoteDesktopHelperRequest::ClipboardText {
                         text: "remote paste".into(),
                     });
