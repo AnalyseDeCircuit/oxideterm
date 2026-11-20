@@ -1,0 +1,14 @@
+[package]
+name = "oxide-spice-helper-protocol"
+description = "Versioned bounded IPC protocol shared by the OxideSpice helper and host applications"
+version = "0.1.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+oxide-spice-protocol = { path = "../oxide-spice-protocol" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
