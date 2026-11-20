@@ -492,6 +492,13 @@ pub enum NavigationDirection {
 /// A mouse move event from the platform.
 #[derive(Clone, Debug, Default)]
 pub struct MouseMoveEvent {
+    /// Pointer motion taken from the platform rather than the window position.
+    ///
+    /// Backends that can lock the pointer report unaccelerated deltas here,
+    /// because the window position stops changing once the pointer is locked.
+    /// Some backends report deltas while unlocked as well, so consumers must
+    /// gate on their own capture state instead of the option being present.
+    pub relative_delta: Option<Point<Pixels>>,
     /// The position of the mouse on the window.
     pub position: Point<Pixels>,
 

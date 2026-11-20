@@ -3792,6 +3792,15 @@ impl Window {
         self.mouse_position
     }
 
+    /// Locks the platform pointer until the returned owner is dropped or the window loses focus.
+    ///
+    /// While the lock is held the cursor cannot leave its position and mouse move
+    /// events carry `relative_delta` instead. Holding an owner is the only way to
+    /// keep the lock, so dropping it always restores normal pointer movement.
+    pub fn capture_relative_mouse(&self) -> anyhow::Result<Box<dyn crate::PlatformMouseCapture>> {
+        self.platform_window.capture_relative_mouse()
+    }
+
     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
     /// events will be routed to listeners that check this hitbox's `is_hovered` status,
     /// regardless of actual hit testing. This enables drag operations that continue
@@ -6836,6 +6845,7 @@ impl Window {
                         });
                     }
                     PlatformInput::MouseMove(MouseMoveEvent {
+                        relative_delta: None,
                         position,
                         pressed_button: Some(MouseButton::Left),
                         modifiers: Modifiers::default(),
@@ -6844,6 +6854,7 @@ impl Window {
                 FileDropEvent::Pending { position } => {
                     self.mouse_position = position;
                     PlatformInput::MouseMove(MouseMoveEvent {
+                        relative_delta: None,
                         position,
                         pressed_button: Some(MouseButton::Left),
                         modifiers: Modifiers::default(),
@@ -8508,6 +8519,7 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_mouse_move(&mut self, position: Point<Pixels>, cx: &mut App) {
         let event = PlatformInput::MouseMove(MouseMoveEvent {
+            relative_delta: None,
             position,
             modifiers: self.modifiers,
             pressed_button: None,
@@ -10231,6 +10243,7 @@ mod tests {
                         position: point(px(20.), px(20.)),
                         pressed_button: Some(MouseButton::Left),
                         modifiers: Default::default(),
+                        relative_delta: None,
                     }
                     .to_platform_input(),
                     cx,
@@ -10259,6 +10272,7 @@ mod tests {
                     position: outside_position,
                     pressed_button: Some(MouseButton::Left),
                     modifiers: Default::default(),
+                    relative_delta: None,
                 }
                 .to_platform_input(),
                 cx,
@@ -10439,6 +10453,7 @@ mod tests {
                     position: outside_position,
                     pressed_button: Some(MouseButton::Left),
                     modifiers: Default::default(),
+                    relative_delta: None,
                 }
                 .to_platform_input(),
                 cx,
@@ -10476,6 +10491,7 @@ mod tests {
                     position: outside_position,
                     pressed_button: Some(MouseButton::Left),
                     modifiers: Default::default(),
+                    relative_delta: None,
                 }
                 .to_platform_input(),
                 cx,
@@ -10498,6 +10514,7 @@ mod tests {
                         position: point(px(x_position), px(20.)),
                         pressed_button: Some(MouseButton::Left),
                         modifiers: Default::default(),
+                        relative_delta: None,
                     }
                     .to_platform_input(),
                     cx,

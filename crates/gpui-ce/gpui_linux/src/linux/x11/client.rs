@@ -61,9 +61,9 @@ use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_x
 use gpui::{
     AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, FileDropEvent, FrameRequestSource,
     Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, Pixels, PlatformDisplay,
-    PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point,
-    RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout, WindowParams,
-    WindowVisibility, point, px,
+    PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformMouseCapture,
+    PlatformWindow, Point, RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout,
+    WindowParams, WindowVisibility, point, px,
 };
 use gpui_wgpu::{CompositorGpuHint, GpuContext};
 
@@ -231,6 +231,9 @@ pub struct X11ClientState {
     pub(crate) cursor_cache: HashMap<CursorStyle, Option<xproto::Cursor>>,
     pub(crate) invisible_cursor_cache: Option<xproto::Cursor>,
     pub(crate) cursor_hidden_window: Option<xproto::Window>,
+    /// Active pointer grab; while set, motion arrives as XI raw motion instead
+    /// of absolute positions.
+    relative_capture: Option<X11RelativeCapture>,
 
     pointer_device_states: BTreeMap<xinput::DeviceId, PointerDeviceState>,
 
@@ -245,9 +248,180 @@ pub struct X11ClientState {
 #[derive(Clone)]
 pub struct X11ClientStatePtr(pub Weak<RefCell<X11ClientState>>);
 
+/// One pointer grab together with the window it confines the pointer to.
+///
+/// The grab and its input-only confinement window must be torn down together,
+/// so both are owned here instead of as independent state fields.
+struct X11RelativeCapture {
+    window: xproto::Window,
+    confinement: xproto::Window,
+    position: Point<Pixels>,
+}
+
+/// Releases the pointer grab when the owning consumer drops it.
+struct X11MouseCapture {
+    client: Weak<RefCell<X11ClientState>>,
+    window: xproto::Window,
+}
+
+impl gpui::PlatformMouseCapture for X11MouseCapture {
+    fn is_active(&self) -> bool {
+        self.client
+            .upgrade()
+            .and_then(|client| {
+                let state = client.try_borrow().ok()?;
+                let capture = state.relative_capture.as_ref()?;
+                Some(capture.window == self.window)
+            })
+            .unwrap_or(false)
+    }
+}
+
+impl Drop for X11MouseCapture {
+    fn drop(&mut self) {
+        let Some(client) = self.client.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = client.try_borrow_mut() else {
+            return;
+        };
+        if state
+            .relative_capture
+            .as_ref()
+            .is_some_and(|capture| capture.window == self.window)
+        {
+            state.release_relative_mouse();
+        }
+    }
+}
+
 impl X11ClientStatePtr {
     pub fn get_client(&self) -> Option<X11Client> {
         self.0.upgrade().map(X11Client)
+    }
+
+    /// Grabs the pointer for `x_window` and confines it so motion keeps
+    /// arriving while the cursor stays put.
+    ///
+    /// The grab is refused unless the window already owns keyboard focus and
+    /// the pointer is inside it: an ungranted grab would otherwise swallow
+    /// input for the whole session.
+    pub fn capture_relative_mouse(
+        &self,
+        x_window: xproto::Window,
+    ) -> anyhow::Result<Box<dyn PlatformMouseCapture>> {
+        let Some(client) = self.get_client() else {
+            anyhow::bail!("X11 client is no longer alive");
+        };
+        let mut state = client.0.borrow_mut();
+        anyhow::ensure!(
+            state.relative_capture.is_none(),
+            "mouse is already captured"
+        );
+        anyhow::ensure!(
+            state.keyboard_focused_window == Some(x_window),
+            "window does not have keyboard focus"
+        );
+        anyhow::ensure!(
+            state.mouse_focused_window == Some(x_window),
+            "pointer is not over the window"
+        );
+        anyhow::ensure!(
+            state.windows.contains_key(&x_window),
+            "window is not tracked by this client"
+        );
+        let reply = get_reply(
+            || "X11: QueryPointer for relative mouse capture failed.",
+            state.xcb_connection.query_pointer(x_window),
+        )?;
+        let position = point(
+            px(reply.win_x as f32 / state.scale_factor),
+            px(reply.win_y as f32 / state.scale_factor),
+        );
+
+        let root = state.xcb_connection.setup().roots[state.x_root_index].root;
+        let confinement = state
+            .xcb_connection
+            .generate_id()
+            .context("X11: allocating pointer confinement window failed")?;
+        let cursor = state
+            .get_or_create_invisible_cursor()
+            .unwrap_or(x11rb::NONE);
+        check_reply(
+            || "X11: creating pointer confinement window failed.",
+            state.xcb_connection.create_window(
+                0,
+                confinement,
+                root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                xproto::WindowClass::INPUT_ONLY,
+                0,
+                &xproto::CreateWindowAux::default(),
+            ),
+        )?;
+        check_reply(
+            || "X11: mapping pointer confinement window failed.",
+            state.xcb_connection.map_window(confinement),
+        )?;
+        let grab = get_reply(
+            || "X11: GrabPointer failed.",
+            state.xcb_connection.grab_pointer(
+                false,
+                x_window,
+                EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION,
+                xproto::GrabMode::ASYNC,
+                xproto::GrabMode::ASYNC,
+                confinement,
+                cursor,
+                x11rb::CURRENT_TIME,
+            ),
+        );
+        let grabbed = match grab {
+            Ok(reply) => reply.status == xproto::GrabStatus::SUCCESS,
+            Err(error) => {
+                check_reply(
+                    || "X11: destroying pointer confinement window failed.",
+                    state.xcb_connection.destroy_window(confinement),
+                )
+                .log_err();
+                return Err(error);
+            }
+        };
+        if !grabbed {
+            check_reply(
+                || "X11: destroying pointer confinement window failed.",
+                state.xcb_connection.destroy_window(confinement),
+            )
+            .log_err();
+            anyhow::bail!("X11: pointer grab was not granted");
+        }
+
+        // Raw motion is reported against the root window for every device, so
+        // the deltas stay independent of the confined pointer position.
+        check_reply(
+            || "X11: XiSelectEvents for raw motion failed.",
+            state.xcb_connection.xinput_xi_select_events(
+                root,
+                &[xinput::EventMask {
+                    deviceid: XINPUT_ALL_DEVICE_GROUPS,
+                    mask: vec![xinput::XIEventMask::RAW_MOTION],
+                }],
+            ),
+        )?;
+
+        state.relative_capture = Some(X11RelativeCapture {
+            window: x_window,
+            confinement,
+            position,
+        });
+        Ok(Box::new(X11MouseCapture {
+            client: self.0.clone(),
+            window: x_window,
+        }))
     }
 
     pub fn drop_window(&self, x_window: u32) {
@@ -271,6 +445,13 @@ impl X11ClientStatePtr {
         }
         if state.cursor_hidden_window == Some(x_window) {
             state.cursor_hidden_window = None;
+        }
+        if state
+            .relative_capture
+            .as_ref()
+            .is_some_and(|capture| capture.window == x_window)
+        {
+            state.release_relative_mouse();
         }
         state.cursor_styles.remove(&x_window);
     }
@@ -548,6 +729,7 @@ impl X11Connection {
                 cursor_cache: HashMap::default(),
                 cursor_hidden_window: None,
                 invisible_cursor_cache: None,
+                relative_capture: None,
 
                 pointer_device_states,
 
@@ -1081,6 +1263,7 @@ impl X11Client {
                 // Set last scroll values to `None` so that a large delta isn't created if scrolling is done outside the window (the valuator is global)
                 reset_all_pointer_device_scroll_positions(&mut state.pointer_device_states);
                 state.keyboard_focused_window = None;
+                state.release_relative_mouse();
                 if let Some(compose_state) = state.compose_state.as_mut() {
                     compose_state.reset();
                 }
@@ -1341,7 +1524,9 @@ impl X11Client {
             Event::XinputMotion(event) => {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
-                state.restore_cursor_after_hide();
+                if state.relative_capture.is_none() {
+                    state.restore_cursor_after_hide();
+                }
                 if window.is_blocked() {
                     // We want to set the cursor to the default arrow
                     // when the window is blocked
@@ -1376,13 +1561,15 @@ impl X11Client {
                 );
                 let modifiers = modifiers_from_xinput_info(event.mods);
                 state.modifiers = modifiers;
+                let captured = state.relative_capture.is_some();
                 drop(state);
 
-                if event.valuator_mask[0] & 3 != 0 {
+                if !captured && event.valuator_mask[0] & 3 != 0 {
                     window.handle_input(PlatformInput::MouseMove(gpui::MouseMoveEvent {
                         position,
                         pressed_button,
                         modifiers,
+                        relative_delta: None,
                     }));
                 }
 
@@ -1398,6 +1585,47 @@ impl X11Client {
                         )));
                     }
                 }
+            }
+            Event::XinputRawMotion(event) => {
+                // Raw events are reported against the root window, so the
+                // deltas are independent of where the confined cursor sits.
+                let mask = event.valuator_mask.first().copied().unwrap_or(0);
+                if mask & 0b11 == 0 {
+                    return Some(());
+                }
+                let (window_id, position, modifiers) = {
+                    let state = self.0.borrow();
+                    let capture = state.relative_capture.as_ref()?;
+                    (capture.window, capture.position, state.modifiers)
+                };
+                // `axisvalues_raw` only holds the axes named by the mask, in
+                // ascending axis order; X and Y are axes 0 and 1 for a pointer.
+                let mut values = event
+                    .axisvalues_raw
+                    .iter()
+                    .map(|value| fp3232_to_f32(*value));
+                let mut dx = 0.0;
+                let mut dy = 0.0;
+                for axis in 0..2 {
+                    if mask & (1 << axis) == 0 {
+                        continue;
+                    }
+                    let value = values.next().unwrap_or_default();
+                    if axis == 0 {
+                        dx = value;
+                    } else {
+                        dy = value;
+                    }
+                }
+                let delta = point(px(dx), px(dy));
+                let window = self.get_window(window_id)?;
+                window.handle_input(PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers,
+                    relative_delta: Some(delta),
+                }));
+                Some(())
             }
             Event::XinputEnter(event) if event.mode == xinput::NotifyMode::NORMAL => {
                 let window = self.get_window(event.event)?;
@@ -2166,6 +2394,40 @@ impl X11ClientState {
         Some(cursor)
     }
 
+    /// Ends the pointer grab and restores the pointer position and cursor.
+    ///
+    /// Idempotent: focus loss, window teardown, and the capture owner's drop
+    /// can all request the same release.
+    fn release_relative_mouse(&mut self) {
+        let Some(capture) = self.relative_capture.take() else {
+            return;
+        };
+        let root = self.xcb_connection.setup().roots[self.x_root_index].root;
+        check_reply(
+            || "X11: UngrabPointer failed.",
+            self.xcb_connection.ungrab_pointer(x11rb::CURRENT_TIME),
+        )
+        .log_err();
+        check_reply(
+            || "X11: destroying pointer confinement window failed.",
+            self.xcb_connection.destroy_window(capture.confinement),
+        )
+        .log_err();
+        check_reply(
+            || "X11: resetting raw motion selection failed.",
+            self.xcb_connection.xinput_xi_select_events(
+                root,
+                &[xinput::EventMask {
+                    deviceid: XINPUT_ALL_DEVICE_GROUPS,
+                    mask: Vec::new(),
+                }],
+            ),
+        )
+        .log_err();
+        self.xcb_connection.flush().log_err();
+        self.restore_cursor_after_hide();
+    }
+
     fn hide_cursor_until_mouse_moves(&mut self) {
         if self.cursor_hidden_window.is_some() {
             return;
@@ -2193,6 +2455,10 @@ impl X11ClientState {
     }
 
     fn restore_cursor_after_hide(&mut self) {
+        // A captured pointer keeps the cursor hidden on purpose.
+        if self.relative_capture.is_some() {
+            return;
+        }
         let Some(hidden_window) = self.cursor_hidden_window.take() else {
             return;
         };

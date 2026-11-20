@@ -38,10 +38,10 @@ use crate::linux::{Globals, Output, PendingActivation, WaylandClientStatePtr, ge
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
     FrameRequestSource, GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay,
-    PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
-    PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size, Tiling, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls, WindowDecorations,
-    WindowKind, WindowParams, WindowVisibility,
+    PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformMouseCapture, PlatformWindow,
+    Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size, Tiling,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls,
+    WindowDecorations, WindowKind, WindowParams, WindowVisibility,
     layer_shell::{Anchor, LayerShellNotSupportedError},
     popup::PopupOptions,
     px, size,
@@ -1968,6 +1968,14 @@ impl PlatformWindow for WaylandWindow {
             .borrow()
             .mouse_location
             .unwrap_or_default()
+    }
+
+    fn capture_relative_mouse(&self) -> anyhow::Result<Box<dyn PlatformMouseCapture>> {
+        let state = self.borrow();
+        let client = state.client.clone();
+        let surface = state.surface.clone();
+        drop(state);
+        client.capture_relative_mouse(&surface)
     }
 
     fn modifiers(&self) -> Modifiers {

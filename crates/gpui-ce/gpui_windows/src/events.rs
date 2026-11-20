@@ -12,7 +12,7 @@ use windows::{
         UI::{
             Controls::*,
             HiDpi::*,
-            Input::{Ime::*, KeyboardAndMouse::*},
+            Input::{Ime::*, KeyboardAndMouse::*, *},
             WindowsAndMessaging::*,
         },
     },
@@ -202,6 +202,7 @@ impl WindowsWindowInner {
             WM_SETCURSOR => self.handle_set_cursor(handle, lparam),
             WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
+            WM_INPUT => self.handle_relative_mouse(lparam),
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
             WM_GPUI_REQUEST_FRAME => {
                 self.state.frame_request_pending.set(false);
@@ -449,6 +450,7 @@ impl WindowsWindowInner {
         };
 
         let input = PlatformInput::MouseMove(MouseMoveEvent {
+            relative_delta: None,
             position: new_position,
             pressed_button,
             modifiers: current_modifiers(),
@@ -943,6 +945,46 @@ impl WindowsWindowInner {
         }
     }
 
+    /// Reports raw mouse motion while a relative capture confines the cursor.
+    ///
+    /// Raw input bypasses the window position because a clipped cursor stops
+    /// moving; absolute-mode devices are ignored so tablets keep acting normally.
+    fn handle_relative_mouse(&self, lparam: LPARAM) -> Option<isize> {
+        if !self.state.relative_mouse_active.get() {
+            return None;
+        }
+        let mut input = RAWINPUT::default();
+        let mut length = std::mem::size_of::<RAWINPUT>() as u32;
+        let read = unsafe {
+            GetRawInputData(
+                HRAWINPUT(lparam.0 as *mut _),
+                RID_INPUT,
+                Some((&mut input as *mut RAWINPUT).cast()),
+                &mut length,
+                std::mem::size_of::<RAWINPUTHEADER>() as u32,
+            )
+        };
+        if read == u32::MAX || input.header.dwType != RIM_TYPEMOUSE.0 {
+            return None;
+        }
+        // Raw input carries pointers and unions, so the mouse payload is read
+        // only after the device type above proved that it is a mouse device.
+        let mouse = unsafe { input.data.mouse };
+        if mouse.usFlags.0 & MOUSE_MOVE_ABSOLUTE.0 == 0
+            && let Some(mut callback) = self.state.callbacks.input.take()
+        {
+            callback(PlatformInput::MouseMove(MouseMoveEvent {
+                position: self.state.relative_mouse_position.get(),
+                relative_delta: Some(point(px(mouse.lLastX as f32), px(mouse.lLastY as f32))),
+                pressed_button: self.state.captured_mouse_button.get(),
+                modifiers: current_modifiers(),
+            }));
+            self.state.callbacks.input.set(Some(callback));
+        }
+        // Returning None lets DefWindowProc release the raw-input buffer.
+        None
+    }
+
     fn handle_activate_msg(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {
         let activated = wparam.loword() > 0;
 
@@ -959,6 +1001,7 @@ impl WindowsWindowInner {
         let this = self.clone();
 
         if !activated {
+            this.state.release_relative_mouse();
             this.state.cursor_visible.store(true, Ordering::Relaxed);
         }
 
@@ -1178,6 +1221,7 @@ impl WindowsWindowInner {
         };
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
         let input = PlatformInput::MouseMove(MouseMoveEvent {
+            relative_delta: None,
             position: logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor),
             pressed_button: None,
             modifiers: current_modifiers(),
@@ -1339,7 +1383,9 @@ impl WindowsWindowInner {
         {
             return None;
         }
-        let cursor = if self.state.cursor_visible.load(Ordering::Relaxed) {
+        let cursor = if !self.state.relative_mouse_active.get()
+            && self.state.cursor_visible.load(Ordering::Relaxed)
+        {
             self.state.current_cursor.get()
         } else {
             None

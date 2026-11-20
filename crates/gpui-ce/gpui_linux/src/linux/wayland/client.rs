@@ -44,6 +44,9 @@ use wayland_client::{
 use wayland_protocols::ext::background_effect::v1::client::{
     ext_background_effect_manager_v1, ext_background_effect_surface_v1,
 };
+use wayland_protocols::wp::pointer_constraints::zv1::client::{
+    zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
+};
 use wayland_protocols::wp::pointer_gestures::zv1::client::{
     zwp_pointer_gesture_hold_v1, zwp_pointer_gesture_pinch_v1, zwp_pointer_gestures_v1,
 };
@@ -53,6 +56,9 @@ use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection
 use wayland_protocols::wp::primary_selection::zv1::client::{
     zwp_primary_selection_device_manager_v1, zwp_primary_selection_device_v1,
     zwp_primary_selection_source_v1,
+};
+use wayland_protocols::wp::relative_pointer::zv1::client::{
+    zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1,
 };
 use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::{
     ContentHint, ContentPurpose,
@@ -252,6 +258,9 @@ pub struct Globals {
     pub wm_base: xdg_wm_base::XdgWmBase,
     pub shm: wl_shm::WlShm,
     pub seat: wl_seat::WlSeat,
+    pub relative_pointer_manager:
+        Option<zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1>,
+    pub pointer_constraints: Option<zwp_pointer_constraints_v1::ZwpPointerConstraintsV1>,
     pub viewporter: Option<wp_viewporter::WpViewporter>,
     pub fractional_scale_manager:
         Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
@@ -300,6 +309,8 @@ impl Globals {
                 .bind(&qh, 1..=1, ())
                 .context("Wayland compositor does not provide wl_shm")?,
             seat,
+            relative_pointer_manager: globals.bind(&qh, 1..=1, ()).ok(),
+            pointer_constraints: globals.bind(&qh, 1..=1, ()).ok(),
             // Accept any xdg_wm_base version up to 6, which added the `suspended`
             // toplevel state; older compositors bind at their own version.
             wm_base: globals
@@ -412,6 +423,9 @@ pub(crate) struct WaylandClientState {
     loop_handle: LoopHandle<'static, ()>,
     cursor_style: Option<CursorStyle>,
     cursor_hidden_window: Option<WaylandWindowStatePtr>,
+    /// Active pointer lock; while set, pointer motion arrives through the
+    /// relative-pointer object instead of `wl_pointer::Event::Motion`.
+    relative_capture: Option<RelativeCapture>,
     clipboard: Clipboard,
     data_offers: Vec<DataOffer<WlDataOffer>>,
     primary_data_offer: Option<DataOffer<ZwpPrimarySelectionOfferV1>>,
@@ -666,6 +680,60 @@ impl WaylandClientStatePtr {
         self.0.upgrade().unwrap().borrow().serial_tracker.get(kind)
     }
 
+    /// Locks the pointer for `surface` so motion still arrives without the
+    /// cursor moving.
+    ///
+    /// Compositors that do not advertise pointer constraints or relative
+    /// pointers cannot lock the pointer, so the caller gets an error and must
+    /// treat the mode as unavailable instead of falling back to absolute input.
+    pub fn capture_relative_mouse(
+        &self,
+        surface: &wl_surface::WlSurface,
+    ) -> anyhow::Result<Box<dyn PlatformMouseCapture>> {
+        let client = self.get_client();
+        let mut state = client.borrow_mut();
+        anyhow::ensure!(
+            state.relative_capture.is_none(),
+            "mouse is already captured"
+        );
+        let Some(pointer) = state.wl_pointer.clone() else {
+            anyhow::bail!("seat has no pointer");
+        };
+        let Some(constraints) = state.globals.pointer_constraints.clone() else {
+            anyhow::bail!("compositor does not support pointer constraints");
+        };
+        let Some(manager) = state.globals.relative_pointer_manager.clone() else {
+            anyhow::bail!("compositor does not support relative pointers");
+        };
+        let Some(window) = state.windows.get(&surface.id()).cloned() else {
+            anyhow::bail!("surface does not belong to a window");
+        };
+        let Some(position) = state.mouse_location else {
+            anyhow::bail!("pointer is not over the window");
+        };
+        let qh = state.globals.qh.clone();
+        let lock = constraints.lock_pointer(
+            surface,
+            &pointer,
+            None,
+            zwp_pointer_constraints_v1::Lifetime::Persistent,
+            &qh,
+            (),
+        );
+        let relative = manager.get_relative_pointer(&pointer, &qh, ());
+        state.relative_capture = Some(RelativeCapture {
+            window,
+            lock,
+            relative,
+            position,
+        });
+        state.hide_cursor_until_mouse_moves();
+        Ok(Box::new(WaylandMouseCapture {
+            client: self.0.clone(),
+            surface: surface.id(),
+        }))
+    }
+
     pub fn activation_context(&self) -> Option<ActivationContext> {
         self.0
             .upgrade()?
@@ -828,7 +896,71 @@ impl WaylandClientStatePtr {
     }
 }
 
+/// One pointer lock together with the surface it was created for.
+///
+/// The lock and relative-pointer objects must be destroyed together, so they
+/// live in a single owner rather than as independent options.
+struct RelativeCapture {
+    window: WaylandWindowStatePtr,
+    lock: zwp_locked_pointer_v1::ZwpLockedPointerV1,
+    relative: zwp_relative_pointer_v1::ZwpRelativePointerV1,
+    position: Point<Pixels>,
+}
+
+/// Releases the client's pointer lock when the owning consumer drops it.
+///
+/// The surface identifies the capture so a stale owner cannot release a lock
+/// that was taken again for the same client afterwards.
+struct WaylandMouseCapture {
+    client: Weak<RefCell<WaylandClientState>>,
+    surface: ObjectId,
+}
+
+impl gpui::PlatformMouseCapture for WaylandMouseCapture {
+    fn is_active(&self) -> bool {
+        self.client
+            .upgrade()
+            .and_then(|client| {
+                let state = client.try_borrow().ok()?;
+                let capture = state.relative_capture.as_ref()?;
+                Some(capture.window.surface().id() == self.surface)
+            })
+            .unwrap_or(false)
+    }
+}
+
+impl Drop for WaylandMouseCapture {
+    fn drop(&mut self) {
+        let Some(client) = self.client.upgrade() else {
+            return;
+        };
+        let Ok(mut state) = client.try_borrow_mut() else {
+            return;
+        };
+        if state
+            .relative_capture
+            .as_ref()
+            .is_some_and(|capture| capture.window.surface().id() == self.surface)
+        {
+            state.release_relative_capture();
+        }
+    }
+}
+
 impl WaylandClientState {
+    /// Destroys the active pointer lock and re-shows the cursor.
+    ///
+    /// It is idempotent because pointer leave, compositor unlock, and the
+    /// capture owner's drop can all race to release the same capture.
+    fn release_relative_capture(&mut self) {
+        let Some(capture) = self.relative_capture.take() else {
+            return;
+        };
+        capture.relative.destroy();
+        capture.lock.destroy();
+        self.restore_cursor_after_hide();
+    }
+
     fn hide_cursor_until_mouse_moves(&mut self) {
         if self.cursor_hidden_window.is_some() {
             return;
@@ -847,6 +979,10 @@ impl WaylandClientState {
     }
 
     fn restore_cursor_after_hide(&mut self) {
+        // A held lock keeps the cursor hidden until the capture itself ends.
+        if self.relative_capture.is_some() {
+            return;
+        }
         if self.cursor_hidden_window.take().is_none() {
             return;
         }
@@ -1138,6 +1274,7 @@ impl WaylandConnection {
             enter_token: None,
             cursor_style: None,
             cursor_hidden_window: None,
+            relative_capture: None,
             clipboard: Clipboard::new(conn.clone(), handle.clone()),
             data_offers: Vec::new(),
             primary_data_offer: None,
@@ -1677,6 +1814,64 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
     }
 }
 
+impl Dispatch<zwp_relative_pointer_v1::ZwpRelativePointerV1, ()> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        _proxy: &zwp_relative_pointer_v1::ZwpRelativePointerV1,
+        event: zwp_relative_pointer_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let zwp_relative_pointer_v1::Event::RelativeMotion {
+            dx_unaccel,
+            dy_unaccel,
+            ..
+        } = event
+        else {
+            return;
+        };
+        let client = this.get_client();
+        let mut state = client.borrow_mut();
+        let Some((window, position)) = state
+            .relative_capture
+            .as_ref()
+            .map(|capture| (capture.window.clone(), capture.position))
+        else {
+            return;
+        };
+        let pressed_button = state.button_pressed;
+        let modifiers = state.modifiers;
+        drop(state);
+        window.handle_input(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button,
+            modifiers,
+            relative_delta: Some(point(px(dx_unaccel as f32), px(dy_unaccel as f32))),
+        }));
+    }
+}
+
+impl Dispatch<zwp_locked_pointer_v1::ZwpLockedPointerV1, ()> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        _proxy: &zwp_locked_pointer_v1::ZwpLockedPointerV1,
+        event: zwp_locked_pointer_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        // The compositor drops the lock on its own initiative when focus or
+        // the surface goes away, so the client must release the remaining
+        // half of the capture immediately.
+        if let zwp_locked_pointer_v1::Event::Unlocked = event {
+            this.get_client().borrow_mut().release_relative_capture();
+        }
+    }
+}
+
+delegate_noop!(WaylandClientStatePtr: ignore zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1);
+delegate_noop!(WaylandClientStatePtr: ignore zwp_pointer_constraints_v1::ZwpPointerConstraintsV1);
 delegate_noop!(WaylandClientStatePtr: ignore xdg_activation_v1::XdgActivationV1);
 delegate_noop!(WaylandClientStatePtr: ignore xdg_system_bell_v1::XdgSystemBellV1);
 delegate_noop!(WaylandClientStatePtr: ignore wl_compositor::WlCompositor);
@@ -2479,11 +2674,19 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         position,
                         pressed_button: None,
                         modifiers,
+                        relative_delta: None,
                     }));
                 }
             }
             wl_pointer::Event::Leave { .. } => {
                 if let Some(focused_window) = state.mouse_focused_window.clone() {
+                    if state
+                        .relative_capture
+                        .as_ref()
+                        .is_some_and(|capture| capture.window.ptr_eq(&focused_window))
+                    {
+                        state.release_relative_capture();
+                    }
                     let input = PlatformInput::MouseExited(MouseExitEvent {
                         position: state.mouse_location.unwrap(),
                         pressed_button: state.button_pressed,
@@ -2505,6 +2708,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 ..
             } => {
                 if state.mouse_focused_window.is_none() {
+                    return;
+                }
+                // Absolute positions stop being meaningful once the pointer is
+                // locked; motion is delivered by the relative-pointer object.
+                if state.relative_capture.is_some() {
                     return;
                 }
                 state.mouse_location = Some(point(px(surface_x as f32), px(surface_y as f32)));
@@ -2548,6 +2756,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         position: state.mouse_location.unwrap(),
                         pressed_button: state.button_pressed,
                         modifiers: state.modifiers,
+                        relative_delta: None,
                     });
                     drop(state);
                     if let Some((window, input)) = kinetic_input {
