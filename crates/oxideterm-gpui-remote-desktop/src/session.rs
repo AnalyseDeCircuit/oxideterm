@@ -23,9 +23,10 @@ use oxideterm_remote_desktop::{
     RemoteDesktopFileTransferFailureKind, RemoteDesktopFrameDeliverySlot, RemoteDesktopHelperEvent,
     RemoteDesktopHelperRequest, RemoteDesktopKey, RemoteDesktopKeyState, RemoteDesktopLockKeys,
     RemoteDesktopMonitor, RemoteDesktopMonitorLayout, RemoteDesktopMonitorOrientation,
-    RemoteDesktopMouseButton, RemoteDesktopMouseButtonState, RemoteDesktopProtocol,
-    RemoteDesktopProviderManifest, RemoteDesktopRemoteFileEntry, RemoteDesktopRemoteFileKind,
-    RemoteDesktopSecret, RemoteDesktopSessionStatus, RemoteDesktopSize, RemoteDesktopWheelDelta,
+    RemoteDesktopMouseButton, RemoteDesktopMouseButtonState, RemoteDesktopPointerMode,
+    RemoteDesktopProtocol, RemoteDesktopProviderManifest, RemoteDesktopRemoteFileEntry,
+    RemoteDesktopRemoteFileKind, RemoteDesktopSecret, RemoteDesktopSessionStatus,
+    RemoteDesktopSize, RemoteDesktopWheelDelta,
 };
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::{TabId, delivery};
@@ -486,6 +487,10 @@ pub struct RemoteDesktopSessionEntity {
     last_lock_keys: Option<RemoteDesktopLockKeys>,
     pressed_mouse_buttons: HashSet<RemoteDesktopMouseButton>,
     wheel_pixel_remainder: RemoteDesktopWheelDelta,
+    /// Holds the platform guard only while a relative-pointer server is
+    /// captured; dropping it restores the OS cursor and rejects raw input.
+    pointer_capture: Option<Box<dyn gpui::PlatformMouseCapture>>,
+    pointer_activation: Option<Subscription>,
     render_diagnostics: RemoteDesktopRenderDiagnostics,
     vnc_files: RemoteDesktopVncFileBrowserState,
 }
@@ -575,6 +580,8 @@ impl RemoteDesktopSessionEntity {
             last_lock_keys: None,
             pressed_mouse_buttons: HashSet::new(),
             wheel_pixel_remainder: remote_desktop_empty_wheel_delta(),
+            pointer_capture: None,
+            pointer_activation: None,
             render_diagnostics: RemoteDesktopRenderDiagnostics::default(),
             vnc_files: RemoteDesktopVncFileBrowserState::default(),
         }
@@ -968,6 +975,77 @@ mod tests {
         assert!(matches!(
             request_rx.recv().unwrap(),
             RemoteDesktopHelperRequest::Close
+        ));
+        assert!(request_rx.try_recv().is_err());
+    }
+
+    #[gpui::test]
+    fn relative_pointer_mode_forwards_only_scaled_deltas_while_captured(cx: &mut TestAppContext) {
+        struct TestPointerCapture;
+
+        impl gpui::PlatformMouseCapture for TestPointerCapture {
+            fn is_active(&self) -> bool {
+                true
+            }
+        }
+
+        let window = cx.add_window(|_window, _cx| RemoteDesktopTestRoot);
+        let protocol = RemoteDesktopProtocol::Rdp;
+        let profile = preview_remote_desktop_profile(protocol);
+        let provider = builtin_preview_provider_registry()
+            .unwrap()
+            .get_for_protocol(protocol)
+            .cloned()
+            .unwrap();
+        let (request_tx, request_rx) = mpsc::channel();
+        let session = cx.new(|_cx| {
+            let mut session = RemoteDesktopSessionEntity::new(
+                TabId(11),
+                profile,
+                provider,
+                None,
+                std::env::temp_dir().join("oxideterm-pointer-test-certificates.json"),
+                RemoteDesktopFrameDeliverySlot::new(),
+                window.into(),
+            );
+            session.worker = Some(RemoteDesktopWorkerOwner::new(
+                request_tx,
+                thread::spawn(|| {}),
+            ));
+            session
+                .state
+                .apply_event(RemoteDesktopHelperEvent::PointerMode {
+                    mode: RemoteDesktopPointerMode::Relative,
+                });
+            // A 2x scaled framebuffer proves deltas are converted from window
+            // space into remote pixels instead of being forwarded raw.
+            session.geometry.update(
+                Some(gpui::Bounds {
+                    origin: gpui::point(px(0.0), px(0.0)),
+                    size: gpui::size(px(800.0), px(600.0)),
+                }),
+                Some(RemoteDesktopSize::clamped(1600, 1200)),
+                Some(RemoteDesktopSize::clamped(800, 600)),
+            );
+            session
+        });
+
+        session.update(cx, |session, _cx| {
+            assert!(!session.handle_mouse_move(
+                gpui::point(px(10.0), px(10.0)),
+                Some(gpui::point(px(4.0), px(4.0))),
+            ));
+            session.pointer_capture = Some(Box::new(TestPointerCapture));
+            assert!(session.handle_mouse_move(
+                gpui::point(px(10.0), px(10.0)),
+                Some(gpui::point(px(4.0), px(4.0))),
+            ));
+        });
+
+        assert!(matches!(
+            request_rx.recv().unwrap(),
+            RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy }
+                if (dx - 8.0).abs() < f32::EPSILON && (dy - 8.0).abs() < f32::EPSILON
         ));
         assert!(request_rx.try_recv().is_err());
     }

@@ -60,6 +60,21 @@ impl SharedRemoteDesktopGeometry {
         RemoteDesktopViewportMapper::new(remote_size, viewport_width, viewport_height)
             .map(|mapper| mapper.map_point(local_x, local_y))
     }
+
+    /// Scales a window-space motion delta into remote framebuffer pixels.
+    /// Relative-pointer servers only consume deltas, so this must not clamp
+    /// against the framebuffer edges the way absolute mapping does.
+    pub fn map_window_delta(&self, delta: Point<Pixels>) -> Option<(f32, f32)> {
+        let geometry = self.0.borrow();
+        let bounds = geometry.image_bounds?;
+        let remote_size = geometry.frame_size?;
+        let viewport_width = f32::from(bounds.size.width).max(1.0);
+        let viewport_height = f32::from(bounds.size.height).max(1.0);
+        Some((
+            f32::from(delta.x) * remote_size.width as f32 / viewport_width,
+            f32::from(delta.y) * remote_size.height as f32 / viewport_height,
+        ))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -63,6 +63,15 @@ pub enum RemoteDesktopKeyState {
     Released,
 }
 
+/// Who owns the pointer position. `Relative` servers keep the cursor where it
+/// was and only consume deltas, so the client must capture the local pointer.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RemoteDesktopPointerMode {
+    Absolute,
+    Relative,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopKey {
@@ -482,6 +491,9 @@ pub enum RemoteDesktopHelperEvent {
     },
     CursorDefault,
     CursorHidden,
+    PointerMode {
+        mode: RemoteDesktopPointerMode,
+    },
     ClipboardText {
         text: String,
     },
@@ -612,6 +624,10 @@ impl fmt::Debug for RemoteDesktopHelperEvent {
                 .finish(),
             Self::CursorDefault => formatter.write_str("CursorDefault"),
             Self::CursorHidden => formatter.write_str("CursorHidden"),
+            Self::PointerMode { mode } => formatter
+                .debug_struct("PointerMode")
+                .field("mode", mode)
+                .finish(),
             Self::ClipboardText { text } => formatter
                 .debug_struct("ClipboardText")
                 .field("text", &format_args!("<redacted:{}>", text.chars().count()))

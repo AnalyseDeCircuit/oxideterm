@@ -43,6 +43,12 @@ impl RemoteDesktopSessionEntity {
         matcher: DesktopShortcutMatcher,
         cx: &mut App,
     ) {
+        if self.pointer_is_captured() && event.keystroke.key == "escape" {
+            // The grab eats the local cursor, so Escape is the documented way
+            // to hand the pointer back instead of forwarding it to the server.
+            self.release_pointer();
+            return;
+        }
         if desktop_shortcut_matches(&event.keystroke, "remoteDesktop.paste", overrides, matcher) {
             self.release_shortcut_modifiers(&event.keystroke);
             if let Some(item) = cx.read_from_clipboard() {
@@ -188,7 +194,29 @@ impl RemoteDesktopSessionEntity {
         Some(point)
     }
 
-    pub(super) fn handle_mouse_move(&mut self, position: Point<Pixels>) -> bool {
+    pub(super) fn handle_mouse_move(
+        &mut self,
+        position: Point<Pixels>,
+        relative_delta: Option<Point<Pixels>>,
+    ) -> bool {
+        if self.state.pointer_mode() == RemoteDesktopPointerMode::Relative {
+            // A relative server keeps owning the position; an uncaptured
+            // pointer must not send motion or the remote cursor drifts.
+            if !self.pointer_is_captured() {
+                return false;
+            }
+            let Some(delta) = relative_delta else {
+                return false;
+            };
+            let Some((dx, dy)) = self.geometry.map_window_delta(delta) else {
+                return false;
+            };
+            if dx == 0.0 && dy == 0.0 {
+                return false;
+            }
+            self.send_request(RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy });
+            return true;
+        }
         let Some(point) = self.map_pointer_position(position) else {
             return false;
         };
@@ -199,12 +227,70 @@ impl RemoteDesktopSessionEntity {
         true
     }
 
+    pub(super) fn pointer_is_captured(&self) -> bool {
+        self.pointer_capture.is_some()
+    }
+
+    /// Captures the local pointer for a relative-pointer server. The guard owns
+    /// the platform grab and is dropped by [`Self::release_pointer`].
+    pub(super) fn capture_pointer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.pointer_capture.is_some() {
+            return true;
+        }
+        if self.state.pointer_mode() != RemoteDesktopPointerMode::Relative {
+            return false;
+        }
+        let Ok(capture) = window.capture_relative_mouse() else {
+            return false;
+        };
+        self.pointer_capture = Some(capture);
+        self.pointer_activation =
+            Some(cx.observe_window_activation(window, |session, window, _| {
+                if !window.is_window_active() {
+                    session.release_pointer();
+                }
+            }));
+        true
+    }
+
+    pub(super) fn release_pointer(&mut self) -> bool {
+        self.pointer_activation = None;
+        if self.pointer_capture.take().is_none() {
+            return false;
+        }
+        // The server never saw a release while the window was captured, so
+        // report held buttons as released before dropping the grab.
+        let pressed = std::mem::take(&mut self.pressed_mouse_buttons);
+        for button in pressed {
+            self.send_request(RemoteDesktopHelperRequest::MouseButton {
+                button,
+                state: RemoteDesktopMouseButtonState::Released,
+            });
+        }
+        true
+    }
+
     pub(super) fn handle_mouse_button(
         &mut self,
         position: Point<Pixels>,
         button: RemoteDesktopMouseButton,
         state: RemoteDesktopMouseButtonState,
     ) -> bool {
+        if self.state.pointer_mode() == RemoteDesktopPointerMode::Relative {
+            if !self.pointer_is_captured() {
+                return false;
+            }
+            match state {
+                RemoteDesktopMouseButtonState::Pressed => {
+                    self.pressed_mouse_buttons.insert(button);
+                }
+                RemoteDesktopMouseButtonState::Released => {
+                    self.pressed_mouse_buttons.remove(&button);
+                }
+            }
+            self.send_request(RemoteDesktopHelperRequest::MouseButton { button, state });
+            return true;
+        }
         let Some(point) = self.map_pointer_position(position) else {
             return false;
         };

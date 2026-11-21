@@ -169,7 +169,7 @@ impl DesktopChrome<'_> {
                 Some(session.geometry.clone()),
             ))
             .on_mouse_move(cx.listener(|session, event: &MouseMoveEvent, _window, cx| {
-                if session.handle_mouse_move(event.position) {
+                if session.handle_mouse_move(event.position, event.relative_delta) {
                     cx.notify();
                 }
                 cx.stop_propagation();
@@ -197,6 +197,10 @@ impl DesktopChrome<'_> {
                     if owner
                         .update(cx, |session, cx| {
                             session.sync_local_file_clipboard(cx);
+                            // A relative server only receives deltas once this
+                            // window owns the pointer, so the first press both
+                            // captures and delivers the button.
+                            session.capture_pointer(window, cx);
                             if session.handle_mouse_button(
                                 event.position,
                                 remote_button,

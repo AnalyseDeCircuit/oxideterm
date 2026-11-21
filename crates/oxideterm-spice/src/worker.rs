@@ -15,12 +15,13 @@ use std::{
 
 use crossbeam_channel::Receiver;
 use oxide_spice_helper_protocol::{
-    HelperCapability, HelperErrorCategory, HelperEvent, HelperHello, HelperRequest, HelperStatus,
-    read_event, write_request,
+    HelperCapability, HelperErrorCategory, HelperEvent, HelperHello, HelperMouseMode,
+    HelperRequest, HelperStatus, read_event, write_request,
 };
 use oxideterm_remote_desktop::{
     RemoteDesktopCursorShape, RemoteDesktopErrorCategory, RemoteDesktopFrameFormat,
-    RemoteDesktopHelperEvent, RemoteDesktopSessionStatus, RemoteDesktopSize,
+    RemoteDesktopHelperEvent, RemoteDesktopPointerMode, RemoteDesktopSessionStatus,
+    RemoteDesktopSize,
 };
 use zeroize::Zeroize;
 
@@ -420,6 +421,21 @@ fn read_events(
                     &delivery_tx,
                     &worker_id,
                     HelperEvent::Status { status, message },
+                );
+            }
+            HelperEvent::MouseMode { mode } => {
+                // The helper's server mode means it keeps the pointer position
+                // and only consumes deltas, which the app translates into a
+                // local pointer capture.
+                send_remote_event(
+                    &delivery_tx,
+                    &worker_id,
+                    RemoteDesktopHelperEvent::PointerMode {
+                        mode: match mode {
+                            HelperMouseMode::Server => RemoteDesktopPointerMode::Relative,
+                            HelperMouseMode::Client => RemoteDesktopPointerMode::Absolute,
+                        },
+                    },
                 );
             }
             HelperEvent::Cursor {

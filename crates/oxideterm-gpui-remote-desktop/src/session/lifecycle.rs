@@ -474,6 +474,7 @@ impl RemoteDesktopSessionEntity {
                                     None,
                                 );
                             }
+                            self.release_pointer();
                             self.state
                                 .apply_event(RemoteDesktopHelperEvent::Terminated { exit_code });
                             let retired_images = self.state.take_retired_images();
@@ -503,6 +504,7 @@ impl RemoteDesktopSessionEntity {
                                     }
                             );
                             if disconnected {
+                                self.release_pointer();
                                 self.finish_connection_audit(oxideterm_audit::AuditOutcome::Failed);
                                 if self.state.snapshot().status
                                     == RemoteDesktopSessionStatus::Connected
@@ -515,6 +517,16 @@ impl RemoteDesktopSessionEntity {
                                         None,
                                     );
                                 }
+                            }
+                            if matches!(
+                                &event,
+                                RemoteDesktopHelperEvent::PointerMode {
+                                    mode: RemoteDesktopPointerMode::Absolute
+                                }
+                            ) {
+                                // The server switched to absolute input; a
+                                // leftover grab would stop the local cursor.
+                                self.release_pointer();
                             }
                             self.state.apply_event(event);
                             if connection_established {

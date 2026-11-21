@@ -12,8 +12,8 @@ use image::{Frame as ImageFrame, RgbaImage};
 use oxideterm_remote_desktop::{
     NegotiatedCapabilities, RemoteDesktopCursorShape, RemoteDesktopErrorCategory,
     RemoteDesktopFrame, RemoteDesktopFrameCompression, RemoteDesktopFrameFormat,
-    RemoteDesktopFrameUpdate, RemoteDesktopHelperEvent, RemoteDesktopProtocol, RemoteDesktopRect,
-    RemoteDesktopSessionStatus, RemoteDesktopSize,
+    RemoteDesktopFrameUpdate, RemoteDesktopHelperEvent, RemoteDesktopPointerMode,
+    RemoteDesktopProtocol, RemoteDesktopRect, RemoteDesktopSessionStatus, RemoteDesktopSize,
 };
 
 const REMOTE_DESKTOP_MAX_TEXTURE_UPLOAD_RECTS: usize = 16;
@@ -85,6 +85,7 @@ pub struct RemoteDesktopViewState {
     read_only: bool,
     pending_resize: Option<RemoteDesktopSize>,
     negotiated_capabilities: Option<NegotiatedCapabilities>,
+    pointer_mode: RemoteDesktopPointerMode,
 }
 
 impl PartialEq for RemoteDesktopViewState {
@@ -108,6 +109,7 @@ impl PartialEq for RemoteDesktopViewState {
             && self.read_only == other.read_only
             && self.pending_resize == other.pending_resize
             && self.negotiated_capabilities == other.negotiated_capabilities
+            && self.pointer_mode == other.pointer_mode
     }
 }
 
@@ -456,6 +458,7 @@ impl RemoteDesktopViewState {
             read_only: false,
             pending_resize: None,
             negotiated_capabilities: None,
+            pointer_mode: RemoteDesktopPointerMode::Absolute,
         }
     }
 
@@ -622,6 +625,9 @@ impl RemoteDesktopViewState {
             }
             RemoteDesktopHelperEvent::CursorHidden => {
                 self.cursor.visible = false;
+            }
+            RemoteDesktopHelperEvent::PointerMode { mode } => {
+                self.pointer_mode = mode;
             }
             RemoteDesktopHelperEvent::ClipboardText { .. }
             | RemoteDesktopHelperEvent::ClipboardData { .. }
@@ -821,6 +827,12 @@ impl RemoteDesktopViewState {
 
     pub fn frame_size(&self) -> Option<RemoteDesktopSize> {
         self.frame_image.as_ref().map(|frame| frame.size)
+    }
+
+    /// Whether the server owns the pointer position (relative) or consumes
+    /// absolute coordinates mapped from the viewport (absolute).
+    pub fn pointer_mode(&self) -> RemoteDesktopPointerMode {
+        self.pointer_mode
     }
 
     pub fn corrupted_frame(&self) -> Option<CorruptedRemoteDesktopFrame> {
