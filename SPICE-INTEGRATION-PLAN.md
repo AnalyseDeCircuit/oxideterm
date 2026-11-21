@@ -389,3 +389,16 @@ OxideSpice 当日发了 0.1.2，发布说明正是 "Fixed QEMU SPICE sessions d
 - 复测：v0.1.2 助手能稳定连接 QEMU 8.2（不再断开），能力集与 0.1.1 一致，\equiredCapabilities\ 无需调整。
 
 仍未解决：连接建立后只收到 1 帧 1024×768 全零 RGBA。已用 QEMU monitor \screendump\ 证明 guest 画面非空（1024×768，xterm 白底占 152606 像素），因此问题在显示解码/合成路径（helper 或我们的 worker 映射），不是服务器或 guest。
+### 首帧验收通过（2026-11-21 15:35）
+
+零像素的根因在本地桥接层，不在 helper：RemoteDesktopFrameDeliverySlot 的 ready 通知是**闩锁**语义（mark_frame_ready_queued 用 swap(true)），桥接 bin 只 	ake() 不 complete_delivery()，于是第一帧之后的通知永远不再触发，后续帧堆在队列里无人写出。
+
+修复：新增 drain_ready_frames（crates/oxideterm-spice/src/bin/oxideterm-spice-helper.rs），取空队列后调用 complete_delivery() 重新武装通知，若仍有排队帧则继续取；并补两个单元测试（draining_re_arms_the_ready_notice、draining_flushes_frames_queued_while_the_notice_was_latched）。
+
+实测结果（v0.1.2 helper + QEMU 8.2 guest）：
+
+- 连接稳定，30 秒内收到 8 帧；
+- 首帧 1024×768，像素分布与 QEMU monitor screendump 完全一致（黑 633826 px + 白 152606 px），即 xterm 桌面完整呈现；
+- 截图：E:\workspace\tools\spice-v012-frame.png。
+
+issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕获释放、断线重连、关标签清理。

@@ -144,11 +144,7 @@ fn write_deliveries(
 ) -> Result<(), String> {
     while let Ok(delivery) = delivery_rx.recv() {
         match delivery {
-            SpiceWorkerDelivery::FrameReady { .. } => {
-                while let Some(frame_event) = frame_slot.take() {
-                    write_event(writer, &frame_event)?;
-                }
-            }
+            SpiceWorkerDelivery::FrameReady { .. } => drain_ready_frames(frame_slot, writer)?,
             SpiceWorkerDelivery::RemoteDesktopEvent { event, .. } => {
                 write_event(writer, &event)?;
             }
@@ -191,6 +187,23 @@ fn map_request(
         .lock()
         .map(|mut adapter| adapter.map_request(request))
         .unwrap_or_default()
+}
+
+/// Writes every frame the slot holds. The ready notice is latched by the first
+/// push, so frames queued after one drain must be flushed here instead of
+/// waiting for an unrelated delivery to announce them.
+fn drain_ready_frames(
+    frame_slot: &RemoteDesktopFrameDeliverySlot,
+    writer: &mut impl Write,
+) -> Result<(), String> {
+    loop {
+        while let Some(frame_event) = frame_slot.take() {
+            write_event(writer, &frame_event)?;
+        }
+        if !frame_slot.complete_delivery() {
+            return Ok(());
+        }
+    }
 }
 
 fn write_event(writer: &mut impl Write, event: &RemoteDesktopHelperEvent) -> Result<(), String> {
@@ -327,5 +340,52 @@ fn platform_helper_name() -> String {
         format!("{HELPER_EXECUTABLE}.exe")
     } else {
         HELPER_EXECUTABLE.to_string()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxideterm_remote_desktop::{RemoteDesktopFrame, RemoteDesktopFrameFormat};
+
+    fn frame(value: u8) -> RemoteDesktopHelperEvent {
+        RemoteDesktopHelperEvent::Frame {
+            frame: RemoteDesktopFrame::new(
+                RemoteDesktopSize {
+                    width: 2,
+                    height: 1,
+                },
+                RemoteDesktopFrameFormat::Rgba8,
+                vec![value; 8],
+            ),
+        }
+    }
+
+    #[test]
+    fn draining_re_arms_the_ready_notice() {
+        let slot = RemoteDesktopFrameDeliverySlot::new();
+        assert!(slot.push(frame(1)).frame_ready);
+
+        let mut out = Vec::new();
+        drain_ready_frames(&slot, &mut out).expect("drain");
+        assert!(!out.is_empty());
+
+        // Without clearing the latched notice the next frame stays invisible to
+        // the delivery loop that only wakes up on `frame_ready`.
+        assert!(slot.push(frame(2)).frame_ready);
+        let mut out = Vec::new();
+        drain_ready_frames(&slot, &mut out).expect("drain");
+        assert!(!out.is_empty());
+    }
+
+    #[test]
+    fn draining_flushes_frames_queued_while_the_notice_was_latched() {
+        let slot = RemoteDesktopFrameDeliverySlot::new();
+        assert!(slot.push(frame(1)).frame_ready);
+        assert!(!slot.push(frame(2)).frame_ready);
+
+        let mut out = Vec::new();
+        drain_ready_frames(&slot, &mut out).expect("drain");
+        assert!(slot.take().is_none());
+        assert!(!out.is_empty());
     }
 }
