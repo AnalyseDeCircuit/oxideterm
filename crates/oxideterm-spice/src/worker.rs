@@ -15,8 +15,8 @@ use std::{
 
 use crossbeam_channel::Receiver;
 use oxide_spice_helper_protocol::{
-    FULL_HELPER_CAPABILITIES, HelperErrorCategory, HelperEvent, HelperHello, HelperRequest,
-    HelperStatus, read_event, write_request,
+    HelperCapability, HelperErrorCategory, HelperEvent, HelperHello, HelperRequest, HelperStatus,
+    read_event, write_request,
 };
 use oxideterm_remote_desktop::{
     RemoteDesktopCursorShape, RemoteDesktopErrorCategory, RemoteDesktopFrameFormat,
@@ -89,6 +89,25 @@ pub fn run_spice_worker(
     }
 }
 
+/// Capabilities the session actually consumes, so reduced helper builds stay usable.
+///
+/// The official artifact ships `FULL_HELPER_CAPABILITIES`, but requiring the full set would
+/// reject helper builds that omit optional codecs the user never enables.
+fn required_helper_capabilities(config: &SpiceWorkerConfig) -> Vec<HelperCapability> {
+    let mut capabilities = vec![
+        HelperCapability::CoreSession,
+        HelperCapability::DisplayCanvas,
+        HelperCapability::Clipboard,
+    ];
+    if config.audio_playback {
+        capabilities.push(HelperCapability::Playback);
+    }
+    if config.audio_capture {
+        capabilities.push(HelperCapability::Record);
+    }
+    capabilities
+}
+
 fn run_worker(
     config: SpiceWorkerConfig,
     request_rx: Receiver<HelperRequest>,
@@ -97,7 +116,7 @@ fn run_worker(
     let mut child = helper_process::spawn_helper(&config.helper)?;
     let mut stdin = child.stdin.take().ok_or(SpiceWorkerError::MissingStdin)?;
     let stdout = child.stdout.take().ok_or(SpiceWorkerError::MissingStdout)?;
-    let hello = HelperHello::current(FULL_HELPER_CAPABILITIES.to_vec());
+    let hello = HelperHello::current(required_helper_capabilities(&config));
     let (write_tx, write_rx) = crossbeam_channel::bounded::<HelperRequest>(256);
     let (write_result_tx, write_result_rx) = crossbeam_channel::bounded(1);
     let writer = thread::Builder::new()
