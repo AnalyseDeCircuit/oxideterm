@@ -380,3 +380,12 @@ OxideSpice: oxide-spice-helper.exe --stdio
 3. **像素内容仍为空**：该帧 payload 全零，20 秒内只有这一帧；触发 guest 重绘也不产生新帧。原因是本机 helper 只能以 \--no-default-features\ 构建——默认的 \composite-pixman\ 需要系统 pixman + pkg-config（构建时报 \pixman-1 is required for SPICE Composite rendering\），缺少该能力时 QXL 图元无法合成，表面保持空白。要拿到真实像素，需要在有 pixman 的环境构建/运行全功能 helper，或等上游修复发布物。
 
 因此验收项 2 目前是“链路通、像素待验”，验收项 3（指针/重连）依赖同一环境，尚未开始。
+### 更新（2026-11-21 15:20）：上游发布 v0.1.2
+
+OxideSpice 当日发了 0.1.2，发布说明正是 "Fixed QEMU SPICE sessions disconnecting when the server sent a notification"。已：
+
+- scripts/release/oxide_spice_helper_release.json 升到  .1.2 / 0.1.2，六个平台 sha256 全部更新；
+- etch_oxide_spice_helper.py --target x86_64-pc-windows-msvc 重新拉取并完成 sha256 + minisign 校验；
+- 复测：v0.1.2 助手能稳定连接 QEMU 8.2（不再断开），能力集与 0.1.1 一致，\equiredCapabilities\ 无需调整。
+
+仍未解决：连接建立后只收到 1 帧 1024×768 全零 RGBA。已用 QEMU monitor \screendump\ 证明 guest 画面非空（1024×768，xterm 白底占 152606 像素），因此问题在显示解码/合成路径（helper 或我们的 worker 映射），不是服务器或 guest。
