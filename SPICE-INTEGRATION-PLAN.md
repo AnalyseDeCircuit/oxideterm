@@ -441,3 +441,15 @@ issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕�
 - **QEMU 单客户端限制**：同一 SPICE 服务器同时只接受一个客户端会话。此前“session task terminated unexpectedly”是探针进程与 GUI 抢占导致，不是本仓缺陷；复测时应先关闭探针。
 - **分发口径修正**：主线明确把远程桌面引擎按插件目录交付（`scripts/tests/test_package_native.py::test_remote_desktop_helpers_are_not_bundled_even_when_stale_resources_exist` 守着这条约束），因此不把 helper 打进应用安装包；本仓只保证 bridge 能在插件目录布局里找到 helper。项 1 的“三平台构建”落在插件仓库（`oxideterm-plugins`）侧，随插件包发布。
 - **残留观察**：强杀应用（`Stop-Process -Force`）时 bridge 可能驻留（Windows 终止进程不执行 `Drop`）；正常关闭窗口/标签的清理路径此前已验证，若要在崩溃场景兜底，需要 Job Object 级别约束（未实施）。
+
+## 13. 2026-11-23 指针手感修复与多屏/分辨率结论
+
+**指针手感（已修）**：`crates/oxideterm-gpui-remote-desktop/src/session/interaction.rs`
+- 漂移：相对位移原先按“窗口→帧缓冲”比例缩放后再发给服务器，而相对指针服务器是按设备计数直接移动光标，缩放会让 guest 光标速度与物理鼠标不一致。现改为转发未缩放的设备增量（测试更名 `relative_pointer_mode_forwards_device_deltas_only_while_captured`）。
+- 延迟：捕获态下原先只画服务器回传的光标位置，一次移动要等“本机→helper→QEMU→guest→回传”整圈。现转发时同步用同一增量推进本地光标（`echo_relative_cursor`），服务器下一次光标事件再覆盖成真实位置。
+- 提交：`perf(spice): coalesce pointer motion before forwarding to the helper`、`fix(remote-desktop): keep relative pointer deltas unscaled and echo them locally`。
+
+**多屏/动态分辨率（本地无法闭环，有证据）**：
+- QEMU 侧用 `-device qxl-vga,vgamem_mb=64,max_outputs=2` 启动后，guest 里 `/sys/class/drm/card0-Virtual-1..4` 四个连接器只有 `Virtual-1` 是 `connected`，`xrandr --listmonitors` 恒为 1；桥接层发送含 2 个显示器的 `updateDisplayLayout` 后仍是 1。
+- 机制原因：OxideSpice 的显示器布局走 **agent 通道**（`oxide-spice-client::agent::set_monitor_layout` → `VD_AGENT_MONITORS_CONFIG`），需要 guest 的 `spice-vdagentd` 接受并应用；当前 guest 的 agent 未表现出该能力（对应 `vdagent-monitors`），因此分辨率/多屏改动被静默丢弃，不是本仓请求构造错误。
+- 结论：项 4 的“分辨率/多屏”验收需要一个能接收 monitors 配置的 guest（升级/配置 vdagent，或换 libvirt/virt-manager 启动的虚拟机），本机 WSL + QEMU 8.2 + 该镜像不满足前提。
