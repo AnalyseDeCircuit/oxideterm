@@ -151,7 +151,7 @@ impl SpiceFrameComposer {
             surface_height,
             rect,
             full_refresh,
-            pixels,
+            mut pixels,
             ..
         } = event
         else {
@@ -215,6 +215,7 @@ impl SpiceFrameComposer {
             );
         }
         let surface = channel.surfaces.get_mut(&surface_id).unwrap();
+        make_opaque(&mut pixels);
         if full_refresh {
             surface.pixels = pixels;
         } else {
@@ -409,6 +410,15 @@ fn copy_pixels(
     }
 }
 
+/// SPICE servers routinely leave the alpha channel unused. The neutral frame
+/// contract is painted as an opaque surface, so a zero alpha channel would make
+/// every pixel blend into the view background.
+fn make_opaque(pixels: &mut [u8]) {
+    for alpha in pixels.iter_mut().skip(3).step_by(4) {
+        *alpha = u8::MAX;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,6 +449,19 @@ mod tests {
             SpiceFrameMapping::Frame(event) => event,
             _ => panic!("expected valid frame"),
         }
+    }
+
+    #[test]
+    fn composed_frames_are_opaque_even_when_the_server_leaves_alpha_clear() {
+        let mut composer = SpiceFrameComposer::default();
+        let RemoteDesktopHelperEvent::Frame { frame } = mapped(
+            &mut composer,
+            frame(0, 2, vec![10, 20, 30, 0, 40, 50, 60, 0]),
+        ) else {
+            panic!("expected valid frame")
+        };
+        // A transparent alpha channel would paint the whole view background.
+        assert_eq!(frame.bytes, vec![10, 20, 30, 255, 40, 50, 60, 255]);
     }
 
     #[test]
