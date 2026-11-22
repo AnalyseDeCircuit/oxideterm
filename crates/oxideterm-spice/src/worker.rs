@@ -426,7 +426,8 @@ fn read_events(
             HelperEvent::MouseMode { mode } => {
                 // The helper's server mode means it keeps the pointer position
                 // and only consumes deltas, which the app translates into a
-                // local pointer capture.
+                // local pointer capture. The raw event also reaches the
+                // adapter, which needs the mode to map absolute requests.
                 send_remote_event(
                     &delivery_tx,
                     &worker_id,
@@ -437,6 +438,7 @@ fn read_events(
                         },
                     },
                 );
+                send_helper_event(&delivery_tx, &worker_id, HelperEvent::MouseMode { mode });
             }
             HelperEvent::Cursor {
                 channel_id,

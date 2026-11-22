@@ -172,8 +172,16 @@ fn write_deliveries(
                     },
                 )?;
             }
+            SpiceWorkerDelivery::DisplayLayout { layout, .. } => {
+                // Absolute pointer requests are mapped through the current
+                // monitor layout, so the adapter must see every layout change
+                // before the next position request arrives.
+                adapter
+                    .lock()
+                    .map_err(|_| "the SPICE adapter lock was poisoned".to_string())?
+                    .set_display_layout(layout);
+            }
             SpiceWorkerDelivery::Terminated { .. }
-            | SpiceWorkerDelivery::DisplayLayout { .. }
             | SpiceWorkerDelivery::FrameRecoveryRequired { .. } => {}
         }
     }

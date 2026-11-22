@@ -98,8 +98,12 @@ impl SpiceRemoteDesktopAdapter {
                 }
             }
             RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy } => {
-                // A locked pointer reports motion as deltas; the server keeps
-                // owning the absolute position while we forward the movement.
+                // Only a server-mode session keeps the pointer position, so the
+                // helper rejects deltas in absolute mode; dropping them here
+                // keeps the bridge from surfacing that error for every event.
+                if self.mouse_mode != Some(HelperMouseMode::Server) {
+                    return Vec::new();
+                }
                 vec![HelperRequest::PointerMotion {
                     dx: dx.round() as i32,
                     dy: dy.round() as i32,
@@ -649,6 +653,7 @@ fn ascii_set1_scancode(code: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxide_spice_helper_protocol::HelperTopologyMonitor;
 
     #[test]
     fn read_only_blocks_user_and_tool_writes() {
@@ -690,6 +695,67 @@ mod tests {
                 .as_slice(),
             [HelperRequest::Close]
         ));
+    }
+
+    #[test]
+    fn absolute_pointer_requests_need_the_negotiated_mode_and_layout() {
+        let mut composer = crate::frame::SpiceFrameComposer::default();
+        composer.observe_topology(&HelperEvent::Topology {
+            connection_generation: 1,
+            graphics_epoch: 1,
+            display_channel_id: 0,
+            maximum_allowed: 1,
+            monitors: vec![HelperTopologyMonitor {
+                id: 0,
+                surface_id: 0,
+                width: 1024,
+                height: 768,
+                x: 0,
+                y: 0,
+                flags: 0,
+            }],
+        });
+        let mut adapter = SpiceRemoteDesktopAdapter::new(
+            RemoteDesktopSize {
+                width: 1024,
+                height: 768,
+            },
+            RemoteDesktopMonitorLayout::default(),
+            false,
+        );
+        assert!(
+            adapter
+                .map_request(RemoteDesktopHelperRequest::MouseMove { x: 400, y: 300 })
+                .is_empty(),
+            "an unnegotiated mode must not produce pointer requests"
+        );
+        adapter.map_event(HelperEvent::MouseMode {
+            mode: HelperMouseMode::Client,
+        });
+        assert!(
+            adapter
+                .map_request(RemoteDesktopHelperRequest::MouseMove { x: 400, y: 300 })
+                .is_empty(),
+            "absolute coordinates are meaningless before the layout is known"
+        );
+        adapter.set_display_layout(composer.layout().clone());
+        assert!(matches!(
+            adapter
+                .map_request(RemoteDesktopHelperRequest::MouseMove { x: 400, y: 300 })
+                .as_slice(),
+            [HelperRequest::PointerPosition {
+                x: 400,
+                y: 300,
+                display_id: 0,
+                ..
+            }]
+        ));
+        assert!(
+            adapter
+                .map_request(RemoteDesktopHelperRequest::MouseMove { x: 2000, y: 300 })
+                .is_empty(),
+            "positions outside every display must not be sent"
+        );
     }
 
     #[test]
