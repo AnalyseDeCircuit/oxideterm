@@ -1127,6 +1127,89 @@ mod tests {
     }
 
     #[gpui::test]
+    fn relative_pointer_motion_is_trimmed_at_the_screen_edge(cx: &mut TestAppContext) {
+        struct TestPointerCapture;
+
+        impl gpui::PlatformMouseCapture for TestPointerCapture {
+            fn is_active(&self) -> bool {
+                true
+            }
+        }
+
+        let window = cx.add_window(|_window, _cx| RemoteDesktopTestRoot);
+        let protocol = RemoteDesktopProtocol::Rdp;
+        let profile = preview_remote_desktop_profile(protocol);
+        let provider = builtin_preview_provider_registry()
+            .unwrap()
+            .get_for_protocol(protocol)
+            .cloned()
+            .unwrap();
+        let (request_tx, request_rx) = mpsc::channel();
+        let session = cx.new(|_cx| {
+            let mut session = RemoteDesktopSessionEntity::new(
+                TabId(13),
+                profile,
+                provider,
+                None,
+                std::env::temp_dir().join("oxideterm-pointer-edge-test-certificates.json"),
+                RemoteDesktopFrameDeliverySlot::new(),
+                window.into(),
+            );
+            session.worker = Some(RemoteDesktopWorkerOwner::new(
+                request_tx,
+                thread::spawn(|| {}),
+            ));
+            session
+                .state
+                .apply_event(RemoteDesktopHelperEvent::PointerMode {
+                    mode: RemoteDesktopPointerMode::Relative,
+                });
+            session.pointer_capture = Some(Box::new(TestPointerCapture));
+            // The guest already reported its pointer in the bottom-right corner.
+            session.state.apply_event(RemoteDesktopHelperEvent::Cursor {
+                x: 1023,
+                y: 767,
+                width: 0,
+                height: 0,
+            });
+            session.relative_cursor_estimate = Some((1023.0, 767.0));
+            session.geometry.update(
+                Some(gpui::Bounds {
+                    origin: gpui::point(px(0.0), px(0.0)),
+                    size: gpui::size(px(1024.0), px(768.0)),
+                }),
+                Some(RemoteDesktopSize::clamped(1024, 768)),
+                Some(RemoteDesktopSize::clamped(1024, 768)),
+                1.0,
+            );
+            session
+        });
+
+        // Further motion would leave the surface, so nothing may be forwarded:
+        // the guest would drop it while the local estimate advanced.
+        session.update(cx, |session, _cx| {
+            assert!(!session.handle_mouse_move(
+                gpui::point(px(0.0), px(0.0)),
+                Some(gpui::point(px(10.0), px(10.0))),
+            ));
+        });
+        assert!(request_rx.try_recv().is_err());
+
+        // Motion back into the surface is still forwarded in full.
+        session.update(cx, |session, _cx| {
+            assert!(session.handle_mouse_move(
+                gpui::point(px(0.0), px(0.0)),
+                Some(gpui::point(px(-10.0), px(-10.0))),
+            ));
+        });
+        assert!(matches!(
+            request_rx.recv().unwrap(),
+            RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy }
+                if (dx + 10.0).abs() < f32::EPSILON && (dy + 10.0).abs() < f32::EPSILON
+        ));
+    }
+
+    #[gpui::test]
     fn session_window_handoff_resumes_delivery_without_stopping_runtime(cx: &mut TestAppContext) {
         let first_window = cx.add_window(|_window, _cx| RemoteDesktopTestRoot);
         let second_window = cx.add_window(|_window, _cx| RemoteDesktopTestRoot);

@@ -216,6 +216,16 @@ impl RemoteDesktopSessionEntity {
             if dx == 0.0 && dy == 0.0 {
                 return false;
             }
+            // The guest stops advancing once its pointer reaches the screen
+            // edge but keeps receiving the motion we already sent. Sending only
+            // the part that still fits keeps both pointers pinned together, so
+            // reversing direction after hitting an edge does not leave the
+            // painted cursor behind.
+            let (dx, dy) = self.clamp_relative_delta(dx, dy);
+            if dx == 0.0 && dy == 0.0 {
+                self.echo_relative_cursor(delta.x.into(), delta.y.into());
+                return false;
+            }
             self.send_request(RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy });
             self.echo_relative_cursor(dx, dy);
             return true;
@@ -233,6 +243,23 @@ impl RemoteDesktopSessionEntity {
     /// Moves the painted cursor by the same delta that was just forwarded, so the
     /// pointer does not wait for the round trip through the guest before it
     /// visibly moves. The server's next cursor event overwrites the estimate.
+    /// Trims a relative delta to the part that still fits inside the painted
+    /// surface. Without this the guest drops the excess at a screen edge while
+    /// the local estimate consumed it, leaving the two cursors apart.
+    fn clamp_relative_delta(&self, dx: f32, dy: f32) -> (f32, f32) {
+        let (Some((x, y)), Some(size)) = (
+            self.relative_cursor_estimate,
+            self.state
+                .frame_size()
+                .or_else(|| self.geometry.viewport_size()),
+        ) else {
+            return (dx, dy);
+        };
+        let max_x = size.width.saturating_sub(1) as f32;
+        let max_y = size.height.saturating_sub(1) as f32;
+        (dx.clamp(-x, max_x - x), dy.clamp(-y, max_y - y))
+    }
+
     fn echo_relative_cursor(&mut self, dx: f32, dy: f32) {
         let cursor = self.state.cursor();
         // Keep the exact fractional position across events: rounding each step
@@ -282,6 +309,10 @@ impl RemoteDesktopSessionEntity {
             return false;
         };
         self.pointer_capture = Some(capture);
+        // Seed the edge clamp from the cursor the guest last reported so the
+        // very first motion is trimmed against the real position.
+        let cursor = self.state.cursor();
+        self.relative_cursor_estimate = Some((cursor.x as f32, cursor.y as f32));
         self.pointer_activation =
             Some(cx.observe_window_activation(window, |session, window, _| {
                 if !window.is_window_active() {
