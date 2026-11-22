@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, Sender};
 use oxide_spice_helper_protocol::{
     HelperCapability, HelperErrorCategory, HelperEvent, HelperHello, HelperMouseMode,
     HelperRequest, HelperStatus, read_event, write_request,
@@ -107,6 +107,55 @@ fn required_helper_capabilities(config: &SpiceWorkerConfig) -> Vec<HelperCapabil
         capabilities.push(HelperCapability::Record);
     }
     capabilities
+}
+
+// Pointer bursts arrive hundreds of times per second while the guest is being
+// dragged, and only the newest position matters once the helper has not read
+// the previous one yet. Coalescing here keeps the IPC pipe from queueing stale
+// motion while preserving the order of every non-pointer request.
+fn forward_requests(
+    sender: &Sender<HelperRequest>,
+    first: HelperRequest,
+    request_rx: &Receiver<HelperRequest>,
+) -> Result<bool, SpiceWorkerError> {
+    let mut pending_pointer = None;
+    let queue = |request: HelperRequest, pending: &mut Option<HelperRequest>| {
+        if is_pointer_request(&request) {
+            *pending = Some(request);
+            return Ok::<bool, SpiceWorkerError>(false);
+        }
+        if let Some(pointer) = pending.take() {
+            sender
+                .try_send(pointer)
+                .map_err(|_| SpiceWorkerError::WriterUnavailable)?;
+        }
+        let close = matches!(request, HelperRequest::Close);
+        sender
+            .try_send(request)
+            .map_err(|_| SpiceWorkerError::WriterUnavailable)?;
+        Ok::<bool, SpiceWorkerError>(close)
+    };
+    if queue(first, &mut pending_pointer)? {
+        return Ok(true);
+    }
+    while let Ok(request) = request_rx.try_recv() {
+        if queue(request, &mut pending_pointer)? {
+            return Ok(true);
+        }
+    }
+    if let Some(pointer) = pending_pointer {
+        sender
+            .try_send(pointer)
+            .map_err(|_| SpiceWorkerError::WriterUnavailable)?;
+    }
+    Ok(false)
+}
+
+fn is_pointer_request(request: &HelperRequest) -> bool {
+    matches!(
+        request,
+        HelperRequest::PointerPosition { .. } | HelperRequest::PointerMotion { .. }
+    )
 }
 
 fn run_worker(
@@ -240,8 +289,12 @@ fn run_worker(
                 if matches!(request, HelperRequest::Hello { .. } | HelperRequest::Connect { .. }) {
                     break Err(SpiceWorkerError::InvalidRuntimeRequest);
                 }
-                if connect.is_none() && write_tx.try_send(request).is_err() {
-                    break Err(SpiceWorkerError::WriterUnavailable);
+                if connect.is_none() {
+                    match forward_requests(&write_tx, request, &request_rx) {
+                        Ok(true) => break Ok(()),
+                        Ok(false) => {}
+                        Err(error) => break Err(error),
+                    }
                 }
             }
             recv(capture) -> request => {
@@ -866,5 +919,79 @@ mod tests {
                 ..
             }
         ));
+    }
+}
+
+#[cfg(test)]
+mod coalescing_tests {
+    use super::*;
+
+    fn pointer(x: u32, y: u32) -> HelperRequest {
+        HelperRequest::PointerPosition {
+            x,
+            y,
+            buttons: 0,
+            display_id: 0,
+        }
+    }
+
+    #[test]
+    fn pointer_burst_keeps_only_the_newest_position() {
+        let (request_tx, request_rx) = crossbeam_channel::unbounded();
+        let (write_tx, write_rx) = crossbeam_channel::unbounded();
+        request_tx.send(pointer(2, 2)).unwrap();
+        request_tx.send(pointer(3, 3)).unwrap();
+
+        forward_requests(&write_tx, pointer(1, 1), &request_rx).unwrap();
+
+        let forwarded: Vec<_> = write_rx.try_iter().collect();
+        assert_eq!(forwarded.len(), 1);
+        assert!(matches!(
+            forwarded[0],
+            HelperRequest::PointerPosition { x: 3, y: 3, .. }
+        ));
+    }
+
+    #[test]
+    fn non_pointer_requests_keep_their_order_around_a_burst() {
+        let (request_tx, request_rx) = crossbeam_channel::unbounded();
+        let (write_tx, write_rx) = crossbeam_channel::unbounded();
+        request_tx.send(pointer(5, 5)).unwrap();
+        request_tx
+            .send(HelperRequest::MouseButton {
+                button: oxide_spice_helper_protocol::HelperMouseButton::Left,
+                state: oxide_spice_helper_protocol::HelperButtonState::Pressed,
+                buttons: 1,
+            })
+            .unwrap();
+
+        forward_requests(&write_tx, pointer(4, 4), &request_rx).unwrap();
+
+        let forwarded: Vec<_> = write_rx.try_iter().collect();
+        assert_eq!(forwarded.len(), 2);
+        assert!(matches!(
+            forwarded[0],
+            HelperRequest::PointerPosition { x: 5, y: 5, .. }
+        ));
+        assert!(matches!(forwarded[1], HelperRequest::MouseButton { .. }));
+    }
+
+    #[test]
+    fn close_stops_the_burst_after_forwarding_pending_input() {
+        let (request_tx, request_rx) = crossbeam_channel::unbounded();
+        let (write_tx, write_rx) = crossbeam_channel::unbounded();
+        request_tx.send(HelperRequest::Close).unwrap();
+        request_tx.send(pointer(9, 9)).unwrap();
+
+        let closed = forward_requests(&write_tx, pointer(8, 8), &request_rx).unwrap();
+
+        assert!(closed);
+        let forwarded: Vec<_> = write_rx.try_iter().collect();
+        assert_eq!(forwarded.len(), 2);
+        assert!(matches!(
+            forwarded[0],
+            HelperRequest::PointerPosition { x: 8, y: 8, .. }
+        ));
+        assert!(matches!(forwarded[1], HelperRequest::Close));
     }
 }
