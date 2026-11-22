@@ -208,13 +208,16 @@ impl RemoteDesktopSessionEntity {
             let Some(delta) = relative_delta else {
                 return false;
             };
-            let Some((dx, dy)) = self.geometry.map_window_delta(delta) else {
-                return false;
-            };
+            // Relative-pointer servers move their own cursor by exactly the
+            // device counts they receive. Rescaling the delta to the painted
+            // framebuffer size makes the guest cursor travel at a different
+            // speed than the physical mouse, which reads as pointer drift.
+            let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
             if dx == 0.0 && dy == 0.0 {
                 return false;
             }
             self.send_request(RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy });
+            self.echo_relative_cursor(dx, dy);
             return true;
         }
         let Some(point) = self.map_pointer_position(position) else {
@@ -225,6 +228,26 @@ impl RemoteDesktopSessionEntity {
             y: point.y,
         });
         true
+    }
+
+    /// Moves the painted cursor by the same delta that was just forwarded, so the
+    /// pointer does not wait for the round trip through the guest before it
+    /// visibly moves. The server's next cursor event overwrites the estimate.
+    fn echo_relative_cursor(&mut self, dx: f32, dy: f32) {
+        let Some(size) = self.state.frame_size() else {
+            return;
+        };
+        let cursor = self.state.cursor();
+        let max_x = size.width.saturating_sub(1) as f32;
+        let max_y = size.height.saturating_sub(1) as f32;
+        let x = (cursor.x as f32 + dx).clamp(0.0, max_x);
+        let y = (cursor.y as f32 + dy).clamp(0.0, max_y);
+        self.state.apply_event(RemoteDesktopHelperEvent::Cursor {
+            x: x.round() as u32,
+            y: y.round() as u32,
+            width: 0,
+            height: 0,
+        });
     }
 
     pub(super) fn pointer_is_captured(&self) -> bool {

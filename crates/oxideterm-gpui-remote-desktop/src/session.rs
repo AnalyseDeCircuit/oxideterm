@@ -980,7 +980,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn relative_pointer_mode_forwards_only_scaled_deltas_while_captured(cx: &mut TestAppContext) {
+    fn relative_pointer_mode_forwards_device_deltas_only_while_captured(cx: &mut TestAppContext) {
         struct TestPointerCapture;
 
         impl gpui::PlatformMouseCapture for TestPointerCapture {
@@ -1046,7 +1046,7 @@ mod tests {
         assert!(matches!(
             request_rx.recv().unwrap(),
             RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy }
-                if (dx - 8.0).abs() < f32::EPSILON && (dy - 8.0).abs() < f32::EPSILON
+                if (dx - 4.0).abs() < f32::EPSILON && (dy - 4.0).abs() < f32::EPSILON
         ));
         assert!(request_rx.try_recv().is_err());
     }
