@@ -528,6 +528,11 @@ impl RemoteDesktopSessionEntity {
                                 // leftover grab would stop the local cursor.
                                 self.release_pointer();
                             }
+                            if matches!(&event, RemoteDesktopHelperEvent::Cursor { .. }) {
+                                // A server cursor position supersedes the local
+                                // estimate that was only guessing it.
+                                self.relative_cursor_estimate = None;
+                            }
                             self.state.apply_event(event);
                             if connection_established {
                                 self.mark_connection_established();

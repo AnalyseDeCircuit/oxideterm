@@ -234,17 +234,32 @@ impl RemoteDesktopSessionEntity {
     /// pointer does not wait for the round trip through the guest before it
     /// visibly moves. The server's next cursor event overwrites the estimate.
     fn echo_relative_cursor(&mut self, dx: f32, dy: f32) {
-        let Some(size) = self.state.frame_size() else {
-            return;
-        };
         let cursor = self.state.cursor();
-        let max_x = size.width.saturating_sub(1) as f32;
-        let max_y = size.height.saturating_sub(1) as f32;
-        let x = (cursor.x as f32 + dx).clamp(0.0, max_x);
-        let y = (cursor.y as f32 + dy).clamp(0.0, max_y);
+        // Keep the exact fractional position across events: rounding each step
+        // would accumulate up to half a pixel per event and pull the painted
+        // cursor away from the one the guest actually shows.
+        let (base_x, base_y) = self
+            .relative_cursor_estimate
+            .unwrap_or((cursor.x as f32, cursor.y as f32));
+        let bounds = self
+            .state
+            .frame_size()
+            .or_else(|| self.geometry.viewport_size());
+        let (next_x, next_y) = match bounds {
+            Some(size) => {
+                let max_x = size.width.saturating_sub(1) as f32;
+                let max_y = size.height.saturating_sub(1) as f32;
+                (
+                    (base_x + dx).clamp(0.0, max_x),
+                    (base_y + dy).clamp(0.0, max_y),
+                )
+            }
+            None => ((base_x + dx).max(0.0), (base_y + dy).max(0.0)),
+        };
+        self.relative_cursor_estimate = Some((next_x, next_y));
         self.state.apply_event(RemoteDesktopHelperEvent::Cursor {
-            x: x.round() as u32,
-            y: y.round() as u32,
+            x: next_x.round() as u32,
+            y: next_y.round() as u32,
             width: 0,
             height: 0,
         });
@@ -278,6 +293,7 @@ impl RemoteDesktopSessionEntity {
 
     pub(super) fn release_pointer(&mut self) -> bool {
         self.pointer_activation = None;
+        self.relative_cursor_estimate = None;
         if self.pointer_capture.take().is_none() {
             return false;
         }

@@ -491,6 +491,10 @@ pub struct RemoteDesktopSessionEntity {
     /// captured; dropping it restores the OS cursor and rejects raw input.
     pointer_capture: Option<Box<dyn gpui::PlatformMouseCapture>>,
     pointer_activation: Option<Subscription>,
+    /// Fractional position of the locally echoed cursor while a relative
+    /// server owns the real position. Echoing with integer state would round
+    /// every event and let the painted cursor drift away from the guest one.
+    relative_cursor_estimate: Option<(f32, f32)>,
     render_diagnostics: RemoteDesktopRenderDiagnostics,
     vnc_files: RemoteDesktopVncFileBrowserState,
 }
@@ -582,6 +586,7 @@ impl RemoteDesktopSessionEntity {
             wheel_pixel_remainder: remote_desktop_empty_wheel_delta(),
             pointer_capture: None,
             pointer_activation: None,
+            relative_cursor_estimate: None,
             render_diagnostics: RemoteDesktopRenderDiagnostics::default(),
             vnc_files: RemoteDesktopVncFileBrowserState::default(),
         }
@@ -1017,8 +1022,9 @@ mod tests {
                 .apply_event(RemoteDesktopHelperEvent::PointerMode {
                     mode: RemoteDesktopPointerMode::Relative,
                 });
-            // A 2x scaled framebuffer proves deltas are converted from window
-            // space into remote pixels instead of being forwarded raw.
+            // A 2x scaled framebuffer proves device deltas reach the server
+            // unchanged: scaling them to the painted size would double the
+            // guest cursor's travel and read as pointer drift.
             session.geometry.update(
                 Some(gpui::Bounds {
                     origin: gpui::point(px(0.0), px(0.0)),
@@ -1049,6 +1055,75 @@ mod tests {
                 if (dx - 4.0).abs() < f32::EPSILON && (dy - 4.0).abs() < f32::EPSILON
         ));
         assert!(request_rx.try_recv().is_err());
+
+        // The painted cursor follows the forwarded delta immediately so motion
+        // does not wait for the guest round trip.
+        session.update(cx, |session, _cx| {
+            let cursor = session.state.cursor();
+            assert_eq!((cursor.x, cursor.y), (4, 4));
+        });
+    }
+
+    #[gpui::test]
+    fn relative_pointer_echo_keeps_subpixel_motion(cx: &mut TestAppContext) {
+        struct TestPointerCapture;
+
+        impl gpui::PlatformMouseCapture for TestPointerCapture {
+            fn is_active(&self) -> bool {
+                true
+            }
+        }
+
+        let window = cx.add_window(|_window, _cx| RemoteDesktopTestRoot);
+        let protocol = RemoteDesktopProtocol::Rdp;
+        let profile = preview_remote_desktop_profile(protocol);
+        let provider = builtin_preview_provider_registry()
+            .unwrap()
+            .get_for_protocol(protocol)
+            .cloned()
+            .unwrap();
+        let (request_tx, request_rx) = mpsc::channel();
+        let session = cx.new(|_cx| {
+            let mut session = RemoteDesktopSessionEntity::new(
+                TabId(12),
+                profile,
+                provider,
+                None,
+                std::env::temp_dir().join("oxideterm-pointer-echo-test-certificates.json"),
+                RemoteDesktopFrameDeliverySlot::new(),
+                window.into(),
+            );
+            session.worker = Some(RemoteDesktopWorkerOwner::new(
+                request_tx,
+                thread::spawn(|| {}),
+            ));
+            session
+                .state
+                .apply_event(RemoteDesktopHelperEvent::PointerMode {
+                    mode: RemoteDesktopPointerMode::Relative,
+                });
+            session.pointer_capture = Some(Box::new(TestPointerCapture));
+            session
+        });
+
+        for _ in 0..4 {
+            session.update(cx, |session, _cx| {
+                assert!(session.handle_mouse_move(
+                    gpui::point(px(0.0), px(0.0)),
+                    Some(gpui::point(px(0.4), px(0.4))),
+                ));
+            });
+        }
+
+        // Four 0.4px steps add up to 1.6px. Rounding each step on its own would
+        // leave the painted cursor at the origin and make it trail the guest.
+        session.update(cx, |session, _cx| {
+            let cursor = session.state.cursor();
+            assert_eq!((cursor.x, cursor.y), (2, 2));
+        });
+        for _ in 0..4 {
+            assert!(request_rx.recv().is_ok());
+        }
     }
 
     #[gpui::test]
