@@ -135,6 +135,7 @@ fn run_remote_desktop_worker_with_close_grace(
 
             let mut exit_status = None;
             let mut pending_transport_failure = None;
+            let mut request_pacing = request_writer::RemoteDesktopRequestPacing::default();
             loop {
                 match helper.child.try_wait() {
                     Ok(Some(status)) => {
@@ -152,6 +153,7 @@ fn run_remote_desktop_worker_with_close_grace(
                     &mut helper.stdin,
                     &request_rx,
                     HELPER_LIVENESS_CHECK_INTERVAL,
+                    &mut request_pacing,
                 ) {
                     Ok(request_writer::RemoteDesktopRequestBatchOutcome::Continue) => {}
                     Ok(request_writer::RemoteDesktopRequestBatchOutcome::ShutdownRequested) => {
