@@ -12,7 +12,7 @@ use windows::{
         UI::{
             Controls::*,
             HiDpi::*,
-            Input::{Ime::*, KeyboardAndMouse::*, *},
+            Input::{Ime::*, KeyboardAndMouse::*},
             WindowsAndMessaging::*,
         },
     },
@@ -202,7 +202,6 @@ impl WindowsWindowInner {
             WM_SETCURSOR => self.handle_set_cursor(handle, lparam),
             WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
-            WM_INPUT => self.handle_relative_mouse(lparam),
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
             WM_GPUI_REQUEST_FRAME => {
                 self.state.frame_request_pending.set(false);
@@ -431,6 +430,34 @@ impl WindowsWindowInner {
             }
             unsafe { ReleaseCapture().log_err() };
             self.dispatch_mouse_up(handle, captured_button, x, y);
+        }
+
+        if self.state.relative_mouse_active.get() {
+            // A capture keeps the pointer anchored at the client centre and
+            // warps it back after every move, so the offset from the anchor is
+            // exactly this move's motion. Reading the cursor position instead
+            // of raw device counts preserves the system pointer speed and
+            // acceleration the user configured.
+            let anchor = self.state.relative_mouse_anchor.get();
+            let mut current = POINT::default();
+            if unsafe { GetCursorPos(&mut current) }.is_ok() {
+                let (dx, dy) = (current.x - anchor.x, current.y - anchor.y);
+                if (dx != 0 || dy != 0)
+                    && let Some(mut callback) = self.state.callbacks.input.take()
+                {
+                    callback(PlatformInput::MouseMove(MouseMoveEvent {
+                        position: self.state.relative_mouse_position.get(),
+                        relative_delta: Some(point(px(dx as f32), px(dy as f32))),
+                        pressed_button,
+                        modifiers: current_modifiers(),
+                    }));
+                    self.state.callbacks.input.set(Some(callback));
+                }
+                // Warping also reports a zero-delta move here; it is swallowed
+                // by the branch above and never reaches the app.
+                unsafe { SetCursorPos(anchor.x, anchor.y).log_err() };
+            }
+            return Some(0);
         }
 
         let scale_factor = self.state.scale_factor.get();
@@ -943,46 +970,6 @@ impl WindowsWindowInner {
             }
             Some(result.0 as isize)
         }
-    }
-
-    /// Reports raw mouse motion while a relative capture confines the cursor.
-    ///
-    /// Raw input bypasses the window position because a clipped cursor stops
-    /// moving; absolute-mode devices are ignored so tablets keep acting normally.
-    fn handle_relative_mouse(&self, lparam: LPARAM) -> Option<isize> {
-        if !self.state.relative_mouse_active.get() {
-            return None;
-        }
-        let mut input = RAWINPUT::default();
-        let mut length = std::mem::size_of::<RAWINPUT>() as u32;
-        let read = unsafe {
-            GetRawInputData(
-                HRAWINPUT(lparam.0 as *mut _),
-                RID_INPUT,
-                Some((&mut input as *mut RAWINPUT).cast()),
-                &mut length,
-                std::mem::size_of::<RAWINPUTHEADER>() as u32,
-            )
-        };
-        if read == u32::MAX || input.header.dwType != RIM_TYPEMOUSE.0 {
-            return None;
-        }
-        // Raw input carries pointers and unions, so the mouse payload is read
-        // only after the device type above proved that it is a mouse device.
-        let mouse = unsafe { input.data.mouse };
-        if mouse.usFlags.0 & MOUSE_MOVE_ABSOLUTE.0 == 0
-            && let Some(mut callback) = self.state.callbacks.input.take()
-        {
-            callback(PlatformInput::MouseMove(MouseMoveEvent {
-                position: self.state.relative_mouse_position.get(),
-                relative_delta: Some(point(px(mouse.lLastX as f32), px(mouse.lLastY as f32))),
-                pressed_button: self.state.captured_mouse_button.get(),
-                modifiers: current_modifiers(),
-            }));
-            self.state.callbacks.input.set(Some(callback));
-        }
-        // Returning None lets DefWindowProc release the raw-input buffer.
-        None
     }
 
     fn handle_activate_msg(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {

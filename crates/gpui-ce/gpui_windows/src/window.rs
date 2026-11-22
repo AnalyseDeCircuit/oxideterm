@@ -24,13 +24,7 @@ use windows::{
         System::{
             Com::*, Diagnostics::Debug::MessageBeep, LibraryLoader::*, Ole::*, SystemServices::*,
         },
-        UI::{
-            Controls::*,
-            HiDpi::*,
-            Input::{KeyboardAndMouse::*, *},
-            Shell::*,
-            WindowsAndMessaging::*,
-        },
+        UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::*,
 };
@@ -53,7 +47,10 @@ pub struct WindowsWindowState {
     pub relative_mouse_active: Cell<bool>,
     pub relative_mouse_generation: Cell<u64>,
     pub relative_mouse_position: Cell<Point<Pixels>>,
-    pub relative_mouse_previous_clip: Cell<Option<RECT>>,
+    /// Screen position of the pointer before capture, restored on release.
+    pub relative_mouse_previous_position: Cell<Option<POINT>>,
+    /// Client-area screen point the pointer is warped back to after each move.
+    pub relative_mouse_anchor: Cell<POINT>,
     pub origin: Cell<Point<Pixels>>,
     pub logical_size: Cell<Size<Pixels>>,
     pub min_size: Option<Size<Pixels>>,
@@ -181,7 +178,8 @@ impl WindowsWindowState {
             relative_mouse_active: Cell::new(false),
             relative_mouse_generation: Cell::new(0),
             relative_mouse_position: Cell::new(Point::default()),
-            relative_mouse_previous_clip: Cell::new(None),
+            relative_mouse_previous_position: Cell::new(None),
+            relative_mouse_anchor: Cell::new(POINT::default()),
             origin: Cell::new(origin),
             logical_size: Cell::new(logical_size),
             fullscreen_restore_bounds: Cell::new(fullscreen_restore_bounds),
@@ -686,25 +684,20 @@ impl rwh::HasDisplayHandle for WindowsWindow {
 }
 
 impl WindowsWindowState {
-    /// Undoes a relative capture: restores the previous cursor clip, stops
-    /// receiving raw input, and re-shows the cursor.
+    /// Undoes a relative capture: restores the pointer position and re-shows
+    /// the cursor.
+    ///
+    /// The pointer is warped rather than clipped, so releasing it must put it
+    /// back where the user left it instead of at the warp anchor.
     ///
     /// It is idempotent because focus loss, window teardown, and the capture
     /// owner's drop can all race to release the same capture.
     pub(crate) fn release_relative_mouse(&self) {
         if self.relative_mouse_active.replace(false) {
             unsafe {
-                let previous = self.relative_mouse_previous_clip.take();
-                let _ = ClipCursor(previous.as_ref().map(|rect| rect as *const RECT));
-                let _ = RegisterRawInputDevices(
-                    &[RAWINPUTDEVICE {
-                        usUsagePage: 1,
-                        usUsage: 2,
-                        dwFlags: RIDEV_REMOVE,
-                        hwndTarget: HWND::default(),
-                    }],
-                    std::mem::size_of::<RAWINPUTDEVICE>() as u32,
-                );
+                if let Some(previous) = self.relative_mouse_previous_position.take() {
+                    let _ = SetCursorPos(previous.x, previous.y);
+                }
                 SetCursor(self.current_cursor.get());
             }
         }
@@ -764,51 +757,43 @@ impl Drop for WindowsWindow {
 }
 
 impl PlatformWindow for WindowsWindow {
+    /// Starts relative mouse motion by warping the pointer to the client centre.
+    ///
+    /// Raw input is deliberately not used here: it reports unaccelerated device
+    /// counts, so the remote pointer would ignore the pointer speed and
+    /// acceleration the user configured in Windows and would travel visibly
+    /// slower than a local pointer. Warping to a fixed anchor and reading the
+    /// client-area position instead keeps the system's own pointer ballistics
+    /// in the delta, which is what remote desktop clients on Windows do.
     fn capture_relative_mouse(&self) -> Result<Box<dyn PlatformMouseCapture>> {
         anyhow::ensure!(
             !self.state.relative_mouse_active.get(),
             "mouse is already captured"
         );
-        // Window rect, clip, and raw-input registration must describe one
-        // consistent state, so the whole setup runs before any of it is
+        // The anchor, the hidden cursor, and the saved position must describe
+        // one consistent state, so the whole setup runs before any of it is
         // recorded as active.
         unsafe {
             anyhow::ensure!(
                 GetForegroundWindow() == self.hwnd,
                 "mouse capture requires an active window"
             );
-            let mut point = POINT::default();
-            GetCursorPos(&mut point)?;
-            let mut previous = RECT::default();
-            GetClipCursor(&mut previous)?;
-            RegisterRawInputDevices(
-                &[RAWINPUTDEVICE {
-                    usUsagePage: 1,
-                    usUsage: 2,
-                    dwFlags: RAWINPUTDEVICE_FLAGS(0),
-                    hwndTarget: self.hwnd,
-                }],
-                std::mem::size_of::<RAWINPUTDEVICE>() as u32,
-            )?;
-            let rect = RECT {
-                left: point.x,
-                top: point.y,
-                right: point.x + 1,
-                bottom: point.y + 1,
+            let mut previous = POINT::default();
+            GetCursorPos(&mut previous)?;
+
+            let mut client = RECT::default();
+            GetClientRect(self.hwnd, &mut client)?;
+            let mut anchor = POINT {
+                x: (client.right - client.left) / 2,
+                y: (client.bottom - client.top) / 2,
             };
-            if let Err(error) = ClipCursor(Some(&rect)) {
-                let _ = RegisterRawInputDevices(
-                    &[RAWINPUTDEVICE {
-                        usUsagePage: 1,
-                        usUsage: 2,
-                        dwFlags: RIDEV_REMOVE,
-                        hwndTarget: HWND::default(),
-                    }],
-                    std::mem::size_of::<RAWINPUTDEVICE>() as u32,
-                );
-                return Err(error.into());
-            }
-            self.state.relative_mouse_previous_clip.set(Some(previous));
+            ClientToScreen(self.hwnd, &mut anchor).ok()?;
+            SetCursorPos(anchor.x, anchor.y)?;
+
+            self.state.relative_mouse_anchor.set(anchor);
+            self.state
+                .relative_mouse_previous_position
+                .set(Some(previous));
             self.state
                 .relative_mouse_position
                 .set(self.mouse_position());
