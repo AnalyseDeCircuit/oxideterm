@@ -166,7 +166,7 @@ fn remote_desktop_frame_canvas(
     let width = surface.size.width;
     let height = surface.size.height;
     canvas(
-        move |bounds, _window: &mut Window, _cx| {
+        move |bounds, window: &mut Window, _cx| {
             let image_bounds = ObjectFit::Contain.get_bounds(
                 bounds,
                 size(DevicePixels(width as i32), DevicePixels(height as i32)),
@@ -179,6 +179,7 @@ fn remote_desktop_frame_canvas(
                         f32::from(bounds.size.width).round() as u32,
                         f32::from(bounds.size.height).round() as u32,
                     )),
+                    window.scale_factor(),
                 );
             }
             image_bounds
@@ -306,7 +307,7 @@ fn should_hide_system_cursor(
 
 fn remote_desktop_viewport_probe(geometry: SharedRemoteDesktopGeometry) -> impl IntoElement {
     canvas(
-        move |bounds, _window: &mut Window, _cx| {
+        move |bounds, window: &mut Window, _cx| {
             // The placeholder has no remote framebuffer yet, but the app can
             // still use this measured viewport to request the initial desktop
             // size before starting the helper.
@@ -317,6 +318,7 @@ fn remote_desktop_viewport_probe(geometry: SharedRemoteDesktopGeometry) -> impl 
                     f32::from(bounds.size.width).round() as u32,
                     f32::from(bounds.size.height).round() as u32,
                 )),
+                window.scale_factor(),
             );
             bounds
         },

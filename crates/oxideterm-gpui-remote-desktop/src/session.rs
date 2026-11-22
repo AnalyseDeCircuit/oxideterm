@@ -1026,6 +1026,7 @@ mod tests {
                 }),
                 Some(RemoteDesktopSize::clamped(1600, 1200)),
                 Some(RemoteDesktopSize::clamped(800, 600)),
+                1.0,
             );
             session
         });
