@@ -433,3 +433,11 @@ issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕�
 - 剪贴板（通过，本机→远端）：主机剪贴板写入 `echo CLIP_OK` 后，在会话内触发粘贴快捷键，guest `DISPLAY=:0 xclip -selection clipboard -o` 读回同一文本；反向（远端→本机）尚未单独验证。
 - 黑屏根因（已修，commit `5d5d61dd`）：QXL 帧的 alpha 通道全为 0，合成后整幅透明，实际窗口只剩底色。修复在 `crates/oxideterm-spice/src/frame.rs` 把每帧 alpha 归一为不透明；同时记录一条验证经验：Win32 `PrintWindow` 截图会返回陈旧帧，判断“用户看到什么”必须用桌面屏幕截图。
 - 分辨率调整（受限，非本仓 bug）：`适应当前窗口` 下发的 `updateDisplayLayout` 被服务器接受，但 guest `xrandr` 始终只有 `1024x768`；镜像里的 `spice-vdagent 0.22.1` 不带监视器配置能力，QXL 也没有该分辨率之外的 mode。需要在客人机侧增加分辨率，或改用支持 monitor-config 的 agent 才能验证这条路径。
+
+## 12. 2026-11-22 晚：插件形态下的 helper 定位与实时同步验证
+
+- **helper 定位修复（提交 `239b034d`）**：插件目录里 bridge 与 OxideSpice helper 是嵌套布局（`bin/oxideterm-spice-helper.exe` + `bin/helpers/<target>/oxide-spice-helper/bin/oxide-spice-helper.exe`）。`staged_helper_candidates()` 现在按 `<target>/<pkg>/` 与 `<target>/<pkg>/bin/` 两级探测，附带单测 `staged_helper_candidates_cover_release_package_layout`。
+- **现场验证**：按插件形态安装（`%APPDATA%\OxideTerm\plugins\com.oxideterm.remote-desktop.spice`）后连接 `127.0.0.1:5932` 成功，进程表同时出现 bridge（`oxideterm-spice-helper`）与上游 helper（`oxide-spice-helper`）。把 guest 背景改为橙色（`DISPLAY=:0 xsetroot -solid "#ee8811"`）后 3 秒内，真实屏幕截图（`E:\workspace\tools\e2e-orange-sync.png`）显示应用画面同步为橙色，证明帧链路持续更新而非只出首帧。
+- **QEMU 单客户端限制**：同一 SPICE 服务器同时只接受一个客户端会话。此前“session task terminated unexpectedly”是探针进程与 GUI 抢占导致，不是本仓缺陷；复测时应先关闭探针。
+- **分发口径修正**：主线明确把远程桌面引擎按插件目录交付（`scripts/tests/test_package_native.py::test_remote_desktop_helpers_are_not_bundled_even_when_stale_resources_exist` 守着这条约束），因此不把 helper 打进应用安装包；本仓只保证 bridge 能在插件目录布局里找到 helper。项 1 的“三平台构建”落在插件仓库（`oxideterm-plugins`）侧，随插件包发布。
+- **残留观察**：强杀应用（`Stop-Process -Force`）时 bridge 可能驻留（Windows 终止进程不执行 `Drop`）；正常关闭窗口/标签的清理路径此前已验证，若要在崩溃场景兜底，需要 Job Object 级别约束（未实施）。
