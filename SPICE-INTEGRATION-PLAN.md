@@ -453,3 +453,19 @@ issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕�
 - QEMU 侧用 `-device qxl-vga,vgamem_mb=64,max_outputs=2` 启动后，guest 里 `/sys/class/drm/card0-Virtual-1..4` 四个连接器只有 `Virtual-1` 是 `connected`，`xrandr --listmonitors` 恒为 1；桥接层发送含 2 个显示器的 `updateDisplayLayout` 后仍是 1。
 - 机制原因：OxideSpice 的显示器布局走 **agent 通道**（`oxide-spice-client::agent::set_monitor_layout` → `VD_AGENT_MONITORS_CONFIG`），需要 guest 的 `spice-vdagentd` 接受并应用；当前 guest 的 agent 未表现出该能力（对应 `vdagent-monitors`），因此分辨率/多屏改动被静默丢弃，不是本仓请求构造错误。
 - 结论：项 4 的“分辨率/多屏”验收需要一个能接收 monitors 配置的 guest（升级/配置 vdagent，或换 libvirt/virt-manager 启动的虚拟机），本机 WSL + QEMU 8.2 + 该镜像不满足前提。
+## 14. 2026-11-23 分辨率对照实验（remote-viewer vs 本应用）
+
+目标：确认“适应当前窗口”不生效的责任方。
+
+实验条件：QEMU 8.2.2 + qxl-vga(max_outputs=2) + Debian 12 guest（spice-vdagentd 0.22.1，已确认 virtio 端口 fd 已打开、agent 在线，日志有 `opening vdagent virtio channel` 与 uinput 尺寸更新）。
+
+结果：
+
+1. 参考客户端 remote-viewer（spice-gtk）连接后，把窗口从 1098x888 拖到 1400x1050、再切全屏（Ctrl+Alt+F），guest `xrandr` 始终为 1024x768；`spice-vdagentd` 日志中**没有任何 monitors-config 相关记录**。
+2. 本应用桥接探针发 `updateDisplayLayout` 1440x900：`connected: True`、stderr 无错误，guest 仍为 1024x768。
+3. 同一 guest 内手动 `xrandr --newmode/--addmode/--mode 1280x800_60` 成功切到 1280x800，证明显示设备支持任意模式。
+
+结论：client → QEMU → agent 的 monitors-config 路径在这套环境里没有生效；参考客户端同样失败，所以**不是本应用请求格式或桥接层的问题**，属于 QEMU/qxl/guest agent 组合的限制。项 4 的“窗口缩放改分辨率”在本环境无法验收，已在验收记录中标注为环境限制而非缺陷。
+
+排查中发现的真实缺陷（已修）：guest 的 `spice-vdagentd` 被重启后不会重新打开 virtio 端口（`/proc/<pid>/fd` 无 vport 项），此时整条 agent 通道（剪贴板/resolution/输入模式）都会静默失效。验收脚本应在每次重启 guest 后先确认 fd 再断言其它行为。
+
