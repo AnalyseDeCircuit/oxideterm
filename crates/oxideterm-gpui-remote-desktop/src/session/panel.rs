@@ -589,6 +589,12 @@ impl DesktopChrome<'_> {
             NegotiatedCapabilityStatus::Unsupported => self.i18n.t("remote_desktop.resize_fixed"),
             NegotiatedCapabilityStatus::Unknown => self.i18n.t("remote_desktop.resize_unknown"),
         };
+        // Servers that never answer the capability probe still accept
+        // display-size requests when their provider declares resize support, so
+        // keep the control usable instead of hiding it behind the probe.
+        let resize_control_available = resize_capability.is_supported()
+            || (resize_capability == NegotiatedCapabilityStatus::Unknown
+                && session.provider.capabilities.resize);
         let vnc_file_download_available = session.vnc_file_download_available();
         let vnc_capability_presentation =
             (snapshot.protocol == RemoteDesktopProtocol::Vnc).then(|| {
@@ -619,6 +625,30 @@ impl DesktopChrome<'_> {
                     .bg(rgb(status_color))
                     .flex_none(),
             )
+            // Relative-pointer servers lock the local cursor, so the footer has
+            // to advertise the escape hatch instead of leaving users trapped.
+            .when(session.pointer_is_captured(), |footer| {
+                footer.child(
+                    div()
+                        .id("remote-desktop-pointer-release")
+                        .h(px(20.0))
+                        .px(px(self.tokens.spacing.two))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .rounded(px(self.tokens.radii.sm))
+                        .bg(rgba((theme.accent << 8) | 0x1a))
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(theme.accent))
+                        .cursor_pointer()
+                        .child(self.i18n.t("remote_desktop.pointer_captured_release"))
+                        .on_click(cx.listener(|session, _event, _window, cx| {
+                            if session.release_pointer() {
+                                cx.notify();
+                            }
+                        })),
+                )
+            })
             .child(
                 div()
                     .min_w(px(0.0))
@@ -628,7 +658,7 @@ impl DesktopChrome<'_> {
                     .text_color(rgb(theme.text_muted))
                     .child(label),
             )
-            .when(resize_capability.is_supported(), |footer| {
+            .when(resize_control_available, |footer| {
                 footer.child(self.render_remote_desktop_resize_control(
                     tab_id,
                     resize_menu_open,
@@ -636,7 +666,7 @@ impl DesktopChrome<'_> {
                     cx,
                 ))
             })
-            .when(!resize_capability.is_supported(), |footer| {
+            .when(!resize_control_available, |footer| {
                 footer.child(remote_desktop_footer_status_label(
                     self.tokens,
                     resize_capability_label,
@@ -647,7 +677,7 @@ impl DesktopChrome<'_> {
                 |footer, (capability_label, capability_tooltip)| {
                     let tooltip_for_move = capability_tooltip;
                     footer
-                        .when(!resize_capability.is_supported(), |footer| {
+                        .when(!resize_control_available, |footer| {
                             footer.child(
                                 div()
                                     .flex_none()

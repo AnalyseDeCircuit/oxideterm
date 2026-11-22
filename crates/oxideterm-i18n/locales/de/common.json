@@ -1420,6 +1420,7 @@
     "resize_unknown": "Größenänderung nicht erkannt",
     "fit_current_window": "An aktuelles Fenster anpassen",
     "follow_window_size": "Fenstergröße folgen",
+    "pointer_captured_release": "Esc drücken, um den Zeiger freizugeben",
     "current_remote_size": "Aktuelle Remote-Größe",
     "common_resolutions": "Gängige Auflösungen",
     "size_unavailable": "Größe nicht verfügbar",

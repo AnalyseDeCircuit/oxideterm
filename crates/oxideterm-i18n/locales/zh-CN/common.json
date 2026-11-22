@@ -1420,6 +1420,7 @@
     "resize_unknown": "尚未检测到尺寸调整能力",
     "fit_current_window": "适应当前窗口",
     "follow_window_size": "跟随窗口大小",
+    "pointer_captured_release": "按 Esc 释放鼠标",
     "current_remote_size": "当前远端尺寸",
     "common_resolutions": "常用分辨率",
     "size_unavailable": "尺寸不可用",

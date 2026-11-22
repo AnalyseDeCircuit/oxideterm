@@ -1420,6 +1420,7 @@
     "resize_unknown": "Chưa phát hiện đổi kích thước",
     "fit_current_window": "Vừa với cửa sổ hiện tại",
     "follow_window_size": "Theo kích thước cửa sổ",
+    "pointer_captured_release": "Nhấn Esc để nhả con trỏ",
     "current_remote_size": "Kích thước từ xa hiện tại",
     "common_resolutions": "Độ phân giải phổ biến",
     "size_unavailable": "Không có kích thước",

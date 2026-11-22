@@ -1420,6 +1420,7 @@
     "resize_unknown": "Resize not detected",
     "fit_current_window": "Fit current window",
     "follow_window_size": "Follow window size",
+    "pointer_captured_release": "Press Esc to release the pointer",
     "current_remote_size": "Current remote size",
     "common_resolutions": "Common resolutions",
     "size_unavailable": "Size unavailable",
