@@ -333,11 +333,30 @@ fn staged_helper_candidates() -> Vec<PathBuf> {
         directory.join("helpers"),
         directory.join("../resources/helpers"),
     ] {
-        let Ok(entries) = std::fs::read_dir(root) else {
+        candidates.extend(helper_candidates_under(&root));
+    }
+    candidates
+}
+
+// A staged helper may be flattened beside its target directory or kept inside
+// the release package layout, which nests the executable under its own `bin`
+// directory, so both depths are probed.
+fn helper_candidates_under(root: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return candidates;
+    };
+    let name = platform_helper_name();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        candidates.push(path.join(&name));
+        let Ok(children) = std::fs::read_dir(&path) else {
             continue;
         };
-        for entry in entries.flatten() {
-            candidates.push(entry.path().join(platform_helper_name()));
+        for child in children.flatten() {
+            let child_path = child.path();
+            candidates.push(child_path.join(&name));
+            candidates.push(child_path.join("bin").join(&name));
         }
     }
     candidates
@@ -395,5 +414,22 @@ mod tests {
         drain_ready_frames(&slot, &mut out).expect("drain");
         assert!(slot.take().is_none());
         assert!(!out.is_empty());
+    }
+
+    #[test]
+    fn staged_helper_candidates_cover_release_package_layout() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let target_dir = root.path().join("x86_64-pc-windows-msvc");
+        let packaged = target_dir.join("oxide-spice-helper").join("bin");
+        std::fs::create_dir_all(&packaged).expect("package dir");
+        let name = platform_helper_name();
+        let packaged_helper = packaged.join(&name);
+        std::fs::write(&packaged_helper, b"helper").expect("write packaged helper");
+        let flattened_helper = target_dir.join(&name);
+        std::fs::write(&flattened_helper, b"helper").expect("write flattened helper");
+
+        let candidates = helper_candidates_under(root.path());
+        assert!(candidates.contains(&packaged_helper));
+        assert!(candidates.contains(&flattened_helper));
     }
 }
