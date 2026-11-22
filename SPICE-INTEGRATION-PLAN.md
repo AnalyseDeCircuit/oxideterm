@@ -423,3 +423,13 @@ issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕�
   - `feac0711` 捕获指针时在底栏显示 Esc 释放提示（11 个语言包同步）。
 - 端到端证据（QEMU 8.2 + Debian 12 guest，`agent-mouse` 默认开启）：客人机内 `xdotool getmouselocation` 在客户端移动指针前后由 `(287,288)` 变为 `(516,374)`，证明绝对指针事件被服务器与客人机接受；键盘输入同样在 `input_event_key_qcode` trace 中可见。
 - 已知未完成：相对指针模式只能等 helper 上报 `Server` 后才捕获（协议没有客户端切换请求），当前 QEMU 组合只会给出 `absolute`；剪贴板双向、断线重连、关标签清理、自绘指针叠层对齐仍需验收。
+
+## 11. 2026-11-22 相对指针、键盘与剪贴板验收
+
+环境：QEMU 8.2.2 + Debian 12 guest，`-spice port=5932,...,agent-mouse=off`（相对模式）与 `agent-mouse=on`（绝对模式）两套启动脚本，guest 内 `xdotool`/`xclip` 作为观测手段。
+
+- 相对指针（通过）：服务器上报 `pointerMode=relative` 后，点击画面触发 `PlatformWindow::capture_relative_mouse`，Windows 后端建立 raw input + `ClipCursor` 捕获；注入相对位移后 guest `xdotool getmouselocation` 由 `(259,206)` 变为 `(406,300)`，证明 delta 经 `RelativeMouseMove` 到达服务器。按 Esc 后底栏提示消失、捕获释放，随后指针恢复为绝对定位。
+- 键盘（通过）：捕获状态下按 `q`，QEMU `-trace input_event_*` 记录 `input_event_key_qcode ... key qcode q, down 1/0`；guest xterm 同屏出现字符。此前的“键盘不动”是 guest 内键盘焦点不在 xterm，而不是转发链路问题。
+- 剪贴板（通过，本机→远端）：主机剪贴板写入 `echo CLIP_OK` 后，在会话内触发粘贴快捷键，guest `DISPLAY=:0 xclip -selection clipboard -o` 读回同一文本；反向（远端→本机）尚未单独验证。
+- 黑屏根因（已修，commit `5d5d61dd`）：QXL 帧的 alpha 通道全为 0，合成后整幅透明，实际窗口只剩底色。修复在 `crates/oxideterm-spice/src/frame.rs` 把每帧 alpha 归一为不透明；同时记录一条验证经验：Win32 `PrintWindow` 截图会返回陈旧帧，判断“用户看到什么”必须用桌面屏幕截图。
+- 分辨率调整（受限，非本仓 bug）：`适应当前窗口` 下发的 `updateDisplayLayout` 被服务器接受，但 guest `xrandr` 始终只有 `1024x768`；镜像里的 `spice-vdagent 0.22.1` 不带监视器配置能力，QXL 也没有该分辨率之外的 mode。需要在客人机侧增加分辨率，或改用支持 monitor-config 的 agent 才能验证这条路径。
