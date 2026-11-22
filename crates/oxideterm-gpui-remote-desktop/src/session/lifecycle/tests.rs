@@ -1193,3 +1193,121 @@ fn shutdown_after_window_close_releases_worker_and_secrets_once(cx: &mut TestApp
     let password_consumed = cx.read(|cx| session.read(cx).password.is_none());
     assert!(password_consumed);
 }
+
+/// SPICE guests resize from the QXL monitor configuration even when no agent
+/// reporter answers the capability probe, so an unresolved verdict must not
+/// suppress the display-size request.
+#[gpui::test]
+fn unresolved_resize_capability_still_requests_a_display_size(cx: &mut TestAppContext) {
+    let window = cx.add_window(|_, _| RemoteDesktopSessionTestRoot);
+    let profile = preview_remote_desktop_profile(RemoteDesktopProtocol::Rdp);
+    let mut provider = builtin_preview_provider_registry()
+        .unwrap()
+        .get_for_protocol(RemoteDesktopProtocol::Rdp)
+        .unwrap()
+        .clone();
+    provider.capabilities.resize = true;
+    let (tx, rx) = mpsc::channel();
+    let directory = tempfile::tempdir().unwrap();
+    let session = cx.new(|cx| {
+        let mut session = RemoteDesktopSessionEntity::new(
+            TabId(901),
+            profile,
+            provider,
+            None,
+            directory.path().join("certificates.json"),
+            RemoteDesktopFrameDeliverySlot::new(),
+            window.into(),
+        );
+        session.worker = Some(RemoteDesktopWorkerOwner::new(tx, thread::spawn(|| {})));
+        session
+            .state
+            .apply_event(RemoteDesktopHelperEvent::Connected {
+                size: RemoteDesktopSize {
+                    width: 1024,
+                    height: 768,
+                },
+            });
+        session.install_release_handler(cx);
+        session
+    });
+
+    let requested = RemoteDesktopSize {
+        width: 1600,
+        height: 1000,
+    };
+    session.update(cx, |session, cx| {
+        assert_eq!(
+            session.resize_capability(),
+            NegotiatedCapabilityStatus::Unknown
+        );
+        assert!(session.send_resize_immediately(requested, Some(150), cx));
+    });
+
+    match rx.try_recv().unwrap() {
+        RemoteDesktopHelperRequest::Resize { size, scale_factor } => {
+            assert_eq!(size, requested);
+            assert_eq!(scale_factor, Some(150));
+        }
+        _ => panic!("unresolved resize capability must still request a display size"),
+    }
+}
+
+/// An explicit rejection is a server statement that the desktop size is fixed,
+/// so the request path has to stay closed.
+#[gpui::test]
+fn rejected_resize_capability_blocks_display_size_requests(cx: &mut TestAppContext) {
+    let window = cx.add_window(|_, _| RemoteDesktopSessionTestRoot);
+    let profile = preview_remote_desktop_profile(RemoteDesktopProtocol::Rdp);
+    let mut provider = builtin_preview_provider_registry()
+        .unwrap()
+        .get_for_protocol(RemoteDesktopProtocol::Rdp)
+        .unwrap()
+        .clone();
+    provider.capabilities.resize = true;
+    let (tx, rx) = mpsc::channel();
+    let directory = tempfile::tempdir().unwrap();
+    let session = cx.new(|cx| {
+        let mut session = RemoteDesktopSessionEntity::new(
+            TabId(902),
+            profile,
+            provider,
+            None,
+            directory.path().join("certificates.json"),
+            RemoteDesktopFrameDeliverySlot::new(),
+            window.into(),
+        );
+        session.worker = Some(RemoteDesktopWorkerOwner::new(tx, thread::spawn(|| {})));
+        session
+            .state
+            .apply_event(RemoteDesktopHelperEvent::Connected {
+                size: RemoteDesktopSize {
+                    width: 1024,
+                    height: 768,
+                },
+            });
+        session
+            .state
+            .apply_event(RemoteDesktopHelperEvent::CapabilitiesNegotiated {
+                capabilities: NegotiatedCapabilities {
+                    resize: NegotiatedCapabilityStatus::Unsupported,
+                    ..Default::default()
+                },
+            });
+        session.install_release_handler(cx);
+        session
+    });
+
+    session.update(cx, |session, cx| {
+        assert!(!session.resize_attempts_allowed());
+        assert!(!session.send_resize_immediately(
+            RemoteDesktopSize {
+                width: 1600,
+                height: 1000,
+            },
+            Some(150),
+            cx
+        ));
+    });
+    assert!(rx.try_recv().is_err());
+}

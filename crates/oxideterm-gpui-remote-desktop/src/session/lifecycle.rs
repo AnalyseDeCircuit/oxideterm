@@ -905,6 +905,21 @@ impl RemoteDesktopSessionEntity {
             .unwrap_or(NegotiatedCapabilityStatus::Unknown)
     }
 
+    /// Whether the app should still send display-size requests.
+    ///
+    /// Servers only send an explicit resize verdict once their agent reports
+    /// back, yet SPICE guests resize purely off the QXL monitor configuration
+    /// the helper forwards, so treating `Unknown` as "never try" hides a
+    /// working feature. An explicit `Unsupported` verdict still wins: the
+    /// server told us the desktop size is fixed.
+    pub(super) fn resize_attempts_allowed(&self) -> bool {
+        match self.resize_capability() {
+            NegotiatedCapabilityStatus::Supported => true,
+            NegotiatedCapabilityStatus::Unknown => self.provider.capabilities.resize,
+            NegotiatedCapabilityStatus::Unsupported => false,
+        }
+    }
+
     fn send_resize_immediately(
         &mut self,
         size: RemoteDesktopSize,
@@ -913,7 +928,7 @@ impl RemoteDesktopSessionEntity {
     ) -> bool {
         if self.uses_monitor_layout()
             || self.state.snapshot().status != RemoteDesktopSessionStatus::Connected
-            || !self.resize_capability().is_supported()
+            || !self.resize_attempts_allowed()
         {
             return false;
         }
@@ -1036,7 +1051,7 @@ impl RemoteDesktopSessionEntity {
             return false;
         }
         let should_send_resize = remote_desktop_resize_request_needed_for_capability(
-            self.resize_capability().is_supported(),
+            self.resize_attempts_allowed(),
             snapshot.size,
             snapshot.pending_resize,
             self.last_viewport_size,
