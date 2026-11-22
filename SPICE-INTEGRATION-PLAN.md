@@ -402,3 +402,24 @@ OxideSpice 当日发了 0.1.2，发布说明正是 "Fixed QEMU SPICE sessions d
 - 截图：E:\workspace\tools\spice-v012-frame.png。
 
 issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕获释放、断线重连、关标签清理。
+
+## 9. 2026-11-21 指针模式与「插件门」发现
+
+- 验收项 3 的协议/会话层已落地（commit `ca782d0d`）：helper `PointerMode` → neutral `PointerMode` → `RemoteDesktopSessionEntity` 在相对模式下捕获指针、把 `MouseMoveEvent::relative_delta` 按缩放换算后发 `RelativeMouseMove`，失焦/关窗/断开释放。桥接层对两个 QEMU 服务器实测到 `pointerMode=absolute` / `pointerMode=relative`。
+- GUI 端到端时发现主线架构变化：远程桌面 provider 只来自已安装插件（`plugin_entity.remote_desktop_providers()` ← `registry.remote_desktop_providers()`），`builtin_provider_registry()` 只服务于表单预览与测试；未安装插件时连接直接被拒（提示“尚未安装 SPICE 插件”）。
+- 手工构造 `com.oxideterm.remote-desktop.spice` 开发插件（runtime.kind=helper + contributes.helper{feature:remote-desktop,protocol:oxideterm-remote-desktop,protocolVersion:1} + contributes.remoteDesktop{protocol:spice,protocolVersion:1}，entry 指向桥接二进制）可被插件管理器识别为"已启用"，但应用仍报"已安装的 SPICE 插件当前不可用"。
+- 根因（2026-11-21 23:00 查明）：不是安装元数据，而是**宿主版本门禁**。已安装插件的 `plugin.json` 写死 `engines.oxideterm = ">2.4.0"`，而分支的 `[workspace.package] version` 仍是 `2.4.0`，`env!("CARGO_PKG_VERSION")` 自报 2.4.0 → `crates/oxideterm-plugin-registry/src/compatibility.rs::host_version_matches()` 不满足严格大于 → `crates/oxideterm-gpui-app/src/workspace/plugin_manager.rs::native_plugin_visible_error()` 渲染 `host_version_incompatible` 文案。宿主侧的 `NativePluginRuntimeKind::RemoteDesktop`、插件协议 1、spice provider 在该分支都已齐备，只差版本号。
+- 修复与验证（同日）：工作区版本改为 `2.4.1-dev`（预发布宿主遇到无 pre 的 range 时按 base version 比较，`>2.4.0` 对 2.4.1 成立），重建 debug 后**保持插件包原样**即被接受；插件管理器显示「SPICE v0.1.0 运行中」，不再提示不可用。
+- 结论：SPICE 要在应用里可用，必须按插件的形态交付；PR-B 的 app 侧分发接线只有在插件提供 provider 时才生效。需要决策：把插件打包进 `oxideterm-plugins` 仓（与 RDP/VNC 一致），或在应用内为内置 provider 增加回退。
+
+## 10. 2026-11-22 指针链路实测与收尾
+
+- 版本门禁的说明修正：`>2.4.0` 是本地手工测试插件（`%APPDATA%\OxideTerm\plugins\com.oxideterm.remote-desktop.spice\plugin.json`）写死的引擎要求；正式插件应按发布版本的满足范围声明，分支本身不为此抬高 `[workspace.package] version`。
+- 输入不通的根因（已修，commit `8942b752`）：`worker.rs` 把 helper 上报的 `MouseMode` 只转给界面、没转给负责翻译的 adapter，adapter 因此一直停在 `None`；同时显示布局（`SpiceDisplayLayout`）从未下发，`pointer_target` 无目标可映射。两条都补齐后，绝对坐标恢复。
+- 2026-11-22 的追加修复：
+  - `23a58813` 相对移动在 request writer 内按 8ms 合并写出，避免高频 raw input 淹没 helper 输入队列造成卡顿；
+  - `f9ca1373` 相对位移按窗口 `scale_factor` 换算，修掉 150% 缩放下远端指针移动速度偏慢；
+  - `75f2aada` 桌面尺寸在能力探测未答复前继续尝试，只有明确 `Unsupported` 才放弃（SPICE 客人机只认 QXL 配置，不等 agent 回执）；
+  - `feac0711` 捕获指针时在底栏显示 Esc 释放提示（11 个语言包同步）。
+- 端到端证据（QEMU 8.2 + Debian 12 guest，`agent-mouse` 默认开启）：客人机内 `xdotool getmouselocation` 在客户端移动指针前后由 `(287,288)` 变为 `(516,374)`，证明绝对指针事件被服务器与客人机接受；键盘输入同样在 `input_event_key_qcode` trace 中可见。
+- 已知未完成：相对指针模式只能等 helper 上报 `Server` 后才捕获（协议没有客户端切换请求），当前 QEMU 组合只会给出 `absolute`；剪贴板双向、断线重连、关标签清理、自绘指针叠层对齐仍需验收。
