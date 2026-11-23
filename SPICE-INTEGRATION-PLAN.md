@@ -492,3 +492,14 @@ issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕�
 `remote_desktop_frame_canvas` 把 `ObjectFit::Fill` 算出的 `image_bounds` 写进 `SharedRemoteDesktopGeometry`（`view.rs:181-191`），`SharedRemoteDesktopGeometry::map_window_point`（`input.rs:68-81`）再用同一组 bounds 做线性映射，因此拉伸后的整块帧缓冲（含其中的按钮/输入框）与指针坐标保持一一对应，不是“只拉画面不拉坐标”。
 
 实测（guest 1024x768、面板区域 1397x1342 屏幕像素、拉伸开启）：先把 guest 指针挪到 `(5,5)`，再在面板 70%/60% 位置点击，guest `xdotool getmouselocation` 返回 `x:720 y:458`，与预期 `(716.8, 460.8)` 相差 3px 以内（差值为边界取整）。
+
+### 动态分辨率的端到端验收（2026-11-24 实测）
+
+此前在 Debian + qxl 的 guest 上「改分辨率无效」，责任在 guest 环境而非本仓：该 guest 的 `spice-vdagent` 只上报 `display_id=0 1024x768` 与三个 `0x0` 输出（`No guest output map, using output index as display id`），客户端拿到的 monitor 里有 0 尺寸，spice-gtk 与我们的桥都会判定 `Not sending monitors config, at least one monitor must have dimensions`。
+
+换到 Ubuntu 24.04（noble cloud image + `ubuntu-desktop-minimal` + `xserver-xorg-core`，`-device virtio-vga`）后，guest 有 `/dev/dri/card0`，`spice-vdagent` 日志出现 `Found matching X Output: name=Virtual-1` 与 `device_display_id: 0`，agent 正常绑定 logind 图形会话。此时：
+
+- 参考客户端：`remote-viewer spice://127.0.0.1:5933`，窗口 1600x900 → guest `xrandr` 1280x800 → 1590x844（日志 `monitor #0: 1590x844+0+0 @ 32 bpp`）。
+- 本客户端：连接后分辨率菜单显示「当前远端尺寸 1400 × 1346」，与 guest `xrandr` 实际值一致；勾选「跟随窗口大小」后拖动窗口，guest 分辨率随窗口变化（窗口 1600x1000 → 1700x1346；1000x700 → 800x896）。说明 `Resize` → `HelperRequest::MonitorLayout` → `VD_AGENT_MONITORS_CONFIG` → guest `xrandr` 的整条链路可用，此前的失败是 guest 上报的 monitor 列表无效导致请求根本没发出去。
+
+复现脚本：`E:\workspace\tools\restart-noble-virtio.sh`（virtio-vga + 5933 + ssh 2225）、`E:\workspace\tools\noble-check2.sh`（会话与 xrandr 检查）、`E:\workspace\tools\rv-noble-test.sh`（参考客户端 resize 对照）、`E:\workspace\tools\probe-layout-5933.py`（桥接直接发 layout）。
