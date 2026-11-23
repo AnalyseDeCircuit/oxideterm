@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnchoredPositionMode, AnyElement, Corner, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, ScrollEvent, WeakEntity, anchored, deferred, svg,
+    AnchoredPositionMode, AnyElement, Corner, CursorStyle, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Render, ScrollEvent, WeakEntity, anchored, deferred, svg,
 };
 use oxideterm_gpui_ui::{
     button::{
@@ -153,11 +153,19 @@ impl DesktopChrome<'_> {
                 }
             });
         });
+        // The remote desktop paints the guest cursor itself, so the local one has
+        // to step aside while the pointer is over the framebuffer. Only hide it
+        // when that image is actually available, otherwise the user would be left
+        // without any pointer at all.
+        let hides_system_cursor = session.state.cursor_image().is_some();
         let mut desktop = div()
             .id(("remote-desktop-surface", tab_id.0))
             .min_h(px(0.0))
             .flex_1()
             .relative()
+            .when(hides_system_cursor, |element| {
+                element.cursor(CursorStyle::None)
+            })
             .on_hover(cx.listener(|session, hovered: &bool, window, cx| {
                 if *hovered && window.is_window_active() {
                     session.sync_local_file_clipboard(cx);
