@@ -486,3 +486,9 @@ issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕�
 - C. 保持现状，在计划文档中记录该 guest 限制。
 
 点击/拖拽：guest `xinput test-xi2 --root` 抓到 `ButtonPress` x4 / `ButtonRelease` x4（成对）、`Motion` x8、`RawMotion` x4，说明点击与拖拽事件实际到达 guest；用户观感异常需在真实场景复现（例如拖选文本、拖窗口）后定位。
+
+### 拉伸填充的输入映射（2026-11-23 实测）
+
+`remote_desktop_frame_canvas` 把 `ObjectFit::Fill` 算出的 `image_bounds` 写进 `SharedRemoteDesktopGeometry`（`view.rs:181-191`），`SharedRemoteDesktopGeometry::map_window_point`（`input.rs:68-81`）再用同一组 bounds 做线性映射，因此拉伸后的整块帧缓冲（含其中的按钮/输入框）与指针坐标保持一一对应，不是“只拉画面不拉坐标”。
+
+实测（guest 1024x768、面板区域 1397x1342 屏幕像素、拉伸开启）：先把 guest 指针挪到 `(5,5)`，再在面板 70%/60% 位置点击，guest `xdotool getmouselocation` 返回 `x:720 y:458`，与预期 `(716.8, 460.8)` 相差 3px 以内（差值为边界取整）。
