@@ -447,7 +447,7 @@ impl DesktopChrome<'_> {
         let follow_window_size = session.follow_window_size && !disabled;
         let current_size = snapshot.size;
         let viewport = window.viewport_size();
-        let actionable_or_value_count = 2 + REMOTE_DESKTOP_COMMON_RESOLUTIONS.len();
+        let actionable_or_value_count = 3 + REMOTE_DESKTOP_COMMON_RESOLUTIONS.len();
         let menu_label_count = 2;
         let menu_separator_count = 2.0;
         let menu_height = context_menu_item_height_estimate(self.tokens)
@@ -470,6 +470,7 @@ impl DesktopChrome<'_> {
             false,
             disabled,
         );
+        let stretch_to_fill = session.stretch_to_fill();
         let mut menu = context_menu_event_boundary(
             dropdown_menu_content(self.tokens).w(px(REMOTE_DESKTOP_RESIZE_MENU_WIDTH)),
         )
@@ -489,6 +490,23 @@ impl DesktopChrome<'_> {
             }),
         ))
         .child(dropdown_menu_separator(self.tokens))
+        .child(menu_action(
+            dropdown_menu_item(
+                self.tokens,
+                self.i18n.t("remote_desktop.stretch_to_fill"),
+                DropdownMenuItemKind::Checkbox(stretch_to_fill),
+                false,
+                false,
+            ),
+            false,
+            false,
+            oxideterm_gpui_ui::context_menu::ContextMenuActionableStyle::default(),
+            cx.listener(move |this, _event, _window, cx| {
+                if this.set_stretch_to_fill(!stretch_to_fill, cx) {
+                    cx.notify();
+                }
+            }),
+        ))
         .child(dropdown_menu_label(
             self.tokens,
             self.i18n.t("remote_desktop.current_remote_size"),

@@ -92,6 +92,7 @@ fn frame_body(
                 cursor,
                 cursor_image,
                 geometry,
+                state.stretch_to_fill(),
             ))
             .into_any_element();
     }
@@ -160,14 +161,20 @@ fn remote_desktop_frame_canvas(
     cursor: RemoteDesktopCursorState,
     cursor_image: Option<Arc<RenderImage>>,
     geometry: Option<SharedRemoteDesktopGeometry>,
+    stretch_to_fill: bool,
 ) -> impl IntoElement {
     let cursor_for_paint = cursor.clone();
     let cursor_image_for_paint = cursor_image.clone();
     let width = surface.size.width;
     let height = surface.size.height;
+    let fit = if stretch_to_fill {
+        ObjectFit::Fill
+    } else {
+        ObjectFit::Contain
+    };
     canvas(
         move |bounds, window: &mut Window, _cx| {
-            let image_bounds = ObjectFit::Contain.get_bounds(
+            let image_bounds = fit.get_bounds(
                 bounds,
                 size(DevicePixels(width as i32), DevicePixels(height as i32)),
             );

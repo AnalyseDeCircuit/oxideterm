@@ -86,6 +86,7 @@ pub struct RemoteDesktopViewState {
     pending_resize: Option<RemoteDesktopSize>,
     negotiated_capabilities: Option<NegotiatedCapabilities>,
     pointer_mode: RemoteDesktopPointerMode,
+    stretch_to_fill: bool,
 }
 
 impl PartialEq for RemoteDesktopViewState {
@@ -110,6 +111,7 @@ impl PartialEq for RemoteDesktopViewState {
             && self.pending_resize == other.pending_resize
             && self.negotiated_capabilities == other.negotiated_capabilities
             && self.pointer_mode == other.pointer_mode
+            && self.stretch_to_fill == other.stretch_to_fill
     }
 }
 
@@ -459,6 +461,7 @@ impl RemoteDesktopViewState {
             pending_resize: None,
             negotiated_capabilities: None,
             pointer_mode: RemoteDesktopPointerMode::Absolute,
+            stretch_to_fill: false,
         }
     }
 
@@ -833,6 +836,22 @@ impl RemoteDesktopViewState {
     /// absolute coordinates mapped from the viewport (absolute).
     pub fn pointer_mode(&self) -> RemoteDesktopPointerMode {
         self.pointer_mode
+    }
+
+    /// Whether the framebuffer stretches to the panel instead of keeping its
+    /// aspect ratio. Distortion is preferable to letterboxing when the guest
+    /// cannot be resized to the panel aspect ratio.
+    pub fn stretch_to_fill(&self) -> bool {
+        self.stretch_to_fill
+    }
+
+    /// Returns `true` when the value changed so the caller can skip repaints.
+    pub fn set_stretch_to_fill(&mut self, stretch: bool) -> bool {
+        if self.stretch_to_fill == stretch {
+            return false;
+        }
+        self.stretch_to_fill = stretch;
+        true
     }
 
     pub fn corrupted_frame(&self) -> Option<CorruptedRemoteDesktopFrame> {

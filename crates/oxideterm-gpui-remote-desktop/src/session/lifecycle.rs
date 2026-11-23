@@ -987,6 +987,20 @@ impl RemoteDesktopSessionEntity {
         true
     }
 
+    pub(super) fn stretch_to_fill(&self) -> bool {
+        self.state.stretch_to_fill()
+    }
+
+    /// Toggles stretching the framebuffer over the panel. Kept independent of
+    /// the resize paths so it also helps when the guest refuses to resize.
+    pub(super) fn set_stretch_to_fill(&mut self, stretch: bool, cx: &mut Context<Self>) -> bool {
+        if !self.state.set_stretch_to_fill(stretch) {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
     pub(super) fn request_preset_size(
         &mut self,
         size: RemoteDesktopSize,

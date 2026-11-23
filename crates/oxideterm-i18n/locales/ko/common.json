@@ -1420,6 +1420,7 @@
     "resize_unknown": "크기 조정 감지 안 됨",
     "fit_current_window": "현재 창에 맞추기",
     "follow_window_size": "창 크기 따라가기",
+    "stretch_to_fill": "창에 맞게 늘리기",
     "pointer_captured_release": "Esc 키로 포인터 해제",
     "current_remote_size": "현재 원격 크기",
     "common_resolutions": "일반 해상도",
