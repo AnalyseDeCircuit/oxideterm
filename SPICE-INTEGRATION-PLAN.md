@@ -469,3 +469,20 @@ issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕�
 
 排查中发现的真实缺陷（已修）：guest 的 `spice-vdagentd` 被重启后不会重新打开 virtio 端口（`/proc/<pid>/fd` 无 vport 项），此时整条 agent 通道（剪贴板/resolution/输入模式）都会静默失效。验收脚本应在每次重启 guest 后先确认 fd 再断言其它行为。
 
+
+## 15. 2026-11-23 分辨率链路取证（guest 侧未应用 monitors config）
+
+三处证据：
+
+1. **我们的请求确实发出了**。`RemoteDesktopHelperRequest::Resize` 在 `crates/oxideterm-spice/src/remote_desktop.rs:72-84` 被映射成 `HelperRequest::MonitorLayout`；helper 侧 `crates/oxide-spice-helper/src/runtime.rs:1069` 再走 `set_monitor_layout` → `agent.rs:1281` `encode_monitors_config`（`crates/oxide-spice-protocol/src/agent.rs:815`）。桥接探针 `probe-layout.py 1280 720` 连上后无错误返回，说明消息已交给 helper。
+2. **guest 侧没有应用**。探针运行期间对 `spice-vdagentd` 做 `strace -x -e trace=read`（`/tmp/vdhex.strace`，脚本 `tools/guest-strace-hex.sh`、解码 `tools/decode-agent-trace.py`）只看到握手/裁剪板类的 agent 消息，没有出现含 1280x720 尺寸的 MONITORS_CONFIG 负载；`journalctl -u spice-vdagentd` 里只有 `New client connected` / `Set max clipboard` / `received guest xorg resolution`，没有任何 monitor 应用记录；`xrandr --current` 始终是 `1024x768`。
+3. **参考客户端同样失败**。`remote-viewer`（`SPICE_DEBUG=1`，日志 `/tmp/rv3.log`）在同一 guest 上调整窗口后打印 `sending new monitors config to guest`，guest 仍是 `1024x768`；而 guest 内 `xrandr --output Virtual-1 --mode <mode>` 手工切换成功，说明 X/qxl 侧有能力。
+
+结论：本环境里 guest 的 `spice-vdagent` 不接受/不应用客户端下发的显示器配置（qxl 输出与 EDID 映射、agent 能力位都在可疑范围），**不是我们客户端独有的问题**；因此「画面未铺满」在该 guest 上无法通过 resize 消除，`ObjectFit::Contain` 的等比留边是当前正确行为（实测蓝底矩形 736x548，比例 1.343 ≈ 1024:768）。
+
+下一步（需要用户决策）：
+- A. 换一个已知支持动态分辨率的 guest（Fedora/Ubuntu Desktop + qxl + spice-vdagent 完整桌面环境）复测，确认我们链路端到端可用；
+- B. 先在应用侧提供「拉伸填充」显示模式（会变形或裁切），不依赖 guest；
+- C. 保持现状，在计划文档中记录该 guest 限制。
+
+点击/拖拽：guest `xinput test-xi2 --root` 抓到 `ButtonPress` x4 / `ButtonRelease` x4（成对）、`Motion` x8、`RawMotion` x4，说明点击与拖拽事件实际到达 guest；用户观感异常需在真实场景复现（例如拖选文本、拖窗口）后定位。
