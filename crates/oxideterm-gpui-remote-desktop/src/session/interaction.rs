@@ -3,12 +3,6 @@
 
 use super::*;
 
-/// How close to a screen edge counts as "the pointer is already there".
-const EDGE_SNAP: f32 = 0.5;
-/// Outward travel that turns an edge collision into a capture release. Chosen
-/// well above pointer jitter so ordinary scrubbing at an edge keeps working.
-const EDGE_ESCAPE_TRAVEL: f32 = 24.0;
-
 pub fn remote_desktop_keyboard_capture(
     root: gpui::Stateful<gpui::Div>,
     session: Entity<RemoteDesktopSessionEntity>,
@@ -251,17 +245,9 @@ impl RemoteDesktopSessionEntity {
             // painted cursor behind.
             let (dx, dy) = self.clamp_relative_delta(dx, dy);
             if dx == 0.0 && dy == 0.0 {
-                if self.accumulate_edge_escape(f32::from(delta.x), f32::from(delta.y)) {
-                    // The guest pointer is pinned against the screen edge and the
-                    // user keeps pushing that way: treat it as "leave the remote
-                    // desktop" and give the pointer back to the local desktop.
-                    self.release_pointer();
-                    return true;
-                }
                 self.echo_relative_cursor(delta.x.into(), delta.y.into());
                 return false;
             }
-            self.edge_escape_travel = 0.0;
             self.send_request(RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy });
             self.echo_relative_cursor(dx, dy);
             return true;
@@ -294,49 +280,6 @@ impl RemoteDesktopSessionEntity {
         let max_x = size.width.saturating_sub(1) as f32;
         let max_y = size.height.saturating_sub(1) as f32;
         (dx.clamp(-x, max_x - x), dy.clamp(-y, max_y - y))
-    }
-
-    /// Tracks how far the pointer has been pushed out of the already-reached
-    /// screen edge. Once that travel passes a small threshold the capture is
-    /// released, which is the pointer-escape gesture users expect from other
-    /// remote desktop clients.
-    fn accumulate_edge_escape(&mut self, dx: f32, dy: f32) -> bool {
-        let (Some((x, y)), Some(size)) = (
-            self.relative_pointer_position(),
-            self.state
-                .frame_size()
-                .or_else(|| self.geometry.viewport_size()),
-        ) else {
-            return false;
-        };
-        let max_x = size.width.saturating_sub(1) as f32;
-        let max_y = size.height.saturating_sub(1) as f32;
-        let mut outward = 0.0_f32;
-        if x >= max_x - EDGE_SNAP && dx > 0.0 {
-            outward = outward.max(dx);
-        }
-        if x <= EDGE_SNAP && dx < 0.0 {
-            outward = outward.max(-dx);
-        }
-        if y >= max_y - EDGE_SNAP && dy > 0.0 {
-            outward = outward.max(dy);
-        }
-        if y <= EDGE_SNAP && dy < 0.0 {
-            outward = outward.max(-dy);
-        }
-        if outward <= 0.0 {
-            self.edge_escape_travel = 0.0;
-            return false;
-        }
-        self.edge_escape_travel += outward;
-        self.edge_escape_travel >= EDGE_ESCAPE_TRAVEL
-    }
-
-    fn relative_pointer_position(&self) -> Option<(f32, f32)> {
-        self.relative_cursor_estimate.or_else(|| {
-            let cursor = self.state.cursor();
-            Some((cursor.x as f32, cursor.y as f32))
-        })
     }
 
     fn echo_relative_cursor(&mut self, dx: f32, dy: f32) {
@@ -398,7 +341,6 @@ impl RemoteDesktopSessionEntity {
         // very first motion is trimmed against the real position.
         let cursor = self.state.cursor();
         self.relative_cursor_estimate = Some((cursor.x as f32, cursor.y as f32));
-        self.edge_escape_travel = 0.0;
         self.pointer_activation =
             Some(cx.observe_window_activation(window, |session, window, _| {
                 if !window.is_window_active() {
@@ -412,7 +354,6 @@ impl RemoteDesktopSessionEntity {
         self.pointer_activation = None;
         self.relative_cursor_estimate = None;
         self.local_pointer_position = None;
-        self.edge_escape_travel = 0.0;
         if self.pointer_capture.take().is_none() {
             return false;
         }

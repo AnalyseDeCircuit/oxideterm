@@ -495,10 +495,6 @@ pub struct RemoteDesktopSessionEntity {
     /// server owns the real position. Echoing with integer state would round
     /// every event and let the painted cursor drift away from the guest one.
     relative_cursor_estimate: Option<(f32, f32)>,
-    /// Outward travel accumulated while the guest pointer sits on a screen
-    /// edge. Keeping the button pressed into the edge hands the pointer back to
-    /// the desktop instead of forcing the user to find the release shortcut.
-    edge_escape_travel: f32,
     /// Last window position seen while the local pointer drives a relative
     /// server. The server only consumes deltas, so the difference between two
     /// positions is what it needs to move its cursor.
@@ -595,7 +591,6 @@ impl RemoteDesktopSessionEntity {
             pointer_capture: None,
             pointer_activation: None,
             relative_cursor_estimate: None,
-            edge_escape_travel: 0.0,
             local_pointer_position: None,
             render_diagnostics: RemoteDesktopRenderDiagnostics::default(),
             vnc_files: RemoteDesktopVncFileBrowserState::default(),
@@ -1217,92 +1212,6 @@ mod tests {
             RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy }
                 if (dx + 10.0).abs() < f32::EPSILON && (dy + 10.0).abs() < f32::EPSILON
         ));
-    }
-
-    #[gpui::test]
-    fn relative_pointer_escape_at_the_screen_edge_releases_capture(cx: &mut TestAppContext) {
-        struct TestPointerCapture;
-
-        impl gpui::PlatformMouseCapture for TestPointerCapture {
-            fn is_active(&self) -> bool {
-                true
-            }
-        }
-
-        let window = cx.add_window(|_window, _cx| RemoteDesktopTestRoot);
-        let protocol = RemoteDesktopProtocol::Rdp;
-        let profile = preview_remote_desktop_profile(protocol);
-        let provider = builtin_preview_provider_registry()
-            .unwrap()
-            .get_for_protocol(protocol)
-            .cloned()
-            .unwrap();
-        let (request_tx, request_rx) = mpsc::channel();
-        let session = cx.new(|_cx| {
-            let mut session = RemoteDesktopSessionEntity::new(
-                TabId(14),
-                profile,
-                provider,
-                None,
-                std::env::temp_dir().join("oxideterm-pointer-escape-test-certificates.json"),
-                RemoteDesktopFrameDeliverySlot::new(),
-                window.into(),
-            );
-            session.worker = Some(RemoteDesktopWorkerOwner::new(
-                request_tx,
-                thread::spawn(|| {}),
-            ));
-            session
-                .state
-                .apply_event(RemoteDesktopHelperEvent::PointerMode {
-                    mode: RemoteDesktopPointerMode::Relative,
-                });
-            session.pointer_capture = Some(Box::new(TestPointerCapture));
-            session.state.set_pointer_captured(true);
-            session.state.apply_event(RemoteDesktopHelperEvent::Cursor {
-                x: 1023,
-                y: 767,
-                width: 0,
-                height: 0,
-            });
-            session.relative_cursor_estimate = Some((1023.0, 767.0));
-            session.geometry.update(
-                Some(gpui::Bounds {
-                    origin: gpui::point(px(0.0), px(0.0)),
-                    size: gpui::size(px(1024.0), px(768.0)),
-                }),
-                Some(RemoteDesktopSize::clamped(1024, 768)),
-                Some(RemoteDesktopSize::clamped(1024, 768)),
-                1.0,
-            );
-            session
-        });
-
-        // Scrubbing against the edge must not steal the pointer. One nudge of
-        // ten pixels stays well below the escape travel.
-        session.update(cx, |session, _cx| {
-            session.handle_mouse_move(
-                gpui::point(px(0.0), px(0.0)),
-                Some(gpui::point(px(10.0), px(10.0))),
-            );
-        });
-        session.update(cx, |session, _cx| {
-            assert!(session.pointer_is_captured());
-        });
-
-        // Keeping the pointer pressed into the same edge is the escape gesture.
-        session.update(cx, |session, _cx| {
-            session.handle_mouse_move(
-                gpui::point(px(0.0), px(0.0)),
-                Some(gpui::point(px(10.0), px(10.0))),
-            );
-            session.handle_mouse_move(
-                gpui::point(px(0.0), px(0.0)),
-                Some(gpui::point(px(10.0), px(10.0))),
-            );
-            assert!(!session.pointer_is_captured());
-        });
-        assert!(request_rx.try_recv().is_err());
     }
 
     #[gpui::test]
