@@ -17,8 +17,8 @@ use oxideterm_remote_desktop::{
 use oxideterm_theme::ThemeTokens;
 
 use crate::{
-    RemoteDesktopCursorState, RemoteDesktopViewState, SharedRemoteDesktopGeometry,
-    state::RemoteDesktopFrameSurface,
+    FALLBACK_POINTER_SIZE, RemoteDesktopCursorState, RemoteDesktopViewState,
+    SharedRemoteDesktopGeometry, fallback_cursor_image, state::RemoteDesktopFrameSurface,
 };
 
 const VIEW_PADDING: f32 = 14.0;
@@ -204,6 +204,7 @@ fn remote_desktop_frame_canvas(
                 // image must not be drawn on top of it.
                 return;
             }
+            let mut painted_cursor = false;
             if cursor_for_paint.visible
                 && let (Some(shape), Some(cursor_image)) = (
                     cursor_for_paint.shape.as_ref(),
@@ -221,11 +222,28 @@ fn remote_desktop_frame_canvas(
                     0,
                     false,
                 );
+                painted_cursor = true;
+            }
+            if !painted_cursor
+                && let Some(cursor_bounds) =
+                    fallback_cursor_bounds(image_bounds, width, height, &cursor_for_paint)
+            {
+                // The guest publishes no cursor (console sessions and servers
+                // without a pointer device hide it), and the platform grab has
+                // already taken the hardware pointer away, so draw our own.
+                let _ = window.paint_image(
+                    cursor_bounds,
+                    cursor_bounds,
+                    Corners::all(px(0.0)),
+                    fallback_cursor_image(),
+                    0,
+                    false,
+                );
             }
         },
     )
     .when(
-        !local_cursor && should_hide_system_cursor(&cursor, cursor_image.is_some()),
+        !local_cursor && (cursor_image.is_some() || (width > 0 && height > 0)),
         |element| element.cursor(CursorStyle::None),
     )
     .size_full()
@@ -315,13 +333,6 @@ fn ratio_per_mille(value: u64, total: u64) -> u64 {
     value.saturating_mul(1_000) / total
 }
 
-fn should_hide_system_cursor(
-    cursor: &RemoteDesktopCursorState,
-    cursor_image_available: bool,
-) -> bool {
-    !cursor.visible || cursor_image_available
-}
-
 fn remote_desktop_viewport_probe(geometry: SharedRemoteDesktopGeometry) -> impl IntoElement {
     canvas(
         move |bounds, window: &mut Window, _cx| {
@@ -343,6 +354,29 @@ fn remote_desktop_viewport_probe(geometry: SharedRemoteDesktopGeometry) -> impl 
     )
     .absolute()
     .inset_0()
+}
+
+fn fallback_cursor_bounds(
+    image_bounds: Bounds<Pixels>,
+    frame_width: u32,
+    frame_height: u32,
+    cursor: &RemoteDesktopCursorState,
+) -> Option<Bounds<Pixels>> {
+    if frame_width == 0 || frame_height == 0 {
+        return None;
+    }
+    let scale_x = f32::from(image_bounds.size.width) / frame_width as f32;
+    let scale_y = f32::from(image_bounds.size.height) / frame_height as f32;
+    Some(Bounds::new(
+        point(
+            image_bounds.origin.x + px(cursor.x as f32 * scale_x),
+            image_bounds.origin.y + px(cursor.y as f32 * scale_y),
+        ),
+        size(
+            px(FALLBACK_POINTER_SIZE.width as f32 * scale_x),
+            px(FALLBACK_POINTER_SIZE.height as f32 * scale_y),
+        ),
+    ))
 }
 
 fn cursor_bounds(

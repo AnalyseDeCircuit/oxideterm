@@ -154,11 +154,11 @@ impl DesktopChrome<'_> {
             });
         });
         // The remote desktop paints the guest cursor itself, so the local one has
-        // to step aside while the pointer is over the framebuffer. Only hide it
-        // when that image is actually available, otherwise the user would be left
-        // without any pointer at all.
-        let hides_system_cursor = (!session.local_cursor() || session.pointer_is_captured())
-            && session.state.cursor_image().is_some();
+        // to step aside while the pointer is over the framebuffer. A guest that
+        // publishes no cursor still gets the fallback arrow, so hiding is safe
+        // once a frame exists at all.
+        let hides_system_cursor = !session.local_cursor()
+            && (session.state.cursor_image().is_some() || session.state.frame_size().is_some());
         let mut desktop = div()
             .id(("remote-desktop-surface", tab_id.0))
             .min_h(px(0.0))

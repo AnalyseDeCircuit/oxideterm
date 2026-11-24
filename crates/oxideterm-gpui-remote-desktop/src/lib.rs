@@ -26,7 +26,8 @@ pub use session::{
     remote_desktop_keyboard_capture, remote_desktop_tab_visible,
 };
 pub use state::{
-    RemoteDesktopCursorState, RemoteDesktopFrameApplyStats, RemoteDesktopFrameSnapshot,
-    RemoteDesktopViewSnapshot, RemoteDesktopViewState,
+    FALLBACK_POINTER_SIZE, RemoteDesktopCursorState, RemoteDesktopFrameApplyStats,
+    RemoteDesktopFrameSnapshot, RemoteDesktopViewSnapshot, RemoteDesktopViewState,
+    fallback_cursor_image,
 };
 pub use view::{remote_desktop_surface, remote_desktop_surface_with_geometry};
