@@ -170,6 +170,8 @@ impl DesktopChrome<'_> {
             .on_hover(cx.listener(|session, hovered: &bool, window, cx| {
                 if *hovered && window.is_window_active() {
                     session.sync_local_file_clipboard(cx);
+                } else if !*hovered {
+                    session.reset_local_pointer();
                 }
             }))
             .child(remote_desktop_surface_with_geometry(

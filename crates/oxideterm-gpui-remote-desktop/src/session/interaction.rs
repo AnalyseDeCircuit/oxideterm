@@ -200,10 +200,32 @@ impl RemoteDesktopSessionEntity {
         relative_delta: Option<Point<Pixels>>,
     ) -> bool {
         if self.state.pointer_mode() == RemoteDesktopPointerMode::Relative {
-            // A relative server keeps owning the position; an uncaptured
-            // pointer must not send motion or the remote cursor drifts.
             if !self.pointer_is_captured() {
-                return false;
+                if !self.state.local_cursor() {
+                    // A relative server keeps owning the position; an uncaptured
+                    // pointer must not send motion or the remote cursor drifts.
+                    return false;
+                }
+                // The hardware pointer is still visible here, so the travel
+                // between two positions already is the delta the server needs.
+                let previous = self.local_pointer_position.replace(position);
+                let Some(previous) = previous else {
+                    return false;
+                };
+                let window_delta = position - previous;
+                if window_delta.x == Pixels::ZERO && window_delta.y == Pixels::ZERO {
+                    return false;
+                }
+                let Some((dx, dy)) = self.geometry.map_window_delta(window_delta) else {
+                    return false;
+                };
+                let (dx, dy) = self.clamp_relative_delta(dx, dy);
+                if dx == 0.0 && dy == 0.0 {
+                    return false;
+                }
+                self.send_request(RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy });
+                self.echo_relative_cursor(dx, dy);
+                return true;
             }
             let Some(delta) = relative_delta else {
                 return false;
@@ -305,6 +327,11 @@ impl RemoteDesktopSessionEntity {
         if self.state.pointer_mode() != RemoteDesktopPointerMode::Relative {
             return false;
         }
+        if self.state.local_cursor() {
+            // The local pointer stays on screen and drives the server through
+            // position deltas, so taking the platform grab would only hide it.
+            return false;
+        }
         let Ok(capture) = window.capture_relative_mouse() else {
             return false;
         };
@@ -326,6 +353,7 @@ impl RemoteDesktopSessionEntity {
     pub(super) fn release_pointer(&mut self) -> bool {
         self.pointer_activation = None;
         self.relative_cursor_estimate = None;
+        self.local_pointer_position = None;
         if self.pointer_capture.take().is_none() {
             return false;
         }

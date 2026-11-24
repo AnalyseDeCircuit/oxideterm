@@ -495,6 +495,10 @@ pub struct RemoteDesktopSessionEntity {
     /// server owns the real position. Echoing with integer state would round
     /// every event and let the painted cursor drift away from the guest one.
     relative_cursor_estimate: Option<(f32, f32)>,
+    /// Last window position seen while the local pointer drives a relative
+    /// server. The server only consumes deltas, so the difference between two
+    /// positions is what it needs to move its cursor.
+    local_pointer_position: Option<Point<Pixels>>,
     render_diagnostics: RemoteDesktopRenderDiagnostics,
     vnc_files: RemoteDesktopVncFileBrowserState,
 }
@@ -587,6 +591,7 @@ impl RemoteDesktopSessionEntity {
             pointer_capture: None,
             pointer_activation: None,
             relative_cursor_estimate: None,
+            local_pointer_position: None,
             render_diagnostics: RemoteDesktopRenderDiagnostics::default(),
             vnc_files: RemoteDesktopVncFileBrowserState::default(),
         }

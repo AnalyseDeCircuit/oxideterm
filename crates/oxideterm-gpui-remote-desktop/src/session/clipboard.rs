@@ -24,6 +24,12 @@ impl RemoteDesktopSessionEntity {
         }
     }
 
+    /// Forgets the position the local pointer was last seen at. The next move
+    /// after re-entering the surface must not produce a jump-sized delta.
+    pub(super) fn reset_local_pointer(&mut self) {
+        self.local_pointer_position = None;
+    }
+
     pub(super) fn sync_local_file_clipboard(&mut self, cx: &App) {
         if self.profile.protocol != RemoteDesktopProtocol::Rdp
             || !self.profile.session_options.clipboard.files
