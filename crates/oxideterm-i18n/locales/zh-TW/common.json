@@ -1421,6 +1421,7 @@
     "fit_current_window": "適應目前視窗",
     "follow_window_size": "跟隨視窗大小",
     "stretch_to_fill": "拉伸填滿視窗",
+    "local_cursor": "使用本機指標",
     "pointer_captured_release": "按 Esc 釋放滑鼠",
     "current_remote_size": "目前遠端尺寸",
     "common_resolutions": "常用解析度",

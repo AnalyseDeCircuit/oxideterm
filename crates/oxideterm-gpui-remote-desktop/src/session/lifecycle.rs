@@ -1001,6 +1001,20 @@ impl RemoteDesktopSessionEntity {
         true
     }
 
+    pub(super) fn local_cursor(&self) -> bool {
+        self.state.local_cursor()
+    }
+
+    /// Switches between the hardware pointer and the cursor image the guest
+    /// sends. The local pointer avoids a round trip per motion event.
+    pub(super) fn set_local_cursor(&mut self, local_cursor: bool, cx: &mut Context<Self>) -> bool {
+        if !self.state.set_local_cursor(local_cursor) {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
     pub(super) fn request_preset_size(
         &mut self,
         size: RemoteDesktopSize,

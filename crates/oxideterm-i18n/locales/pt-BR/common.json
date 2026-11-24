@@ -1421,6 +1421,7 @@
     "fit_current_window": "Ajustar à janela atual",
     "follow_window_size": "Acompanhar tamanho da janela",
     "stretch_to_fill": "Esticar para preencher a janela",
+    "local_cursor": "Usar o ponteiro local",
     "pointer_captured_release": "Pressione Esc para liberar o ponteiro",
     "current_remote_size": "Tamanho remoto atual",
     "common_resolutions": "Resoluções comuns",

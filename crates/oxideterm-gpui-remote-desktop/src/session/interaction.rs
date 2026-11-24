@@ -309,6 +309,7 @@ impl RemoteDesktopSessionEntity {
             return false;
         };
         self.pointer_capture = Some(capture);
+        self.state.set_pointer_captured(true);
         // Seed the edge clamp from the cursor the guest last reported so the
         // very first motion is trimmed against the real position.
         let cursor = self.state.cursor();
@@ -328,6 +329,7 @@ impl RemoteDesktopSessionEntity {
         if self.pointer_capture.take().is_none() {
             return false;
         }
+        self.state.set_pointer_captured(false);
         // The server never saw a release while the window was captured, so
         // report held buttons as released before dropping the grab.
         let pressed = std::mem::take(&mut self.pressed_mouse_buttons);

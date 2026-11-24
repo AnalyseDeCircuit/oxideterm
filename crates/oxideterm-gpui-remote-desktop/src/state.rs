@@ -87,6 +87,8 @@ pub struct RemoteDesktopViewState {
     negotiated_capabilities: Option<NegotiatedCapabilities>,
     pointer_mode: RemoteDesktopPointerMode,
     stretch_to_fill: bool,
+    local_cursor: bool,
+    pointer_captured: bool,
 }
 
 impl PartialEq for RemoteDesktopViewState {
@@ -112,6 +114,8 @@ impl PartialEq for RemoteDesktopViewState {
             && self.negotiated_capabilities == other.negotiated_capabilities
             && self.pointer_mode == other.pointer_mode
             && self.stretch_to_fill == other.stretch_to_fill
+            && self.local_cursor == other.local_cursor
+            && self.pointer_captured == other.pointer_captured
     }
 }
 
@@ -462,6 +466,8 @@ impl RemoteDesktopViewState {
             negotiated_capabilities: None,
             pointer_mode: RemoteDesktopPointerMode::Absolute,
             stretch_to_fill: false,
+            local_cursor: true,
+            pointer_captured: false,
         }
     }
 
@@ -852,6 +858,33 @@ impl RemoteDesktopViewState {
         }
         self.stretch_to_fill = stretch;
         true
+    }
+
+    /// Whether the session keeps the local pointer instead of drawing the
+    /// cursor image the guest sends. The local pointer tracks the hardware
+    /// without a round trip, which is what makes mouse movement feel native.
+    pub fn local_cursor(&self) -> bool {
+        self.local_cursor
+    }
+
+    /// Returns `true` when the value changed so the caller can skip repaints.
+    pub fn set_local_cursor(&mut self, local_cursor: bool) -> bool {
+        if self.local_cursor == local_cursor {
+            return false;
+        }
+        self.local_cursor = local_cursor;
+        true
+    }
+
+    /// Whether the platform is currently holding the pointer for a relative
+    /// server. While captured the hardware pointer cannot be used, so the
+    /// session has to draw its own cursor even if `local_cursor` is on.
+    pub fn pointer_captured(&self) -> bool {
+        self.pointer_captured
+    }
+
+    pub fn set_pointer_captured(&mut self, captured: bool) {
+        self.pointer_captured = captured;
     }
 
     pub fn corrupted_frame(&self) -> Option<CorruptedRemoteDesktopFrame> {

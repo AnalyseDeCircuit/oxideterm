@@ -1421,6 +1421,7 @@
     "fit_current_window": "Adapter à la fenêtre actuelle",
     "follow_window_size": "Suivre la taille de la fenêtre",
     "stretch_to_fill": "Étirer pour remplir la fenêtre",
+    "local_cursor": "Utiliser le pointeur local",
     "pointer_captured_release": "Appuyez sur Échap pour libérer le pointeur",
     "current_remote_size": "Taille distante actuelle",
     "common_resolutions": "Résolutions courantes",

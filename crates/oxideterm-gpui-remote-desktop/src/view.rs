@@ -80,6 +80,9 @@ fn frame_body(
         };
         let cursor = state.cursor().clone();
         let cursor_image = state.cursor_image();
+        // A captured pointer cannot use the hardware cursor, so the session
+        // falls back to the guest cursor image in that case.
+        let local_cursor = state.local_cursor() && !state.pointer_captured();
 
         return div()
             .size_full()
@@ -93,6 +96,7 @@ fn frame_body(
                 cursor_image,
                 geometry,
                 state.stretch_to_fill(),
+                local_cursor,
             ))
             .into_any_element();
     }
@@ -162,6 +166,7 @@ fn remote_desktop_frame_canvas(
     cursor_image: Option<Arc<RenderImage>>,
     geometry: Option<SharedRemoteDesktopGeometry>,
     stretch_to_fill: bool,
+    local_cursor: bool,
 ) -> impl IntoElement {
     let cursor_for_paint = cursor.clone();
     let cursor_image_for_paint = cursor_image.clone();
@@ -194,6 +199,11 @@ fn remote_desktop_frame_canvas(
         move |bounds, image_bounds, window: &mut Window, _cx| {
             window.paint_quad(fill(bounds, rgb(0x000000)));
             paint_remote_desktop_surface(window, image_bounds, &surface);
+            if local_cursor {
+                // The session keeps the hardware pointer, so the guest cursor
+                // image must not be drawn on top of it.
+                return;
+            }
             if cursor_for_paint.visible
                 && let (Some(shape), Some(cursor_image)) = (
                     cursor_for_paint.shape.as_ref(),
@@ -215,7 +225,7 @@ fn remote_desktop_frame_canvas(
         },
     )
     .when(
-        should_hide_system_cursor(&cursor, cursor_image.is_some()),
+        !local_cursor && should_hide_system_cursor(&cursor, cursor_image.is_some()),
         |element| element.cursor(CursorStyle::None),
     )
     .size_full()

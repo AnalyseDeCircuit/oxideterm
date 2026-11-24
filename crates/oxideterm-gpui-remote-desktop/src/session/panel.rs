@@ -157,7 +157,8 @@ impl DesktopChrome<'_> {
         // to step aside while the pointer is over the framebuffer. Only hide it
         // when that image is actually available, otherwise the user would be left
         // without any pointer at all.
-        let hides_system_cursor = session.state.cursor_image().is_some();
+        let hides_system_cursor = (!session.local_cursor() || session.pointer_is_captured())
+            && session.state.cursor_image().is_some();
         let mut desktop = div()
             .id(("remote-desktop-surface", tab_id.0))
             .min_h(px(0.0))
@@ -455,7 +456,7 @@ impl DesktopChrome<'_> {
         let follow_window_size = session.follow_window_size && !disabled;
         let current_size = snapshot.size;
         let viewport = window.viewport_size();
-        let actionable_or_value_count = 3 + REMOTE_DESKTOP_COMMON_RESOLUTIONS.len();
+        let actionable_or_value_count = 4 + REMOTE_DESKTOP_COMMON_RESOLUTIONS.len();
         let menu_label_count = 2;
         let menu_separator_count = 2.0;
         let menu_height = context_menu_item_height_estimate(self.tokens)
@@ -479,6 +480,7 @@ impl DesktopChrome<'_> {
             disabled,
         );
         let stretch_to_fill = session.stretch_to_fill();
+        let local_cursor = session.local_cursor();
         let mut menu = context_menu_event_boundary(
             dropdown_menu_content(self.tokens).w(px(REMOTE_DESKTOP_RESIZE_MENU_WIDTH)),
         )
@@ -511,6 +513,23 @@ impl DesktopChrome<'_> {
             oxideterm_gpui_ui::context_menu::ContextMenuActionableStyle::default(),
             cx.listener(move |this, _event, _window, cx| {
                 if this.set_stretch_to_fill(!stretch_to_fill, cx) {
+                    cx.notify();
+                }
+            }),
+        ))
+        .child(menu_action(
+            dropdown_menu_item(
+                self.tokens,
+                self.i18n.t("remote_desktop.local_cursor"),
+                DropdownMenuItemKind::Checkbox(local_cursor),
+                false,
+                false,
+            ),
+            false,
+            false,
+            oxideterm_gpui_ui::context_menu::ContextMenuActionableStyle::default(),
+            cx.listener(move |this, _event, _window, cx| {
+                if this.set_local_cursor(!local_cursor, cx) {
                     cx.notify();
                 }
             }),
