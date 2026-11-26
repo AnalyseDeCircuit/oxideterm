@@ -1,3 +1,11 @@
+# SPICE 集成验收日志（issue #788）
+
+> 本文件是执行日志：按时间记录每个阶段做了什么、用什么命令验证、得到什么结果。
+> 计划与各项验收状态以 [`docs/spice-integration-plan.md`](spice-integration-plan.md) 为准。
+> 下面的 §0–§8 是 2026-11-19 的早期方案草稿，保留作历史参考，不要照着它执行。
+
+---
+
 # OxideTerm SPICE 集成实施方案（issue #788 / 草稿 PR #600）
 
 > 目标：把「OxideSpice helper + 分支 `feat/spice-integration-v2`」对齐到当前主线并完成真实桌面验收，最终合入上游。
@@ -384,7 +392,7 @@ OxideSpice: oxide-spice-helper.exe --stdio
 
 OxideSpice 当日发了 0.1.2，发布说明正是 "Fixed QEMU SPICE sessions disconnecting when the server sent a notification"。已：
 
-- scripts/release/oxide_spice_helper_release.json 升到  .1.2 / 0.1.2，六个平台 sha256 全部更新；
+- scripts/release/oxide_spice_helper_release.json 升到 .1.2 / 0.1.2，六个平台 sha256 全部更新；
 - etch_oxide_spice_helper.py --target x86_64-pc-windows-msvc 重新拉取并完成 sha256 + minisign 校验；
 - 复测：v0.1.2 助手能稳定连接 QEMU 8.2（不再断开），能力集与 0.1.1 一致，\equiredCapabilities\ 无需调整。
 
@@ -503,3 +511,29 @@ issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕�
 - 本客户端：连接后分辨率菜单显示「当前远端尺寸 1400 × 1346」，与 guest `xrandr` 实际值一致；勾选「跟随窗口大小」后拖动窗口，guest 分辨率随窗口变化（窗口 1600x1000 → 1700x1346；1000x700 → 800x896）。说明 `Resize` → `HelperRequest::MonitorLayout` → `VD_AGENT_MONITORS_CONFIG` → guest `xrandr` 的整条链路可用，此前的失败是 guest 上报的 monitor 列表无效导致请求根本没发出去。
 
 复现脚本：`E:\workspace\tools\restart-noble-virtio.sh`（virtio-vga + 5933 + ssh 2225）、`E:\workspace\tools\noble-check2.sh`（会话与 xrandr 检查）、`E:\workspace\tools\rv-noble-test.sh`（参考客户端 resize 对照）、`E:\workspace\tools\probe-layout-5933.py`（桥接直接发 layout）。
+
+---
+
+## 16. 2026-11-26 按 issue 清单逐项复核（第 1 轮）
+
+环境：WSL 重启后 `/tmp` 已清空，用 `E:\workspace\tools\rebuild-spice-guest.sh` 重建 guest（QEMU 8.2.2，`-device virtio-vga`，SPICE 5932，ssh 2224）。cloud-init 仍在装桌面，复核时 guest 处于 tty1 登录界面。
+
+复核命令与结果：
+
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| 主线同步度 | `git rev-list --count HEAD..upstream/main` / `--is-ancestor 941190ce HEAD` | 落后 26 个提交；已合并的基线 `941190ce` 在祖先链上 |
+| 中立层单测 | `cargo test -p oxideterm-remote-desktop --lib` | 52 passed |
+| 适配层单测 | `cargo test -p oxideterm-spice --lib` | 12 passed |
+| 会话层单测 | `cargo test -p oxideterm-gpui-remote-desktop --lib` | 60 passed |
+| 文案完整性 | `python scripts/quality/audit_i18n.py` | 缺失键 0、占位符不匹配 0 |
+| 连接 + 首帧 + 键盘 | `python scripts/spice-dev/verify_e2e.py 5932` | `connected=true`，首帧 720×400 非空；键入 `abc`+Enter 后收到**不同**帧（`changed=true`） |
+
+键盘证据（guest 控制台 `screendump`）：`spice-guest login: abc` → `Password:` → `Login incorrect` → 新的登录提示，说明 `Key` 请求确实送达 guest 并被 tty 消费。
+
+新增/移动文件：
+
+- `scripts/spice-dev/verify_e2e.py`：仓库内的端到端探针（连接 → 抓首帧 → 发按键 → 抓变化帧），默认使用 `target/debug/oxideterm-spice-helper.exe`，真实 helper 通过 `OXIDETERM_SPICE_HELPER` 指定。
+- 计划文档迁到 `docs/spice-integration-plan.md`，根目录旧文件改名为本日志（并清掉了文件里的 1 个 NUL 字节，之前导致 `rg` 把它当二进制）。
+
+本轮未复核（需要桌面 guest 或非 Windows 平台）：鼠标绝对/相对定位、捕获与释放、多显示器、HiDPI、音频、文件传输、RDP/VNC 回归。
