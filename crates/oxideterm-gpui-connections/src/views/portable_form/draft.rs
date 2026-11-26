@@ -471,7 +471,7 @@ impl PortableConnectionDraft {
                         proxy: upstream!(f),
                     },
                 ),
-                Rdp | Vnc => {
+                Rdp | Vnc | Spice => {
                     if f.transport == Rdp
                         && (f.username.trim().is_empty()
                             || (!f.empty_password
@@ -483,10 +483,10 @@ impl PortableConnectionDraft {
                     (
                         f.remote_desktop_profile_id.clone(),
                         PortableProtocolDraft::RemoteDesktop {
-                            protocol: if f.transport == Rdp {
-                                oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp
-                            } else {
-                                oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc
+                            protocol: match f.transport {
+                                Rdp => oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp,
+                                Vnc => oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc,
+                                _ => oxideterm_remote_desktop::RemoteDesktopProtocol::Spice,
                             },
                             host: required(&f.host)?,
                             port: port(&f.port)?,

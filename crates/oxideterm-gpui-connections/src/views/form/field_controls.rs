@@ -3635,6 +3635,7 @@ impl ConnectionFormView {
                                         protocol.provider_id()
                                     ),
                                     &protocol.provider_id().to_uppercase(),
+                                    cx,
                                 )
                             },
                             if available {
