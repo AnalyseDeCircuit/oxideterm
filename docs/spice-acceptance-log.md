@@ -549,3 +549,32 @@ issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕�
 | helper 异常退出处理 | `Stop-Process oxideterm-spice-helper` | 应用立即显示 `Remote desktop disconnected — Helper exited with code -1`，而不是继续显示冻结画面 |
 
 **发现的问题（本仓 UI，待修）**：断线时右下角「发现新版本 v2.4.0 → v2.4.1」提示浮层会盖住远程桌面页脚的「重新连接 / 断开连接」按钮，导致用户无法点击重连。浮层来自 `crates/oxideterm-gpui-ui/src/toaster.rs:6` 的 `toaster()`（`absolute().right_0().bottom_0()`），与页脚同一角落。属于主线既有布局行为，但会直接影响本功能的恢复路径，建议在页脚宽度内避让或把更新提示上移。
+
+---
+
+## 17. 2026-11-26 第二次同步主线（116 个提交）
+
+`upstream/main` 已从 `8b39bc29` 前进到 `ae6827e0`（116 个提交，1343 个文件），期间主线做了大改造：`crates/gpui-ce` 全量改名为 `crates/gpui-pre`，新增 `oxideterm-gpui-shell` / `oxideterm-gpui-web`，多 crate 支持 wasm32，表单与抽屉结构重排。
+
+合并方式：`git merge --no-ff upstream/main`，本次只有 **4 个内容冲突**（旧分支当年是 33 个），因为 git 的重命名检测把我们对 `gpui-ce` 的补丁自动带到了 `gpui-pre` 下（已验证 `crates/gpui-pre/gpui_windows/src/{events,window}.rs` 中仍含 `relative_mouse_anchor` / `relative_mouse_previous_position`）。
+
+冲突处理：
+
+| 文件 | 处理 |
+|---|---|
+| `crates/oxideterm-gpui-connections/src/views/form/composer.rs` | 采用上游新的 `enum ProtocolEntry` 分组结构，并把 `Spice` 加进「远程桌面」分组 |
+| `crates/oxideterm-gpui-connections/src/views/form/field_controls.rs` | 采用上游抽屉布局（`.when(active_drawer.is_none(), ...)`），保留 `RemoteDesktopProtocol::Spice => true` 分支；`plugin_requirement_message` 补上新的 `cx` 参数；第二处风格冲突取上游的 `form_hairline()` |
+| `crates/oxideterm-gpui-connections/src/views/form/form_modal.rs` | 取上游：`root_label` 回到 `&str`（上游已重排分类导航，我们的 `Vec<CategoryNavItem>` 方案被取代） |
+| `crates/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs` | 保留我们侧：`password` + `password_available` 双参数（上游只有 `password_available = self.password.is_some()`，不传凭据） |
+
+合并后修掉的两处连带编译错误：
+
+- `crates/oxideterm-gpui-connections/src/views/portable_form/draft.rs` 的 `match f.transport` 需要覆盖新增的 `ConnectionTransport::Spice`，改为 `Rdp | Vnc | Spice` 并用 `match` 产出对应 `RemoteDesktopProtocol`。
+
+验证：
+
+- `cargo check -p oxideterm-gpui-connections -p oxideterm-gpui-remote-desktop -p oxideterm-gpui-app --all-targets`：通过。
+- `cargo test -p oxideterm-remote-desktop -p oxideterm-spice -p oxideterm-gpui-remote-desktop --lib`：52 + 12 + 60 全绿。
+- `cargo check --workspace --all-targets`：只剩一处**上游自带**的 Windows 测试编译错误 —— `crates/gpui-pre/gpui/tests/cached_line_paint.rs:311` 引用 `MonochromeSprite::pad`，而该结构体字段已改为 `enhance_glyph_edges`；该文件与 `upstream/main` 逐字节相同（`git diff upstream/main -- <file>` 为空），因此是主线自身在 Windows 上的既有破损，不是本次合并引入。
+
+合并提交：`35cf2f9d chore(merge): sync with upstream/main (ae6827e0)`。

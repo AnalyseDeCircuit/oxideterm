@@ -4,14 +4,14 @@
 执行记录与逐次实测结果追加到 `docs/spice-acceptance-log.md`；本文件只保留计划与状态，避免两处维护同一份内容。
 
 - 分支：`feat/spice-integration`（由草稿分支 `feat/spice-integration-v2` @ `03905db6` 与主线 `941190ce` merge 而来，merge 提交 `a8790f8f`）
-- 相对 `upstream/main`（`8b39bc29`）：落后 26 个提交，领先 45 个提交
+- 相对 `upstream/main`（`ae6827e0`）：已于 2026-11-26 二次同步（合并提交 `35cf2f9d`），领先 48 个提交
 - 工作区：Windows 11 + WSL2（QEMU 8.2.2）
 
 ## 0. 总览
 
 | # | issue 清单项 | 状态 | 一句话结论 |
 |---|---|---|---|
-| 1 | 同步主线，恢复三平台构建 | 🟡 部分 | 已合并 `941190ce` 且 Windows 全 workspace 编译通过；主线已前进 26 个提交，macOS/Linux 未在本机构建 |
+| 1 | 同步主线，恢复三平台构建 | 🟡 部分 | 已同步到 `ae6827e0`（116 个提交、4 处冲突已解），Windows 编译与单测通过；macOS/Linux 仍待 CI |
 | 2 | 真实连接与基础输入的可复现场景 | 🟢 基本完成 | QEMU + Debian guest 可一键重建，首帧像素级一致、键盘与鼠标均已验证 |
 | 3 | 鼠标捕获、显示布局、重连与关闭清理 | 🟡 部分 | 捕获/释放/重连/关标签清理/动态分辨率已验证；多显示器与 HiDPI 未验证 |
 | 4 | 剪贴板、音频、文件传输及重定向 | 🟡 部分 | 文本剪贴板双向可用；音频、文件传输、USB/智能卡重定向未接线 |
@@ -32,12 +32,13 @@ cargo check --workspace --all-targets              # Windows 本机
 **当前状态**：🟡 部分
 
 - 已把主线 `941190ce` 合入（merge 提交 `a8790f8f`），33 处冲突按「vendored GPUI / 构建与打包 / 项目代码 / modify-delete / 移动文件」五桶处理完毕。
-- 2026-11-20 起在 Windows 上 `cargo check --workspace --all-targets` 通过，相关单测全绿。
-- **缺口 1**：主线已前进 26 个提交（`8b39bc29`），需要在合 PR 前再同步一次。
-- **缺口 2**：macOS / Linux 只做了静态审查。`gpui_linux` 的两个后端在 Windows 上被 target-gate，无法编译；需要推送分支让 CI 出结论。
-- **缺口 3**：主线已把远程桌面引擎改为“内存市场插件提供”，安装包不再内置 helper（`scripts/tests/test_package_native.py::test_remote_desktop_helpers_are_not_bundled`）。三平台“构建”因此拆成两件事：本仓 workspace 编译 + 插件仓库的 helper 打包流水线。
+- 2026-11-26 二次同步：`upstream/main` 前进到 `ae6827e0`（116 个提交、1343 个文件，`gpui-ce` 整体改名为 `gpui-pre`），合并提交 `35cf2f9d`；本次只有 4 个内容冲突（重命名检测把 GPUI 补丁自动带到 `crates/gpui-pre/`，已验证 `relative_mouse_anchor` 仍在）。
+- Windows：`cargo check -p oxideterm-gpui-connections -p oxideterm-gpui-remote-desktop -p oxideterm-gpui-app --all-targets` 通过；`oxideterm-remote-desktop` / `oxideterm-spice` / `oxideterm-gpui-remote-desktop` 单测 52 + 12 + 60 全绿。
+- **缺口 0（上游自带）**：`cargo check --workspace --all-targets` 仍会在 `crates/gpui-pre/gpui/tests/cached_line_paint.rs:311` 失败（引用已改名的 `MonochromeSprite::pad`）；该文件与 `upstream/main` 逐字节相同，属主线自身在 Windows 的既有破损。
+- **缺口 1**：macOS / Linux 只做了静态审查。`gpui_linux` 的两个后端在 Windows 上被 target-gate，无法编译；需要推送分支让 CI 出结论。
+- **缺口 2**：主线已把远程桌面引擎改为“内存市场插件提供”，安装包不再内置 helper（`scripts/tests/test_package_native.py::test_remote_desktop_helpers_are_not_bundled`）。三平台“构建”因此拆成两件事：本仓 workspace 编译 + 插件仓库的 helper 打包流水线。
 
-**下一步**：再同步一次主线 → 推分支开 PR 让 CI 跑三平台 → 在 `oxideterm-plugins` 侧建 SPICE 插件的三平台构建。
+**下一步**：推分支开 PR 让 CI 跑三平台 → 在 `oxideterm-plugins` 侧建 SPICE 插件的三平台构建。
 
 ## 2. 建立真实 SPICE 连接与基础输入的可复现场景
 
