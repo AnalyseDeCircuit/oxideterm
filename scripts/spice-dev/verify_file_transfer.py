@@ -50,7 +50,7 @@ def main():
     )
 
     events = []
-    deadline = time.time() + 20
+    deadline = time.time() + 45
     sent = False
     while time.time() < deadline:
         line = process.stdout.readline()

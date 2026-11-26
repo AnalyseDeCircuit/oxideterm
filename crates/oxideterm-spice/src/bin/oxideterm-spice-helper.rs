@@ -117,7 +117,24 @@ fn run() -> Result<(), String> {
 
     while let Ok(Some(request)) = read_request_line(&mut reader) {
         let close = matches!(request, RemoteDesktopHelperRequest::Close);
-        for translated in map_request(&adapter, request) {
+        let debug = std::env::var_os("OXIDETERM_SPICE_DEBUG").is_some();
+        let label = format!("{request:?}");
+        let translated = map_request(&adapter, request);
+        if debug {
+            let summary: Vec<String> = translated
+                .iter()
+                .map(|request| {
+                    let debug = format!("{request:?}");
+                    debug[..debug.len().min(48)].to_string()
+                })
+                .collect();
+            eprintln!(
+                "[spice-bridge] request {} -> [{}]",
+                &label[..label.len().min(80)],
+                summary.join(", ")
+            );
+        }
+        for translated in translated {
             if request_tx.send(translated).is_err() {
                 break;
             }
