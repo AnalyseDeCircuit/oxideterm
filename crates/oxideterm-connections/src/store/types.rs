@@ -209,6 +209,21 @@ impl ConnectionTerminalSessionLogPolicy {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectionTerminalBellPolicy {
+    #[default]
+    Inherit,
+    Silent,
+    TabHighlight,
+}
+
+impl ConnectionTerminalBellPolicy {
+    fn is_inherit(&self) -> bool {
+        *self == Self::Inherit
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionTerminalOptions {
@@ -227,6 +242,11 @@ pub struct ConnectionTerminalOptions {
         skip_serializing_if = "ConnectionTerminalSessionLogPolicy::is_inherit"
     )]
     pub session_log_policy: ConnectionTerminalSessionLogPolicy,
+    #[serde(
+        default,
+        skip_serializing_if = "ConnectionTerminalBellPolicy::is_inherit"
+    )]
+    pub bell_policy: ConnectionTerminalBellPolicy,
 }
 
 impl ConnectionTerminalOptions {
@@ -237,11 +257,14 @@ impl ConnectionTerminalOptions {
             && self.semantic_scheme.is_none()
             && self.highlight_rule_set.is_none()
             && self.session_log_policy == ConnectionTerminalSessionLogPolicy::Inherit
+            && self.bell_policy == ConnectionTerminalBellPolicy::Inherit
     }
 }
 
 pub const DEFAULT_X11_UNTRUSTED_TIMEOUT_SECONDS: u32 = 20 * 60;
 pub const DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS: u64 = 30;
+pub const DEFAULT_SSH_KEEP_ALIVE_INTERVAL_SECONDS: u32 = 30;
+pub const DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX: u32 = 3;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -348,6 +371,9 @@ pub struct ConnectionOptions {
     pub connect_timeout_seconds: Option<u64>,
     #[serde(default)]
     pub keep_alive_interval: u32,
+    /// Overrides the maximum missed keepalive probes before disconnecting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_alive_count_max: Option<u32>,
     #[serde(default)]
     pub compression: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -416,6 +442,35 @@ impl ConnectionOptions {
         self.connect_timeout_seconds
             .filter(|seconds| *seconds > 0)
             .unwrap_or(DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS)
+    }
+
+    pub fn effective_keep_alive_interval_seconds(&self) -> u32 {
+        if self.keep_alive_interval > 0 {
+            self.keep_alive_interval
+        } else {
+            DEFAULT_SSH_KEEP_ALIVE_INTERVAL_SECONDS
+        }
+    }
+
+    pub fn effective_keep_alive_count_max(&self) -> u32 {
+        self.keep_alive_count_max
+            .filter(|count| *count > 0)
+            .unwrap_or(DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX)
+    }
+
+    /// Resolves effective SSH algorithm preferences, translating the legacy
+    /// `compression` flag into a delayed-compression offer only when the
+    /// explicit compression algorithm list is unset.
+    pub fn effective_ssh_algorithms(&self) -> SshAlgorithmPreferences {
+        let mut algorithms = self.ssh_algorithms.clone();
+        if algorithms.compression.is_empty() && self.compression {
+            algorithms.compression = vec![
+                "zlib@openssh.com".to_string(),
+                "zlib".to_string(),
+                "none".to_string(),
+            ];
+        }
+        algorithms
     }
 }
 
@@ -1801,6 +1856,9 @@ pub struct RemoteDesktopProfile {
     /// Stable protected-store reference; the credential value is never serialized here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_ref: Option<String>,
+    /// An explicit empty password travels with the profile even when credential sync is disabled.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub empty_password: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub read_only: bool,
     #[serde(default)]
@@ -2150,6 +2208,10 @@ fn default_remote_desktop_proxy() -> SavedUpstreamProxyPolicy {
 }
 
 impl RemoteDesktopProfile {
+    pub fn has_configured_password(&self) -> bool {
+        self.empty_password || self.credential_ref.is_some()
+    }
+
     pub fn new(
         name: impl Into<String>,
         protocol: RemoteDesktopProtocol,
@@ -2173,6 +2235,7 @@ impl RemoteDesktopProfile {
             ssh_gateway_connection_id: None,
             upstream_proxy: SavedUpstreamProxyPolicy::Direct,
             credential_ref: None,
+            empty_password: false,
             read_only: false,
             session_options: RemoteDesktopSessionOptions::default(),
             pre_connect_command: None,
@@ -2255,6 +2318,8 @@ pub struct SaveConnectionRequest {
     pub icon: Option<String>,
     pub tags: Vec<String>,
     pub connect_timeout_seconds: u64,
+    pub keep_alive_interval_seconds: u32,
+    pub keep_alive_count_max: u32,
     pub agent_forwarding: bool,
     pub identity_agent: Option<String>,
     pub agent_forwarding_socket: Option<String>,

@@ -1,8 +1,13 @@
+#[cfg(not(target_family = "wasm"))]
+use super::ConnectionsViewBindings;
+use super::algorithms::{FormAlgorithmCapabilities, SshAlgorithmEditor};
+use crate::form_state::restore_saved_password_placeholder_if_empty;
+use crate::icons::{DISTRO_ICONS, SESSION_ICON_CHOICES, SessionIcon, session_icon_from_id};
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, ClipboardItem, Context, Corner, Entity, KeyDownEvent,
-    MouseButton, MouseMoveEvent, ParentElement, PathPromptOptions, Render, Rgba, ScrollHandle,
-    SharedString, Styled, Subscription, Timer, Window, anchored, deferred, div, point, prelude::*,
-    px, rgb, rgba,
+    AnchoredPositionMode, AnyElement, App, ClipboardItem, Context, Corner, Div, Entity,
+    KeyDownEvent, MouseButton, MouseMoveEvent, ParentElement, Render, Rgba, ScrollHandle,
+    SharedString, Styled, Subscription, Window, anchored, deferred, div, point, prelude::*, px,
+    rgb, rgba,
 };
 use zeroize::Zeroize;
 
@@ -28,20 +33,15 @@ use crate::{
         select_current_connection_field, text_from_keystroke,
         toggle_connection_secret_field_visibility, toggle_remote_desktop_feature,
     },
-    launch::SshConnectionIntent,
 };
 
 use super::{
-    ConnectionImeFrame, ConnectionsDispatch, ConnectionsEnvironment, ConnectionsInput,
-    ConnectionsViewBindings, ConnectionsWindowRequest, algorithms::SshAlgorithmEditor,
-    connection_text_input,
+    ConnectionImeFrame, ConnectionsEnvironment, ConnectionsInput, FormAction, FormDispatch,
+    form_text_input,
 };
-use crate::icons::{DISTRO_ICONS, SESSION_ICON_CHOICES, SessionIcon, session_icon_from_id};
-use crate::{
-    configuration::restore_saved_password_placeholder_if_empty, entity::ConnectionFlowEntity,
-};
-use gpui::Div;
-use oxideterm_connections::{
+#[cfg(not(target_family = "wasm"))]
+use crate::entity::ConnectionFlowEntity;
+use crate::form_model::{
     ConnectionTerminalBackspaceSequence, ConnectionTerminalDeleteSequence,
     ConnectionTerminalEncoding, ConnectionX11ForwardingMode, MoshIpFamily, MoshPredictionMode,
     SavedUpstreamProxyProtocol, StandaloneSftpTransferMode,
@@ -52,19 +52,21 @@ use oxideterm_gpui_settings_view::{
 use oxideterm_gpui_ui::icons::LucideIcon;
 use oxideterm_gpui_ui::select::BrowserFocusOrigin;
 use oxideterm_gpui_ui::{
-    ButtonTone, CheckboxOptions, TextInputView, button,
+    ButtonTone, SwitchOptions, TextInputView, button,
     button::{
         ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, IconButtonOptions,
         ToolbarButtonOptions,
     },
-    checkbox, checkbox_with, form_field,
+    checkbox, form_field,
     modal::{dismissible_dialog_backdrop, popover_backdrop},
-    modal_body, modal_container, modal_footer, modal_header, segmented_tab, segmented_tabs,
+    modal_container, modal_footer, segmented_tab, segmented_tabs,
     select::{
         SelectAnchorId, select_option, select_option_action, select_overlay_popup_with_max_height,
     },
+    switch_with,
     text_input::{
-        text_caret, text_input_value_segments, text_input_value_segments_with_marked_range,
+        TextInputContentAlign, text_caret, text_input_value_segments,
+        text_input_value_segments_with_marked_range, text_input_with_viewport_and_content_align,
     },
 };
 use oxideterm_remote_desktop::{
@@ -74,7 +76,14 @@ use oxideterm_remote_desktop::{
 use oxideterm_settings_model::{settings_multiline_line_ranges, settings_multiline_line_selection};
 // Keep the modal, proxy-chain, and field-control implementations in explicit
 // submodules so their dependencies and visibility remain locally auditable.
+#[cfg(not(target_family = "wasm"))]
 mod ble_fields;
+#[cfg(target_family = "wasm")]
+mod ble_portable;
+#[cfg(not(target_family = "wasm"))]
+mod desktop;
+mod owner;
+pub(super) use owner::FormOwner;
 mod composer;
 mod field_controls;
 mod form_modal;
@@ -84,9 +93,8 @@ mod standalone_sftp_modal;
 mod tunnel;
 pub use tunnel::{TunnelFormEnvironment, TunnelKind};
 
-use field_controls::{AuthSelectorContext, ConnectionFormSection, serial_port_display_label};
+use field_controls::{AuthSelectorContext, serial_port_display_label};
 
-const TAURI_EDIT_MODAL_WIDTH: f32 = 500.0; // Tauri sm:max-w-[500px]
 const TAURI_EDIT_COLOR_FALLBACK: u32 = 0x22d3ee;
 const TAURI_EDIT_COLOR_FALLBACK_TEXT: &str = "#22d3ee";
 const TAURI_PROMPT_FEEDBACK_ALPHA: u32 = 0x1a;
@@ -94,19 +102,10 @@ const TAURI_PROMPT_FEEDBACK_BORDER_ALPHA: u32 = 0x80;
 const SECRET_VISIBILITY_BUTTON_SIZE: f32 = 28.0;
 const SECRET_VISIBILITY_BUTTON_OFFSET: f32 = 4.0;
 const SECRET_VISIBILITY_ICON_SIZE: f32 = 16.0;
-const TAURI_JUMP_MODAL_WIDTH: f32 = 425.0; // Tauri sm:max-w-[425px]
-const TAURI_PROXY_CHAIN_MAX_HEIGHT: f32 = 250.0; // Tauri max-h-[250px]
-const TAURI_PROXY_CHAIN_SECTION_PADDING: f32 = 16.0; // Tauri p-4
-const TAURI_PROXY_CHAIN_HEADER_MARGIN: f32 = 16.0; // Tauri mb-4
-const TAURI_PROXY_CHAIN_NODE_SIZE: f32 = 32.0; // Tauri w-8 h-8
-const TAURI_PROXY_CHAIN_LINE_WIDTH: f32 = 32.0; // Tauri w-8
-const TAURI_PROXY_CHAIN_CONNECTOR_THICKNESS: f32 = 2.0; // Tauri w-0.5 h-0.5
-const TAURI_PROXY_CHAIN_CARD_PADDING: f32 = 12.0; // Tauri p-3
-const TAURI_SERIAL_GRID_GAP: f32 = 16.0; // Tauri serial grid gap-4
+const JUMP_STUDIO_MODAL_WIDTH: f32 = 560.0;
+const JUMP_STUDIO_MAX_HEIGHT: f32 = 620.0;
+const PROXY_CHAIN_LIST_MAX_HEIGHT: f32 = 260.0;
 pub const NEW_CONNECTION_TYPE_SIDEBAR_WIDTH: f32 = 160.0;
-use super::algorithms::{SSH_ALGORITHM_CATEGORY_COLUMN_WIDTH, SSH_ALGORITHM_DETAIL_COLUMN_WIDTH};
-const NEW_CONNECTION_MODAL_VIEWPORT_MARGIN: f32 = 32.0;
-const CONNECTION_TERMINAL_CONTROL_MIN_WIDTH: f32 = 220.0;
 const CONNECTION_ICON_COLOR_CONTROL_MIN_WIDTH: f32 = 220.0;
 
 // Persistence enums stay independent from the settings crate while sharing user-facing labels.
@@ -151,10 +150,9 @@ enum ConnectionButtonAction {
     SaveAndConnect,
 }
 
-use oxideterm_connections::{ConnectionInfo, ManagedSshKeyInfo};
+use crate::form_model::{ConnectionInfo, ManagedSshKeyInfo};
+use crate::form_model::{NodeId, ShellInfo};
 use oxideterm_i18n::I18n;
-use oxideterm_ssh::NodeId;
-use oxideterm_terminal::ShellInfo;
 use oxideterm_theme::ThemeTokens;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -165,12 +163,13 @@ pub struct FormPluginType {
     pub icon: String,
 }
 
+#[derive(Clone)]
 pub struct FormTotpCredential {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ConnectionFormEnvironment {
     pub connections: Vec<ConnectionInfo>,
     pub groups: Vec<String>,
@@ -191,6 +190,7 @@ pub struct ConnectionFormEnvironment {
 }
 
 impl ConnectionFormEnvironment {
+    #[cfg(not(target_family = "wasm"))]
     pub fn from_store(
         store: &oxideterm_connections::ConnectionStore,
         settings: &oxideterm_settings::PersistedSettings,
@@ -223,22 +223,27 @@ pub(super) enum FormMount {
 
 pub(super) struct ConnectionFormView {
     mount: FormMount,
-    flow: Entity<ConnectionFlowEntity>,
+    capabilities: Rc<FormAlgorithmCapabilities>,
+    flow: FormOwner,
     _flow_changed: Subscription,
     tokens: ThemeTokens,
     i18n: I18n,
     theme: super::ConnectionsEnvironmentSource,
-    environment_source: Rc<dyn Fn(&App) -> Option<ConnectionFormEnvironment>>,
-    environment: ConnectionFormEnvironment,
-    runtime: tokio::runtime::Handle,
+    environment_source: Rc<dyn Fn(&App) -> Option<Rc<ConnectionFormEnvironment>>>,
+    environment: Rc<ConnectionFormEnvironment>,
+    #[cfg(not(target_family = "wasm"))]
+    runtime: Option<tokio::runtime::Handle>,
     ime: super::ConnectionImeSource,
-    dispatch: ConnectionsDispatch,
+    dispatch: FormDispatch,
     selectable_text: Rc<dyn Fn(&str, (&str, &str), String, u32, &mut App) -> AnyElement>,
+    pick_path: Rc<dyn Fn(NewConnectionField, &I18n, &mut App)>,
+    serial_ports: Rc<dyn Fn() -> Result<Vec<crate::form_model::SerialPortInfo>, String>>,
     scroll_handles: RefCell<HashMap<String, ScrollHandle>>,
     user_motion: oxideterm_gpui_ui::motion::UserSegmentedControlMotionState,
 }
 
 impl ConnectionFormView {
+    #[cfg(not(target_family = "wasm"))]
     pub(super) fn new(
         flow: Entity<ConnectionFlowEntity>,
         bindings: &ConnectionsViewBindings,
@@ -250,33 +255,78 @@ impl ConnectionFormView {
         let flow_changed = cx.observe(&flow, |_, _, cx| cx.notify());
         Self {
             mount,
-            flow,
+            capabilities: Rc::new(FormAlgorithmCapabilities::desktop()),
+            pick_path: Rc::new({
+                let flow = flow.clone();
+                move |field, i18n, cx| desktop::pick_path(&flow, field, i18n, cx)
+            }),
+            serial_ports: Rc::new(desktop::serial_ports),
+            flow: FormOwner::Desktop(flow),
             _flow_changed: flow_changed,
             tokens: theme.tokens,
             i18n: theme.i18n.clone(),
             theme: bindings.environment.clone(),
-            environment_source: bindings.form_environment.clone(),
-            environment: ConnectionFormEnvironment::default(),
-            runtime,
+            environment_source: {
+                let source = bindings.form_environment.clone();
+                Rc::new(move |cx| source(cx).map(Rc::new))
+            },
+            environment: Default::default(),
+            runtime: Some(runtime),
             ime: bindings.ime.clone(),
-            dispatch: bindings.dispatch.clone(),
+            dispatch: super::desktop::form_dispatch(&bindings.dispatch),
             selectable_text: bindings.form_selectable_text.clone(),
             scroll_handles: RefCell::new(HashMap::new()),
             user_motion: Default::default(),
         }
     }
 
-    fn request(
-        &self,
-        request: ConnectionsWindowRequest,
-        window: Option<&mut Window>,
-        cx: &mut App,
-    ) {
+    pub(super) fn portable(
+        state: Entity<ConnectionFormState>,
+        anchors: crate::form_entity::ConnectionSelectAnchorStore,
+        mount: FormMount,
+        theme: ConnectionsEnvironment,
+        theme_source: super::ConnectionsEnvironmentSource,
+        environment: Rc<RefCell<Rc<ConnectionFormEnvironment>>>,
+        capabilities: Rc<FormAlgorithmCapabilities>,
+        serial_ports: Vec<crate::form_model::SerialPortInfo>,
+        ime: super::ConnectionImeSource,
+        dispatch: FormDispatch,
+        picker: Rc<dyn Fn(NewConnectionField, &I18n, &mut App)>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let changed = cx.observe(&state, |_, _, cx| cx.notify());
+        let tokens = theme.tokens;
+        let i18n = theme.i18n.clone();
+        Self {
+            mount,
+            flow: FormOwner::Portable(state, anchors),
+            _flow_changed: changed,
+            tokens,
+            i18n,
+            capabilities,
+            theme: theme_source,
+            environment_source: Rc::new(move |_| Some(environment.borrow().clone())),
+            environment: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            runtime: None,
+            ime,
+            dispatch,
+            pick_path: picker,
+            serial_ports: Rc::new(move || Ok(serial_ports.clone())),
+            selectable_text: Rc::new(|_, _, text, color, _| {
+                div().text_color(rgb(color)).child(text).into_any_element()
+            }),
+            scroll_handles: Default::default(),
+            user_motion: Default::default(),
+        }
+    }
+
+    fn request(&self, request: FormAction, window: Option<&mut Window>, cx: &mut App) {
         (self.dispatch)(request, window, cx);
     }
 
     fn connection_form_state<'a>(&self, cx: &'a App) -> &'a ConnectionFormState {
-        &self.flow.read(cx).form
+        self.flow.state(cx)
     }
 
     fn update_connection_form_state<R>(
@@ -284,11 +334,7 @@ impl ConnectionFormView {
         cx: &mut App,
         update: impl FnOnce(&mut ConnectionFormState) -> R,
     ) -> R {
-        self.flow.update(cx, |flow, cx| {
-            let result = update(&mut flow.form);
-            cx.notify();
-            result
-        })
+        self.flow.update(cx, update)
     }
 
     pub(super) fn selectable_text_scroll_handle(&self, key: impl Into<String>) -> ScrollHandle {
@@ -406,23 +452,22 @@ impl ConnectionFormView {
     }
 
     fn algorithms(&self) -> SshAlgorithmEditor<'_> {
-        SshAlgorithmEditor::new(&self.flow, &self.tokens, &self.i18n, &self.dispatch)
+        SshAlgorithmEditor::new(
+            self.flow.clone(),
+            self.capabilities.clone(),
+            &self.tokens,
+            &self.i18n,
+            self.dispatch.clone(),
+        )
     }
-
-    fn render_ssh_algorithms_navigation_row(&self, cx: &App) -> AnyElement {
-        self.algorithms().render_ssh_algorithms_navigation_row(cx)
-    }
-    fn render_ssh_algorithm_category_column(&self, cx: &App) -> AnyElement {
-        self.algorithms().render_ssh_algorithm_category_column(cx)
-    }
-    fn render_ssh_algorithm_detail_column(&self, cx: &App) -> AnyElement {
-        self.algorithms().render_ssh_algorithm_detail_column(cx)
+    fn render_ssh_algorithms_page(&self, cx: &App) -> AnyElement {
+        self.algorithms().render_ssh_algorithms_page(cx)
     }
 }
 
 impl Render for ConnectionFormView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.flow.read(cx).form.form.is_none() {
+        if self.flow.state(cx).form.is_none() {
             return div().into_any_element();
         }
         let Some(theme) = (self.theme)(cx) else {
@@ -456,7 +501,7 @@ impl Render for ConnectionFormView {
                     .absolute()
                     .inset_0()
                     .children(jump)
-                    .children(self.render_composer_overlays(cx))
+                    .children(self.render_composer_overlays(window, cx))
                     .children(self.render_new_connection_select_overlay(window, cx))
                     .children(self.algorithms().render_ssh_algorithm_context_menu(cx))
                     .into_any_element()
@@ -472,11 +517,11 @@ const JUMP_CONNECTION_AUTH_SELECTOR_ID: &str = "jump-connection-auth-selector";
 
 impl ConnectionFormView {
     fn close_new_connection_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.request(ConnectionsWindowRequest::CloseForm, Some(window), cx);
+        self.request(FormAction::CloseForm, Some(window), cx);
     }
 
     fn show_active_input_caret(&self, cx: &mut Context<Self>) {
-        self.request(ConnectionsWindowRequest::ShowCaret, None, cx);
+        self.request(FormAction::ShowCaret, None, cx);
     }
 
     fn submit_new_connection_form_with_action(
@@ -485,27 +530,25 @@ impl ConnectionFormView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.request(
-            ConnectionsWindowRequest::SubmitForm(action),
-            Some(window),
-            cx,
-        );
+        self.request(FormAction::SubmitForm(action), Some(window), cx);
     }
 
     fn start_new_connection_flow(
         &self,
-        intent: SshConnectionIntent,
+        standalone_sftp: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.request(ConnectionsWindowRequest::TestForm(intent), Some(window), cx);
+        self.request(FormAction::TestForm { standalone_sftp }, Some(window), cx);
     }
 
-    fn ensure_kerberos_credentials_availability(&self, cx: &mut Context<Self>) {
-        let runtime = self.runtime.clone();
-        self.flow.update(cx, |flow, cx| {
-            flow.ensure_kerberos_credentials_availability(runtime, cx)
-        });
+    fn ensure_kerberos_credentials_availability(&self, _cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        if let (FormOwner::Desktop(flow), Some(runtime)) = (&self.flow, &self.runtime) {
+            flow.update(_cx, |flow, cx| {
+                flow.ensure_kerberos_credentials_availability(runtime.clone(), cx)
+            });
+        }
     }
 
     fn queue_workspace_tooltip(
@@ -517,7 +560,7 @@ impl ConnectionFormView {
         cx: &mut Context<Self>,
     ) {
         self.request(
-            ConnectionsWindowRequest::QueueTooltip {
+            FormAction::QueueTooltip {
                 id: id.to_owned(),
                 label,
                 x,
@@ -529,11 +572,7 @@ impl ConnectionFormView {
     }
 
     fn clear_workspace_tooltip(&self, id: &str, cx: &mut Context<Self>) {
-        self.request(
-            ConnectionsWindowRequest::ClearTooltip(id.to_owned()),
-            None,
-            cx,
-        );
+        self.request(FormAction::ClearTooltip(id.to_owned()), None, cx);
     }
 
     fn settings_multiline_input_viewport(
@@ -598,7 +637,7 @@ impl ConnectionFormView {
         // User intent outlives a virtual-list row only for the real transition,
         // then expires so remounts and programmatic navigation render settled.
         cx.spawn(async move |weak, cx| {
-            Timer::after(motion.duration).await;
+            cx.background_executor().timer(motion.duration).await;
             let _ = weak.update(cx, |this, cx| {
                 if this.user_motion.finish(control_id, generation) {
                     cx.notify();

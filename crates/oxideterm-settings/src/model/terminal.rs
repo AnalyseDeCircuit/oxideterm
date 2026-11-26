@@ -336,6 +336,17 @@ fn default_confirm_before_closing_ssh() -> bool {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub enum TerminalBellStyle {
+    Off,
+    #[default]
+    SoftFlash,
+    EdgeGlow,
+    CursorPulse,
+    HeaderStrip,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum TerminalSemanticScheme {
     #[default]
     Balanced,
@@ -449,6 +460,15 @@ pub struct TerminalSettings {
     pub scrollback: i64,
     #[serde(default = "default_terminal_smooth_scroll")]
     pub smooth_scroll: bool,
+    /// Subtle OLED bloom and warm halation on bright and vivid terminal glyphs.
+    #[serde(default)]
+    pub optical_bloom: bool,
+    /// Retro CRT tube post-processing (curvature, scanlines, edge convergence, power-off collapse).
+    #[serde(default)]
+    pub crt_effect: bool,
+    /// Visual feedback style shown when a terminal rings the bell (`\x07`).
+    #[serde(default)]
+    pub bell_style: TerminalBellStyle,
     pub renderer: RendererType,
     pub terminal_encoding: TerminalEncoding,
     // Legacy terminal applications disagree on the bytes produced by these physical keys.
@@ -514,6 +534,8 @@ pub struct TerminalSettings {
     pub background_effect: Option<GeneratedBackgroundSettings>,
     #[serde(default)]
     pub background_readability: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_surface_opacity: Option<f32>,
     #[serde(default)]
     pub background_pause_on_input: bool,
     #[serde(default)]
@@ -678,6 +700,9 @@ impl Default for TerminalSettings {
             cursor_blink: true,
             scrollback: DEFAULT_TERMINAL_SCROLLBACK,
             smooth_scroll: true,
+            optical_bloom: false,
+            crt_effect: false,
+            bell_style: TerminalBellStyle::default(),
             renderer: RendererType::default(),
             terminal_encoding: TerminalEncoding::Utf8,
             backspace_sequence: TerminalBackspaceSequence::default(),
@@ -715,6 +740,7 @@ impl Default for TerminalSettings {
             background_alignment: BackgroundAlignment::default(),
             background_effect: None,
             background_readability: 0.0,
+            background_surface_opacity: None,
             background_pause_on_input: false,
             background_parallax: false,
             background_camera: None,

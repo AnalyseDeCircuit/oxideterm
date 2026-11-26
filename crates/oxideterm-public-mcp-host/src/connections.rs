@@ -327,6 +327,12 @@ fn save_profile(
                 connect_timeout_seconds: profile
                     .connect_timeout_seconds
                     .unwrap_or(DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS),
+                keep_alive_interval_seconds: existing
+                    .map(|connection| connection.options.effective_keep_alive_interval_seconds())
+                    .unwrap_or(oxideterm_connections::DEFAULT_SSH_KEEP_ALIVE_INTERVAL_SECONDS),
+                keep_alive_count_max: existing
+                    .map(|connection| connection.options.effective_keep_alive_count_max())
+                    .unwrap_or(oxideterm_connections::DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX),
                 agent_forwarding: profile.agent_forwarding,
                 identity_agent: profile.identity_agent.clone(),
                 agent_forwarding_socket: profile.agent_forwarding_socket.clone(),
@@ -764,6 +770,7 @@ fn terminal_options(options: &PublicTerminalOptions) -> ConnectionTerminalOption
                 ConnectionTerminalSessionLogPolicy::Disabled
             }
         },
+        bell_policy: Default::default(),
     }
 }
 
@@ -953,8 +960,8 @@ fn credential_status(store: &oxideterm_connections::ConnectionStore, key: &str) 
             "slot": { "kind": "primary" },
             "credential_kind": "password",
             "writable": true,
-            "configured": profile.credential_ref.is_some(),
-            "source": profile.credential_ref.as_ref().map(|_| "protected_store"),
+            "configured": profile.has_configured_password(),
+            "source": if profile.empty_password { Some("empty_password") } else { profile.credential_ref.as_ref().map(|_| "protected_store") },
         })];
     }
     Vec::new()

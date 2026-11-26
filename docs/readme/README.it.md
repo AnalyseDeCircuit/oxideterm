@@ -317,7 +317,7 @@ Scarica OxideTerm dall’[ultima versione](https://github.com/AnalyseDeCircuit/o
 | Sistema operativo | x64 | ARM64 |
 |---|---|---|
 | **macOS** | DMG (Intel) | DMG (Apple Silicon) |
-| **Windows** | Programma di installazione (`.exe`) | Programma di installazione (`.exe`) |
+| **Windows** | Programma di installazione (`.exe`) · Portatile (`.zip`) | Programma di installazione (`.exe`) · Portatile (`.zip`) |
 | **Linux** | AppImage · `.deb` · `.rpm` | AppImage · `.deb` · `.rpm` |
 
 La pagina della versione include archivi portatili, firme e `sha256sums.txt` per verificare il download.
@@ -410,15 +410,19 @@ Con Nix: `nix build .#oxideterm`, `nix run .#oxideterm` o `nix develop`. La CLI 
 
 ### Architettura
 
-Interfaccia, terminali e SSH condividono un processo Rust. Agente remoto opzionale e ausiliari di piattaforma sono separati. L’output SSH o PTY locale entra in `TerminalState`, disegnato da GPUI senza WebView, ponte JSON o xterm.js.
+Sul desktop, interfaccia, sessioni di terminale e SSH condividono un processo Rust. L’agente remoto opzionale e i programmi ausiliari della piattaforma vengono eseguiti separatamente. L’emulatore elabora l’output del PTY o del canale SSH e GPUI lo visualizza. La versione per browser riutilizza l’emulatore, la superficie di disegno e l’interfaccia dello spazio di lavoro, ma gestisce le connessioni in modo indipendente.
 
 `NodeRouter` distribuisce connessioni dal pool DashMap `SshConnectionRegistry`. Terminali, SFTP, inoltri ed editor condividono una connessione per server salvo un terminale configurato per usarne una propria. Stati: `connecting → active → idle → link_down → reconnecting`. Se un host di salto fallisce, i server a valle passano a `link_down`. Ogni regola di inoltro ha il proprio listener. Dopo la riconnessione, le sessioni SFTP vengono riacquisite; le operazioni della vecchia connessione non vengono trasferite silenziosamente.
 
 ```text
 crates/
-├── oxideterm-gpui-app/        # Desktop app: windows, workspace, settings
-├── oxideterm-gpui-terminal/   # Terminal panes: input, selection, overlays
-├── oxideterm-terminal/        # Terminal model and escape-sequence parsing
+├── oxideterm-gpui-app/        # Desktop windows and runtime integration
+├── oxideterm-gpui-web/        # Browser workspace and transports
+├── oxideterm-gpui-shell/      # Shared workspace frame, tabs and pane layout
+├── oxideterm-gpui-terminal/   # Desktop terminal panes and session integration
+├── oxideterm-gpui-terminal-view/ # Shared canvas, input and standalone TerminalView
+├── oxideterm-terminal-emulator/  # Grid, escape-sequence parsing and snapshots
+├── oxideterm-terminal/        # Native sessions and transport I/O
 ├── oxideterm-ssh/             # SSH connections, NodeRouter, jump hosts
 ├── oxideterm-sftp/            # SFTP sessions and transfers
 ├── oxideterm-forwarding/      # Port forwarding runtime
@@ -426,7 +430,7 @@ crates/
 ├── oxideterm-ai/              # OxideSens: providers, MCP, RAG
 ├── oxideterm-cli/             # The oxideterm command
 ├── oxideterm-i18n/            # Locale catalogs for the 11 interface languages
-└── gpui-ce/                   # Patched copy of GPUI
+└── gpui-pre/                   # Patched copy of GPUI
 ```
 
 Approfondimenti (inglese): [sviluppo](../../docs/development/README.md), [mappa dei crate](../../docs/development/crate-map.md) e [architettura](../../docs/user-guide/en/architecture.md).

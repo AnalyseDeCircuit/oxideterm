@@ -804,7 +804,9 @@ impl AiAssistantSidebarView {
 
         let mut options = self.localized_markdown_options();
         options.base_font_size = 13.0;
-        options.block_gap = 8.0;
+        options.block_gap = 10.0;
+        // Compact heading scale keeps headings proportional inside the narrow chat sidebar.
+        options.heading_font_scales = [1.45, 1.25, 1.12, 1.0, 0.92, 0.88];
         // AI markdown lives directly above the window image in the companion
         // sidebar, so its code surfaces must use the same translucent contract.
         options.background_surface_active = self.frame().window_background;
@@ -1033,6 +1035,10 @@ impl AiAssistantSidebarView {
                 .into_any_element();
         }
         let status = ai_tool_group_status(&calls);
+        let waiting_for_input = matches!(
+            status,
+            AiToolStatus::PendingApproval | AiToolStatus::PendingSelection
+        );
         let needs_attention = calls.iter().any(|call| {
             matches!(
                 ai_tool_status_from_value(call.get("status")),
@@ -1044,8 +1050,8 @@ impl AiAssistantSidebarView {
         });
         // The transcript height cache tracks disclosures under this owner prefix.
         let key = format!("{}-thinking-activity-{start}", message.id);
-        let default_expanded = active || self.frame().thinking_default_expanded;
-        let expanded = needs_attention
+        let default_expanded = needs_attention || active || self.frame().thinking_default_expanded;
+        let expanded = waiting_for_input
             || self
                 .state
                 .read(cx)
@@ -1103,7 +1109,7 @@ impl AiAssistantSidebarView {
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, _, cx| {
-                if !needs_attention {
+                if !waiting_for_input {
                     this.toggle_ai_thinking_with_motion(toggle_key.clone(), default_expanded, cx);
                 }
                 cx.stop_propagation();
@@ -2335,15 +2341,12 @@ impl AiAssistantSidebarView {
     ) -> Option<AnyElement> {
         let (request, selections) = {
             let ai = self.state.read(cx);
-            let pending = ai.pending_cursor_requests.get(&(generation, id.into()))?;
-            if pending
-                .response_tx
-                .as_ref()
-                .is_none_or(|sender| sender.is_closed())
-            {
+            let (_, _, request, selections, active) =
+                ai.cursor_request(&(generation, id.into()))?.view();
+            if !active {
                 return None;
             }
-            (pending.request.clone(), pending.selections.clone())
+            (request.clone(), selections.to_vec())
         };
         let mut body = div()
             .w_full()

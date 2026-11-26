@@ -11,6 +11,22 @@ pub(crate) fn openai_chat_body(config: &AiChatStreamConfig, messages: &[AiChatMe
         "messages": openai_chat_messages(config, messages),
         "stream": true,
     });
+    if let Some(object) = body.as_object_mut() {
+        if supports_openai_stream_usage_option(config) {
+            object.insert(
+                "stream_options".to_string(),
+                serde_json::json!({ "include_usage": true }),
+            );
+        }
+        if config.provider_type == "openai"
+            && let Some(key) = config
+                .prompt_cache_key
+                .as_deref()
+                .filter(|key| !key.is_empty())
+        {
+            object.insert("prompt_cache_key".to_string(), serde_json::json!(key));
+        }
+    }
     if let Some(tokens) = config.max_response_tokens.filter(|tokens| *tokens > 0)
         && let Some(object) = body.as_object_mut()
     {
@@ -28,6 +44,13 @@ pub(crate) fn openai_chat_body(config: &AiChatStreamConfig, messages: &[AiChatMe
     body
 }
 
+fn supports_openai_stream_usage_option(config: &AiChatStreamConfig) -> bool {
+    matches!(
+        config.provider_type.as_str(),
+        "openai" | "openai_compatible" | "deepseek" | "xai" | "kimi" | "glm" | "mimo"
+    )
+}
+
 fn apply_tool_options(body: &mut serde_json::Map<String, Value>, config: &AiChatStreamConfig) {
     if config.tools.is_empty() {
         return;
@@ -38,6 +61,12 @@ fn apply_tool_options(body: &mut serde_json::Map<String, Value>, config: &AiChat
     );
     match &config.tool_choice {
         AiToolChoice::Auto => {}
+        AiToolChoice::None => {
+            // Keep `tools` intact for prefix caching and disable invocation via tool_choice.
+            if config.provider_type != "glm" {
+                body.insert("tool_choice".to_string(), serde_json::json!("none"));
+            }
+        }
         AiToolChoice::Required => {
             // GLM documents only automatic tool selection, while Kimi K2.6
             // and K2.7 reject `required`.
@@ -160,7 +189,7 @@ pub(crate) fn openai_chat_messages(
     let mut system_parts = Vec::new();
     let mut non_system = Vec::new();
     for message in messages {
-        if crate::runtime_context::is_runtime_context_message(message) {
+        if crate::runtime_context::is_user_context_system_message(message) {
             non_system.push(message);
             continue;
         }
@@ -219,8 +248,8 @@ pub(crate) fn openai_chat_messages(
 }
 
 fn openai_message_value(config: &AiChatStreamConfig, message: &AiChatMessage) -> Value {
-    // Keep current application data out of the cacheable system prefix.
-    if crate::runtime_context::is_runtime_context_message(message) {
+    // Keep current application and per-turn context out of the cacheable system prefix.
+    if crate::runtime_context::is_user_context_system_message(message) {
         return serde_json::json!({"role": "user", "content": message.content});
     }
     match message.role {
@@ -342,6 +371,8 @@ mod tests {
             profile_id: None,
             memory_context: None,
             memory_entry_ids: Vec::new(),
+            prompt_cache_key: None,
+            input_usage: Default::default(),
             tool_policy: AiToolUsePolicy::default(),
             tools: Vec::new(),
             tool_choice: AiToolChoice::Auto,
@@ -585,5 +616,282 @@ mod tests {
         );
         assert_eq!(converted[1]["role"].as_str(), Some("tool"));
         assert_eq!(converted[1]["tool_call_id"].as_str(), Some("call-1"));
+    }
+
+    #[test]
+    fn per_turn_context_stays_out_of_static_system_prefix_and_emits_cache_options() {
+        let mut turn1_history: Vec<AiChatMessage> = serde_json::from_value(serde_json::json!([
+            {"id":"u1","role":"user","content":"Check disk","context":"df -h output 1","timestamp_ms":1}
+        ]))
+        .unwrap();
+        let turn1 = crate::stream_state::compose_ai_provider_history(
+            std::mem::take(&mut turn1_history),
+            &config("openai", "auto"),
+            None,
+            "Static system rules".to_string(),
+            Some("RAG hit 1 + env 1".to_string()),
+        );
+        let turn2_raw: Vec<AiChatMessage> = serde_json::from_value(serde_json::json!([
+            {"id":"u1","role":"user","content":"Check disk","context":"df -h output 1","timestamp_ms":1},
+            {"id":"a1","role":"assistant","content":"Disk is 80% full","timestamp_ms":2},
+            {"id":"u2","role":"user","content":"Now check memory","context":"free -m output 2","timestamp_ms":3}
+        ]))
+        .unwrap();
+        let mut cfg = config("openai", "auto");
+        cfg.prompt_cache_key = Some("oxideterm-conv-1".to_string());
+        let turn2 = crate::stream_state::compose_ai_provider_history(
+            turn2_raw,
+            &cfg,
+            None,
+            "Static system rules".to_string(),
+            Some("RAG hit 2 + env 2".to_string()),
+        );
+
+        let wire1 = openai_chat_body(&cfg, &turn1);
+        let wire2 = openai_chat_body(&cfg, &turn2);
+        // System message must remain byte-for-byte identical despite changing RAG/env/terminal context.
+        assert_eq!(
+            wire1["messages"][0],
+            serde_json::json!({"role":"system","content":"Static system rules"})
+        );
+        assert_eq!(wire1["messages"][0], wire2["messages"][0]);
+        assert_eq!(wire1["messages"][1], wire2["messages"][1]);
+        assert_eq!(wire2["prompt_cache_key"], "oxideterm-conv-1");
+        assert_eq!(
+            wire2["stream_options"],
+            serde_json::json!({"include_usage": true})
+        );
+
+        let resp2 = super::super::responses_payload::responses_body(&cfg, &turn2);
+        assert_eq!(resp2["prompt_cache_key"], "oxideterm-conv-1");
+        assert_eq!(resp2["input"][0]["role"], "system");
+        assert_eq!(resp2["input"][0]["content"], "Static system rules");
+        assert_eq!(
+            resp2["input"].as_array().unwrap().last().unwrap()["role"],
+            "user"
+        );
+
+        // Verify cached token extraction for OpenAI and DeepSeek formats.
+        let openai_usage = super::super::openai_parse::parse_openai_data_line(
+            r#"data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":50,"prompt_tokens_details":{"cached_tokens":800}}}"#,
+        );
+        assert_eq!(
+            openai_usage.events,
+            vec![crate::AiStreamEvent::Usage {
+                input_tokens: Some(1000),
+                output_tokens: Some(50),
+                cache_read_tokens: Some(800),
+                cache_write_tokens: None,
+            }]
+        );
+        let deepseek_usage = super::super::openai_parse::parse_openai_data_line(
+            r#"data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":50,"prompt_cache_hit_tokens":750}}"#,
+        );
+        assert_eq!(
+            deepseek_usage.events,
+            vec![crate::AiStreamEvent::Usage {
+                input_tokens: Some(1000),
+                output_tokens: Some(50),
+                cache_read_tokens: Some(750),
+                cache_write_tokens: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn cross_turn_live_replay_preserves_full_prefix_across_providers() {
+        let test_tool = vec![AiToolDefinition {
+            name: "terminal_exec".to_string(),
+            description: "Run a shell command".to_string(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": { "command": { "type": "string" } },
+                "required": ["command"]
+            }),
+        }];
+        let mut deepseek_cfg = config("deepseek", "auto");
+        deepseek_cfg.tools = test_tool.clone();
+        let mut openai_cfg = config("openai", "auto");
+        openai_cfg.tools = test_tool.clone();
+        let mut gemini_cfg = config("gemini", "auto");
+        gemini_cfg.tools = test_tool;
+
+        // Simulate Turn 1 Round 1 after a slash-command override + tool call completed.
+        let mut turn1_history = crate::stream_state::compose_ai_provider_history(
+            serde_json::from_value(serde_json::json!([
+                {"id":"u1","role":"user","content":"/explain Inspect memory","timestamp_ms":1}
+            ]))
+            .unwrap(),
+            &deepseek_cfg,
+            Some("Inspect memory".to_string()),
+            "Static system instructions".to_string(),
+            Some("Memory + RAG 1".to_string()),
+        );
+        turn1_history.push(
+            serde_json::from_value(serde_json::json!({
+                "id": crate::runtime_context::RUNTIME_CONTEXT_MESSAGE_ID,
+                "role": "system",
+                "content": "Active terminal: prod-1",
+                "timestamp_ms": 0
+            }))
+            .unwrap(),
+        );
+        turn1_history.push(serde_json::from_value(serde_json::json!({
+            "id": "r0-assistant",
+            "role": "assistant",
+            "content": "",
+            "thinking_content": "Let me check free -m",
+            "tool_calls": [{"id":"call-1","name":"terminal_exec","arguments":"{\"command\":\"free -m\"}"}],
+            "timestamp_ms": 2
+        })).unwrap());
+        turn1_history.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "r0-tool",
+                "role": "tool",
+                "tool_call_id": "call-1",
+                "content": "Mem: 16G total, 8G used",
+                "timestamp_ms": 3
+            }))
+            .unwrap(),
+        );
+        let turn1_round1_snapshot =
+            crate::sanitize_api_messages_for_provider(turn1_history.clone());
+
+        // Turn 1 finishes with a final assistant response; capture the replay slice including wire user text.
+        let mut turn1_completed = turn1_history;
+        turn1_completed.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "a1-final",
+                "role": "assistant",
+                "content": "Memory usage is 50%.",
+                "thinking_content": "Summarize result",
+                "timestamp_ms": 4
+            }))
+            .unwrap(),
+        );
+        let user_index = turn1_completed.iter().rposition(|m| m.id == "u1").unwrap();
+        let mut sanitized =
+            crate::sanitize_api_messages_for_provider(turn1_completed[user_index..].to_vec());
+        let wire_user = sanitized.remove(0);
+        let mut replays = std::collections::HashMap::new();
+        replays.insert(
+            "a1".to_string(),
+            crate::stream_state::AiLiveTurnReplay {
+                user_override: Some(("u1".to_string(), wire_user.content)),
+                messages: sanitized,
+            },
+        );
+
+        // Turn 2 starts from persisted messages [u1(with /explain), a1, u2] and expands live replays.
+        let mut turn2_history = crate::stream_state::compose_ai_provider_history(
+            serde_json::from_value(serde_json::json!([
+                {"id":"u1","role":"user","content":"/explain Inspect memory","timestamp_ms":1},
+                {"id":"a1","role":"assistant","content":"Memory usage is 50%.","timestamp_ms":4},
+                {"id":"u2","role":"user","content":"Now check disk","timestamp_ms":5}
+            ]))
+            .unwrap(),
+            &deepseek_cfg,
+            None,
+            "Static system instructions".to_string(),
+            Some("Memory + RAG 2".to_string()),
+        );
+        // Simulate level >= 3 transcript lookup + budget-exhausted summary notice arriving mid-conversation.
+        turn2_history.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "transcript-lookup-reference",
+                "role": "system",
+                "content": "Transcript ref: /tmp/t.jsonl",
+                "timestamp_ms": 0
+            }))
+            .unwrap(),
+        );
+        turn2_history.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "agent-budget-exhausted",
+                "role": "system",
+                "content": "Budget exhausted. Summarize.",
+                "timestamp_ms": 0
+            }))
+            .unwrap(),
+        );
+        crate::stream_state::expand_ai_live_turn_replays(&mut turn2_history, &replays);
+        let turn2_wire_input = crate::sanitize_api_messages_for_provider(turn2_history.clone());
+
+        // DeepSeek & OpenAI Chat: Turn 1 Round 1's entire wire message list must be an exact prefix of Turn 2,
+        // and AiToolChoice::None must keep `tools` intact on summary rounds.
+        for cfg in [&deepseek_cfg, &openai_cfg] {
+            let t1_msgs = openai_chat_messages(cfg, &turn1_round1_snapshot);
+            let t2_msgs = openai_chat_messages(cfg, &turn2_wire_input);
+            assert!(t2_msgs.len() > t1_msgs.len());
+            assert_eq!(
+                &t2_msgs[..t1_msgs.len()],
+                t1_msgs.as_slice(),
+                "provider {} lost exact cross-turn wire prefix",
+                cfg.provider_type
+            );
+            let mut summary_cfg = cfg.clone();
+            summary_cfg.tool_choice = AiToolChoice::None;
+            let summary_body = openai_chat_body(&summary_cfg, &turn2_wire_input);
+            assert_eq!(summary_body["tool_choice"], "none");
+            assert!(!summary_body["tools"].as_array().unwrap().is_empty());
+        }
+
+        // Responses & Gemini summary-only tool_choice keeps tools intact too.
+        let mut resp_summary = openai_cfg.clone();
+        resp_summary.tool_choice = AiToolChoice::None;
+        let resp_body =
+            super::super::responses_payload::responses_body(&resp_summary, &turn2_wire_input);
+        assert_eq!(resp_body["tool_choice"], "none");
+        assert!(!resp_body["tools"].as_array().unwrap().is_empty());
+        let mut gem_summary = gemini_cfg.clone();
+        gem_summary.tool_choice = AiToolChoice::None;
+        let gem_body = super::super::gemini::gemini_chat_body(&gem_summary, &turn2_wire_input);
+        assert_eq!(
+            gem_body["toolConfig"]["functionCallingConfig"]["mode"],
+            "NONE"
+        );
+        assert!(!gem_body["tools"].as_array().unwrap().is_empty());
+
+        // Anthropic: user + per-turn context + runtime context remain distinct content blocks,
+        // and Turn 1's entire message array is preserved verbatim as Turn 2's prefix.
+        let (t1_sys, t1_anth) =
+            super::super::anthropic::anthropic_chat_messages(&turn1_round1_snapshot);
+        let (t2_sys, t2_anth) = super::super::anthropic::anthropic_chat_messages(&turn2_wire_input);
+        assert_eq!(t1_sys, t2_sys);
+        assert_eq!(&t2_anth[..t1_anth.len()], t1_anth.as_slice());
+        assert_eq!(
+            t2_anth[0]["content"],
+            serde_json::json!([
+                {"type": "text", "text": "Inspect memory"},
+                {"type": "text", "text": "Memory + RAG 1"},
+                {"type": "text", "text": "Active terminal: prod-1"}
+            ])
+        );
+
+        // Gemini: Turn 1's entire `contents` array is preserved verbatim as Turn 2's prefix.
+        let t1_gem = super::super::gemini::gemini_chat_body(&gemini_cfg, &turn1_round1_snapshot);
+        let t2_gem = super::super::gemini::gemini_chat_body(&gemini_cfg, &turn2_wire_input);
+        let t1_contents = t1_gem["contents"].as_array().unwrap();
+        let t2_contents = t2_gem["contents"].as_array().unwrap();
+        assert_eq!(t1_gem["systemInstruction"], t2_gem["systemInstruction"]);
+        assert_eq!(&t2_contents[..t1_contents.len()], t1_contents.as_slice());
+
+        // Budget trimming must drop Turn 1's context/runtime messages atomically with Turn 1's user turn.
+        let mut trimmed = turn2_history;
+        let removed = crate::stream_state::trim_ai_stream_history_to_request_budget(
+            &mut trimmed,
+            &[],
+            "openai",
+            120,
+            60,
+        );
+        assert!(removed > 0);
+        assert!(
+            !trimmed
+                .iter()
+                .any(|m| m.content == "Memory + RAG 1" || m.content == "Active terminal: prod-1"),
+            "orphaned turn-1 context messages survived trimming: {trimmed:#?}"
+        );
+        assert!(trimmed.iter().any(|m| m.id == "u2"));
     }
 }

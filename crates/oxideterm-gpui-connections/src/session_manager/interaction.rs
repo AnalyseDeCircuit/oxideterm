@@ -1,7 +1,9 @@
 use super::{SessionManagerSelectionTarget, SessionManagerState};
 use gpui::{Context, KeyDownEvent};
 
-use super::{SessionManagerInput, session_manager_input_is_active};
+use super::SessionManagerInput;
+#[cfg(not(target_family = "wasm"))]
+use super::session_manager_input_is_active;
 
 pub enum CatalogInputAction {
     Pass,
@@ -55,12 +57,41 @@ pub fn close_session_menu_state(session_manager: &mut SessionManagerState) -> bo
 }
 
 impl SessionManagerState {
+    pub fn search_active(&self) -> bool {
+        !self.search_query.trim().is_empty()
+    }
+
     pub fn toggle_session_group_expanded(&mut self, group: &str, cx: &mut Context<Self>) {
+        // Matching parent groups are forced open during search; ignore toggles so
+        // clicking a group header cannot silently alter the post-search fold state.
+        if self.search_active() {
+            return;
+        }
         if self.expanded_groups.contains(group) {
             self.expanded_groups.remove(group);
         } else {
             self.expanded_groups.insert(group.to_string());
         }
+        cx.notify();
+    }
+
+    pub fn expand_all_session_groups(
+        &mut self,
+        groups: std::collections::HashSet<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_active() {
+            return;
+        }
+        self.expanded_groups = groups;
+        cx.notify();
+    }
+
+    pub fn collapse_all_session_groups(&mut self, cx: &mut Context<Self>) {
+        if self.search_active() {
+            return;
+        }
+        self.expanded_groups.clear();
         cx.notify();
     }
 
@@ -83,6 +114,7 @@ impl SessionManagerState {
         mode: RowSelectionMode,
         cx: &mut Context<Self>,
     ) {
+        self.keyboard_cursor = None;
         match mode {
             RowSelectionMode::Replace => {
                 self.selected_items.clear();
@@ -122,6 +154,49 @@ impl SessionManagerState {
         cx.notify();
     }
 
+    pub(super) fn step_selection(&mut self, forward: bool, extend: bool, cx: &mut Context<Self>) {
+        // A grid can show the same session in Recent and in a group. Navigate each
+        // identity once so crossing the second copy cannot send focus back to Recent.
+        let mut seen = std::collections::HashSet::new();
+        let order: Vec<_> = self
+            .visible_selection_targets
+            .iter()
+            .filter(|target| seen.insert(*target))
+            .collect();
+        if order.is_empty() {
+            return;
+        }
+        let current = self
+            .keyboard_cursor
+            .as_ref()
+            .or(self.selection_anchor.as_ref());
+        let index = current.and_then(|target| order.iter().position(|&v| v == target));
+        let next = match (forward, index) {
+            (true, Some(i)) => (i + 1).min(order.len() - 1),
+            (true, None) => 0,
+            (false, Some(i)) => i.saturating_sub(1),
+            (false, None) => order.len() - 1,
+        };
+        let target = (*order[next]).clone();
+        if extend
+            && let Some(anchor) = self
+                .selection_anchor
+                .as_ref()
+                .and_then(|anchor| order.iter().position(|&v| v == anchor))
+        {
+            self.selected_items = order[anchor.min(next)..=anchor.max(next)]
+                .iter()
+                .copied()
+                .cloned()
+                .collect();
+        } else {
+            self.apply_session_manager_selection(target.clone(), RowSelectionMode::Replace, cx);
+        }
+        self.keyboard_cursor = Some(target);
+        self.reveal_keyboard_cursor = true;
+        cx.notify();
+    }
+
     pub fn set_session_manager_visible_selection_targets(
         &mut self,
         targets: Vec<SessionManagerSelectionTarget>,
@@ -138,52 +213,7 @@ impl SessionManagerState {
         }
         self.selected_items.clear();
         self.selection_anchor = None;
-        cx.notify();
-    }
-
-    /// Selecting is destructive against the live tree, so the mode owns the
-    /// whole selection: leaving it drops what was checked instead of leaving
-    /// invisible state behind.
-    pub fn enter_session_selection_mode(&mut self, cx: &mut Context<Self>) {
-        if self.selection_mode {
-            return;
-        }
-        self.selection_mode = true;
-        cx.notify();
-    }
-
-    pub fn exit_session_selection_mode(&mut self, cx: &mut Context<Self>) {
-        if !self.selection_mode {
-            return;
-        }
-        self.selection_mode = false;
-        self.selected_items.clear();
-        self.selection_anchor = None;
-        self.show_batch_move = false;
-        cx.notify();
-    }
-
-    pub fn toggle_session_selection_mode(&mut self, cx: &mut Context<Self>) {
-        if self.selection_mode {
-            self.exit_session_selection_mode(cx);
-        } else {
-            self.enter_session_selection_mode(cx);
-        }
-    }
-
-    /// Select-all follows what the user can see, matching Shift+click ranges
-    /// that also stop at hidden rows.
-    pub fn select_all_visible_session_items(&mut self, cx: &mut Context<Self>) {
-        let next = self
-            .visible_selection_targets
-            .iter()
-            .cloned()
-            .collect::<std::collections::HashSet<_>>();
-        if next == self.selected_items {
-            return;
-        }
-        self.selected_items = next;
-        self.selection_anchor = None;
+        self.keyboard_cursor = None;
         cx.notify();
     }
 }
@@ -217,6 +247,7 @@ impl SessionManagerState {
         true
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub fn active_input(
         &self,
         tab_active: bool,
@@ -268,40 +299,49 @@ impl SessionManagerState {
                 let changed = match input {
                     SessionManagerInput::Search => self.search_query.pop().is_some(),
                     SessionManagerInput::GroupName => self.group_name_draft.pop().is_some(),
+                    #[cfg(not(target_family = "wasm"))]
                     SessionManagerInput::OxideImportPassword => {
                         self.oxide_import_dialog.as_mut().is_some_and(|dialog| {
                             dialog.password.pop().is_some() || dialog.error.take().is_some()
                         })
                     }
+                    #[cfg(not(target_family = "wasm"))]
                     SessionManagerInput::OxideExportPassword => {
                         self.oxide_export_dialog.as_mut().is_some_and(|dialog| {
                             dialog.password.pop().is_some() || dialog.error.take().is_some()
                         })
                     }
+                    #[cfg(not(target_family = "wasm"))]
                     SessionManagerInput::OxideExportConfirmPassword => {
                         self.oxide_export_dialog.as_mut().is_some_and(|dialog| {
                             dialog.confirm_password.pop().is_some() || dialog.error.take().is_some()
                         })
                     }
+                    #[cfg(not(target_family = "wasm"))]
                     SessionManagerInput::OxideExportDescription => {
                         self.oxide_export_dialog.as_mut().is_some_and(|dialog| {
                             dialog.description.pop().is_some() || dialog.error.take().is_some()
                         })
                     }
+                    #[cfg(not(target_family = "wasm"))]
                     SessionManagerInput::BatchPassword => {
                         self.batch_add.as_mut().is_some_and(|dialog| {
                             dialog.password.pop().is_some() || dialog.error.take().is_some()
                         })
                     }
+                    #[cfg(not(target_family = "wasm"))]
                     SessionManagerInput::BatchKeyPath => {
                         self.batch_add.as_mut().is_some_and(|dialog| {
                             dialog.key_path.pop().is_some() || dialog.error.take().is_some()
                         })
                     }
+                    #[cfg(not(target_family = "wasm"))]
                     SessionManagerInput::BatchTemplateName => self
                         .batch_add
                         .as_mut()
                         .is_some_and(|dialog| dialog.rename_draft.pop().is_some()),
+                    #[cfg(target_family = "wasm")]
+                    _ => false,
                 };
                 if changed {
                     cx.notify();
@@ -317,6 +357,7 @@ impl SessionManagerState {
 }
 
 impl SessionManagerState {
+    #[cfg(not(target_family = "wasm"))]
     pub fn retain_visible_selection(
         &mut self,
         items: Vec<super::SessionManagerDisplayItem>,
@@ -326,6 +367,14 @@ impl SessionManagerState {
             .into_iter()
             .filter_map(|item| item.selection_target())
             .collect::<std::collections::HashSet<_>>();
+        self.retain_selection_targets(visible_items, cx);
+    }
+
+    pub(super) fn retain_selection_targets(
+        &mut self,
+        visible_items: std::collections::HashSet<SessionManagerSelectionTarget>,
+        cx: &mut Context<Self>,
+    ) {
         let previous_count = self.selected_items.len();
         self.selected_items
             .retain(|target| visible_items.contains(target));

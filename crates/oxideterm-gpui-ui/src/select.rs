@@ -133,6 +133,7 @@ pub enum SelectAnchorId {
     SettingsAppearanceFrostedGlass,
     SettingsAppearanceBackgroundOpacitySlider,
     SettingsAppearanceBackgroundBlurSlider,
+    SettingsBackgroundSurfaceOpacity,
     SettingsBackgroundReadability,
     SettingsBackgroundEffectStrength,
     SettingsBackgroundEffectSheen,
@@ -160,6 +161,7 @@ pub enum SelectAnchorId {
     SettingsTerminalRightClickAction,
     SettingsTerminalSessionLogFileMode,
     SettingsTerminalCursorStyle,
+    SettingsTerminalBellStyle,
     SettingsRemoteShellIntegrationMode,
     SettingsXmodemBlockSize,
     SettingsTerminalTriggerMatchMode,
@@ -176,6 +178,7 @@ pub enum SelectAnchorId {
     SettingsLocalPrivilegeResponseMode,
     SettingsLocalPrivilegeTotpCredential,
     SettingsConnectionIdleTimeout,
+    SettingsClosedSessionRetention,
     SettingsReconnectMaxAttempts,
     SettingsReconnectBaseDelay,
     SettingsReconnectMaxDelay,
@@ -247,6 +250,10 @@ pub enum SelectAnchorId {
     NewConnectionTerminalSemanticScheme,
     NewConnectionTerminalHighlightRuleSet,
     NewConnectionTerminalSessionLogPolicy,
+    NewConnectionTerminalBellPolicy,
+    NewConnectionX11Mode,
+    NewConnectionX11Timeout,
+    NewConnectionPrimaryAction,
     SettingsConnectionImportSource,
     SettingsConnectionImportDuplicateStrategy,
     CloudSyncBackend,
@@ -317,6 +324,7 @@ impl SelectAnchorId {
                 | Self::SettingsLocalPrivilegePromptType
                 | Self::SettingsLocalPrivilegeResponseMode
                 | Self::SettingsConnectionIdleTimeout
+                | Self::SettingsClosedSessionRetention
                 | Self::SettingsReconnectMaxAttempts
                 | Self::SettingsReconnectBaseDelay
                 | Self::SettingsReconnectMaxDelay
@@ -500,6 +508,27 @@ impl Element for SelectAnchorProbe {
             child.paint(window, cx);
         }
     }
+}
+
+/// Computes a select trigger width that respects `min_width` while expanding
+/// up to `max_width` so longer localized option labels do not truncate.
+pub fn estimate_select_trigger_width<'a>(
+    tokens: &ThemeTokens,
+    min_width: f32,
+    max_width: f32,
+    labels: impl IntoIterator<Item = &'a str>,
+) -> f32 {
+    let chrome = tokens.metrics.ui_control_padding_x * 2.0
+        + tokens.spacing.two
+        + tokens.metrics.ui_select_check_size
+        + 12.0;
+    let widest = labels
+        .into_iter()
+        .map(|label| crate::menu::estimate_text_width(label, tokens.metrics.ui_text_sm))
+        .fold(0.0_f32, f32::max);
+    (widest + chrome)
+        .ceil()
+        .clamp(min_width, max_width.max(min_width))
 }
 
 pub fn select_trigger(

@@ -279,10 +279,53 @@ impl HostToolsEntity {
         )
     }
 
+    /// Sample-only bridges can inspect and expand rows without offering native host operations.
+    pub fn render_sampled_service_list(
+        &self,
+        render: &MonitorRenderContext,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let connections = self.monitor_connections();
+        let selected = self.selected_connection_id_owned();
+        let Some(host) = connections
+            .iter()
+            .find(|c| Some(c.connection_id.as_str()) == selected.as_deref())
+            .or_else(|| connections.first())
+        else {
+            return host_tools_center_state(
+                "lucide/wifi-off.svg",
+                render.tokens.ui.text_muted,
+                render.i18n.t("profiler.panel.no_connection"),
+                &render.selectable_text,
+                cx,
+            );
+        };
+        let id = host.connection_id.as_str();
+        let metrics = self.profiler_current(id).and_then(|(metrics, _)| metrics);
+        let loading = metrics.is_none();
+        let services = metrics.map(|m| m.services).unwrap_or_default();
+        let rows = visible_service_rows(&services.services, "");
+        self.sync_host_service_list_state(&rows, id);
+        self.render_host_service_list(
+            rows,
+            loading,
+            services.status,
+            id,
+            RowActions::Inspect,
+            render.sidebar_width,
+            &render.tokens,
+            &render.i18n,
+            render.mono_font_family.clone(),
+            &render.selectable_text,
+            cx,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
     pub fn render_host_services_panel(
         &self,
         search_ime: HostToolsPlainTextImeFrame,
         follow_terminal_available: bool,
+        sidebar_width: f32,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font_family: SharedString,
@@ -364,7 +407,10 @@ impl HostToolsEntity {
                 snapshot_in_flight,
                 service_status,
                 selected_id,
-                follow_terminal_available,
+                RowActions::Manage {
+                    terminal_available: follow_terminal_available,
+                },
+                sidebar_width,
                 tokens,
                 i18n,
                 mono_font_family,
@@ -453,7 +499,7 @@ impl HostToolsEntity {
             .min_w_0()
             .text_size(px(11.0))
             .text_color(rgb(theme.text_muted))
-            .child(div().flex_none().child(format!(
+            .child(div().min_w_0().flex_1().truncate().child(format!(
                 "{} {} · {}",
                 visible_count,
                 i18n.t("sidebar.host_services.count_suffix"),
@@ -491,7 +537,8 @@ impl HostToolsEntity {
         loading: bool,
         status: ResourceServiceStatus,
         selected_id: &str,
-        follow_terminal_available: bool,
+        actions: RowActions,
+        sidebar_width: f32,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font_family: SharedString,
@@ -544,6 +591,7 @@ impl HostToolsEntity {
         let state = self.ui.host_service_list_state.clone();
         let spec = TauriVirtualListSpec::new(px(HOST_SERVICE_LIST_ESTIMATED_ROW_HEIGHT), 8);
         let host_tools = cx.entity();
+        let show_context_columns = sidebar_width >= HOST_SERVICE_CONTEXT_COLUMNS_MIN_WIDTH;
         let row_tokens = *tokens;
         // I18n clones only the Arc-backed catalog handle for the 'static row factory.
         let row_i18n = i18n.clone();
@@ -555,7 +603,11 @@ impl HostToolsEntity {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(Self::render_host_service_table_header(tokens, i18n))
+            .child(Self::render_host_service_table_header(
+                show_context_columns,
+                tokens,
+                i18n,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -569,7 +621,8 @@ impl HostToolsEntity {
                                 host_tools.render_host_service_row(
                                     selected_id.as_str(),
                                     rows.get(index).cloned(),
-                                    follow_terminal_available,
+                                    actions,
+                                    show_context_columns,
                                     &row_tokens,
                                     &row_i18n,
                                     mono_font_family.clone(),
@@ -582,7 +635,11 @@ impl HostToolsEntity {
             .into_any_element()
     }
 
-    fn render_host_service_table_header(tokens: &ThemeTokens, i18n: &I18n) -> AnyElement {
+    fn render_host_service_table_header(
+        show_context_columns: bool,
+        tokens: &ThemeTokens,
+        i18n: &I18n,
+    ) -> AnyElement {
         let theme = tokens.ui;
         div()
             .flex_none()
@@ -608,23 +665,29 @@ impl HostToolsEntity {
             .child(
                 div()
                     .flex_none()
-                    .w(px(HOST_SERVICE_STATE_COLUMN_WIDTH))
+                    .when(show_context_columns, |col| {
+                        col.w(px(HOST_SERVICE_STATE_COLUMN_WIDTH))
+                    })
+                    .when(!show_context_columns, |col| col.flex().justify_end())
                     .child(i18n.t("sidebar.host_services.columns.state")),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(HOST_SERVICE_ENABLED_COLUMN_WIDTH))
-                    .child(i18n.t("sidebar.host_services.columns.enabled")),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(HOST_SERVICE_PID_COLUMN_WIDTH))
-                    .flex()
-                    .justify_end()
-                    .child(i18n.t("sidebar.host_services.columns.pid")),
-            )
+            .when(show_context_columns, |header| {
+                header
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(HOST_SERVICE_ENABLED_COLUMN_WIDTH))
+                            .child(i18n.t("sidebar.host_services.columns.enabled")),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(HOST_SERVICE_PID_COLUMN_WIDTH))
+                            .flex()
+                            .justify_end()
+                            .child(i18n.t("sidebar.host_services.columns.pid")),
+                    )
+            })
             .into_any_element()
     }
 
@@ -633,7 +696,8 @@ impl HostToolsEntity {
         &self,
         connection_id: &str,
         service: Option<ResourceService>,
-        follow_terminal_available: bool,
+        actions: RowActions,
+        show_context_columns: bool,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font_family: SharedString,
@@ -686,35 +750,40 @@ impl HostToolsEntity {
                     .child(
                         div()
                             .flex_none()
-                            .w(px(HOST_SERVICE_STATE_COLUMN_WIDTH))
+                            .when(show_context_columns, |col| {
+                                col.w(px(HOST_SERVICE_STATE_COLUMN_WIDTH))
+                            })
+                            .when(!show_context_columns, |col| col.max_w(px(110.0)))
                             .truncate()
                             .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
                             .text_color(rgb(state_color))
                             .font_family(mono_font_family.clone())
                             .child(state_label),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(HOST_SERVICE_ENABLED_COLUMN_WIDTH))
-                            .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
-                            .text_color(rgb(theme.text_muted))
-                            .font_family(mono_font_family.clone())
-                            .child(enabled_label),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(HOST_SERVICE_PID_COLUMN_WIDTH))
-                            .flex()
-                            .justify_end()
-                            .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
-                            .text_color(rgb(theme.text_muted))
-                            .font_family(mono_font_family.clone())
-                            .child(main_pid),
-                    ),
+                    .when(show_context_columns, |row| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .w(px(HOST_SERVICE_ENABLED_COLUMN_WIDTH))
+                                .truncate()
+                                .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                                .text_color(rgb(theme.text_muted))
+                                .font_family(mono_font_family.clone())
+                                .child(enabled_label.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(HOST_SERVICE_PID_COLUMN_WIDTH))
+                                .flex()
+                                .justify_end()
+                                .truncate()
+                                .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                                .text_color(rgb(theme.text_muted))
+                                .font_family(mono_font_family.clone())
+                                .child(main_pid.clone()),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -733,16 +802,35 @@ impl HostToolsEntity {
                             .text_size(px(HOST_PROCESS_TABLE_META_TEXT_SIZE))
                             .text_color(rgb(theme.text_muted))
                             .font_family(mono_font_family.clone())
-                            .child(format!("{} · {}", service.sub_state, service.description)),
+                            .child(if show_context_columns {
+                                format!("{} · {}", service.sub_state, service.description)
+                            } else {
+                                let mut parts = vec![enabled_label];
+                                if main_pid != "—" {
+                                    parts.push(format!("#{main_pid}"));
+                                }
+                                if !service.sub_state.trim().is_empty() && service.sub_state != "-"
+                                {
+                                    parts.push(service.sub_state.clone());
+                                }
+                                if !service.description.trim().is_empty()
+                                    && service.description != "-"
+                                {
+                                    parts.push(service.description.clone());
+                                }
+                                parts.join(" · ")
+                            }),
                     )
-                    .child(self.render_host_service_inline_actions(
-                        connection_id,
-                        &service,
-                        follow_terminal_available,
-                        tokens,
-                        i18n,
-                        cx,
-                    )),
+                    .when_some(actions.terminal_access(), |row, terminal_available| {
+                        row.child(self.render_host_service_inline_actions(
+                            connection_id,
+                            &service,
+                            terminal_available,
+                            tokens,
+                            i18n,
+                            cx,
+                        ))
+                    }),
             )
             .when(expanded, |row| {
                 row.child(Self::render_host_service_detail(

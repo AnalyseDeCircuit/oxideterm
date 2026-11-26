@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     ParsedTerminalSessionLogTemplate, TerminalSessionLogTemplateError, model::*,
@@ -816,6 +816,12 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
         ("appearance.borderRadius", 6, 0, 16),
         ("appearance.uiFontSize", DEFAULT_UI_FONT_SIZE, 11, 20),
         ("connectionDefaults.port", 22, 1, 65_535),
+        (
+            "sidebarUI.closedSessionRetentionSecs",
+            NO_TIMEOUT_SECS,
+            NO_TIMEOUT_SECS,
+            86_400,
+        ),
         ("sidebarUI.width", 300, 200, 600),
         ("sidebarUI.aiSidebarWidth", 340, 280, 500),
         (
@@ -830,7 +836,6 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
         ("reconnect.maxAttempts", 5, 1, 20),
         ("reconnect.baseDelayMs", 1000, 500, 10_000),
         ("reconnect.maxDelayMs", 15_000, 5_000, 60_000),
-        ("connectionPool.idleTimeoutSecs", 1800, 0, 86_400),
         (
             "ai.toolUse.maxRounds",
             DEFAULT_AI_TOOL_MAX_ROUNDS,
@@ -863,6 +868,20 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
         if let Some(value) = get_path_mut(&mut settings, &segments) {
             clamp_i64(value, fallback, min, max, path, &mut validation_warnings);
         }
+    }
+
+    if let Some(value) = settings.pointer_mut("/connectionPool/idleTimeoutSecs")
+        && value.as_i64() != Some(ConnectionPoolSettings::DISCONNECT_IMMEDIATELY_SECS)
+    {
+        // Invalid values must not be rounded or clamped into immediate disconnect.
+        clamp_i64(
+            value,
+            ConnectionPoolSettings::default().idle_timeout_secs,
+            0,
+            86_400,
+            "connectionPool.idleTimeoutSecs",
+            &mut validation_warnings,
+        );
     }
 
     for (path, fallback, validator) in [

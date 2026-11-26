@@ -1,0 +1,20 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-shell"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+gpui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+oxideterm-notification-center = { path = "../oxideterm-notification-center" }
+oxideterm-editor-core = { path = "../oxideterm-editor-core" }
+web-time.workspace = true
+oxideterm-workspace = { path = "../oxideterm-workspace", default-features = false }
+oxideterm-gpui-ui = { path = "../oxideterm-gpui-ui" }
+oxideterm-theme = { path = "../oxideterm-theme" }
+oxideterm-i18n = { path = "../oxideterm-i18n" }

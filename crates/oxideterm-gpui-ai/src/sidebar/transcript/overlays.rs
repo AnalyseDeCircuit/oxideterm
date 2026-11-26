@@ -595,9 +595,23 @@ impl AiAssistantSidebarView {
             .into_any_element()
     }
 
+    pub fn ai_chat_menu_width(&self) -> f32 {
+        let archived = self.i18n.t("ai.chat.archived_conversations");
+        let settings = self.i18n.t("ai.chat.settings");
+        let clear_all = self.i18n.t("ai.chat.clear_all");
+        oxideterm_gpui_ui::estimate_menu_width(
+            &self.tokens,
+            AI_CHAT_MENU_WIDTH,
+            280.0,
+            true,
+            [archived.as_str(), settings.as_str(), clear_all.as_str()],
+        )
+    }
+
     pub fn render_ai_chat_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let menu_width = self.ai_chat_menu_width();
         material_surface(&self.tokens, div(), MaterialRole::Popover)
-            .w(px(AI_CHAT_MENU_WIDTH))
+            .w(px(menu_width))
             .py(px(2.0))
             .rounded(px(self.tokens.radii.md))
             .border_1()
@@ -746,6 +760,12 @@ impl AiAssistantSidebarView {
                 cx,
             ))
             .child(self.render_ai_safety_menu_item(
+                AiSafetyMode::Auto,
+                self.i18n.t("ai.safety_mode.auto_mode"),
+                self.i18n.t("ai.safety_mode.auto_desc"),
+                cx,
+            ))
+            .child(self.render_ai_safety_menu_item(
                 AiSafetyMode::Bypass,
                 self.i18n.t("ai.safety_mode.bypass_mode"),
                 self.i18n.t("ai.safety_mode.bypass_desc"),
@@ -815,6 +835,7 @@ impl AiAssistantSidebarView {
         let icon = match mode {
             AiSafetyMode::Default => LucideIcon::ShieldCheck,
             AiSafetyMode::ReadOnly => LucideIcon::Shield,
+            AiSafetyMode::Auto => LucideIcon::Sparkles,
             AiSafetyMode::Bypass => LucideIcon::ShieldAlert,
         };
         let bypass = mode == AiSafetyMode::Bypass;
@@ -826,6 +847,7 @@ impl AiAssistantSidebarView {
         let mode_key = match mode {
             AiSafetyMode::Default => "default",
             AiSafetyMode::ReadOnly => "read-only",
+            AiSafetyMode::Auto => "auto",
             AiSafetyMode::Bypass => "bypass",
         };
         let item = div()
@@ -904,6 +926,9 @@ impl AiAssistantSidebarView {
                     }
                     AiSafetyMode::ReadOnly => {
                         (this.bindings.request)(AiTranscriptRequest::SafetyReadOnly, None, cx)
+                    }
+                    AiSafetyMode::Auto => {
+                        (this.bindings.request)(AiTranscriptRequest::SafetyAuto, None, cx)
                     }
                     AiSafetyMode::Bypass => {
                         if this.active_ai_safety_mode(cx) != AiSafetyMode::Bypass {
@@ -1011,6 +1036,15 @@ impl AiAssistantSidebarView {
             warning: percentage > 70.0,
             danger: percentage > 85.0,
         };
+        let prompt_cache_stats = {
+            let ai = self.state.read(cx);
+            ai.conversation_state()
+                .active_conversation_id
+                .as_deref()
+                .and_then(|id| ai.chat_ui().prompt_cache_stats.get(id))
+                .filter(|stats| stats.requests > 0)
+                .cloned()
+        };
         let popover = ai_context_popover(&self.tokens)
             .child(ai_context_popover_header(
                 &self.tokens,
@@ -1058,7 +1092,7 @@ impl AiAssistantSidebarView {
                     ))
                     .child(self.render_ai_context_breakdown_row(
                         self.i18n.t("ai.context.reserved_output"),
-                        ai_context_percent(breakdown.reserved_output, max_tokens),
+                        ai_format_tokens(breakdown.reserved_output),
                         cx,
                     )),
             )
@@ -1097,6 +1131,66 @@ impl AiAssistantSidebarView {
                         cx,
                     )),
             )
+            .when_some(prompt_cache_stats, |popover, stats| {
+                let last_value = format!(
+                    "{:.1}% ({} / {})",
+                    stats.last_hit_rate(),
+                    ai_format_tokens(stats.last_cache_read_tokens.min(usize::MAX as u64) as usize),
+                    ai_format_tokens(stats.last_input_tokens.min(usize::MAX as u64) as usize),
+                );
+                let total_value = format!(
+                    "{:.1}% ({} / {})",
+                    stats.total_hit_rate(),
+                    ai_format_tokens(stats.total_cache_read_tokens.min(usize::MAX as u64) as usize),
+                    ai_format_tokens(stats.total_input_tokens.min(usize::MAX as u64) as usize),
+                );
+                let cache_write_value = (stats.total_cache_write_tokens > 0).then(|| {
+                    ai_format_tokens(stats.total_cache_write_tokens.min(usize::MAX as u64) as usize)
+                });
+                popover
+                    .child(
+                        div()
+                            .border_t_1()
+                            .border_color(rgba((self.tokens.ui.border << 8) | 0x1a)),
+                    )
+                    .child(
+                        div()
+                            .px(px(12.0))
+                            .py(px(8.0))
+                            .child(
+                                div()
+                                    .mb(px(6.0))
+                                    .text_size(px(10.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(self.tokens.ui.text_muted))
+                                    .child(self.render_display_text_with_role(
+                                        SelectableTextRole::PlainDocument,
+                                        "ai-context-popover-section",
+                                        "cache",
+                                        self.i18n.t("ai.context.prompt_cache"),
+                                        self.tokens.ui.text_muted,
+                                        cx,
+                                    )),
+                            )
+                            .child(self.render_ai_context_breakdown_row(
+                                self.i18n.t("ai.context.cache_last_request"),
+                                last_value,
+                                cx,
+                            ))
+                            .child(self.render_ai_context_breakdown_row(
+                                self.i18n.t("ai.context.cache_session_total"),
+                                total_value,
+                                cx,
+                            ))
+                            .when_some(cache_write_value, |section, write_tokens| {
+                                section.child(self.render_ai_context_breakdown_row(
+                                    self.i18n.t("ai.context.cache_write"),
+                                    write_tokens,
+                                    cx,
+                                ))
+                            }),
+                    )
+            })
             .when(
                 self.state
                     .read(cx)
@@ -1215,13 +1309,10 @@ impl AiAssistantSidebarView {
         items: &[AiAutocompleteCandidate],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let active_index = self
-            .state
-            .read(cx)
-            .chat_ui()
-            .autocomplete_index
-            .min(items.len().saturating_sub(1));
-        let mut popup = ai_autocomplete_popup(&self.tokens, "ai-chat-autocomplete");
+        let chat = self.state.read(cx).chat_ui();
+        let active_index = chat.autocomplete_index.min(items.len().saturating_sub(1));
+        let mut popup = ai_autocomplete_popup(&self.tokens, "ai-chat-autocomplete")
+            .track_scroll(&chat.autocomplete_scroll);
         for (index, item) in items.iter().enumerate() {
             let prefix = match item.kind {
                 AiAutocompleteKind::Slash => "/",

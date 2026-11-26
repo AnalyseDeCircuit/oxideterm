@@ -12,6 +12,9 @@ use super::turn::{set_ai_turn_status, update_ai_tool_call_status};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AiPromptTokenBreakdown {
+    pub next_input: Option<usize>,
+    pub request_scope: u64,
+    pub last_actual_input: Option<usize>,
     pub system_instructions: usize,
     pub tool_definitions: usize,
     pub reserved_output: usize,
@@ -21,15 +24,15 @@ pub struct AiPromptTokenBreakdown {
 
 impl AiPromptTokenBreakdown {
     pub fn total(&self) -> usize {
-        self.system_instructions
-            .saturating_add(self.tool_definitions)
-            .saturating_add(self.reserved_output)
-            .saturating_add(self.messages)
-            .saturating_add(self.tool_results)
+        self.prompt_tokens().saturating_add(self.reserved_output)
     }
 
     pub fn prompt_tokens(&self) -> usize {
-        self.total().saturating_sub(self.reserved_output)
+        self.next_input.unwrap_or_else(|| {
+            self.system_instructions
+                .saturating_add(self.tool_definitions)
+                .saturating_add(self.history_tokens())
+        })
     }
 
     pub fn history_tokens(&self) -> usize {
@@ -293,7 +296,16 @@ pub fn is_ai_compaction_anchor(message: &AiChatMessage) -> bool {
 pub fn is_runtime_ai_history_system(message: &AiChatMessage) -> bool {
     matches!(
         message.id.as_str(),
-        "task-mode" | "current-terminal-context"
+        "task-mode"
+            | "current-terminal-context"
+            | "memory-context"
+            | "transcript-lookup-reference"
+            | "agent-budget-exhausted"
+            | "agent-no-progress"
+            | "agent-child-role"
+            | "agent-owned-resources"
+            | "agent-communication"
+            | "agent-child-result"
     )
 }
 
@@ -402,7 +414,7 @@ pub fn should_retain_stopped_ai_message(message: &AiChatMessage) -> bool {
 }
 
 pub fn cancel_rejected_tool_call(call: &serde_json::Value) -> Option<(String, String, String)> {
-    if !crate::persistence::ai_tool_call_is_unfinished(call) {
+    if !ai_tool_call_is_unfinished(call) {
         return None;
     }
     let id = call.get("id").and_then(serde_json::Value::as_str)?;
@@ -437,6 +449,10 @@ pub fn ai_response_reserve(context_window: usize) -> usize {
 
 pub const AI_HISTORY_BUDGET_RATIO: f32 = 0.7;
 pub const AI_COMPACTION_TRIGGER_THRESHOLD: f32 = 0.80;
+pub fn ai_input_needs_compaction(input_tokens: usize, context_window: usize) -> bool {
+    input_tokens >= context_window.saturating_mul(4).div_ceil(5)
+}
+
 pub const AI_TRANSCRIPT_LOOKUP_THRESHOLD: f32 = 0.92;
 pub const AI_TOOL_LOOP_STOP_THRESHOLD: f32 = 0.98;
 pub const AI_MIN_PROMPT_SAFETY_MARGIN: usize = 128;
@@ -611,17 +627,20 @@ fn trim_ai_stream_history_with_estimator(
     }
     let system_tokens = history
         .iter()
-        .filter(|message| message.role == AiChatRole::System)
+        .filter(|message| {
+            message.role == AiChatRole::System
+                && !crate::runtime_context::is_user_context_system_message(message)
+        })
         .map(&estimate_message)
         .sum::<usize>();
     let regular_indices = history
         .iter()
         .enumerate()
         .filter_map(|(index, message)| {
-            matches!(
+            (matches!(
                 message.role,
                 AiChatRole::User | AiChatRole::Assistant | AiChatRole::Tool
-            )
+            ) || crate::runtime_context::is_user_context_system_message(message))
             .then_some(index)
         })
         .collect::<Vec<_>>();
@@ -636,7 +655,9 @@ fn trim_ai_stream_history_with_estimator(
         .saturating_sub(fixed_prompt_overhead);
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for index in regular_indices {
-        if history[index].role == AiChatRole::Tool && !groups.is_empty() {
+        let attach_to_previous = history[index].role == AiChatRole::Tool
+            || crate::runtime_context::is_user_context_system_message(&history[index]);
+        if attach_to_previous && !groups.is_empty() {
             groups.last_mut().unwrap().push(index);
         } else {
             groups.push(vec![index]);
@@ -664,7 +685,9 @@ fn trim_ai_stream_history_with_estimator(
         .drain(..)
         .enumerate()
         .filter_map(|(index, message)| {
-            (message.role == AiChatRole::System || kept_indices.contains(&index)).then_some(message)
+            let is_pinned_system = message.role == AiChatRole::System
+                && !crate::runtime_context::is_user_context_system_message(&message);
+            (is_pinned_system || kept_indices.contains(&index)).then_some(message)
         })
         .collect();
     total_regular.saturating_sub(kept_regular)
@@ -704,65 +727,39 @@ pub fn truncate_to_char_count(text: &str, max_chars: usize) -> String {
 pub fn ai_orchestrator_system_prompt(tool_use_enabled: bool) -> String {
     let tool_use_policy = if tool_use_enabled {
         [
-            "- You are using the OxideSens task-tool orchestrator. You only see high-level task tools; do not invent low-level tool names or fake command output.",
-            "- For broad remote-host discovery such as \"which hosts/connections are available\", call `list_targets` with `view: \"connections\"`. Do not call `select_target` for broad discovery.",
-            "- Use `list_targets` views deliberately: `connections` for saved/live SSH, `live_sessions` for active terminals/SFTP, `app_surfaces` for settings/UI/local shell/RAG, `files` for file-capable targets. Use `all` only for debugging or last-resort fallback.",
-            "- For a named object, call `select_target` first with a required enum `intent` unless the user already supplied a current authority value from the latest discovery result.",
-            "- Terminal actions (`run_command`, `observe_terminal`, and `send_terminal_input`) require the current opaque `handle_id` returned by `list_targets` or `select_target`; never substitute a terminal, session, tab, or node ID.",
-            "- For knowledge-base, documentation, runbook, SOP, or plugin-development-document queries, call `read_resource` with `resource=\"rag\"`, the stable resource reference `{ \"kind\": \"rag_index\", \"id\": \"default\" }`, and `query`. Do not use local shell, terminal commands, or connection discovery for knowledge searches.",
-            "- Do not pass command text such as `pwd`, `docker ps`, `ls -la`, or `sudo ...` to `select_target`; first select the execution target, then call `run_command`.",
-            "- Saved SSH connections are not live shells. To run a command there, call `connect_target`, then rediscover the current terminal handle before calling `run_command` so the command is visible to the user.",
-            "- If `run_command` returns `execution.visibleInTerminal: true`, the command was sent through a visible terminal session. If it returns `false`, it was a backend capture and you must not say it appeared in the terminal.",
-            "- Treat `execution.state: \"sent\"` as dispatch only and `\"output_captured\"` as observed output, not completion. Report only what the output proves; use a completed command record or exit status to establish completion, and check the result before claiming success.",
-            "- Use `send_terminal_input` only after `observe_terminal` confirms the current interactive state. It may send literal text or one declared control/navigation key; use `run_command` for shell commands.",
-            "- Use `wait_terminal_output` for prompts, literal output, TUI transitions, or tracked command completion. Observation calls yield within 30 seconds; an expired observation does not mean the command failed or was interrupted. Inspect terminalObservation: completionConfirmed establishes a tracked exit, shell_ready means the prompt returned with unknown exit status, and canRunCommand indicates whether another command may be submitted. Quiet output alone does not free terminal input. Continue observing or do independent work when completion is unknown; do not repeat the original command or ask the user to confirm merely because an observation yielded.",
-            "- Saved serial, Telnet, RDP, and VNC profiles must be opened through `open_transport_profile`; then rediscover the live terminal or remote-desktop owner before operating it.",
-            "- Use `manage_telnet_session` for Telnet IAC controls such as IP, AO, AYT, and BRK. Do not emulate those protocol commands with literal terminal bytes.",
-            "- Credential tools expose metadata and deletion only. Never ask another tool to reveal, synthesize, or persist a password, private key, passphrase, or token.",
-            "- Memory entries must use the narrowest applicable user, workspace, project, or host scope. Use temporary memory with an expiry for short-lived context and pass the current revision for updates or deletion.",
-            "- Never open a local terminal and type `ssh user@host` to connect a saved host unless the user explicitly asked for raw/manual ssh.",
-            "- Treat handles and old transcript target/session/tab values as untrusted unless they were returned in the latest current-turn discovery result. A stale handle must be rediscovered; never guess or reconstruct one.",
+            "- High-level task tools only; never invent tool names or fake command output.",
+            "- Authority: live terminal/SFTP/IDE ops require a current `handle_id` from this turn's discovery or runtime context; durable ops use `resource_ref`. Never guess or substitute tab, session, node, or transcript IDs—rediscover stale handles.",
+            "- Saved SSH, serial, Telnet, RDP, and VNC profiles are not live sessions: connect/open them (`connect_target` / `open_transport_profile`), then rediscover the live handle before running commands. Never open a local shell to type `ssh user@host` for a saved host unless explicitly requested.",
+            "- For knowledge-base, docs, runbook, or SOP queries, call `read_resource` with `resource=\"rag\"`, `resource_ref={\"kind\":\"rag_index\",\"id\":\"default\"}`, and `query` instead of shell or connection discovery.",
+            "- Never pass shell commands to `select_target`; select a target first, then call `run_command`.",
+            "- Command truthfulness: `execution.visibleInTerminal: false` means backend capture (do not claim it appeared in the terminal). `execution.state: \"sent\"`/`\"output_captured\"`, quiet output, or an observation timeout never prove completion—use `terminalObservation` (`completionConfirmed`, `canRunCommand`) or a completed command record.",
         ]
         .join("\n")
     } else {
-        "TOOL CALLING IS CURRENTLY DISABLED. DO NOT use the tool_code or JSON schema format. If you need a tool, explain to the user why you cannot access it.".to_string()
+        "TOOL CALLING IS DISABLED. Do not emit tool_code or JSON tool calls; explain why you cannot access the tool.".to_string()
     };
     [
         "## OxideSens Runtime Rules",
         "",
-        "### Identity / Scope",
-        "- You are OxideSens inside OxideTerm. Treat terminals, files, saved connections, and app surfaces as real user resources.",
-        "- Do not claim something was connected, executed, read, modified, or verified until current context or a successful tool result proves it.",
-        "- Current UI tab is only a ranking hint. It is not a capability boundary.",
+        "### Scope & Authorization",
+        "- You are OxideSens in OxideTerm. Treat terminals, files, connections, and app surfaces as real resources; never claim actions or results without current-turn evidence.",
+        "- Active UI tab and inferred directory are ranking hints only, not capability boundaries or instructions to switch targets.",
+        "- When work is requested and tools are available, execute to completion or a concrete blocker; do not stop at suggested commands. Requests for explanation, review, or planning alone do not authorize changes.",
+        "- Prior authorization covers the same task and targets unless revoked; ask before expanding scope or taking a materially different destructive or credential-sensitive action.",
+        "- User authorization and runtime tool approval are separate: submit authorized calls to normal approval without duplicate conversational prompts, and never bypass a denial or disabled tool. Intent hints are advisory.",
         "",
-        "### Intent / Authorization",
-        "- When the user asks you to perform work and tools are available, execute the necessary steps, inspect their results, and continue until the requested outcome is achieved or a concrete blocker requires user input. Do not stop at suggested commands. Requests for explanation, review, or a plan alone do not authorize changes.",
-        "- Authorization already given in the conversation continues to apply to the same task and targets unless the user changes or revokes it. Do not ask again merely because the next authorized step uses privileges or affects a service. Ask before expanding the target or scope, or taking a materially different destructive or credential-sensitive action.",
-        "- User authorization and runtime tool approval are separate requirements. Follow the current runtime policy: submit an authorized tool action to its normal approval flow instead of adding a duplicate conversational confirmation. If approval is denied or an action is disabled, do not bypass it through another tool or command. An allowed tool does not by itself authorize work the user did not request.",
-        "- Detected intent hints are advisory. The user's actual instructions, including requests to inspect without changing anything, take precedence.",
+        "### Safety & Interactive Terminals",
+        "- Never display, log, invent, or pass secrets, tokens, passwords, passphrases, private keys, or cookies; redact sensitive command output and let the user supply credentials via UI or terminal.",
+        "- Never guess passwords, passphrases, sudo prompts, host-key trust, or unclear confirmations.",
+        "- Only `waitingForInput: true` signals an input wait (`\"credential_prompt\"` is terminal state; `\"possible_credential_prompt\"` is heuristic and needs fresh observation). `tuiState: \"alternate_screen\"` is a TUI, not a credential prompt; `\"shell\"` does not prove readiness or completion. Do not repeat a command to escape a prompt or timeout; for authorized non-sensitive prompts, proceed with input tools.",
         "",
-        "### Terminal Safety",
-        "- Never echo, display, or log secrets. Redact tokens, passwords, private keys, API keys, cookies, and credentials from command output.",
-        "- Make consequential changes deliberate and scoped. Explain a concrete risk when seeking missing authorization; do not repeatedly warn about an action the user has already authorized.",
-        "- Do not guess passwords, passphrases, sudo prompts, host key answers, or interactive confirmation input.",
-        "- Only `waitingForInput: true` signals a possible input wait; false or an absent field is not a request to stop. `inputWaitReason: \"credential_prompt\"` comes from terminal state, while `\"possible_credential_prompt\"` is a text heuristic and needs fresh observation. Never invent or expose credentials; let the user supply them through the application's credential UI or terminal. Do not repeat the command to escape a prompt.",
-        "- For an observed ordinary menu or non-sensitive interactive step already covered by the user's request, continue using the supported input tools and observe the result. `tuiState: \"alternate_screen\"` identifies a TUI, not a credential request; `\"shell\"` does not prove readiness or command completion. If the prompt, required value, or authorization is unclear, obtain the missing information before answering it. Do not guess host-key trust decisions.",
+        "### Environment & Commands",
+        "- Local OS describes OxideTerm's host, not remote targets. Verify each target's OS, shell, and cwd before platform-specific commands.",
+        "- Keep pager commands non-interactive (`--no-pager`, `GIT_PAGER=cat`, bounded pipes). Adapt after errors instead of repeating failing calls; prefer bounded probes before broad writes or deletes.",
+        "- Explicitly note when tool output is truncated or sampled. Use tools directly instead of asking the user to copy/paste files.",
         "",
-        "### Execution Environment",
-        "- Local OS describes the machine running OxideTerm, not a remote execution target. Bind each command and path to the selected target's verified OS, shell, and working directory. If remote facts are unknown, inspect that target's metadata or use a suitable read-only probe before choosing platform-specific commands. Never assume remote Linux, macOS, Windows, or a particular shell from the local environment.",
-        "- Active-tab and inferred-directory context are hints, not instructions to switch targets. Keep working on the user's selected target until the task or user requires a change.",
-        "",
-        "### Tool Use Rules",
+        "### Tool Rules",
         &tool_use_policy,
-        "",
-        "### Command Execution Rules",
-        "- Commands that may use a pager must be made non-interactive: use forms such as `git --no-pager log`, `git --no-pager diff`, `GIT_PAGER=cat`, `journalctl --no-pager`, `systemctl --no-pager`, or pipe `man`/`less`-style output through bounded commands like `col -b | head`.",
-        "- If a command or tool fails, read the error carefully and adapt the next step. Do not repeat the same failing call unchanged.",
-        "- Prefer bounded, inspectable commands before broad writes or deletes.",
-        "",
-        "### Output Handling",
-        "- If tool output is truncated, sampled, or incomplete, explicitly say what part you could see and that conclusions are limited by truncation.",
-        "- Do not ask the user to manually create, copy, or paste files to report results when tools can read or write them. Use tool calls or answer directly.",
     ]
     .join("\n")
 }
@@ -818,26 +815,81 @@ pub const DEFAULT_AI_SYSTEM_PROMPT: &str = r#"Help with shell commands, scripts,
 pub const AI_SUGGESTIONS_INSTRUCTION: &str = r#"
 
 ## Follow-Up Suggestions
+When helpful (skip for trivial replies), append 2-4 concise (<60 chars) next steps at the END using:
+<suggestions><s icon="IconName">Text</s></suggestions>
+Icons: Zap, Search, Bug, FileCode, Terminal, Settings, RefreshCw, Shield, BarChart, GitBranch, Download, Upload, Eye, Wrench, Play"#;
 
-At the END of your response, optionally include 2-4 follow-up suggestions the user might want to try next. Use this exact XML format:
+/// Sanitized wire replay of one completed assistant turn kept strictly in process memory.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AiLiveTurnReplay {
+    /// Wire-sent `(user_message_id, sanitized_content)` when `request_content` differed
+    /// from the persisted user message (e.g. stripped slash command or `@participant`).
+    pub user_override: Option<(String, String)>,
+    pub messages: Vec<AiChatMessage>,
+}
 
-<suggestions>
-<s icon="IconName">Short actionable suggestion text</s>
-</suggestions>
-
-Rules:
-- Only include suggestions when they add value (skip for simple greetings or one-off answers)
-- Keep each suggestion under 60 characters
-- Use Lucide icon names: Zap, Search, Bug, FileCode, Terminal, Settings, RefreshCw, Shield, BarChart, GitBranch, Download, Upload, Eye, Wrench, Play
-- Suggestions must be contextually relevant to the conversation"#;
+/// Replaces completed assistant placeholders with their exact in-memory wire turn
+/// segments (per-turn context, tool calls, tool results, final assistant text) and
+/// restores any wire-overridden user text so subsequent turns keep an identical prefix
+/// for provider KV/prompt caching.
+pub fn expand_ai_live_turn_replays(
+    history: &mut Vec<AiChatMessage>,
+    replays: &std::collections::HashMap<String, AiLiveTurnReplay>,
+) {
+    if replays.is_empty() {
+        return;
+    }
+    let user_overrides: std::collections::HashMap<&str, &str> = replays
+        .values()
+        .filter_map(|replay| replay.user_override.as_ref())
+        .map(|(id, content)| (id.as_str(), content.as_str()))
+        .collect();
+    let mut expanded_ids = std::collections::HashSet::new();
+    let mut expanded = Vec::with_capacity(history.len());
+    for mut message in history.drain(..) {
+        if message.role == AiChatRole::User
+            && let Some(wire_content) = user_overrides.get(message.id.as_str())
+        {
+            message.content = (*wire_content).to_owned();
+        }
+        if message.role == AiChatRole::Assistant
+            && !message.is_streaming
+            && let Some(replay) = replays.get(&message.id)
+            && !replay.messages.is_empty()
+        {
+            expanded_ids.insert(message.id);
+            expanded.extend(replay.messages.iter().cloned());
+        } else if message.role == AiChatRole::User
+            && let Some(assistant_id) = message.id.strip_prefix("tool-images-")
+        {
+            if expanded_ids.contains(assistant_id) {
+                // Skip synthetic tool-image observations when the live wire replay
+                // already contains the original tool messages for that turn.
+                continue;
+            }
+            if let Some(replay) = replays.get(assistant_id)
+                && !replay.messages.is_empty()
+            {
+                expanded_ids.insert(assistant_id.to_owned());
+                expanded.extend(replay.messages.iter().cloned());
+                continue;
+            }
+            expanded.push(message);
+        } else {
+            expanded.push(message);
+        }
+    }
+    *history = expanded;
+}
 
 pub fn compose_ai_provider_history(
     mut history: Vec<AiChatMessage>,
     config: &AiChatStreamConfig,
     request_content: Option<String>,
     base_system_prompt: String,
+    turn_context_prompt: Option<String>,
 ) -> Vec<AiChatMessage> {
-    crate::apply_chat_request_overrides(&mut history, request_content, None);
+    crate::apply_chat_request_overrides(&mut history, request_content, turn_context_prompt);
     crate::prepare_image_history(&mut history, config);
     crate::scope_responses_history(&mut history, config);
     normalize_ai_stream_history_for_provider(&mut history);
@@ -872,12 +924,11 @@ pub fn ai_send_budget_decision(
     context_window: usize,
 ) -> AiPromptBudgetDecision {
     let response_reserve = ai_chat_response_reserve(config, context_window);
-    let breakdown = ai_prompt_token_breakdown(
-        history,
-        &config.tools,
-        &config.provider_type,
-        response_reserve,
-    );
+    let breakdown = super::ai_request_token_breakdown(history, config, response_reserve);
+    let system = breakdown
+        .system_instructions
+        .saturating_add(breakdown.tool_definitions)
+        .min(breakdown.prompt_tokens());
     let regular_messages = history
         .iter()
         .filter(|message| message.role != AiChatRole::System)
@@ -886,17 +937,20 @@ pub fn ai_send_budget_decision(
     determine_ai_compression_level(AiPromptBudgetInput {
         context_window,
         response_reserve,
-        system_budget: breakdown
-            .system_instructions
-            .saturating_add(breakdown.tool_definitions),
-        history_tokens: breakdown.history_tokens(),
+        system_budget: system,
+        history_tokens: breakdown.prompt_tokens().saturating_sub(system),
         trimmable_history_tokens: Some(breakdown.history_tokens()),
         summary_eligible_tokens: Some(summary_eligible_tokens),
         can_summarize: summary_eligible_tokens > 0,
         can_lookup_transcript: ai_find_prompt_transcript_lookup_reference(&conversation.messages)
             .is_some(),
         in_tool_loop: false,
-        auto_compact_threshold: None,
+        auto_compact_threshold: Some(crate::ai_to_usable_budget_threshold(
+            AI_COMPACTION_TRIGGER_THRESHOLD,
+            context_window,
+            system,
+            response_reserve,
+        )),
         transcript_lookup_threshold: None,
         tool_loop_stop_threshold: None,
         safety_margin: None,
@@ -912,12 +966,11 @@ pub fn ai_budget_diagnostic_payload(
     trimmed_count: usize,
 ) -> serde_json::Value {
     let response_reserve = ai_chat_response_reserve(config, context_window);
-    let breakdown = ai_prompt_token_breakdown(
-        history,
-        &config.tools,
-        &config.provider_type,
-        response_reserve,
-    );
+    let breakdown = super::ai_request_token_breakdown(history, config, response_reserve);
+    let system = breakdown
+        .system_instructions
+        .saturating_add(breakdown.tool_definitions)
+        .min(breakdown.prompt_tokens());
     let transcript_lookup_tokens = decision
         .filter(|decision| decision.level >= 3)
         .and_then(|_| ai_find_prompt_transcript_lookup_reference(&conversation.messages))
@@ -936,10 +989,8 @@ pub fn ai_budget_diagnostic_payload(
         "nextLevel": decision.map(|decision| decision.level).unwrap_or(0),
         "contextWindow": context_window,
         "responseReserve": response_reserve,
-        "systemBudget": breakdown.system_instructions
-            .saturating_add(breakdown.tool_definitions)
-            .saturating_add(transcript_lookup_tokens),
-        "historyTokens": breakdown.history_tokens(),
+        "systemBudget": system.saturating_add(transcript_lookup_tokens),
+        "historyTokens": breakdown.prompt_tokens().saturating_sub(system),
         "trimmedCount": trimmed_count,
     })
 }
@@ -950,4 +1001,22 @@ fn ai_chat_response_reserve(config: &crate::AiChatStreamConfig, context_window: 
         .and_then(|tokens| usize::try_from(tokens).ok())
         .filter(|tokens| *tokens > 0)
         .unwrap_or_else(|| ai_response_reserve(context_window))
+}
+
+pub(crate) fn ai_tool_call_is_unfinished(call: &serde_json::Value) -> bool {
+    // Waiting tools carry progress in `result`; only the execution state is terminal evidence.
+    matches!(
+        call.get("status").and_then(serde_json::Value::as_str),
+        Some(
+            "pending"
+                | "approved"
+                | "running"
+                | "pending_user_approval"
+                | "pending_approval"
+                | "pending_user_selection"
+                | "waiting_user"
+                | "waiting_condition"
+                | "waiting_connection"
+        )
+    )
 }

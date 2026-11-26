@@ -27,6 +27,28 @@ pub(in crate::workspace) fn tab_background_key(kind: &TabKind) -> &'static str {
     }
 }
 
+/// Resolves the background routing key for rendered tab content. Terminal-like
+/// tabs without a live pane render the empty welcome canvas instead, so they
+/// route through the non-terminal window-background path (`None`).
+pub(in crate::workspace) fn content_background_key(
+    kind: &TabKind,
+    has_root_pane: bool,
+) -> Option<&'static str> {
+    if !has_root_pane
+        && matches!(
+            kind,
+            TabKind::Workspace
+                | TabKind::LocalTerminal
+                | TabKind::SshTerminal
+                | TabKind::MoshTerminal
+        )
+    {
+        None
+    } else {
+        Some(tab_background_key(kind))
+    }
+}
+
 pub(in crate::workspace) fn current_window_size(window: &Window) -> (f32, f32) {
     // Pointer and overlay coordinates use the drawable viewport. On Windows,
     // inner bounds may describe the restored window while it is maximized.
@@ -590,43 +612,6 @@ impl WorkspaceApp {
             .resolve_connection_for_node(&node_id.0);
     }
 
-    pub(in crate::workspace) fn recount_notifications(&mut self) {
-        self.notification_center.notifications.recount();
-    }
-
-    pub(in crate::workspace) fn clear_notifications(&mut self) {
-        self.notification_center.notifications.clear();
-    }
-
-    pub(in crate::workspace) fn mark_all_notifications_read(&mut self) {
-        self.notification_center.notifications.mark_all_read();
-    }
-
-    pub(in crate::workspace) fn dismiss_notification(&mut self, id: u64) {
-        self.notification_center.notifications.remove(id);
-    }
-
-    pub(in crate::workspace) fn cycle_notification_status_filter(&mut self) {
-        self.notification_center.notifications.cycle_status_filter();
-    }
-
-    pub(in crate::workspace) fn cycle_notification_severity_filter(&mut self) {
-        self.notification_center
-            .notifications
-            .cycle_severity_filter();
-    }
-
-    pub(in crate::workspace) fn cycle_notification_kind_filter(&mut self) {
-        self.notification_center.notifications.cycle_kind_filter();
-    }
-
-    pub(in crate::workspace) fn notification_matches_filter(
-        &self,
-        entry: &WorkspaceNotificationEntry,
-    ) -> bool {
-        self.notification_center.notifications.matches_filter(entry)
-    }
-
     pub(in crate::workspace) fn push_reconnect_notice(
         &self,
         title: impl Into<String>,
@@ -1076,9 +1061,6 @@ impl WorkspaceApp {
         if self.close_tab_context_menu() {
             changed = true;
         }
-        if self.close_session_row_menu() {
-            changed = true;
-        }
 
         changed
     }
@@ -1129,12 +1111,12 @@ impl WorkspaceApp {
         let mut restored_nodes = Vec::new();
         let mut restored_ids = HashSet::new();
 
-        for node in persisted.nodes {
+        for mut node in persisted.nodes {
             let config = node.config.or_else(|| {
                 saved_origin_config(
                     &self.connection_store,
                     self.settings_store.settings(),
-                    &node.origin,
+                    &mut node.origin,
                 )
             });
             let Some(config) = config else {
@@ -1183,7 +1165,7 @@ impl WorkspaceApp {
                 &node.config.username,
                 &node.config.host,
             );
-            if let Some(saved_connection_id) = node.origin.saved_connection_id() {
+            if let Some(saved_connection_id) = node.origin.saved_target_id() {
                 let rank = restored_saved_node_rank(&node.origin);
                 let entry = saved_targets
                     .entry(saved_connection_id.to_string())
@@ -1210,6 +1192,7 @@ impl WorkspaceApp {
             return;
         }
         for (node_id, node) in ui_nodes {
+            self.note_closed_ssh_session(&node_id);
             self.ssh_nodes.insert(node_id, node);
         }
         for (saved_connection_id, (_, node_id)) in saved_targets {
@@ -1316,7 +1299,7 @@ pub(in crate::workspace) fn connection_error_is_proxy_hop_unsupported(error: &st
 pub(in crate::workspace) fn saved_origin_config(
     store: &ConnectionStore,
     settings: &PersistedSettings,
-    origin: &NodeOrigin,
+    origin: &mut NodeOrigin,
 ) -> Option<SshConfig> {
     match origin {
         NodeOrigin::Restored {
@@ -1328,11 +1311,14 @@ pub(in crate::workspace) fn saved_origin_config(
         NodeOrigin::ManualPreset {
             saved_connection_id,
             hop_index,
+            is_target,
         } => {
             let connection = store.get(saved_connection_id)?;
-            oxideterm_session_adapter::ssh_config_for_saved_connection_hop(
+            let (config, target) = oxideterm_session_adapter::resolve_saved_connection_hop(
                 store, settings, connection, *hop_index,
-            )
+            )?;
+            *is_target = target;
+            Some(config)
         }
         NodeOrigin::AutoRoute { .. } | NodeOrigin::DrillDown { .. } | NodeOrigin::Direct => None,
     }

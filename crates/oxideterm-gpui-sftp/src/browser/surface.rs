@@ -370,7 +370,13 @@ impl SftpBrowserView {
             .flex_col()
             .p(px(SFTP_ROOT_PADDING))
             .gap(px(SFTP_GAP))
-            .bg(sftp_bg(theme.bg, has_background))
+            // The enclosing `tab_canvas_surface` owns the uniform base tint when
+            // a background is active so pane headers and cards retain panel stepping.
+            .bg(if has_background {
+                rgba(0x00000000)
+            } else {
+                rgb(theme.bg)
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event, window, cx| {
@@ -604,8 +610,10 @@ impl SftpBrowserView {
             })
             .bg(if drag_over {
                 drag_bg
+            } else if has_background {
+                rgba(0x00000000)
             } else {
-                sftp_bg(theme.bg, has_background)
+                rgb(theme.bg)
             })
             .drag_over::<gpui::ExternalPaths>(move |style, _paths, _window, _cx| {
                 style.bg(drag_bg).border_color(drag_border)
@@ -881,7 +889,8 @@ impl SftpBrowserView {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
                     this.sftp_view().update(cx, |sftp, cx| {
                         let mut changed = false;
                         if sftp.active_pane != pane {
@@ -893,9 +902,6 @@ impl SftpBrowserView {
                                 SftpPane::Local => {
                                     if !sftp.editing_local_path {
                                         sftp.editing_local_path = true;
-                                        changed = true;
-                                    }
-                                    if sftp.local_path_input != sftp.local_path {
                                         sftp.local_path_input.clone_from(&sftp.local_path);
                                         changed = true;
                                     }
@@ -903,9 +909,6 @@ impl SftpBrowserView {
                                 SftpPane::Remote => {
                                     if !sftp.editing_remote_path {
                                         sftp.editing_remote_path = true;
-                                        changed = true;
-                                    }
-                                    if sftp.remote_path_input != sftp.remote_path {
                                         sftp.remote_path_input.clone_from(&sftp.remote_path);
                                         changed = true;
                                     }
@@ -1240,7 +1243,8 @@ impl SftpBrowserView {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _event, _window, cx| {
+                cx.listener(move |this, _event, window, cx| {
+                    window.focus(&this.focus_handle, cx);
                     this.sftp_view().update(cx, |sftp, cx| {
                         let mut changed = false;
                         if sftp.active_pane != pane {

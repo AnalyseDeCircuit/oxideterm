@@ -10,22 +10,28 @@ license.workspace = true
 [dependencies]
 gpui.workspace = true
 chrono.workspace = true
-tokio.workspace = true
-oxideterm-audit = { path = "../oxideterm-audit" }
+oxideterm-environment = { path = "../oxideterm-environment" }
 oxideterm-editor-syntax = { path = "../oxideterm-editor-syntax" }
 oxideterm-gpui-editor = { path = "../oxideterm-gpui-editor" }
 oxideterm-gpui-file-manager = { path = "../oxideterm-gpui-file-manager" }
 oxideterm-gpui-markdown = { path = "../oxideterm-gpui-markdown" }
-oxideterm-gpui-terminal = { path = "../oxideterm-gpui-terminal" }
 oxideterm-local-files = { path = "../oxideterm-local-files" }
 oxideterm-settings = { path = "../oxideterm-settings" }
-oxideterm-ssh = { path = "../oxideterm-ssh" }
 oxideterm-workspace = { path = "../oxideterm-workspace" }
 oxideterm-gpui-ui = { path = "../oxideterm-gpui-ui" }
 oxideterm-i18n = { path = "../oxideterm-i18n" }
 oxideterm-preview = { path = "../oxideterm-preview" }
 oxideterm-sftp = { path = "../oxideterm-sftp" }
 oxideterm-theme = { path = "../oxideterm-theme" }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tokio.workspace = true
+oxideterm-audit = { path = "../oxideterm-audit" }
+oxideterm-gpui-terminal = { path = "../oxideterm-gpui-terminal" }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+chrono = { workspace = true, features = ["wasmbind"] }
+web-time.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 raw-window-handle.workspace = true
@@ -45,3 +51,6 @@ objc2-av-foundation = "0.3.2"
 objc2-av-kit = "0.3.2"
 objc2-foundation = "0.3.2"
 raw-window-handle.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

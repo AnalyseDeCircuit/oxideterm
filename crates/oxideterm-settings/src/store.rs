@@ -753,6 +753,44 @@ mod tests {
     }
 
     #[test]
+    fn immediate_timeout_requires_an_explicit_persisted_value() {
+        use std::time::Duration;
+
+        let defaults = sanitize_settings_value(json!({})).unwrap().settings;
+        assert_eq!(defaults.sidebar_ui.closed_session_retention_secs, -1);
+        assert_eq!(defaults.connection_pool.idle_timeout_secs, 1800);
+
+        for (stored, retained_for, disconnect_after) in [
+            (json!(0), Some(Duration::ZERO), None),
+            (json!(-1), None, Some(Duration::ZERO)),
+            (json!(-2), None, None),
+            (json!(-1.2), None, None),
+            (
+                json!(60),
+                Some(Duration::from_secs(60)),
+                Some(Duration::from_secs(60)),
+            ),
+        ] {
+            let settings = sanitize_settings_value(json!({
+                "sidebarUI": { "closedSessionRetentionSecs": &stored },
+                "connectionPool": { "idleTimeoutSecs": &stored },
+            }))
+            .unwrap()
+            .settings;
+            assert_eq!(
+                crate::configured_timeout(settings.sidebar_ui.closed_session_retention_secs),
+                retained_for,
+                "sidebar retention {stored}"
+            );
+            assert_eq!(
+                settings.connection_pool.idle_timeout(),
+                disconnect_after,
+                "SSH idle timeout {stored}"
+            );
+        }
+    }
+
+    #[test]
     fn serde_round_trip_preserves_stable_and_future_fields() {
         let raw = json!({
             "terminal": {

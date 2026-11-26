@@ -27,7 +27,7 @@ impl HostToolsEntity {
                     .any(|connection| connection.connection_id == *selected_id)
             })
             .unwrap_or(fallback_connection_id);
-        let current = self.profiler_registry().current(&selected_connection_id);
+        let current = self.profiler_current(&selected_connection_id);
         let metrics = current.as_ref().and_then(|(metrics, _)| metrics.as_ref());
         let rows = metrics
             .map(|metrics| {
@@ -41,10 +41,7 @@ impl HostToolsEntity {
             .map(|metrics| metrics.docker.status.clone())
             .unwrap_or_default();
         if matches!(status, ResourceDockerStatus::Unknown)
-            && self
-                .profiler_registry()
-                .failure(&selected_connection_id)
-                .is_some()
+            && self.profiler_failure(&selected_connection_id).is_some()
         {
             status = ResourceDockerStatus::Incomplete;
         }
@@ -59,10 +56,42 @@ impl HostToolsEntity {
         })
     }
 
+    /// Sample-only bridges can inspect and expand rows without offering native host operations.
+    pub fn render_sampled_docker_list(
+        &self,
+        render: &MonitorRenderContext,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(s) = self.docker_panel_snapshot() else {
+            return host_tools_center_state(
+                "lucide/wifi-off.svg",
+                render.tokens.ui.text_muted,
+                render.i18n.t("profiler.panel.no_connection"),
+                &render.selectable_text,
+                cx,
+            );
+        };
+        self.sync_host_docker_list_state(&s.rows, &s.selected_connection_id);
+        self.render_host_docker_list(
+            s.rows,
+            s.has_metrics,
+            s.status,
+            s.selected_connection_id,
+            RowActions::Inspect,
+            render.sidebar_width,
+            &render.tokens,
+            &render.i18n,
+            render.mono_font_family.clone(),
+            &render.selectable_text,
+            cx,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
     pub fn render_host_docker_panel(
         &self,
         search_ime: HostToolsPlainTextImeFrame,
         terminal_available: bool,
+        sidebar_width: f32,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font_family: SharedString,
@@ -86,7 +115,8 @@ impl HostToolsEntity {
             snapshot.has_metrics,
             std::mem::take(&mut snapshot.status),
             selected_connection_id.clone(),
-            terminal_available,
+            RowActions::Manage { terminal_available },
+            sidebar_width,
             tokens,
             i18n,
             mono_font_family.clone(),
@@ -206,13 +236,19 @@ impl HostToolsEntity {
             .min_w_0()
             .text_size(px(11.0))
             .text_color(rgb(theme.text_muted))
-            .child(div().flex_none().when_some(visible_count, |this, count| {
-                this.child(format!(
-                    "{} {}",
-                    count,
-                    i18n.t("sidebar.host_docker.count_suffix")
-                ))
-            }))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .when_some(visible_count, |this, count| {
+                        this.child(format!(
+                            "{} {}",
+                            count,
+                            i18n.t("sidebar.host_docker.count_suffix")
+                        ))
+                    }),
+            )
             .child(host_tools_tooltip_icon_button(
                 tokens,
                 "lucide/refresh-cw.svg",
@@ -244,7 +280,8 @@ impl HostToolsEntity {
         has_metrics: bool,
         status: ResourceDockerStatus,
         selected_connection_id: String,
-        terminal_available: bool,
+        actions: RowActions,
+        sidebar_width: f32,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font_family: SharedString,
@@ -329,6 +366,7 @@ impl HostToolsEntity {
         let list_state = self.ui.host_docker_list_state.clone();
         let list_spec = TauriVirtualListSpec::new(px(HOST_DOCKER_LIST_ESTIMATED_ROW_HEIGHT), 8);
         let host_tools = cx.entity();
+        let show_context_columns = sidebar_width >= HOST_DOCKER_CONTEXT_COLUMNS_MIN_WIDTH;
         let row_tokens = *tokens;
         let row_i18n = i18n.clone();
         let row_mono_font_family = mono_font_family;
@@ -340,7 +378,7 @@ impl HostToolsEntity {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(self.render_host_docker_table_header(tokens, i18n))
+            .child(self.render_host_docker_table_header(show_context_columns, tokens, i18n))
             .child(
                 div()
                     .flex_1()
@@ -357,7 +395,8 @@ impl HostToolsEntity {
                                 host_tools.render_host_docker_row(
                                     selected_connection_id.as_str(),
                                     rows.get(index).cloned(),
-                                    terminal_available,
+                                    actions,
+                                    show_context_columns,
                                     &row_tokens,
                                     &row_i18n,
                                     mono_font_family,
@@ -370,7 +409,12 @@ impl HostToolsEntity {
             .into_any_element()
     }
 
-    fn render_host_docker_table_header(&self, tokens: &ThemeTokens, i18n: &I18n) -> AnyElement {
+    fn render_host_docker_table_header(
+        &self,
+        show_context_columns: bool,
+        tokens: &ThemeTokens,
+        i18n: &I18n,
+    ) -> AnyElement {
         let theme = tokens.ui;
         div()
             .flex_none()
@@ -396,24 +440,31 @@ impl HostToolsEntity {
             .child(
                 div()
                     .flex_none()
-                    .w(px(HOST_DOCKER_STATE_COLUMN_WIDTH))
+                    .when(show_context_columns, |col| {
+                        col.w(px(HOST_DOCKER_STATE_COLUMN_WIDTH))
+                    })
+                    .when(!show_context_columns, |col| col.flex().justify_end())
                     .child(i18n.t("sidebar.host_docker.columns.state")),
             )
-            .child(
-                div()
-                    .min_w(px(HOST_DOCKER_PORTS_COLUMN_MIN_WIDTH))
-                    .flex_1()
-                    .truncate()
-                    .child(i18n.t("sidebar.host_docker.columns.ports")),
-            )
+            .when(show_context_columns, |header| {
+                header.child(
+                    div()
+                        .min_w(px(HOST_DOCKER_PORTS_COLUMN_MIN_WIDTH))
+                        .flex_1()
+                        .truncate()
+                        .child(i18n.t("sidebar.host_docker.columns.ports")),
+                )
+            })
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_host_docker_row(
         &self,
         connection_id: &str,
         container: Option<ResourceDockerContainer>,
-        terminal_available: bool,
+        actions: RowActions,
+        show_context_columns: bool,
         tokens: &ThemeTokens,
         i18n: &I18n,
         mono_font_family: SharedString,
@@ -468,24 +519,29 @@ impl HostToolsEntity {
                     .child(
                         div()
                             .flex_none()
-                            .w(px(HOST_DOCKER_STATE_COLUMN_WIDTH))
+                            .when(show_context_columns, |col| {
+                                col.w(px(HOST_DOCKER_STATE_COLUMN_WIDTH))
+                            })
+                            .when(!show_context_columns, |col| col.max_w(px(110.0)))
                             .truncate()
                             .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
                             .text_color(rgb(docker_state_color(&container.state, theme.text_muted)))
                             .font_family(mono_font_family.clone())
                             .child(state_label),
                     )
-                    .child(
-                        div()
-                            .min_w(px(HOST_DOCKER_PORTS_COLUMN_MIN_WIDTH))
-                            .flex_1()
-                            .truncate()
-                            .whitespace_nowrap()
-                            .text_size(px(HOST_PROCESS_TABLE_META_TEXT_SIZE))
-                            .text_color(rgb(theme.text_muted))
-                            .font_family(mono_font_family.clone())
-                            .child(ports),
-                    ),
+                    .when(show_context_columns, |row| {
+                        row.child(
+                            div()
+                                .min_w(px(HOST_DOCKER_PORTS_COLUMN_MIN_WIDTH))
+                                .flex_1()
+                                .truncate()
+                                .whitespace_nowrap()
+                                .text_size(px(HOST_PROCESS_TABLE_META_TEXT_SIZE))
+                                .text_color(rgb(theme.text_muted))
+                                .font_family(mono_font_family.clone())
+                                .child(ports.clone()),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -504,16 +560,22 @@ impl HostToolsEntity {
                             .text_size(px(HOST_PROCESS_TABLE_META_TEXT_SIZE))
                             .text_color(rgb(theme.text_muted))
                             .font_family(mono_font_family.clone())
-                            .child(image_status),
+                            .child(if !show_context_columns && ports != "—" {
+                                format!("{ports} · {image_status}")
+                            } else {
+                                image_status
+                            }),
                     )
-                    .child(self.render_host_docker_inline_actions(
-                        connection_id,
-                        &container,
-                        terminal_available,
-                        tokens,
-                        i18n,
-                        cx,
-                    )),
+                    .when_some(actions.terminal_access(), |row, terminal_available| {
+                        row.child(self.render_host_docker_inline_actions(
+                            connection_id,
+                            &container,
+                            terminal_available,
+                            tokens,
+                            i18n,
+                            cx,
+                        ))
+                    }),
             )
             .when(expanded, |row| {
                 row.child(self.render_host_docker_detail(
@@ -578,7 +640,7 @@ impl HostToolsEntity {
             .child(self.render_host_docker_exec_button(
                 connection_id,
                 container,
-                action_running || !availability.can_use_live_tools || !terminal_available,
+                action_running || !availability.can_exec || !terminal_available,
                 tokens,
                 i18n,
                 cx,
@@ -615,6 +677,42 @@ impl HostToolsEntity {
                 "sidebar.host_docker.actions.restart",
                 true,
                 action_running || !availability.can_restart,
+                tokens,
+                i18n,
+                cx,
+            ))
+            .child(self.render_host_docker_action_button(
+                connection_id,
+                container,
+                DockerActionKind::Pause,
+                "lucide/pause.svg",
+                "sidebar.host_docker.actions.pause",
+                false,
+                action_running || !availability.can_pause,
+                tokens,
+                i18n,
+                cx,
+            ))
+            .child(self.render_host_docker_action_button(
+                connection_id,
+                container,
+                DockerActionKind::Unpause,
+                "lucide/play.svg",
+                "sidebar.host_docker.actions.unpause",
+                false,
+                action_running || !availability.can_unpause,
+                tokens,
+                i18n,
+                cx,
+            ))
+            .child(self.render_host_docker_action_button(
+                connection_id,
+                container,
+                DockerActionKind::Remove,
+                "lucide/trash-2.svg",
+                "sidebar.host_docker.actions.remove",
+                true,
+                action_running || !availability.can_remove,
                 tokens,
                 i18n,
                 cx,
@@ -1058,6 +1156,9 @@ fn host_docker_confirm_description_key(action: &DockerActionKind) -> &'static st
         DockerActionKind::Start => "sidebar.host_docker.confirm.start_desc",
         DockerActionKind::Stop => "sidebar.host_docker.confirm.stop_desc",
         DockerActionKind::Restart => "sidebar.host_docker.confirm.restart_desc",
+        DockerActionKind::Pause => "sidebar.host_docker.confirm.pause_desc",
+        DockerActionKind::Unpause => "sidebar.host_docker.confirm.unpause_desc",
+        DockerActionKind::Remove => "sidebar.host_docker.confirm.remove_desc",
     }
 }
 
@@ -1066,6 +1167,9 @@ fn host_docker_confirm_label_key(action: &DockerActionKind) -> &'static str {
         DockerActionKind::Start => "sidebar.host_docker.actions.start",
         DockerActionKind::Stop => "sidebar.host_docker.actions.stop",
         DockerActionKind::Restart => "sidebar.host_docker.actions.restart",
+        DockerActionKind::Pause => "sidebar.host_docker.actions.pause",
+        DockerActionKind::Unpause => "sidebar.host_docker.actions.unpause",
+        DockerActionKind::Remove => "sidebar.host_docker.actions.remove",
     }
 }
 

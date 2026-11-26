@@ -1977,27 +1977,27 @@ dependencies = [
 
 [[package]]
 name = "cranelift-assembler-x64"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bfbb8f30b72ef5cedf2dbd85ee2f167a33c888d492a40e999250187138663c9"
+checksum = "f4c0cfdaf0fa6d94af39357be9b0c6137b99e57832d68b1ba1110524f4c67138"
 dependencies = [
  "cranelift-assembler-x64-meta",
 ]
 
 [[package]]
 name = "cranelift-assembler-x64-meta"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5715fdd9d897798ba2bb834df5d6c1129319d51e82ddcf81812c23231e9b852b"
+checksum = "c829e4494e4ee099395ebbc10a49343e8d582c3fdb894527967bb256bf937612"
 dependencies = [
  "cranelift-srcgen",
 ]
 
 [[package]]
 name = "cranelift-bforest"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a266da98b248dd98dfc8a46d45d57810db04a55b81a6d8c7a9c6cf0bd2db7c3"
+checksum = "4955ac604c69b279138b2bd1b46c5f21748910d96e96eca5df23c79ee2a5edcc"
 dependencies = [
  "cranelift-entity",
  "wasmtime-internal-core",
@@ -2005,9 +2005,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-bitset"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c67c1887ed2194ef3ecc283a9add4fe8a79d249a293063046f2adedc31ae7200"
+checksum = "d4be0efebaf985207ba2330083d86c5dd50a03357435e5bdffc97598393b5a19"
 dependencies = [
  "serde",
  "serde_derive",
@@ -2016,9 +2016,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-codegen"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "90103abeafa22cc578c577999bdf1b51c32b8a59e15a09789841b4e9a854588d"
+checksum = "4f463af533c6fad6aa1d54c454569baebd38a11374deee0c4d104a1e4e4da207"
 dependencies = [
  "bumpalo",
  "cranelift-assembler-x64",
@@ -2047,9 +2047,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-codegen-meta"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d73eaff808bc302e2899e42d822c0e64df23f38facb98ecdf695d1817d2063a3"
+checksum = "b5614f7c37ee06c404c1556b2d54859fb74149774f08594625dbe764963b2f7f"
 dependencies = [
  "cranelift-assembler-x64-meta",
  "cranelift-codegen-shared",
@@ -2060,24 +2060,24 @@ dependencies = [
 
 [[package]]
 name = "cranelift-codegen-shared"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de19c4fc55ac3cdeb8e153f35ef9f51db197da91a64c9811d0ddd21ed1b9d18d"
+checksum = "061a4c3049f6b16df98e2a7feca329541da41eabb37b9e42cf8c7671fc17cf56"
 
 [[package]]
 name = "cranelift-control"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bbd919579d74a7212e6e849dc24ff015cb823e70051d01559eea828efaf773f"
+checksum = "9b267c615bd7d04c5bd7970b35019483824f33a43eb5c26f384246fd53c8b257"
 dependencies = [
  "arbitrary",
 ]
 
 [[package]]
 name = "cranelift-entity"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af201af93fa8a576ac4b04b901ac3f252545d7b703053c922526fce28f65a7be"
+checksum = "3613e5a2b21dde0f6591fb54139cf4dbac8b851ea1e79b08bca6631b98ff4299"
 dependencies = [
  "cranelift-bitset",
  "serde",
@@ -2087,9 +2087,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-frontend"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69395ceee43706b93bf869b3a6631ab8d9dcb2bf19f9af4d1d2db0cb9e18af18"
+checksum = "7d3a784683a03e1e2099f8761d473527cfd8d510ecb83b871eb8ac4e2ef662a9"
 dependencies = [
  "cranelift-codegen",
  "hashbrown 0.17.0",
@@ -2100,15 +2100,15 @@ dependencies = [
 
 [[package]]
 name = "cranelift-isle"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e8d98a81f71e2ddc61849ca1454ff424fbf42a3ee5529365be8c0859ddf5b9a"
+checksum = "1ad758dbc31c9df814ffda594200a24e78a707baa9a78f292dff2483976b2d8e"
 
 [[package]]
 name = "cranelift-native"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "273c79e0265b754f67ff76c42d6db4856dabf9101e3bb1b23c83255e2438dd02"
+checksum = "c5174bd94292d2e5507b1ffcdeb9ab8b8c98c5951b8b9077e968ec94a240932c"
 dependencies = [
  "cranelift-codegen",
  "libc",
@@ -2117,9 +2117,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-srcgen"
-version = "0.135.5"
+version = "0.135.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b73d7e686f3518831f88ffe88be02c6c92be09930fc5ab90a3dfd9a4de3815e"
+checksum = "ce9b0f63c753427e6ac84f2a2fe767815cb56de163915ca0655b70294788c1ba"
 
 [[package]]
 name = "crc32fast"
@@ -2253,9 +2253,9 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "crypto-bigint"
-version = "0.7.5"
+version = "0.7.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a52aa3fcda4e6302a9f48734f234d35d4721b96f8fe07d073f07ce9df4f0271"
+checksum = "914c195c4d7fbc5ed7f88d14cbf85914d5c664967658d43404b263913a477e82"
 dependencies = [
  "cpubits",
  "ctutils",
@@ -2354,9 +2354,9 @@ dependencies = [
 
 [[package]]
 name = "ctutils"
-version = "0.4.2"
+version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d5515a3834141de9eafb9717ad39eea8247b5674e6066c404e8c4b365d2a29e"
+checksum = "261af4dc7a06ea8a527a8717d8cbba3417530d6ea14e1edb3de6b67806be474f"
 dependencies = [
  "cmov",
  "subtle",
@@ -3083,6 +3083,17 @@ name = "fancy-regex"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e24cb5a94bcae1e5408b0effca5cd7172ea3c5755049c5f3af4cd283a165298"
+dependencies = [
+ "bit-set 0.8.0",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
+name = "fancy-regex"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "998b056554fbe42e03ae0e152895cd1a7e1002aec800fdc6635d20270260c46f"
 dependencies = [
  "bit-set 0.8.0",
  "regex-automata",
@@ -4153,8 +4164,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-web"
 version = "0.3.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a85e775c6874257c63f9cf51d99f0aba13b3bc615ed8d47e7d5338e3b5941f6a"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6980,7 +6989,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-acp-host-tools"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "agent-client-protocol",
  "bytes",
@@ -7000,7 +7009,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ai"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -7020,6 +7029,7 @@ dependencies = [
  "oxideterm-connections",
  "oxideterm-forwarding",
  "oxideterm-ide-fs",
+ "oxideterm-local-command",
  "oxideterm-network-proxy",
  "oxideterm-portable-runtime",
  "oxideterm-secret-store",
@@ -7041,7 +7051,9 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "tracing",
+ "url",
  "uuid",
+ "web-time",
  "whoami",
  "windows 0.61.3",
  "zeroize",
@@ -7050,7 +7062,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ai-tasks"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7068,7 +7080,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-app-lock"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "argon2 0.5.3",
@@ -7091,14 +7103,14 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-atomic-file"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "oxideterm-audit"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -7124,11 +7136,11 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-backend-classification"
-version = "2.4.0"
+version = "2.4.1"
 
 [[package]]
 name = "oxideterm-background-media"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "async-channel",
  "fast_image_resize",
@@ -7156,7 +7168,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ble"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "btleplug",
  "dbus",
@@ -7168,7 +7180,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-cli"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "chrono",
  "clap",
@@ -7195,7 +7207,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-cloud-sync"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "automerge",
@@ -7230,7 +7242,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-connection-monitor"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -7239,12 +7251,13 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "web-time",
  "zeroize",
 ]
 
 [[package]]
 name = "oxideterm-connections"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "argon2 0.5.3",
@@ -7278,7 +7291,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-desktop-presence"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -7293,7 +7306,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-editor-core"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "serde",
  "thiserror 2.0.20",
@@ -7302,7 +7315,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-editor-syntax"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "memchr",
  "oxideterm-editor-core",
@@ -7327,19 +7340,20 @@ dependencies = [
  "tree-sitter-toml-ng",
  "tree-sitter-yaml",
  "tree-sitter-zsh",
+ "web-time",
  "zip",
 ]
 
 [[package]]
 name = "oxideterm-environment"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "oxideterm-forwarding"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "chrono",
  "dashmap",
@@ -7363,7 +7377,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ftp"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "oxideterm-atomic-file",
  "oxideterm-audit",
@@ -7383,12 +7397,13 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-ai"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
  "chrono",
+ "futures",
  "gpui-pre",
  "oxideterm-acp-host-tools",
  "oxideterm-ai",
@@ -7417,12 +7432,13 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
+ "web-time",
  "zeroize",
 ]
 
 [[package]]
 name = "oxideterm-gpui-app"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7437,13 +7453,11 @@ dependencies = [
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
- "oxideterm-acp-host-tools",
  "oxideterm-ai",
  "oxideterm-ai-tasks",
  "oxideterm-app-lock",
  "oxideterm-atomic-file",
  "oxideterm-audit",
- "oxideterm-backend-classification",
  "oxideterm-background-media",
  "oxideterm-ble",
  "oxideterm-cloud-sync",
@@ -7472,6 +7486,7 @@ dependencies = [
  "oxideterm-gpui-remote-desktop",
  "oxideterm-gpui-settings-view",
  "oxideterm-gpui-sftp",
+ "oxideterm-gpui-shell",
  "oxideterm-gpui-terminal",
  "oxideterm-gpui-ui",
  "oxideterm-i18n",
@@ -7491,7 +7506,6 @@ dependencies = [
  "oxideterm-quick-commands",
  "oxideterm-remote-desktop",
  "oxideterm-render-policy",
- "oxideterm-secret-store",
  "oxideterm-session-adapter",
  "oxideterm-settings",
  "oxideterm-settings-model",
@@ -7501,7 +7515,6 @@ dependencies = [
  "oxideterm-ssh-launch",
  "oxideterm-terminal",
  "oxideterm-terminal-recording",
- "oxideterm-terminal-semantic",
  "oxideterm-terminal-triggers",
  "oxideterm-theme",
  "oxideterm-topology",
@@ -7509,9 +7522,9 @@ dependencies = [
  "oxideterm-workspace",
  "oxideterm-wsl-graphics",
  "parking_lot",
+ "rand 0.10.2",
  "raw-window-handle",
- "redb",
- "regex",
+ "russh",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -7524,7 +7537,6 @@ dependencies = [
  "ttf-parser",
  "url",
  "uuid",
- "walkdir",
  "whoami",
  "windows 0.61.3",
  "zeroize",
@@ -7533,7 +7545,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-audit"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "chrono",
  "gpui-pre",
@@ -7549,7 +7561,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-background"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "ash",
  "chrono",
@@ -7564,7 +7576,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-cloud-sync"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7595,7 +7607,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-connections"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7636,7 +7648,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-editor"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "gpui-pre",
  "oxideterm-editor-core",
@@ -7657,7 +7669,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-file-manager"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "chrono",
  "gpui-pre",
@@ -7678,7 +7690,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-forwards"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "gpui-pre",
  "oxideterm-editor-core",
@@ -7688,13 +7700,16 @@ dependencies = [
  "oxideterm-ssh",
  "oxideterm-theme",
  "oxideterm-workspace",
+ "uuid",
 ]
 
 [[package]]
 name = "oxideterm-gpui-host-tools"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
+ "futures-util",
  "gpui-pre",
  "libc",
  "oxideterm-audit",
@@ -7710,13 +7725,14 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "web-time",
  "windows 0.61.3",
  "zeroize",
 ]
 
 [[package]]
 name = "oxideterm-gpui-ide"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "gpui-pre",
  "oxideterm-audit",
@@ -7724,6 +7740,7 @@ dependencies = [
  "oxideterm-gpui-editor",
  "oxideterm-gpui-markdown",
  "oxideterm-gpui-ui",
+ "oxideterm-i18n",
  "oxideterm-ide-core",
  "oxideterm-ide-fs",
  "oxideterm-ssh",
@@ -7734,7 +7751,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-markdown"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "ego-tree",
  "gpui-pre",
@@ -7755,7 +7772,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-onboarding"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "gpui-pre",
  "oxideterm-gpui-ui",
@@ -7766,18 +7783,22 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-platform"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
+ "core-foundation 0.9.4",
  "futures",
  "gpui-pre",
  "gpui-pre-platform",
+ "gpui-pre-web",
+ "libc",
  "objc2-app-kit 0.3.2",
  "objc2-service-management",
  "oxideterm-render-policy",
  "oxideterm-theme",
  "raw-window-handle",
  "reqwest",
+ "system-configuration",
  "tokio",
  "tokio-util",
  "windows 0.61.3",
@@ -7787,7 +7808,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-quick-commands"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "gpui-pre",
  "oxideterm-atomic-file",
@@ -7805,7 +7826,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-remote-desktop"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "chrono",
  "gpui-pre",
@@ -7826,7 +7847,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-settings-view"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7840,6 +7861,7 @@ dependencies = [
  "oxideterm-gpui-editor",
  "oxideterm-gpui-markdown",
  "oxideterm-gpui-platform",
+ "oxideterm-gpui-shell",
  "oxideterm-gpui-terminal",
  "oxideterm-gpui-ui",
  "oxideterm-i18n",
@@ -7867,7 +7889,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-sftp"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "chrono",
  "gpui-pre",
@@ -7880,6 +7902,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "oxideterm-audit",
  "oxideterm-editor-syntax",
+ "oxideterm-environment",
  "oxideterm-gpui-editor",
  "oxideterm-gpui-file-manager",
  "oxideterm-gpui-markdown",
@@ -7890,19 +7913,35 @@ dependencies = [
  "oxideterm-preview",
  "oxideterm-settings",
  "oxideterm-sftp",
- "oxideterm-ssh",
  "oxideterm-theme",
  "oxideterm-workspace",
  "raw-window-handle",
  "tokio",
+ "web-time",
  "windows 0.61.3",
  "windows-core 0.61.2",
  "x11-dl",
 ]
 
 [[package]]
+name = "oxideterm-gpui-shell"
+version = "2.4.1"
+dependencies = [
+ "gpui-pre",
+ "oxideterm-editor-core",
+ "oxideterm-gpui-ui",
+ "oxideterm-i18n",
+ "oxideterm-notification-center",
+ "oxideterm-theme",
+ "oxideterm-workspace",
+ "serde",
+ "serde_json",
+ "web-time",
+]
+
+[[package]]
 name = "oxideterm-gpui-terminal"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7919,6 +7958,7 @@ dependencies = [
  "oxideterm-environment",
  "oxideterm-gpui-background",
  "oxideterm-gpui-editor",
+ "oxideterm-gpui-terminal-view",
  "oxideterm-gpui-ui",
  "oxideterm-i18n",
  "oxideterm-modem-transfer",
@@ -7934,7 +7974,6 @@ dependencies = [
  "oxideterm-trzsz",
  "parking_lot",
  "rand 0.10.2",
- "regex",
  "rusqlite",
  "russh",
  "serde_json",
@@ -7942,30 +7981,96 @@ dependencies = [
  "tokio",
  "unicode-segmentation",
  "unicode-width",
- "url",
  "uuid",
  "vte",
  "zeroize",
 ]
 
 [[package]]
+name = "oxideterm-gpui-terminal-view"
+version = "2.4.1"
+dependencies = [
+ "foldhash 0.2.0",
+ "gpui-pre",
+ "oxideterm-gpui-ui",
+ "oxideterm-settings",
+ "oxideterm-terminal-emulator",
+ "oxideterm-terminal-encoding",
+ "oxideterm-terminal-semantic",
+ "oxideterm-terminal-unicode",
+ "oxideterm-theme",
+ "regex",
+ "unicode-segmentation",
+ "unicode-width",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "oxideterm-gpui-ui"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "gpui-pre",
  "oxideterm-theme",
 ]
 
 [[package]]
+name = "oxideterm-gpui-web"
+version = "2.4.1"
+dependencies = [
+ "futures",
+ "gpui-pre",
+ "js-sys",
+ "oxideterm-ai",
+ "oxideterm-ai-tasks",
+ "oxideterm-connection-monitor",
+ "oxideterm-gpui-ai",
+ "oxideterm-gpui-connections",
+ "oxideterm-gpui-file-manager",
+ "oxideterm-gpui-forwards",
+ "oxideterm-gpui-host-tools",
+ "oxideterm-gpui-ide",
+ "oxideterm-gpui-markdown",
+ "oxideterm-gpui-onboarding",
+ "oxideterm-gpui-platform",
+ "oxideterm-gpui-quick-commands",
+ "oxideterm-gpui-settings-view",
+ "oxideterm-gpui-sftp",
+ "oxideterm-gpui-shell",
+ "oxideterm-gpui-terminal-view",
+ "oxideterm-gpui-ui",
+ "oxideterm-i18n",
+ "oxideterm-ide-core",
+ "oxideterm-local-files",
+ "oxideterm-notification-center",
+ "oxideterm-quick-commands",
+ "oxideterm-settings",
+ "oxideterm-settings-model",
+ "oxideterm-sftp",
+ "oxideterm-theme",
+ "oxideterm-topology",
+ "oxideterm-workspace",
+ "serde",
+ "serde_json",
+ "url",
+ "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "zeroize",
+]
+
+[[package]]
 name = "oxideterm-i18n"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "oxideterm-ide-core"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "oxideterm-editor-core",
  "serde",
@@ -7976,7 +8081,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ide-fs"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8007,7 +8112,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-image-decoder"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "fast_image_resize",
@@ -8018,7 +8123,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-local-command"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "libc",
  "tokio",
@@ -8028,9 +8133,8 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-local-files"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
- "chrono",
  "dirs",
  "md5 0.7.0",
  "oxideterm-atomic-file",
@@ -8041,13 +8145,14 @@ dependencies = [
  "sysinfo 0.33.1",
  "tempfile",
  "walkdir",
+ "web-time",
  "zeroize",
  "zip",
 ]
 
 [[package]]
 name = "oxideterm-modem-transfer"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "criterion 0.5.1",
  "thiserror 2.0.20",
@@ -8055,7 +8160,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-mosh"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "base64 0.22.1",
  "oxideterm-ssh",
@@ -8068,7 +8173,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-network-proxy"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "base64 0.22.1",
  "oxideterm-connections",
@@ -8082,20 +8187,22 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-notification-center"
-version = "2.4.0"
+version = "2.4.1"
+dependencies = [
+ "web-time",
+]
 
 [[package]]
 name = "oxideterm-pcm-audio"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "cpal",
 ]
 
 [[package]]
 name = "oxideterm-plugin-host-api"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
- "anyhow",
  "base64 0.22.1",
  "chrono",
  "oxideterm-ai",
@@ -8105,6 +8212,7 @@ dependencies = [
  "oxideterm-forwarding",
  "oxideterm-i18n",
  "oxideterm-ide-core",
+ "oxideterm-local-command",
  "oxideterm-network-proxy",
  "oxideterm-plugin-manifest",
  "oxideterm-plugin-protocol",
@@ -8127,7 +8235,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-plugin-manifest"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "oxideterm-remote-desktop",
  "serde",
@@ -8136,7 +8244,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-plugin-protocol"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "oxideterm-plugin-manifest",
  "serde",
@@ -8146,7 +8254,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-plugin-registry"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "futures-util",
  "oxideterm-ai",
@@ -8166,7 +8274,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-plugin-wasm-runtime"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "oxideterm-plugin-manifest",
  "oxideterm-plugin-protocol",
@@ -8181,7 +8289,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-portable-runtime"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "argon2 0.5.3",
  "base64 0.22.1",
@@ -8201,11 +8309,10 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-preview"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "chardetng",
  "encoding_rs",
- "image",
  "memmap2",
  "mime_guess",
  "rodio",
@@ -8220,7 +8327,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-public-mcp"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -8250,7 +8357,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-public-mcp-host"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8278,6 +8385,9 @@ dependencies = [
  "oxideterm-terminal-recording",
  "oxideterm-workspace",
  "parking_lot",
+ "rand 0.10.2",
+ "russh",
+ "russh-sftp",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -8289,19 +8399,20 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-quick-commands"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "oxideterm-atomic-file",
  "oxideterm-audit",
  "regex",
  "serde",
  "serde_json",
+ "web-time",
  "zeroize",
 ]
 
 [[package]]
 name = "oxideterm-remote-desktop"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "base64 0.22.1",
  "oxideterm-atomic-file",
@@ -8315,14 +8426,14 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-render-policy"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "oxideterm-secret-store"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8336,7 +8447,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-security-key"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -8347,7 +8458,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-session-adapter"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "chrono",
  "keyring",
@@ -8361,7 +8472,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-settings"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "anyhow",
  "oxideterm-atomic-file",
@@ -8374,11 +8485,12 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "uuid",
+ "web-time",
 ]
 
 [[package]]
 name = "oxideterm-settings-model"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "oxideterm-ai",
  "oxideterm-cloud-sync",
@@ -8386,12 +8498,13 @@ dependencies = [
  "oxideterm-terminal-semantic",
  "oxideterm-theme",
  "serde_json",
+ "web-time",
  "zeroize",
 ]
 
 [[package]]
 name = "oxideterm-sftp"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -8407,6 +8520,7 @@ dependencies = [
  "oxideterm-ftp",
  "oxideterm-local-files",
  "oxideterm-preview",
+ "oxideterm-topology",
  "parking_lot",
  "redb",
  "rmp-serde",
@@ -8422,13 +8536,14 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
+ "web-time",
  "zeroize",
  "zstd",
 ]
 
 [[package]]
 name = "oxideterm-skills"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "dirs",
  "serde",
@@ -8452,7 +8567,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ssh"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "base64 0.22.1",
  "dashmap",
@@ -8478,6 +8593,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "signature",
+ "socket2",
  "ssh-encoding",
  "tempfile",
  "thiserror 2.0.20",
@@ -8490,7 +8606,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ssh-launch"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "percent-encoding",
  "serde",
@@ -8501,7 +8617,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-terminal"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -8522,6 +8638,7 @@ dependencies = [
  "oxideterm-mosh",
  "oxideterm-network-proxy",
  "oxideterm-ssh",
+ "oxideterm-terminal-emulator",
  "oxideterm-terminal-encoding",
  "oxideterm-terminal-graphics",
  "oxideterm-terminal-model",
@@ -8548,8 +8665,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideterm-terminal-emulator"
+version = "2.4.1"
+dependencies = [
+ "alacritty_terminal",
+ "oxideterm-terminal-graphics",
+ "oxideterm-terminal-model",
+ "web-time",
+ "zeroize",
+]
+
+[[package]]
 name = "oxideterm-terminal-encoding"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "encoding_rs",
  "zeroize",
@@ -8557,10 +8685,9 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-terminal-graphics"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "alacritty_terminal",
- "anyhow",
  "base64 0.22.1",
  "criterion 0.5.1",
  "flate2",
@@ -8571,26 +8698,27 @@ dependencies = [
  "oxideterm-image-decoder",
  "tempfile",
  "thiserror 2.0.20",
+ "web-time",
  "zeroize",
 ]
 
 [[package]]
 name = "oxideterm-terminal-model"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "foldhash 0.2.0",
 ]
 
 [[package]]
 name = "oxideterm-terminal-recording"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "oxideterm-terminal-semantic"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "criterion 0.5.1",
  "oxideterm-editor-syntax",
@@ -8602,7 +8730,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-terminal-triggers"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "criterion 0.5.1",
  "oxideterm-atomic-file",
@@ -8616,7 +8744,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-terminal-unicode"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "oxideterm-terminal-model",
  "unicode-bidi",
@@ -8625,14 +8753,14 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-theme"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "oxideterm-tmux"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "memchr",
  "zeroize",
@@ -8640,15 +8768,14 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-topology"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
- "chrono",
  "serde",
 ]
 
 [[package]]
 name = "oxideterm-trzsz"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -8667,9 +8794,8 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-update"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
- "anyhow",
  "base64 0.22.1",
  "chrono",
  "flate2",
@@ -8694,14 +8820,15 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-workspace"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "tokio",
+ "web-time",
 ]
 
 [[package]]
 name = "oxideterm-wsl-graphics"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "serde",
  "thiserror 2.0.20",
@@ -8712,7 +8839,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-x11-forwarding"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "rand 0.8.6",
  "serde",
@@ -9552,9 +9679,9 @@ checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
 
 [[package]]
 name = "pulley-interpreter"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfc9a7073f2530aab972ac0a7ce43624ff59de8ad06b76a4ef4021f7ddd1035a"
+checksum = "44e9b1ea52d4951ea364d7a734bf25ebfee814e9ecee22de3457d064de77c0f5"
 dependencies = [
  "cranelift-bitset",
  "log",
@@ -9564,9 +9691,9 @@ dependencies = [
 
 [[package]]
 name = "pulley-macros"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "864f92c9538de48325a4f8709ec83e56471446798d48a29073ca094c5447b549"
+checksum = "6cc229737e3a71be7577b54e211106a0dc2a002111d3c09927015053239acd9d"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9660,14 +9787,15 @@ dependencies = [
 
 [[package]]
 name = "quinn-proto"
-version = "0.11.15"
+version = "0.11.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fcb935c5bec503c2f0e306bdd3e58bb9029dcb14fa8d9ac76e3a5256ac0763e"
+checksum = "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
 dependencies = [
  "bytes",
- "getrandom 0.3.4",
+ "getrandom 0.4.2",
  "lru-slab",
- "rand 0.9.4",
+ "rand 0.10.2",
+ "rand_pcg",
  "ring",
  "rustc-hash 2.1.2",
  "rustls",
@@ -9681,9 +9809,9 @@ dependencies = [
 
 [[package]]
 name = "quinn-udp"
-version = "0.5.14"
+version = "0.5.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "addec6a0dcad8a8d96a771f815f0eaf55f9d1805756410b39f5fa81332574cbd"
+checksum = "af66907df18639dcf4db56ca65490cabc4b27a97dbadd96f2926cca73298f016"
 dependencies = [
  "cfg_aliases",
  "libc",
@@ -9807,6 +9935,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
+name = "rand_pcg"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df"
+dependencies = [
+ "rand_core 0.10.1",
+]
+
+[[package]]
 name = "rand_xorshift"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9897,7 +10034,7 @@ version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4b154def1edd954eb49a9ade5f3767938b8f8f3befd14f2831aec60ee7340f9"
 dependencies = [
- "fancy-regex",
+ "fancy-regex 0.14.0",
  "ratex-font",
  "ratex-lexer",
  "ratex-types",
@@ -10264,9 +10401,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
-version = "3.1.2"
+version = "3.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8dddc5b1924b9a59fba420166160ca2c4663a4e01803e52eda33070f56d63c8"
+checksum = "d24a7e92f4bcaa36b97fa93c4fa7ca8f3e669eced949345b3462dba333c7f909"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -10276,12 +10413,15 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
+ "indexmap 2.14.0",
+ "libc",
  "pastey 0.2.2",
  "pin-project-lite",
  "rand 0.10.2",
  "schemars 1.2.1",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "sse-stream",
  "thiserror 2.0.20",
  "tokio",
@@ -10390,6 +10530,7 @@ dependencies = [
  "data-encoding",
  "delegate",
  "der",
+ "des",
  "digest 0.11.3",
  "ecdsa",
  "ed25519-dalek",
@@ -10608,9 +10749,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.40"
+version = "0.23.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef86cd5876211988985292b91c96a8f2d298df24e75989a43a3c73f2d4d8168b"
+checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
  "log",
  "once_cell",
@@ -10645,9 +10786,9 @@ dependencies = [
 
 [[package]]
 name = "rustls-webpki"
-version = "0.103.13"
+version = "0.103.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61c429a8649f110dddef65e2a5ad240f747e85f7758a6bccc7e5777bd33f756e"
+checksum = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
 dependencies = [
  "ring",
  "rustls-pki-types",
@@ -12002,6 +12143,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "656b45c05d95a5704399aeef6bd0ddec7b2b3531b7c9e900abbf7c4d2190c925"
 dependencies = [
  "bincode",
+ "fancy-regex 0.16.2",
  "flate2",
  "fnv",
  "once_cell",
@@ -12348,9 +12490,9 @@ checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
 
 [[package]]
 name = "tokio"
-version = "1.54.0"
+version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0c168a474b95bfecfe908a65d4bdffc523144b649a74c09c286afb35d53e0bc"
+checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
 dependencies = [
  "bytes",
  "libc",
@@ -13187,6 +13329,7 @@ dependencies = [
  "log",
  "memchr",
  "serde",
+ "web-time",
 ]
 
 [[package]]
@@ -13436,9 +13579,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b94eda6b1c1d8ade526a67e4ce50cc6234d1c7af68e5d7bf13f40bc07e70daba"
+checksum = "71cab574d3d3805d7ee7a791d4172fabab13fdee199101d51abc9c1c0d634018"
 dependencies = [
  "addr2line 0.26.1",
  "async-trait",
@@ -13489,9 +13632,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-environ"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84ca4865ece3a37abb34c2df96c741ff4aed308d35744d84095cff79848752d4"
+checksum = "c2de96dabe6eb1af4d667c097714b54b8299d8e7203f2a04cccaadb636224cec"
 dependencies = [
  "anyhow",
  "cpp_demangle",
@@ -13530,9 +13673,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-component-macro"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ae080b05e5e0356a2167c478c264e26f3fe5dbaaf1b285f8f5501301b99facb"
+checksum = "c9128ceefeeeab4b80a66d90d9db260c040caecadface318238e754395896ddd"
 dependencies = [
  "anyhow",
  "proc-macro2",
@@ -13545,15 +13688,15 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-component-util"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8f014d9ad6f6acbc449e9d7c4e7b7757b4b6b1a84a3662f66ea6da2ebed788c"
+checksum = "6715ed8e8381e91c34f047266a3028c7a6b9acb9de5a5d82ecbad67d89a8cbe0"
 
 [[package]]
 name = "wasmtime-internal-core"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecc0a0310fc4a3f545427c7880362657f72f838ffcfe4d3b8c864021df3b3488"
+checksum = "7ac2afa85c34ec0dda7b5a6e549e818d25acdb97e0bf5e1571e59dd9b3e0b968"
 dependencies = [
  "hashbrown 0.17.0",
  "libm",
@@ -13562,9 +13705,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-cranelift"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb6c8d2b6f8ed3a784fcd127a1936589db8051febbd228230660175e41b5751d"
+checksum = "508aa40c412e3cada03c54dbe4da2d280d1bc9af15c5e86e5bdc739521214fb0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-control",
@@ -13588,9 +13731,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-fiber"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92b558b5892ca405508103641fa3a3ec2e986b1cc679a083ed47e6bcb08ecf31"
+checksum = "5c0ef6ad920446541d063ebd8846fd4f0ee9b59506edd30a7a94151426983d95"
 dependencies = [
  "cc",
  "libc",
@@ -13602,9 +13745,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-jit-debug"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0669ce70a8a8c92eb8ad148c1d7b9b771aab37787e9462efd75b2e2b4575406"
+checksum = "f18e112230931045f9706c0fcc994ffabc9cea949395cfd33e56dee45b0cdcb4"
 dependencies = [
  "cc",
  "wasmtime-internal-versioned-export-macros",
@@ -13612,9 +13755,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-jit-icache-coherence"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6aa66405e95fc7b82adb195c14fa8b38f45046c3ad99a273b06262b8eb755e76"
+checksum = "478063f032370a018377a63f15cf63826b77a4031032e203ee1ff3b99c083061"
 dependencies = [
  "libc",
  "wasmtime-internal-core",
@@ -13623,9 +13766,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-unwinder"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70555458e519d6fb8790e042b4274132ab58171ae0f2a6917c3dc29ded0184d0"
+checksum = "ccfa4fcf8dacea9f0f6b842acb4b601c81127eecd6610bd2a8ae47c3746cd9c9"
 dependencies = [
  "cranelift-codegen",
  "log",
@@ -13635,9 +13778,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-versioned-export-macros"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fca407e3e2809c0e6568be132065095a16f184c30c6bee4157dfdc497aee10a1"
+checksum = "f17c62600dd754f9de8efc31e8f52b17d7a78adca36ccb8ba844d3279b2e1e89"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -13646,9 +13789,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-wit-bindgen"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2aacdb42fb0b393353e402a1534e0b492a6b0fddf6528bfaec65c5f56b990c43"
+checksum = "3082dccd043b6382c9f29cc95e7654f5ea8c913d9d18df62afa303e78f80a1f8"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -13660,9 +13803,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-wasi"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1803e99b97392e59866a9f3178ed38f8addb74412facbcb6dc102b2e7420da76"
+checksum = "1f76ed5028a4ba0af6f49e46b4ca1ec6159e593cda31faa7a0e82b4e262f4e21"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -13685,9 +13828,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-wasi-io"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1af4069fb7fc9cdc72410be96fb7f83b772e500cf4d0758d7fe6b55cefb303b8"
+checksum = "90e59ac4b452ea7a25048155c95b35b870cce5e4852a49a7e54b2029cf5e2793"
 dependencies = [
  "async-trait",
  "bytes",
@@ -14079,9 +14222,9 @@ dependencies = [
 
 [[package]]
 name = "wiggle"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "314611904412397366e044ace02f657dc69db7fb419c630a319a843fe65afee4"
+checksum = "a9d4736d1263e066a460d71d2acdab335b7200ba84585bfafeda8fc807b05864"
 dependencies = [
  "bitflags 2.13.2",
  "thiserror 2.0.20",
@@ -14093,9 +14236,9 @@ dependencies = [
 
 [[package]]
 name = "wiggle-generate"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0c1d1d148dd7a0425eef52a5bc9e26bd35ebfe8a5f0fcfc5480a6d3cee56109"
+checksum = "a78fc4a4aab7f75a100c80284e92d9a91837e3fdc4cc41a0c1e9dd09e6c912b7"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -14107,9 +14250,9 @@ dependencies = [
 
 [[package]]
 name = "wiggle-macro"
-version = "48.0.5"
+version = "48.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "488783149d44017c9807189b16cc09e02e84059740fe64178b5ab3cc19e9fc0b"
+checksum = "d4e0a43e9f4754c471fdb0527807e64c1a74f5778c5490b97f71d8decfbea998"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -15455,27 +15598,27 @@ dependencies = [
 
 [[package]]
 name = "zstd"
-version = "0.13.3"
+version = "0.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e91ee311a569c327171651566e07972200e76fcfe2242a4fa446149a3881c08a"
+checksum = "cdb02c3132d251ab1606e9fc913a7da6c6ed08cc263df15edf082e1dc497d157"
 dependencies = [
  "zstd-safe",
 ]
 
 [[package]]
 name = "zstd-safe"
-version = "7.2.4"
+version = "7.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f49c4d5f0abb602a93fb8736af2a4f4dd9512e36f7f570d66e65ff867ed3b9d"
+checksum = "498d94ad68720c89b4fbe41b9090850651e68cb2dd9210ce7ffbff3a94653819"
 dependencies = [
  "zstd-sys",
 ]
 
 [[package]]
 name = "zstd-sys"
-version = "2.0.16+zstd.1.5.7"
+version = "2.1.3+zstd.1.5.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91e19ebc2adc8f83e43039e79776e3fda8ca919132d68a1fed6a5faca2683748"
+checksum = "f729a06d0257428fd9d997ac8db7e1407bd0262ab016b085b36bc52957c0052d"
 dependencies = [
  "cc",
  "pkg-config",

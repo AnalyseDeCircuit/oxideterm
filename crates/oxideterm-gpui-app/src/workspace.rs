@@ -63,6 +63,7 @@ mod selectable_text;
 mod selection_motion;
 mod session_icons;
 mod session_manager;
+mod session_retention;
 mod settings;
 mod sftp;
 mod sidebar;
@@ -119,8 +120,8 @@ use gpui::{
 };
 use oxideterm_connection_monitor::{ConnectionPoolEntryState, ConnectionPoolEntrySummary};
 use oxideterm_connections::{
-    ConnectionStore, ConnectionTerminalOptions, ConnectionTerminalSessionLogPolicy,
-    MoshIpFamily as SavedMoshIpFamily, MoshPredictionMode,
+    ConnectionStore, ConnectionTerminalBellPolicy, ConnectionTerminalOptions,
+    ConnectionTerminalSessionLogPolicy, MoshIpFamily as SavedMoshIpFamily, MoshPredictionMode,
     MoshUdpPortSelection as SavedMoshUdpPortSelection, PrivilegePromptType, PrivilegeResponseMode,
     SaveConnectionRequest, SavedPrivilegeCredential, SshConfigSyncService,
 };
@@ -132,11 +133,16 @@ use oxideterm_gpui_platform::{
     vibrancy::{NativeVibrancyMode, VibrancySupport, apply_window_vibrancy},
     window_opacity::{apply_window_opacity, normalized_window_opacity},
 };
+use oxideterm_gpui_shell::{
+    RailSide, RailState, ShellContent, ShellEnvironment, ShellFrameSlots, ShellHost, ShellRequest,
+    WorkspaceRails, WorkspaceShell,
+};
 use oxideterm_gpui_terminal::{
     BackgroundImageRenderCache, PrivilegePromptMatch, SemanticShellDialect,
     SharedTerminalCommandHistory, SharedTerminalSession, TerminalAutosuggestLabels,
-    TerminalBackgroundPreferences, TerminalBroadcastInputKind, TerminalCommandSelectionLabels,
-    TerminalContextAction, TerminalHighlightMatchScope, TerminalHighlightRenderMode,
+    TerminalBackgroundPreferences, TerminalBellPolicy, TerminalBellStyle,
+    TerminalBroadcastInputKind, TerminalCommandSelectionLabels, TerminalContextAction,
+    TerminalHighlightMatchScope, TerminalHighlightRenderMode,
     TerminalHighlightRule as UiHighlightRule, TerminalHighlightRuleSetOverride,
     TerminalHistoryStore, TerminalInputBroadcaster, TerminalInputInterceptor,
     TerminalInputInterceptorResult, TerminalKittyFileTransmissionLabels, TerminalModemLabels,
@@ -154,9 +160,7 @@ use oxideterm_gpui_ui::{
     ConfirmDialogAction, ConfirmDialogVariant, ConfirmDialogView, checkbox,
     modal::{popover_backdrop, set_tauri_backdrop_blur_allowed},
     text_input::TextInputView,
-    toast::{ToastVariant, ToastView, toast_close},
-    toaster::toaster,
-    tooltip::tooltip_surface,
+    toast::ToastVariant,
 };
 use oxideterm_i18n::{I18n, Locale};
 use oxideterm_ide_fs::NodeAgentIdeFileSystem;
@@ -164,12 +168,8 @@ use oxideterm_notification_center::{
     ActivityView as WorkspaceActivityView, EventCategory as WorkspaceEventCategory,
     EventSeverity as WorkspaceEventSeverity, NotificationCenterState,
     NotificationEntry as WorkspaceNotificationEntry, NotificationKind as WorkspaceNotificationKind,
-    NotificationKindFilter as WorkspaceNotificationKindFilter,
     NotificationScope as WorkspaceNotificationScope,
     NotificationSeverity as WorkspaceNotificationSeverity,
-    NotificationSeverityFilter as WorkspaceNotificationSeverityFilter,
-    NotificationStatus as WorkspaceNotificationStatus,
-    NotificationStatusFilter as WorkspaceNotificationStatusFilter,
 };
 use oxideterm_plugin_host_api::runtime as plugin_runtime;
 use oxideterm_plugin_registry as plugin_host;
@@ -187,25 +187,25 @@ use oxideterm_settings::{
     AI_SIDEBAR_ABSOLUTE_MAX_WIDTH, AI_SIDEBAR_ABSOLUTE_MIN_WIDTH, BackgroundScope,
     CursorStyle as SettingsCursorStyle, FrostedGlassMode, GLOBAL_HIGHLIGHT_RULE_SET_ID,
     HighlightRule, HighlightRuleMatchScope, HighlightRuleRenderMode, Language, PersistedSettings,
-    SettingsStore, background_images_directory, default_settings_path,
-    ensure_bundled_background_image, list_background_images,
+    SettingsStore, TerminalBellStyle as SettingsTerminalBellStyle, background_images_directory,
+    default_settings_path, ensure_bundled_background_image, list_background_images,
 };
 use oxideterm_sftp::{
     BackgroundTransferState, LazyProgressStore, ProgressStore, SftpTransferManager,
     StoredTransferProgress,
 };
 use oxideterm_ssh::{
-    AuthMethod, ConnectionConsumer, ConnectionPoolConfig, ConnectionProgressReporter,
-    ConnectionState, ConnectionTraceEvent, ConnectionTraceMode, ConnectionTracePlan,
-    ConnectionTraceStage, ConnectionTraceState, ConnectionTraceStatus, DedicatedConnectionLease,
-    MAX_RETAINED_RECONNECT_JOBS, ManagedKeyResolver, NodeEventReceiver, NodeEventSubscription,
-    NodeId, NodeOrigin, NodeReadiness, NodeRouter, NodeRuntimeStore, NodeState, NodeStateEvent,
-    NodeTreeExpansion, NodeTreePersistenceSnapshot, NodeTreeSnapshot, NodeTreeSnapshotNode,
-    PhaseResult, ProbeConnectionStatus, ProxyHopConfig, ReconnectForwardRuleSnapshot,
-    ReconnectNodeConnectionSnapshot, ReconnectNodeTerminalSnapshot, ReconnectNodeTransferSnapshot,
-    ReconnectOrchestratorStore, ReconnectPhase, ReconnectProgress, ReconnectSnapshot,
-    SshAlgorithmDiagnosticKind, SshConfig, SshConnectionHandle, SshConnectionRegistry,
-    SshPromptHandler, SshTransportClient, TerminalEndpoint,
+    AuthMethod, ConnectionConsumer, ConnectionConsumerLease, ConnectionPoolConfig,
+    ConnectionProgressReporter, ConnectionState, ConnectionTraceEvent, ConnectionTraceMode,
+    ConnectionTracePlan, ConnectionTraceStage, ConnectionTraceState, ConnectionTraceStatus,
+    DedicatedConnectionLease, MAX_RETAINED_RECONNECT_JOBS, ManagedKeyResolver, NodeEventReceiver,
+    NodeEventSubscription, NodeId, NodeOrigin, NodeReadiness, NodeRouter, NodeRuntimeStore,
+    NodeState, NodeStateEvent, NodeTreeExpansion, NodeTreePersistenceSnapshot, NodeTreeSnapshot,
+    NodeTreeSnapshotNode, PhaseResult, ProbeConnectionStatus, ProxyHopConfig,
+    ReconnectForwardRuleSnapshot, ReconnectNodeConnectionSnapshot, ReconnectNodeTerminalSnapshot,
+    ReconnectNodeTransferSnapshot, ReconnectOrchestratorStore, ReconnectPhase, ReconnectProgress,
+    ReconnectSnapshot, SshAlgorithmDiagnosticKind, SshConfig, SshConnectionHandle,
+    SshConnectionRegistry, SshPromptHandler, SshTransportClient, TerminalEndpoint,
 };
 use oxideterm_ssh_launch::{
     NativeConnectionLaunch, TemporaryMoshLaunch, TemporarySshLaunch, TemporaryTelnetLaunch,
@@ -214,13 +214,12 @@ use oxideterm_terminal::{
     BleGattHandle, BleSessionConfig, LocalPtyConfig, MoshTerminalConfig,
     RemoteShellIntegrationStatus, SerialSessionConfig, ShellInfo, SshSessionConfig,
     TelnetSessionConfig, TerminalCommandMarkDetectionSource, TerminalCursorShape,
-    TerminalLifecycle, load_local_shell_history_commands, scan_shells,
+    TerminalLifecycle, scan_shells,
 };
 use oxideterm_theme::{ThemeTokens, UiDensityProfile, UiMotionProfile, UiRadii};
 use oxideterm_workspace::{
     ActiveSessionNode, ActiveSessionReadiness, ActiveSessionStatus, MAX_PANES_PER_TAB, PaneId,
     PaneNode, SplitDirection, Tab, TabId, TabKind, TabTitleSource, TerminalSessionId,
-    adjusted_split_sizes,
 };
 
 use self::connection_monitor::{
@@ -248,9 +247,7 @@ pub(crate) use self::root::helpers::tokens_from_settings as portable_bootstrap_t
 use self::root::state::{ReconnectWorkerResult, WorkspaceSshNode, WorkspaceSshNodeEndpoint};
 use self::root::{background::*, helpers::*};
 use self::session_manager::{SessionManagerInput, SessionManagerWorkspaceEvent};
-use self::sidebar::{
-    ActiveSessionSidebarViewMode, SessionNodeSelection, SessionRowMenu, SidebarSection,
-};
+use self::sidebar::{ActiveSessionSidebarViewMode, SidebarSection};
 use self::tabs::{TabRemovalTransition, TerminalLocation};
 use self::terminal_entity::{WorkspaceTerminalEntity, WorkspaceTerminalEvent};
 use self::window_intent::WorkspaceWindowIntentEntity;
@@ -288,8 +285,7 @@ use oxideterm_gpui_ui::text_input::TextInputAnchor;
 use oxideterm_gpui_ui::typography::tauri_ui_font_family as settings_ui_font_family;
 pub(super) use selectable_text::{SelectableTextRole, SelectableTextScrollExt};
 pub(super) use virtual_list::{
-    TauriVirtualListSpec, TauriVirtualScrollAlign, scroll_tauri_virtual_list_to_index,
-    tauri_virtual_list, tauri_virtual_list_state, tauri_virtual_uniform_list,
+    TauriVirtualListSpec, tauri_virtual_list, tauri_virtual_list_state, tauri_virtual_uniform_list,
 };
 use virtual_list::{VirtualListSignatureCache, sync_tauri_variable_list_state_by_signatures};
 
@@ -310,8 +306,6 @@ const CONFIRM_DIALOG_FOOTER_ACTIONS: [ConfirmDialogAction; 2] =
 // Tauri NotificationsPanel uses variable-height grouped rows. Keep the native
 // estimate/overscan as a virtual-list spec instead of a raw overdraw number so
 // notification/event-log surfaces share the same browser virtualizer contract.
-const NOTIFICATION_SIDEBAR_ROW_HEIGHT_ESTIMATE: f32 = 72.0;
-const NOTIFICATION_SIDEBAR_VIRTUAL_OVERSCAN: usize = 10;
 
 use oxideterm_gpui_ai::state::AiContextTokenBreakdown;
 
@@ -334,35 +328,17 @@ struct ShortcutsModalState {
 
 use oxideterm_gpui_ai::state::AiModelSelectorScope;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum TabDragMode {
-    Pending,
-    Reorder,
-    Detach,
-    Content,
-}
-
-#[derive(Clone, Debug)]
-struct TabDragState {
-    tab_id: TabId,
-    from_index: usize,
-    destination_tab: Option<TabId>,
-    start_x: f32,
-    start_y: f32,
-    current_x: f32,
-    current_y: f32,
-    tab_widths: Vec<f32>,
-    last_edge_scroll_frame: Option<Instant>,
-    active: bool,
-    mode: TabDragMode,
-    drop_target_index: usize,
-}
+use oxideterm_gpui_shell::tabs::{
+    geometry::{ExitingTabVisual, TabDragMode, TabDragState},
+    strip::{MeasuredTabStrip, ShellTabRequest},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct TabContextMenu {
     tab_id: TabId,
     x: f32,
     y: f32,
+    merge_submenu: Option<SplitDirection>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -372,22 +348,12 @@ struct TabRenameDialog {
     draft: String,
 }
 
-#[derive(Clone, Debug)]
-struct ExitingTabVisual {
-    tab_id: TabId,
-    kind: TabKind,
-    title: String,
-    width: f32,
-    visual_index: usize,
-    was_active: bool,
-    started_at: Instant,
-    duration: Duration,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::workspace) enum TabCloseConfirm {
     ApplicationQuit,
     Single { tab_id: TabId },
+    SshPane { tab_id: TabId, pane_id: PaneId },
+    LocalChildPane { tab_id: TabId, pane_id: PaneId },
     LocalChildProcess { tab_id: TabId },
     LocalChildProcessBatch { tab_ids: Vec<TabId> },
     Other { tab_ids: Vec<TabId> },
@@ -395,6 +361,7 @@ pub(in crate::workspace) enum TabCloseConfirm {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum LocalTerminalCloseCheck {
+    Pane { tab_id: TabId, pane_id: PaneId },
     Single { tab_id: TabId },
     Batch { tab_ids: Vec<TabId> },
 }
@@ -402,26 +369,10 @@ enum LocalTerminalCloseCheck {
 impl LocalTerminalCloseCheck {
     fn tab_ids(&self) -> Vec<TabId> {
         match self {
-            Self::Single { tab_id } => vec![*tab_id],
+            Self::Pane { tab_id, .. } | Self::Single { tab_id } => vec![*tab_id],
             Self::Batch { tab_ids } => tab_ids.clone(),
         }
     }
-}
-
-struct WorkspaceWindowTabState {
-    drag: Option<TabDragState>,
-    context_menu: Option<TabContextMenu>,
-    exiting_tabs: Vec<ExitingTabVisual>,
-    scroll_handle: ScrollHandle,
-    scrollbar_drag: Option<TabbarScrollbarDragState>,
-    scrollbar_hovered: bool,
-    tab_text_width_cache: RefCell<HashMap<(String, u32, String), f32>>,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct TabbarScrollbarDragState {
-    // Preserve the pointer's position inside the thumb to prevent a jump on drag start.
-    grab_offset_x: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -451,20 +402,6 @@ struct DetachedTabReturnHandoff {
     generation: u64,
 }
 
-impl WorkspaceWindowTabState {
-    fn new() -> Self {
-        Self {
-            drag: None,
-            context_menu: None,
-            exiting_tabs: Vec::new(),
-            scroll_handle: ScrollHandle::new(),
-            scrollbar_drag: None,
-            scrollbar_hovered: false,
-            tab_text_width_cache: RefCell::new(HashMap::new()),
-        }
-    }
-}
-
 #[derive(Clone)]
 pub(super) struct SelectableTextFragmentState {
     pub join_previous: bool,
@@ -486,7 +423,8 @@ pub(super) struct ThemeTransitionState {
 
 pub(crate) struct WorkspaceApp {
     focus_handle: FocusHandle,
-    main_window_tabs: WorkspaceWindowTabState,
+    main_window_tabs: Entity<MeasuredTabStrip>,
+    tab_context_menu: Option<TabContextMenu>,
     tab_rename_dialog: Option<TabRenameDialog>,
     detached_tab_return_drag: Option<DetachedTabReturnDrag>,
     detached_tab_return_handoff: Option<DetachedTabReturnHandoff>,
@@ -515,7 +453,8 @@ pub(crate) struct WorkspaceApp {
     terminal_selection_highlight_section_expanded: bool,
     terminal_command_sender: Entity<terminal_command_sender::TerminalCommandSenderEntity>,
     _terminal_command_sender_observation: Subscription,
-    local_terminal_command_history: SharedTerminalCommandHistory,
+    local_terminal_histories:
+        HashMap<oxideterm_terminal::LocalShellHistoryFile, SharedTerminalCommandHistory>,
     terminal_history_store: TerminalHistoryStore,
     _terminal_history_updates: Task<()>,
     terminal_history_all_connections: bool,
@@ -526,10 +465,13 @@ pub(crate) struct WorkspaceApp {
     serial_terminal_configs: HashMap<TerminalSessionId, SerialSessionConfig>,
     // A Telnet pane keeps only the stable profile owner needed for toolbar persistence.
     telnet_terminal_profile_ids: HashMap<TerminalSessionId, String>,
+    session_retention: session_retention::RetentionRuntime,
     // Non-SSH connection records outlive their current terminal or desktop surface.
     standalone_connections: standalone_connections::StandaloneConnectionRegistry,
     detached_local_terminals_popover_open: bool,
     command_palette: Entity<command_palette::CommandPaletteEntity>,
+    palette_surface:
+        Entity<oxideterm_gpui_shell::palette::ShellPalette<command_palette::PaletteAction>>,
     _command_palette_observation: Subscription,
     version_migration: VersionMigrationState,
     onboarding: OnboardingState,
@@ -550,19 +492,9 @@ pub(crate) struct WorkspaceApp {
     _plugin_entity_subscription: Subscription,
     split_drag: Option<SplitDrag>,
     disclosure_motions: disclosure_motion::DisclosureMotions,
-    sidebar_resizing: bool,
+    rails: WorkspaceRails,
     embedded_sftp_sidebar_resizing: bool,
     zen_exit: zen_exit::ZenExitAffordance,
-    sidebar_collapsed: bool,
-    sidebar_rendered: bool,
-    sidebar_motion_generation: u64,
-    sidebar_section_motion_generation: u64,
-    sidebar_section_transition: Option<(SidebarSection, u64)>,
-    sidebar_motion: oxideterm_gpui_ui::motion::SidebarMotion,
-    sidebar_width: f32,
-    context_sidebar_rendered: bool,
-    context_sidebar_motion_generation: u64,
-    context_sidebar_motion: oxideterm_gpui_ui::motion::SidebarMotion,
     ai: AiWorkspaceViews,
     mosh_plugin_sessions: Arc<oxideterm_mosh::MoshPluginSessions>,
     // Panes whose plugin toolbar state currently declares `overlay`; one
@@ -580,9 +512,7 @@ pub(crate) struct WorkspaceApp {
     // action's declared default state; the pane's toolbar specs are only a
     // render mirror pushed from here. Entries exist for open panes only.
     plugin_toolbar_states: HashMap<(String, String, PaneId), String>,
-    active_context_sidebar_panel: ContextSidebarPanel,
     needs_active_pane_focus: bool,
-    active_sidebar_section: SidebarSection,
     active_surface: ActiveSurface,
     active_session_sidebar_view_mode: ActiveSessionSidebarViewMode,
     session_sort_menu_open: bool,
@@ -590,11 +520,6 @@ pub(crate) struct WorkspaceApp {
     context_tools_menu_scroll: ScrollHandle,
     session_search_open: bool,
     session_search_query: String,
-    // Multi-select rows for batch removal inside Active Sessions. Transient UI
-    // state only: the mode never persists and never targets saved connections.
-    session_node_selection: SessionNodeSelection,
-    // Right-click menu anchored to one Active Sessions node row.
-    session_row_menu: Option<SessionRowMenu>,
     // Session manager sidebar search disclosure and sort menu open state.
     // These are sidebar-only flags so the tab's toolbar menus don't conflict.
     // Set only across the tabbar's "show in sidebar" handoff: it closes the
@@ -656,8 +581,8 @@ pub(crate) struct WorkspaceApp {
     sftp_progress_store: Arc<dyn ProgressStore>,
     node_router: NodeRouter,
     notification_center: NotificationCenterState,
-    notification_sidebar_list_state: ListState,
-    notification_sidebar_list_cache: RefCell<VirtualListSignatureCache>,
+    notification_surface:
+        RefCell<Option<Entity<oxideterm_gpui_shell::notifications::NotificationCenter>>>,
     ssh_nodes: HashMap<NodeId, WorkspaceSshNode>,
     saved_ssh_nodes: HashMap<String, NodeId>,
     expanded_ssh_nodes: HashSet<NodeId>,
@@ -668,16 +593,23 @@ pub(crate) struct WorkspaceApp {
     expanded_standalone_connections: HashSet<String>,
     local_session_group_expanded: bool,
     active_ssh_node_id: Option<NodeId>,
+    // Multi-select batch delete over inactive session rows; see
+    // sidebar::sessions for the selection semantics.
+    active_session_selection: HashSet<sidebar::ActiveSessionSelectionTarget>,
+    active_session_selection_anchor: Option<sidebar::ActiveSessionSelectionTarget>,
+    active_session_selection_summary: Option<sidebar::ActiveSessionRemovalOutcome>,
+    active_session_context_menu: Option<(f32, f32)>,
     next_ssh_node_id: u64,
     forwarding: Entity<forwards::ForwardingWorkspaceEntity>,
     _forwarding_subscription: Subscription,
     file_manager: FileManagerViews,
     sftp_tab_nodes: HashMap<TabId, NodeId>,
+    sftp_surface_leases: HashMap<sftp::SftpSurfaceId, sftp::SftpSurfaceLease>,
     standalone_sftp_tabs: HashMap<TabId, sftp::StandaloneSftpTabBinding>,
     standalone_sftp_sessions: HashMap<String, sftp::StandaloneSftpRuntime>,
     ftp_sessions: HashMap<String, Arc<sftp::ftp::FtpRuntime>>,
     dedicated_sftp_connections:
-        Arc<parking_lot::Mutex<HashMap<NodeId, sftp::DedicatedSftpConnectionSlot>>>,
+        Arc<parking_lot::Mutex<HashMap<NodeId, sftp::DedicatedSftpRouteSlot>>>,
     ssh_consumer_prompt_handler: Arc<dyn SshPromptHandler>,
     ssh_consumer_managed_key_resolver: ManagedKeyResolver,
     embedded_sftp_node_id: Option<NodeId>,
@@ -696,6 +628,7 @@ pub(crate) struct WorkspaceApp {
     graphics_surface: Entity<graphics::GraphicsSurfaceView>,
     _graphics_subscription: Subscription,
     host_tools: Entity<HostToolsEntity>,
+    host_tool_dialogs: Entity<oxideterm_gpui_host_tools::HostToolsDialogs>,
     _host_tools_subscription: Subscription,
     cloud_sync: Entity<cloud_sync::CloudSyncWorkspaceEntity>,
     cloud_sync_panel: Entity<oxideterm_gpui_cloud_sync::panel::CloudSyncPanelView>,
@@ -829,6 +762,7 @@ use oxideterm_terminal::command_completion::TerminalCommandSuggestion;
 
 #[derive(Clone)]
 struct DetachedLocalTerminalSession {
+    history: SharedTerminalCommandHistory,
     session_id: TerminalSessionId,
     title: String,
     session: SharedTerminalSession,

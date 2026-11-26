@@ -37,6 +37,7 @@ impl WorkspaceApp {
             self.forwarding.update(cx, |forwarding, _cx| {
                 forwarding.map_tab_to_node(tab_id, node_id.clone(), _cx);
             });
+            self.sync_session_retention(cx);
             tab_id
         };
 
@@ -68,7 +69,8 @@ impl WorkspaceApp {
         if let Some(tab) = self.active_tab_id(cx) {
             self.render_forwards_surface_for_tab(tab, window, cx)
         } else {
-            self.render_empty_workspace(f32::from(window.viewport_size().width), cx)
+            let has_background = self.background_surface_active("forwards");
+            self.render_empty_workspace(f32::from(window.viewport_size().width), has_background, cx)
         }
     }
 
@@ -83,7 +85,8 @@ impl WorkspaceApp {
         if let Some(views) = self.forwarding.read(cx).views(tab) {
             views.body()
         } else {
-            self.render_empty_workspace(f32::from(window.viewport_size().width), cx)
+            let has_background = self.background_surface_active("forwards");
+            self.render_empty_workspace(f32::from(window.viewport_size().width), has_background, cx)
         }
     }
 
@@ -139,7 +142,7 @@ impl WorkspaceApp {
         Some(ForwardsFrame {
             tab_id: tab,
             node_ready: node.is_some_and(|node| node.readiness == NodeReadiness::Ready),
-            can_save: node.is_some_and(|node| node.saved_connection_id.is_some()),
+            can_save: self.forward_owner_for_node(&node_id).is_some(),
             runtime: forwarding.runtime_snapshot(&node_id),
             ports: forwarding
                 .port_detection_state(&node_id)

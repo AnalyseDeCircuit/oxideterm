@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use super::SessionManagerState;
-use gpui::{App, Context, Entity, Subscription, Task, Timer};
+use gpui::{App, Context, Entity, Subscription, Task};
 use oxideterm_connections::BatchIssueKind;
 use oxideterm_connections::{
     BatchDuplicateNamePolicy, BatchIssue, BatchPreview, BatchTemplate, SavedAuth, SecretString,
@@ -97,6 +97,8 @@ pub struct BatchAddDialogState {
     pub new_template_naming: bool,
     pub template_menu_open: bool,
     pub key_menu_open: bool,
+    pub template_expanded: bool,
+    pub syntax_help_open: bool,
     pub data_file_picker_task: Option<Task<()>>,
 }
 
@@ -126,6 +128,8 @@ impl Default for BatchAddDialogState {
             new_template_naming: false,
             template_menu_open: false,
             key_menu_open: false,
+            template_expanded: false,
+            syntax_help_open: false,
             data_file_picker_task: None,
         }
     }
@@ -205,6 +209,22 @@ impl SessionManagerState {
         cx.notify();
     }
 
+    pub fn toggle_batch_template_expanded(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.batch_add.as_mut() else {
+            return;
+        };
+        dialog.template_expanded = !dialog.template_expanded;
+        cx.notify();
+    }
+
+    pub fn toggle_batch_syntax_help(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.batch_add.as_mut() else {
+            return;
+        };
+        dialog.syntax_help_open = !dialog.syntax_help_open;
+        cx.notify();
+    }
+
     pub fn begin_batch_add_dialog_exit(&mut self, delay: Duration, cx: &mut Context<Self>) -> bool {
         let Some(dialog) = self.batch_add.as_mut() else {
             return false;
@@ -218,7 +238,7 @@ impl SessionManagerState {
             return true;
         }
         self.batch_add_exit_task = Some(cx.spawn(async move |session_manager, cx| {
-            Timer::after(delay).await;
+            cx.background_executor().timer(delay).await;
             let _ = session_manager.update(cx, |session_manager, cx| {
                 session_manager.finish_batch_add_dialog_exit(generation, cx);
             });

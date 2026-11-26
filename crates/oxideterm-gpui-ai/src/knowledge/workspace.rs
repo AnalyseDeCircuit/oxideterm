@@ -1,9 +1,4 @@
-use std::{
-    ops::Range,
-    rc::Rc,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{ops::Range, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent,
@@ -26,6 +21,8 @@ use oxideterm_settings::KnowledgeEditorUiState;
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::TabId;
 
+use web_time::Instant;
+
 use super::editor::{
     KnowledgeDocumentEditor, KnowledgeDocumentEditorEvent, KnowledgeEditorLabels,
     KnowledgePreviewSource,
@@ -44,7 +41,6 @@ const KNOWLEDGE_NAVIGATOR_ACTION_SIZE: f32 = 28.0;
 const KNOWLEDGE_NAVIGATOR_ACTION_ICON_SIZE: f32 = 14.0;
 const KNOWLEDGE_NAVIGATOR_DEFAULT_WIDTH: f32 = 200.0;
 const KNOWLEDGE_NARROW_VIEWPORT_WIDTH: f32 = 720.0;
-const KNOWLEDGE_BACKGROUND_SURFACE_ALPHA: u32 = 0x66;
 const KNOWLEDGE_NAVIGATOR_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +216,24 @@ impl Render for KnowledgeWorkspaceView {
 }
 
 impl KnowledgeWorkspaceEntity {
+    pub fn leave_confirmation_open(&self) -> bool {
+        self.pending_document_id.is_some()
+            || self.pending_collection_id.is_some()
+            || self.pending_close.is_some()
+            || self.pending_app_quit
+    }
+
+    pub fn text_editor_focused(&self, window: &Window, cx: &App) -> bool {
+        self.menu
+            .as_ref()
+            .is_some_and(|menu| menu.focus.is_focused(window))
+            || self.editor.as_ref().is_some_and(|editor| {
+                let editor = editor.read(cx);
+                editor.source_editable()
+                    && editor.editor.read(cx).focus_handle(cx).is_focused(window)
+            })
+    }
+
     pub fn input_owner(&self, input: KnowledgeInput) -> Option<gpui::WindowId> {
         match input {
             KnowledgeInput::Search => self.navigator_search_window,
@@ -288,8 +302,8 @@ impl KnowledgeWorkspaceView {
         });
     }
 
-    fn rag_store(&self, cx: &App) -> Arc<oxideterm_ai::RagStore> {
-        self.bindings.page.read(cx).rag_store()
+    fn knowledge_host(&self, cx: &App) -> Arc<dyn crate::bridge::knowledge::AiKnowledgeHost> {
+        self.bindings.page.read(cx).knowledge_host()
     }
 
     pub fn set_cache_visible(&self, visible: bool, cx: &mut App) {
@@ -299,19 +313,6 @@ impl KnowledgeWorkspaceView {
                 editor.update(cx, |editor, cx| editor.set_cache_visible(visible, cx));
             }
         });
-    }
-
-    pub fn text_editor_focused(&self, window: &Window, cx: &App) -> bool {
-        let state = self.state.read(cx);
-        state
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.focus.is_focused(window))
-            || state.editor.as_ref().is_some_and(|editor| {
-                let editor = editor.read(cx);
-                editor.source_editable()
-                    && editor.editor.read(cx).focus_handle(cx).is_focused(window)
-            })
     }
 
     pub fn set_input_value(
@@ -639,14 +640,6 @@ impl KnowledgeWorkspaceView {
         .into_any_element()
     }
 
-    pub fn knowledge_leave_confirmation_open(&self, cx: &App) -> bool {
-        let knowledge = self.state.read(cx);
-        knowledge.pending_document_id.is_some()
-            || knowledge.pending_collection_id.is_some()
-            || knowledge.pending_close.is_some()
-            || knowledge.pending_app_quit
-    }
-
     pub fn handle_knowledge_leave_confirmation_key(
         &mut self,
         event: &KeyDownEvent,
@@ -686,7 +679,7 @@ impl KnowledgeWorkspaceView {
         let Some(generation) = generation else {
             return;
         };
-        let store = self.rag_store(cx);
+        let store = self.knowledge_host(cx);
         let preferred_collection_id = self.status(cx).collection;
         let query = self.state.read(cx).navigator_query.clone();
         let search_query = query.clone();
@@ -695,7 +688,7 @@ impl KnowledgeWorkspaceView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let collections = oxideterm_ai::rag_list_collections(&store, None)?;
+                    let collections = store.list_collections(None)?;
                     let selected_collection_id = preferred_collection_id
                         .filter(|id| collections.iter().any(|collection| collection.id == *id))
                         .or_else(|| collections.first().map(|collection| collection.id.clone()));
@@ -705,7 +698,7 @@ impl KnowledgeWorkspaceView {
                         .cloned();
                     let mut documents = selected_collection_id
                         .as_deref()
-                        .map(|id| oxideterm_ai::rag_list_documents(&store, id, None, None))
+                        .map(|id| store.list_documents(id, None, None))
                         .transpose()?
                         .map(|page| page.documents)
                         .unwrap_or_default();
@@ -716,8 +709,7 @@ impl KnowledgeWorkspaceView {
                             .collect();
                         let mut matching = Vec::new();
                         for document in documents {
-                            let content =
-                                oxideterm_ai::rag_get_document_content(&store, &document.id)?;
+                            let content = store.get_document_content(&document.id)?;
                             if knowledge_document_matches(&document.title, &content, &terms) {
                                 matching.push(document);
                             }
@@ -791,7 +783,7 @@ impl KnowledgeWorkspaceView {
         let generation = self.state.update(cx, |workspace, _cx| {
             workspace.begin_document_load(document_id.clone())
         });
-        let store = self.rag_store(cx);
+        let store = self.knowledge_host(cx);
         let labels = self.knowledge_editor_labels();
         let tokens = self.tokens;
         let has_background_image = self.has_background;
@@ -800,15 +792,13 @@ impl KnowledgeWorkspaceView {
             let load_store = store.clone();
             let result = cx
                 .background_executor()
-                .spawn(
-                    async move { oxideterm_ai::rag_get_document(&load_store, &load_document_id) },
-                )
+                .spawn(async move { load_store.get_document(&load_document_id) })
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
                 match result {
                     Ok(loaded) => {
                         let editor = cx.new(|cx| {
-                            KnowledgeDocumentEditor::new(
+                            KnowledgeDocumentEditor::with_bridge(
                                 loaded,
                                 store,
                                 tokens,
@@ -1207,11 +1197,14 @@ impl KnowledgeWorkspaceView {
                     .border_r_1()
                     .border_color(rgb(self.tokens.ui.border))
             })
-            .bg(color_for_background(
-                self.tokens.ui.bg_secondary,
-                has_background_image,
-                KNOWLEDGE_BACKGROUND_SURFACE_ALPHA,
-            ))
+            // The enclosing `tab_canvas_surface` owns the uniform base tint when
+            // a background is active; keeping the navigator rail transparent
+            // matches Settings navigation and avoids stacking unmanaged `bg_secondary`.
+            .bg(if has_background_image {
+                rgba(0x00000000)
+            } else {
+                rgb(self.tokens.ui.bg_secondary)
+            })
             .child(navigator_toolbar)
             .child(navigator_search)
             .when_some(navigator_error, |navigator, error| {
@@ -1427,7 +1420,7 @@ impl KnowledgeWorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.text_editor_focused(window, cx) {
+        if self.state.read(cx).text_editor_focused(window, cx) {
             return false;
         }
         let key = event.keystroke.key.as_str();

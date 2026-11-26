@@ -69,12 +69,14 @@ pub use confirm::{
 };
 pub use entity_row::{EntityListRowDensity, EntityListRowOptions, entity_list_row};
 pub use form_field::form_field;
+pub use menu::{estimate_menu_width, estimate_menu_width_with_shortcuts, estimate_text_width};
 pub use modal::{modal_body, modal_container, modal_footer, modal_header, modal_overlay};
 pub use scroll::{Scrollable, ScrollableElement, Scrollbar, ScrollbarAxis};
 pub use section::{SectionHeaderOptions, page_header, section_header};
 pub use segmented_control::{
-    SegmentedControlLayout, SegmentedControlMotion, SegmentedControlOptions, segmented_control,
-    segmented_control_item, segmented_control_item_content, segmented_control_motion,
+    SegmentedControlLayout, SegmentedControlMotion, SegmentedControlOptions,
+    estimate_segmented_control_width, segmented_control, segmented_control_item,
+    segmented_control_item_content, segmented_control_motion,
 };
 pub use state::{
     UiStateTone, empty_state, error_state, inline_empty_state, loading_state, state_description,
@@ -84,9 +86,10 @@ pub use surface::{
     MaterialRole, SurfaceChrome, SurfaceKind, SurfaceOptions, SurfacePadding, color_for_background,
     color_for_background_or_alpha, color_with_alpha, color_with_background_scaled_alpha,
     material_surface, opaque_control_surface, scale_alpha_byte, semantic_surface, surface_chrome,
-    surface_padding_px, tauri_card_shadow, tauri_card_surface, tauri_glass_surface_shadow,
-    theme_card_shadow, theme_card_surface, theme_card_surface_shadow,
-    theme_glass_card_background_alpha, theme_overlay_shadow, theme_overlay_surface_shadow,
+    surface_padding_px, tab_base_background, tab_canvas_surface, tauri_card_shadow,
+    tauri_card_surface, tauri_glass_surface_shadow, theme_card_shadow, theme_card_surface,
+    theme_card_surface_shadow, theme_glass_card_background_alpha, theme_overlay_shadow,
+    theme_overlay_surface_shadow,
 };
 pub use switch::{SwitchOptions, switch, switch_with};
 pub use table::{
@@ -100,6 +103,6 @@ pub use tree::{TreeBranchMetrics, tree_child};
 pub use typography::{
     MonospaceDatumOptions, MonospaceDatumTone, css_font_family_head, css_font_family_stack,
     gpui_font_family_name, middle_truncate_text, monospace_datum, monospace_datum_color,
-    tauri_cjk_ui_font_family, tauri_ui_font_family,
+    tabular_nums_features, tauri_cjk_ui_font_family, tauri_ui_font_family,
 };
 pub mod breadcrumb_scroll;

@@ -85,6 +85,7 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::TerminalRightClickAction => SelectAnchorId::SettingsTerminalRightClickAction,
             Self::TerminalSessionLogFileMode => SelectAnchorId::SettingsTerminalSessionLogFileMode,
             Self::TerminalCursorStyle => SelectAnchorId::SettingsTerminalCursorStyle,
+            Self::TerminalBellStyle => SelectAnchorId::SettingsTerminalBellStyle,
             Self::RemoteShellIntegrationMode => SelectAnchorId::SettingsRemoteShellIntegrationMode,
             Self::XmodemBlockSize => SelectAnchorId::SettingsXmodemBlockSize,
             Self::TerminalTriggerMatchMode => SelectAnchorId::SettingsTerminalTriggerMatchMode,
@@ -107,6 +108,7 @@ impl SettingsSelectAnchorExt for SettingsSelect {
                 SelectAnchorId::SettingsLocalPrivilegeTotpCredential
             }
             Self::ConnectionIdleTimeout => SelectAnchorId::SettingsConnectionIdleTimeout,
+            Self::ClosedSessionRetention => SelectAnchorId::SettingsClosedSessionRetention,
             Self::ReconnectMaxAttempts => SelectAnchorId::SettingsReconnectMaxAttempts,
             Self::ReconnectBaseDelay => SelectAnchorId::SettingsReconnectBaseDelay,
             Self::ReconnectMaxDelay => SelectAnchorId::SettingsReconnectMaxDelay,

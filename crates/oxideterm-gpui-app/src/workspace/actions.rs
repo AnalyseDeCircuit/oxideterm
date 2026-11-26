@@ -1291,15 +1291,11 @@ impl WorkspaceApp {
         // The exit affordance belongs to zen mode only; both directions reset it
         // so a pending hover hide can never resurrect it after leaving.
         self.zen_exit.reset();
+        let right_available =
+            self.rails.context_panel == ContextSidebarPanel::HostTools || settings.ai.enabled;
+        self.rails
+            .set_zen_mode(entering, right_available, &self.tokens);
         if entering {
-            // Zen mode hides chrome without changing the user's sidebar visibility choices.
-            self.sidebar_motion.settle(0.0);
-            self.context_sidebar_motion.settle(0.0);
-            self.sidebar_motion_generation = self.sidebar_motion_generation.wrapping_add(1);
-            self.context_sidebar_motion_generation =
-                self.context_sidebar_motion_generation.wrapping_add(1);
-            self.sidebar_rendered = false;
-            self.context_sidebar_rendered = false;
             self.clear_ai_sidebar_keyboard_focus(cx);
             const ZEN_HINT_TTL: Duration = Duration::from_millis(2500);
             let label = tabs::effective_shortcut_label(
@@ -1322,11 +1318,6 @@ impl WorkspaceApp {
                 cx,
             );
         } else {
-            self.sidebar_motion_generation = self.sidebar_motion_generation.wrapping_add(1);
-            self.context_sidebar_motion_generation =
-                self.context_sidebar_motion_generation.wrapping_add(1);
-            self.sidebar_rendered = !self.sidebar_collapsed;
-            self.context_sidebar_rendered = self.context_sidebar_visible();
             self.apply_workspace_overlay_intent(WorkspaceOverlayIntent::ClearZenHint, cx);
         }
         cx.notify();
@@ -1437,7 +1428,7 @@ impl WorkspaceApp {
             return false;
         };
 
-        let terminal_active = self.active_tab(cx).is_some_and(|tab| {
+        let terminal_active = self.keyboard_content_tab(cx).is_some_and(|tab| {
             matches!(
                 tab.kind,
                 TabKind::LocalTerminal
@@ -1487,9 +1478,11 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> bool {
         match action_id {
-            "app.newTerminal" => {
-                let _ = self.create_local_terminal_tab(window, cx);
-            }
+            "app.newTerminal" => self.tab_shortcut(
+                oxideterm_gpui_shell::shortcuts::TabShortcut::New,
+                window,
+                cx,
+            ),
             "app.shellLauncher" => self.open_local_shell_launcher(cx),
             "app.closeTab" => self.request_close_active_tab(window, cx),
             "app.closeOtherTabs" => self.request_close_other_tabs_or_active_pane(window, cx),
@@ -1793,34 +1786,6 @@ impl WorkspaceApp {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
 
-        // The session search input owns Escape earlier in this function, so this
-        // only fires once the user closes search (or never opened it).
-        if self.session_node_selection.is_active()
-            && key == "escape"
-            && !modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-        {
-            self.exit_session_node_selection(cx);
-            cx.stop_propagation();
-            return;
-        }
-
-        // The session manager's checkbox mode owns Escape the same way, whether
-        // it runs in the sidebar panel or in its own tab.
-        if self.connections.session_manager.read(cx).selection_mode
-            && key == "escape"
-            && !modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-        {
-            self.connections.session_manager.update(cx, |manager, cx| {
-                manager.exit_session_selection_mode(cx);
-            });
-            cx.stop_propagation();
-            return;
-        }
-
         if self.terminal.read(cx).broadcast_group_editor().is_some()
             && !modifiers.platform
             && !modifiers.control
@@ -1876,7 +1841,7 @@ impl WorkspaceApp {
         }
 
         let connection_monitor_keys_visible = self.context_sidebar_visible()
-            && self.active_context_sidebar_panel == ContextSidebarPanel::HostTools
+            && self.rails.context_panel == ContextSidebarPanel::HostTools
             && matches!(
                 self.host_tools.read(cx).active_tool(),
                 ContextSidebarTool::Monitor
@@ -1886,10 +1851,12 @@ impl WorkspaceApp {
                     | ContextSidebarTool::Logs
                     | ContextSidebarTool::Tmux
                     | ContextSidebarTool::Docker
+                    | ContextSidebarTool::Container
                     | ContextSidebarTool::Ports
                     | ContextSidebarTool::Schedules
                     | ContextSidebarTool::Filesystems
                     | ContextSidebarTool::Packages
+                    | ContextSidebarTool::Redis
             );
         if connection_monitor_keys_visible && self.handle_connection_monitor_select_key(event, cx) {
             return;
@@ -1899,6 +1866,12 @@ impl WorkspaceApp {
             return;
         }
         if self.handle_host_docker_search_key(event, cx) {
+            return;
+        }
+        if self.handle_host_container_search_key(event, cx) {
+            return;
+        }
+        if self.handle_host_redis_key(event, cx) {
             return;
         }
         if self.handle_host_service_search_key(event, cx) {
@@ -2013,7 +1986,7 @@ impl WorkspaceApp {
         if self.sftp_view().read(cx).focused_input().is_some()
             || (self.sftp_focused_surface == sftp::SftpSurfaceId::Sidebar
                 && self.focus_handle.is_focused(window)
-                && !self.sidebar_collapsed
+                && !self.rails.left.collapsed()
                 && self.sidebar_hosts_embedded_sftp()
                 && self.embedded_sftp_target(cx).is_some())
             || self
@@ -2581,12 +2554,12 @@ impl WorkspaceApp {
         let Some(snapshot) = self.overlay.read(cx).confirm_snapshot() else {
             return false;
         };
-        // Node disconnect and batch node removal share one key/focus owner.
-        let removes_nodes = match &snapshot.kind {
-            WorkspaceOverlayConfirmKind::NodeDisconnect { .. } => false,
-            WorkspaceOverlayConfirmKind::RemoveSessionNodes { .. } => true,
-            _ => return false,
-        };
+        if !matches!(
+            snapshot.kind,
+            WorkspaceOverlayConfirmKind::NodeDisconnect { .. }
+        ) {
+            return false;
+        }
         if snapshot.phase == oxideterm_gpui_ui::motion::ExitPhase::Exiting {
             return true;
         }
@@ -2604,11 +2577,7 @@ impl WorkspaceApp {
                 true
             }
             Some(WorkspaceOverlayConfirmKeyAction::Confirm) => {
-                if removes_nodes {
-                    self.confirm_remove_session_nodes_confirm(window, cx);
-                } else {
-                    self.confirm_node_disconnect_confirm(window, cx);
-                }
+                self.confirm_node_disconnect_confirm(window, cx);
                 true
             }
             Some(WorkspaceOverlayConfirmKeyAction::Handled) => true,

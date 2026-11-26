@@ -1,28 +1,27 @@
 use gpui::{
     AnyElement, App, MouseButton, MouseDownEvent, MouseMoveEvent, div, prelude::*, px, rgb,
 };
+use oxideterm_gpui_ui::button::{
+    ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonOptions, toolbar_button,
+};
 use oxideterm_gpui_ui::{
-    button::{
-        ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonOptions,
-        toolbar_button,
-    },
     select::{SelectAnchorId, select_anchor_probe},
     slider::{SliderView, slider},
 };
 use oxideterm_settings::PersistedSettings;
 use oxideterm_settings_model::SettingsSectionId;
 
+use crate::components::SettingsCalloutTone;
 use crate::{
     SettingsInput, SettingsSelect, SettingsSlider,
-    components::{
-        SettingsCalloutTone, SettingsControls, SettingsWindowRequest, TerminalPreviewFont,
-    },
+    components::{SettingsControls, SettingsWindowRequest, TerminalPreviewFont},
     labels::*,
     options::*,
 };
 
 pub const SETTINGS_TERMINAL_CUSTOM_FONT_INPUT_WIDTH: f32 = 300.0;
 
+#[cfg(not(target_family = "wasm"))]
 pub fn terminal_session_log_root_directory(
     settings_path: &std::path::Path,
     configured_directory: Option<&str>,
@@ -195,6 +194,31 @@ impl SettingsControls<'_> {
                         "settings_view.terminal.smooth_scroll_hint",
                         settings.terminal.smooth_scroll,
                         set_terminal_smooth_scroll,
+                        cx,
+                    ),
+                    self.card_separator(),
+                    self.bool_row(
+                        "settings_view.terminal.optical_bloom",
+                        "settings_view.terminal.optical_bloom_hint",
+                        settings.terminal.optical_bloom,
+                        set_terminal_optical_bloom,
+                        cx,
+                    ),
+                    self.card_separator(),
+                    self.bool_row(
+                        "settings_view.terminal.crt_effect",
+                        "settings_view.terminal.crt_effect_hint",
+                        settings.terminal.crt_effect,
+                        set_terminal_crt_effect,
+                        cx,
+                    ),
+                    self.card_separator(),
+                    self.select_setting_row(
+                        "settings_view.terminal.bell_style",
+                        "settings_view.terminal.bell_style_hint",
+                        SettingsSelect::TerminalBellStyle,
+                        terminal_bell_style_label(settings.terminal.bell_style, &self.i18n),
+                        self.tokens.metrics.settings_select_width,
                         cx,
                     ),
                     self.card_separator(),

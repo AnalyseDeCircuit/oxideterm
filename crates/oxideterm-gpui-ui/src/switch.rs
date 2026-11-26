@@ -80,8 +80,8 @@ pub fn switch_with(
 
     let thumb = crate::surface::opaque_control_surface(
         div()
-            .absolute()
-            .top(px(SWITCH_THUMB_INSET))
+            .relative()
+            .flex_none()
             .size(px(SWITCH_THUMB_SIZE))
             .rounded_full()
             .bg(rgb(SWITCH_THUMB_COLOR))
@@ -120,7 +120,8 @@ pub fn switch_with(
     );
 
     let mut track = div()
-        .relative()
+        .flex()
+        .items_center()
         .flex_none()
         .w(px(SWITCH_TRACK_WIDTH))
         .h(px(SWITCH_TRACK_HEIGHT))
@@ -273,7 +274,7 @@ mod tests {
     fn switch_thumb_stays_opaque_inside_light_tab_surface_card(cx: &mut gpui::TestAppContext) {
         let mut tokens = ThemeTokens::from_builtin(oxideterm_theme::theme_by_id("code-light"));
         assert_eq!(tokens.ui.bg, SWITCH_THUMB_COLOR);
-        tokens.metrics.sidebar_vibrancy_alpha = 0.72;
+        tokens.metrics.panel_vibrancy_alpha = 0.78;
         tokens.motion.enabled = false;
         tokens.motion.spatial_enabled = false;
 

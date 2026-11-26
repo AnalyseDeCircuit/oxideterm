@@ -1,10 +1,14 @@
 use super::navigation::TAB_DRAG_THRESHOLD_PX;
 use super::*;
 
+use oxideterm_gpui_connections::session_manager::SessionManagerOpenTarget;
+
 use oxideterm_gpui_ui::button::ButtonVariant;
 use oxideterm_gpui_ui::context_menu::{
-    context_menu_content, context_menu_event_boundary, context_menu_item_with_icon,
-    context_menu_separator,
+    BrowserOverlayPlacement, ContextMenuItemKind, context_menu_content,
+    context_menu_event_boundary, context_menu_item, context_menu_item_height_estimate,
+    context_menu_item_with_icon, context_menu_separator, context_menu_separator_height_estimate,
+    context_menu_sub_content,
 };
 use oxideterm_gpui_ui::modal::overlay_content_boundary;
 
@@ -15,6 +19,9 @@ const TAB_CONTEXT_MENU_RENAME_HEIGHT: f32 = 168.0;
 const TAB_CONTEXT_MENU_SPLIT_HEIGHT: f32 = 72.0;
 const TAB_CONTEXT_MENU_SWITCH_HEIGHT: f32 = 32.0;
 const TAB_CONTEXT_MENU_MARGIN: f32 = 8.0;
+const TAB_CONTEXT_SUBMENU_OVERLAP: f32 = 2.0;
+const TAB_CONTEXT_SUBMENU_MIN_WIDTH: f32 = 168.0;
+const TAB_CONTEXT_SUBMENU_MAX_WIDTH: f32 = 300.0;
 
 const TAB_RENAME_DIALOG_WIDTH: f32 = 420.0;
 const TAB_HANDOFF_PREVIEW_WIDTH_EXTRA: f32 = 96.0;
@@ -44,6 +51,36 @@ struct TabWindowHandoffRect {
     top: f32,
     width: f32,
     height: f32,
+}
+
+/// SSH node context injected into the tab context menu.
+struct SshTabNodeMenu {
+    node_id: NodeId,
+    terminals: Vec<TerminalSessionId>,
+}
+
+/// Positions a cascading tab context submenu next to its trigger row,
+/// preferring the right side with a slight overlap to eliminate pointer dead
+/// zones and flipping to the left when it would overflow the viewport.
+fn place_tab_context_submenu(
+    parent_placement: BrowserOverlayPlacement,
+    parent_width: f32,
+    trigger_offset_y: f32,
+    sub_width: f32,
+    sub_height: f32,
+    viewport_width: f32,
+    viewport_height: f32,
+    margin: f32,
+) -> BrowserOverlayPlacement {
+    let right_x = parent_placement.x + parent_width - TAB_CONTEXT_SUBMENU_OVERLAP;
+    let x = if right_x + sub_width + margin <= viewport_width {
+        right_x
+    } else {
+        (parent_placement.x - sub_width + TAB_CONTEXT_SUBMENU_OVERLAP).max(margin)
+    };
+    let max_y = (viewport_height - sub_height - margin).max(margin);
+    let y = (parent_placement.y + trigger_offset_y).clamp(margin, max_y);
+    BrowserOverlayPlacement { x, y }
 }
 
 fn tab_handoff_preview_width(tab_width: f32) -> f32 {
@@ -121,10 +158,10 @@ impl WorkspaceApp {
         &mut self,
         window: &Window,
         titlebar_visible: bool,
-        zen_mode: bool,
-        cx: &App,
+        tabbar_visible: bool,
+        _: &App,
     ) {
-        if zen_mode {
+        if !tabbar_visible {
             self.main_window_tabbar_drop_bounds = None;
             return;
         }
@@ -135,12 +172,8 @@ impl WorkspaceApp {
         } else {
             0.0
         };
-        let left_offset = if self.sidebar_collapsed {
-            self.tokens.metrics.activity_bar_width
-        } else {
-            self.sidebar_width
-        };
-        let right_offset = self.context_sidebar_occupied_width(cx);
+        let left_offset = self.tabbar_left_x(window);
+        let right_offset = self.context_sidebar_occupied_width() + self.zen_exit_tabbar_width();
         let width = (f32::from(window_bounds.size.width) - left_offset - right_offset).max(0.0);
         self.main_window_tabbar_drop_bounds = Some(Bounds::new(
             gpui::point(
@@ -154,22 +187,211 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn open_tab_context_menu(
         &mut self,
         tab_id: TabId,
-        event: &MouseDownEvent,
+        position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
         if self.onboarding_disclaimer_locked() {
             return;
         }
-        self.main_window_tabs.context_menu = Some(TabContextMenu {
+        self.tab_context_menu = Some(TabContextMenu {
             tab_id,
-            x: f32::from(event.position.x),
-            y: f32::from(event.position.y),
+            x: f32::from(position.x),
+            y: f32::from(position.y),
+            merge_submenu: None,
         });
         cx.notify();
     }
 
     pub(in crate::workspace) fn close_tab_context_menu(&mut self) -> bool {
-        self.main_window_tabs.context_menu.take().is_some()
+        self.tab_context_menu.take().is_some()
+    }
+
+    fn set_tab_context_merge_submenu(
+        &mut self,
+        direction: Option<SplitDirection>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(menu) = self.tab_context_menu.as_mut()
+            && menu.merge_submenu != direction
+        {
+            menu.merge_submenu = direction;
+            cx.notify();
+        }
+    }
+
+    /// Resolves the SSH node actions offered by the tab context menu: the node
+    /// that owns the menu tab's active session and its terminal sessions in
+    /// sidebar order. Returns None for non-SSH tabs and whenever the node
+    /// cannot host node-scoped actions, mirroring the Active Sessions sidebar
+    /// gating so both surfaces never disagree about availability.
+    fn ssh_node_menu_for_tab(&self, tab_id: TabId, cx: &App) -> Option<SshTabNodeMenu> {
+        let tab = self.tab_by_id(tab_id, cx)?;
+        if !matches!(tab.kind, TabKind::SshTerminal) {
+            return None;
+        }
+        // Mirror active_terminal_session_id: the tab's active pane carries the
+        // session that identifies the owning SSH node.
+        let pane_id = tab.active_pane_id?;
+        let session_id = tab.root_pane.as_ref()?.session_id_for_pane(pane_id)?;
+        let node_id = self
+            .workspace_runtime
+            .read(cx)
+            .ssh_terminal_node_id(session_id)?;
+        let node = self.ssh_nodes.get(&node_id)?;
+        // Node-scoped actions only make sense while the transport is up; the
+        // reconnect flow owns the node until its job finishes.
+        if !matches!(node.readiness, NodeReadiness::Ready)
+            || self.has_active_reconnect_job(&node_id, cx)
+        {
+            return None;
+        }
+        Some(SshTabNodeMenu {
+            node_id,
+            terminals: node.terminal_ids.clone(),
+        })
+    }
+
+    /// Resolves the saved connection or profile backing `tab_id` so the tab
+    /// context menu can open its properties editor directly. Unlike
+    /// `ssh_node_menu_for_tab`, this stays available while a node is
+    /// disconnected or reconnecting so notes and host settings remain editable.
+    fn editable_saved_target_for_tab(
+        &self,
+        tab_id: TabId,
+        cx: &App,
+    ) -> Option<SessionManagerOpenTarget> {
+        let tab = self.tab_by_id(tab_id, cx)?;
+        let saved_ssh_target = |node_id: &NodeId| {
+            let saved_id = self
+                .ssh_nodes
+                .get(node_id)?
+                .saved_connection_id
+                .as_deref()?;
+            self.connection_store
+                .get(saved_id)
+                .map(|_| SessionManagerOpenTarget::Connection(saved_id.to_string()))
+        };
+        let saved_standalone_target =
+            |surface: standalone_connections::StandaloneConnectionSurface| {
+                let connection_id = self
+                    .standalone_connections
+                    .connection_id_for_surface(surface)?;
+                let record = self.standalone_connections.record(&connection_id)?;
+                match &record.launch {
+                    standalone_connections::StandaloneConnectionLaunch::SavedMosh {
+                        profile_id,
+                    } => self
+                        .connection_store
+                        .get_mosh_profile(profile_id)
+                        .map(|_| SessionManagerOpenTarget::Mosh(profile_id.clone())),
+                    standalone_connections::StandaloneConnectionLaunch::SavedSerial {
+                        profile_id,
+                        ..
+                    } => self
+                        .connection_store
+                        .serial_profiles()
+                        .iter()
+                        .any(|profile| profile.id == *profile_id)
+                        .then(|| SessionManagerOpenTarget::Serial(profile_id.clone())),
+                    standalone_connections::StandaloneConnectionLaunch::SavedTelnet {
+                        profile_id,
+                        ..
+                    } => self
+                        .connection_store
+                        .telnet_profiles()
+                        .iter()
+                        .any(|profile| profile.id == *profile_id)
+                        .then(|| SessionManagerOpenTarget::Telnet(profile_id.clone())),
+                    standalone_connections::StandaloneConnectionLaunch::SavedBle {
+                        profile_id,
+                        ..
+                    } => self
+                        .connection_store
+                        .ble_profiles()
+                        .iter()
+                        .any(|profile| profile.id == *profile_id)
+                        .then(|| SessionManagerOpenTarget::Ble(profile_id.clone())),
+                    standalone_connections::StandaloneConnectionLaunch::SavedRemoteDesktop {
+                        profile_id,
+                    } => self
+                        .connection_store
+                        .get_remote_desktop_profile(profile_id)
+                        .map(|_| SessionManagerOpenTarget::RemoteDesktop(profile_id.clone())),
+                    _ => None,
+                }
+            };
+
+        match tab.kind {
+            TabKind::SshTerminal
+            | TabKind::LocalTerminal
+            | TabKind::MoshTerminal
+            | TabKind::Workspace => {
+                let pane_id = tab.active_pane_id?;
+                let session_id = tab.root_pane.as_ref()?.session_id_for_pane(pane_id)?;
+                if let Some(node_id) = self
+                    .workspace_runtime
+                    .read(cx)
+                    .ssh_terminal_node_id(session_id)
+                {
+                    return saved_ssh_target(&node_id);
+                }
+                if let Some(target) = saved_standalone_target(
+                    standalone_connections::StandaloneConnectionSurface::Terminal(session_id),
+                ) {
+                    return Some(target);
+                }
+                let local_profile_id = self
+                    .tab_host
+                    .read(cx)
+                    .local_sessions
+                    .get(&session_id)
+                    .and_then(|instance| instance.profile_id.as_deref())?;
+                self.connection_store
+                    .local_terminal_profiles()
+                    .iter()
+                    .any(|profile| profile.id == local_profile_id)
+                    .then(|| SessionManagerOpenTarget::LocalTerminal(local_profile_id.to_string()))
+            }
+            TabKind::RemoteDesktop => saved_standalone_target(
+                standalone_connections::StandaloneConnectionSurface::RemoteDesktop(tab.id),
+            ),
+            TabKind::Sftp => {
+                if let Some(node_id) = self.sftp_tab_nodes.get(&tab.id) {
+                    return saved_ssh_target(node_id);
+                }
+                let binding = self.standalone_sftp_tabs.get(&tab.id)?;
+                // Dual-remote pair tabs do not map to a single saved connection.
+                if binding.secondary_endpoint_id.is_some() {
+                    return None;
+                }
+                let endpoint_id = &binding.primary_endpoint_id;
+                if self.standalone_sftp_sessions.contains_key(endpoint_id)
+                    && self
+                        .connection_store
+                        .get_standalone_sftp_profile(endpoint_id)
+                        .is_some()
+                {
+                    return Some(SessionManagerOpenTarget::StandaloneSftp(
+                        endpoint_id.clone(),
+                    ));
+                }
+                if self.ftp_sessions.contains_key(endpoint_id)
+                    && self.connection_store.get_ftp_profile(endpoint_id).is_some()
+                {
+                    return Some(SessionManagerOpenTarget::Ftp(endpoint_id.clone()));
+                }
+                None
+            }
+            TabKind::Ide => {
+                let node_id = self.ide_workspace.read(cx).node_for_tab(tab.id)?;
+                saved_ssh_target(node_id)
+            }
+            TabKind::Forwards => {
+                let node_id = self.forwarding.read(cx).node_for_tab(tab.id)?;
+                saved_ssh_target(&node_id)
+            }
+            _ => None,
+        }
     }
 
     fn can_combine_tabs(&self, source: TabId, target: TabId, cx: &App) -> bool {
@@ -266,6 +488,7 @@ impl WorkspaceApp {
                 .authority
                 .update(cx, |runtime, _| runtime.revoke_app_surface(id));
         }
+        self.sync_collapsed_workspace_tabs(cx);
         self.register_tab_surface(&tab, cx);
         self.dismiss_terminal_broadcast_menu(cx);
         self.close_tab_context_menu();
@@ -318,7 +541,7 @@ impl WorkspaceApp {
         let tab = Tab {
             id: tab_id,
             kind,
-            title: self.terminal_pane_label(pane_id, cx),
+            title: self.terminal_tab_title_for_pane(pane_id, cx),
             title_source: TabTitleSource::Static,
             root_pane: Some(PaneNode::leaf(pane_id, session_id)),
             active_pane_id: Some(pane_id),
@@ -328,6 +551,7 @@ impl WorkspaceApp {
         }) {
             return;
         }
+        self.sync_collapsed_workspace_tabs(cx);
         self.register_tab_surface(&tab, cx);
         self.set_main_window_active_tab(Some(tab_id), cx);
         self.sync_active_tab_surface(cx);
@@ -889,7 +1113,10 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         let screen_point = Self::detached_window_screen_point(window, event.position);
-        self.main_window_tabs.drag = None;
+        self.main_window_tabs.update(cx, |strip, cx| {
+            strip.state.drag = None;
+            cx.notify()
+        });
         self.split_drop_target = None;
         self.detached_tab_return_drag = Some(DetachedTabReturnDrag {
             tab_id,
@@ -1081,7 +1308,7 @@ impl WorkspaceApp {
             height: handoff.origin.height,
         };
         let target = TabWindowHandoffRect {
-            left: self.tabbar_left_x() - self.tabbar_effective_scroll_x(window, cx)
+            left: self.tabbar_left_x(window) - self.tabbar_effective_scroll_x(window, cx)
                 + tab_bounds.start,
             top: self
                 .main_window_tabbar_drop_bounds
@@ -1108,7 +1335,7 @@ impl WorkspaceApp {
         window: &Window,
         cx: &App,
     ) -> Option<AnyElement> {
-        let drag = self.main_window_tabs.drag.as_ref()?;
+        let drag = self.main_window_tabs.read(cx).state.drag.as_ref()?;
         if !drag.active || drag.mode != TabDragMode::Detach {
             return None;
         }
@@ -1293,7 +1520,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let menu = self.main_window_tabs.context_menu?;
+        let menu = self.tab_context_menu?;
         let renamable = self.tab_by_id(menu.tab_id, cx).is_some_and(|tab| {
             matches!(
                 tab.kind,
@@ -1324,19 +1551,64 @@ impl WorkspaceApp {
         } else {
             TAB_CONTEXT_MENU_HEIGHT
         };
-        if can_split_into_active {
+        if can_split_into_active || !merge_targets.is_empty() {
             menu_height += TAB_CONTEXT_MENU_SPLIT_HEIGHT;
         }
         if is_session_manager {
             menu_height += TAB_CONTEXT_MENU_SWITCH_HEIGHT;
         }
-        menu_height += merge_targets.len() as f32 * TAB_CONTEXT_MENU_SPLIT_HEIGHT;
+        let edit_target = self.editable_saved_target_for_tab(menu.tab_id, cx);
+        if edit_target.is_some() {
+            menu_height += context_menu_item_height_estimate(&self.tokens);
+        }
+        let ssh_node_menu = self.ssh_node_menu_for_tab(menu.tab_id, cx);
+        if let Some(ssh) = &ssh_node_menu {
+            // Terminal rows plus the fixed tool rows and the disconnect row;
+            // terminals, tools, and disconnect each sit behind a separator.
+            let ssh_rows = ssh.terminals.len() + 6;
+            let ssh_separators = if ssh.terminals.is_empty() { 3 } else { 4 };
+            menu_height += ssh_rows as f32 * context_menu_item_height_estimate(&self.tokens)
+                + ssh_separators as f32 * context_menu_separator_height_estimate(&self.tokens);
+        }
         menu_height = menu_height.min(f32::from(viewport.height) - TAB_CONTEXT_MENU_MARGIN * 2.0);
-        let menu_width = if can_split_into_active || !merge_targets.is_empty() {
+        let detached = self.tab_host.read(cx).is_detached(menu.tab_id);
+        let base_menu_width = if can_split_into_active {
             TAB_CONTEXT_MENU_SPLIT_WIDTH
         } else {
             TAB_CONTEXT_MENU_WIDTH
         };
+        let mut menu_labels = vec![
+            self.i18n.t(if detached {
+                "tabbar.return_to_main_window"
+            } else {
+                "tabbar.detach_to_window"
+            }),
+            self.i18n.t("tabbar.close_tab"),
+        ];
+        if renamable {
+            menu_labels.push(self.i18n.t("tabbar.rename_tab"));
+        }
+        if edit_target.is_some() {
+            menu_labels.push(self.i18n.t("tabbar.edit_connection"));
+        }
+        if can_split_into_active {
+            menu_labels.push(self.i18n.t("tabbar.split_into_active_horizontal"));
+            menu_labels.push(self.i18n.t("tabbar.split_into_active_vertical"));
+        }
+        if !merge_targets.is_empty() {
+            menu_labels.push(self.i18n.t("tabbar.merge_side_by_side_into"));
+            menu_labels.push(self.i18n.t("tabbar.merge_stacked_into"));
+        }
+        if is_session_manager {
+            menu_labels.push(self.i18n.t("tabbar.switch_to_sidebar"));
+        }
+        let menu_width = oxideterm_gpui_ui::estimate_menu_width(
+            &self.tokens,
+            base_menu_width,
+            380.0,
+            true,
+            menu_labels.iter().map(String::as_str),
+        );
         let placement = browser_behavior::clamp_context_menu_position(
             menu.x,
             menu.y,
@@ -1346,7 +1618,95 @@ impl WorkspaceApp {
             menu_height,
             TAB_CONTEXT_MENU_MARGIN,
         );
-        let detached = self.tab_host.read(cx).is_detached(menu.tab_id);
+        let has_merge_targets = !merge_targets.is_empty();
+        let has_leading_items = renamable || edit_target.is_some();
+        let item_height = context_menu_item_height_estimate(&self.tokens);
+        let separator_height = context_menu_separator_height_estimate(&self.tokens);
+        let merge_submenu_overlay = menu
+            .merge_submenu
+            .filter(|_| has_merge_targets)
+            .map(|direction| {
+                let sub_width = oxideterm_gpui_ui::estimate_menu_width(
+                    &self.tokens,
+                    TAB_CONTEXT_SUBMENU_MIN_WIDTH,
+                    TAB_CONTEXT_SUBMENU_MAX_WIDTH,
+                    false,
+                    merge_targets.iter().map(|(_, title)| title.as_str()),
+                );
+                let sub_height = (merge_targets.len() as f32 * item_height
+                    + self.tokens.metrics.ui_menu_padding * 2.0)
+                    .min(f32::from(viewport.height) - TAB_CONTEXT_MENU_MARGIN * 2.0);
+                let rows_above = usize::from(renamable) + usize::from(edit_target.is_some());
+                let sep_above = if has_leading_items {
+                    separator_height
+                } else {
+                    0.0
+                };
+                let direction_row = match direction {
+                    SplitDirection::Horizontal => 0.0,
+                    SplitDirection::Vertical => 1.0,
+                };
+                let trigger_offset_y =
+                    rows_above as f32 * item_height + sep_above + direction_row * item_height;
+                let sub_placement = place_tab_context_submenu(
+                    placement,
+                    menu_width,
+                    trigger_offset_y,
+                    sub_width,
+                    sub_height,
+                    f32::from(viewport.width),
+                    f32::from(viewport.height),
+                    TAB_CONTEXT_MENU_MARGIN,
+                );
+                let sub_body = overlay_content_boundary(context_menu_event_boundary(
+                    div().child(
+                        context_menu_sub_content(&self.tokens)
+                            .w(px(sub_width))
+                            .id("tab-context-merge-submenu-content")
+                            .max_h(px(sub_height))
+                            .overflow_y_scroll()
+                            .children(merge_targets.into_iter().map(|(target, title)| {
+                                context_menu_item(
+                                    &self.tokens,
+                                    title,
+                                    ContextMenuItemKind::Plain,
+                                    false,
+                                    false,
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.combine_tabs(
+                                            menu.tab_id,
+                                            target,
+                                            direction,
+                                            window,
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                            })),
+                    ),
+                ));
+                anchored()
+                    .anchor(Corner::TopLeft)
+                    .position(gpui::point(px(sub_placement.x), px(sub_placement.y)))
+                    .position_mode(AnchoredPositionMode::Window)
+                    .child(sub_body)
+            });
+        let clear_merge_submenu = |id: &'static str, item: gpui::Div, cx: &mut Context<Self>| {
+            let item = item.id(id);
+            if has_merge_targets {
+                item.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.set_tab_context_merge_submenu(None, cx);
+                    }
+                }))
+            } else {
+                item
+            }
+        };
         let menu_body = context_menu_event_boundary(
             div().child(
                 context_menu_content(&self.tokens)
@@ -1356,17 +1716,44 @@ impl WorkspaceApp {
                     .overflow_y_scroll()
                     .when(renamable, |content| {
                         content.child(
-                            context_menu_item_with_icon(
-                                &self.tokens,
-                                "lucide/pencil.svg",
-                                self.i18n.t("tabbar.rename_tab"),
-                                false,
-                                false,
+                            clear_merge_submenu(
+                                "tab-context-menu-rename",
+                                context_menu_item_with_icon(
+                                    &self.tokens,
+                                    "lucide/pencil.svg",
+                                    self.i18n.t("tabbar.rename_tab"),
+                                    false,
+                                    false,
+                                ),
+                                cx,
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _event, window, cx| {
                                     this.begin_tab_rename(menu.tab_id, window, cx);
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        )
+                    })
+                    .when_some(edit_target, |content, target| {
+                        content.child(
+                            clear_merge_submenu(
+                                "tab-context-menu-edit-connection",
+                                context_menu_item_with_icon(
+                                    &self.tokens,
+                                    "lucide/settings.svg",
+                                    self.i18n.t("tabbar.edit_connection"),
+                                    false,
+                                    false,
+                                ),
+                                cx,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _event, window, cx| {
+                                    this.close_tab_context_menu();
+                                    this.open_saved_target_editor(target.clone(), window, cx);
                                     cx.stop_propagation();
                                 }),
                             ),
@@ -1418,68 +1805,95 @@ impl WorkspaceApp {
                                 ),
                             )
                     })
-                    .children(
-                        merge_targets
-                            .into_iter()
-                            .flat_map(|(target, title)| {
-                                [SplitDirection::Horizontal, SplitDirection::Vertical]
-                                    .into_iter()
-                                    .map(move |direction| (target, title.clone(), direction))
-                            })
-                            .map(|(target, title, direction)| {
-                                let icon_path = match direction {
-                                    SplitDirection::Horizontal => {
-                                        "lucide/square-split-horizontal.svg"
-                                    }
-                                    SplitDirection::Vertical => "lucide/square-split-vertical.svg",
-                                };
-                                context_menu_item_with_icon(
-                                    &self.tokens,
-                                    icon_path,
-                                    self.i18n_replace(
-                                        match direction {
-                                            SplitDirection::Horizontal => {
-                                                "tabbar.merge_into_horizontal"
-                                            }
-                                            SplitDirection::Vertical => {
-                                                "tabbar.merge_into_vertical"
-                                            }
-                                        },
-                                        &[("title", title)],
-                                    ),
-                                    false,
-                                    false,
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.combine_tabs(
-                                            menu.tab_id,
-                                            target,
-                                            direction,
-                                            window,
-                                            cx,
-                                        );
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                            }),
-                    )
+                    .when(has_merge_targets, |content| {
+                        let content = if has_leading_items {
+                            content.child(context_menu_separator(&self.tokens))
+                        } else {
+                            content
+                        };
+                        content.children(
+                            [SplitDirection::Horizontal, SplitDirection::Vertical]
+                                .into_iter()
+                                .map(|direction| {
+                                    let (id, icon_path, label_key) = match direction {
+                                        SplitDirection::Horizontal => (
+                                            "tab-context-menu-merge-horizontal",
+                                            "lucide/square-split-horizontal.svg",
+                                            "tabbar.merge_side_by_side_into",
+                                        ),
+                                        SplitDirection::Vertical => (
+                                            "tab-context-menu-merge-vertical",
+                                            "lucide/square-split-vertical.svg",
+                                            "tabbar.merge_stacked_into",
+                                        ),
+                                    };
+                                    let active = menu.merge_submenu == Some(direction);
+                                    context_menu_item_with_icon(
+                                        &self.tokens,
+                                        icon_path,
+                                        self.i18n.t(label_key),
+                                        false,
+                                        false,
+                                    )
+                                    .child(
+                                        div()
+                                            .ml_auto()
+                                            .flex_none()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                svg()
+                                                    .path("lucide/chevron-right.svg")
+                                                    .size(px(self
+                                                        .tokens
+                                                        .metrics
+                                                        .ui_menu_indicator_size))
+                                                    .text_color(rgb(self.tokens.ui.text_muted)),
+                                            ),
+                                    )
+                                    .when(active, |item| item.bg(rgb(self.tokens.ui.bg_hover)))
+                                    .id(id)
+                                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                        if *hovered {
+                                            this.set_tab_context_merge_submenu(
+                                                Some(direction),
+                                                cx,
+                                            );
+                                        }
+                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.set_tab_context_merge_submenu(
+                                                Some(direction),
+                                                cx,
+                                            );
+                                            cx.stop_propagation();
+                                        }),
+                                    )
+                                }),
+                        )
+                    })
                     .child(
-                        context_menu_item_with_icon(
-                            &self.tokens,
-                            if detached {
-                                "lucide/arrow-left-right.svg"
-                            } else {
-                                "lucide/external-link.svg"
-                            },
-                            if detached {
-                                self.i18n.t("tabbar.return_to_main_window")
-                            } else {
-                                self.i18n.t("tabbar.detach_to_window")
-                            },
-                            false,
-                            false,
+                        clear_merge_submenu(
+                            "tab-context-menu-detach",
+                            context_menu_item_with_icon(
+                                &self.tokens,
+                                if detached {
+                                    "lucide/arrow-left-right.svg"
+                                } else {
+                                    "lucide/external-link.svg"
+                                },
+                                if detached {
+                                    self.i18n.t("tabbar.return_to_main_window")
+                                } else {
+                                    self.i18n.t("tabbar.detach_to_window")
+                                },
+                                false,
+                                false,
+                            ),
+                            cx,
                         )
                         .on_mouse_down(
                             MouseButton::Left,
@@ -1494,14 +1908,197 @@ impl WorkspaceApp {
                             }),
                         ),
                     )
-                    .when(is_session_manager, |content| {
-                        content.child(
+                    .when_some(ssh_node_menu, |content, ssh| {
+                        let node_id = ssh.node_id;
+                        let active_session = self.active_terminal_session_id(cx);
+                        let mut section = div()
+                            .id("tab-context-menu-ssh-section")
+                            .flex()
+                            .flex_col()
+                            .when(has_merge_targets, |section| {
+                                section.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                    if *hovered {
+                                        this.set_tab_context_merge_submenu(None, cx);
+                                    }
+                                }))
+                            })
+                            .child(context_menu_separator(&self.tokens));
+                        for (index, terminal_session_id) in ssh.terminals.iter().enumerate() {
+                            let session_id = *terminal_session_id;
+                            let active = active_session == Some(session_id);
+                            let item = context_menu_item_with_icon(
+                                &self.tokens,
+                                "lucide/terminal.svg",
+                                self.i18n_replace(
+                                    "sessions.tree.terminal",
+                                    &[("number", (index + 1).to_string())],
+                                ),
+                                false,
+                                false,
+                            );
+                            // Highlight the focused terminal like the sidebar tree does.
+                            let item = if active {
+                                item.text_color(rgb(self.tokens.ui.accent))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                            } else {
+                                item
+                            };
+                            section = section.child(item.on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _event, window, cx| {
+                                    this.close_tab_context_menu();
+                                    this.focus_terminal_session(session_id, window, cx);
+                                    cx.stop_propagation();
+                                }),
+                            ));
+                        }
+                        if !ssh.terminals.is_empty() {
+                            section = section.child(context_menu_separator(&self.tokens));
+                        }
+                        section = section.child(
                             context_menu_item_with_icon(
                                 &self.tokens,
-                                "lucide/panel-left.svg",
-                                self.i18n.t("tabbar.switch_to_sidebar"),
+                                "lucide/plus.svg",
+                                self.i18n.t("sessions.tree.actions.new_terminal"),
                                 false,
                                 false,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener({
+                                    let node_id = node_id.clone();
+                                    move |this, event: &MouseDownEvent, window, cx| {
+                                        this.close_tab_context_menu();
+                                        let _ = this
+                                            .queue_ssh_terminal_tab_for_sidebar_node_with_sftp(
+                                                node_id.clone(),
+                                                event.modifiers.control,
+                                                window,
+                                                cx,
+                                            );
+                                        cx.stop_propagation();
+                                    }
+                                }),
+                            ),
+                        );
+                        section = section.child(
+                            context_menu_item_with_icon(
+                                &self.tokens,
+                                "lucide/folder-open.svg",
+                                self.i18n.t("sessions.tree.actions.sftp"),
+                                false,
+                                false,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener({
+                                    let node_id = node_id.clone();
+                                    move |this, _event, window, cx| {
+                                        this.close_tab_context_menu();
+                                        this.open_sftp_tab(node_id.clone(), window, cx);
+                                        cx.stop_propagation();
+                                    }
+                                }),
+                            ),
+                        );
+                        section = section.child(
+                            context_menu_item_with_icon(
+                                &self.tokens,
+                                "lucide/code-2.svg",
+                                "IDE",
+                                false,
+                                false,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener({
+                                    let node_id = node_id.clone();
+                                    move |this, _event, window, cx| {
+                                        this.close_tab_context_menu();
+                                        this.open_ide_folder_picker_tab(
+                                            node_id.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    }
+                                }),
+                            ),
+                        );
+                        section = section.child(
+                            context_menu_item_with_icon(
+                                &self.tokens,
+                                "lucide/arrow-left-right.svg",
+                                self.i18n.t("sessions.tree.actions.port_forwarding"),
+                                false,
+                                false,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener({
+                                    let node_id = node_id.clone();
+                                    move |this, _event, window, cx| {
+                                        this.close_tab_context_menu();
+                                        this.open_forwards_tab(node_id.clone(), window, cx);
+                                        cx.stop_propagation();
+                                    }
+                                }),
+                            ),
+                        );
+                        section = section.child(
+                            context_menu_item_with_icon(
+                                &self.tokens,
+                                "lucide/arrow-down-right.svg",
+                                self.i18n.t("sessions.tree.actions.drill_in"),
+                                false,
+                                false,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener({
+                                    let node_id = node_id.clone();
+                                    move |this, _event, window, cx| {
+                                        this.close_tab_context_menu();
+                                        this.open_drill_down_form(node_id.clone(), window, cx);
+                                        cx.stop_propagation();
+                                    }
+                                }),
+                            ),
+                        );
+                        section = section.child(context_menu_separator(&self.tokens)).child(
+                            context_menu_item_with_icon(
+                                &self.tokens,
+                                "lucide/wifi-off.svg",
+                                self.i18n.t("sessions.tree.actions.disconnect"),
+                                true,
+                                false,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener({
+                                    let node_id = node_id.clone();
+                                    move |this, _event, window, cx| {
+                                        this.close_tab_context_menu();
+                                        this.request_disconnect_ssh_node(&node_id, window, cx);
+                                        cx.stop_propagation();
+                                    }
+                                }),
+                            ),
+                        );
+                        content.child(section)
+                    })
+                    .when(is_session_manager, |content| {
+                        content.child(
+                            clear_merge_submenu(
+                                "tab-context-menu-switch-sidebar",
+                                context_menu_item_with_icon(
+                                    &self.tokens,
+                                    "lucide/panel-left.svg",
+                                    self.i18n.t("tabbar.switch_to_sidebar"),
+                                    false,
+                                    false,
+                                ),
+                                cx,
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -1517,7 +2114,7 @@ impl WorkspaceApp {
                                     // The panel may have been on another section when
                                     // the handoff started; the sidebar form must be
                                     // the visible surface afterwards.
-                                    if this.active_sidebar_section != SidebarSection::Connections {
+                                    if this.rails.section != SidebarSection::Connections {
                                         this.set_sidebar_section(SidebarSection::Connections, cx);
                                     }
                                     cx.stop_propagation();
@@ -1527,12 +2124,16 @@ impl WorkspaceApp {
                     })
                     .child(context_menu_separator(&self.tokens))
                     .child(
-                        context_menu_item_with_icon(
-                            &self.tokens,
-                            "lucide/x.svg",
-                            self.i18n.t("tabbar.close_tab"),
-                            true,
-                            false,
+                        clear_merge_submenu(
+                            "tab-context-menu-close",
+                            context_menu_item_with_icon(
+                                &self.tokens,
+                                "lucide/x.svg",
+                                self.i18n.t("tabbar.close_tab"),
+                                true,
+                                false,
+                            ),
+                            cx,
                         )
                         .on_mouse_down(
                             MouseButton::Left,
@@ -1547,22 +2148,26 @@ impl WorkspaceApp {
         );
         let menu_body = overlay_content_boundary(menu_body);
 
+        let menu_layer = div()
+            .child(
+                anchored()
+                    .anchor(Corner::TopLeft)
+                    .position(gpui::point(px(placement.x), px(placement.y)))
+                    .position_mode(AnchoredPositionMode::Window)
+                    .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                        &self.tokens,
+                        ("tab-context-menu-motion", menu.tab_id.0),
+                        div().child(menu_body),
+                        -4.0,
+                        gpui::point(0.0, 0.0),
+                    )),
+            )
+            .when_some(merge_submenu_overlay, |layer, submenu| layer.child(submenu));
+
         Some(
             self.workspace_context_menu_backdrop(
-                deferred(
-                    anchored()
-                        .anchor(Corner::TopLeft)
-                        .position(gpui::point(px(placement.x), px(placement.y)))
-                        .position_mode(AnchoredPositionMode::Window)
-                        .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
-                            &self.tokens,
-                            ("tab-context-menu-motion", menu.tab_id.0),
-                            div().child(menu_body),
-                            -4.0,
-                            gpui::point(0.0, 0.0),
-                        )),
-                )
-                .with_priority(oxideterm_gpui_ui::modal::TAURI_POPOVER_LAYER_PRIORITY),
+                deferred(menu_layer)
+                    .with_priority(oxideterm_gpui_ui::modal::TAURI_POPOVER_LAYER_PRIORITY),
                 cx,
             )
             .into_any_element(),
@@ -1612,7 +2217,7 @@ impl WorkspaceApp {
         let content = self.wrap_content_background(
             window_background,
             content,
-            Some(tab_background_key(&tab_kind)),
+            content_background_key(&tab_kind, root_pane.is_some()),
             window,
             cx,
         );
@@ -1691,6 +2296,10 @@ impl WorkspaceApp {
         .when_some(entry_handoff, |root, handoff| root.child(handoff))
         // Detached tabs use their own native window root as the modal portal.
         .children(tab_window_modals)
+        .when(
+            self.tab_host.read(cx).detached_close_dialog() == Some(tab_id),
+            |root| root.child(self.render_tab_close_confirm_dialog(cx)),
+        )
         .when(self.mermaid_zoom.is_some(), |root| {
             root.child(self.render_mermaid_zoom_modal(window, cx))
         })
@@ -1755,7 +2364,14 @@ impl WorkspaceApp {
             (_, Some(root_pane)) => {
                 self.render_detached_terminal_surface(tab_id, root_pane, window, cx)
             }
-            _ => self.render_empty_workspace(f32::from(window.viewport_size().width), cx),
+            _ => {
+                let has_background = self.window_background_preferences().is_some();
+                self.render_empty_workspace(
+                    f32::from(window.viewport_size().width),
+                    has_background,
+                    cx,
+                )
+            }
         }
     }
 
@@ -2046,5 +2662,617 @@ mod tests {
             detached_tab_surface_route(tab_id, &TabKind::Forwards),
             DetachedTabSurfaceRoute::Forwards(tab_id)
         );
+    }
+
+    fn detach_workspace_fixture(
+        cx: &mut gpui::TestAppContext,
+    ) -> Option<(Entity<WorkspaceApp>, &mut gpui::VisualTestContext)> {
+        let executable = std::env::current_exe().unwrap();
+        let fixture_key = "OXIDETERM_TAB_DETACH_TEST_DIR";
+        let Some(directory) = std::env::var_os(fixture_key) else {
+            // Workspace storage is process-wide; isolate settings per test run.
+            let directory = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
+            let child = directory.path().join(executable.file_name().unwrap());
+            std::fs::hard_link(&executable, &child).unwrap();
+            std::fs::write(directory.path().join("portable"), []).unwrap();
+            let output = std::process::Command::new(child)
+                .arg(cx.test_function_name().unwrap())
+                .arg("--nocapture")
+                .env(fixture_key, directory.path())
+                .env_remove("APPIMAGE")
+                .current_dir(directory.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return None;
+        };
+        assert!(default_settings_path().starts_with(PathBuf::from(directory)));
+        let mut settings = SettingsStore::load_from_path(default_settings_path()).unwrap();
+        settings.settings_mut().ssh_config.auto_load_hosts = false;
+        settings.settings_mut().onboarding_completed = true;
+        settings.save().unwrap();
+        cx.executor().allow_parking();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            workspace.update(cx, |workspace, _| {
+                workspace.tokens.motion.enabled = false;
+            });
+            window_shell::WorkspaceWindowShell::new(workspace, window, cx)
+        });
+        let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
+        Some((workspace, cx))
+    }
+
+    #[gpui::test]
+    fn combined_terminal_tab_restores_titles_and_ssh_target_after_detach(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let Some((workspace, cx)) = detach_workspace_fixture(cx) else {
+            return;
+        };
+
+        let (ciallo_tab, dero_tab, ciallo_pane, dero_pane, dero_session) =
+            cx.update(|window, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    let mut make_ssh_terminal = |node_name: &str, host: &str, title: &str| {
+                        let node_id = NodeId::new(node_name);
+                        let mut config = SshConfig::default();
+                        config.host = host.into();
+                        config.port = 22;
+                        config.username = "root".into();
+                        workspace.ssh_nodes.insert(
+                            node_id.clone(),
+                            WorkspaceSshNode::new(
+                                None,
+                                &config,
+                                title.into(),
+                                Vec::new(),
+                                NodeReadiness::Ready,
+                            ),
+                        );
+                        let tab_id = workspace.alloc_tab_id(cx);
+                        let pane_id = workspace.alloc_pane_id(cx);
+                        let session_id = workspace.alloc_session_id(cx);
+                        let pane = cx.new(|cx| {
+                            TerminalPane::new_recording_playback(
+                                80,
+                                24,
+                                Default::default(),
+                                window,
+                                cx,
+                            )
+                            .unwrap()
+                        });
+                        workspace.register_terminal_pane(pane_id, session_id, pane, window, cx);
+                        assert!(workspace.workspace_runtime.update(cx, |runtime, _| {
+                            runtime.register_ssh_terminal_session(session_id, node_id)
+                        }));
+                        workspace.insert_tab(
+                            Tab {
+                                id: tab_id,
+                                kind: TabKind::SshTerminal,
+                                title: title.into(),
+                                title_source: TabTitleSource::Static,
+                                root_pane: Some(PaneNode::leaf(pane_id, session_id)),
+                                active_pane_id: Some(pane_id),
+                            },
+                            cx,
+                        );
+                        workspace.bind_terminal_location(tab_id, pane_id, session_id, cx);
+                        (tab_id, pane_id, session_id)
+                    };
+
+                    let (ciallo_tab, ciallo_pane, _) =
+                        make_ssh_terminal("ciallo-node", "10.0.0.1", "Ciallo | DE | 1C1G");
+                    let (dero_tab, dero_pane, dero_session) =
+                        make_ssh_terminal("dero-node", "10.0.0.2", "DERO | DE | 4C12G");
+                    (ciallo_tab, dero_tab, ciallo_pane, dero_pane, dero_session)
+                })
+            });
+
+        let combined_id = cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                assert!(workspace.combine_tabs_at(
+                    dero_tab,
+                    ciallo_tab,
+                    None,
+                    SplitDirection::Horizontal,
+                    false,
+                    window,
+                    cx,
+                ));
+                workspace.active_tab_id(cx).unwrap()
+            })
+        });
+
+        workspace.read_with(cx, |workspace, cx| {
+            let combined = workspace.tab_by_id(combined_id, cx).unwrap();
+            assert_eq!(combined.kind, TabKind::Workspace);
+            assert_eq!(combined.title, "Ciallo | DE | 1C1G");
+            // Pane labels keep endpoint details for split headers / broadcast UI.
+            assert_eq!(
+                workspace.terminal_pane_label(ciallo_pane, cx),
+                "Ciallo | DE | 1C1G · root@10.0.0.1:22"
+            );
+        });
+
+        // Detaching the first pane restores the surviving tab and gives the
+        // detached tab the clean SSH node title without endpoint details.
+        let detached_id = cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.move_terminal_pane_out(combined_id, ciallo_pane, false, window, cx);
+                workspace.active_tab_id(cx).unwrap()
+            })
+        });
+
+        workspace.read_with(cx, |workspace, cx| {
+            let detached = workspace.tab_by_id(detached_id, cx).unwrap();
+            assert_eq!(detached.title, "Ciallo | DE | 1C1G");
+
+            let surviving = workspace.tab_by_id(combined_id, cx).unwrap();
+            assert_ne!(surviving.kind, TabKind::Workspace);
+            assert_eq!(surviving.title, "DERO | DE | 4C12G");
+            assert_eq!(
+                surviving.root_pane,
+                Some(PaneNode::leaf(dero_pane, dero_session))
+            );
+        });
+
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.set_active_tab(combined_id, window, cx);
+                assert_eq!(
+                    workspace.active_ssh_node_id,
+                    Some(NodeId::new("dero-node")),
+                    "switching to the surviving SSH tab must select its host"
+                );
+            });
+        });
+
+        // Re-combining and closing one pane must also restore the surviving tab.
+        let recombined_id = cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                assert!(workspace.combine_tabs_at(
+                    combined_id,
+                    detached_id,
+                    None,
+                    SplitDirection::Horizontal,
+                    false,
+                    window,
+                    cx,
+                ));
+                let recombined_id = workspace.active_tab_id(cx).unwrap();
+                workspace.close_terminal_pane_in_tab(recombined_id, ciallo_pane, window, cx);
+                recombined_id
+            })
+        });
+
+        workspace.read_with(cx, |workspace, cx| {
+            let surviving = workspace.tab_by_id(recombined_id, cx).unwrap();
+            assert_ne!(surviving.kind, TabKind::Workspace);
+            assert_eq!(surviving.title, "DERO | DE | 4C12G");
+            assert_eq!(
+                surviving.root_pane,
+                Some(PaneNode::leaf(dero_pane, dero_session))
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn detached_settings_window_handles_text_input_edit_keys_and_shortcuts(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let Some((workspace, main_cx)) = detach_workspace_fixture(cx) else {
+            return;
+        };
+
+        let (settings_tab_id, detached_handle) = main_cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_settings_tab(window, cx);
+                let tab_id = workspace
+                    .tabs(cx)
+                    .iter()
+                    .find(|tab| tab.kind == TabKind::Settings)
+                    .map(|tab| tab.id)
+                    .expect("settings tab should open");
+                workspace.detach_tab_to_window(tab_id, None, window, cx);
+                let handle = workspace
+                    .tab_host
+                    .read(cx)
+                    .detached_window_handle(tab_id)
+                    .expect("detached settings window handle");
+                (tab_id, handle)
+            })
+        });
+        main_cx.run_until_parked();
+
+        let mut detached_cx = gpui::VisualTestContext::from_window(detached_handle, cx);
+        // Test windows have no platform frame loop; deliver the next-frame
+        // callback so `DetachedTabWindow::ready` flips true and mounts content.
+        detached_cx.update(|window, cx| {
+            assert!(window.simulate_next_frame(cx) > 0);
+        });
+        detached_cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let input = SettingsInput::TerminalCjkFontFamily;
+        detached_cx.update(|window, cx| {
+            window.activate_window();
+            workspace.update(cx, |workspace, cx| {
+                window.focus(&workspace.focus_handle, cx);
+                workspace.focus_settings_input(input, "JetBrains Mono".to_string(), cx);
+                workspace.apply_settings_input_draft(input, cx);
+            });
+        });
+        detached_cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let read_input = |detached_cx: &mut gpui::VisualTestContext| {
+            detached_cx.update(|_, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.current_settings_input_value(input, cx)
+                })
+            })
+        };
+
+        let modifier = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+
+        detached_cx.simulate_keystrokes("backspace");
+        detached_cx.run_until_parked();
+        assert_eq!(read_input(&mut detached_cx), "JetBrains Mon");
+
+        detached_cx.simulate_keystrokes(&format!("{modifier}-a {modifier}-c"));
+        detached_cx.run_until_parked();
+        assert_eq!(
+            detached_cx
+                .read_from_clipboard()
+                .and_then(|item| item.text()),
+            Some("JetBrains Mon".to_string())
+        );
+
+        detached_cx.simulate_keystrokes(&format!("{modifier}-x"));
+        detached_cx.run_until_parked();
+        assert_eq!(read_input(&mut detached_cx), "");
+
+        detached_cx.simulate_keystrokes(&format!("{modifier}-v"));
+        detached_cx.run_until_parked();
+        assert_eq!(read_input(&mut detached_cx), "JetBrains Mon");
+
+        detached_cx.simulate_keystrokes("escape");
+        detached_cx.run_until_parked();
+        assert_eq!(
+            detached_cx.read(|cx| workspace.read(cx).focused_settings_input),
+            None
+        );
+
+        // Entity-owned settings inputs (such as SettingsSearch) must also route
+        // edit keys through the detached Settings window.
+        let search_input = SettingsInput::SettingsSearch;
+        detached_cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                window.focus(&workspace.focus_handle, cx);
+                workspace.settings_workspace.update(cx, |settings, cx| {
+                    settings.open_settings_search(cx);
+                    assert!(settings.focus_settings_entity_input(search_input, cx));
+                    assert!(settings.replace_settings_entity_input(search_input, None, "proxy", cx));
+                });
+            });
+        });
+        detached_cx.run_until_parked();
+        detached_cx.simulate_keystrokes("backspace");
+        detached_cx.run_until_parked();
+        assert_eq!(
+            detached_cx.update(|_, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.current_settings_input_value(search_input, cx)
+                })
+            }),
+            "prox"
+        );
+        detached_cx.simulate_keystrokes("escape");
+        detached_cx.run_until_parked();
+        assert_eq!(
+            detached_cx.read(|cx| {
+                workspace
+                    .read(cx)
+                    .settings_workspace
+                    .read(cx)
+                    .settings_entity_focused_input()
+            }),
+            None
+        );
+
+        let _ = settings_tab_id;
+    }
+
+    #[gpui::test]
+    fn tab_context_menu_edit_resolves_saved_sessions_and_opens_editor(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let Some((workspace, cx)) = detach_workspace_fixture(cx) else {
+            return;
+        };
+
+        let (
+            saved_id,
+            local_profile_id,
+            saved_tab,
+            saved_pane,
+            unsaved_tab,
+            missing_tab,
+            local_tab,
+            unsaved_pane,
+        ) = cx.update(|window, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    let saved = workspace
+                        .connection_store
+                        .upsert(oxideterm_connections::SaveConnectionRequest {
+                            totp_credential_id: None,
+                            id: Some("saved-edge-1".to_string()),
+                            name: "Edge Host".to_string(),
+                            group: None,
+                            notes: Some("Primary edge host".to_string()),
+                            host: "10.0.0.10".to_string(),
+                            port: 22,
+                            username: "ops".to_string(),
+                            auth: oxideterm_connections::SavedAuth::Agent,
+                            proxy_chain: Vec::new(),
+                            upstream_proxy: oxideterm_connections::SavedUpstreamProxyPolicy::UseGlobal,
+                            proxy_command: None,
+                            color: None,
+                            icon_background_color: None,
+                            icon: None,
+                            tags: Vec::new(),
+                            connect_timeout_seconds: 15,
+                            keep_alive_interval_seconds: 15,
+                            keep_alive_count_max: 3,
+                            agent_forwarding: false,
+                            identity_agent: None,
+                            agent_forwarding_socket: None,
+                            legacy_ssh_compatibility: false,
+                            ssh_algorithms: Default::default(),
+                            dedicated_new_terminal_connection: false,
+                            open_sftp_on_connect: false,
+                            ssh_channel_strategy: Default::default(),
+                            x11_forwarding: Default::default(),
+                            post_connect_command: None,
+                            pre_connect_command: None,
+                            terminal: Default::default(),
+                        })
+                        .expect("saved SSH connection fixture");
+                    let local_profile = workspace
+                        .connection_store
+                        .upsert_local_terminal_profile(
+                            oxideterm_connections::SaveLocalTerminalProfileRequest {
+                                id: Some("local-prof-1".to_string()),
+                                name: "Dev Shell".to_string(),
+                                group: None,
+                                icon: None,
+                                color: None,
+                                icon_background_color: None,
+                                shell_id: None,
+                                cwd: None,
+                                pre_connect_command: None,
+                            },
+                        )
+                        .expect("saved local profile fixture");
+
+                    let mut make_ssh_tab =
+                        |node_name: &str,
+                         saved_connection_id: Option<String>,
+                         readiness: NodeReadiness| {
+                            let node_id = NodeId::new(node_name);
+                            let mut config = SshConfig::default();
+                            config.host = "10.0.0.10".into();
+                            config.port = 22;
+                            config.username = "ops".into();
+                            workspace.ssh_nodes.insert(
+                                node_id.clone(),
+                                WorkspaceSshNode::new(
+                                    saved_connection_id,
+                                    &config,
+                                    node_name.into(),
+                                    Vec::new(),
+                                    readiness,
+                                ),
+                            );
+                            let tab_id = workspace.alloc_tab_id(cx);
+                            let pane_id = workspace.alloc_pane_id(cx);
+                            let session_id = workspace.alloc_session_id(cx);
+                            let pane = cx.new(|cx| {
+                                TerminalPane::new_recording_playback(
+                                    80,
+                                    24,
+                                    Default::default(),
+                                    window,
+                                    cx,
+                                )
+                                .unwrap()
+                            });
+                            workspace.register_terminal_pane(pane_id, session_id, pane, window, cx);
+                            assert!(workspace.workspace_runtime.update(cx, |runtime, _| {
+                                runtime.register_ssh_terminal_session(session_id, node_id)
+                            }));
+                            workspace.insert_tab(
+                                Tab {
+                                    id: tab_id,
+                                    kind: TabKind::SshTerminal,
+                                    title: node_name.into(),
+                                    title_source: TabTitleSource::Static,
+                                    root_pane: Some(PaneNode::leaf(pane_id, session_id)),
+                                    active_pane_id: Some(pane_id),
+                                },
+                                cx,
+                            );
+                            workspace.bind_terminal_location(tab_id, pane_id, session_id, cx);
+                            (tab_id, pane_id)
+                        };
+
+                    // Disconnected saved SSH node must still remain editable.
+                    let (saved_tab, saved_pane) = make_ssh_tab(
+                        "edge-node",
+                        Some(saved.id.clone()),
+                        NodeReadiness::Disconnected,
+                    );
+                    let (unsaved_tab, unsaved_pane) =
+                        make_ssh_tab("adhoc-node", None, NodeReadiness::Ready);
+                    let (missing_tab, _) = make_ssh_tab(
+                        "deleted-node",
+                        Some("deleted-connection".to_string()),
+                        NodeReadiness::Ready,
+                    );
+
+                    // Local terminal tab backed by a saved profile.
+                    let local_tab = workspace.alloc_tab_id(cx);
+                    let local_pane = workspace.alloc_pane_id(cx);
+                    let local_session = workspace.alloc_session_id(cx);
+                    let pane = cx.new(|cx| {
+                        TerminalPane::new_recording_playback(
+                            80,
+                            24,
+                            Default::default(),
+                            window,
+                            cx,
+                        )
+                        .unwrap()
+                    });
+                    workspace.register_terminal_pane(local_pane, local_session, pane, window, cx);
+                    workspace.tab_host.update(cx, |host, _| {
+                        host.local_sessions.insert(
+                            local_session,
+                            local_sessions::LocalTerminalInstance {
+                                profile_id: Some(local_profile.id.clone()),
+                                title: "Dev Shell".to_string(),
+                                shell: None,
+                                cwd: None,
+                                remove_env: Vec::new(),
+                            },
+                        );
+                    });
+                    workspace.insert_tab(
+                        Tab {
+                            id: local_tab,
+                            kind: TabKind::LocalTerminal,
+                            title: "Dev Shell".into(),
+                            title_source: TabTitleSource::Static,
+                            root_pane: Some(PaneNode::leaf(local_pane, local_session)),
+                            active_pane_id: Some(local_pane),
+                        },
+                        cx,
+                    );
+                    workspace.bind_terminal_location(local_tab, local_pane, local_session, cx);
+
+                    (
+                        saved.id,
+                        local_profile.id,
+                        saved_tab,
+                        saved_pane,
+                        unsaved_tab,
+                        missing_tab,
+                        local_tab,
+                        unsaved_pane,
+                    )
+                })
+            });
+
+        workspace.read_with(cx, |workspace, cx| {
+            assert_eq!(
+                workspace.editable_saved_target_for_tab(saved_tab, cx),
+                Some(SessionManagerOpenTarget::Connection(saved_id.clone()))
+            );
+            assert_eq!(workspace.editable_saved_target_for_tab(unsaved_tab, cx), None);
+            assert_eq!(workspace.editable_saved_target_for_tab(missing_tab, cx), None);
+            assert_eq!(
+                workspace.editable_saved_target_for_tab(local_tab, cx),
+                Some(SessionManagerOpenTarget::LocalTerminal(local_profile_id.clone()))
+            );
+        });
+
+        // Opening the resolved target loads the connection properties editor
+        // with the saved connection's identity and notes.
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                let target = workspace
+                    .editable_saved_target_for_tab(saved_tab, cx)
+                    .expect("saved SSH tab should resolve an edit target");
+                workspace.open_saved_target_editor(target, window, cx);
+                let form_state = &workspace.connections.flow.read(cx).form;
+                assert_eq!(
+                    form_state.editing_saved_connection_id.as_deref(),
+                    Some(saved_id.as_str())
+                );
+                let form = form_state
+                    .form
+                    .as_ref()
+                    .expect("connection editor form should be open");
+                assert_eq!(form.name, "Edge Host");
+                assert_eq!(form.notes, "Primary edge host");
+            });
+        });
+
+        // Combined Workspace tab resolves whichever pane is active.
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                assert!(workspace.combine_tabs_at(
+                    unsaved_tab,
+                    saved_tab,
+                    None,
+                    SplitDirection::Horizontal,
+                    false,
+                    window,
+                    cx,
+                ));
+                let combined_id = workspace.active_tab_id(cx).unwrap();
+                workspace.tab_host.update(cx, |host, _| {
+                    host.set_active_pane(Some(combined_id), saved_pane);
+                });
+                assert_eq!(
+                    workspace.editable_saved_target_for_tab(combined_id, cx),
+                    Some(SessionManagerOpenTarget::Connection(saved_id.clone()))
+                );
+                workspace.tab_host.update(cx, |host, _| {
+                    host.set_active_pane(Some(combined_id), unsaved_pane);
+                });
+                assert_eq!(workspace.editable_saved_target_for_tab(combined_id, cx), None);
+            });
+        });
+    }
+
+    #[test]
+    fn tab_context_merge_submenu_placement_flips_left_and_clamps_bottom() {
+        let normal = place_tab_context_submenu(
+            BrowserOverlayPlacement { x: 120.0, y: 80.0 },
+            228.0,
+            64.0,
+            200.0,
+            120.0,
+            1200.0,
+            800.0,
+            8.0,
+        );
+        assert_eq!(normal.x, 120.0 + 228.0 - TAB_CONTEXT_SUBMENU_OVERLAP);
+        assert_eq!(normal.y, 144.0);
+
+        // Near the right and bottom viewport edges, flip to the left of the
+        // parent menu and clamp vertically within the viewport margin.
+        let flipped = place_tab_context_submenu(
+            BrowserOverlayPlacement { x: 940.0, y: 680.0 },
+            228.0,
+            96.0,
+            200.0,
+            160.0,
+            1200.0,
+            800.0,
+            8.0,
+        );
+        assert_eq!(flipped.x, 940.0 - 200.0 + TAB_CONTEXT_SUBMENU_OVERLAP);
+        assert_eq!(flipped.y, 800.0 - 160.0 - 8.0);
     }
 }

@@ -49,10 +49,6 @@ impl WorkspaceApp {
             ));
         let settings = settings_store.settings().clone();
         let i18n = I18n::new(locale_from_settings(settings.general.language));
-        // Shell history is already the user's persistence boundary; OxideTerm keeps only a
-        // process-owned index and never copies the document into credential storage.
-        let local_terminal_command_history =
-            SharedTerminalCommandHistory::from_commands(load_local_shell_history_commands());
         let (terminal_history_store, history_updates) = TerminalHistoryStore::new(
             settings_store
                 .path()
@@ -172,9 +168,7 @@ impl WorkspaceApp {
         // the GPUI shared backdrop layer tied to the same render-policy switch.
         set_tauri_backdrop_blur_allowed(render_policy.allow_background_blur);
         let ssh_registry = SshConnectionRegistry::new(ConnectionPoolConfig {
-            idle_timeout: Some(Duration::from_secs(
-                settings.connection_pool.idle_timeout_secs as u64,
-            )),
+            idle_timeout: settings.connection_pool.idle_timeout(),
             ..ConnectionPoolConfig::default()
         });
         let forwarding_runtime = Arc::new(
@@ -349,6 +343,9 @@ impl WorkspaceApp {
             &forwarding,
             |workspace, _forwarding, event: &forwards::ForwardingWorkspaceEvent, cx| {
                 workspace.handle_forwarding_workspace_event(*event, cx);
+                if matches!(event, forwards::ForwardingWorkspaceEvent::DeliveryReady) {
+                    workspace.sync_session_retention(cx);
+                }
             },
         );
         let sftp_view = cx.new(sftp::SftpWorkspaceEntity::new);
@@ -381,6 +378,7 @@ impl WorkspaceApp {
                     ConnectionFlowEvent::ConnectionFormClosed => {
                         // Apply runtime cleanup after the Entity has already cleared ownership.
                         workspace.cleanup_cancelled_proxy_connect_runs(cx);
+                        workspace.sync_session_retention(cx);
                         if workspace.active_pane(cx).is_some() {
                             workspace.needs_active_pane_focus = true;
                         }
@@ -413,6 +411,13 @@ impl WorkspaceApp {
             host_tools.set_messages(host_tools_messages);
             host_tools
         });
+        let host_tool_dialogs = Self::mount_host_tool_dialogs(
+            host_tools.clone(),
+            tokens,
+            i18n.clone(),
+            settings_mono_font_family(&settings),
+            cx,
+        );
         let session_manager = connections.session_manager.clone();
         let session_manager_subscription = cx.subscribe(
             &session_manager,
@@ -506,10 +511,7 @@ impl WorkspaceApp {
         let ai_entity = cx.new(|cx| {
             let mut entity =
                 ai_state::AiWorkspaceEntity::new(forwarding_runtime.clone(), ai_key_store, cx);
-            entity.configure_chat_surface(
-                initial_context_sidebar_width,
-                Some(current_window_size(window)),
-            );
+            entity.replace_overlay_window_size(current_window_size(window));
             entity
         });
         let knowledge_page = ai_entity.read(cx).knowledge_page().clone();
@@ -788,7 +790,24 @@ impl WorkspaceApp {
         );
         let command_palette =
             cx.new(|_| command_palette::CommandPaletteEntity::new(forwarding_runtime.clone()));
-        let command_palette_observation = cx.observe(&command_palette, |_, _, cx| cx.notify());
+        let palette_surface = Self::palette_surface(&command_palette, cx);
+        let command_palette_observation = cx.subscribe_in(
+            &command_palette,
+            window,
+            |app, palette, _: &oxideterm_gpui_shell::palette::PaletteClosed, window, cx| {
+                if !palette.read(cx).is_open() {
+                    let restore = app.active_window_modal_owner(cx).is_none();
+                    palette.update(cx, |p, cx| {
+                        if restore {
+                            p.focus.restore(&app.focus_handle, window, cx)
+                        } else {
+                            p.focus.forget()
+                        }
+                    });
+                }
+                cx.notify();
+            },
+        );
         let sender_context_menu_labels = oxideterm_gpui_editor::EditorContextMenuLabels {
             copy: i18n.t("menu.copy"),
             cut: i18n.t("fileManager.cut"),
@@ -836,9 +855,43 @@ impl WorkspaceApp {
             state: knowledge_state,
             view: knowledge_view,
         };
+        let host = cx.weak_entity();
+        let request_host = host.clone();
+        let drop_host = host.clone();
+        let main_window_tabs = cx.new(|_| {
+            MeasuredTabStrip::new(
+                move |state, window, cx| {
+                    host.update(cx, |host, cx| host.tab_strip_frame(state, window, cx))
+                        .ok()
+                },
+                move |request, window, cx| {
+                    let _ = request_host
+                        .update(cx, |host, cx| host.handle_tab_request(request, window, cx));
+                },
+            )
+            .with_content_drop(move |event, window, cx| {
+                use oxideterm_gpui_shell::tabs::strip::TabContentDrop;
+                drop_host
+                    .update(cx, |host, cx| match event {
+                        TabContentDrop::Probe(drag, event) => {
+                            let previous = host.split_drop_target;
+                            let over = host.update_tab_split_destination(drag, event, window, cx);
+                            if host.split_drop_target != previous {
+                                cx.notify()
+                            }
+                            over
+                        }
+                        TabContentDrop::Commit(tab, point) => {
+                            host.finish_tab_split_drop(tab, point, window, cx)
+                        }
+                    })
+                    .unwrap_or(false)
+            })
+        });
         let mut workspace = Self {
             focus_handle,
-            main_window_tabs: WorkspaceWindowTabState::new(),
+            main_window_tabs,
+            tab_context_menu: None,
             tab_rename_dialog: None,
             detached_tab_return_drag: None,
             detached_tab_return_handoff: None,
@@ -865,7 +918,7 @@ impl WorkspaceApp {
             terminal_selection_highlight_section_expanded: true,
             terminal_command_sender,
             _terminal_command_sender_observation: terminal_command_sender_observation,
-            local_terminal_command_history,
+            local_terminal_histories: HashMap::new(),
             terminal_history_store,
             _terminal_history_updates: terminal_history_updates,
             terminal_history_all_connections: false,
@@ -874,9 +927,11 @@ impl WorkspaceApp {
             detached_local_terminal_order: Vec::new(),
             serial_terminal_configs: HashMap::new(),
             telnet_terminal_profile_ids: HashMap::new(),
+            session_retention: Default::default(),
             standalone_connections: standalone_connections::StandaloneConnectionRegistry::default(),
             detached_local_terminals_popover_open: false,
             command_palette,
+            palette_surface,
             _command_palette_observation: command_palette_observation,
             version_migration,
             onboarding: OnboardingState::from_settings(&settings),
@@ -914,36 +969,28 @@ impl WorkspaceApp {
             _plugin_entity_subscription: plugin_entity_subscription,
             split_drag: None,
             disclosure_motions: disclosure_motion::DisclosureMotions::default(),
-            sidebar_resizing: false,
+            rails: WorkspaceRails::new(
+                RailState::new(
+                    RailSide::Left,
+                    initial_sidebar_width,
+                    settings.sidebar_ui.collapsed,
+                    !settings.sidebar_ui.collapsed,
+                    &tokens,
+                ),
+                RailState::new(
+                    RailSide::Right,
+                    initial_context_sidebar_width,
+                    settings.sidebar_ui.ai_sidebar_collapsed,
+                    !settings.sidebar_ui.ai_sidebar_collapsed
+                        && !settings.sidebar_ui.zen_mode
+                        && settings.ai.enabled,
+                    &tokens,
+                ),
+                SidebarSection::from_settings_key(&settings.sidebar_ui.active_section),
+                ContextSidebarPanel::Assistant,
+            ),
             embedded_sftp_sidebar_resizing: false,
             zen_exit: zen_exit::ZenExitAffordance::default(),
-            sidebar_collapsed: settings.sidebar_ui.collapsed,
-            sidebar_rendered: !settings.sidebar_ui.collapsed,
-            sidebar_motion_generation: 0,
-            sidebar_section_motion_generation: 0,
-            sidebar_section_transition: None,
-            sidebar_motion: oxideterm_gpui_ui::motion::SidebarMotion::new(
-                if settings.sidebar_ui.collapsed {
-                    0.0
-                } else {
-                    initial_sidebar_width - tokens.metrics.activity_bar_width
-                },
-            ),
-            sidebar_width: initial_sidebar_width,
-            context_sidebar_rendered: !settings.sidebar_ui.ai_sidebar_collapsed
-                && !settings.sidebar_ui.zen_mode
-                && settings.ai.enabled,
-            context_sidebar_motion_generation: 0,
-            context_sidebar_motion: oxideterm_gpui_ui::motion::SidebarMotion::new(
-                if settings.sidebar_ui.ai_sidebar_collapsed
-                    || settings.sidebar_ui.zen_mode
-                    || !settings.ai.enabled
-                {
-                    0.0
-                } else {
-                    initial_context_sidebar_width
-                },
-            ),
             ai: AiWorkspaceViews {
                 conversations: oxideterm_gpui_ai::conversation::AiConversationController::new(
                     ai_entity.clone(),
@@ -966,11 +1013,7 @@ impl WorkspaceApp {
             plugin_overlay_members: HashMap::new(),
             plugin_overlay_generation: 0,
             plugin_toolbar_states: HashMap::new(),
-            active_context_sidebar_panel: ContextSidebarPanel::Assistant,
             needs_active_pane_focus: false,
-            active_sidebar_section: SidebarSection::from_settings_key(
-                &settings.sidebar_ui.active_section,
-            ),
             active_surface: ActiveSurface::Terminal,
             active_session_sidebar_view_mode: ActiveSessionSidebarViewMode::Tree,
             session_sort_menu_open: false,
@@ -978,8 +1021,6 @@ impl WorkspaceApp {
             context_tools_menu_scroll: ScrollHandle::new(),
             session_search_open: false,
             session_search_query: String::new(),
-            session_node_selection: SessionNodeSelection::default(),
-            session_row_menu: None,
             session_manager_handoff_to_sidebar: false,
             // Mode-specific row signatures invalidate stale measurements
             // when switching between tree and host layouts.
@@ -1045,15 +1086,7 @@ impl WorkspaceApp {
             node_router,
             notification_center: NotificationCenterState::default(),
             audit,
-            notification_sidebar_list_state: tauri_virtual_list_state(
-                0,
-                ListAlignment::Top,
-                TauriVirtualListSpec::new(
-                    px(NOTIFICATION_SIDEBAR_ROW_HEIGHT_ESTIMATE),
-                    NOTIFICATION_SIDEBAR_VIRTUAL_OVERSCAN,
-                ),
-            ),
-            notification_sidebar_list_cache: RefCell::new(VirtualListSignatureCache::default()),
+            notification_surface: RefCell::default(),
             ssh_nodes: HashMap::new(),
             saved_ssh_nodes: HashMap::new(),
             expanded_ssh_nodes: HashSet::new(),
@@ -1061,11 +1094,16 @@ impl WorkspaceApp {
             expanded_standalone_connections: HashSet::new(),
             local_session_group_expanded: true,
             active_ssh_node_id: None,
+            active_session_selection: HashSet::new(),
+            active_session_selection_anchor: None,
+            active_session_selection_summary: None,
+            active_session_context_menu: None,
             next_ssh_node_id: 1,
             forwarding,
             _forwarding_subscription: forwarding_subscription,
             file_manager,
             sftp_tab_nodes: HashMap::new(),
+            sftp_surface_leases: HashMap::new(),
             standalone_sftp_tabs: HashMap::new(),
             standalone_sftp_sessions: HashMap::new(),
             ftp_sessions: HashMap::new(),
@@ -1088,6 +1126,7 @@ impl WorkspaceApp {
             graphics_surface,
             _graphics_subscription: graphics_subscription,
             host_tools,
+            host_tool_dialogs,
             _host_tools_subscription: host_tools_subscription,
             cloud_sync,
             cloud_sync_panel,
@@ -1133,8 +1172,7 @@ impl WorkspaceApp {
                     this.knowledge_sync_external_edit(false, cx);
                 } else {
                     // A release in another window need not reach this workspace.
-                    this.finish_sidebar_resize(cx);
-                    this.finish_ai_sidebar_resize(cx);
+                    this.finish_rail_resize(cx);
                 }
             });
         workspace.ai.state.update(cx, |ai, _cx| {
@@ -1154,8 +1192,8 @@ impl WorkspaceApp {
         workspace.bootstrap_cloud_sync_controller(cx);
         workspace.start_public_mcp_delivery(cx);
         workspace.sync_ssh_config_sync_service();
-        if workspace.active_sidebar_section == SidebarSection::Connections
-            && !workspace.sidebar_collapsed
+        if workspace.rails.section == SidebarSection::Connections
+            && !workspace.rails.left.collapsed()
         {
             workspace.refresh_session_manager_ssh_config_hosts(cx);
         }
@@ -1169,6 +1207,7 @@ impl WorkspaceApp {
                 default_session_tree_path().with_file_name("standalone_sessions.json"),
                 &workspace.connection_store,
             );
+        workspace.configure_session_retention(cx);
         workspace.sync_terminal_command_sender_appearance(cx);
         workspace.sync_active_terminal_metadata_context(cx);
         workspace.sync_active_terminal_recording_elapsed_tick(cx);
@@ -1210,12 +1249,7 @@ impl WorkspaceApp {
                 "failed to load bundled CJK terminal fallback; falling back to system fonts: {error}"
             );
         }
-        let mut preferences =
-            self.terminal_preferences_for_background_key(tab_background_key(kind), cx);
-        if *kind == TabKind::LocalTerminal {
-            preferences.command_history = self.local_terminal_command_history.clone();
-        }
-        preferences
+        self.terminal_preferences_for_background_key(tab_background_key(kind), cx)
     }
 
     pub(crate) fn terminal_preferences_for_pane(
@@ -1252,7 +1286,8 @@ impl WorkspaceApp {
             .filter(|pane| {
                 matches!(
                     pane.session_kind(),
-                    TerminalSessionKind::Telnet
+                    TerminalSessionKind::LocalPty
+                        | TerminalSessionKind::Telnet
                         | TerminalSessionKind::Serial
                         | TerminalSessionKind::Ble
                         | TerminalSessionKind::Mosh
@@ -1264,7 +1299,6 @@ impl WorkspaceApp {
             return preferences;
         }
         preferences.command_history = match kind {
-            TabKind::LocalTerminal => self.local_terminal_command_history.clone(),
             TabKind::SshTerminal => session_id
                 .and_then(|session_id| {
                     self.workspace_runtime
@@ -1461,6 +1495,16 @@ impl WorkspaceApp {
             cursor_blink: terminal.cursor_blink,
             scrollback_lines: terminal.scrollback.clamp(500, 20_000) as usize,
             smooth_scroll: terminal.smooth_scroll,
+            optical_bloom: terminal.optical_bloom,
+            crt_effect: terminal.crt_effect,
+            bell_style: match terminal.bell_style {
+                SettingsTerminalBellStyle::Off => TerminalBellStyle::Off,
+                SettingsTerminalBellStyle::SoftFlash => TerminalBellStyle::SoftFlash,
+                SettingsTerminalBellStyle::EdgeGlow => TerminalBellStyle::EdgeGlow,
+                SettingsTerminalBellStyle::CursorPulse => TerminalBellStyle::CursorPulse,
+                SettingsTerminalBellStyle::HeaderStrip => TerminalBellStyle::HeaderStrip,
+            },
+            bell_policy: TerminalBellPolicy::Inherit,
             paste_protection: terminal.paste_protection,
             smart_copy: terminal.smart_copy,
             osc52_clipboard: terminal.osc52_clipboard,
@@ -1927,6 +1971,11 @@ pub(in crate::workspace) fn terminal_preference_overrides(
             ConnectionTerminalSessionLogPolicy::Inherit => None,
         },
         session_log_context: None,
+        bell_policy: Some(match options.bell_policy {
+            ConnectionTerminalBellPolicy::Inherit => TerminalBellPolicy::Inherit,
+            ConnectionTerminalBellPolicy::Silent => TerminalBellPolicy::Silent,
+            ConnectionTerminalBellPolicy::TabHighlight => TerminalBellPolicy::TabHighlight,
+        }),
     }
 }
 

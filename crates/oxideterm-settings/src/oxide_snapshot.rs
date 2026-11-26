@@ -1,13 +1,11 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{
-    collections::HashSet,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::collections::HashSet;
 
 use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use crate::{PersistedSettings, SETTINGS_SCHEMA_VERSION, sanitize_settings_value};
 
@@ -92,6 +90,7 @@ const APPEARANCE_KEYS: &[&str] = &[
     "borderRadius",
     "uiFontFamily",
     "showWindowTitlebar",
+    "zenModeKeepTabbar",
     "windowOpacity",
     "animationSpeed",
     "frostedGlass",
@@ -344,6 +343,12 @@ fn copy_section(
             );
             copy_object_keys(source, target, &["reconnect"], RECONNECT_KEYS);
             copy_object_keys(source, target, &["connectionPool"], CONNECTION_POOL_KEYS);
+            copy_object_keys(
+                source,
+                target,
+                &["sidebarUI"],
+                &["closedSessionRetentionSecs"],
+            );
         }
         "network" => copy_object_keys(source, target, &["network"], NETWORK_KEYS),
         "ai" => copy_object_keys(source, target, &["ai"], AI_KEYS),
@@ -478,7 +483,34 @@ mod tests {
         assert_eq!(imported.window_ui.knowledge_editor.source_ratio, 0.65);
     }
     use super::*;
-    use crate::{Language, PersistedSettings};
+    use crate::{ConnectionPoolSettings, Language, PersistedSettings};
+
+    #[test]
+    fn connections_snapshot_preserves_legacy_idle_timeout_and_optional_retention() {
+        let mut settings = PersistedSettings::default();
+        settings.sidebar_ui.closed_session_retention_secs = 60;
+        settings.connection_pool.idle_timeout_secs =
+            ConnectionPoolSettings::DISCONNECT_IMMEDIATELY_SECS;
+        let sections = HashSet::from(["connections".to_owned()]);
+        let exported =
+            export_oxide_settings_snapshot_json(&settings, Some(&sections), false).unwrap();
+        let doc: Value = serde_json::from_str(&exported).unwrap();
+        assert_eq!(
+            doc.pointer("/settings/sidebarUI/closedSessionRetentionSecs"),
+            Some(&json!(60))
+        );
+        let restored =
+            merge_oxide_settings_snapshot(&PersistedSettings::default(), &exported, None).unwrap();
+        assert_eq!(restored.sidebar_ui.closed_session_retention_secs, 60);
+        assert_eq!(
+            restored.connection_pool.idle_timeout(),
+            Some(std::time::Duration::ZERO)
+        );
+        let old = r#"{"connectionPool":{"idleTimeoutSecs":0}}"#;
+        let imported = merge_oxide_settings_snapshot(&settings, old, Some(&sections)).unwrap();
+        assert_eq!(imported.connection_pool.idle_timeout(), None);
+        assert_eq!(imported.sidebar_ui.closed_session_retention_secs, 60);
+    }
 
     #[test]
     fn theme_snapshot_preserves_independent_choices_and_section_boundaries() {

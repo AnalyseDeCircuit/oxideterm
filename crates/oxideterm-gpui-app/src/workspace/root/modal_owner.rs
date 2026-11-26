@@ -31,10 +31,34 @@ pub(in crate::workspace) struct ActiveTabWindowModalSnapshot {
     phase: oxideterm_gpui_ui::motion::ExitPhase,
 }
 
+/// Redis workspace dialogs, ordered the way root/render.rs stacks them: the
+/// highest kind is the one whose backdrop the user sees last.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::workspace) enum HostRedisDialogKind {
+    Value,
+    Delete,
+    Rename,
+    SetValue,
+    Ttl,
+    CreateKey,
+}
+
+impl HostRedisDialogKind {
+    /// Only the editors own a text field; the read-only value viewer and the
+    /// delete confirmation must not open an IME composition.
+    fn accepts_text_input(self) -> bool {
+        matches!(
+            self,
+            Self::Rename | Self::SetValue | Self::Ttl | Self::CreateKey
+        )
+    }
+}
+
 /// Identifies the top blocking portal that owns window keyboard input.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::workspace) enum ActiveWindowModalOwner {
     NewConnection,
+    SftpPresentation,
     LocalShellLauncher,
     JumpServer,
     HostKeyChallenge,
@@ -87,6 +111,15 @@ pub(in crate::workspace) enum ActiveWindowModalOwner {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
     HostDockerLogs,
+    HostContainerConfirm {
+        phase: oxideterm_gpui_ui::motion::ExitPhase,
+    },
+    HostContainerText,
+    HostContainerInput,
+    /// Inline Redis credential field; it is not a portal and only owns keys
+    /// while no portal is open.
+    HostRedisPassword,
+    HostRedisDialog(HostRedisDialogKind),
     HostServiceConfirm {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
@@ -154,74 +187,154 @@ pub(in crate::workspace) enum ActiveWindowModalOwner {
     MermaidZoom,
 }
 
+#[derive(Clone, Copy)]
+#[repr(u16)]
+pub(super) enum DesktopPortal {
+    Base,
+    ConnectionForm,
+    SftpPresentation,
+    Launcher,
+    FormDialogs,
+    HostKeyChallenge,
+    KeyboardInteractiveChallenge,
+    AiEnable,
+    AiProviderKeyRemove,
+    AiProviderRemove,
+    AiSafety,
+    AiSummarize,
+    AiClearAll,
+    AiDeleteMessage,
+    SettingsReset,
+    SettingsDataDirectory,
+    RemoteShellIntegration,
+    TerminalTriggerQuickCommand,
+    CloudSync,
+    NodeDisconnect,
+    TabClose,
+    HostProcessConfirm,
+    HostPackageConfirm,
+    HostDockerConfirm,
+    HostDockerLogs,
+    HostContainerConfirm,
+    HostContainerText,
+    HostContainerInput,
+    RedisValue,
+    RedisDelete,
+    RedisEdit,
+    HostServiceConfirm,
+    HostServiceLogs,
+    HostTmuxConfirm,
+    HostTmuxInput,
+    HostMuxConfirm,
+    HostMuxInput,
+    HostMuxRead,
+    HostScheduleConfirm,
+    HostScheduleLogs,
+    NativePluginConfirm,
+    TabRename,
+    ArchiveCommand,
+    ActiveTabWindowModal,
+    TerminalCastPlayer,
+    ThemeEditor,
+    SettingsSshConfigImport,
+    TerminalCommandSpecsEditor,
+    TerminalTriggerEditor,
+    SemanticSchemeEditor,
+    HighlightRuleEditor,
+    PublicMcpClientEditor,
+    QuickCommandsManager,
+    AiTextEditor,
+    OxideImport,
+    OxideExport,
+    BatchAdd,
+    CommandPalette,
+    VersionMigration,
+    LegalNotice,
+    NativeUpdateReleaseNotes,
+    Shortcuts,
+    AppLockDialog,
+    MermaidZoom,
+}
+
 impl ActiveWindowModalOwner {
-    fn render_rank(self) -> u8 {
-        // These ranks mirror the portal child order in root/render.rs. A later
-        // child is visually above an earlier child and therefore owns keys.
+    fn slot(self) -> DesktopPortal {
         match self {
-            Self::NewConnection => 0,
-            Self::LocalShellLauncher => 1,
-            Self::JumpServer => 2,
-            Self::HostKeyChallenge => 3,
-            Self::KeyboardInteractiveChallenge => 4,
-            Self::AiEnable { .. } => 5,
-            Self::AiProviderKeyRemove { .. } => 6,
-            Self::AiProviderRemove { .. } => 7,
-            Self::AiSafety { .. } => 8,
-            Self::AiSummarize { .. } => 9,
-            Self::AiClearAll { .. } => 10,
-            Self::AiDeleteMessage { .. } => 11,
-            Self::SettingsReset { .. } => 12,
-            Self::CommandHistoryClear { .. } => 57,
-            Self::SettingsDataDirectory { .. } => 13,
-            Self::RemoteShellIntegration => 14,
-            Self::TerminalTriggerQuickCommand => 15,
-            Self::CloudSync { .. } => 16,
-            Self::NodeDisconnect { .. } => 17,
-            Self::TabClose { .. } => 18,
-            Self::HostProcessConfirm { .. } => 19,
-            Self::HostPackageConfirm { .. } => 20,
-            Self::HostDockerConfirm { .. } => 21,
-            Self::HostDockerLogs => 22,
-            Self::HostServiceConfirm { .. } => 23,
-            Self::HostServiceLogs => 24,
-            Self::HostTmuxConfirm { .. } => 25,
-            Self::HostTmuxInput => 26,
-            Self::HostMuxConfirm { .. } => 27,
-            Self::HostMuxInput => 28,
-            Self::HostMuxRead => 29,
-            Self::HostScheduleConfirm { .. } => 30,
-            Self::HostScheduleLogs => 31,
-            Self::NativePluginConfirm { .. } => 32,
-            Self::TabRename => 33,
-            Self::ArchiveCommand => 34,
-            Self::SshTunnel => 1,
-            Self::ActiveTabWindowModal { .. } => 35,
-            Self::TerminalCastPlayer => 36,
-            Self::ThemeEditor { .. } => 37,
-            Self::SettingsSshConfigImport { .. } => 38,
-            Self::TerminalCommandSpecsEditor => 39,
-            Self::TerminalTriggerEditor => 40,
-            Self::SemanticSchemeEditor => 41,
-            Self::HighlightRuleEditor => 42,
-            Self::PublicMcpClientEditor => 43,
-            Self::QuickCommandsManager => 44,
-            Self::AiTextEditor => 45,
-            Self::OxideImport { .. } => 46,
-            Self::OxideExport { .. } => 47,
-            Self::BatchAdd { .. } => 48,
-            Self::CommandPalette => 49,
-            Self::VersionMigration => 50,
-            Self::Onboarding => 51,
-            Self::LegalNotice { .. } => 52,
-            Self::NativeUpdateReleaseNotes { .. } => 53,
-            Self::Shortcuts => 54,
-            Self::AppLockDialog => 55,
-            Self::MermaidZoom => 56,
+            Self::NewConnection => DesktopPortal::ConnectionForm,
+            Self::SftpPresentation => DesktopPortal::SftpPresentation,
+            Self::LocalShellLauncher => DesktopPortal::Launcher,
+            Self::JumpServer => DesktopPortal::FormDialogs,
+            Self::HostKeyChallenge => DesktopPortal::HostKeyChallenge,
+            Self::KeyboardInteractiveChallenge => DesktopPortal::KeyboardInteractiveChallenge,
+            Self::AiEnable { .. } => DesktopPortal::AiEnable,
+            Self::AiProviderKeyRemove { .. } => DesktopPortal::AiProviderKeyRemove,
+            Self::AiProviderRemove { .. } => DesktopPortal::AiProviderRemove,
+            Self::AiSafety { .. } => DesktopPortal::AiSafety,
+            Self::AiSummarize { .. } => DesktopPortal::AiSummarize,
+            Self::AiClearAll { .. } => DesktopPortal::AiClearAll,
+            Self::AiDeleteMessage { .. } => DesktopPortal::AiDeleteMessage,
+            Self::SettingsReset { .. } => DesktopPortal::SettingsReset,
+            // Shares the SettingsReset overlay slot; the two cannot be open
+            // together.
+            Self::CommandHistoryClear { .. } => DesktopPortal::SettingsReset,
+            Self::SettingsDataDirectory { .. } => DesktopPortal::SettingsDataDirectory,
+            Self::RemoteShellIntegration => DesktopPortal::RemoteShellIntegration,
+            Self::TerminalTriggerQuickCommand => DesktopPortal::TerminalTriggerQuickCommand,
+            Self::CloudSync { .. } => DesktopPortal::CloudSync,
+            Self::NodeDisconnect { .. } => DesktopPortal::NodeDisconnect,
+            Self::TabClose { .. } => DesktopPortal::TabClose,
+            Self::HostProcessConfirm { .. } => DesktopPortal::HostProcessConfirm,
+            Self::HostPackageConfirm { .. } => DesktopPortal::HostPackageConfirm,
+            Self::HostDockerConfirm { .. } => DesktopPortal::HostDockerConfirm,
+            Self::HostDockerLogs => DesktopPortal::HostDockerLogs,
+            Self::HostContainerConfirm { .. } => DesktopPortal::HostContainerConfirm,
+            Self::HostContainerText => DesktopPortal::HostContainerText,
+            Self::HostContainerInput => DesktopPortal::HostContainerInput,
+            // Never compared: the inline credential field is only returned when
+            // no portal owner exists.
+            Self::HostRedisPassword => DesktopPortal::ConnectionForm,
+            Self::HostRedisDialog(HostRedisDialogKind::Value) => DesktopPortal::RedisValue,
+            Self::HostRedisDialog(HostRedisDialogKind::Delete) => DesktopPortal::RedisDelete,
+            // Rename, set-value, TTL and create-key share one dialog.
+            Self::HostRedisDialog(_) => DesktopPortal::RedisEdit,
+            Self::HostServiceConfirm { .. } => DesktopPortal::HostServiceConfirm,
+            Self::HostServiceLogs => DesktopPortal::HostServiceLogs,
+            Self::HostTmuxConfirm { .. } => DesktopPortal::HostTmuxConfirm,
+            Self::HostTmuxInput => DesktopPortal::HostTmuxInput,
+            Self::HostMuxConfirm { .. } => DesktopPortal::HostMuxConfirm,
+            Self::HostMuxInput => DesktopPortal::HostMuxInput,
+            Self::HostMuxRead => DesktopPortal::HostMuxRead,
+            Self::HostScheduleConfirm { .. } => DesktopPortal::HostScheduleConfirm,
+            Self::HostScheduleLogs => DesktopPortal::HostScheduleLogs,
+            Self::NativePluginConfirm { .. } => DesktopPortal::NativePluginConfirm,
+            Self::TabRename => DesktopPortal::TabRename,
+            Self::ArchiveCommand => DesktopPortal::ArchiveCommand,
+            Self::SshTunnel => DesktopPortal::FormDialogs,
+            Self::ActiveTabWindowModal { .. } => DesktopPortal::ActiveTabWindowModal,
+            Self::TerminalCastPlayer => DesktopPortal::TerminalCastPlayer,
+            Self::ThemeEditor { .. } => DesktopPortal::ThemeEditor,
+            Self::SettingsSshConfigImport { .. } => DesktopPortal::SettingsSshConfigImport,
+            Self::TerminalCommandSpecsEditor => DesktopPortal::TerminalCommandSpecsEditor,
+            Self::TerminalTriggerEditor => DesktopPortal::TerminalTriggerEditor,
+            Self::SemanticSchemeEditor => DesktopPortal::SemanticSchemeEditor,
+            Self::HighlightRuleEditor => DesktopPortal::HighlightRuleEditor,
+            Self::PublicMcpClientEditor => DesktopPortal::PublicMcpClientEditor,
+            Self::QuickCommandsManager => DesktopPortal::QuickCommandsManager,
+            Self::AiTextEditor => DesktopPortal::AiTextEditor,
+            Self::OxideImport { .. } => DesktopPortal::OxideImport,
+            Self::OxideExport { .. } => DesktopPortal::OxideExport,
+            Self::BatchAdd { .. } => DesktopPortal::BatchAdd,
+            Self::CommandPalette => DesktopPortal::CommandPalette,
+            Self::VersionMigration => DesktopPortal::VersionMigration,
+            Self::Onboarding => DesktopPortal::Base,
+            Self::LegalNotice { .. } => DesktopPortal::LegalNotice,
+            Self::NativeUpdateReleaseNotes { .. } => DesktopPortal::NativeUpdateReleaseNotes,
+            Self::Shortcuts => DesktopPortal::Shortcuts,
+            Self::AppLockDialog => DesktopPortal::AppLockDialog,
+            Self::MermaidZoom => DesktopPortal::MermaidZoom,
         }
     }
 
-    fn phase(self) -> oxideterm_gpui_ui::motion::ExitPhase {
+    pub(in crate::workspace) fn phase(self) -> oxideterm_gpui_ui::motion::ExitPhase {
         match self {
             Self::AiEnable { phase }
             | Self::AiProviderKeyRemove { phase }
@@ -238,6 +351,7 @@ impl ActiveWindowModalOwner {
             | Self::TabClose { phase }
             | Self::HostProcessConfirm { phase }
             | Self::HostDockerConfirm { phase }
+            | Self::HostContainerConfirm { phase }
             | Self::HostServiceConfirm { phase }
             | Self::HostTmuxConfirm { phase }
             | Self::HostMuxConfirm { phase }
@@ -253,6 +367,7 @@ impl ActiveWindowModalOwner {
             | Self::LegalNotice { phase }
             | Self::NativeUpdateReleaseNotes { phase } => phase,
             Self::NewConnection
+            | Self::SftpPresentation
             | Self::LocalShellLauncher
             | Self::JumpServer
             | Self::HostKeyChallenge
@@ -260,6 +375,10 @@ impl ActiveWindowModalOwner {
             | Self::RemoteShellIntegration
             | Self::TerminalTriggerQuickCommand
             | Self::HostDockerLogs
+            | Self::HostContainerText
+            | Self::HostContainerInput
+            | Self::HostRedisPassword
+            | Self::HostRedisDialog(_)
             | Self::HostServiceLogs
             | Self::HostTmuxInput
             | Self::HostMuxInput
@@ -286,6 +405,10 @@ impl ActiveWindowModalOwner {
     }
 
     fn allows_modal_ime(self) -> bool {
+        if let Self::HostRedisDialog(kind) = self {
+            // The value viewer and the delete confirmation have no text field.
+            return kind.accepts_text_input();
+        }
         matches!(
             self,
             Self::NewConnection
@@ -293,7 +416,10 @@ impl ActiveWindowModalOwner {
                 | Self::KeyboardInteractiveChallenge
                 | Self::HostTmuxInput
                 | Self::HostMuxInput
+                | Self::HostContainerInput
+                | Self::HostRedisPassword
                 | Self::HostDockerLogs
+                | Self::HostContainerText
                 | Self::HostServiceLogs
                 | Self::HostScheduleLogs
                 | Self::TabRename
@@ -313,41 +439,30 @@ impl ActiveWindowModalOwner {
                 | Self::OxideExport { .. }
                 | Self::BatchAdd { .. }
                 | Self::CommandPalette
+                | Self::Shortcuts
                 | Self::AppLockDialog
                 | Self::Onboarding
         )
     }
 
-    fn key_route(self, key: &str) -> ActiveWindowModalKeyRoute {
-        let visible = self.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible;
-        let focused_child_owns_key = visible
-            && (matches!(self, Self::AiTextEditor | Self::ArchiveCommand)
-                || matches!(
-                    self,
-                    Self::ActiveTabWindowModal {
+    fn layer(self) -> oxideterm_gpui_shell::overlays::ModalLayer<Self> {
+        oxideterm_gpui_shell::overlays::ModalLayer {
+            owner: self,
+            priority: self.slot() as u16,
+            phase: self.phase(),
+            editor: matches!(
+                self,
+                Self::AiTextEditor
+                    | Self::ArchiveCommand
+                    | Self::ActiveTabWindowModal {
                         kind: ActiveTabWindowModalKind::SftpEditor,
                         ..
                     }
-                ))
-            && key != "escape";
-        ActiveWindowModalKeyRoute {
-            // Document editors must receive navigation and mutation keys at
-            // their focused element; the modal keeps Escape at the capture layer.
-            dispatch_owner: (visible && !focused_child_owns_key).then_some(self),
-            consume_in_capture: !focused_child_owns_key,
+            ),
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ActiveWindowModalKeyRoute {
-    dispatch_owner: Option<ActiveWindowModalOwner>,
-    consume_in_capture: bool,
-}
-
-impl ActiveWindowModalKeyRoute {
-    fn consumes_key(self) -> bool {
-        self.consume_in_capture
+    fn key_route(self, key: &str) -> oxideterm_gpui_shell::overlays::ModalKeyRoute<Self> {
+        self.layer().key_route(key)
     }
 }
 
@@ -356,6 +471,7 @@ impl ActiveWindowModalKeyRoute {
 pub(in crate::workspace) struct ActiveWindowModalProjection {
     pub(in crate::workspace) new_connection_open: bool,
     pub(in crate::workspace) local_shell_launcher_open: bool,
+    pub(in crate::workspace) sftp_presentation_open: bool,
     pub(in crate::workspace) jump_server_open: bool,
     pub(in crate::workspace) host_key_challenge_open: bool,
     pub(in crate::workspace) keyboard_interactive_challenge_open: bool,
@@ -375,6 +491,7 @@ pub(in crate::workspace) struct ActiveWindowModalProjection {
     pub(in crate::workspace) tab_close_phase: Option<oxideterm_gpui_ui::motion::ExitPhase>,
     pub(in crate::workspace) host_tools_modal:
         Option<connection_monitor::HostToolsWindowModalSnapshot>,
+    pub(in crate::workspace) host_redis_dialog: Option<HostRedisDialogKind>,
     pub(in crate::workspace) native_plugin_phase: Option<oxideterm_gpui_ui::motion::ExitPhase>,
     pub(in crate::workspace) tab_rename_open: bool,
     pub(in crate::workspace) archive_command_open: bool,
@@ -496,6 +613,15 @@ impl ActiveWindowModalProjection {
             connection_monitor::HostToolsWindowModalSnapshot::DockerLogs => {
                 ActiveWindowModalOwner::HostDockerLogs
             }
+            connection_monitor::HostToolsWindowModalSnapshot::ContainerConfirm(phase) => {
+                ActiveWindowModalOwner::HostContainerConfirm { phase }
+            }
+            connection_monitor::HostToolsWindowModalSnapshot::ContainerText => {
+                ActiveWindowModalOwner::HostContainerText
+            }
+            connection_monitor::HostToolsWindowModalSnapshot::ContainerInput => {
+                ActiveWindowModalOwner::HostContainerInput
+            }
             connection_monitor::HostToolsWindowModalSnapshot::ServiceConfirm(phase) => {
                 ActiveWindowModalOwner::HostServiceConfirm { phase }
             }
@@ -527,6 +653,9 @@ impl ActiveWindowModalProjection {
                 ActiveWindowModalOwner::HostPackageConfirm { phase }
             }
         });
+        let host_redis_owner = self
+            .host_redis_dialog
+            .map(ActiveWindowModalOwner::HostRedisDialog);
         let native_plugin_owner = self
             .native_plugin_phase
             .map(|phase| ActiveWindowModalOwner::NativePluginConfirm { phase });
@@ -606,53 +735,59 @@ impl ActiveWindowModalProjection {
         // handoffs, the broadcast menu, and AI floating controls are excluded.
         // They are transient nonblocking layers and keep their own focused
         // input or Escape handling instead of consuming every window key.
-        [
-            new_connection_owner,
-            local_shell_owner,
-            jump_server_owner,
-            host_key_owner,
-            keyboard_interactive_owner,
-            ai_enable_owner,
-            ai_provider_key_remove_owner,
-            ai_provider_remove_owner,
-            ai_safety_owner,
-            ai_summarize_owner,
-            ai_owner,
-            overlay_owner,
-            settings_data_owner,
-            remote_shell_owner,
-            terminal_trigger_owner,
-            cloud_sync_owner,
-            tab_owner,
-            host_tools_owner,
-            native_plugin_owner,
-            tab_rename_owner,
-            archive_command_owner,
-            ssh_tunnel_owner,
-            active_tab_owner,
-            terminal_cast_owner,
-            theme_editor_owner,
-            ssh_import_owner,
-            command_specs_owner,
-            terminal_trigger_editor_owner,
-            semantic_scheme_owner,
-            highlight_rule_owner,
-            public_mcp_client_owner,
-            quick_commands_manager_owner,
-            ai_text_editor_owner,
-            oxide_import_owner,
-            oxide_export_owner,
-            batch_add_owner,
-            command_palette_owner,
-            version_migration_owner,
-            onboarding_owner,
-            shortcuts_owner,
-            app_lock_owner,
-            mermaid_owner,
-        ]
-        .into_iter()
-        .flatten()
-        .max_by_key(|owner| owner.render_rank())
+        oxideterm_gpui_shell::overlays::top_blocking(
+            [
+                new_connection_owner,
+                self.sftp_presentation_open
+                    .then_some(ActiveWindowModalOwner::SftpPresentation),
+                local_shell_owner,
+                jump_server_owner,
+                host_key_owner,
+                keyboard_interactive_owner,
+                ai_enable_owner,
+                ai_provider_key_remove_owner,
+                ai_provider_remove_owner,
+                ai_safety_owner,
+                ai_summarize_owner,
+                ai_owner,
+                overlay_owner,
+                settings_data_owner,
+                remote_shell_owner,
+                terminal_trigger_owner,
+                cloud_sync_owner,
+                tab_owner,
+                host_tools_owner,
+                host_redis_owner,
+                native_plugin_owner,
+                tab_rename_owner,
+                archive_command_owner,
+                ssh_tunnel_owner,
+                active_tab_owner,
+                terminal_cast_owner,
+                theme_editor_owner,
+                ssh_import_owner,
+                command_specs_owner,
+                terminal_trigger_editor_owner,
+                semantic_scheme_owner,
+                highlight_rule_owner,
+                public_mcp_client_owner,
+                quick_commands_manager_owner,
+                ai_text_editor_owner,
+                oxide_import_owner,
+                oxide_export_owner,
+                batch_add_owner,
+                command_palette_owner,
+                version_migration_owner,
+                onboarding_owner,
+                shortcuts_owner,
+                app_lock_owner,
+                mermaid_owner,
+            ]
+            .into_iter()
+            .flatten()
+            .map(ActiveWindowModalOwner::layer),
+        )
+        .map(|layer| layer.owner)
     }
 }
 
@@ -706,6 +841,24 @@ impl WorkspaceApp {
                 .is_some()
                 .then_some(plugins.confirm_phase())
         };
+        let host_redis_dialog = {
+            let host_tools = self.host_tools.read(cx);
+            if host_tools.redis_create_key_open() {
+                Some(HostRedisDialogKind::CreateKey)
+            } else if host_tools.redis_set_value_open() {
+                Some(HostRedisDialogKind::SetValue)
+            } else if host_tools.redis_ttl_edit_open() {
+                Some(HostRedisDialogKind::Ttl)
+            } else if host_tools.redis_rename_open() {
+                Some(HostRedisDialogKind::Rename)
+            } else if host_tools.redis_delete_open() {
+                Some(HostRedisDialogKind::Delete)
+            } else if host_tools.redis_value_dialog_open() {
+                Some(HostRedisDialogKind::Value)
+            } else {
+                None
+            }
+        };
         let (oxide_import_phase, oxide_export_phase, batch_add_phase) = {
             let session_manager = self.connections.session_manager.read(cx);
             (
@@ -723,9 +876,10 @@ impl WorkspaceApp {
                     .map(|dialog| dialog.presence.phase()),
             )
         };
-        ActiveWindowModalProjection {
+        let top_owner = ActiveWindowModalProjection {
             new_connection_open,
             local_shell_launcher_open: self.local_shell_launcher_open,
+            sftp_presentation_open: self.sftp_presentation_request.is_some(),
             jump_server_open,
             host_key_challenge_open: self.connections.flow.read(cx).has_host_key_challenge(),
             keyboard_interactive_challenge_open: self
@@ -773,8 +927,13 @@ impl WorkspaceApp {
                 .remote_shell_integration_confirm_open(),
             terminal_trigger_quick_command_open: self.terminal_trigger_quick_command_pending(),
             cloud_sync_phase,
-            tab_close_phase: self.tab_host.read(cx).close_confirm_phase(),
+            tab_close_phase: self
+                .tab_host
+                .read(cx)
+                .close_confirm_phase()
+                .filter(|_| self.tab_host.read(cx).detached_close_dialog().is_none()),
             host_tools_modal: self.host_tools.read(cx).window_modal_snapshot(),
+            host_redis_dialog,
             native_plugin_phase,
             tab_rename_open: self.tab_rename_dialog.is_some(),
             archive_command_open: self.archive_command.is_some(),
@@ -832,7 +991,29 @@ impl WorkspaceApp {
                     .is_some_and(|handle| handle.window_id() == state.window_id)
             }),
         }
-        .top_owner()
+        .top_owner();
+        // The credential field is inline rather than a portal, so it may only
+        // own keys when no blocking portal exists.
+        top_owner.or_else(|| {
+            self.redis_password_prompt_owns_keys(cx)
+                .then_some(ActiveWindowModalOwner::HostRedisPassword)
+        })
+    }
+
+    /// Mirrors the IME gate for `HostToolsTextInput::RedisPassword`: the field
+    /// is rendered by the Host Tools sidebar panel, so keys stay in it only
+    /// while that panel is mounted and shows the focused credential input.
+    fn redis_password_prompt_owns_keys(&self, cx: &App) -> bool {
+        let (password_focused, redis_active) = {
+            let host_tools = self.host_tools.read(cx);
+            (
+                host_tools
+                    .ui
+                    .input_is_focused(connection_monitor::HostToolsTextInput::RedisPassword),
+                host_tools.active_tool() == ContextSidebarTool::Redis,
+            )
+        };
+        password_focused && redis_active && self.host_tools_visibility(cx).sidebar_is_visible()
     }
 
     fn active_tab_window_modal_owner(&self, cx: &App) -> Option<ActiveTabWindowModalSnapshot> {
@@ -1047,6 +1228,7 @@ impl WorkspaceApp {
             return self.active_ide_surface(cx).is_some_and(|surface| {
                 surface.update(cx, |surface, cx| {
                     surface.handle_modal_key(event, window, cx)
+                        || !surface.focus_handle(cx).contains_focused(window, cx)
                 })
             });
         }
@@ -1071,7 +1253,8 @@ impl WorkspaceApp {
         {
             return false;
         }
-        if matches!(owner, ActiveWindowModalOwner::BatchAdd { .. })
+        if owner.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible
+            && matches!(owner, ActiveWindowModalOwner::BatchAdd { .. })
             && self.batch_add_text_editor_focused(window, cx)
             && !matches!(event.keystroke.key.as_str(), "escape" | "tab")
         {
@@ -1092,6 +1275,7 @@ impl WorkspaceApp {
         let route = owner.key_route(event.keystroke.key.as_str());
         if route.dispatch_owner.is_some() && owner.allows_modal_ime() {
             if self.defer_active_ime_key(&event.keystroke, window, cx) {
+                window.focus(&self.focus_handle, cx);
                 // The root keeps background routing blocked while the top modal
                 // receives committed text through the platform input pipeline.
                 return false;
@@ -1108,7 +1292,31 @@ impl WorkspaceApp {
             }
         }
         let Some(owner) = route.dispatch_owner else {
-            return route.consumes_key();
+            if route.consumes_key() {
+                return true;
+            }
+            // A document editor may yield only into its own focused subtree.
+            return !match owner {
+                ActiveWindowModalOwner::AiTextEditor => self
+                    .settings_views
+                    .ai_text_editor
+                    .read(cx)
+                    .owns_focus(window, cx),
+                ActiveWindowModalOwner::ArchiveCommand => self
+                    .archive_command
+                    .as_ref()
+                    .is_some_and(|p| p.editor.focus_handle(cx).contains_focused(window, cx)),
+                ActiveWindowModalOwner::ActiveTabWindowModal {
+                    kind: ActiveTabWindowModalKind::SftpEditor,
+                    ..
+                } => self
+                    .embedded_sftp_sidebar_dialog_view(cx)
+                    .unwrap_or_else(|| self.sftp_view().read(cx))
+                    .preview_editor
+                    .as_ref()
+                    .is_some_and(|e| e.focus_handle(cx).contains_focused(window, cx)),
+                _ => false,
+            };
         };
         match owner {
             ActiveWindowModalOwner::NewConnection | ActiveWindowModalOwner::JumpServer => {
@@ -1118,6 +1326,12 @@ impl WorkspaceApp {
                     }
                 } else {
                     let _ = self.handle_new_connection_key(event, window, cx);
+                }
+            }
+            ActiveWindowModalOwner::SftpPresentation => {
+                if event.keystroke.key == "escape" {
+                    self.sftp_presentation_request = None;
+                    cx.notify();
                 }
             }
             ActiveWindowModalOwner::LocalShellLauncher => {
@@ -1199,6 +1413,42 @@ impl WorkspaceApp {
                     window,
                     cx,
                 );
+            }
+            ActiveWindowModalOwner::HostContainerConfirm { phase: _ } => {
+                let _ = self.handle_host_tools_window_modal_key(
+                    connection_monitor::HostToolsWindowModalSnapshot::ContainerConfirm(
+                        oxideterm_gpui_ui::motion::ExitPhase::Visible,
+                    ),
+                    event,
+                    window,
+                    cx,
+                );
+            }
+            ActiveWindowModalOwner::HostContainerText => {
+                let _ = self.handle_host_tools_window_modal_key(
+                    connection_monitor::HostToolsWindowModalSnapshot::ContainerText,
+                    event,
+                    window,
+                    cx,
+                );
+            }
+            ActiveWindowModalOwner::HostContainerInput => {
+                let _ = self.handle_host_tools_window_modal_key(
+                    connection_monitor::HostToolsWindowModalSnapshot::ContainerInput,
+                    event,
+                    window,
+                    cx,
+                );
+            }
+            ActiveWindowModalOwner::HostRedisPassword => {
+                // Enter re-reads the endpoint with the typed credential and
+                // Escape releases the field; every other key stays in it.
+                let _ = self.handle_host_redis_key(event, cx);
+            }
+            ActiveWindowModalOwner::HostRedisDialog(_) => {
+                // Escape closes the top dialog and Enter submits the focused
+                // editor; every other key stays inside the dialog.
+                let _ = self.handle_host_redis_key(event, cx);
             }
             ActiveWindowModalOwner::HostServiceConfirm { phase } => {
                 let _ = self.handle_host_tools_window_modal_key(
@@ -1610,6 +1860,62 @@ mod tests {
         let route = owner.key_route("escape");
         assert!(route.consumes_key());
         assert_eq!(route.dispatch_owner, None);
+    }
+
+    #[test]
+    fn redis_dialogs_own_every_key_and_sit_above_the_host_tools_dialogs() {
+        let viewer = ActiveWindowModalOwner::HostRedisDialog(HostRedisDialogKind::Value);
+        let route = viewer.key_route("x");
+        assert!(route.consumes_key());
+        assert_eq!(route.dispatch_owner, Some(viewer));
+        assert!(!viewer.allows_modal_ime());
+
+        let editor = ActiveWindowModalOwner::HostRedisDialog(HostRedisDialogKind::CreateKey);
+        assert!(editor.allows_modal_ime());
+
+        let password = ActiveWindowModalOwner::HostRedisPassword;
+        assert!(password.allows_modal_ime());
+        assert!(password.key_route("a").consumes_key());
+        assert_eq!(password.key_route("escape").dispatch_owner, Some(password));
+
+        let projection = ActiveWindowModalProjection {
+            host_tools_modal: Some(connection_monitor::HostToolsWindowModalSnapshot::DockerLogs),
+            host_redis_dialog: Some(HostRedisDialogKind::Delete),
+            ..Default::default()
+        };
+        assert_eq!(
+            projection.top_owner(),
+            Some(ActiveWindowModalOwner::HostRedisDialog(
+                HostRedisDialogKind::Delete
+            ))
+        );
+
+        let projection = ActiveWindowModalProjection {
+            host_redis_dialog: Some(HostRedisDialogKind::SetValue),
+            host_tools_modal: Some(
+                connection_monitor::HostToolsWindowModalSnapshot::ServiceConfirm(VISIBLE),
+            ),
+            ..Default::default()
+        };
+        assert_eq!(
+            projection.top_owner(),
+            Some(ActiveWindowModalOwner::HostServiceConfirm { phase: VISIBLE })
+        );
+    }
+
+    #[test]
+    fn ai_text_editor_yields_document_keys_but_captures_escape() {
+        let owner = ActiveWindowModalOwner::AiTextEditor;
+
+        for key in ["enter", "backspace", "left", "tab", "x"] {
+            let route = owner.key_route(key);
+            assert!(!route.consumes_key(), "{key} must reach the focused editor");
+            assert_eq!(route.dispatch_owner, None);
+        }
+
+        let escape = owner.key_route("escape");
+        assert!(escape.consumes_key());
+        assert_eq!(escape.dispatch_owner, Some(owner));
     }
 
     #[test]

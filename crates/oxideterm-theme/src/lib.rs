@@ -479,7 +479,8 @@ impl UiMetrics {
             settings_content_padding: 40.0,
             settings_content_max_width: 896.0,
             settings_content_wide_max_width: 1280.0,
-            settings_nav_width: 224.0,
+            // Wide enough for longer European category names (e.g. German/Italian) without truncation.
+            settings_nav_width: 228.0,
             settings_row_gap: 16.0,
             settings_page_gap: 20.0,
             settings_card_padding: 16.0,
@@ -749,6 +750,14 @@ impl ThemeTokens {
         } else {
             0.92
         };
+    }
+
+    /// Override the base panel/surface opacity used over background media while
+    /// preserving a proportional elevation step for cards and floating panels.
+    pub fn apply_surface_opacity(&mut self, opacity: f32) {
+        let base = opacity.clamp(0.0, 1.0);
+        self.metrics.sidebar_vibrancy_alpha = base;
+        self.metrics.panel_vibrancy_alpha = (base + (1.0 - base) * 0.42).clamp(0.0, 1.0);
     }
 
     pub fn apply_density(&mut self, density: UiDensityProfile) {

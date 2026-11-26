@@ -7,9 +7,9 @@ use crate::{
 use gpui::{App, Context};
 use oxideterm_ai::{
     AiChatMessage, AiChatRole, AiChatStreamConfig, ToolSessionId,
-    agent::{AgentExecution, AgentModel, AgentOptions},
+    agent::{AgentExecution, AgentModel},
     stream_state::{
-        ai_diagnostic_event, ai_prompt_token_breakdown, ai_response_reserve, ai_transcript_entry,
+        ai_diagnostic_event, ai_request_token_breakdown, ai_response_reserve, ai_transcript_entry,
     },
     tool_loop::{AiModelBackendServices, AiModelRuntimeState, run_ai_chat_tool_loop},
 };
@@ -35,9 +35,10 @@ pub enum AiProviderSendPlan {
 impl super::AiConversationPrompt<'_> {
     pub fn plan_provider_turn(
         &self,
-        pending: crate::state::AiPendingChatStream,
+        mut pending: crate::state::AiPendingChatStream,
         allow_pre_send_compaction: bool,
     ) -> Option<AiProviderSendPlan> {
+        pending.config.input_usage = self.state.input_usage_for(&pending.conversation_id);
         if allow_pre_send_compaction
             && self.should_force_ai_pre_send_compaction(
                 &pending.conversation_id,
@@ -152,7 +153,6 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
         &self,
         turn: AiProviderTurn,
         services: AiModelBackendServices,
-        agent_options: AgentOptions,
         agent_concurrency: usize,
         diagnostic: impl Fn(serde_json::Value) -> serde_json::Value,
         cx: &mut App,
@@ -290,15 +290,19 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
             self.begin_ai_chat_stream_with_authority(&conversation_id, &assistant_id, cx);
 
         let runtime = self.state.read(cx).task_runtime().clone();
+        let parent_base_system_prompt = history
+            .iter()
+            .find(|message| message.role == AiChatRole::System && message.id == "base-system")
+            .map(|message| message.content.clone());
         let execution = self.start_ai_agent_group(
             generation,
             &conversation_id,
             &assistant_id,
+            parent_base_system_prompt,
             &mut config,
             &services,
             &tool_session_id,
             context_window,
-            &agent_options,
             agent_concurrency,
             cx,
         );
@@ -326,11 +330,11 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
         generation: u64,
         conversation_id: &str,
         assistant_id: &str,
+        parent_base_system_prompt: Option<String>,
         config: &mut AiChatStreamConfig,
         services: &AiModelBackendServices,
         session: &ToolSessionId,
         context_window: usize,
-        options: &AgentOptions,
         concurrency: usize,
         cx: &mut App,
     ) -> AgentExecution {
@@ -341,20 +345,13 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
             config
                 .tools
                 .iter()
-                .filter(|tool| !config.tool_policy.disabled_tools.contains(&tool.name))
+                .filter(|tool| {
+                    !oxideterm_ai::agent::is_agent_tool(&tool.name)
+                        && !config.tool_policy.disabled_tools.contains(&tool.name)
+                })
                 .map(|tool| tool.name.clone())
                 .collect(),
         );
-        if config.tool_policy.enabled {
-            config.tools.extend(
-                oxideterm_ai::agent::agent_tool_definitions(false)
-                    .into_iter()
-                    .filter(|tool| {
-                        (options.enabled || tool.name == "ask_user")
-                            && !config.tool_policy.disabled_tools.contains(&tool.name)
-                    }),
-            );
-        }
         let run = runtime.create_group(
             conversation_id.to_owned(),
             AgentModel {
@@ -378,6 +375,7 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
                 crate::state::agents::AiAgentGroup {
                     parent: run.clone(),
                     parent_message_id: assistant_id.to_owned(),
+                    parent_base_system_prompt,
                     config: config.clone(),
                     services: services.clone(),
                     context_window,
@@ -395,7 +393,9 @@ impl<Node: Clone + Eq + Hash + 'static, Terminal: Clone + 'static>
 fn show_trim_notice(ai: &mut AiWorkspaceEntity, count: usize, cx: &mut Context<AiWorkspaceEntity>) {
     let sequence = ai.show_context_trim_notice(count);
     cx.spawn(async move |weak, cx| {
-        gpui::Timer::after(std::time::Duration::from_secs(5)).await;
+        cx.background_executor()
+            .timer(std::time::Duration::from_secs(5))
+            .await;
         let _ = weak.update(cx, |ai, cx| {
             if ai.clear_context_trim_notice(sequence) {
                 cx.notify();
@@ -418,7 +418,7 @@ fn record_prompt_usage(
         .filter(|v| *v > 0)
         .unwrap_or_else(|| ai_response_reserve(max_tokens));
     let breakdown = ai_context_token_breakdown_from_prompt(
-        ai_prompt_token_breakdown(history, &config.tools, &config.provider_type, reserved),
+        ai_request_token_breakdown(history, config, reserved),
         max_tokens,
     );
     ai.set_prepared_prompt_usage(AiPreparedPromptUsage {

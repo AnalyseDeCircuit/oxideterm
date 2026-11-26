@@ -34,6 +34,8 @@ mod tests {
             icon: None,
             tags: Vec::new(),
             connect_timeout_seconds: DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS,
+            keep_alive_interval_seconds: DEFAULT_SSH_KEEP_ALIVE_INTERVAL_SECONDS,
+            keep_alive_count_max: DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX,
             agent_forwarding: false,
             identity_agent: None,
             agent_forwarding_socket: None,
@@ -740,6 +742,7 @@ mod tests {
                 semantic_scheme: Some("conservative".to_string()),
                 highlight_rule_set: Some("network-devices".to_string()),
                 session_log_policy: ConnectionTerminalSessionLogPolicy::Automatic,
+                ..ConnectionTerminalOptions::default()
             },
             ..ConnectionOptions::default()
         };
@@ -3324,6 +3327,7 @@ mod tests {
             totp_credential_id: None,
             connect_timeout_seconds: Some(180),
             keep_alive_interval: 37,
+            keep_alive_count_max: Some(6),
             compression: true,
             jump_host: Some("legacy-jump".to_string()),
             term_type: Some("xterm-direct".to_string()),
@@ -3553,6 +3557,7 @@ mod tests {
                 semantic_scheme: None,
                 highlight_rule_set: None,
                 session_log_policy: ConnectionTerminalSessionLogPolicy::Disabled,
+                ..ConnectionTerminalOptions::default()
             },
             pre_connect_command: None,
             connect_on_open: true,

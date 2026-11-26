@@ -10,10 +10,11 @@ use std::{
 };
 
 use oxideterm_ai::{
-    AiProviderView, ContextWindowSource, McpAuthHeaderMode, McpTransport, ProviderModelRefresh,
-    model_context_window_info, provider_views as ai_provider_views_from_values,
-    update_provider as ai_update_provider_values,
+    AiProviderView, McpAuthHeaderMode, McpTransport,
+    provider_views as ai_provider_views_from_values,
 };
+#[cfg(not(target_family = "wasm"))]
+use oxideterm_ai::{ContextWindowSource, ProviderModelRefresh, model_context_window_info};
 use oxideterm_settings::{
     AI_TOOL_CANCEL_BACKGROUND_TASK, AI_TOOL_CONFIGURE_CLOUD_SYNC, AI_TOOL_CONTROL_HOST_TOOL,
     AI_TOOL_CREATE_BACKGROUND_TASK, AI_TOOL_GET_BACKGROUND_TASK, AI_TOOL_GET_CLOUD_SYNC_STATE,
@@ -91,21 +92,56 @@ impl AiToolPolicyGroup {
     }
 }
 
-/// Applies one auto-approval value to every mutable item in a category.
+/// Returns whether a toggleable AI tool key is currently enabled (not in `disabled_tools`).
+pub fn ai_tool_is_enabled(settings: &PersistedSettings, key: &str) -> bool {
+    let disabled = &settings.ai.tool_use.disabled_tools;
+    if disabled.iter().any(|name| name == key) {
+        return false;
+    }
+    if matches!(key, "write_resource:settings" | "write_resource:file")
+        && disabled.iter().any(|name| name == "write_resource")
+    {
+        return false;
+    }
+    true
+}
+
+/// Enables or disables one AI tool key by updating `settings.ai.tool_use.disabled_tools`.
+pub fn set_ai_tool_enabled(settings: &mut PersistedSettings, key: &str, enabled: bool) {
+    let disabled = &mut settings.ai.tool_use.disabled_tools;
+    if enabled {
+        disabled.retain(|name| name != key);
+        // If legacy whole-tool `write_resource` was disabled, expand it to only the
+        // sibling scope so re-enabling one scope does not accidentally re-enable both.
+        if matches!(key, "write_resource:settings" | "write_resource:file")
+            && disabled.iter().any(|name| name == "write_resource")
+        {
+            disabled.retain(|name| name != "write_resource");
+            let sibling = if key == "write_resource:settings" {
+                "write_resource:file"
+            } else {
+                "write_resource:settings"
+            };
+            if !disabled.iter().any(|name| name == sibling) {
+                disabled.push(sibling.to_string());
+            }
+        }
+    } else if !disabled.iter().any(|name| name == key) {
+        disabled.push(key.to_string());
+    }
+}
+
+/// Applies one enabled/disabled value to every mutable item in a category.
 pub fn set_ai_tool_policy_group_approval(
     settings: &mut PersistedSettings,
     group: &AiToolPolicyGroup,
-    approved: bool,
+    enabled: bool,
 ) {
     // Locked discovery tools are system policy and must never be changed by a
     // group-level convenience control.
     for item in group.items.iter().filter(|item| !item.locked) {
         if let Some(key) = item.key {
-            settings
-                .ai
-                .tool_use
-                .auto_approve_tools
-                .insert(key.to_string(), serde_json::json!(approved));
+            set_ai_tool_enabled(settings, key, enabled);
         }
     }
 }
@@ -120,6 +156,7 @@ pub struct AiProviderModelPanel {
     pub models: Vec<String>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AiModelContextWindowRow {
     pub has_override: bool,
@@ -197,22 +234,23 @@ impl AcpAgentPreset {
 }
 
 pub fn ai_tool_auto_approved_count(settings: &PersistedSettings) -> usize {
-    settings
-        .ai
-        .tool_use
-        .auto_approve_tools
-        .values()
-        .filter(|value| value.as_bool() == Some(true))
+    ai_tool_policy_groups(settings)
+        .into_iter()
+        .flat_map(|group| group.items)
+        .filter(|item| !item.locked && item.key.is_some() && item.checked)
         .count()
 }
 
 pub fn ai_tool_auto_approve_total_count(settings: &PersistedSettings) -> usize {
-    settings.ai.tool_use.auto_approve_tools.len()
+    ai_tool_policy_groups(settings)
+        .into_iter()
+        .flat_map(|group| group.items)
+        .filter(|item| !item.locked && item.key.is_some())
+        .count()
 }
 
 pub fn ai_tool_policy_groups(settings: &PersistedSettings) -> Vec<AiToolPolicyGroup> {
-    let auto = &settings.ai.tool_use.auto_approve_tools;
-    let checked = |key: &str| auto.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    let checked = |key: &str| ai_tool_is_enabled(settings, key);
     vec![
         AiToolPolicyGroup {
             title_key: "settings_view.ai.tool_policy_read_title",
@@ -469,6 +507,7 @@ pub fn ai_tool_policy_groups(settings: &PersistedSettings) -> Vec<AiToolPolicyGr
     ]
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn ai_model_context_window_panels(
     settings: &PersistedSettings,
     providers: &[AiProviderView],
@@ -502,6 +541,7 @@ pub fn ai_model_context_window_panels(
         .collect()
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn ai_model_context_window_row(
     settings: &PersistedSettings,
     provider_id: &str,
@@ -569,7 +609,14 @@ pub fn ai_update_provider(
     index: usize,
     update: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
 ) {
-    ai_update_provider_values(&mut settings.ai.providers, index, update);
+    if let Some(provider) = settings
+        .ai
+        .providers
+        .get_mut(index)
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        update(provider);
+    }
 }
 
 pub fn toggle_string_set(set: &mut HashSet<String>, value: &str) {
@@ -579,8 +626,8 @@ pub fn toggle_string_set(set: &mut HashSet<String>, value: &str) {
 }
 
 pub fn current_time_millis() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or_default()
 }
@@ -753,6 +800,7 @@ pub fn set_ai_user_context_window(
 mod tests {
     use super::*;
 
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn ai_mcp_draft_validation_rejects_duplicates_and_invalid_names() {
         let mut settings = PersistedSettings::default();
@@ -775,6 +823,7 @@ mod tests {
         assert!(!ai_mcp_draft_valid(&draft, &settings));
     }
 
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn ai_mcp_draft_debug_redacts_secret_values() {
         let mut draft = AiMcpServerDraft::default();
@@ -798,6 +847,7 @@ mod tests {
         assert!(!debug.contains("header-secret"));
     }
 
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn ai_mcp_draft_zeroize_clears_all_secret_capable_fields() {
         let mut draft = AiMcpServerDraft::default();
@@ -817,11 +867,7 @@ mod tests {
     #[test]
     fn ai_tool_policy_group_bulk_toggle_preserves_locked_policy() {
         let mut settings = PersistedSettings::default();
-        settings
-            .ai
-            .tool_use
-            .auto_approve_tools
-            .insert("run_command".to_string(), serde_json::json!(true));
+        set_ai_tool_enabled(&mut settings, "run_command", false);
 
         let groups = ai_tool_policy_groups(&settings);
         let locked_group = groups[0].clone();
@@ -834,25 +880,37 @@ mod tests {
         );
         assert_eq!(terminal_group.next_bulk_value(), Some(true));
 
-        let locked_policy_before = settings.ai.tool_use.auto_approve_tools.clone();
+        let disabled_before = settings.ai.tool_use.disabled_tools.clone();
         set_ai_tool_policy_group_approval(&mut settings, &locked_group, false);
-        assert_eq!(
-            settings.ai.tool_use.auto_approve_tools,
-            locked_policy_before
-        );
+        assert_eq!(settings.ai.tool_use.disabled_tools, disabled_before);
 
         set_ai_tool_policy_group_approval(&mut settings, &terminal_group, true);
         let terminal_group = ai_tool_policy_groups(&settings)[1].clone();
         assert_eq!(terminal_group.state(), AiToolPolicyGroupState::AllApproved);
         assert_eq!(terminal_group.next_bulk_value(), Some(false));
+        assert!(ai_tool_is_enabled(&settings, "run_command"));
 
         set_ai_tool_policy_group_approval(&mut settings, &terminal_group, false);
         assert_eq!(
             ai_tool_policy_groups(&settings)[1].state(),
             AiToolPolicyGroupState::NoneApproved
         );
+        assert!(!ai_tool_is_enabled(&settings, "run_command"));
+        assert!(!ai_tool_is_enabled(&settings, "send_terminal_input"));
+
+        // Re-enabling one `write_resource` scope when legacy whole-tool `write_resource`
+        // is disabled keeps the sibling scope disabled.
+        settings
+            .ai
+            .tool_use
+            .disabled_tools
+            .push("write_resource".to_string());
+        set_ai_tool_enabled(&mut settings, "write_resource:file", true);
+        assert!(ai_tool_is_enabled(&settings, "write_resource:file"));
+        assert!(!ai_tool_is_enabled(&settings, "write_resource:settings"));
     }
 
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn ai_signatures_ignore_mcp_auth_token() {
         let config = oxideterm_ai::McpServerConfig {
@@ -1178,6 +1236,7 @@ pub struct AiProviderKeyStatusDelivery {
     pub has_key: bool,
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub struct AiModelRefreshDelivery {
     pub index: usize,
     pub provider_id: String,

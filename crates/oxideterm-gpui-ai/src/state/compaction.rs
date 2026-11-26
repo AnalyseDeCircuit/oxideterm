@@ -1,10 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{App, Context};
-use oxideterm_ai::{
-    AiChatStreamConfig, SharedAiProviderKey, provider_chat_requires_key, scope_responses_history,
-    stream_chat_completion, stream_state::*,
-};
+use oxideterm_ai::{AiChatStreamConfig, scope_responses_history, stream_state::*};
 use oxideterm_i18n::I18n;
 
 use super::{AiPendingChatStream, AiWorkspaceEntity, ai_now_ms};
@@ -31,6 +28,7 @@ pub enum AiCompactionEffect {
 #[derive(Clone)]
 pub struct AiCompactionBindings {
     pub i18n: I18n,
+    pub should_compact: Rc<dyn Fn(&oxideterm_ai::AiConversation, &App) -> bool>,
     pub current_profile: Rc<dyn Fn(bool, &App) -> Option<Result<AiCompactionProfile, String>>>,
     pub dispatch: Rc<dyn Fn(AiCompactionEffect, &mut App)>,
 }
@@ -75,7 +73,7 @@ impl AiWorkspaceEntity {
         {
             return Err(request.resume_after.map(Box::new));
         }
-        let Some(store) = self.history.store.clone() else {
+        let Some(store) = self.history_reader() else {
             return Err(request.resume_after.map(Box::new));
         };
         let profile = match profile {
@@ -96,10 +94,8 @@ impl AiWorkspaceEntity {
         let source_branch = branch.clone();
         let target = id.clone();
         let source_id = target.clone();
-        let runtime = self.task_runtime.clone();
-        let (sender, receiver) = tokio::sync::oneshot::channel();
         self.persist_chat_state();
-        self.history_barrier(sender);
+        let receiver = self.committed_history();
         let task = cx.spawn(async move |weak, cx| {
             if receiver.await != Ok(true) {
                 let _ = weak.update(cx, |ai, _| {
@@ -108,19 +104,27 @@ impl AiWorkspaceEntity {
                 });
                 return;
             }
-            let result = runtime
-                .spawn_blocking(move || {
-                    store.model_context(
-                        &source_id,
-                        &source_branch,
-                        profile.context_window.saturating_mul(2),
-                        &profile.config.provider_type,
-                        &profile.config.model,
-                    )
-                })
-                .await;
+            let result = crate::bridge::history::read_history(|reply| {
+                store.model_context(
+                    source_id,
+                    source_branch,
+                    profile.context_window.saturating_mul(2),
+                    profile.config.provider_type.clone(),
+                    profile.config.model.clone(),
+                    reply,
+                )
+            })
+            .await;
             // Read preferences before entering the AI entity. The history read
             // and summary start are separate stages, as in the provider path.
+            if request.silent
+                && !request.force
+                && let Ok(source) = &result
+                && !cx.update(|cx| (bindings.should_compact)(source, cx))
+            {
+                let _ = weak.update(cx, |ai, _| ai.history.compaction_loads.remove(&target));
+                return;
+            }
             let profile = cx.update(|cx| (bindings.current_profile)(!request.summarize, cx));
             let _ = weak.update(cx, |ai, cx| {
                 ai.history.compaction_loads.remove(&target);
@@ -133,7 +137,7 @@ impl AiWorkspaceEntity {
                 {
                     return;
                 }
-                let Ok(Ok(source)) = result else {
+                let Ok(source) = result else {
                     ai.set_conversation_loading(&target, false);
                     ai.history_load_failed();
                     cx.notify();
@@ -197,13 +201,6 @@ impl AiWorkspaceEntity {
         } else {
             scope_responses_history(&mut messages, &config);
             let context_window = profile.context_window;
-            if request.silent
-                && !request.force
-                && !should_compact(&messages, &config, context_window)
-            {
-                self.finish_compaction(id);
-                return Err(request.resume_after);
-            }
             let Some(plan) = ai_compaction_plan_for_provider(
                 &messages,
                 context_window,
@@ -242,27 +239,17 @@ impl AiWorkspaceEntity {
 
     fn start_compaction_worker(
         &mut self,
-        mut config: AiChatStreamConfig,
+        config: AiChatStreamConfig,
         messages: Vec<oxideterm_ai::AiChatMessage>,
         mut delivery: AiCompactionDelivery,
         bindings: AiCompactionBindings,
         cx: &mut Context<Self>,
     ) {
         let target = delivery.conversation_id.clone();
-        let key_store = self.key_store().clone();
-        let runtime = self.task_runtime.clone();
-        let requires_key = provider_chat_requires_key(&config.provider_type);
+        let prepare = self.host.provider.prepare_summary(config, messages);
         let ui_tx = self.compaction_sender();
         let task = cx.spawn(async move |weak, cx| {
-            let key_result = if let Some(provider_id) = config.provider_id.clone() {
-                runtime
-                    .spawn_blocking(move || key_store.get_provider_key(&provider_id))
-                    .await
-                    .map_err(|_| ())
-                    .and_then(|result| result.map_err(|_| ()))
-            } else {
-                Ok(None)
-            };
+            let prepared = prepare.await;
             let _ = weak.update(cx, |ai, cx| {
                 let id = &delivery.conversation_id;
                 if ai
@@ -280,46 +267,54 @@ impl AiWorkspaceEntity {
                     ai.set_conversation_loading(id, false);
                     return;
                 }
-                let error_key = match key_result {
-                    Ok(key) if key.is_some() || !requires_key => {
-                        config.api_key = key.map(SharedAiProviderKey::new);
-                        None
+                let start = match prepared {
+                    Ok(start) => start,
+                    Err(error) => {
+                        let error_key = match error {
+                            crate::bridge::ProviderKeyError::Missing => {
+                                "ai.model_selector.api_key_not_found"
+                            }
+                            crate::bridge::ProviderKeyError::Unavailable => {
+                                "ai.model_selector.failed_to_get_api_key"
+                            }
+                        };
+                        ai.finish_compaction(id);
+                        ai.history.compaction_sources.remove(id);
+                        ai.set_conversation_loading(id, false);
+                        if delivery.silent {
+                            ai.clear_compaction_notice_for(id, cx);
+                        } else {
+                            bindings.emit(
+                                AiCompactionEffect::ShowError(bindings.i18n.t(error_key)),
+                                cx,
+                            );
+                        }
+                        if let Some(pending) =
+                            ai.valid_compaction_resume(delivery.resume_after.take())
+                        {
+                            bindings.emit(AiCompactionEffect::Resume(pending), cx);
+                        }
+                        cx.notify();
+                        return;
                     }
-                    Ok(_) => Some("ai.model_selector.api_key_not_found"),
-                    Err(_) if requires_key => Some("ai.model_selector.failed_to_get_api_key"),
-                    Err(_) => None,
                 };
-                if let Some(error_key) = error_key {
-                    ai.finish_compaction(id);
-                    ai.history.compaction_sources.remove(id);
-                    ai.set_conversation_loading(id, false);
-                    if delivery.silent {
-                        ai.clear_compaction_notice_for(id, cx);
-                    } else {
-                        bindings.emit(
-                            AiCompactionEffect::ShowError(bindings.i18n.t(error_key)),
-                            cx,
-                        );
-                    }
-                    if let Some(pending) = ai.valid_compaction_resume(delivery.resume_after.take())
-                    {
-                        bindings.emit(AiCompactionEffect::Resume(pending), cx);
-                    }
-                    cx.notify();
-                    return;
-                }
-                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-                let model = tokio_util::task::AbortOnDropHandle::new(
-                    runtime.spawn(stream_chat_completion(config, messages, tx)),
-                );
                 let owner_id = delivery.conversation_id.clone();
-                let task = runtime.spawn(async move {
-                    let _model = model;
-                    (delivery.summary, delivery.failed) = collect_ai_compaction_summary(rx).await;
+                let task = start(Box::new(move |result| {
+                    (delivery.summary, delivery.failed) = result;
                     let _ = ui_tx.send(delivery);
-                });
+                }));
                 if let Some((_, owner)) = ai.history.compaction_runs.get_mut(&owner_id) {
-                    *owner = Some(task);
+                    #[cfg(target_family = "wasm")]
+                    {
+                        *owner = Some(task);
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    match task.into_worker() {
+                        Ok(worker) => *owner = Some(worker),
+                        Err(task) => {
+                            ai.history.hosted_compaction_tasks.insert(owner_id, task);
+                        }
+                    }
                 } else {
                     task.abort();
                 }
@@ -383,6 +378,7 @@ impl AiWorkspaceEntity {
                     &message_id,
                     now,
                 ) {
+                    self.input_usage_for(id).clear();
                     self.persist_summary_created(
                         id,
                         &message_id,
@@ -442,42 +438,6 @@ impl AiWorkspaceEntity {
         cx.notify();
         effects
     }
-}
-
-fn should_compact(
-    messages: &[oxideterm_ai::AiChatMessage],
-    config: &AiChatStreamConfig,
-    context_window: usize,
-) -> bool {
-    let total_tokens = messages
-        .iter()
-        .map(|message| ai_message_payload_estimated_tokens(message, &config.provider_type))
-        .sum::<usize>();
-    let reserve = ai_response_reserve(context_window);
-    let prompt_budget = oxideterm_ai::compute_ai_prompt_budget(context_window, reserve, 0, None);
-    let threshold = if prompt_budget.usable_prompt_budget > 0 {
-        (context_window as f32 * AI_COMPACTION_TRIGGER_THRESHOLD)
-            / prompt_budget.usable_prompt_budget as f32
-    } else {
-        AI_COMPACTION_TRIGGER_THRESHOLD
-    };
-    determine_ai_compression_level(AiPromptBudgetInput {
-        context_window,
-        response_reserve: reserve,
-        system_budget: 0,
-        history_tokens: total_tokens,
-        trimmable_history_tokens: None,
-        summary_eligible_tokens: Some(total_tokens),
-        can_summarize: true,
-        can_lookup_transcript: false,
-        in_tool_loop: false,
-        auto_compact_threshold: Some(threshold),
-        transcript_lookup_threshold: None,
-        tool_loop_stop_threshold: None,
-        safety_margin: None,
-    })
-    .level
-        >= 2
 }
 
 impl AiCompactionRequest {

@@ -1,6 +1,7 @@
 use super::*;
 use crate::SettingsTabIcon;
-use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, Rgba, ScrollHandle, svg};
+use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent};
+use gpui::{Rgba, svg};
 use oxideterm_gpui_ui::{
     button::{ButtonRadius, IconButtonOptions, icon_button},
     entity_row::{EntityListRowOptions, entity_list_row},
@@ -70,12 +71,26 @@ fn settings_nav_vertical_offset(
     Some(f32::from(source_bounds.origin.y - target_bounds.origin.y))
 }
 
-impl SettingsSurfaceView {
+pub(super) struct SearchPanel<'a> {
+    pub query: &'a str,
+    pub input: Option<AnyElement>,
+    pub results: Vec<&'a SettingsSearchResult>,
+}
+
+pub(super) struct Sidebar<'a, T> {
+    pub state: &'a NavigationState,
+    pub owner: WeakEntity<T>,
+    pub active_tab: SettingsTab,
+    pub dispatch: Rc<dyn Fn(SettingsSurfaceRequest, &mut Window, &mut App)>,
+    pub desktop_toolbar: bool,
+}
+
+impl<T: SettingsRouteOwner> Sidebar<'_, T> {
     fn action(
         &self,
         request: impl Fn() -> SettingsSurfaceRequest + 'static,
     ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-        let dispatch = self.bindings.dispatch.clone();
+        let dispatch = self.dispatch.clone();
         move |_, window, cx| {
             dispatch(request(), window, cx);
             cx.stop_propagation();
@@ -94,8 +109,21 @@ impl SettingsSurfaceView {
         flex_none: bool,
         on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let move_dispatch = self.bindings.dispatch.clone();
-        let leave_dispatch = self.bindings.dispatch.clone();
+        if !self.desktop_toolbar {
+            return oxideterm_gpui_ui::button::icon_button_with_tooltip(
+                &frame.tokens,
+                icon,
+                icon_size,
+                icon_color,
+                options,
+                tooltip,
+                id,
+                flex_none,
+                on_click,
+            );
+        }
+        let move_dispatch = self.dispatch.clone();
+        let leave_dispatch = self.dispatch.clone();
         let moved = tooltip.clone();
         icon_button(
             &frame.tokens,
@@ -124,21 +152,23 @@ impl SettingsSurfaceView {
         .into_any_element()
     }
 
-    pub(super) fn render_settings_nav(
+    pub(super) fn render(
         &self,
         frame: &SettingsSurfaceFrame,
-        cx: &mut Context<SettingsSurfaceView>,
+        search: Option<SearchPanel<'_>>,
     ) -> AnyElement {
         let theme = frame.tokens.ui;
-        let settings_search_open = self.settings.read(cx).settings_search_open();
-        let settings_nav_scroll = self.nav_scroll.clone();
+        let settings_search_open = search.is_some();
+        let settings_nav_scroll = self.state.nav_scroll.clone();
         let settings_nav_width = frame.tokens.metrics.settings_nav_width;
         let navigation_groups = &frame.groups;
         let mut nav = div()
             .w(px(settings_nav_width))
             .min_w(px(settings_nav_width))
+            .max_w(px(settings_nav_width))
             .h_full()
             .flex_none()
+            .overflow_hidden()
             // Mirrors Tauri's `min-h-0` settings sidebar contract: the title
             // stays fixed and the tab list owns vertical overflow instead of
             // forcing the sidebar to grow with every added settings category.
@@ -146,16 +176,27 @@ impl SettingsSurfaceView {
             .flex()
             .flex_col()
             .pb_4()
-            .bg(panel_background(frame, theme.bg_panel))
+            // The enclosing `tab_canvas_surface` already paints the uniform
+            // base tint when a background image is active; keeping the nav
+            // column transparent preserves the sidebar seam and leaves card
+            // budget for the active selection pill.
+            .bg(if frame.has_background {
+                rgba(0x00000000)
+            } else {
+                rgb(theme.bg_panel)
+            })
             .border_r_1()
             .border_color(rgb(theme.border));
 
         nav = nav.child(
             div()
                 .flex_none()
+                .w_full()
+                .min_w_0()
                 .h(px(48.0))
-                .px(px(20.0))
-                .when(!settings_search_open, |header| header.mb(px(12.0)))
+                .px(px(16.0))
+                .gap_2()
+                .when(!settings_search_open, |header| header.mb(px(8.0)))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -164,9 +205,16 @@ impl SettingsSurfaceView {
                 .text_size(px(frame.tokens.metrics.ui_text_sm))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(theme.text_heading))
-                .child(frame.i18n.t("settings_view.title"))
                 .child(
                     div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .child(frame.i18n.t("settings_view.title")),
+                )
+                .child(
+                    div()
+                        .flex_none()
                         .flex()
                         .items_center()
                         .gap_1()
@@ -192,36 +240,43 @@ impl SettingsSurfaceView {
                                 self.action(|| SettingsSurfaceRequest::ToggleSearch),
                             ),
                         )
-                        .child(self.nav_button(
-                            frame,
-                            "lucide/list-tree.svg",
-                            15.0,
-                            rgb(theme.text_muted),
-                            IconButtonOptions {
-                                hover_background: Some(rgb(theme.bg_hover)),
-                                ..IconButtonOptions::opaque_toolbar(28.0, ButtonRadius::Sm)
-                            },
-                            frame.i18n.t("settings_view.navigation_editor.open"),
-                            "settings-navigation-editor",
-                            true,
-                            self.action(|| SettingsSurfaceRequest::OpenNavigationEditor),
-                        )),
+                        .when(self.desktop_toolbar, |toolbar| {
+                            toolbar.child(self.nav_button(
+                                frame,
+                                "lucide/list-tree.svg",
+                                15.0,
+                                rgb(theme.text_muted),
+                                IconButtonOptions {
+                                    hover_background: Some(rgb(theme.bg_hover)),
+                                    ..IconButtonOptions::opaque_toolbar(28.0, ButtonRadius::Sm)
+                                },
+                                frame.i18n.t("settings_view.navigation_editor.open"),
+                                "settings-navigation-editor",
+                                true,
+                                self.action(|| SettingsSurfaceRequest::OpenNavigationEditor),
+                            ))
+                        }),
                 ),
         );
 
-        if settings_search_open {
+        if let Some(search) = search {
             return nav
-                .child(self.render_settings_search_panel(frame, cx))
+                .child(self.render_settings_search_panel(frame, search))
                 .into_any_element();
         }
 
         let mut list = div()
             .id("settings-nav-scroll")
             .size_full()
+            .min_w_0()
             .min_h(px(0.0))
             .overflow_y_scroll()
             .track_scroll(&settings_nav_scroll)
-            .px_3()
+            // Keep enough inner inset for the active card's rounded shadow
+            // (6px blur, +2px vertical offset) on the first, last, and side edges.
+            .px(px(10.0))
+            .pt(px(4.0))
+            .pb(px(6.0))
             .flex()
             .flex_col();
 
@@ -240,32 +295,41 @@ impl SettingsSurfaceView {
                     *tab,
                     navigation_groups,
                     &settings_nav_scroll,
-                    cx,
                 ));
             }
         }
 
-        nav.child(div().flex_1().min_h(px(0.0)).relative().child(list).child(
-            vertical_scrollbar_layer("settings-nav-scrollbar", &settings_nav_scroll),
-        ))
+        nav.child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex_1()
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .relative()
+                .child(list)
+                .child(vertical_scrollbar_layer(
+                    "settings-nav-scrollbar",
+                    &settings_nav_scroll,
+                )),
+        )
         .into_any_element()
     }
 
-    pub fn render_settings_nav_item(
+    fn render_settings_nav_item(
         &self,
         frame: &SettingsSurfaceFrame,
         tab: SettingsTab,
         navigation_groups: &[Vec<SettingsTab>],
         settings_nav_scroll: &ScrollHandle,
-        cx: &mut Context<SettingsSurfaceView>,
     ) -> AnyElement {
         let theme = frame.tokens.ui;
-        let active = self.settings.read(cx).route_snapshot().active_tab == tab;
+        let active = self.active_tab == tab;
         let nav_item_index = settings_nav_item_index(navigation_groups, tab);
         let navigation_groups_for_click = navigation_groups.to_vec();
         let transition_scroll_handle = settings_nav_scroll.clone();
         let tokens = frame.tokens;
-        let dispatch = self.bindings.dispatch.clone();
+        let owner = self.owner.clone();
         let selection_surface = active.then(|| {
             let surface = div()
                 .absolute()
@@ -277,7 +341,7 @@ impl SettingsSurfaceView {
             let surface = oxideterm_gpui_ui::theme_card_surface_shadow(surface, &frame.tokens);
 
             match nav_item_index {
-                Some(index) => self.nav_motion.render_vertical(
+                Some(index) => self.state.motion.render_vertical(
                     SETTINGS_NAVIGATION_ID,
                     index,
                     &frame.tokens,
@@ -286,52 +350,10 @@ impl SettingsSurfaceView {
                 None => surface.into_any_element(),
             }
         });
-        div()
-            // Keep selection and hover surfaces stable when the settings
-            // window has spare vertical space.
-            .h(px(frame.tokens.metrics.ui_button_lg_height))
-            .w_full()
-            .flex_none()
-            .mb(px(4.0))
-            .px_3()
-            .relative()
-            .flex()
-            .items_center()
-            .gap_3()
-            .rounded(px(frame.tokens.radii.md))
-            .bg(rgba(0x00000000))
-            .text_size(px(frame.tokens.metrics.ui_text_sm))
-            .font_weight(gpui::FontWeight::NORMAL)
-            .text_color(rgb(if active {
-                theme.text_heading
-            } else {
-                theme.text
-            }))
-            .cursor_pointer()
-            .hover(move |item| {
-                if active {
-                    item
-                } else {
-                    item.bg(rgba((theme.bg_hover << 8) | 0x80))
-                }
-            })
-            .when_some(selection_surface, |item, surface| item.child(surface))
-            .child(
-                div()
-                    .flex_none()
-                    .child(render_icon(tab_icon(tab), 18.0, rgb(theme.accent))),
-            )
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .flex_1()
-                    .truncate()
-                    .child(frame.i18n.t(tab.label_key())),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    let active_tab = this.settings.read(cx).route_snapshot().active_tab;
+        nav_row(&frame.tokens, &frame.i18n, tab, active, selection_surface)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                let _ = owner.update(cx, |this, cx| {
+                    let active_tab = this.active_tab(cx);
                     if active_tab != tab
                         && let Some(source) =
                             settings_nav_item_index(&navigation_groups_for_click, active_tab)
@@ -342,27 +364,22 @@ impl SettingsSurfaceView {
                             settings_nav_vertical_offset(&transition_scroll_handle, source, target);
                         this.animate_route(SETTINGS_NAVIGATION_ID, &tokens, target, offset, cx);
                     }
-                    this.settings
-                        .update(cx, |settings, cx| settings.set_active_tab(tab, cx));
-                    dispatch(SettingsSurfaceRequest::SelectedTab(tab), window, cx);
-                    cx.stop_propagation();
-                }),
-            )
+                    this.select_tab(tab, window, cx);
+                });
+                cx.stop_propagation();
+            })
             .into_any_element()
     }
 
-    pub fn render_settings_search_panel(
+    fn render_settings_search_panel(
         &self,
         frame: &SettingsSurfaceFrame,
-        cx: &mut Context<SettingsSurfaceView>,
-    ) -> AnyElement {
-        let settings = self.settings.read(cx);
-        let query = settings.settings_search_query();
-        let input = (self.bindings.search_field)(
+        SearchPanel {
             query,
-            settings.settings_entity_focused_input() == Some(crate::SettingsInput::SettingsSearch),
-            cx,
-        );
+            input,
+            results,
+        }: SearchPanel<'_>,
+    ) -> AnyElement {
         // The navigation surface already owns its image tint.
         let search_input = div()
             .w_full()
@@ -393,18 +410,11 @@ impl SettingsSurfaceView {
                     self.action(|| SettingsSurfaceRequest::ClearSearch),
                 ))
             });
-        let cached = self.search_filter.results(&frame.i18n);
-        let results = cached
-            .iter()
-            .filter(|result| {
-                result.section != SettingsSectionId::KnowledgeDocuments
-                    || (self.bindings.knowledge_available)(cx)
-            })
-            .collect::<Vec<_>>();
-        let result_scroll = self.search_scroll.clone();
+        let result_scroll = self.state.search_scroll.clone();
         let mut result_list = div()
             .id("settings-search-results-scroll")
             .size_full()
+            .min_w_0()
             .min_h(px(0.0))
             .overflow_y_scroll()
             .track_scroll(&result_scroll)
@@ -423,8 +433,11 @@ impl SettingsSurfaceView {
             };
             result_list = result_list.child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .flex_1()
                     .min_h(px(120.0))
+                    .px_3()
                     .flex()
                     .flex_col()
                     .items_center()
@@ -437,7 +450,12 @@ impl SettingsSurfaceView {
                         20.0,
                         rgb(frame.tokens.ui.text_muted),
                     ))
-                    .child(frame.i18n.t(message_key)),
+                    .child(
+                        div()
+                            .w_full()
+                            .text_center()
+                            .child(frame.i18n.t(message_key)),
+                    ),
             );
         } else {
             for result in results {
@@ -483,15 +501,21 @@ impl SettingsSurfaceView {
         }
 
         div()
+            .w_full()
+            .min_w_0()
             .flex_1()
             .min_h(px(0.0))
+            .overflow_hidden()
             .flex()
             .flex_col()
             .child(search_input)
             .child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .flex_1()
                     .min_h(px(0.0))
+                    .overflow_hidden()
                     .relative()
                     .child(result_list)
                     .child(vertical_scrollbar_layer(
@@ -501,4 +525,60 @@ impl SettingsSurfaceView {
             )
             .into_any_element()
     }
+}
+
+pub(super) fn nav_row(
+    tokens: &ThemeTokens,
+    i18n: &I18n,
+    tab: SettingsTab,
+    active: bool,
+    selection_surface: Option<AnyElement>,
+) -> gpui::Div {
+    let theme = tokens.ui;
+    div()
+        // Keep selection and hover surfaces stable when the settings
+        // window has spare vertical space. Do not clip overflow on the row
+        // itself: `nav_motion.render_vertical` slides `selection_surface`
+        // across sibling rows from the previous tab's y-offset, while the
+        // label child truncates horizontal text independently.
+        .h(px(tokens.metrics.ui_button_lg_height))
+        .w_full()
+        .min_w_0()
+        .flex_none()
+        .mb(px(4.0))
+        .px_3()
+        .relative()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .rounded(px(tokens.radii.md))
+        .bg(rgba(0x00000000))
+        .text_size(px(tokens.metrics.ui_text_sm))
+        .font_weight(gpui::FontWeight::NORMAL)
+        .text_color(rgb(if active {
+            theme.text_heading
+        } else {
+            theme.text
+        }))
+        .cursor_pointer()
+        .hover(move |item| {
+            if active {
+                item
+            } else {
+                item.bg(rgba((theme.bg_hover << 8) | 0x80))
+            }
+        })
+        .when_some(selection_surface, |item, surface| item.child(surface))
+        .child(
+            div()
+                .flex_none()
+                .child(render_icon(tab_icon(tab), 18.0, rgb(theme.accent))),
+        )
+        .child(
+            div()
+                .min_w(px(0.0))
+                .flex_1()
+                .truncate()
+                .child(i18n.t(tab.label_key())),
+        )
 }

@@ -9,11 +9,10 @@ version.workspace = true
 
 [dependencies]
 oxideterm-network-proxy = { path = "../oxideterm-network-proxy" }
-anyhow.workspace = true
 base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
-flate2 = "1.1.9"
+flate2.workspace = true
 libc.workspace = true
 minisign-verify.workspace = true
 oxideterm-settings = { path = "../oxideterm-settings" }

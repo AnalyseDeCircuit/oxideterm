@@ -30,6 +30,8 @@ fn test_stream_config(provider_type: &str) -> AiChatStreamConfig {
         profile_id: None,
         memory_context: None,
         memory_entry_ids: Vec::new(),
+        prompt_cache_key: None,
+        input_usage: Default::default(),
         tool_policy: AiToolUsePolicy::default(),
         tools: Vec::new(),
         tool_choice: AiToolChoice::Auto,
@@ -55,6 +57,60 @@ fn chat_message(id: &str, role: AiChatRole, content: &str) -> AiChatMessage {
         branches: None,
         suggestions: Vec::new(),
     }
+}
+
+#[test]
+fn measured_input_counts_only_replayed_additions_in_the_same_request_scope() {
+    let config = test_stream_config("openai");
+    let mut history = vec![
+        chat_message("user", AiChatRole::User, "abc"),
+        chat_message("task-mode", AiChatRole::System, "abc"),
+    ];
+    let first = ai_request_token_breakdown(&history, &config, 100);
+    assert_eq!(first.prompt_tokens(), 2);
+    let prefix = AiRequestPrefix::capture(&config, &history, first);
+    config.input_usage.record(prefix, 799);
+    history.pop();
+    let mut assistant = chat_message("reply", AiChatRole::Assistant, "abc");
+    assistant.thinking_content = Some("private reasoning".repeat(40));
+    history.push(assistant);
+    let next = ai_request_token_breakdown(&history, &config, 100);
+    assert_eq!(next.prompt_tokens(), 799);
+    assert!(!ai_input_needs_compaction(next.prompt_tokens(), 1000));
+    history.push(chat_message("next", AiChatRole::User, "abc"));
+    let next = ai_request_token_breakdown(&history, &config, 100);
+    assert_eq!(next.prompt_tokens(), 800);
+    assert!(ai_input_needs_compaction(next.prompt_tokens(), 1000));
+    let prefix = AiRequestPrefix::capture(&config, &history, next);
+    config.input_usage.record(prefix, 602);
+    assert_eq!(
+        ai_request_token_breakdown(&history, &config, 0).prompt_tokens(),
+        602
+    );
+    for changed in ["model", "endpoint", "tools", "history"] {
+        let mut config = config.clone();
+        let mut history = history.clone();
+        match changed {
+            "model" => config.model.push('2'),
+            "endpoint" => config.base_url.push_str("/v2"),
+            "tools" => config.tools.push(AiToolDefinition {
+                name: "read".into(),
+                description: String::new(),
+                parameters: serde_json::json!({}),
+            }),
+            _ => history[0].content = "xyz".into(),
+        }
+        assert_eq!(
+            ai_request_token_breakdown(&history, &config, 0).next_input,
+            None,
+            "{changed}"
+        );
+    }
+    config.input_usage.clear();
+    assert_eq!(
+        ai_request_token_breakdown(&history, &config, 0).prompt_tokens(),
+        3
+    );
 }
 
 #[test]
@@ -880,6 +936,157 @@ fn ai_policy_read_only_mode_allows_reads_and_denies_every_mutation_class() {
         serde_json::to_value(AiPolicySafetyMode::ReadOnly).unwrap(),
         serde_json::json!("read_only")
     );
+}
+
+#[test]
+fn ai_policy_default_requires_approval_bypass_allows_enabled_and_disabled_stays_denied() {
+    let mut legacy_auto = HashMap::new();
+    legacy_auto.insert("run_command".to_string(), true);
+    legacy_auto.insert("write_resource:file".to_string(), true);
+    let policy = AiToolUsePolicy {
+        enabled: true,
+        auto_approve_tools: legacy_auto,
+        disabled_tools: vec![
+            "transfer_resource".to_string(),
+            "write_resource:settings".to_string(),
+        ],
+        max_rounds: Some(10),
+        max_calls_per_round: Some(8),
+    };
+
+    // Default mode always requires approval for enabled mutating/execute/destructive tools,
+    // even if a legacy persisted settings file had `autoApproveTools` entries set to true.
+    let default_run = resolve_ai_policy_decision(
+        "run_command",
+        Some(&serde_json::json!({ "command": "ls -la" })),
+        &policy,
+        AiPolicySafetyMode::Default,
+        None,
+    );
+    assert_eq!(default_run.decision, AiPolicyDecisionKind::RequireApproval);
+    assert_eq!(default_run.reason_code, "policy_requires_approval");
+
+    let default_write = resolve_ai_policy_decision(
+        "write_resource",
+        Some(&serde_json::json!({ "resource": "file" })),
+        &policy,
+        AiPolicySafetyMode::Default,
+        None,
+    );
+    assert_eq!(
+        default_write.decision,
+        AiPolicyDecisionKind::RequireApproval
+    );
+
+    // Bypass mode skips approval for all enabled non-credential tools (execute, write,
+    // interactive, and destructive), not only destructive commands.
+    for (tool, args, expected_reason) in [
+        (
+            "run_command",
+            serde_json::json!({ "command": "ls -la" }),
+            "bypass_allowed",
+        ),
+        (
+            "write_resource",
+            serde_json::json!({ "resource": "file" }),
+            "bypass_allowed",
+        ),
+        (
+            "send_terminal_input",
+            serde_json::json!({ "input": "y\n" }),
+            "bypass_allowed",
+        ),
+        (
+            "run_command",
+            serde_json::json!({ "command": "rm -rf /tmp/demo" }),
+            "bypass_destructive_allowed",
+        ),
+    ] {
+        let decision = resolve_ai_policy_decision(
+            tool,
+            Some(&args),
+            &policy,
+            AiPolicySafetyMode::Bypass,
+            None,
+        );
+        assert_eq!(decision.decision, AiPolicyDecisionKind::Allow, "{tool}");
+        assert_eq!(decision.reason_code, expected_reason, "{tool}");
+    }
+
+    // Disabled tools remain denied even in Bypass mode (both whole-tool and scoped keys).
+    let disabled_transfer = resolve_ai_policy_decision(
+        "transfer_resource",
+        None,
+        &policy,
+        AiPolicySafetyMode::Bypass,
+        None,
+    );
+    assert_eq!(disabled_transfer.decision, AiPolicyDecisionKind::Deny);
+    assert_eq!(disabled_transfer.reason_code, "tool_disabled");
+
+    let disabled_settings = resolve_ai_policy_decision(
+        "write_resource",
+        Some(&serde_json::json!({ "resource": "settings" })),
+        &policy,
+        AiPolicySafetyMode::Bypass,
+        None,
+    );
+    assert_eq!(disabled_settings.decision, AiPolicyDecisionKind::Deny);
+    assert_eq!(disabled_settings.reason_code, "tool_disabled");
+
+    // Auto mode fast-paths unambiguously read-only shell commands locally, keeps
+    // destructive and grey-area actions requiring approval at the policy layer,
+    // and still denies disabled tools.
+    let auto_readonly_cmd = resolve_ai_policy_decision(
+        "run_command",
+        Some(&serde_json::json!({ "command": "ls -la | head -n 10" })),
+        &policy,
+        AiPolicySafetyMode::Auto,
+        None,
+    );
+    assert_eq!(auto_readonly_cmd.decision, AiPolicyDecisionKind::Allow);
+    assert_eq!(
+        auto_readonly_cmd.reason_code,
+        "auto_read_only_command_allowed"
+    );
+
+    let auto_grey_cmd = resolve_ai_policy_decision(
+        "run_command",
+        Some(&serde_json::json!({ "command": "systemctl restart nginx" })),
+        &policy,
+        AiPolicySafetyMode::Auto,
+        None,
+    );
+    assert_eq!(
+        auto_grey_cmd.decision,
+        AiPolicyDecisionKind::RequireApproval
+    );
+
+    let auto_destructive = resolve_ai_policy_decision(
+        "run_command",
+        Some(&serde_json::json!({ "command": "rm -rf /tmp/demo" })),
+        &policy,
+        AiPolicySafetyMode::Auto,
+        None,
+    );
+    assert_eq!(
+        auto_destructive.decision,
+        AiPolicyDecisionKind::RequireApproval
+    );
+    assert_eq!(
+        auto_destructive.reason_code,
+        "destructive_requires_approval"
+    );
+
+    let auto_disabled = resolve_ai_policy_decision(
+        "transfer_resource",
+        None,
+        &policy,
+        AiPolicySafetyMode::Auto,
+        None,
+    );
+    assert_eq!(auto_disabled.decision, AiPolicyDecisionKind::Deny);
+    assert_eq!(auto_disabled.reason_code, "tool_disabled");
 }
 
 #[test]

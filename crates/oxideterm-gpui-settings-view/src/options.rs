@@ -29,6 +29,14 @@ pub fn set_terminal_smooth_scroll(settings: &mut PersistedSettings, value: bool)
     settings.terminal.smooth_scroll = value;
 }
 
+pub fn set_terminal_optical_bloom(settings: &mut PersistedSettings, value: bool) {
+    settings.terminal.optical_bloom = value;
+}
+
+pub fn set_terminal_crt_effect(settings: &mut PersistedSettings, value: bool) {
+    settings.terminal.crt_effect = value;
+}
+
 pub fn set_paste_protection(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.paste_protection = value;
 }
@@ -53,24 +61,35 @@ pub fn set_middle_click_paste(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.middle_click_paste = value;
 }
 
-pub(crate) const TERMINAL_RIGHT_CLICK_ACTIONS: [TerminalRightClickAction; 3] = [
-    TerminalRightClickAction::Menu,
-    TerminalRightClickAction::PasteWithoutMouseTracking,
-    TerminalRightClickAction::PasteAlways,
-];
+mod right_click {
+    use super::{I18n, TerminalRightClickAction};
 
-pub(crate) fn terminal_right_click_action_label(
-    action: TerminalRightClickAction,
-    i18n: &I18n,
-) -> String {
-    i18n.t(match action {
-        TerminalRightClickAction::Menu => "settings_view.terminal.right_click_menu",
-        TerminalRightClickAction::PasteWithoutMouseTracking => {
-            "settings_view.terminal.right_click_paste_untracked"
-        }
-        TerminalRightClickAction::PasteAlways => "settings_view.terminal.right_click_paste_always",
-    })
+    pub const TERMINAL_RIGHT_CLICK_ACTIONS: [TerminalRightClickAction; 3] = [
+        TerminalRightClickAction::Menu,
+        TerminalRightClickAction::PasteWithoutMouseTracking,
+        TerminalRightClickAction::PasteAlways,
+    ];
+
+    pub fn terminal_right_click_action_label(
+        action: TerminalRightClickAction,
+        i18n: &I18n,
+    ) -> String {
+        i18n.t(match action {
+            TerminalRightClickAction::Menu => "settings_view.terminal.right_click_menu",
+            TerminalRightClickAction::PasteWithoutMouseTracking => {
+                "settings_view.terminal.right_click_paste_untracked"
+            }
+            TerminalRightClickAction::PasteAlways => {
+                "settings_view.terminal.right_click_paste_always"
+            }
+        })
+    }
 }
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use right_click::{TERMINAL_RIGHT_CLICK_ACTIONS, terminal_right_click_action_label};
+#[cfg(target_family = "wasm")]
+pub use right_click::{TERMINAL_RIGHT_CLICK_ACTIONS, terminal_right_click_action_label};
 
 pub fn set_open_links_with_modifier(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.open_links_with_modifier = value;
@@ -105,6 +124,27 @@ pub fn set_terminal_session_log_include_control_sequences(
     value: bool,
 ) {
     settings.terminal.session_log.include_control_sequences = value;
+}
+
+pub fn terminal_semantic_scheme_options() -> &'static [oxideterm_settings::TerminalSemanticScheme] {
+    &[
+        oxideterm_settings::TerminalSemanticScheme::Balanced,
+        oxideterm_settings::TerminalSemanticScheme::Conservative,
+    ]
+}
+
+pub fn terminal_semantic_scheme_label(
+    scheme: oxideterm_settings::TerminalSemanticScheme,
+    i18n: &I18n,
+) -> String {
+    match scheme {
+        oxideterm_settings::TerminalSemanticScheme::Balanced => {
+            i18n.t("settings_view.terminal.highlight_rules.semantic_scheme_balanced")
+        }
+        oxideterm_settings::TerminalSemanticScheme::Conservative => {
+            i18n.t("settings_view.terminal.highlight_rules.semantic_scheme_conservative")
+        }
+    }
 }
 
 pub fn terminal_session_log_file_mode_options() -> &'static [TerminalSessionLogFileMode] {
@@ -614,6 +654,9 @@ pub fn settings_slider_anchor_id(slider: SettingsSlider) -> SelectAnchorId {
             SelectAnchorId::SettingsAppearanceBackgroundBlurSlider
         }
         SettingsSlider::BackgroundEffectSpeed => SelectAnchorId::SettingsBackgroundEffectSpeed,
+        SettingsSlider::BackgroundSurfaceOpacity => {
+            SelectAnchorId::SettingsBackgroundSurfaceOpacity
+        }
         SettingsSlider::BackgroundReadability => SelectAnchorId::SettingsBackgroundReadability,
         SettingsSlider::BackgroundEffectStrength => {
             SelectAnchorId::SettingsBackgroundEffectStrength
@@ -733,6 +776,30 @@ pub fn cursor_style_label(style: SettingsCursorStyle, i18n: &I18n) -> String {
         SettingsCursorStyle::Block => i18n.t("settings_view.terminal.cursor_block"),
         SettingsCursorStyle::Underline => i18n.t("settings_view.terminal.cursor_underline"),
         SettingsCursorStyle::Bar => i18n.t("settings_view.terminal.cursor_bar"),
+    }
+}
+
+pub fn terminal_bell_style_options() -> &'static [oxideterm_settings::TerminalBellStyle] {
+    &[
+        oxideterm_settings::TerminalBellStyle::Off,
+        oxideterm_settings::TerminalBellStyle::SoftFlash,
+        oxideterm_settings::TerminalBellStyle::EdgeGlow,
+        oxideterm_settings::TerminalBellStyle::CursorPulse,
+        oxideterm_settings::TerminalBellStyle::HeaderStrip,
+    ]
+}
+
+pub fn terminal_bell_style_label(
+    style: oxideterm_settings::TerminalBellStyle,
+    i18n: &I18n,
+) -> String {
+    use oxideterm_settings::TerminalBellStyle;
+    match style {
+        TerminalBellStyle::Off => i18n.t("settings_view.terminal.bell_style_off"),
+        TerminalBellStyle::SoftFlash => i18n.t("settings_view.terminal.bell_style_soft_flash"),
+        TerminalBellStyle::EdgeGlow => i18n.t("settings_view.terminal.bell_style_edge_glow"),
+        TerminalBellStyle::CursorPulse => i18n.t("settings_view.terminal.bell_style_cursor_pulse"),
+        TerminalBellStyle::HeaderStrip => i18n.t("settings_view.terminal.bell_style_header_strip"),
     }
 }
 

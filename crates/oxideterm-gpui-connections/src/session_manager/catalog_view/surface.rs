@@ -249,14 +249,7 @@ impl CatalogView {
                         )
                         .when_some(
                             selected_tunnels.filter(|ids| {
-                                ids.iter().any(|id| {
-                                    !matches!(
-                                        self.ssh_tunnel_status(id),
-                                        oxideterm_forwarding::ForwardStatus::Active
-                                            | oxideterm_forwarding::ForwardStatus::Starting
-                                            | oxideterm_forwarding::ForwardStatus::Suspended
-                                    )
-                                })
+                                ids.iter().any(|id| !self.ssh_tunnel_status(id).can_stop())
                             }),
                             |actions, ids| {
                                 actions.child(self.render_session_manager_button(
@@ -400,30 +393,40 @@ impl CatalogView {
         let Some(anchor) = self.select_anchor(SelectAnchorId::SessionManagerViewMode) else {
             return div().into_any_element();
         };
-        let viewport = window.viewport_size();
-        let placement = catalog_menu_position(
-            f32::from(anchor.bounds.right()) - MANAGER_VIEW_MODE_MENU_WIDTH,
-            f32::from(anchor.bounds.bottom()) + 4.0,
-            f32::from(viewport.width),
-            f32::from(viewport.height),
-            MANAGER_VIEW_MODE_MENU_WIDTH,
-            MANAGER_VIEW_MODE_MENU_HEIGHT,
-            8.0,
-        );
         let modes = [
             SessionManagerViewMode::Tree,
             SessionManagerViewMode::Grid,
             SessionManagerViewMode::List,
         ];
-        let mut menu = context_menu_event_boundary(
-            dropdown_menu_content(&self.tokens).w(px(MANAGER_VIEW_MODE_MENU_WIDTH)),
+        let mode_labels = modes
+            .iter()
+            .map(|mode| self.i18n.t(mode.label_key()))
+            .collect::<Vec<_>>();
+        let menu_width = oxideterm_gpui_ui::estimate_menu_width(
+            &self.tokens,
+            MANAGER_VIEW_MODE_MENU_WIDTH,
+            260.0,
+            true,
+            mode_labels.iter().map(String::as_str),
         );
+        let viewport = window.viewport_size();
+        let placement = catalog_menu_position(
+            f32::from(anchor.bounds.right()) - menu_width,
+            f32::from(anchor.bounds.bottom()) + 4.0,
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+            menu_width,
+            MANAGER_VIEW_MODE_MENU_HEIGHT,
+            8.0,
+        );
+        let mut menu =
+            context_menu_event_boundary(dropdown_menu_content(&self.tokens).w(px(menu_width)));
         let current_mode = self.session_manager.read(cx).view_mode;
-        for mode in modes {
+        for (mode, label) in modes.into_iter().zip(mode_labels) {
             let active = current_mode == mode;
             let item = dropdown_menu_item(
                 &self.tokens,
-                self.i18n.t(mode.label_key()),
+                label,
                 DropdownMenuItemKind::Radio(active),
                 false,
                 false,
@@ -474,16 +477,6 @@ impl CatalogView {
         let Some(anchor) = self.select_anchor(anchor_id) else {
             return div().into_any_element();
         };
-        let viewport = window.viewport_size();
-        let placement = catalog_menu_position(
-            f32::from(anchor.bounds.right()) - MANAGER_SORT_MENU_WIDTH,
-            f32::from(anchor.bounds.bottom()) + 4.0,
-            f32::from(viewport.width),
-            f32::from(viewport.height),
-            MANAGER_SORT_MENU_WIDTH,
-            MANAGER_SORT_MENU_HEIGHT,
-            8.0,
-        );
         let fields = [
             SessionSortField::Name,
             SessionSortField::Host,
@@ -493,22 +486,44 @@ impl CatalogView {
             SessionSortField::Group,
             SessionSortField::LastUsed,
         ];
-        let mut menu = context_menu_event_boundary(
-            dropdown_menu_content(&self.tokens).w(px(MANAGER_SORT_MENU_WIDTH)),
-        );
         let (current_field, current_direction) = {
             let manager = self.session_manager.read(cx);
             (manager.sort_field, manager.sort_direction)
         };
-        for field in fields {
+        let field_labels = fields
+            .iter()
+            .map(|&field| {
+                let mut label = self.i18n.t(field.label_key());
+                if current_field == field {
+                    label.push_str(match current_direction {
+                        SortDirection::Asc => " ↑",
+                        SortDirection::Desc => " ↓",
+                    });
+                }
+                label
+            })
+            .collect::<Vec<_>>();
+        let menu_width = oxideterm_gpui_ui::estimate_menu_width(
+            &self.tokens,
+            MANAGER_SORT_MENU_WIDTH,
+            280.0,
+            true,
+            field_labels.iter().map(String::as_str),
+        );
+        let viewport = window.viewport_size();
+        let placement = catalog_menu_position(
+            f32::from(anchor.bounds.right()) - menu_width,
+            f32::from(anchor.bounds.bottom()) + 4.0,
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+            menu_width,
+            MANAGER_SORT_MENU_HEIGHT,
+            8.0,
+        );
+        let mut menu =
+            context_menu_event_boundary(dropdown_menu_content(&self.tokens).w(px(menu_width)));
+        for (field, label) in fields.into_iter().zip(field_labels) {
             let active = current_field == field;
-            let mut label = self.i18n.t(field.label_key());
-            if active {
-                label.push_str(match current_direction {
-                    SortDirection::Asc => " ↑",
-                    SortDirection::Desc => " ↓",
-                });
-            }
             let item = dropdown_menu_item(
                 &self.tokens,
                 label,
@@ -645,6 +660,7 @@ impl CatalogView {
     /// Renders the session manager as a tree-only panel inside the sidebar body.
     /// Reuses the tab's tree row renderer, context menu, and sort menu, but keeps
     /// its own virtual list state so the tab and sidebar don't fight over scroll.
+    #[cfg(not(target_family = "wasm"))]
     pub(super) fn render_session_manager_sidebar_surface(
         &mut self,
         window: &Window,
@@ -654,7 +670,6 @@ impl CatalogView {
         let has_background = self.environment.has_background;
         let items = std::mem::take(&mut self.environment.items);
         let body = self.render_session_manager_sidebar_tree(items, cx);
-        let selection_mode = self.session_manager.read(cx).selection_mode;
         let row_action_menu = self.session_manager.read(cx).row_action_menu.clone();
         let sort_menu_open = self.session_manager.read(cx).sidebar_sort_open;
         // Operation output shares the tab's status field; mirror the compact
@@ -666,9 +681,6 @@ impl CatalogView {
             .min_h_0()
             .flex()
             .flex_col()
-            .when(selection_mode, |surface| {
-                surface.child(self.render_session_manager_selection_bar(cx))
-            })
             .child(div().flex_1().min_h(px(0.0)).child(body))
             .when_some(status, |surface, status| {
                 surface.child(
@@ -718,93 +730,6 @@ impl CatalogView {
                     }),
             )
             .into_any_element()
-    }
-
-    /// Header strip for the explicit selection mode: what is checked, plus the
-    /// three commands that need no per-row target.
-    pub(super) fn render_session_manager_selection_bar(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let (selected, selectable) = {
-            let manager = self.session_manager.read(cx);
-            (
-                manager.selected_items.len(),
-                manager.visible_selection_targets.len(),
-            )
-        };
-        div()
-            .w_full()
-            .h(px(32.0))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .px(px(self.tokens.spacing.three))
-            .border_b_1()
-            .border_color(self.workspace_chrome_divider())
-            .bg(theme_bg(theme.bg, self.environment.has_background))
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .text_color(rgb(theme.text_muted))
-                    .child(selection_counter_label(&self.i18n, selected, selectable)),
-            )
-            .child(self.render_selection_bar_button(
-                "sessionManager.selection.select_all",
-                selectable == 0,
-                cx.listener(|this, _event, _window, cx| {
-                    this.session_manager.update(cx, |manager, cx| {
-                        manager.select_all_visible_session_items(cx);
-                    });
-                    cx.stop_propagation();
-                }),
-            ))
-            .child(self.render_selection_bar_button(
-                "sessionManager.selection.delete",
-                selected == 0,
-                cx.listener(|this, _event, _window, cx| {
-                    this.action(CatalogAction::DeleteSelected, None, cx);
-                    cx.stop_propagation();
-                }),
-            ))
-            .child(self.render_selection_bar_button(
-                "sessionManager.selection.exit",
-                false,
-                cx.listener(|this, _event, _window, cx| {
-                    this.session_manager.update(cx, |manager, cx| {
-                        manager.exit_session_selection_mode(cx);
-                    });
-                    cx.stop_propagation();
-                }),
-            ))
-            .into_any_element()
-    }
-
-    fn render_selection_bar_button(
-        &self,
-        key: &'static str,
-        disabled: bool,
-        listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Div {
-        self.workspace_toolbar_action_button(
-            self.i18n.t(key),
-            None,
-            ToolbarButtonOptions {
-                button: ButtonOptions {
-                    variant: ButtonVariant::Ghost,
-                    size: ButtonSize::Sm,
-                    radius: ButtonRadius::Sm,
-                    disabled,
-                },
-                ..ToolbarButtonOptions::default()
-            },
-            listener,
-        )
     }
 
     pub(super) fn render_session_manager_button(

@@ -1,8 +1,4 @@
 use super::super::*;
-use crate::workspace::zen_exit::HOT_ZONE_HEIGHT;
-use gpui::StatefulInteractiveElement;
-
-const ZEN_EXIT_GAP: f32 = 4.0;
 
 impl Focusable for WorkspaceApp {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -145,12 +141,24 @@ impl WorkspaceApp {
 }
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn shell_environment(&self) -> ShellEnvironment {
+        ShellEnvironment {
+            tokens: self.tokens,
+            i18n: self.i18n.clone(),
+            zen_mode: self.settings_store.settings().sidebar_ui.zen_mode,
+            chrome_locked: self.onboarding_disclaimer_locked(),
+            chrome_background: self.workspace_chrome_background(self.tokens.ui.shell_bg()),
+            divider: self.workspace_chrome_divider(),
+            left_divider: self.workspace_divider_color(self.tokens.ui.border, 0x40),
+        }
+    }
+
     pub(in crate::workspace) fn render_main_window(
         &mut self,
         window_background: &Entity<window_shell::WorkspaceWindowBackgroundEntity>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> ShellContent {
         self.advance_theme_transition(window, cx);
         let window_id = window.window_handle().window_id();
         let previous_tab = self.active_tab_id(cx);
@@ -172,13 +180,15 @@ impl WorkspaceApp {
             window.set_window_title(&SharedString::from(
                 self.i18n.t("settings_view.general.app_lock_window_title"),
             ));
-            return self.render_app_lock_screen(window, cx);
+            return ShellContent::Exclusive(self.render_app_lock_screen(window, cx));
         }
         // Confirmation snapshots are immutable frame inputs. Sampling each
         // owner once avoids repeatedly cloning typed payloads during render.
         let ai_chat_confirm_snapshot = self.ai.state.read(cx).chat_confirm_snapshot();
         let overlay_confirm_snapshot = self.overlay.read(cx).confirm_snapshot();
-        let tab_close_confirm_open = self.tab_host.read(cx).close_confirm().is_some();
+        let host = self.tab_host.read(cx);
+        let tab_close_confirm_open =
+            host.close_confirm().is_some() && host.detached_close_dialog().is_none();
         let title = self
             .active_tab(cx)
             .map(|tab| self.tab_display_title(tab))
@@ -271,14 +281,16 @@ impl WorkspaceApp {
                 (_, Some(root_pane)) => self.render_terminal_surface(root_pane, window, cx),
                 _ => {
                     let available_width = self.welcome_main_content_width(window, cx);
-                    self.render_empty_workspace(available_width, cx)
+                    let has_background = self.window_background_preferences().is_some();
+                    self.render_empty_workspace(available_width, has_background, cx)
                 }
             }
         } else if *self.tab_host.read(cx).scope() != tabs::TabScope::All {
             self.render_empty_tab_scope(cx)
         } else {
             let available_width = self.welcome_main_content_width(window, cx);
-            self.render_empty_workspace(available_width, cx)
+            let has_background = self.window_background_preferences().is_some();
+            self.render_empty_workspace(available_width, has_background, cx)
         };
         let content = if let Some((tab, _, _)) = &active_tab_projection {
             self.wrap_split_drop_region(*tab, None, content, window, cx)
@@ -290,7 +302,7 @@ impl WorkspaceApp {
             content,
             active_tab_projection
                 .as_ref()
-                .map(|(_, kind, _)| tab_background_key(kind)),
+                .and_then(|(_, kind, root_pane)| content_background_key(kind, root_pane.is_some())),
             window,
             cx,
         );
@@ -348,18 +360,21 @@ impl WorkspaceApp {
                 )
             })
         };
-        let zen_mode = self.settings_store.settings().sidebar_ui.zen_mode;
+        let environment = self.shell_environment();
+        let settings = self.settings_store.settings();
+        let zen_mode = environment.zen_mode;
+        let tabbar_visible = !zen_mode || settings.appearance.zen_mode_keep_tabbar;
         let titlebar_visible = self.window_titlebar_visible(window);
         let effective_titlebar_height = self.window_titlebar_height(window);
         let sidebar_resize_cursor_active =
-            self.sidebar_resizing || self.ai.state.read(cx).chat_ui().sidebar_resizing;
+            self.rails.left.resizing() || self.rails.right.resizing();
         let embedded_sftp_resize_cursor_active = self.embedded_sftp_sidebar_resizing;
-        let disclaimer_locked = self.onboarding_disclaimer_locked();
+        let disclaimer_locked = environment.chrome_locked;
         let read_only_selection_workspace = cx.entity();
-        self.update_main_window_tabbar_drop_bounds(window, titlebar_visible, zen_mode, cx);
+        self.update_main_window_tabbar_drop_bounds(window, titlebar_visible, tabbar_visible, cx);
 
         let mut key_context = gpui::KeyContext::new_with_defaults(cx.platform_info().os);
-        key_context.add("Workspace");
+        key_context.add(oxideterm_gpui_shell::shortcuts::WORKSPACE_CONTEXT);
         #[cfg(target_os = "macos")]
         if self
             .settings_views
@@ -368,19 +383,15 @@ impl WorkspaceApp {
             .state
             .recording_keybinding
         {
-            key_context.add("KeybindingRecording");
+            key_context.add(oxideterm_gpui_shell::shortcuts::RECORDING_CONTEXT);
         }
         if self.active_window_modal_owner(cx).is_some() && !self.ide_modal_owns_input(cx) {
             // IDE dialogs register this context on their independently observed window layer.
             key_context.add(oxideterm_gpui_ui::modal::MODAL_KEY_CONTEXT);
         }
 
-        div()
+        let root = div()
             .id("workspace-root")
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
             .bg(workspace_background(
                 &self.tokens,
                 vibrancy_mode,
@@ -438,21 +449,6 @@ impl WorkspaceApp {
                 }
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape"
-                    && this.cancel_file_manager_bookmarks_resize(
-                        window.window_handle().window_id(),
-                        cx,
-                    )
-                {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    return;
-                }
-                if event.keystroke.key == "escape" && this.cancel_tab_merge_drag(cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    return;
-                }
                 let page = this.active_content_tab_id(cx);
                 let kind = page
                     .and_then(|id| this.tab_by_id(id, cx))
@@ -473,6 +469,21 @@ impl WorkspaceApp {
                 }
                 if this.active_window_modal_owner(cx).is_some() {
                     // Yield only to the modal's own input or editor, never background routing.
+                    return;
+                }
+                if event.keystroke.key == "escape"
+                    && this.cancel_file_manager_bookmarks_resize(
+                        window.window_handle().window_id(),
+                        cx,
+                    )
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                if event.keystroke.key == "escape" && this.cancel_tab_merge_drag(cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
                     return;
                 }
                 if this.audit.read(cx).owns_keyboard(window) {
@@ -555,6 +566,9 @@ impl WorkspaceApp {
                 } else if this.handle_host_docker_search_key(event, cx) {
                     window.prevent_default();
                     cx.stop_propagation();
+                } else if this.handle_host_container_search_key(event, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
                 } else if this.handle_host_service_search_key(event, cx) {
                     window.prevent_default();
                     cx.stop_propagation();
@@ -571,6 +585,9 @@ impl WorkspaceApp {
                     window.prevent_default();
                     cx.stop_propagation();
                 } else if this.handle_host_filesystem_search_key(event, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                } else if this.handle_host_redis_key(event, cx) {
                     window.prevent_default();
                     cx.stop_propagation();
                 } else if this.handle_host_package_search_key(event, cx) {
@@ -620,13 +637,6 @@ impl WorkspaceApp {
                     window.prevent_default();
                     cx.stop_propagation();
                 } else if this.handle_ai_inline_panel_key(event, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.sftp_presentation_request.is_some() {
-                    if event.keystroke.key.eq_ignore_ascii_case("escape") {
-                        this.sftp_presentation_request = None;
-                        cx.notify();
-                    }
                     window.prevent_default();
                     cx.stop_propagation();
                 } else if this.handle_transient_workspace_overlay_escape(event, window, cx) {
@@ -707,7 +717,11 @@ impl WorkspaceApp {
                 } else if this
                     .active_content_tab(cx)
                     .is_some_and(|tab| tab.kind == TabKind::Forwards)
-                    && this.forwarding.read(cx).current_page(cx).is_some_and(|page| page.focused_input().is_some())
+                    && this
+                        .forwarding
+                        .read(cx)
+                        .current_page(cx)
+                        .is_some_and(|page| page.focused_input().is_some())
                 {
                     let _ = this.handle_forwards_key(event, cx);
                     window.prevent_default();
@@ -742,7 +756,11 @@ impl WorkspaceApp {
                         .read(cx)
                         .settings_entity_focused_input()
                         .is_some()
-                    || this.knowledge_page(cx).read(cx).focused_settings_input().is_some()
+                    || this
+                        .knowledge_page(cx)
+                        .read(cx)
+                        .focused_settings_input()
+                        .is_some()
                 {
                     let _ = this.handle_settings_input_key(event, cx);
                     window.prevent_default();
@@ -769,18 +787,15 @@ impl WorkspaceApp {
                 },
             ))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                this.update_sidebar_resize(event, window, cx);
+                this.update_rail_resize(event, window, cx);
                 this.update_file_manager_bookmarks_resize(event, window, cx);
                 this.update_embedded_sftp_sidebar_resize(event, window, cx);
-                this.update_ai_sidebar_resize(event, window, cx);
                 this.update_sftp_resize(event, window, cx);
                 this.update_terminal_command_sender_resize(event, window, cx);
                 this.update_terminal_quick_commands_resize(event, cx);
                 this.update_split_drag(event, window, cx);
                 this.update_settings_slider_drag(event, cx);
                 this.update_terminal_cast_seek_drag(event, cx);
-                // Continue scrollbar dragging after the pointer leaves its thin hit target.
-                this.update_tabbar_scrollbar_drag(event, window, cx);
                 if this.read_only_selection_drag_active() && !event.dragging() {
                     // A platform capture loss can omit the matching mouse-up. The
                     // next buttonless move must release the logical text drag so
@@ -794,7 +809,6 @@ impl WorkspaceApp {
                     cx.stop_propagation();
                 }
                 this.update_sftp_drag_capture(event.position, cx);
-                this.update_tab_drag(event, window, cx);
                 if let Some(drag) = this.detached_tab_return_drag {
                     this.update_detached_tab_return_drag(drag.tab_id, event, window, cx);
                 }
@@ -839,8 +853,7 @@ impl WorkspaceApp {
                         // The hit-tested capture listener below cannot receive a
                         // sidebar release outside the workspace root.
                         if !hitbox.is_hovered(window) {
-                            this.finish_sidebar_resize(cx);
-                            this.finish_ai_sidebar_resize(cx);
+                            this.finish_rail_resize(cx);
                         }
                         if this.read_only_selection_drag_active() {
                             // This listener deliberately ignores hit testing: a
@@ -1129,94 +1142,36 @@ impl WorkspaceApp {
                 .on_action(cx.listener(|this, _: &GoToTab9, window, cx| {
                     this.go_to_tab(8, window, cx);
                 }))
-            })
-            .when_some(window_background_layer, |root, background| {
-                // Window scope paints exactly one absolute image behind all persistent chrome.
-                root.child(background)
-            })
-            .when(titlebar_visible, |root| {
-                root.child(self.render_title_bar(window, cx))
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_row()
-                    .overflow_hidden()
-                    .when(!zen_mode, |layout| {
-                        let activity = self.render_activity_bar(cx);
-                        layout.child(self.lock_workspace_chrome_when_onboarding_locked(
-                            activity,
-                            disclaimer_locked,
-                        ))
-                    })
-                    .when(!zen_mode && self.sidebar_rendered, |layout| {
-                        let sidebar = self.render_animated_sidebar_region(window, cx);
-                        layout.child(self.lock_workspace_chrome_when_onboarding_locked(
-                            sidebar,
-                            disclaimer_locked,
-                        ))
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .min_w(px(self.tokens.metrics.min_main_width))
-                            .overflow_hidden()
-                            .when(!zen_mode, |main| {
-                                main.child(self.render_tab_bar(window, cx))
-                            })
-                            .child(
-                                div().flex_1().relative().overflow_hidden().child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .right_0()
-                                        .bottom_0()
-                                        .child(content),
-                                ),
-                            ),
-                    )
-                    .when(!zen_mode && self.context_sidebar_rendered, |layout| {
-                        // Keep the right sidebar as one root child. Splitting
-                        // the gutter and content here makes resize hit-testing
-                        // easy to regress on scroll-heavy Host Tools pages.
-                        let sidebar = self.render_animated_context_sidebar_frame(cx);
-                        layout.child(self.lock_workspace_chrome_when_onboarding_locked(
-                            sidebar,
-                            disclaimer_locked,
-                        ))
-                    })
-                    .when(!zen_mode, |layout| {
-                        layout.child(self.lock_workspace_chrome_when_onboarding_locked(
-                            self.render_context_activity_bar(window, cx),
-                            disclaimer_locked,
-                        ))
-                    }),
-            )
-            .when(!zen_mode && !self.sidebar_collapsed && !disclaimer_locked, |root| {
-                root.child(self.render_left_sidebar_resize_hotzone(effective_titlebar_height, cx))
-            })
-            .when(!zen_mode && self.context_sidebar_visible() && !disclaimer_locked, |root| {
-                root.child(
-                    self.render_context_right_sidebar_resize_hotzone(effective_titlebar_height, cx),
-                )
-            })
-            .when(sidebar_resize_cursor_active, |root| {
-                root.child(
-                    canvas(
-                        |_, _, _| (),
-                        |_, _, window, _| {
-                            // A window-level override keeps the resize cursor active above
-                            // blocking terminal and virtual-list hitboxes.
-                            window.set_window_cursor_style(CursorStyle::ResizeColumn);
-                        },
-                    )
-                    .absolute(),
-                )
-            })
+            });
+        let title_row = titlebar_visible.then(|| self.render_title_bar(window, cx));
+        let left_rail = (!zen_mode).then(|| self.render_activity_bar(&environment, cx));
+        let left_body = (!zen_mode && self.rails.left.mounted())
+            .then(|| self.render_sidebar_region(window, cx));
+        let left_panel = self.rails.left.present(
+            left_body,
+            !self.rails.left.collapsed(),
+            &environment,
+            effective_titlebar_height,
+            cx,
+        );
+        let tab_bar = tabbar_visible.then(|| self.main_window_tabs.clone().into_any_element());
+        let right_body = (!zen_mode && self.rails.right.mounted())
+            .then(|| self.render_context_right_sidebar_frame(cx));
+        let right_visible = self.context_sidebar_visible();
+        let right_panel = self.rails.right.present(
+            right_body,
+            right_visible,
+            &environment,
+            effective_titlebar_height,
+            cx,
+        );
+        let right_rail =
+            (!zen_mode).then(|| self.render_context_activity_bar(window, &environment, cx));
+        use super::modal_owner::DesktopPortal;
+        let frame = ShellFrameSlots {
+            root, environment, background: window_background_layer, title_row, left_rail, left_panel,
+            tab_bar, center: content, right_panel, right_rail, overlays: Default::default(),
+        }
             .when(embedded_sftp_resize_cursor_active, |root| {
                 root.child(
                     canvas(
@@ -1230,11 +1185,13 @@ impl WorkspaceApp {
                     .absolute(),
                 )
             })
-            .when(zen_mode, |root| {
+            .when(zen_mode && !tabbar_visible, |root| {
                 let top = window_shell::client_window_top_resize_inset(window);
-                root.child(self.render_zen_exit_hot_zone(top, cx))
+                root.child(self.zen_exit.hot_zone(top, cx))
                     .when(self.zen_exit.visible(), |root| {
-                        root.child(self.render_zen_exit_affordance(top, cx))
+                        let shortcut = tabs::effective_shortcut_label("app.zenMode", &self.settings_store.settings().keybindings.overrides).unwrap_or_default();
+                        let pill = self.zen_exit.pill(top, &root.environment, shortcut, cx);
+                        root.child(pill)
                     })
             })
             .when(
@@ -1247,38 +1204,52 @@ impl WorkspaceApp {
             .when_some(self.render_session_sort_menu(cx), |root, menu| {
                 root.child(menu)
             })
+            .when_some(
+                self.render_active_session_selection_menu(window, cx),
+                |root, menu| root.child(menu),
+            )
             .when_some(self.render_context_tools_menu(window, cx), |root, menu| {
                 root.child(menu)
             })
+            .at(DesktopPortal::ConnectionForm as u16)
             .child(self.connections.form_body())
             .when_some(
                 self.render_plugin_connection_form(window, cx),
                 |root, form| root.child(form),
             )
+            .at(DesktopPortal::SftpPresentation as u16)
             .when_some(self.render_sftp_presentation_dialog(cx), |root, dialog| {
                 root.child(dialog)
             })
+            .at(DesktopPortal::Launcher as u16)
             .when(self.local_shell_launcher_open, |root| {
                 root.child(self.render_local_shell_launcher(window, cx))
             })
+            .at(DesktopPortal::FormDialogs as u16)
             .child(self.connections.form_overlays())
             .child(self.connections.batch_menus())
+            .at(DesktopPortal::HostKeyChallenge as u16)
             .child(self.connections.authentication())
+            .at(DesktopPortal::AiEnable as u16)
             .child(self.settings_views.ai_confirm.clone())
+            .at(DesktopPortal::AiSafety as u16)
             .when(
                 self.ai.state.read(cx).chat_ui().safety_confirm_open,
                 |root| root.child(self.ai_sidebar_layer(oxideterm_gpui_ai::sidebar::transcript::AiSidebarLayerKind::SafetyConfirm)),
             )
+            .at(DesktopPortal::AiSummarize as u16)
             .when(
                 self.ai.state.read(cx).chat_ui().summarize_confirm_open,
                 |root| root.child(self.ai_sidebar_layer(oxideterm_gpui_ai::sidebar::transcript::AiSidebarLayerKind::SummaryConfirm)),
             )
+            .at(DesktopPortal::AiClearAll as u16)
             .when(
                 ai_chat_confirm_snapshot.as_ref().is_some_and(|snapshot| {
                     matches!(&snapshot.kind, ai_state::AiChatConfirmKind::ClearAll)
                 }),
                 |root| root.child(self.ai_sidebar_layer(oxideterm_gpui_ai::sidebar::transcript::AiSidebarLayerKind::ClearAllConfirm)),
             )
+            .at(DesktopPortal::AiDeleteMessage as u16)
             .when(
                 ai_chat_confirm_snapshot.as_ref().is_some_and(|snapshot| {
                     matches!(
@@ -1288,6 +1259,7 @@ impl WorkspaceApp {
                 }),
                 |root| root.child(self.ai_sidebar_layer(oxideterm_gpui_ai::sidebar::transcript::AiSidebarLayerKind::DeleteMessageConfirm)),
             )
+            .at(DesktopPortal::SettingsReset as u16)
             .when(
                 overlay_confirm_snapshot.as_ref().is_some_and(|snapshot| {
                     matches!(
@@ -1298,20 +1270,25 @@ impl WorkspaceApp {
                 }),
                 |root| root.child(self.render_settings_reset_confirm_dialog(cx)),
             )
+            .at(DesktopPortal::SettingsDataDirectory as u16)
             .when_some(
                 self.settings_views.window_chrome.read(cx).state.data_directory
                     .and_then(|_| self.render_settings_data_directory_confirm_dialog(cx)),
                 |root, dialog| root.child(dialog),
             )
+            .at(DesktopPortal::RemoteShellIntegration as u16)
             .when_some(
                 self.render_remote_shell_integration_confirm(cx),
                 |root, dialog| root.child(dialog),
             )
+            .at(DesktopPortal::TerminalTriggerQuickCommand as u16)
             .when_some(
                 self.render_terminal_trigger_quick_command_confirm(cx),
                 |root, dialog| root.child(dialog),
             )
+            .at(DesktopPortal::CloudSync as u16)
             .child(self.cloud_sync_confirm.clone())
+            .at(DesktopPortal::NodeDisconnect as u16)
             .when(
                 matches!(
                     overlay_confirm_snapshot
@@ -1321,74 +1298,94 @@ impl WorkspaceApp {
                 ),
                 |root| root.child(self.render_node_disconnect_confirm_dialog(cx)),
             )
-            .when(
-                matches!(
-                    overlay_confirm_snapshot
-                        .as_ref()
-                        .map(|snapshot| &snapshot.kind),
-                    Some(WorkspaceOverlayConfirmKind::RemoveSessionNodes { .. })
-                ),
-                |root| root.child(self.render_remove_session_nodes_confirm_dialog(cx)),
-            )
+            .at(DesktopPortal::TabClose as u16)
             .when(tab_close_confirm_open, |root| {
                 root.child(self.render_tab_close_confirm_dialog(cx))
             })
+            .at(DesktopPortal::HostProcessConfirm as u16)
             .when_some(
                 self.render_host_process_confirm_dialog(cx),
                 |root, dialog| root.child(dialog),
             )
+            .at(DesktopPortal::HostPackageConfirm as u16)
             .when_some(
                 self.render_host_package_confirm_dialog(cx),
                 |root, dialog| root.child(dialog),
             )
+            .at(DesktopPortal::HostDockerConfirm as u16)
             .when_some(
                 self.render_host_docker_confirm_dialog(cx),
                 |root, dialog| root.child(dialog),
             )
+            .at(DesktopPortal::HostDockerLogs as u16)
             .when_some(self.render_host_docker_logs_dialog(cx), |root, dialog| {
                 root.child(dialog)
             })
+            .at(DesktopPortal::HostContainerConfirm as u16)
+            .when_some(
+                self.render_host_container_confirm_dialog(cx),
+                |root, dialog| root.child(dialog),
+            )
+            .at(DesktopPortal::HostContainerText as u16)
+            .when(oxideterm_gpui_host_tools::HostToolsDialogs::visible(self.host_tools.read(cx)), |root| {
+                let focus = self.standard_confirm_focus();
+                self.host_tool_dialogs.update(cx, |view,_| view.sync_window(self.tokens, &self.i18n, settings_mono_font_family(self.settings_store.settings()), focus));
+                root.child(self.host_tool_dialogs.clone())
+            })
+            .at(DesktopPortal::HostServiceConfirm as u16)
             .when_some(
                 self.render_host_service_confirm_dialog(cx),
                 |root, dialog| root.child(dialog),
             )
+            .at(DesktopPortal::HostServiceLogs as u16)
             .when_some(self.render_host_service_logs_dialog(cx), |root, dialog| {
                 root.child(dialog)
             })
+            .at(DesktopPortal::HostTmuxConfirm as u16)
             .when_some(self.render_host_tmux_confirm_dialog(cx), |root, dialog| {
                 root.child(dialog)
             })
+            .at(DesktopPortal::HostTmuxInput as u16)
             .when_some(self.render_host_tmux_input_dialog(cx), |root, dialog| {
                 root.child(dialog)
             })
+            .at(DesktopPortal::HostMuxConfirm as u16)
             .when_some(self.render_host_mux_confirm_dialog(cx), |root, dialog| {
                 root.child(dialog)
             })
+            .at(DesktopPortal::HostMuxInput as u16)
             .when_some(self.render_host_mux_input_dialog(cx), |root, dialog| {
                 root.child(dialog)
             })
+            .at(DesktopPortal::HostMuxRead as u16)
             .when_some(self.render_host_mux_read_dialog(cx), |root, dialog| {
                 root.child(dialog)
             })
+            .at(DesktopPortal::HostScheduleConfirm as u16)
             .when_some(
                 self.render_host_schedule_confirm_dialog(cx),
                 |root, dialog| root.child(dialog),
             )
+            .at(DesktopPortal::HostScheduleLogs as u16)
             .when_some(self.render_host_schedule_logs_dialog(cx), |root, dialog| {
                 root.child(dialog)
             })
+            .at(DesktopPortal::NativePluginConfirm as u16)
             .when_some(
                 self.render_native_plugin_confirm_dialog(cx),
                 |root, dialog| root.child(dialog),
             )
             // Tab renaming is a main-window portal and never remounts the terminal tab.
+            .at(DesktopPortal::TabRename as u16)
             .when_some(self.render_tab_rename_dialog(cx), |root, dialog| {
                 root.child(dialog)
             })
+            .at(DesktopPortal::ArchiveCommand as u16)
             .when_some(self.render_archive_command(window, cx), |root, dialog| {
                 root.child(dialog)
             })
             // Tab-owned dialogs are portaled here so their backdrops cover all window chrome.
+            .at(DesktopPortal::ActiveTabWindowModal as u16)
             .children(active_tab_window_modals)
             .children(sidebar_sftp_modal)
             .children(sidebar_session_manager_modals)
@@ -1428,17 +1425,17 @@ impl WorkspaceApp {
             .when_some(self.render_tab_context_menu(window, cx), |root, menu| {
                 root.child(menu)
             })
-            .when_some(self.render_session_row_menu(window, cx), |root, menu| {
-                root.child(menu)
-            })
+            .at(DesktopPortal::TerminalCastPlayer as u16)
             .when_some(self.render_terminal_cast_player(cx), |root, player| {
                 root.child(player)
             })
+            .at(DesktopPortal::ThemeEditor as u16)
             .when(self.settings_views.window_chrome.read(cx).state.theme_editor.is_some(), |root| {
                 // Theme editing is a workspace modal, not a settings-pane overlay.
                 // Mount it here so the backdrop covers every persistent chrome region.
                 root.child(self.settings_views.theme_editor_dialog.clone())
             })
+            .at(DesktopPortal::SettingsSshConfigImport as u16)
             .when_some(
                 self.settings_views.window_chrome.read(cx).state.ssh_import
                     .and_then(|_| self.render_settings_ssh_config_import_dialog(cx)),
@@ -1448,23 +1445,28 @@ impl WorkspaceApp {
                     root.child(modal)
                 },
             )
+            .at(DesktopPortal::TerminalCommandSpecsEditor as u16)
             .when(self.settings_views.window_chrome.read(cx).state.command_specs, |root| {
                 // Structured command specs use the same workspace-wide modal
                 // ownership so the settings list never contains a nested editor.
                 root.child(self.settings_views.command_specs_dialog.clone())
             })
+            .at(DesktopPortal::TerminalTriggerEditor as u16)
             .when(self.settings_views.window_chrome.read(cx).state.terminal_trigger_editor, |root| {
                 root.child(self.settings_views.terminal_trigger_editor.clone())
             })
+            .at(DesktopPortal::SemanticSchemeEditor as u16)
             .when({
                 let settings = &self.settings_views.window_chrome.read(cx).state;
                 settings.semantic_scheme_editor || settings.highlight_rule_editor_index.is_some()
             }, |root| root.child(self.settings_views.highlight_editor.clone()))
+            .at(DesktopPortal::PublicMcpClientEditor as u16)
             .when_some(
                 self.settings_views.window_chrome.read(cx).state.public_mcp_client.is_some()
                     .then(|| self.render_public_mcp_client_editor_modal(cx)).flatten(),
                 |root, modal| root.child(modal),
             )
+            .at(DesktopPortal::QuickCommandsManager as u16)
             .when(
                 self.terminal.read(cx).quick_commands.manager_open(),
                 |root| {
@@ -1473,15 +1475,21 @@ impl WorkspaceApp {
                     root.child(self.render_quick_commands_manager_modal(cx))
                 },
             )
+            .at(DesktopPortal::AiTextEditor as u16)
             .child(self.settings_views.ai_text_editor.clone())
+            .at(DesktopPortal::OxideImport as u16)
             .child(self.connections.oxide_dialogs())
+            .at(DesktopPortal::BatchAdd as u16)
             .child(self.connections.batch_dialog())
+            .at(DesktopPortal::CommandPalette as u16)
             .when(self.command_palette.read(cx).is_open(), |root| {
-                root.child(self.render_command_palette(window, cx))
+                root.child(self.palette_surface.clone())
             })
+            .at(DesktopPortal::VersionMigration as u16)
             .when(self.version_migration.open, |root| {
                 root.child(self.render_version_migration_modal(window, cx))
             })
+            .at(DesktopPortal::LegalNotice as u16)
             .when(
                 overlay_confirm_snapshot.as_ref().is_some_and(|snapshot| {
                     matches!(
@@ -1492,6 +1500,7 @@ impl WorkspaceApp {
                 }),
                 |root| root.child(self.render_help_legal_notice_dialog(cx)),
             )
+            .at(DesktopPortal::NativeUpdateReleaseNotes as u16)
             .when(
                 overlay_confirm_snapshot.as_ref().is_some_and(|snapshot| {
                     matches!(
@@ -1501,12 +1510,15 @@ impl WorkspaceApp {
                 }),
                 |root| root.child(self.render_native_update_release_notes_dialog(cx)),
             )
+            .at(DesktopPortal::Shortcuts as u16)
             .when(self.shortcuts_modal.open, |root| {
                 root.child(self.render_shortcuts_modal(cx))
             })
+            .at(DesktopPortal::AppLockDialog as u16)
             .when_some(self.render_app_lock_dialog(cx), |root, dialog| {
                 root.child(dialog)
             })
+            .at(DesktopPortal::MermaidZoom as u16)
             .when(self.mermaid_zoom.is_some(), |root| {
                 root.child(self.render_mermaid_zoom_modal(window, cx))
             })
@@ -1519,104 +1531,18 @@ impl WorkspaceApp {
                 self.focus_handle.clone(),
                 window.window_handle().window_id(),
             ))
-            .into_any_element()
+            ;
+        ShellContent::Frame(frame)
     }
 }
 
 impl WorkspaceApp {
-    /// Zen mode keeps the bottom bar but hides every other affordance. A thin
-    /// top strip reveals the only pointer path back out; the pill carries the
-    /// current shortcut so the affordance teaches the keyboard route.
-    fn render_zen_exit_hot_zone(&self, top: Pixels, cx: &mut Context<Self>) -> AnyElement {
-        // Once revealed, keep hovering across the visual gap without capturing clicks there.
-        let height = HOT_ZONE_HEIGHT
-            + if self.zen_exit.visible() {
-                ZEN_EXIT_GAP
-            } else {
-                0.0
-            };
-        div()
-            .id("zen-exit-hot-zone")
-            .debug_selector(|| "zen-exit-hot-zone".into())
-            .absolute()
-            .top(top)
-            .left_0()
-            .right_0()
-            .h(px(height))
-            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
-                // Leaving the strip without ever reaching the pill must still
-                // retire it; a hover on either region keeps `apply_hide` from
-                // firing.
-                this.set_zen_exit_hot_zone_hovered(*hovered, cx);
-            }))
-            .into_any_element()
-    }
-
-    fn render_zen_exit_affordance(&self, top: Pixels, cx: &mut Context<Self>) -> AnyElement {
-        let tokens = &self.tokens;
-        let shortcut = crate::workspace::tabs::effective_shortcut_label(
-            "app.zenMode",
-            &self.settings_store.settings().keybindings.overrides,
-        )
-        .unwrap_or_default();
-        let label = self.i18n.t("zen_mode.exit");
-        let pill = div()
-            .id("zen-exit-affordance-pill")
-            .debug_selector(|| "zen-exit-affordance-pill".into())
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(rgb(tokens.ui.border))
-            .bg(rgba((tokens.ui.bg_elevated << 8) | 0xe6))
-            .px(px(14.0))
-            .py(px(6.0))
-            .text_size(px(13.0))
-            .line_height(px(18.0))
-            .text_color(rgb(tokens.ui.text))
-            .shadow_lg()
-            .cursor_pointer()
-            .block_mouse_except_scroll()
-            .on_click(cx.listener(|this, _, _window, cx| this.toggle_zen_mode(cx)))
-            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
-                this.set_zen_exit_pill_hovered(*hovered, cx);
-            }))
-            .child(label)
-            .when(!shortcut.is_empty(), |pill| {
-                pill.child(
-                    div()
-                        .rounded(px(tokens.radii.sm))
-                        .bg(rgba((tokens.ui.bg_hover << 8) | 0xff))
-                        .px(px(6.0))
-                        .py(px(1.0))
-                        .text_size(px(11.0))
-                        .text_color(rgb(tokens.ui.text_muted))
-                        .child(shortcut),
-                )
-            });
-        div()
-            .absolute()
-            .top(top + px(HOT_ZONE_HEIGHT + ZEN_EXIT_GAP))
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .child(oxideterm_gpui_ui::motion::fade_in(
-                tokens,
-                "zen-exit-affordance",
-                pill,
-                oxideterm_gpui_ui::motion::MotionDuration::Control,
-            ))
-            .into_any_element()
-    }
-
     pub(in crate::workspace) fn render_workspace_pointer_capture_overlay(
         &self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.main_window_tabs.drag.is_some() {
-            return self.render_tab_drag_capture(None, cx);
+        if self.rails.resizing_side().is_some() {
+            return oxideterm_gpui_shell::rail_resize_capture(cx);
         }
         let cursor = match self.browser_pointer_capture_owner(cx) {
             Some(browser_behavior::BrowserPointerCaptureOwner::TabDrag) => CursorStyle::ClosedHand,
@@ -1641,11 +1567,8 @@ impl WorkspaceApp {
             .occlude()
             .bg(rgba(0x00000000))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                this.update_tab_drag(event, window, cx);
-                this.update_sidebar_resize(event, window, cx);
                 this.update_file_manager_bookmarks_resize(event, window, cx);
                 this.update_embedded_sftp_sidebar_resize(event, window, cx);
-                this.update_ai_sidebar_resize(event, window, cx);
                 this.update_sftp_resize(event, window, cx);
                 this.update_terminal_command_sender_resize(event, window, cx);
                 this.update_terminal_quick_commands_resize(event, cx);
@@ -1671,22 +1594,19 @@ impl WorkspaceApp {
         let resized_bookmarks =
             self.finish_file_manager_bookmarks_resize(window.window_handle().window_id(), cx);
         let was_read_only_dragging = self.read_only_selection_drag_active();
-        self.finish_sidebar_resize(cx);
+        self.finish_rail_resize(cx);
         self.finish_embedded_sftp_sidebar_resize(cx);
-        self.finish_ai_sidebar_resize(cx);
         self.finish_sftp_resize(cx);
         self.finish_terminal_command_sender_resize(cx);
         self.finish_terminal_quick_commands_resize(cx);
         self.finish_split_drag(cx);
         self.finish_settings_slider_drag(cx);
         self.finish_terminal_cast_seek_drag(cx);
-        self.finish_tabbar_scrollbar_drag(cx);
         self.finish_ime_selection_drag(cx);
         self.stop_selectable_text_autoscroll();
         if let Some(drag) = self.detached_tab_return_drag {
             self.finish_detached_tab_return_drag(drag.tab_id, event, window, cx);
         }
-        self.finish_tab_drag(event, window, cx);
         let cancelled_sftp_drag = self.cancel_sftp_drag_capture(cx);
         if cancelled_sftp_drag {
             cx.notify();

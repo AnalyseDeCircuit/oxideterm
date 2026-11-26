@@ -165,14 +165,8 @@ fn send_ai_loop_delivery(
 
 const AI_TOOL_CALLS_PER_ROUND_SAFETY_LIMIT: usize = 16;
 const AI_RUNTIME_CONTEXT_MESSAGE_ID: &str = crate::RUNTIME_CONTEXT_MESSAGE_ID;
-const AI_RUNTIME_CONTEXT_POLICY_MESSAGE_ID: &str = "runtime-context-policy";
-const AI_RUNTIME_CONTEXT_INSTRUCTIONS: &str = concat!(
-    "The final application runtime context is the current observation supplied by the application, not a user request. ",
-    "Its snapshotId identifies the observation and observedAtMs is its capture time.\n",
-    "Use stable resource_ref only for durable actions such as connecting a saved connection, reading settings or knowledge, and opening an application surface.\n",
-    "Use handle_id only for the current live terminal, local shell, SFTP session, or IDE workspace.\n",
-    "A stale handle must be rediscovered; never substitute a tab, session, node, or target id.",
-);
+
+const AI_RUNTIME_CONTEXT_INSTRUCTIONS: &str = "The final application runtime context is an app-supplied observation (snapshotId, observedAtMs), not a user request; its resource_ref and handle_id values are current for this turn only.";
 
 async fn execute_ai_chat_tool_loop(
     mut config: AiChatStreamConfig,
@@ -188,6 +182,7 @@ async fn execute_ai_chat_tool_loop(
     execution: &mut Option<AgentExecution>,
 ) -> AiAgentLoopOutcome {
     if let Some(agent) = execution.as_mut().filter(|agent| agent.is_child()) {
+        config.input_usage = Default::default();
         if let Err(error) =
             configure_ai_child_model(agent, &mut config, &mut model_runtime, &services).await
         {
@@ -198,6 +193,15 @@ async fn execute_ai_chat_tool_loop(
         }
     }
     crate::scope_responses_history(history, &config);
+    if config.prompt_cache_key.is_none() && !conversation_id.is_empty() {
+        // Share the conversation+model cache key between parent and same-model
+        // children so delegated runs route to the parent's already-warm shard
+        // and hit the shared tools + static system prefix on round 0.
+        config.prompt_cache_key = Some(prompt_cache_key_for_session(
+            &conversation_id,
+            &config.model,
+        ));
+    }
     let max_rounds = config
         .tool_policy
         .max_rounds
@@ -219,11 +223,7 @@ async fn execute_ai_chat_tool_loop(
         .unwrap_or_else(|| ai_response_reserve(model_runtime.context_window));
     let transcript_lookup_prompt = ai_find_prompt_transcript_lookup_reference(&history)
         .map(ai_build_transcript_lookup_prompt_reference);
-    let available_tool_names = config
-        .tools
-        .iter()
-        .map(|tool| tool.name.clone())
-        .collect::<std::collections::HashSet<_>>();
+    let available_tool_names = allowed_tool_names_for_run(&config.tools, execution.as_ref());
     let mut transcript_lookup_prompt_injected = history
         .iter()
         .any(|message| message.id == "transcript-lookup-reference");
@@ -249,6 +249,8 @@ async fn execute_ai_chat_tool_loop(
     let mut progress_guard = crate::agent::ProgressGuard::default();
     let user_requested_json = ai_user_explicitly_requested_json(&request_text);
     let mut hard_deny_retry_count = 0usize;
+    let mut auto_classifier_cache: std::collections::HashMap<(String, String), bool> =
+        std::collections::HashMap::new();
 
     let mut awaiting_summary_round_id: Option<String> = None;
 
@@ -305,7 +307,9 @@ async fn execute_ai_chat_tool_loop(
                             }
                         }
                     }
-                    history.push(agent_chat_message(AiChatRole::System, "The shared tool-round budget is exhausted. Summarize completed work and remaining limitations from the available evidence. Do not call tools or claim that cancelled remote operations were terminated.".into()));
+                    let mut notice = agent_chat_message(AiChatRole::System, "The shared tool-round budget is exhausted. Summarize completed work and remaining limitations from the available evidence. Do not call tools or claim that cancelled remote operations were terminated.".into());
+                    notice.id = "agent-budget-exhausted".into();
+                    history.push(notice);
                     summary_only = true;
                 }
                 Err(_) => {
@@ -349,15 +353,16 @@ async fn execute_ai_chat_tool_loop(
             };
         };
         replace_ai_runtime_context_message(&mut history, runtime_context);
-        if ai_prompt_token_breakdown(
-            history,
-            &config.tools,
-            &config.provider_type,
-            response_reserve,
-        )
-        .total()
-            > model_runtime.context_window.saturating_mul(75) / 100
-        {
+        let mut provider_config = config.clone();
+        if summary_only && !provider_config.tools.is_empty() {
+            // Preserve `tools` verbatim so the summary round reuses the heated
+            // prefix cache instead of invalidating every preceding turn.
+            provider_config.tool_choice = crate::AiToolChoice::None;
+        }
+        if ai_input_needs_compaction(
+            ai_request_token_breakdown(history, &provider_config, response_reserve).prompt_tokens(),
+            model_runtime.context_window,
+        ) {
             if let Err(error) = compact_running_ai_task(
                 history,
                 &config,
@@ -419,11 +424,6 @@ async fn execute_ai_chat_tool_loop(
         } else {
             None
         };
-        let mut provider_config = config.clone();
-        if summary_only {
-            provider_config.tools.clear();
-            provider_config.tool_choice = crate::AiToolChoice::Auto;
-        }
         let _ = send_ai_diagnostic(
             &ui_tx,
             generation,
@@ -442,6 +442,10 @@ async fn execute_ai_chat_tool_loop(
             }),
         );
         let provider_history = crate::sanitize_api_messages_for_provider(history.clone());
+        let breakdown =
+            ai_request_token_breakdown(&provider_history, &provider_config, response_reserve);
+        let request_prefix =
+            AiRequestPrefix::capture(&provider_config, &provider_history, breakdown.clone());
         let _ = send_ai_prompt_usage(
             &ui_tx,
             generation,
@@ -457,12 +461,7 @@ async fn execute_ai_chat_tool_loop(
                 .clone()
                 .unwrap_or_else(|| provider_config.provider_type.clone()),
             provider_config.model.clone(),
-            ai_prompt_token_breakdown(
-                &provider_history,
-                &provider_config.tools,
-                &provider_config.provider_type,
-                response_reserve,
-            ),
+            breakdown,
             model_runtime.context_window,
         );
         let usage_request = execution
@@ -478,13 +477,23 @@ async fn execute_ai_chat_tool_loop(
         let mut call_ids = HashMap::<String, String>::new();
         let mut completed_calls = Vec::<AiToolCall>::new();
         let mut round_provider_parts = Vec::<serde_json::Value>::new();
+        let mut round_input_tokens: Option<u64> = None;
+        let mut round_output_tokens: Option<u64> = None;
+        let mut round_cache_read_tokens: Option<u64> = None;
+        let mut round_cache_write_tokens: Option<u64> = None;
 
         while let Some(event) = model_request.next_event().await {
             match event {
                 AiStreamEvent::Usage {
                     input_tokens,
                     output_tokens,
+                    cache_read_tokens,
+                    cache_write_tokens,
                 } => {
+                    round_input_tokens = input_tokens.or(round_input_tokens);
+                    round_output_tokens = output_tokens.or(round_output_tokens);
+                    round_cache_read_tokens = cache_read_tokens.or(round_cache_read_tokens);
+                    round_cache_write_tokens = cache_write_tokens.or(round_cache_write_tokens);
                     if let Some((agent, request)) = execution.as_ref().zip(usage_request) {
                         let _ = agent.runtime.record_usage(
                             &agent.run,
@@ -693,6 +702,32 @@ async fn execute_ai_chat_tool_loop(
         // request and its credentials before entering any tool interaction.
         drop(model_request);
 
+        if let Some(input) = round_input_tokens.and_then(|n| usize::try_from(n).ok()) {
+            config.input_usage.record(request_prefix, input);
+        }
+        if execution.as_ref().is_none_or(|agent| !agent.is_child())
+            && (round_input_tokens.is_some()
+                || round_cache_read_tokens.is_some()
+                || round_cache_write_tokens.is_some())
+        {
+            // Emit one consolidated Usage event per completed model round so
+            // multi-chunk reporters (Gemini, Anthropic message_start + delta)
+            // never double-count input or cached tokens in conversation stats.
+            let _ = send_ai_loop_delivery(
+                execution.is_some(),
+                &ui_tx,
+                generation,
+                &conversation_id,
+                &assistant_id,
+                AiStreamDeliveryEvent::Stream(AiStreamEvent::Usage {
+                    input_tokens: round_input_tokens,
+                    output_tokens: round_output_tokens,
+                    cache_read_tokens: round_cache_read_tokens,
+                    cache_write_tokens: round_cache_write_tokens,
+                }),
+            );
+        }
+
         if let Some(error) = stream_error {
             assistant_content = error.clone();
             let _ = send_ai_loop_delivery(
@@ -732,6 +767,11 @@ async fn execute_ai_chat_tool_loop(
             false,
         );
 
+        if summary_only {
+            // Never dispatch tool calls on a summary-only round even if a gateway
+            // ignores `tool_choice: "none"`.
+            completed_calls.clear();
+        }
         if completed_calls.is_empty() {
             if !config.tool_policy.enabled
                 && hard_deny_retry_count < AI_MAX_HARD_DENY_RETRIES
@@ -846,6 +886,8 @@ async fn execute_ai_chat_tool_loop(
             }
             let mut final_message =
                 agent_chat_message(AiChatRole::Assistant, round_content.clone());
+            final_message.thinking_content =
+                (!round_thinking.is_empty()).then(|| round_thinking.clone());
             if let Some(round) = response_round {
                 set_ai_provider_parts(
                     &mut final_message,
@@ -863,8 +905,40 @@ async fn execute_ai_chat_tool_loop(
                         part: round,
                     }),
                 );
+            } else if config.provider_type == "gemini" && !round_provider_parts.is_empty() {
+                set_ai_provider_parts(&mut final_message, "gemini", round_provider_parts.clone());
             }
             history.push(final_message);
+            if execution.as_ref().is_none_or(|agent| !agent.is_child())
+                && let Some(user_index) = history
+                    .iter()
+                    .rposition(|message| message.id == task_user_id)
+                && user_index + 1 < history.len()
+            {
+                let mut sanitized =
+                    crate::sanitize_api_messages_for_provider(history[user_index..].to_vec());
+                let user_override = if !sanitized.is_empty() {
+                    let wire_user = sanitized.remove(0);
+                    (!wire_user.content.is_empty())
+                        .then_some((task_user_id.clone(), wire_user.content))
+                } else {
+                    None
+                };
+                if !sanitized.is_empty() {
+                    let _ = send_ai_loop_delivery(
+                        execution.is_some(),
+                        &ui_tx,
+                        generation,
+                        &conversation_id,
+                        &assistant_id,
+                        AiStreamDeliveryEvent::TurnWireReplay {
+                            scope: config.input_scope(),
+                            user_override,
+                            messages: sanitized,
+                        },
+                    );
+                }
+            }
             if let Some(agent) = execution.as_mut() {
                 if !summary_only {
                     let _ = agent.runtime.refund_empty_round(&agent.run);
@@ -1113,6 +1187,7 @@ async fn execute_ai_chat_tool_loop(
                     let session = &tool_session_id;
                     let conversation = &conversation_id;
                     let assistant = &assistant_id;
+                    let request_text = request_text.as_str();
                     let dispatch = dispatch.as_ref();
                     async move {
                         execute_ai_round_call(
@@ -1125,6 +1200,8 @@ async fn execute_ai_chat_tool_loop(
                             session,
                             conversation,
                             assistant,
+                            request_text,
+                            None,
                             &mut None,
                             false,
                             dispatch,
@@ -1147,6 +1224,8 @@ async fn execute_ai_chat_tool_loop(
                         &tool_session_id,
                         &conversation_id,
                         &assistant_id,
+                        &request_text,
+                        Some(&mut auto_classifier_cache),
                         execution,
                         true,
                         dispatch.as_ref(),
@@ -1283,15 +1362,12 @@ async fn execute_ai_chat_tool_loop(
             };
         }
         let budget_history = crate::sanitize_api_messages_for_provider(history.clone());
-        let prompt_breakdown = ai_prompt_token_breakdown(
-            &budget_history,
-            &config.tools,
-            &config.provider_type,
-            response_reserve,
-        );
+        let prompt_breakdown =
+            ai_request_token_breakdown(&budget_history, &config, response_reserve);
         let system_budget = prompt_breakdown
             .system_instructions
-            .saturating_add(prompt_breakdown.tool_definitions);
+            .saturating_add(prompt_breakdown.tool_definitions)
+            .min(prompt_breakdown.prompt_tokens());
         let regular_messages = history
             .iter()
             .filter(|message| message.role != AiChatRole::System)
@@ -1301,13 +1377,20 @@ async fn execute_ai_chat_tool_loop(
             context_window: model_runtime.context_window,
             response_reserve,
             system_budget,
-            history_tokens: prompt_breakdown.history_tokens(),
+            history_tokens: prompt_breakdown
+                .prompt_tokens()
+                .saturating_sub(system_budget),
             trimmable_history_tokens: None,
             summary_eligible_tokens: Some(summary_eligible_tokens),
             can_summarize: summary_eligible_tokens > 0,
             can_lookup_transcript: transcript_lookup_prompt.is_some(),
             in_tool_loop: true,
-            auto_compact_threshold: None,
+            auto_compact_threshold: Some(ai_to_usable_budget_threshold(
+                AI_COMPACTION_TRIGGER_THRESHOLD,
+                model_runtime.context_window,
+                system_budget,
+                response_reserve,
+            )),
             transcript_lookup_threshold: None,
             tool_loop_stop_threshold: Some(ai_to_usable_budget_threshold(
                 0.9,
@@ -1405,17 +1488,109 @@ async fn request_ai_runtime_context(
     receiver.await.ok().flatten()
 }
 
+fn allowed_tool_names_for_run(
+    tools: &[crate::AiToolDefinition],
+    execution: Option<&AgentExecution>,
+) -> std::collections::HashSet<String> {
+    // Parent and child runs intentionally share the exact same wire tool schema
+    // so delegated children hit the parent's provider KV cache on round 0;
+    // enforce role and delegation boundaries here before argument parsing.
+    if let Some(agent) = execution.filter(|agent| agent.is_child()) {
+        let scope_tools = agent
+            .runtime
+            .snapshot(&agent.run)
+            .map(|snapshot| snapshot.scope.tools)
+            .unwrap_or_default();
+        return tools
+            .iter()
+            .filter(|tool| {
+                scope_tools.contains(&tool.name)
+                    || crate::agent::CHILD_AGENT_TOOLS.contains(&tool.name.as_str())
+            })
+            .map(|tool| tool.name.clone())
+            .collect();
+    }
+    tools
+        .iter()
+        .filter(|tool| !crate::agent::CHILD_AGENT_TOOLS.contains(&tool.name.as_str()))
+        .map(|tool| tool.name.clone())
+        .collect()
+}
+
+fn prompt_cache_key_for_session(conversation_id: &str, model: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    for part in [conversation_id, model] {
+        hasher.update(part.as_bytes());
+        hasher.update([0]);
+    }
+    let digest = hasher.finalize();
+    let mut key = String::from("oxideterm-");
+    for byte in &digest[..16] {
+        use std::fmt::Write;
+        let _ = write!(&mut key, "{byte:02x}");
+    }
+    key
+}
+
+fn runtime_context_semantically_equal(left: &str, right: &str) -> bool {
+    if left == right {
+        return true;
+    }
+    let (Ok(left_json), Ok(right_json)) = (
+        serde_json::from_str::<serde_json::Value>(left),
+        serde_json::from_str::<serde_json::Value>(right),
+    ) else {
+        return false;
+    };
+    let (Some(left_ctx), Some(right_ctx)) = (
+        left_json
+            .get("runtimeContext")
+            .and_then(serde_json::Value::as_object),
+        right_json
+            .get("runtimeContext")
+            .and_then(serde_json::Value::as_object),
+    ) else {
+        return left_json == right_json;
+    };
+    // Ignore per-round snapshotId and observedAtMs so unchanged handles do not
+    // append redundant observations or bust the tool-loop KV cache. Also ignore
+    // registryEpoch when neither snapshot holds live handles.
+    let same_core = ["protocolVersion", "stableResources", "liveHandles"]
+        .into_iter()
+        .all(|field| left_ctx.get(field) == right_ctx.get(field));
+    if !same_core {
+        return false;
+    }
+    let has_live_handles = right_ctx
+        .get("liveHandles")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|handles| !handles.is_empty());
+    !has_live_handles || left_ctx.get("registryEpoch") == right_ctx.get("registryEpoch")
+}
+
 fn replace_ai_runtime_context_message(history: &mut Vec<AiChatMessage>, content: String) {
     if !history
         .iter()
-        .any(|message| message.id == AI_RUNTIME_CONTEXT_POLICY_MESSAGE_ID)
+        .any(|message| message.id == RUNTIME_CONTEXT_POLICY_MESSAGE_ID)
     {
         let mut policy = agent_chat_message(
             AiChatRole::System,
             AI_RUNTIME_CONTEXT_INSTRUCTIONS.to_string(),
         );
-        policy.id = AI_RUNTIME_CONTEXT_POLICY_MESSAGE_ID.to_string();
+        policy.id = RUNTIME_CONTEXT_POLICY_MESSAGE_ID.to_string();
         history.insert(0, policy);
+    }
+    // Keep prior runtime-context observations in place (append-only) and skip
+    // unchanged observations: deleting an earlier runtime-context message shifts
+    // the wire prefix between Round k and Round k+1 and invalidates KV cache.
+    if history
+        .iter()
+        .rev()
+        .find(|entry| entry.id == AI_RUNTIME_CONTEXT_MESSAGE_ID)
+        .is_some_and(|previous| runtime_context_semantically_equal(&previous.content, &content))
+    {
+        return;
     }
     let message = AiChatMessage {
         id: AI_RUNTIME_CONTEXT_MESSAGE_ID.to_string(),
@@ -1435,9 +1610,6 @@ fn replace_ai_runtime_context_message(history: &mut Vec<AiChatMessage>, content:
         branches: None,
         suggestions: Vec::new(),
     };
-    // Keep one fresh observation after the completed tool round. Retaining its
-    // internal system role keeps it out of persisted user turns and task selection.
-    history.retain(|entry| entry.id != AI_RUNTIME_CONTEXT_MESSAGE_ID);
     history.push(message);
 }
 

@@ -1,7 +1,7 @@
 use oxideterm_ai::{
     AiChatStreamConfig, AiExecutionBackend, AiImageInput, AiPolicySafetyMode, AiToolUsePolicy,
     active_model_selection, active_provider_view,
-    chat_tools::ai_stream_tool_definitions,
+    chat_tools::ai_stream_tool_definitions_with,
     provider_views as ai_provider_views,
     stream_state::{
         AI_COMPACTION_DEFAULT_CONTEXT_WINDOW, AI_SUGGESTIONS_INSTRUCTION, DEFAULT_AI_SYSTEM_PROMPT,
@@ -103,6 +103,7 @@ impl AiWorkspaceEntity {
 
     pub fn resolve_ai_stream_config(
         &self,
+        agents_enabled: bool,
         settings: &AiSettings,
         i18n: &I18n,
         allow_web: bool,
@@ -131,12 +132,12 @@ impl AiWorkspaceEntity {
                 })
                 .unwrap_or_else(|| self.picker_acp_fallback_for_id(settings, &acp_agent_id, i18n));
             let (memory_context, memory_entry_ids) = scope.read(settings, None, &model_label);
-            let tools = ai_stream_tool_definitions(
+            let tools = ai_stream_tool_definitions_with(
                 tool_policy.enabled,
                 settings.skills.enabled,
                 allow_web,
                 &tool_policy,
-                self.mcp_registry(),
+                || self.host_bridge().mcp.tool_definitions(),
             );
             return Ok(AiChatStreamConfig {
                 api_protocol: oxideterm_ai::AiApiProtocol::default(),
@@ -155,12 +156,15 @@ impl AiWorkspaceEntity {
                 reasoning_effort: None,
                 safety_mode: match self.active_conversation_safety_mode() {
                     AiSafetyMode::Bypass => AiPolicySafetyMode::Bypass,
+                    AiSafetyMode::Auto => AiPolicySafetyMode::Auto,
                     AiSafetyMode::ReadOnly => AiPolicySafetyMode::ReadOnly,
                     AiSafetyMode::Default => AiPolicySafetyMode::Default,
                 },
                 profile_id: active_profile_id,
                 memory_context,
                 memory_entry_ids,
+                input_usage: Default::default(),
+                prompt_cache_key: None,
                 tool_policy,
                 tools,
                 tool_choice: oxideterm_ai::AiToolChoice::Auto,
@@ -195,13 +199,29 @@ impl AiWorkspaceEntity {
         )
         .as_str()
         .to_string();
-        let tools = ai_stream_tool_definitions(
+        let mut tools = ai_stream_tool_definitions_with(
             tool_policy.enabled,
             settings.skills.enabled,
             allow_web,
             &tool_policy,
-            self.mcp_registry(),
+            || self.host_bridge().mcp.tool_definitions(),
         );
+        if tool_policy.enabled {
+            tools.extend(
+                oxideterm_ai::agent::agent_tool_definitions(false)
+                    .into_iter()
+                    .filter(|tool| {
+                        (agents_enabled || tool.name == "ask_user")
+                            && !tool_policy.disabled_tools.contains(&tool.name)
+                    }),
+            );
+            if agents_enabled {
+                // Include child coordination schemas in the shared tool array so
+                // parent and delegated children emit byte-identical tool prefixes
+                // for provider KV caching; parent calls are rejected by the loop.
+                tools.extend(oxideterm_ai::agent::agent_tool_definitions(true));
+            }
+        }
         let image_input =
             Self::ai_image_model_setting(settings, &provider.id, &provider.base_url, &model);
         let omit_history_images = self.ai_image_text_only(&provider.id, &provider.base_url, &model)
@@ -224,12 +244,20 @@ impl AiWorkspaceEntity {
             reasoning_effort: Some(reasoning_effort),
             safety_mode: match self.active_conversation_safety_mode() {
                 AiSafetyMode::Bypass => AiPolicySafetyMode::Bypass,
+                AiSafetyMode::Auto => AiPolicySafetyMode::Auto,
                 AiSafetyMode::ReadOnly => AiPolicySafetyMode::ReadOnly,
                 AiSafetyMode::Default => AiPolicySafetyMode::Default,
             },
             profile_id: active_profile_id,
             memory_context,
             memory_entry_ids,
+            input_usage: self
+                .conversation_state()
+                .active_conversation_id
+                .as_deref()
+                .map(|id| self.input_usage_for(id))
+                .unwrap_or_default(),
+            prompt_cache_key: None,
             tool_policy,
             tools,
             tool_choice: oxideterm_ai::AiToolChoice::Auto,
@@ -302,12 +330,15 @@ impl AiWorkspaceEntity {
             reasoning_effort: Some(reasoning_effort),
             safety_mode: match self.active_conversation_safety_mode() {
                 AiSafetyMode::Bypass => AiPolicySafetyMode::Bypass,
+                AiSafetyMode::Auto => AiPolicySafetyMode::Auto,
                 AiSafetyMode::ReadOnly => AiPolicySafetyMode::ReadOnly,
                 AiSafetyMode::Default => AiPolicySafetyMode::Default,
             },
             profile_id: None,
             memory_context: None,
             memory_entry_ids: Vec::new(),
+            input_usage: Default::default(),
+            prompt_cache_key: None,
             tool_policy: AiToolUsePolicy::default(),
             tools: Vec::new(),
             tool_choice: oxideterm_ai::AiToolChoice::Auto,
@@ -318,8 +349,6 @@ impl AiWorkspaceEntity {
 pub fn build_ai_base_system_prompt(
     settings: &AiSettings,
     config: &AiChatStreamConfig,
-    rag_system_prompt: Option<&str>,
-    task_system_prompt: Option<&str>,
     skill_catalog_prompt: Option<String>,
 ) -> String {
     let providers = ai_provider_views(&settings.providers);
@@ -328,7 +357,8 @@ pub fn build_ai_base_system_prompt(
         .map(|provider| provider.name.as_str())
         .filter(|label| !label.trim().is_empty())
         .unwrap_or(config.provider_type.as_str());
-    // This is the final provider boundary for custom, RAG, and runtime context.
+    // Order sections from most static to least static so provider KV/prefix
+    // caches remain valid across turns even when memory or per-turn state shifts.
     let mut prompt = oxideterm_ai::sanitize_for_ai(settings.custom_system_prompt.trim());
     if prompt.is_empty() {
         prompt = DEFAULT_AI_SYSTEM_PROMPT.to_string();
@@ -341,35 +371,13 @@ pub fn build_ai_base_system_prompt(
     ));
     let context_window =
         ai_model_context_window(settings, config.provider_id.as_deref(), &config.model);
-    let memory_character_budget = context_window
-        .saturating_mul(4)
-        .saturating_div(8)
-        .clamp(4_000, 32_000);
-    if let Some(memory) = config.memory_context.as_deref().and_then(|memory| {
-        oxideterm_ai::ai_user_memory_prompt_with_limit(
-            memory,
-            settings.memory.enabled,
-            memory_character_budget,
-        )
-    }) {
-        prompt.push_str("\n\n");
-        prompt.push_str(&memory);
+    if context_window >= 8192 {
+        prompt.push_str(AI_SUGGESTIONS_INSTRUCTION);
     }
-    if let Some(rag_system_prompt) = rag_system_prompt
-        .map(str::trim)
-        .filter(|prompt| !prompt.is_empty())
-    {
-        prompt.push_str("\n\n");
-        prompt.push_str(&oxideterm_ai::sanitize_for_ai(rag_system_prompt));
-    }
-    if let Some(task_system_prompt) = task_system_prompt
-        .map(str::trim)
-        .filter(|prompt| !prompt.is_empty())
-    {
-        prompt.push_str("\n\n");
-        prompt.push_str(&oxideterm_ai::sanitize_for_ai(task_system_prompt));
-    }
+    prompt.push_str("\n\n");
+    prompt.push_str(&ai_orchestrator_system_prompt(config.tool_policy.enabled));
     if let Some(skill_catalog_prompt) = skill_catalog_prompt {
+        #[cfg(not(target_family = "wasm"))]
         if let Some(mut context) = oxideterm_audit::AuditContext::current_request()
             .or_else(oxideterm_audit::AuditContext::current)
         {
@@ -390,10 +398,50 @@ pub fn build_ai_base_system_prompt(
         prompt.push_str("\n\n");
         prompt.push_str(&skill_catalog_prompt);
     }
-    if context_window >= 8192 {
-        prompt.push_str(AI_SUGGESTIONS_INSTRUCTION);
-    }
-    prompt.push_str("\n\n");
-    prompt.push_str(&ai_orchestrator_system_prompt(config.tool_policy.enabled));
     prompt
+}
+
+/// Builds scope-filtered user memory context kept in its own trailing context
+/// message so unchanged memories are deduplicated across turns without
+/// invalidating the static system prefix.
+pub fn build_ai_memory_context_prompt(
+    settings: &AiSettings,
+    config: &AiChatStreamConfig,
+) -> Option<String> {
+    let context_window =
+        ai_model_context_window(settings, config.provider_id.as_deref(), &config.model);
+    let memory_character_budget = context_window
+        .saturating_mul(4)
+        .saturating_div(8)
+        .clamp(4_000, 32_000);
+    config.memory_context.as_deref().and_then(|memory| {
+        oxideterm_ai::ai_user_memory_prompt_with_limit(
+            memory,
+            settings.memory.enabled,
+            memory_character_budget,
+        )
+    })
+}
+
+/// Builds volatile per-turn context (RAG hits, live workspace/terminal state,
+/// intent hints, and explicit slash/skill prompts) kept outside the static
+/// system prefix so prompt caching stays intact across turns.
+pub fn build_ai_turn_context_prompt(
+    rag_system_prompt: Option<&str>,
+    task_system_prompt: Option<&str>,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(rag_system_prompt) = rag_system_prompt
+        .map(str::trim)
+        .filter(|prompt| !prompt.is_empty())
+    {
+        parts.push(oxideterm_ai::sanitize_for_ai(rag_system_prompt));
+    }
+    if let Some(task_system_prompt) = task_system_prompt
+        .map(str::trim)
+        .filter(|prompt| !prompt.is_empty())
+    {
+        parts.push(oxideterm_ai::sanitize_for_ai(task_system_prompt));
+    }
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
 }

@@ -1,54 +1,77 @@
 pub mod ai;
-pub mod app_lock_page;
 pub mod appearance;
 pub mod appearance_page;
-pub mod background_page;
-pub mod highlight;
-pub mod highlight_page;
-pub mod labels;
-mod navigation;
-pub mod options;
-mod search;
-pub mod types;
-
-pub use ai::*;
-pub use appearance::*;
-pub use highlight::*;
-pub use labels::*;
-pub use navigation::{SettingsNavigationDraftAction, SettingsRouteSnapshot, SettingsRouteState};
-pub use options::*;
-pub use search::{SettingsSearchResult, settings_search_results};
-pub use types::*;
-pub mod cli_companion;
-pub mod command_specs;
 pub mod components;
-pub mod connections_page;
-pub mod credentials_page;
 pub mod dialog;
-pub mod entity;
 pub mod general_page;
 pub mod help_page;
 pub mod ide_page;
 pub mod input;
 pub mod keybinding_page;
 pub mod keybindings;
-pub mod knowledge_page;
 mod known_hosts_page;
-pub mod local_terminal;
-pub mod mcp_page;
-pub mod native_update;
-pub mod navigation_editor;
-pub mod portable_runtime;
+pub mod labels;
+mod navigation;
+pub mod options;
 pub mod proxy_page;
-pub mod remote_shell;
+mod search;
 pub mod select_menu;
 pub mod sftp_page;
 pub mod slider;
 pub mod surface;
 pub mod terminal_page;
-pub mod terminal_triggers;
 pub mod theme_editor;
 pub mod theme_picker;
+pub mod types;
+
+pub use ai::*;
+pub use appearance::*;
+pub use labels::*;
+pub use navigation::{SettingsNavigationDraftAction, SettingsRouteSnapshot, SettingsRouteState};
+pub use options::*;
+pub use search::{SettingsSearchResult, settings_search_results};
+pub use types::*;
+
+#[cfg(not(target_family = "wasm"))]
+pub mod app_lock_page;
+#[cfg(not(target_family = "wasm"))]
+pub mod background_page;
+#[cfg(not(target_family = "wasm"))]
+pub mod cli_companion;
+#[cfg(not(target_family = "wasm"))]
+pub mod command_specs;
+#[cfg(not(target_family = "wasm"))]
+pub mod connections_page;
+#[cfg(not(target_family = "wasm"))]
+pub mod credentials_page;
+#[cfg(not(target_family = "wasm"))]
+pub mod entity;
+#[cfg(not(target_family = "wasm"))]
+pub mod highlight;
+#[cfg(not(target_family = "wasm"))]
+pub mod highlight_page;
+#[cfg(not(target_family = "wasm"))]
+pub mod knowledge_page;
+#[cfg(not(target_family = "wasm"))]
+pub mod local_terminal;
+#[cfg(not(target_family = "wasm"))]
+pub mod mcp_page;
+#[cfg(not(target_family = "wasm"))]
+pub mod native_update;
+#[cfg(not(target_family = "wasm"))]
+pub mod navigation_editor;
+#[cfg(not(target_family = "wasm"))]
+pub mod portable_runtime;
+#[cfg(not(target_family = "wasm"))]
+pub mod remote_shell;
+#[cfg(not(target_family = "wasm"))]
+pub mod terminal_triggers;
+#[cfg(not(target_family = "wasm"))]
 pub mod update_view;
+#[cfg(not(target_family = "wasm"))]
 pub mod views;
+#[cfg(not(target_family = "wasm"))]
 pub mod window_chrome;
+
+#[cfg(not(target_family = "wasm"))]
+pub use highlight::*;

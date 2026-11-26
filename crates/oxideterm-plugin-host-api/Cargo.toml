@@ -12,7 +12,6 @@ default = []
 wasm-runtime = ["dep:oxideterm-plugin-wasm-runtime"]
 
 [dependencies]
-anyhow.workspace = true
 base64.workspace = true
 chrono.workspace = true
 oxideterm-ai = { path = "../oxideterm-ai" }
@@ -42,3 +41,6 @@ zeroize.workspace = true
 
 [dev-dependencies]
 wat = "1.250.0"
+
+[target.'cfg(windows)'.dependencies]
+oxideterm-local-command = { path = "../oxideterm-local-command" }

@@ -3,13 +3,16 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    fs, io,
+    io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(not(target_family = "wasm"))]
 use oxideterm_atomic_file::{durable_remove, durable_write_with_before_replace};
+#[cfg(not(target_family = "wasm"))]
+use std::fs;
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use crate::model::{
     QUICK_COMMANDS_SCHEMA_VERSION, QuickCommand, QuickCommandAvailability, QuickCommandCategory,
@@ -36,6 +39,12 @@ const MAX_PARAMETER_CHOICES: usize = 64;
 const MAX_HOST_PATTERNS: usize = 32;
 const BUILTIN_CATEGORY_IDS: &[&str] = &["system", "network", "files", "docker", "custom"];
 static QUICK_COMMAND_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+// Browser profiles use the same store identity as native callers, for this page lifetime.
+#[cfg(target_family = "wasm")]
+thread_local! {
+    static SNAPSHOTS: std::cell::RefCell<HashMap<PathBuf, Vec<u8>>> = Default::default();
+}
 
 #[cfg(test)]
 thread_local! {
@@ -73,6 +82,12 @@ pub fn load_snapshot(settings_path: &Path) -> Result<QuickCommandsSnapshot, Stri
     load_snapshot_from_path(&path).map(|snapshot| snapshot.unwrap_or_else(default_snapshot))
 }
 
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub fn save_snapshot(settings_path: &Path, snapshot: &QuickCommandsSnapshot) -> Result<(), String> {
+    save_snapshot_to_path(&quick_commands_path(settings_path), snapshot)
+}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub fn save_snapshot(settings_path: &Path, snapshot: &QuickCommandsSnapshot) -> Result<(), String> {
     let path = quick_commands_path(settings_path);
     let previous = load_snapshot_from_path(&path).ok().flatten();
@@ -98,6 +113,7 @@ pub fn save_snapshot(settings_path: &Path, snapshot: &QuickCommandsSnapshot) -> 
     result
 }
 
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn quick_command_audit(action: &str) -> oxideterm_audit::AuditOperation {
     if oxideterm_audit::AuditContext::current_request()
         .as_ref()
@@ -120,6 +136,7 @@ fn quick_command_audit(action: &str) -> oxideterm_audit::AuditOperation {
     }
 }
 
+#[cfg(any(test, not(all(target_family = "wasm", target_os = "unknown"))))]
 fn quick_command_change_summary(
     previous: Option<&QuickCommandsSnapshot>,
     current: &QuickCommandsSnapshot,
@@ -176,6 +193,7 @@ fn quick_command_change_summary(
     )
 }
 
+#[cfg(any(test, not(all(target_family = "wasm", target_os = "unknown"))))]
 fn quick_commands_unchanged(
     previous: &QuickCommandsSnapshot,
     current: &QuickCommandsSnapshot,
@@ -190,6 +208,7 @@ fn quick_commands_unchanged(
         })
 }
 
+#[cfg(any(test, not(all(target_family = "wasm", target_os = "unknown"))))]
 fn quick_command_definition_eq(left: &QuickCommand, right: &QuickCommand) -> bool {
     left.id == right.id
         && left.name == right.name
@@ -205,6 +224,14 @@ fn quick_command_definition_eq(left: &QuickCommand, right: &QuickCommand) -> boo
 /// Captures whether the Quick Commands file exists and its complete contents.
 pub fn capture_checkpoint(settings_path: &Path) -> Result<QuickCommandsCheckpoint, String> {
     let path = quick_commands_path(settings_path);
+    #[cfg(target_family = "wasm")]
+    let state = SNAPSHOTS
+        .with_borrow(|store| store.get(&path).cloned())
+        .map_or(
+            QuickCommandsCheckpointState::Missing,
+            QuickCommandsCheckpointState::Present,
+        );
+    #[cfg(not(target_family = "wasm"))]
     let state = match fs::metadata(&path) {
         Ok(metadata) => {
             if metadata.len() > MAX_QUICK_COMMANDS_FILE_BYTES {
@@ -240,6 +267,7 @@ pub fn restore_checkpoint(
     }
 }
 
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub fn apply_snapshot_json(
     settings_path: &Path,
     snapshot_json: &str,
@@ -266,6 +294,15 @@ pub fn apply_snapshot_json(
         None,
     );
     result
+}
+
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub fn apply_snapshot_json(
+    settings_path: &Path,
+    snapshot_json: &str,
+    strategy: QuickCommandImportStrategy,
+) -> QuickCommandImportResult {
+    apply_snapshot_json_inner(settings_path, snapshot_json, strategy)
 }
 
 fn apply_snapshot_json_inner(
@@ -338,16 +375,24 @@ fn default_snapshot() -> QuickCommandsSnapshot {
 }
 
 fn load_snapshot_from_path(path: &Path) -> Result<Option<QuickCommandsSnapshot>, String> {
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("failed to stat Quick Commands file: {error}")),
+    #[cfg(target_family = "wasm")]
+    let contents = match SNAPSHOTS.with_borrow(|store| store.get(path).cloned()) {
+        Some(bytes) => String::from_utf8(bytes).map_err(|e| e.to_string())?,
+        None => return Ok(None),
     };
-    if metadata.len() > MAX_QUICK_COMMANDS_FILE_BYTES {
-        return Err("Quick Commands file exceeds size limit".to_string());
-    }
-    let contents = fs::read_to_string(path)
-        .map_err(|error| format!("failed to read Quick Commands file: {error}"))?;
+    #[cfg(not(target_family = "wasm"))]
+    let contents = {
+        let metadata = match fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("failed to stat Quick Commands file: {error}")),
+        };
+        if metadata.len() > MAX_QUICK_COMMANDS_FILE_BYTES {
+            return Err("Quick Commands file exceeds size limit".to_string());
+        }
+        fs::read_to_string(path)
+            .map_err(|error| format!("failed to read Quick Commands file: {error}"))?
+    };
     if contents.trim().is_empty() {
         return Ok(None);
     }
@@ -359,6 +404,7 @@ fn load_snapshot_from_path(path: &Path) -> Result<Option<QuickCommandsSnapshot>,
 
 fn save_snapshot_to_path(path: &Path, snapshot: &QuickCommandsSnapshot) -> Result<(), String> {
     let snapshot = sanitize_snapshot(snapshot.clone())?;
+    #[cfg(not(target_family = "wasm"))]
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| format!("failed to create Quick Commands directory: {error}"))?;
@@ -374,10 +420,29 @@ fn save_snapshot_to_path(path: &Path, snapshot: &QuickCommandsSnapshot) -> Resul
     Ok(())
 }
 
+#[cfg(target_family = "wasm")]
+fn atomic_write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if bytes.len() as u64 > MAX_QUICK_COMMANDS_FILE_BYTES {
+        return Err(io::Error::other(
+            "Quick Commands snapshot exceeds size limit",
+        ));
+    }
+    SNAPSHOTS.with_borrow_mut(|store| store.insert(path.to_owned(), bytes.to_vec()));
+    Ok(())
+}
+
+#[cfg(target_family = "wasm")]
+fn remove_file_if_present(path: &Path) -> io::Result<()> {
+    SNAPSHOTS.with_borrow_mut(|store| store.remove(path));
+    Ok(())
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn atomic_write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     durable_write_with_before_replace(path, bytes, fail_before_atomic_replace_for_tests)
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn remove_file_if_present(path: &Path) -> io::Result<()> {
     fail_before_checkpoint_removal_for_tests()?;
     durable_remove(path)
@@ -394,7 +459,7 @@ fn fail_before_atomic_replace_for_tests() -> io::Result<()> {
     })
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, target_family = "wasm")))]
 fn fail_before_atomic_replace_for_tests() -> io::Result<()> {
     Ok(())
 }
@@ -412,7 +477,7 @@ fn fail_before_checkpoint_removal_for_tests() -> io::Result<()> {
     })
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, target_family = "wasm")))]
 fn fail_before_checkpoint_removal_for_tests() -> io::Result<()> {
     Ok(())
 }
@@ -596,7 +661,7 @@ pub fn is_builtin_category_id(id: &str) -> bool {
 fn same_command_content(a: &QuickCommand, b: &QuickCommand) -> bool {
     a.id == b.id
         && a.name.trim() == b.name.trim()
-        && a.command.trim() == b.command.trim()
+        && a.command == b.command
         && a.category == b.category
         && a.description.as_deref().map(str::trim) == b.description.as_deref().map(str::trim)
         && a.parameters == b.parameters
@@ -708,7 +773,11 @@ fn sanitize_command(
     Ok(QuickCommand {
         id: bounded_required(command.id, "command.id", MAX_ID_LEN)?,
         name: bounded_required(command.name, "command.name", MAX_NAME_LEN)?,
-        command: bounded_required(command.command, "command.command", MAX_COMMAND_LEN)?,
+        command: bounded_required_preserving_whitespace(
+            command.command,
+            "command.command",
+            MAX_COMMAND_LEN,
+        )?,
         category: if category_ids.contains(&category) {
             category
         } else {
@@ -824,6 +893,22 @@ fn bounded_required(value: String, field: &str, max_len: usize) -> Result<String
         ));
     }
     Ok(trimmed)
+}
+
+fn bounded_required_preserving_whitespace(
+    value: String,
+    field: &str,
+    max_len: usize,
+) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Err(format!("Quick Commands field {field} cannot be empty"));
+    }
+    if value.len() > max_len {
+        return Err(format!(
+            "Quick Commands field {field} exceeds limit {max_len}"
+        ));
+    }
+    Ok(value)
 }
 
 fn bounded_optional(

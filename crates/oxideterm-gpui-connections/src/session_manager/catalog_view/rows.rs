@@ -11,14 +11,15 @@ const MANAGER_SIDEBAR_ROW_ICON_SIZE: f32 = 24.0;
 const MANAGER_SIDEBAR_ROW_ICON_GLYPH_SIZE: f32 = 14.0;
 const MANAGER_DRAG_ROOT_BG_ALPHA: u32 = 0x0d;
 const MANAGER_DRAG_GROUP_BG_ALPHA: u32 = 0x16;
-const MANAGER_LIST_LAST_USED_WIDTH: f32 = 96.0;
-const MANAGER_ROW_ACTIONS_WIDTH: f32 = 76.0; // Three compact actions and their two gaps.
+const MANAGER_LIST_LAST_USED_WIDTH: f32 = 136.0;
+const MANAGER_ROW_ACTIONS_WIDTH: f32 = 84.0; // Three compact actions and their two gaps.
 const MANAGER_RECENT_ITEM_MIN_WIDTH: f32 = 180.0;
 const MANAGER_RECENT_ITEM_BASIS: f32 = 240.0;
 const MANAGER_RECENT_ICON_SIZE: f32 = 28.0;
 const MANAGER_RECENT_ICON_GLYPH_SIZE: f32 = 14.0;
 const MANAGER_GRID_CARD_MIN_WIDTH: f32 = 260.0;
 const MANAGER_GRID_CARD_BASIS: f32 = 320.0;
+#[cfg(not(target_family = "wasm"))]
 const MANAGER_SIDEBAR_TREE_ESTIMATED_ROW_HEIGHT: f32 = 38.0;
 const MANAGER_ROW_ACTION_MENU_WIDTH: f32 = 176.0;
 const MANAGER_ROW_ACTION_MENU_CONNECTION_HEIGHT: f32 = 192.0;
@@ -28,6 +29,53 @@ const MANAGER_ROW_ACTION_MENU_SSH_CONFIG_HEIGHT: f32 = 76.0;
 const MANAGER_ROW_ACTION_MENU_GROUP_HEIGHT: f32 = 156.0;
 
 impl CatalogView {
+    fn catalog_name(&self, label: Div, item: &CatalogRow) -> Div {
+        use oxideterm_gpui_ui::badge::{StatusPillOptions, StatusTone, status_pill};
+        let label = label.child(item.name.clone());
+        if !item.active && item.protocol_badge.is_none() {
+            return label;
+        }
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .when(item.active, |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(rgb(self.tokens.ui.success)),
+                )
+            })
+            .child(label)
+            .when_some(item.protocol_badge.clone(), |row, badge| {
+                row.child(status_pill(
+                    &self.tokens,
+                    badge,
+                    StatusPillOptions::new(StatusTone::Neutral).compact(),
+                ))
+            })
+    }
+
+    fn reveal_keyboard_cursor(
+        &self,
+        list: &gpui::ListState,
+        cx: &mut App,
+        index_for: impl FnOnce(&SessionManagerSelectionTarget) -> Option<usize>,
+    ) {
+        if !self.session_manager.read(cx).reveal_keyboard_cursor {
+            return;
+        }
+        self.session_manager.update(cx, |state, _| {
+            state.reveal_keyboard_cursor = false;
+            if let Some(index) = state.keyboard_cursor.as_ref().and_then(index_for) {
+                list.scroll_to_reveal_item(index);
+            }
+        });
+    }
+
     fn session_manager_card_surface(&self, radius: f32, has_background: bool) -> Div {
         let surface = oxideterm_gpui_ui::semantic_surface(
             &self.tokens,
@@ -79,6 +127,7 @@ impl CatalogView {
         )
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(super) fn session_manager_sidebar_tree_list_spec() -> TauriVirtualListSpec {
         TauriVirtualListSpec::new(
             px(MANAGER_SIDEBAR_TREE_ESTIMATED_ROW_HEIGHT),
@@ -89,7 +138,7 @@ impl CatalogView {
     fn sync_session_manager_grid_list_state(
         &self,
         rows: &[SessionManagerGridRow],
-        items: &[SessionManagerDisplayItem],
+        items: &[CatalogRow],
         cx: &App,
     ) {
         let signatures = rows
@@ -106,7 +155,7 @@ impl CatalogView {
         );
     }
 
-    fn sync_session_manager_main_list_state(&self, items: &[SessionManagerDisplayItem], cx: &App) {
+    fn sync_session_manager_main_list_state(&self, items: &[CatalogRow], cx: &App) {
         let signatures = items
             .iter()
             .map(session_manager_display_item_signature)
@@ -124,7 +173,7 @@ impl CatalogView {
     fn sync_session_manager_tree_list_state(
         &self,
         rows: &[SessionManagerTreeRow],
-        items: &[SessionManagerDisplayItem],
+        items: &[CatalogRow],
         cx: &App,
     ) {
         let signatures = rows
@@ -141,10 +190,11 @@ impl CatalogView {
         );
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(super) fn sync_session_manager_sidebar_tree_list_state(
         &self,
         rows: &[SessionManagerTreeRow],
-        items: &[SessionManagerDisplayItem],
+        items: &[CatalogRow],
         cx: &App,
     ) {
         let signatures = rows
@@ -170,6 +220,7 @@ impl CatalogView {
         let items = std::mem::take(&mut self.environment.items);
         let view_mode = self.session_manager.read(cx).view_mode;
         if items.is_empty() && view_mode != SessionManagerViewMode::Tree {
+            self.set_session_manager_visible_selection_targets(Vec::new(), cx);
             return div()
                 .size_full()
                 .flex()
@@ -236,7 +287,7 @@ impl CatalogView {
 
     pub(super) fn render_session_manager_grid_view(
         &self,
-        items: Vec<SessionManagerDisplayItem>,
+        items: Vec<CatalogRow>,
         window: &Window,
         has_background: bool,
         cx: &mut Context<Self>,
@@ -258,8 +309,17 @@ impl CatalogView {
         );
         self.sync_session_manager_grid_list_state(&rows, &items, cx);
         let state = self.session_manager.read(cx).main_grid_list_state.clone();
+        self.reveal_keyboard_cursor(&state, cx, |target| {
+            rows.iter().position(|row| match row {
+                SessionManagerGridRow::RecentItems { item_indices, .. }
+                | SessionManagerGridRow::Cards { item_indices } => item_indices
+                    .iter()
+                    .any(|&i| items[i].selection_target().as_ref() == Some(target)),
+                SessionManagerGridRow::SectionHeader { .. } => false,
+            })
+        });
         let workspace = cx.entity();
-        let items = Arc::<[SessionManagerDisplayItem]>::from(items);
+        let items = Arc::<[CatalogRow]>::from(items);
         let list = tauri_virtual_list(
             state,
             Self::session_manager_grid_list_spec(),
@@ -295,7 +355,7 @@ impl CatalogView {
     pub(super) fn render_session_manager_grid_row(
         &self,
         row: Option<&SessionManagerGridRow>,
-        items: &[SessionManagerDisplayItem],
+        items: &[CatalogRow],
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -358,9 +418,6 @@ impl CatalogView {
             selection_target.is_some(),
             event.modifiers.control,
             event.modifiers.shift,
-            // The checkbox mode belongs to the sidebar list; the tab keeps its
-            // original open/select contract.
-            false,
         ) {
             SessionManagerItemPointerAction::SelectReplace => {
                 if let Some(target) = selection_target {
@@ -391,14 +448,14 @@ impl CatalogView {
 
     pub(super) fn render_session_manager_recent_item(
         &self,
-        item: &SessionManagerDisplayItem,
+        item: &CatalogRow,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = self.tokens.ui;
-        let open_target = item.open_target();
+        let open_target = item.target.clone();
         let selection_target = item.selection_target();
-        let open_button_target = item.open_target();
+        let open_button_target = item.target.clone();
         let last_used = format_last_used(item.last_used().as_deref(), &self.i18n);
         let is_selected = selection_target.as_ref().is_some_and(|target| {
             self.session_manager
@@ -436,10 +493,11 @@ impl CatalogView {
                     .items_center()
                     .justify_center()
                     .bg(rgba((theme.accent << 8) | 0x1a))
-                    .child(
-                        item.icon()
-                            .render(MANAGER_RECENT_ICON_GLYPH_SIZE, rgb(theme.accent)),
-                    ),
+                    .child(item.icon.render(
+                        MANAGER_RECENT_ICON_GLYPH_SIZE,
+                        rgb(theme.accent),
+                        true,
+                    )),
             )
             .child(
                 div()
@@ -455,7 +513,7 @@ impl CatalogView {
                             } else {
                                 theme.text
                             }))
-                            .child(item.name().to_string()),
+                            .map(|label| self.catalog_name(label, item)),
                     )
                     .child(
                         div()
@@ -515,15 +573,15 @@ impl CatalogView {
 
     pub(super) fn render_session_manager_item_card(
         &self,
-        item: &SessionManagerDisplayItem,
+        item: &CatalogRow,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = self.tokens.ui;
-        let open_target = item.open_target();
+        let open_target = item.target.clone();
         let selection_target = item.selection_target();
         let checkbox_target = selection_target.clone();
-        let subtitle = if matches!(item, SessionManagerDisplayItem::SshConfig(_)) {
+        let subtitle = if matches!(&item.target, SessionManagerOpenTarget::SshConfig(_)) {
             format!(
                 "{} · {}",
                 item.subtitle(),
@@ -597,7 +655,7 @@ impl CatalogView {
                             } else {
                                 theme.text
                             }))
-                            .child(item.name().to_string()),
+                            .map(|label| self.catalog_name(label, item)),
                     )
                     .child(
                         div()
@@ -612,7 +670,7 @@ impl CatalogView {
 
     pub(super) fn render_session_manager_list_view(
         &self,
-        items: Vec<SessionManagerDisplayItem>,
+        items: Vec<CatalogRow>,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -626,8 +684,13 @@ impl CatalogView {
         );
         self.sync_session_manager_main_list_state(&items, cx);
         let state = self.session_manager.read(cx).main_list_state.clone();
+        self.reveal_keyboard_cursor(&state, cx, |target| {
+            items
+                .iter()
+                .position(|item| item.selection_target().as_ref() == Some(target))
+        });
         let workspace = cx.entity();
-        let items = Arc::<[SessionManagerDisplayItem]>::from(items);
+        let items = Arc::<[CatalogRow]>::from(items);
         let list = tauri_virtual_list(
             state,
             Self::session_manager_list_spec(),
@@ -712,18 +775,25 @@ impl CatalogView {
 
     pub(super) fn render_session_manager_tree_view(
         &mut self,
-        items: Vec<SessionManagerDisplayItem>,
+        items: Vec<CatalogRow>,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let (roots, children) = self.session_group_tree();
-        let expanded_groups = self.session_manager.read(cx).expanded_groups.clone();
+        let (expanded_groups, search_active) = {
+            let manager = self.session_manager.read(cx);
+            (
+                manager.expanded_groups.clone(),
+                !manager.search_query.trim().is_empty(),
+            )
+        };
         let rows = Arc::<[SessionManagerTreeRow]>::from(session_manager_tree_rows(
             &items,
             &roots,
             &children,
             &expanded_groups,
+            search_active,
         ));
         let has_rows = !rows.is_empty();
         self.set_session_manager_visible_selection_targets(
@@ -732,8 +802,16 @@ impl CatalogView {
         );
         self.sync_session_manager_tree_list_state(&rows, &items, cx);
         let state = self.session_manager.read(cx).main_tree_list_state.clone();
+        self.reveal_keyboard_cursor(&state, cx, |target| {
+            rows.iter().position(|row| match row {
+                SessionManagerTreeRow::Item { item_index, .. } => {
+                    items[*item_index].selection_target().as_ref() == Some(target)
+                }
+                SessionManagerTreeRow::Group { .. } => false,
+            })
+        });
         let workspace = cx.entity();
-        let items = Arc::<[SessionManagerDisplayItem]>::from(items);
+        let items = Arc::<[CatalogRow]>::from(items);
         let list = tauri_virtual_list(
             state,
             Self::session_manager_tree_list_spec(),
@@ -835,18 +913,19 @@ impl CatalogView {
             .px_3()
             .py_1();
         if include_tree_controls {
+            let search_active = self.session_manager.read(cx).search_active();
             row = row
                 .child(self.render_tree_mode_action_button(
                     LucideIcon::ChevronDown,
                     self.i18n.t("sessionManager.views.expand_all"),
                     has_background,
+                    search_active,
                     cx.listener(|this, _event, _window, cx| {
                         let (roots, children) = this.session_group_tree();
                         let mut groups = HashSet::new();
                         collect_session_group_paths(&roots, &children, &mut groups);
                         this.session_manager.update(cx, |manager, cx| {
-                            manager.expanded_groups = groups;
-                            cx.notify();
+                            manager.expand_all_session_groups(groups, cx);
                         });
                         cx.stop_propagation();
                     }),
@@ -856,10 +935,10 @@ impl CatalogView {
                     LucideIcon::ChevronRight,
                     self.i18n.t("sessionManager.views.collapse_all"),
                     has_background,
+                    search_active,
                     cx.listener(|this, _event, _window, cx| {
                         this.session_manager.update(cx, |manager, cx| {
-                            manager.expanded_groups.clear();
-                            cx.notify();
+                            manager.collapse_all_session_groups(cx);
                         });
                         cx.stop_propagation();
                     }),
@@ -872,6 +951,7 @@ impl CatalogView {
             LucideIcon::FolderPlus,
             self.i18n.t("sessionManager.folder_tree.new_group"),
             has_background,
+            false,
             cx.listener(|this, _event, _window, cx| {
                 this.action(CatalogAction::NewGroup, None, cx);
                 cx.stop_propagation();
@@ -882,6 +962,7 @@ impl CatalogView {
             LucideIcon::FolderInput,
             self.i18n.t("settings_view.connections.ssh_config.title"),
             has_background,
+            false,
             cx.listener(|this, _event, _window, cx| {
                 this.close_session_row_menus(cx);
                 this.action(CatalogAction::OpenSshConfigImporter, None, cx);
@@ -893,6 +974,7 @@ impl CatalogView {
             LucideIcon::Download,
             self.i18n.t("settings_view.connections.importers.title"),
             has_background,
+            false,
             cx.listener(|this, _event, window, cx| {
                 this.close_session_row_menus(cx);
                 this.action(CatalogAction::OpenImporters, Some(window), cx);
@@ -907,6 +989,7 @@ impl CatalogView {
         icon: LucideIcon,
         label: String,
         has_background: bool,
+        disabled: bool,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
         _cx: &mut Context<Self>,
     ) -> Div {
@@ -922,7 +1005,7 @@ impl CatalogView {
                     variant: ButtonVariant::Ghost,
                     size: ButtonSize::Sm,
                     radius: ButtonRadius::Md,
-                    disabled: false,
+                    disabled,
                 },
                 has_background,
                 show_label: true,
@@ -932,11 +1015,12 @@ impl CatalogView {
         )
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(super) fn render_session_manager_sidebar_tree_row(
         &self,
         rows: &[SessionManagerTreeRow],
         index: usize,
-        items: &[SessionManagerDisplayItem],
+        items: &[CatalogRow],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(row) = rows.get(index) else {
@@ -956,7 +1040,7 @@ impl CatalogView {
     pub(super) fn render_session_manager_tree_row(
         &self,
         row: Option<&SessionManagerTreeRow>,
-        items: &[SessionManagerDisplayItem],
+        items: &[CatalogRow],
         has_background: bool,
         sidebar: bool,
         cx: &mut Context<Self>,
@@ -1019,14 +1103,12 @@ impl CatalogView {
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
-                                if let Some(target) = context_target.clone() {
-                                    this.open_session_manager_context_menu(
-                                        target,
-                                        f32::from(event.position.x),
-                                        f32::from(event.position.y),
-                                        cx,
-                                    );
-                                }
+                                this.open_session_manager_context_menu(
+                                    context_target.clone(),
+                                    f32::from(event.position.x),
+                                    f32::from(event.position.y),
+                                    cx,
+                                );
                                 cx.stop_propagation();
                             }),
                         );
@@ -1112,6 +1194,7 @@ impl CatalogView {
             if sidebar { 14.0 } else { 16.0 },
             rgb(theme.warning),
         );
+        let search_active = self.session_manager.read(cx).search_active();
         div()
             .w_full()
             .min_w(px(0.0))
@@ -1119,7 +1202,7 @@ impl CatalogView {
                 row.h(px(self.session_tree_node_height()))
                     .px_2()
                     .rounded(px(radius))
-                    .cursor_pointer()
+                    .when(!search_active, |row| row.cursor_pointer())
                     .gap(px(6.0))
                     .hover(move |row| row.bg(rgb(theme.bg_hover)))
             })
@@ -1154,7 +1237,7 @@ impl CatalogView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event, _window, cx| {
-                    if has_children {
+                    if has_children && !this.session_manager.read(cx).search_active() {
                         this.toggle_session_group_expanded(&group_id, cx);
                         cx.notify();
                     }
@@ -1277,7 +1360,7 @@ impl CatalogView {
 
     pub(super) fn render_session_manager_display_item_row(
         &self,
-        item: &SessionManagerDisplayItem,
+        item: &CatalogRow,
         depth: usize,
         has_background: bool,
         allow_drag: bool,
@@ -1285,19 +1368,10 @@ impl CatalogView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = self.tokens.ui;
-        let open_target = item.open_target();
+        let open_target = item.target.clone();
         let selection_target = item.selection_target();
-        let selectable = selection_target.is_some();
         let last_used = item.last_used();
-        // The checkbox mode exists only in the sidebar list; the tab keeps its
-        // original click contract.
-        let selection_mode = sidebar && self.session_manager.read(cx).selection_mode;
-        let checkbox_id = format!(
-            "session-manager-select-{}-{}",
-            if sidebar { "sidebar" } else { "main" },
-            item.id()
-        );
-        let subtitle = if matches!(item, SessionManagerDisplayItem::SshConfig(_)) {
+        let subtitle = if matches!(&item.target, SessionManagerOpenTarget::SshConfig(_)) {
             format!(
                 "{} · {}",
                 item.subtitle(),
@@ -1404,12 +1478,8 @@ impl CatalogView {
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     // Double-click opens immediately on press; single-click
                     // selection waits for release so the drag payload above
-                    // stays intact (see the payload comment). Selection mode
-                    // never opens, so a double click there stays a checkbox
-                    // gesture.
-                    if event.click_count == 2
-                        && !(sidebar && this.session_manager.read(cx).selection_mode)
-                    {
+                    // stays intact (see the payload comment).
+                    if event.click_count == 2 {
                         this.open_session_manager_target_with_sftp(
                             open_target.clone(),
                             event.modifiers.control,
@@ -1432,7 +1502,6 @@ impl CatalogView {
                         selection_target.is_some(),
                         click.down.modifiers.control,
                         click.down.modifiers.shift,
-                        sidebar && this.session_manager.read(cx).selection_mode,
                     ) {
                         SessionManagerItemPointerAction::SelectReplace => {
                             if let Some(target) = selection_target.clone() {
@@ -1468,19 +1537,6 @@ impl CatalogView {
                     }
                 }),
             )
-            .when(selection_mode && selectable, |row| {
-                // Purely visual: the row's click handler owns the toggle, so
-                // pressing the box cannot toggle twice.
-                row.child(
-                    checkbox(
-                        &self.tokens,
-                        checkbox_id.clone(),
-                        String::new(),
-                        is_selected,
-                    )
-                    .flex_none(),
-                )
-            })
             .child(if sidebar {
                 self.render_session_manager_item_icon_sized(
                     item,
@@ -1510,7 +1566,7 @@ impl CatalogView {
                             } else {
                                 theme.text
                             }))
-                            .child(item.name().to_string()),
+                            .map(|label| self.catalog_name(label, item)),
                     )
                     .child(
                         div()
@@ -1556,11 +1612,7 @@ impl CatalogView {
         }
     }
 
-    pub(super) fn render_session_manager_item_icon(
-        &self,
-        item: &SessionManagerDisplayItem,
-        text: u32,
-    ) -> Div {
+    pub(super) fn render_session_manager_item_icon(&self, item: &CatalogRow, text: u32) -> Div {
         self.render_session_manager_item_icon_sized(
             item,
             text,
@@ -1572,27 +1624,27 @@ impl CatalogView {
 
     pub(super) fn render_session_manager_item_icon_sized(
         &self,
-        item: &SessionManagerDisplayItem,
+        item: &CatalogRow,
         text: u32,
         box_size: f32,
         glyph_size: f32,
         radius: f32,
     ) -> Div {
         let ui = self.tokens.ui;
-        let semantic_color = match item {
-            SessionManagerDisplayItem::Connection(_)
-            | SessionManagerDisplayItem::Tunnel(_)
-            | SessionManagerDisplayItem::RemoteDesktop(_) => ui.info,
-            SessionManagerDisplayItem::SshConfig(_) | SessionManagerDisplayItem::Plugin(_) => {
+        let semantic_color = match &item.target {
+            SessionManagerOpenTarget::Connection(_)
+            | SessionManagerOpenTarget::Tunnel(_)
+            | SessionManagerOpenTarget::RemoteDesktop(_) => ui.info,
+            SessionManagerOpenTarget::SshConfig(_) | SessionManagerOpenTarget::Plugin(_) => {
                 ui.accent_secondary
             }
-            SessionManagerDisplayItem::Serial(_)
-            | SessionManagerDisplayItem::Ble(_)
-            | SessionManagerDisplayItem::LocalTerminal(_) => ui.warning,
-            SessionManagerDisplayItem::Telnet(_)
-            | SessionManagerDisplayItem::Ftp(_)
-            | SessionManagerDisplayItem::StandaloneSftp(_) => ui.success,
-            SessionManagerDisplayItem::Mosh(_) => ui.accent,
+            SessionManagerOpenTarget::Serial(_)
+            | SessionManagerOpenTarget::Ble(_)
+            | SessionManagerOpenTarget::LocalTerminal(_) => ui.warning,
+            SessionManagerOpenTarget::Telnet(_)
+            | SessionManagerOpenTarget::Ftp(_)
+            | SessionManagerOpenTarget::StandaloneSftp(_) => ui.success,
+            SessionManagerOpenTarget::Mosh(_) => ui.accent,
         };
         let (default_background, default_foreground) =
             ((semantic_color << 8) | 0x26, semantic_color);
@@ -1617,30 +1669,25 @@ impl CatalogView {
             .items_center()
             .justify_center()
             .bg(bg)
-            .child(item.icon().render(glyph_size, fg))
+            .child(item.icon.render(glyph_size, fg, true))
             .when(
-                matches!(item, SessionManagerDisplayItem::Connection(_)),
+                matches!(&item.target, SessionManagerOpenTarget::Connection(_)),
                 |icon| icon.border_1().border_color(rgba((text << 8) | 0x1a)),
             )
     }
 
     pub(super) fn render_session_manager_display_item_actions(
         &self,
-        item: &SessionManagerDisplayItem,
+        item: &CatalogRow,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        match item {
-            SessionManagerDisplayItem::Tunnel(item) => {
-                let id = item.forward.id.clone();
+        match &item.target {
+            SessionManagerOpenTarget::Tunnel(id) => {
+                let id = id.clone();
                 let edit = id.clone();
                 let menu = id.clone();
-                let running = matches!(
-                    self.ssh_tunnel_status(&id),
-                    oxideterm_forwarding::ForwardStatus::Active
-                        | oxideterm_forwarding::ForwardStatus::Starting
-                        | oxideterm_forwarding::ForwardStatus::Suspended
-                );
+                let running = self.ssh_tunnel_status(&id).can_stop();
                 div()
                     .w(px(MANAGER_ROW_ACTIONS_WIDTH))
                     .flex_none()
@@ -1715,10 +1762,10 @@ impl CatalogView {
                         cx,
                     ))
             }
-            SessionManagerDisplayItem::Plugin(profile) => {
-                let open = profile.id.clone();
-                let edit = profile.id.clone();
-                let menu = profile.id.clone();
+            SessionManagerOpenTarget::Plugin(id) => {
+                let open = id.clone();
+                let edit = id.clone();
+                let menu = id.clone();
                 div()
                     .w(px(MANAGER_ROW_ACTIONS_WIDTH))
                     .flex_none()
@@ -1781,10 +1828,10 @@ impl CatalogView {
                         cx,
                     ))
             }
-            SessionManagerDisplayItem::Connection(connection) => {
-                let open_id = connection.id.clone();
-                let edit_id = connection.id.clone();
-                let menu_id = connection.id.clone();
+            SessionManagerOpenTarget::Connection(id) => {
+                let open_id = id.clone();
+                let edit_id = id.clone();
+                let menu_id = id.clone();
                 div()
                     .w(px(MANAGER_ROW_ACTIONS_WIDTH))
                     .flex_none()
@@ -1847,9 +1894,9 @@ impl CatalogView {
                         cx,
                     ))
             }
-            SessionManagerDisplayItem::SshConfig(host) => {
-                let open_alias = host.alias.clone();
-                let import_alias = host.alias.clone();
+            SessionManagerOpenTarget::SshConfig(id) => {
+                let open_alias = id.clone();
+                let import_alias = id.clone();
                 div()
                     .w(px(MANAGER_ROW_ACTIONS_WIDTH))
                     .flex_none()
@@ -1893,10 +1940,10 @@ impl CatalogView {
                         cx,
                     ))
             }
-            SessionManagerDisplayItem::Serial(profile) => {
-                let open_id = profile.id.clone();
-                let edit_id = profile.id.clone();
-                let menu_id = profile.id.clone();
+            SessionManagerOpenTarget::Serial(id) => {
+                let open_id = id.clone();
+                let edit_id = id.clone();
+                let menu_id = id.clone();
                 div()
                     .w(px(MANAGER_ROW_ACTIONS_WIDTH))
                     .flex_none()
@@ -1959,10 +2006,10 @@ impl CatalogView {
                         cx,
                     ))
             }
-            SessionManagerDisplayItem::Ble(profile) => {
-                let open_id = profile.id.clone();
-                let edit_id = profile.id.clone();
-                let menu_id = profile.id.clone();
+            SessionManagerOpenTarget::Ble(id) => {
+                let open_id = id.clone();
+                let edit_id = id.clone();
+                let menu_id = id.clone();
                 div()
                     .w(px(MANAGER_ROW_ACTIONS_WIDTH))
                     .flex_none()
@@ -2025,10 +2072,10 @@ impl CatalogView {
                         cx,
                     ))
             }
-            SessionManagerDisplayItem::LocalTerminal(profile) => {
-                let open_id = profile.id.clone();
-                let edit_id = profile.id.clone();
-                let menu_id = profile.id.clone();
+            SessionManagerOpenTarget::LocalTerminal(id) => {
+                let open_id = id.clone();
+                let edit_id = id.clone();
+                let menu_id = id.clone();
                 div()
                     .w(px(MANAGER_ROW_ACTIONS_WIDTH))
                     .flex_none()
@@ -2093,8 +2140,8 @@ impl CatalogView {
                         cx,
                     ))
             }
-            SessionManagerDisplayItem::Telnet(_) | SessionManagerDisplayItem::Ftp(_) => {
-                let ftp = matches!(item, SessionManagerDisplayItem::Ftp(_));
+            SessionManagerOpenTarget::Telnet(_) | SessionManagerOpenTarget::Ftp(_) => {
+                let ftp = matches!(&item.target, SessionManagerOpenTarget::Ftp(_));
                 let open_id = item.id().to_owned();
                 let edit_id = open_id.clone();
                 let menu_id = open_id.clone();
@@ -2187,10 +2234,10 @@ impl CatalogView {
                         cx,
                     ))
             }
-            SessionManagerDisplayItem::Mosh(profile) => {
-                let open_id = profile.id.clone();
-                let edit_id = profile.id.clone();
-                let menu_id = profile.id.clone();
+            SessionManagerOpenTarget::Mosh(id) => {
+                let open_id = id.clone();
+                let edit_id = id.clone();
+                let menu_id = id.clone();
                 div()
                     .w(px(MANAGER_ROW_ACTIONS_WIDTH))
                     .flex_none()
@@ -2253,10 +2300,10 @@ impl CatalogView {
                         cx,
                     ))
             }
-            SessionManagerDisplayItem::StandaloneSftp(profile) => {
-                let open_id = profile.id.clone();
-                let edit_id = profile.id.clone();
-                let menu_id = profile.id.clone();
+            SessionManagerOpenTarget::StandaloneSftp(id) => {
+                let open_id = id.clone();
+                let edit_id = id.clone();
+                let menu_id = id.clone();
                 div()
                     .w(px(MANAGER_ROW_ACTIONS_WIDTH))
                     .flex_none()
@@ -2321,10 +2368,10 @@ impl CatalogView {
                         cx,
                     ))
             }
-            SessionManagerDisplayItem::RemoteDesktop(profile) => {
-                let open_id = profile.id.clone();
-                let edit_id = profile.id.clone();
-                let menu_id = profile.id.clone();
+            SessionManagerOpenTarget::RemoteDesktop(id) => {
+                let open_id = id.clone();
+                let edit_id = id.clone();
+                let menu_id = id.clone();
                 div()
                     .w(px(MANAGER_ROW_ACTIONS_WIDTH))
                     .flex_none()
@@ -2422,9 +2469,52 @@ impl CatalogView {
             SessionManagerRowActionTarget::GroupRoot => MANAGER_ROW_ACTION_MENU_PROFILE_HEIGHT,
             SessionManagerRowActionTarget::Group(_) => MANAGER_ROW_ACTION_MENU_GROUP_HEIGHT,
         };
+        let menu_width = {
+            let mut labels: Vec<String> = Vec::new();
+            match &menu.target {
+                SessionManagerRowActionTarget::GroupRoot => {
+                    labels.push(self.i18n.t("sessionManager.folder_tree.new_group"));
+                }
+                SessionManagerRowActionTarget::Group(_) => {
+                    labels.push(self.i18n.t("sessionManager.toolbar.new_connection"));
+                    labels.push(self.i18n.t("sessionManager.folder_tree.new_subgroup"));
+                    labels.push(self.i18n.t("sessionManager.folder_tree.rename_group"));
+                    labels.push(self.i18n.t("sessionManager.actions.delete"));
+                }
+                SessionManagerRowActionTarget::SshConfig(_) => {
+                    labels.push(self.i18n.t("sessionManager.actions.connect"));
+                    labels.push(self.i18n.t("settings_view.connections.ssh_config.import"));
+                }
+                SessionManagerRowActionTarget::Tunnel(_) => {
+                    labels.push(self.i18n.t("sessionManager.actions.start_tunnel"));
+                    labels.push(self.i18n.t("sessionManager.actions.stop_tunnel"));
+                    labels.push(self.i18n.t("sessionManager.actions.edit"));
+                    labels.push(self.i18n.t("sessionManager.actions.delete"));
+                }
+                SessionManagerRowActionTarget::Connection(_) => {
+                    labels.push(self.i18n.t("sessionManager.actions.connect"));
+                    labels.push(self.i18n.t("sessionManager.actions.edit"));
+                    labels.push(self.i18n.t("sessionManager.actions.test_connection"));
+                    labels.push(self.i18n.t("sessionManager.actions.duplicate"));
+                    labels.push(self.i18n.t("sessionManager.actions.delete"));
+                }
+                _ => {
+                    labels.push(self.i18n.t("sessionManager.actions.connect"));
+                    labels.push(self.i18n.t("sessionManager.actions.edit"));
+                    labels.push(self.i18n.t("sessionManager.actions.delete"));
+                }
+            }
+            oxideterm_gpui_ui::estimate_menu_width(
+                &self.tokens,
+                MANAGER_ROW_ACTION_MENU_WIDTH,
+                280.0,
+                true,
+                labels.iter().map(String::as_str),
+            )
+        };
         let (requested_x, requested_y) = match menu.origin {
             SessionManagerRowActionMenuOrigin::ActionButton => (
-                menu.x - MANAGER_ROW_ACTION_MENU_WIDTH + MANAGER_ROW_ACTION_BUTTON / 2.0,
+                menu.x - menu_width + MANAGER_ROW_ACTION_BUTTON / 2.0,
                 menu.y + MANAGER_ROW_ACTION_BUTTON / 2.0,
             ),
             SessionManagerRowActionMenuOrigin::Pointer => (menu.x, menu.y),
@@ -2434,13 +2524,12 @@ impl CatalogView {
             requested_y,
             f32::from(viewport.width),
             f32::from(viewport.height),
-            MANAGER_ROW_ACTION_MENU_WIDTH,
+            menu_width,
             menu_height,
             self.tokens.spacing.two,
         );
-        let mut popup = context_menu_event_boundary(
-            dropdown_menu_content(&self.tokens).w(px(MANAGER_ROW_ACTION_MENU_WIDTH)),
-        );
+        let mut popup =
+            context_menu_event_boundary(dropdown_menu_content(&self.tokens).w(px(menu_width)));
 
         // Opening is the primary row action now that the sidebar hides inline buttons.
         if let Some(open_target) = menu.target.open_target() {
@@ -2448,14 +2537,9 @@ impl CatalogView {
                 SessionManagerRowActionTarget::Tunnel(id) => Some(id.clone()),
                 _ => None,
             };
-            let tunnel_running = tunnel_id.as_deref().is_some_and(|id| {
-                matches!(
-                    self.ssh_tunnel_status(id),
-                    oxideterm_forwarding::ForwardStatus::Active
-                        | oxideterm_forwarding::ForwardStatus::Starting
-                        | oxideterm_forwarding::ForwardStatus::Suspended
-                )
-            });
+            let tunnel_running = tunnel_id
+                .as_deref()
+                .is_some_and(|id| self.ssh_tunnel_status(id).can_stop());
             let open_label = if tunnel_id.is_some() {
                 self.i18n.t(if tunnel_running {
                     "sessionManager.actions.stop_tunnel"
@@ -3213,9 +3297,10 @@ impl CatalogView {
         )
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(super) fn render_session_manager_sidebar_tree(
         &mut self,
-        items: Vec<SessionManagerDisplayItem>,
+        items: Vec<CatalogRow>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
@@ -3232,6 +3317,7 @@ impl CatalogView {
             &roots,
             &children,
             &expanded_groups,
+            has_search_query,
         ));
         let has_rows = !rows.is_empty();
         self.set_session_manager_visible_selection_targets(
@@ -3245,7 +3331,7 @@ impl CatalogView {
             .sidebar_tree_list_state
             .clone();
         let workspace = cx.entity();
-        let items = Arc::<[SessionManagerDisplayItem]>::from(items);
+        let items = Arc::<[CatalogRow]>::from(items);
         let list = tauri_virtual_list(
             state,
             Self::session_manager_sidebar_tree_list_spec(),

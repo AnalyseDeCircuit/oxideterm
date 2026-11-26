@@ -387,6 +387,7 @@ impl WorkspaceApp {
             Vec::new()
         };
 
+        let has_background = self.background_surface_active("topology");
         // Mirrors TopologyViewEnhanced NodeCard: fixed 140x50 glass panel with centered
         // status dot, semibold 11px name, and 9px mono host line.
         div()
@@ -402,7 +403,15 @@ impl WorkspaceApp {
             } else {
                 rgba((theme.border << 8) | TOPOLOGY_PANEL_BORDER_ALPHA_50)
             })
-            .bg(rgba((theme.bg_panel << 8) | TOPOLOGY_PANEL_BG_ALPHA_20))
+            .bg(if has_background {
+                oxideterm_gpui_ui::color_for_background(
+                    theme.bg_card,
+                    true,
+                    oxideterm_gpui_ui::theme_glass_card_background_alpha(&self.tokens),
+                )
+            } else {
+                rgba((theme.bg_panel << 8) | TOPOLOGY_PANEL_BG_ALPHA_20)
+            })
             .shadow(connected_shadow)
             .cursor_pointer()
             .hover(|style| {
@@ -516,7 +525,7 @@ impl WorkspaceApp {
                     if let Some(node_id) = node_id.clone() {
                         this.active_ssh_node_id = Some(node_id);
                         this.close_session_manager_sidebar_search(cx);
-                        this.active_sidebar_section = SidebarSection::Sessions;
+                        this.rails.section = SidebarSection::Sessions;
                     }
                 }
             },
@@ -593,7 +602,7 @@ impl WorkspaceApp {
                 .bg(rgba((theme.bg << 8) | 0x80))
                 .child(
                     div()
-                        .max_w(px(TOPOLOGY_MENU_WIDTH - 24.0))
+                        .max_w(px(280.0))
                         .truncate()
                         .text_size(px(12.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)

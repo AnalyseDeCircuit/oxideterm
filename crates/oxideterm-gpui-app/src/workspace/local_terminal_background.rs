@@ -40,6 +40,7 @@ impl WorkspaceApp {
         self.detached_local_terminals.insert(
             session_id,
             DetachedLocalTerminalSession {
+                history: pane_ref.command_history(),
                 session_id,
                 title: title.clone(),
                 session,
@@ -122,6 +123,8 @@ impl WorkspaceApp {
         self.tab_host.update(cx, |tab_host, _| {
             tab_host.close_pane(tab_id, active_pane_id);
         });
+        self.sync_collapsed_workspace_tabs(cx);
+        self.sync_active_tab_surface(cx);
         self.needs_active_pane_focus = true;
         self.focus_active_pane(window, cx);
     }
@@ -180,8 +183,9 @@ impl WorkspaceApp {
         let tab_id = self.alloc_tab_id(cx);
         let pane_id = self.alloc_pane_id(cx);
         let title = detached.title.clone();
-        let preferences =
+        let mut preferences =
             self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
+        preferences.command_history = detached.history;
         let session = detached.session.clone();
         let pane = cx.new(|cx| {
             TerminalPane::from_shared_session(session, preferences, window, cx)

@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use gpui::{Task, WeakEntity};
+use gpui::{Task, WeakEntity, point};
 use oxideterm_gpui_settings_view::{SettingsSelectAnchorExt, settings_slider_anchor_id};
+use oxideterm_gpui_shell::overlays::transients::*;
 use oxideterm_gpui_ui::select::{OverlayAnchor, SelectAnchorId};
 
 impl WorkspaceApp {
@@ -148,6 +149,7 @@ pub(in crate::workspace) fn select_anchor_tracks_while_closed(anchor_id: SelectA
             | SelectAnchorId::VersionMigrationBorderRadiusSlider
             | SelectAnchorId::SettingsAppearanceBackgroundOpacitySlider
             | SelectAnchorId::SettingsAppearanceBackgroundBlurSlider
+            | SelectAnchorId::SettingsBackgroundSurfaceOpacity
             | SelectAnchorId::SettingsBackgroundReadability
             | SelectAnchorId::SettingsBackgroundEffectStrength
             | SelectAnchorId::SettingsBackgroundEffectSheen
@@ -209,14 +211,9 @@ pub(in crate::workspace) fn select_anchor_tracks_while_closed(anchor_id: SelectA
 
 const WORKSPACE_NOTICE_TTL: Duration = Duration::from_secs(4);
 const PLUGIN_REQUIRED_NOTICE_TTL: Duration = Duration::from_secs(12);
-const TOOLTIP_DELAY: Duration = Duration::from_millis(300);
-const TOOLTIP_EXIT_DURATION: Duration = Duration::from_millis(90);
-const TOOLTIP_REENTRY_WINDOW: Duration = Duration::from_millis(250);
-const TOOLTIP_ENTER_OFFSET_Y: f32 = 3.0;
-const TOOLTIP_SWITCH_ROW_TOLERANCE: f32 = 12.0;
-const TOOLTIP_SWITCH_MAX_DISTANCE: f32 = 96.0;
-const CONNECTION_TRACE_UPDATE_COALESCE: Duration = Duration::from_millis(300);
-const CONNECTION_TRACE_SUCCESS_TTL: Duration = Duration::from_millis(900);
+
+const CONNECTION_TRACE_UPDATE_COALESCE: Duration = Duration::from_millis(45);
+const CONNECTION_TRACE_SUCCESS_TTL: Duration = Duration::from_millis(720);
 const CONNECTION_TRACE_HISTORY_LIMIT: usize = 12;
 const DISMISSED_CONNECTION_TRACE_LIMIT: usize = 64;
 const CONNECTION_CARD_LAYER_PRIORITY: usize = 40;
@@ -294,12 +291,6 @@ pub(in crate::workspace) enum WorkspaceOverlayConfirmKind {
         node_id: NodeId,
         display_name: Arc<str>,
     },
-    /// Batch removal of Active Sessions node rows. The payload is captured when
-    /// the confirm opens; the executor re-reads the tree before each removal.
-    RemoveSessionNodes {
-        node_ids: Vec<NodeId>,
-        inactive_only: bool,
-    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -312,16 +303,8 @@ pub(in crate::workspace) struct WorkspaceOverlayConfirmSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::workspace) enum WorkspaceOverlayConfirmEffect {
     ResetSettings,
-    ClearCommandHistory {
-        all: bool,
-    },
-    DisconnectNode {
-        node_id: NodeId,
-    },
-    RemoveSessionNodes {
-        node_ids: Vec<NodeId>,
-        inactive_only: bool,
-    },
+    ClearCommandHistory { all: bool },
+    DisconnectNode { node_id: NodeId },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -344,16 +327,6 @@ pub(in crate::workspace) enum WorkspaceOverlayConfirmOwnerKind {
 pub(in crate::workspace) struct WorkspaceOverlayConfirmOwnerSnapshot {
     pub(in crate::workspace) kind: WorkspaceOverlayConfirmOwnerKind,
     pub(in crate::workspace) phase: oxideterm_gpui_ui::motion::ExitPhase,
-}
-
-#[derive(Clone, Debug)]
-struct OverlayToast {
-    id: u64,
-    notice: TerminalNotice,
-    action: Option<NoticeAction>,
-    expires_at: Instant,
-    remove_at: Option<Instant>,
-    presence: oxideterm_gpui_ui::motion::ExitPresence,
 }
 
 #[derive(Clone, Debug)]
@@ -396,50 +369,6 @@ struct ActiveConnectionCard {
     presence: oxideterm_gpui_ui::motion::ExitPresence,
 }
 
-#[derive(Clone, Debug)]
-struct WorkspaceTooltip {
-    generation: u64,
-    remove_at: Option<Instant>,
-    fade_from: f32,
-    opacity: std::rc::Rc<std::cell::Cell<f32>>,
-    position_from: gpui::Point<f32>,
-    position: std::rc::Rc<std::cell::Cell<gpui::Point<f32>>>,
-    switching: bool,
-    id: String,
-    label: String,
-    x: f32,
-    y: f32,
-}
-
-impl WorkspaceTooltip {
-    fn new(id: String, label: String, position: gpui::Point<f32>, generation: u64) -> Self {
-        let position_from = gpui::point(position.x, position.y + TOOLTIP_ENTER_OFFSET_Y);
-        Self {
-            generation,
-            remove_at: None,
-            fade_from: 0.0,
-            opacity: std::rc::Rc::new(std::cell::Cell::new(0.0)),
-            position_from,
-            position: std::rc::Rc::new(std::cell::Cell::new(position_from)),
-            switching: false,
-            id,
-            label,
-            x: position.x,
-            y: position.y,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-struct WorkspaceTooltipPending {
-    id: String,
-    label: String,
-    x: f32,
-    y: f32,
-    generation: u64,
-    show_at: Instant,
-}
-
 /// Owns every window-global transient overlay and its delivery/timer lifetime.
 pub(in crate::workspace) struct WorkspaceOverlayEntity {
     notice_tx: delivery::ActiveDeliverySender<TerminalNotice>,
@@ -448,16 +377,9 @@ pub(in crate::workspace) struct WorkspaceOverlayEntity {
     _notice_delivery_task: Task<()>,
     deadline_task: Option<Task<()>>,
     deadline_generation: u64,
-    control_exit_duration: Duration,
-    next_toast_id: u64,
-    standard_toasts: Vec<OverlayToast>,
-    plugin_progress_toasts: HashMap<String, OverlayToast>,
+    transients: TransientOverlays<TerminalNotice, NoticeAction>,
     connection_trace_cards: HashMap<String, ActiveConnectionCard>,
     dismissed_connection_traces: VecDeque<String>,
-    tooltip: Option<WorkspaceTooltip>,
-    tooltip_pending: Option<WorkspaceTooltipPending>,
-    tooltip_generation: u64,
-    tooltip_warm_until: Option<Instant>,
     zen_hint: Option<ZenHint>,
     terminal_font_size_hud: Option<TerminalFontSizeHud>,
     terminal_font_size_hud_generation: u64,
@@ -507,18 +429,12 @@ impl WorkspaceOverlayEntity {
             _notice_delivery_task: notice_delivery_task,
             deadline_task: None,
             deadline_generation: 0,
-            control_exit_duration,
-            next_toast_id: 1,
-            standard_toasts: Vec::new(),
-            plugin_progress_toasts: HashMap::new(),
+            transients: TransientOverlays::new(control_exit_duration),
             connection_trace_cards: HashMap::new(),
             dismissed_connection_traces: VecDeque::new(),
-            tooltip: None,
-            tooltip_pending: None,
-            tooltip_generation: 0,
-            tooltip_warm_until: None,
             zen_hint: None,
             terminal_font_size_hud: None,
+
             terminal_font_size_hud_generation: 0,
             confirm: None,
             confirm_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
@@ -540,7 +456,8 @@ impl WorkspaceOverlayEntity {
     ) -> bool {
         let changed = match intent {
             WorkspaceOverlayIntent::Notice { notice, ttl } => {
-                self.push_notice(notice, ttl, None, cx.background_executor().now());
+                self.transients
+                    .push_notice(notice, ttl, None, cx.background_executor().now());
                 true
             }
             WorkspaceOverlayIntent::PluginRequired {
@@ -549,7 +466,7 @@ impl WorkspaceOverlayEntity {
                 label,
                 workspace,
             } => {
-                self.push_notice(
+                self.transients.push_notice(
                     notice,
                     PLUGIN_REQUIRED_NOTICE_TTL,
                     Some(NoticeAction {
@@ -567,7 +484,7 @@ impl WorkspaceOverlayEntity {
                 label,
                 workspace,
             } => {
-                self.push_notice(
+                self.transients.push_notice(
                     notice,
                     Duration::from_secs(12),
                     Some(NoticeAction {
@@ -585,7 +502,7 @@ impl WorkspaceOverlayEntity {
                 label,
                 workspace,
             } => {
-                self.push_notice(
+                self.transients.push_notice(
                     notice,
                     Duration::from_secs(12),
                     Some(NoticeAction {
@@ -598,22 +515,27 @@ impl WorkspaceOverlayEntity {
                 true
             }
             WorkspaceOverlayIntent::PluginProgress { key, notice, ttl } => {
-                self.upsert_plugin_progress(key, notice, ttl, cx.background_executor().now());
+                self.transients.upsert_plugin_progress(
+                    key,
+                    notice,
+                    ttl,
+                    cx.background_executor().now(),
+                );
                 true
             }
-            WorkspaceOverlayIntent::DismissPluginProgress { key } => {
-                self.dismiss_plugin_progress(&key, cx.background_executor().now())
-            }
+            WorkspaceOverlayIntent::DismissPluginProgress { key } => self
+                .transients
+                .dismiss_plugin_progress(&key, cx.background_executor().now()),
             WorkspaceOverlayIntent::ConnectionTraceEvents(events) => {
                 self.apply_connection_trace_events(events, cx.background_executor().now())
             }
-            WorkspaceOverlayIntent::QueueTooltip { id, label, x, y } => {
-                self.queue_tooltip(id, label, x, y, cx.background_executor().now())
-            }
-            WorkspaceOverlayIntent::ClearTooltip { id } => {
-                self.clear_tooltip(&id, cx.background_executor().now())
-            }
-            WorkspaceOverlayIntent::ClearAllTooltips => self.clear_all_tooltips(),
+            WorkspaceOverlayIntent::QueueTooltip { id, label, x, y } => self
+                .transients
+                .queue_tooltip(id, label, x, y, cx.background_executor().now()),
+            WorkspaceOverlayIntent::ClearTooltip { id } => self
+                .transients
+                .clear_tooltip(&id, cx.background_executor().now()),
+            WorkspaceOverlayIntent::ClearAllTooltips => self.transients.clear_all_tooltips(),
             WorkspaceOverlayIntent::ShowZenHint { ttl, label } => {
                 self.zen_hint = Some(ZenHint {
                     label,
@@ -645,15 +567,8 @@ impl WorkspaceOverlayEntity {
         duration: Duration,
         cx: &mut Context<Self>,
     ) {
-        if self.control_exit_duration != duration {
-            self.control_exit_duration = duration;
-            if duration.is_zero()
-                && self
-                    .tooltip
-                    .as_ref()
-                    .is_some_and(|tooltip| tooltip.remove_at.is_some())
-            {
-                self.tooltip = None;
+        if self.transients.control_exit_duration != duration {
+            if self.transients.set_exit_duration(duration) {
                 cx.notify();
             }
             self.schedule_next_deadline(cx);
@@ -705,10 +620,7 @@ impl WorkspaceOverlayEntity {
                     WorkspaceOverlayConfirmKind::NativeUpdateReleaseNotes => {
                         WorkspaceOverlayConfirmOwnerKind::NativeUpdateReleaseNotes
                     }
-                    WorkspaceOverlayConfirmKind::NodeDisconnect { .. }
-                    | WorkspaceOverlayConfirmKind::RemoveSessionNodes { .. } => {
-                        // Both node-scoped confirms own the window through the same
-                        // key handler; only their payload differs.
+                    WorkspaceOverlayConfirmKind::NodeDisconnect { .. } => {
                         WorkspaceOverlayConfirmOwnerKind::NodeDisconnect
                     }
                 },
@@ -737,7 +649,6 @@ impl WorkspaceOverlayEntity {
             WorkspaceOverlayConfirmKind::SettingsReset
                 | WorkspaceOverlayConfirmKind::CommandHistoryClear { .. }
                 | WorkspaceOverlayConfirmKind::NodeDisconnect { .. }
-                | WorkspaceOverlayConfirmKind::RemoveSessionNodes { .. }
         ) {
             &FULL_ACTIONS[..]
         } else {
@@ -796,13 +707,6 @@ impl WorkspaceOverlayEntity {
                         node_id: node_id.clone(),
                     })
                 }
-                WorkspaceOverlayConfirmKind::RemoveSessionNodes {
-                    node_ids,
-                    inactive_only,
-                } => Some(WorkspaceOverlayConfirmEffect::RemoveSessionNodes {
-                    node_ids: node_ids.clone(),
-                    inactive_only: *inactive_only,
-                }),
                 WorkspaceOverlayConfirmKind::LegalNotice
                 | WorkspaceOverlayConfirmKind::ThirdPartyNotices
                 | WorkspaceOverlayConfirmKind::NativeUpdateReleaseNotes => None,
@@ -841,7 +745,7 @@ impl WorkspaceOverlayEntity {
             delivery::drain_channel(&self.notice_rx, delivery::NOTIFICATION_DELIVERY_BUDGET);
         if !batch.items.is_empty() {
             for notice in batch.items {
-                self.push_notice(
+                self.transients.push_notice(
                     notice,
                     WORKSPACE_NOTICE_TTL,
                     None,
@@ -852,160 +756,6 @@ impl WorkspaceOverlayEntity {
             cx.notify();
         }
         batch.outcome.backlog_remaining
-    }
-
-    fn push_notice(
-        &mut self,
-        notice: TerminalNotice,
-        ttl: Duration,
-        action: Option<NoticeAction>,
-        now: Instant,
-    ) {
-        let id = self.next_toast_id;
-        self.next_toast_id = self.next_toast_id.wrapping_add(1).max(1);
-        self.standard_toasts.push(OverlayToast {
-            id,
-            notice,
-            action,
-            expires_at: now + ttl,
-            remove_at: None,
-            presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
-        });
-    }
-
-    fn upsert_plugin_progress(
-        &mut self,
-        key: String,
-        notice: TerminalNotice,
-        ttl: Duration,
-        now: Instant,
-    ) {
-        let expires_at = now + ttl;
-        if let Some(toast) = self.plugin_progress_toasts.get_mut(&key) {
-            toast.notice = notice;
-            toast.expires_at = expires_at;
-            toast.remove_at = None;
-            if toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Exiting {
-                toast.presence.reopen();
-            }
-            return;
-        }
-        let id = self.next_toast_id;
-        self.next_toast_id = self.next_toast_id.wrapping_add(1).max(1);
-        self.plugin_progress_toasts.insert(
-            key,
-            OverlayToast {
-                id,
-                notice,
-                action: None,
-                expires_at,
-                remove_at: None,
-                presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
-            },
-        );
-    }
-
-    fn queue_tooltip(&mut self, id: String, label: String, x: f32, y: f32, now: Instant) -> bool {
-        if let Some(tooltip) = self.tooltip.as_mut()
-            && tooltip.id == id
-            && tooltip.remove_at.is_none_or(|deadline| now < deadline)
-        {
-            let resumed = tooltip.remove_at.take().is_some();
-            if resumed {
-                self.tooltip_generation = self.tooltip_generation.wrapping_add(1);
-                tooltip.generation = self.tooltip_generation;
-                tooltip.fade_from = tooltip.opacity.get();
-                tooltip.position_from = tooltip.position.get();
-                tooltip.switching = true;
-                tooltip.x = x;
-                tooltip.y = y;
-            }
-            // A visible hint stays still while the pointer moves within its trigger.
-            let changed = resumed || tooltip.label != label;
-            tooltip.label = label;
-            return changed;
-        }
-        if let Some(pending) = self.tooltip_pending.as_mut()
-            && pending.id == id
-        {
-            pending.label = label;
-            pending.x = x;
-            pending.y = y;
-            return false;
-        }
-        self.tooltip_generation = self.tooltip_generation.wrapping_add(1);
-        let previous = self
-            .tooltip
-            .take()
-            .filter(|tooltip| tooltip.remove_at.is_none_or(|deadline| now < deadline));
-        let warm = previous.is_some() || self.tooltip_warm_until.is_some_and(|until| now < until);
-        if warm {
-            self.tooltip_pending = None;
-            let mut tooltip =
-                WorkspaceTooltip::new(id, label, gpui::point(x, y), self.tooltip_generation);
-            if let Some(previous) = previous
-                && (previous.y - y).abs() <= TOOLTIP_SWITCH_ROW_TOLERANCE
-                && (previous.x - x).abs() <= TOOLTIP_SWITCH_MAX_DISTANCE
-            {
-                tooltip.fade_from = previous.opacity.get();
-                tooltip.position_from = previous.position.get();
-                tooltip.position.set(tooltip.position_from);
-                tooltip.switching = true;
-            }
-            self.tooltip = Some(tooltip);
-            return true;
-        }
-        self.tooltip_pending = Some(WorkspaceTooltipPending {
-            id,
-            label,
-            x,
-            y,
-            generation: self.tooltip_generation,
-            show_at: now + TOOLTIP_DELAY,
-        });
-        true
-    }
-
-    fn clear_tooltip(&mut self, id: &str, now: Instant) -> bool {
-        let mut changed = false;
-        if self
-            .tooltip_pending
-            .as_ref()
-            .is_some_and(|pending| pending.id == id)
-        {
-            self.tooltip_pending = None;
-            self.tooltip_generation = self.tooltip_generation.wrapping_add(1);
-            changed = true;
-        }
-        if let Some(tooltip) = self.tooltip.as_mut()
-            && tooltip.id == id
-            && tooltip.remove_at.is_none()
-        {
-            self.tooltip_warm_until = Some(now + TOOLTIP_REENTRY_WINDOW);
-            if self.control_exit_duration.is_zero() {
-                self.tooltip = None;
-            } else {
-                self.tooltip_generation = self.tooltip_generation.wrapping_add(1);
-                tooltip.generation = self.tooltip_generation;
-                tooltip.fade_from = tooltip.opacity.get();
-                tooltip.position_from = tooltip.position.get();
-                tooltip.remove_at =
-                    Some(now + self.control_exit_duration.min(TOOLTIP_EXIT_DURATION));
-            }
-            changed = true;
-        }
-        changed
-    }
-
-    fn clear_all_tooltips(&mut self) -> bool {
-        self.tooltip_warm_until = None;
-        let visible = self.tooltip.take().is_some();
-        let pending = self.tooltip_pending.take().is_some();
-        let changed = visible || pending;
-        if changed {
-            self.tooltip_generation = self.tooltip_generation.wrapping_add(1);
-        }
-        changed
     }
 
     fn apply_connection_trace_events(
@@ -1027,21 +777,6 @@ impl WorkspaceOverlayEntity {
                 ) {
                     self.dismissed_connection_traces.remove(position);
                 }
-                continue;
-            }
-            let final_step_ready = event.status == ConnectionTraceStatus::Ready
-                && event
-                    .step_index
-                    .zip(event.total_steps)
-                    .is_none_or(|(step, total)| step >= total);
-            let ble_trace = connection_trace_transport(event.stage) == TraceTransport::Ble;
-            if final_step_ready && !ble_trace {
-                // A ready terminal is already the success confirmation. Remove
-                // its overlay in the same delivery instead of covering the pane.
-                // BLE is the exception: its scan→match→verify sequence can
-                // finish in milliseconds, so the card keeps the success state
-                // for CONNECTION_TRACE_SUCCESS_TTL to stay readable.
-                changed |= self.connection_trace_cards.remove(&attempt_id).is_some();
                 continue;
             }
             if !self.connection_trace_cards.contains_key(&attempt_id) {
@@ -1113,9 +848,8 @@ impl WorkspaceOverlayEntity {
                 ConnectionTraceStatus::Ready => {
                     trace.flush_deadline = None;
                     let mut success = event;
-                    success.elapsed_ms = trace
-                        .started_at
-                        .elapsed()
+                    success.elapsed_ms = now
+                        .saturating_duration_since(trace.started_at)
                         .as_millis()
                         .min(u128::from(u64::MAX)) as u64;
                     trace.visible = true;
@@ -1146,40 +880,6 @@ impl WorkspaceOverlayEntity {
         changed
     }
 
-    fn begin_standard_exit(&mut self, toast_id: u64, now: Instant) -> bool {
-        let Some(toast) = self
-            .standard_toasts
-            .iter_mut()
-            .find(|toast| toast.id == toast_id)
-        else {
-            return false;
-        };
-        if toast.presence.begin_exit().is_none() {
-            return false;
-        }
-        if self.control_exit_duration.is_zero() {
-            self.standard_toasts.retain(|toast| toast.id != toast_id);
-        } else {
-            toast.remove_at = Some(now + self.control_exit_duration);
-        }
-        true
-    }
-
-    fn dismiss_plugin_progress(&mut self, key: &str, now: Instant) -> bool {
-        let Some(toast) = self.plugin_progress_toasts.get_mut(key) else {
-            return false;
-        };
-        if toast.presence.begin_exit().is_none() {
-            return false;
-        }
-        if self.control_exit_duration.is_zero() {
-            self.plugin_progress_toasts.remove(key);
-        } else {
-            toast.remove_at = Some(now + self.control_exit_duration);
-        }
-        true
-    }
-
     fn begin_trace_exit(&mut self, attempt_id: &str, now: Instant) -> bool {
         let Some(trace) = self.connection_trace_cards.get_mut(attempt_id) else {
             return false;
@@ -1188,10 +888,10 @@ impl WorkspaceOverlayEntity {
             return false;
         }
         trace.expires_at = None;
-        if self.control_exit_duration.is_zero() {
+        if self.transients.control_exit_duration.is_zero() {
             self.connection_trace_cards.remove(attempt_id);
         } else {
-            trace.remove_at = Some(now + self.control_exit_duration);
+            trace.remove_at = Some(now + self.transients.control_exit_duration);
         }
         true
     }
@@ -1226,16 +926,10 @@ impl WorkspaceOverlayEntity {
             return;
         };
         let generation = self.deadline_generation;
-        let delay = deadline.saturating_duration_since(cx.background_executor().now());
-        let timer = cx.background_executor().timer(delay);
-        self.deadline_task = Some(cx.spawn(async move |overlay, cx| {
-            timer.await;
-            let _ = overlay.update(cx, |overlay, cx| {
-                overlay.handle_deadline_generation(generation, cx.background_executor().now(), cx);
-            });
+        self.deadline_task = Some(at_deadline(deadline, cx, move |overlay, now, cx| {
+            overlay.handle_deadline_generation(generation, now, cx)
         }));
     }
-
     fn handle_deadline_generation(
         &mut self,
         generation: u64,
@@ -1252,30 +946,7 @@ impl WorkspaceOverlayEntity {
     }
 
     fn process_due_deadlines(&mut self, now: Instant) -> bool {
-        let mut changed = false;
-        if self
-            .tooltip
-            .as_ref()
-            .is_some_and(|tooltip| tooltip.remove_at.is_some_and(|deadline| deadline <= now))
-        {
-            self.tooltip = None;
-            changed = true;
-        }
-        if self
-            .tooltip_pending
-            .as_ref()
-            .is_some_and(|pending| pending.show_at <= now)
-            && let Some(pending) = self.tooltip_pending.take()
-            && pending.generation == self.tooltip_generation
-        {
-            self.tooltip = Some(WorkspaceTooltip::new(
-                pending.id,
-                pending.label,
-                gpui::point(pending.x, pending.y),
-                pending.generation,
-            ));
-            changed = true;
-        }
+        let mut changed = self.transients.process_due_deadlines(now);
         if self
             .zen_hint
             .as_ref()
@@ -1289,46 +960,6 @@ impl WorkspaceOverlayEntity {
             .is_some_and(|hud| hud.expires_at <= now)
         {
             self.terminal_font_size_hud = None;
-            changed = true;
-        }
-
-        let standard_expired = self
-            .standard_toasts
-            .iter()
-            .filter(|toast| {
-                toast.expires_at <= now
-                    && toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible
-            })
-            .map(|toast| toast.id)
-            .collect::<Vec<_>>();
-        for toast_id in standard_expired {
-            changed |= self.begin_standard_exit(toast_id, now);
-        }
-        let standard_count = self.standard_toasts.len();
-        self.standard_toasts
-            .retain(|toast| !toast.remove_at.is_some_and(|remove_at| remove_at <= now));
-        changed |= self.standard_toasts.len() != standard_count;
-
-        let plugin_expired = self
-            .plugin_progress_toasts
-            .iter()
-            .filter(|(_, toast)| {
-                toast.expires_at <= now
-                    && toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible
-            })
-            .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>();
-        for key in plugin_expired {
-            changed |= self.dismiss_plugin_progress(&key, now);
-        }
-        let plugin_remove = self
-            .plugin_progress_toasts
-            .iter()
-            .filter(|(_, toast)| toast.remove_at.is_some_and(|remove_at| remove_at <= now))
-            .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>();
-        for key in plugin_remove {
-            self.plugin_progress_toasts.remove(&key);
             changed = true;
         }
 
@@ -1373,33 +1004,9 @@ impl WorkspaceOverlayEntity {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        let mut next = self.tooltip_pending.as_ref().map(|pending| pending.show_at);
-        next = min_deadline(
-            next,
-            self.tooltip.as_ref().and_then(|tooltip| tooltip.remove_at),
-        );
+        let mut next = self.transients.next_deadline();
         next = min_deadline(next, self.zen_hint.as_ref().map(|hint| hint.expires_at));
         next = min_deadline(next, self.terminal_font_size_hud.map(|hud| hud.expires_at));
-        for toast in &self.standard_toasts {
-            next = min_deadline(
-                next,
-                if toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible {
-                    Some(toast.expires_at)
-                } else {
-                    toast.remove_at
-                },
-            );
-        }
-        for toast in self.plugin_progress_toasts.values() {
-            next = min_deadline(
-                next,
-                if toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible {
-                    Some(toast.expires_at)
-                } else {
-                    toast.remove_at
-                },
-            );
-        }
         for trace in self.connection_trace_cards.values() {
             next = min_deadline(next, trace.flush_deadline.map(|(deadline, _)| deadline));
             next = min_deadline(next, trace.expires_at);
@@ -1418,13 +1025,7 @@ impl WorkspaceOverlayEntity {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut layers = Vec::new();
-        if let Some(tooltip) = self.tooltip.clone() {
-            layers.push(render_tooltip(
-                tokens,
-                tooltip,
-                self.control_exit_duration.min(TOOLTIP_EXIT_DURATION),
-            ));
-        }
+        layers.extend(self.transients.render_tooltip(tokens));
         if let Some(hint) = &self.zen_hint
             && hint.expires_at > cx.background_executor().now()
         {
@@ -1453,110 +1054,63 @@ impl WorkspaceOverlayEntity {
         native_update: AnyElement,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let overlay = cx.entity();
-        let standard = self.standard_toasts.iter().map(|toast| {
-            let toast_id = toast.id;
-            let overlay = overlay.clone();
-            ToastView {
-                id: format!("workspace-{}", toast.id),
-                phase: toast.presence.phase(),
-                title: toast.notice.title.clone(),
-                description: toast.notice.description.clone(),
-                status_text: toast.notice.status_text.clone(),
-                progress: toast.notice.progress,
-                variant: toast_variant_from_terminal(toast.notice.variant),
-                actions: toast.action.as_ref().map(|action| {
-                    let action = action.clone();
-                    let overlay = overlay.clone();
-                    oxideterm_gpui_ui::button::button_with(
-                        tokens,
-                        action.label.clone(),
-                        oxideterm_gpui_ui::button::ButtonOptions {
-                            variant: oxideterm_gpui_ui::button::ButtonVariant::Outline,
-                            size: oxideterm_gpui_ui::button::ButtonSize::Sm,
-                            ..Default::default()
-                        },
-                    )
-                    .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                        let _ = action
-                            .workspace
-                            .update(cx, |workspace, cx| match &action.target {
-                                NoticeActionTarget::Plugin(plugin_id) => {
-                                    workspace.open_required_plugin(plugin_id, window, cx)
+        let owner = cx.weak_entity();
+        self.transients
+            .render_toasts(
+                tokens,
+                |notice| ToastContent {
+                    title: notice.title.clone(),
+                    description: notice.description.clone(),
+                    status_text: notice.status_text.clone(),
+                    progress: notice.progress,
+                    variant: toast_variant_from_terminal(notice.variant),
+                },
+                |action| action.label.clone(),
+                Rc::new(move |request, window, cx| {
+                    let action = owner
+                        .update(cx, |this, cx| {
+                            let now = cx.background_executor().now();
+                            let action = match &request {
+                                ToastRequest::Invoke(id) => this.transients.action(*id).cloned(),
+                                _ => None,
+                            };
+                            let changed = match request {
+                                ToastRequest::Invoke(id) | ToastRequest::Dismiss(id) => {
+                                    this.transients.begin_standard_exit(id, now)
                                 }
-                                NoticeActionTarget::SshTerminal(node_id) => {
-                                    let _ = workspace.queue_ssh_terminal_tab_for_sidebar_node(
-                                        node_id.clone(),
-                                        window,
-                                        cx,
-                                    );
+                                ToastRequest::DismissProgress(key) => {
+                                    this.transients.dismiss_plugin_progress(&key, now)
                                 }
-                                NoticeActionTarget::AppearanceSettings(scheme) => {
-                                    workspace.open_appearance_settings(*scheme, window, cx);
-                                }
-                            });
-                        let _ = overlay.update(cx, |overlay, cx| {
-                            if overlay.begin_standard_exit(toast_id, cx.background_executor().now())
-                            {
-                                overlay.schedule_next_deadline(cx);
+                            };
+                            if changed {
+                                this.schedule_next_deadline(cx);
                                 cx.notify();
                             }
-                        });
-                        cx.stop_propagation();
-                    })
-                    .into_any_element()
+                            action
+                        })
+                        .ok()
+                        .flatten();
+                    if let Some(action) = action {
+                        let _ = action
+                            .workspace
+                            .update(cx, |workspace, cx| match action.target {
+                                NoticeActionTarget::Plugin(id) => {
+                                    workspace.open_required_plugin(&id, window, cx)
+                                }
+                                NoticeActionTarget::SshTerminal(node) => {
+                                    let _ = workspace
+                                        .queue_ssh_terminal_tab_for_sidebar_node(node, window, cx);
+                                }
+                                NoticeActionTarget::AppearanceSettings(scheme) => {
+                                    workspace.open_appearance_settings(scheme, window, cx)
+                                }
+                            });
+                    }
                 }),
-                close: Some(
-                    toast_close(tokens)
-                        .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
-                            let _ = overlay.update(cx, |overlay, cx| {
-                                if overlay
-                                    .begin_standard_exit(toast_id, cx.background_executor().now())
-                                {
-                                    overlay.schedule_next_deadline(cx);
-                                    cx.notify();
-                                }
-                            });
-                            cx.stop_propagation();
-                        })
-                        .into_any_element(),
-                ),
-            }
-        });
-        let plugin = self.plugin_progress_toasts.iter().map(|(key, toast)| {
-            let key = key.clone();
-            let overlay = overlay.clone();
-            ToastView {
-                id: format!("plugin-{key}"),
-                phase: toast.presence.phase(),
-                title: toast.notice.title.clone(),
-                description: toast.notice.description.clone(),
-                status_text: toast.notice.status_text.clone(),
-                progress: toast.notice.progress,
-                variant: toast_variant_from_terminal(toast.notice.variant),
-                actions: None,
-                close: Some(
-                    toast_close(tokens)
-                        .on_mouse_down(MouseButton::Left, move |_event, _window, cx| {
-                            let _ = overlay.update(cx, |overlay, cx| {
-                                if overlay
-                                    .dismiss_plugin_progress(&key, cx.background_executor().now())
-                                {
-                                    overlay.schedule_next_deadline(cx);
-                                    cx.notify();
-                                }
-                            });
-                            cx.stop_propagation();
-                        })
-                        .into_any_element(),
-                ),
-            }
-        });
-        toaster(tokens, standard.chain(plugin))
+            )
             .child(native_update)
             .into_any_element()
     }
-
     fn render_connection_cards(
         &self,
         tokens: &ThemeTokens,
@@ -1620,31 +1174,53 @@ fn render_connection_card(
     phase: oxideterm_gpui_ui::motion::ExitPhase,
     overlay: Entity<WorkspaceOverlayEntity>,
 ) -> AnyElement {
-    let status_color = match event.status {
-        ConnectionTraceStatus::Ready => tokens.ui.success,
-        ConnectionTraceStatus::Failed => tokens.ui.error,
-        ConnectionTraceStatus::Running | ConnectionTraceStatus::Cancelled => tokens.ui.accent,
+    let theme = tokens.ui;
+    let ready = event.status == ConnectionTraceStatus::Ready;
+    let failed = event.status == ConnectionTraceStatus::Failed;
+    let status_color = if ready {
+        theme.success
+    } else if failed {
+        theme.error
+    } else {
+        theme.accent
+    };
+    let transport = connection_trace_transport(event.stage);
+    let transport_icon = match transport {
+        TraceTransport::Ssh => "lucide/terminal.svg",
+        TraceTransport::Ble => "lucide/bluetooth.svg",
     };
     let title = connection_trace_title(i18n, event);
-    let transport_badge = match connection_trace_transport(event.stage) {
-        TraceTransport::Ssh => "SSH",
-        TraceTransport::Ble => "BLE",
-    };
-    let status = (event.status != ConnectionTraceStatus::Failed)
-        .then(|| connection_trace_status_text(i18n, event));
+    let status_text = (!failed).then(|| connection_trace_status_text(i18n, event));
     let endpoint = event.endpoint.clone();
+    let elapsed_badge =
+        (event.elapsed_ms > 0).then(|| format_connection_trace_elapsed(event.elapsed_ms));
     let attempt_id_for_close = attempt_id.to_string();
-    // Reserve header space for the close action; the absolute toast control
-    // overlaps connection labels in the narrower corner card.
+
+    let (stages, current) = connection_trace_stage_list(event.stage, history);
+    let step_total = stages.len();
+    let step_current = if ready {
+        step_total
+    } else {
+        (current + 1).min(step_total)
+    };
+    let top_progress = if ready {
+        1.0
+    } else if failed {
+        ((current as f32 + 0.5) / step_total.max(1) as f32).clamp(0.12, 0.92)
+    } else {
+        (event.progress / 100.0).clamp(0.08, 0.96)
+    };
+
+    // Reserve dedicated header space for close so long hostnames truncate cleanly.
     let close = oxideterm_gpui_ui::icon_button(
         tokens,
         svg()
             .path("lucide/x.svg")
-            .size(px(tokens.metrics.ui_toast_close_size))
-            .text_color(rgb(tokens.ui.text))
+            .size(px(13.0))
+            .text_color(rgb(theme.text_muted))
             .into_any_element(),
         oxideterm_gpui_ui::IconButtonOptions::opaque_toolbar(
-            tokens.metrics.ui_toast_close_size + tokens.spacing.two,
+            24.0,
             oxideterm_gpui_ui::button::ButtonRadius::Sm,
         ),
     )
@@ -1668,22 +1244,24 @@ fn render_connection_card(
         .w_full()
         .flex()
         .items_center()
-        .gap(px(tokens.spacing.three))
+        .gap(px(10.0))
         .child(
             div()
-                .size(px(44.0))
+                .size(px(28.0))
                 .flex_none()
                 .rounded(px(tokens.radii.md))
-                .bg(rgba((status_color << 8) | 0x24))
+                .bg(rgba((status_color << 8) | 0x1a))
                 .border_1()
-                .border_color(rgba((status_color << 8) | 0x66))
+                .border_color(rgba((status_color << 8) | 0x45))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(12.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(status_color))
-                .child(transport_badge),
+                .child(
+                    svg()
+                        .path(transport_icon)
+                        .size(px(14.0))
+                        .text_color(rgb(status_color)),
+                ),
         )
         .child(
             div()
@@ -1693,56 +1271,144 @@ fn render_connection_card(
                 .overflow_hidden()
                 .flex()
                 .flex_col()
-                .gap(px(3.0))
+                .gap(px(1.5))
                 .child(
                     div()
-                        .text_size(px(18.0))
+                        .truncate()
+                        .text_size(px(13.0))
+                        .line_height(px(17.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(tokens.ui.text))
+                        .text_color(rgb(theme.text_heading))
                         .child(title),
                 )
                 .when_some(endpoint, |header, endpoint| {
                     header.child(
                         div()
-                            .text_size(px(12.0))
-                            .text_color(rgb(tokens.ui.text_muted))
-                            .child(format!("{transport_badge}  {endpoint}")),
-                    )
-                })
-                .when_some(status, |header, status| {
-                    header.child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(rgb(status_color))
-                            .child(status),
+                            .truncate()
+                            .font_family(tokens.metrics.markdown_code_font_family)
+                            .text_size(px(11.0))
+                            .line_height(px(14.0))
+                            .text_color(rgb(theme.text_muted))
+                            .child(endpoint),
                     )
                 }),
         )
+        .when_some(elapsed_badge, |row, elapsed| {
+            row.child(
+                div()
+                    .flex_none()
+                    .px(px(6.0))
+                    .py(px(2.0))
+                    .rounded(px(tokens.radii.xs))
+                    .bg(rgba(
+                        (if ready { theme.success } else { theme.border } << 8)
+                            | if ready { 0x1e } else { 0x33 },
+                    ))
+                    .font_family(tokens.metrics.markdown_code_font_family)
+                    .text_size(px(10.5))
+                    .line_height(px(13.0))
+                    .text_color(rgb(if ready {
+                        theme.success
+                    } else {
+                        theme.text_muted
+                    }))
+                    .child(elapsed),
+            )
+        })
         .child(close);
 
-    let mut card = oxideterm_gpui_ui::semantic_surface(
+    let top_rail = div()
+        .w_full()
+        .h(px(2.0))
+        .bg(rgba((theme.border << 8) | 0x40))
+        .child(
+            div()
+                .h_full()
+                .w(relative(top_progress))
+                .bg(rgb(status_color)),
+        );
+
+    let mut body = div()
+        .w_full()
+        .px(px(14.0))
+        .py(px(12.0))
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(header)
+        .child(render_connection_stage_path(
+            tokens, i18n, attempt_id, event, history,
+        ));
+
+    if let Some(error_log) = render_connection_error_log(tokens, event) {
+        body = body.child(error_log);
+    } else if let Some(status_line) = status_text {
+        body = body.child(
+            div()
+                .w_full()
+                .pt(px(8.0))
+                .border_t_1()
+                .border_color(rgba((theme.border << 8) | 0x45))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .size(px(5.0))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(rgb(status_color)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .text_size(px(11.5))
+                                .line_height(px(15.0))
+                                .text_color(rgb(if ready {
+                                    theme.success
+                                } else {
+                                    theme.text_secondary
+                                }))
+                                .child(status_line),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(tokens.metrics.markdown_code_font_family)
+                        .text_size(px(10.5))
+                        .text_color(rgb(theme.text_muted))
+                        .child(format!("{step_current}/{step_total}")),
+                ),
+        );
+    }
+
+    let card = oxideterm_gpui_ui::semantic_surface(
         tokens,
         oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::TerminalOverlay)
-            .padding(oxideterm_gpui_ui::SurfacePadding::Spacious),
+            .padding(oxideterm_gpui_ui::SurfacePadding::None),
     )
     .w_full()
+    .overflow_hidden()
     .debug_selector(|| "connection-card".to_string())
     .flex()
     .flex_col()
-    .gap(px(tokens.spacing.three * 2.0))
     .occlude()
     .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
         cx.stop_propagation();
     })
-    .child(header)
-    .child(render_connection_stage_path(
-        tokens, i18n, attempt_id, event, history,
-    ));
-
-    if let Some(error_log) = render_connection_error_log(tokens, event) {
-        card = card.child(error_log);
-    }
-    card = card.child(render_connection_history(tokens, i18n, history));
+    .child(top_rail)
+    .child(body);
 
     oxideterm_gpui_ui::motion::fade(
         tokens,
@@ -1789,6 +1455,32 @@ const BLE_SCAN_STAGES: [(ConnectionTraceStage, &str); 4] = [
     ),
 ];
 
+const SSH_STAGES: [(ConnectionTraceStage, &str); 4] = [
+    (
+        ConnectionTraceStage::OpeningTransport,
+        "connections.trace.stage.opening_transport",
+    ),
+    (
+        ConnectionTraceStage::SshHandshake,
+        "connections.trace.stage.ssh_handshake",
+    ),
+    (
+        ConnectionTraceStage::Authentication,
+        "connections.trace.stage.authentication",
+    ),
+    (ConnectionTraceStage::Ready, "connections.trace.stage.ready"),
+];
+
+fn connection_trace_stage_list(
+    event_stage: ConnectionTraceStage,
+    history: &VecDeque<ConnectionTraceEvent>,
+) -> (&'static [(ConnectionTraceStage, &'static str)], usize) {
+    match connection_trace_transport(event_stage) {
+        TraceTransport::Ble => ble_stage_path(event_stage, history),
+        TraceTransport::Ssh => (&SSH_STAGES, connection_trace_path_index(event_stage)),
+    }
+}
+
 /// BLE stage vocabulary and current-node index for an attempt. Split from the
 /// renderer so the direct/scan fallback rules are testable without gpui.
 fn ble_stage_path(
@@ -1818,6 +1510,276 @@ fn ble_stage_path(
     (stages, current)
 }
 
+fn trace_hsla(hex: u32, alpha: f32) -> gpui::Hsla {
+    let mut color: gpui::Hsla = rgb(hex).into();
+    color.a = alpha.clamp(0.0, 1.0);
+    color
+}
+
+fn trace_circle_fill(
+    center: gpui::Point<gpui::Pixels>,
+    radius: f32,
+) -> Option<gpui::Path<gpui::Pixels>> {
+    if radius <= 0.1 {
+        return None;
+    }
+    let mut builder = gpui::PathBuilder::fill();
+    let cx = f32::from(center.x);
+    let cy = f32::from(center.y);
+    let r = px(radius);
+    builder.move_to(point(px(cx + radius), px(cy)));
+    builder.arc_to(
+        point(r, r),
+        px(0.0),
+        false,
+        true,
+        point(px(cx - radius), px(cy)),
+    );
+    builder.arc_to(
+        point(r, r),
+        px(0.0),
+        false,
+        true,
+        point(px(cx + radius), px(cy)),
+    );
+    builder.close();
+    builder.build().ok()
+}
+
+fn trace_circle_ring(
+    center: gpui::Point<gpui::Pixels>,
+    radius: f32,
+    stroke_w: f32,
+) -> Option<gpui::Path<gpui::Pixels>> {
+    if radius <= 0.1 {
+        return None;
+    }
+    let mut builder = gpui::PathBuilder::stroke(px(stroke_w));
+    let cx = f32::from(center.x);
+    let cy = f32::from(center.y);
+    let r = px(radius);
+    builder.move_to(point(px(cx + radius), px(cy)));
+    builder.arc_to(
+        point(r, r),
+        px(0.0),
+        false,
+        true,
+        point(px(cx - radius), px(cy)),
+    );
+    builder.arc_to(
+        point(r, r),
+        px(0.0),
+        false,
+        true,
+        point(px(cx + radius), px(cy)),
+    );
+    builder.build().ok()
+}
+
+fn paint_connection_signal_track(
+    tokens: &ThemeTokens,
+    stage_count: usize,
+    current: usize,
+    ready: bool,
+    failed: bool,
+    phase: f32,
+    window: &mut Window,
+    bounds: gpui::Bounds<gpui::Pixels>,
+) {
+    let count = stage_count.max(2);
+    let theme = tokens.ui;
+    let light = theme.is_light();
+    let left = f32::from(bounds.origin.x);
+    let width = f32::from(bounds.size.width).max(1.0);
+    let cy = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
+
+    let node_x = |index: usize| -> f32 { left + ((index as f32 + 0.5) / count as f32) * width };
+    let first_x = node_x(0);
+    let last_x = node_x(count - 1);
+    let active_idx = current.min(count - 1);
+    let active_color = if failed {
+        theme.error
+    } else if ready {
+        theme.success
+    } else {
+        theme.accent
+    };
+
+    // Baseline recessed optical track connecting all nodes.
+    window.paint_quad(gpui::fill(
+        gpui::Bounds::new(
+            point(px(first_x), px(cy - 1.0)),
+            gpui::size(px((last_x - first_x).max(0.0)), px(2.0)),
+        ),
+        trace_hsla(theme.border, if light { 0.55 } else { 0.42 }),
+    ));
+
+    // Lit completed rail up to the active node (or full span when Ready).
+    let lit_end_x = if ready { last_x } else { node_x(active_idx) };
+    if lit_end_x > first_x + 0.5 {
+        let rail_color = if ready {
+            theme.success
+        } else if failed {
+            theme.error
+        } else {
+            theme.accent
+        };
+        // Soft ambient under-glow along the energized rail.
+        window.paint_quad(gpui::fill(
+            gpui::Bounds::new(
+                point(px(first_x), px(cy - 3.0)),
+                gpui::size(px(lit_end_x - first_x), px(6.0)),
+            ),
+            trace_hsla(rail_color, if light { 0.14 } else { 0.18 }),
+        ));
+        window.paint_quad(gpui::fill(
+            gpui::Bounds::new(
+                point(px(first_x), px(cy - 1.1)),
+                gpui::size(px(lit_end_x - first_x), px(2.2)),
+            ),
+            trace_hsla(rail_color, 0.92),
+        ));
+    }
+
+    // Live traveling signal comet along the frontier segment while connecting,
+    // or a single emerald confirmation shimmer sweeping the whole track on Ready.
+    let motion_active = tokens.motion.enabled && tokens.motion.spatial_enabled;
+    if !failed && motion_active {
+        let (seg_start, seg_end, comet_color) = if ready {
+            (first_x, last_x, theme.success)
+        } else if active_idx + 1 < count {
+            (node_x(active_idx), node_x(active_idx + 1), theme.accent)
+        } else {
+            (
+                node_x(active_idx.saturating_sub(1)),
+                node_x(active_idx),
+                theme.accent,
+            )
+        };
+        let seg_len = (seg_end - seg_start).max(1.0);
+        let travel = oxideterm_gpui_ui::motion::ease_in_out_cubic(phase);
+        let head_x = seg_start + seg_len * travel;
+        let tail_len = (seg_len * 0.42).min(48.0);
+        // 8-step fading luminous comet tail.
+        let steps = 8usize;
+        for step in 0..steps {
+            let f0 = step as f32 / steps as f32;
+            let f1 = (step + 1) as f32 / steps as f32;
+            let x0 = (head_x - tail_len * f1).max(seg_start);
+            let x1 = (head_x - tail_len * f0).max(seg_start);
+            if x1 > x0 + 0.25 {
+                let fade = (1.0 - f0).powi(2) * (1.0 - (travel - 0.5).abs() * 0.7).max(0.2);
+                window.paint_quad(gpui::fill(
+                    gpui::Bounds::new(
+                        point(px(x0), px(cy - 1.25)),
+                        gpui::size(px(x1 - x0), px(2.5)),
+                    ),
+                    trace_hsla(comet_color, fade * 0.85),
+                ));
+            }
+        }
+        // Bright specular pulse head.
+        let head_alpha = (1.0 - (travel - 0.5).abs() * 1.4).clamp(0.0, 1.0);
+        if head_alpha > 0.05 {
+            if let Some(halo) = trace_circle_fill(point(px(head_x), px(cy)), 4.5) {
+                window.paint_path(halo, trace_hsla(comet_color, head_alpha * 0.34));
+            }
+            if let Some(core) = trace_circle_fill(point(px(head_x), px(cy)), 2.2) {
+                window.paint_path(core, trace_hsla(0xffffff, head_alpha * 0.92));
+            }
+        }
+    }
+
+    // Paint each precision stage node.
+    for index in 0..count {
+        let cx = node_x(index);
+        let center = point(px(cx), px(cy));
+        let completed = ready || index < current;
+        let active = !ready && index == active_idx;
+
+        if active && !failed {
+            // Dual concentric sonar radar rings on the active handshake node.
+            if motion_active {
+                let p1 = oxideterm_gpui_ui::motion::ease_out_cubic(phase);
+                let r1 = oxideterm_gpui_ui::motion::lerp(6.5, 16.0, p1);
+                if let Some(ring1) = trace_circle_ring(center, r1, 1.35) {
+                    window.paint_path(ring1, trace_hsla(active_color, (1.0 - p1) * 0.48));
+                }
+                let p2 = oxideterm_gpui_ui::motion::ease_out_cubic((phase + 0.5) % 1.0);
+                let r2 = oxideterm_gpui_ui::motion::lerp(6.5, 15.0, p2);
+                if let Some(ring2) = trace_circle_ring(center, r2, 1.0) {
+                    window.paint_path(ring2, trace_hsla(active_color, (1.0 - p2) * 0.28));
+                }
+            }
+            // Soft ambient halo + crisp bezel + bright inner spark.
+            if let Some(halo) = trace_circle_fill(center, 10.0) {
+                window.paint_path(
+                    halo,
+                    trace_hsla(active_color, if light { 0.16 } else { 0.22 }),
+                );
+            }
+            if let Some(base) = trace_circle_fill(center, 6.5) {
+                window.paint_path(base, trace_hsla(theme.bg_elevated, 1.0));
+            }
+            if let Some(ring) = trace_circle_ring(center, 6.5, 1.6) {
+                window.paint_path(ring, trace_hsla(active_color, 0.95));
+            }
+            if let Some(core) = trace_circle_fill(center, 3.2) {
+                window.paint_path(core, trace_hsla(active_color, 1.0));
+            }
+            if let Some(glint) = trace_circle_fill(point(px(cx - 0.8), px(cy - 0.8)), 1.1) {
+                window.paint_path(glint, trace_hsla(0xffffff, 0.85));
+            }
+        } else if active && failed {
+            // Crisp crimson fault beacon with vector × mark.
+            if let Some(halo) = trace_circle_fill(center, 11.0) {
+                window.paint_path(halo, trace_hsla(theme.error, 0.20));
+            }
+            if let Some(disc) = trace_circle_fill(center, 6.8) {
+                window.paint_path(disc, trace_hsla(theme.error, 1.0));
+            }
+            let mut cross = gpui::PathBuilder::stroke(px(1.6));
+            cross.move_to(point(px(cx - 2.6), px(cy - 2.6)));
+            cross.line_to(point(px(cx + 2.6), px(cy + 2.6)));
+            cross.move_to(point(px(cx + 2.6), px(cy - 2.6)));
+            cross.line_to(point(px(cx - 2.6), px(cy + 2.6)));
+            if let Ok(path) = cross.build() {
+                window.paint_path(path, trace_hsla(0xffffff, 0.96));
+            }
+        } else if completed {
+            // Completed emerald jewel node with crisp vector checkmark.
+            let done_color = theme.success;
+            if let Some(halo) = trace_circle_fill(center, 8.5) {
+                window.paint_path(
+                    halo,
+                    trace_hsla(done_color, if light { 0.14 } else { 0.18 }),
+                );
+            }
+            if let Some(disc) = trace_circle_fill(center, 6.0) {
+                window.paint_path(disc, trace_hsla(done_color, 1.0));
+            }
+            let mut check = gpui::PathBuilder::stroke(px(1.55));
+            check.move_to(point(px(cx - 2.6), px(cy + 0.1)));
+            check.line_to(point(px(cx - 0.7), px(cy + 2.1)));
+            check.line_to(point(px(cx + 2.9), px(cy - 2.0)));
+            if let Ok(path) = check.build() {
+                window.paint_path(path, trace_hsla(0xffffff, 0.96));
+            }
+        } else {
+            // Quiet pending node.
+            if let Some(disc) = trace_circle_fill(center, 3.8) {
+                window.paint_path(disc, trace_hsla(theme.bg_elevated, 1.0));
+            }
+            if let Some(ring) = trace_circle_ring(center, 3.8, 1.35) {
+                window.paint_path(
+                    ring,
+                    trace_hsla(theme.border, if light { 0.85 } else { 0.72 }),
+                );
+            }
+        }
+    }
+}
+
 fn render_connection_stage_path(
     tokens: &ThemeTokens,
     i18n: &I18n,
@@ -1825,213 +1787,102 @@ fn render_connection_stage_path(
     event: &ConnectionTraceEvent,
     history: &VecDeque<ConnectionTraceEvent>,
 ) -> AnyElement {
-    const SSH_STAGES: [(ConnectionTraceStage, &str); 4] = [
-        (
-            ConnectionTraceStage::OpeningTransport,
-            "connections.trace.stage.opening_transport",
-        ),
-        (
-            ConnectionTraceStage::SshHandshake,
-            "connections.trace.stage.ssh_handshake",
-        ),
-        (
-            ConnectionTraceStage::Authentication,
-            "connections.trace.stage.authentication",
-        ),
-        (ConnectionTraceStage::Ready, "connections.trace.stage.ready"),
-    ];
-    let (stages, current): (&[(ConnectionTraceStage, &str)], usize) =
-        match connection_trace_transport(event.stage) {
-            TraceTransport::Ble => ble_stage_path(event.stage, history),
-            TraceTransport::Ssh => (&SSH_STAGES, connection_trace_path_index(event.stage)),
-        };
+    let (stages, current) = connection_trace_stage_list(event.stage, history);
     let failed = event.status == ConnectionTraceStatus::Failed;
     let ready = event.status == ConnectionTraceStatus::Ready;
+    let stage_count = stages.len();
+    let tokens_copy = *tokens;
 
-    let nodes = stages
+    let build_track_canvas = move |phase: f32| {
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                paint_connection_signal_track(
+                    &tokens_copy,
+                    stage_count,
+                    current,
+                    ready,
+                    failed,
+                    phase,
+                    window,
+                    bounds,
+                );
+            },
+        )
+        .w_full()
+        .h(px(34.0))
+    };
+
+    let track_visual: AnyElement =
+        if !failed && tokens.motion.enabled && tokens.motion.spatial_enabled {
+            if ready {
+                div()
+                    .w_full()
+                    .h(px(34.0))
+                    .with_animation(
+                        format!("connection-signal-ready-{attempt_id}"),
+                        Animation::new(oxideterm_gpui_ui::motion::scaled_duration(tokens, 560)),
+                        move |slot, progress| slot.child(build_track_canvas(progress)),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .w_full()
+                    .h(px(34.0))
+                    .with_animation(
+                        format!("connection-signal-live-{attempt_id}-{current}"),
+                        Animation::new(oxideterm_gpui_ui::motion::scaled_duration(tokens, 1350))
+                            .repeat(),
+                        move |slot, progress| slot.child(build_track_canvas(progress)),
+                    )
+                    .into_any_element()
+            }
+        } else {
+            build_track_canvas(0.0).into_any_element()
+        };
+
+    let labels = stages
         .iter()
         .enumerate()
         .map(|(index, (_, label_key))| {
             let completed = ready || index < current;
-            let active = !ready && index == current;
-            let color = if failed && active {
-                tokens.ui.error
-            } else if completed {
-                tokens.ui.success
+            let active = !ready && index == current.min(stage_count.saturating_sub(1));
+            let text_color = if failed && active {
+                rgb(tokens.ui.error)
             } else if active {
-                tokens.ui.accent
+                rgb(tokens.ui.text_heading)
+            } else if completed {
+                rgb(tokens.ui.text_secondary)
             } else {
-                tokens.ui.text_muted
+                rgba((tokens.ui.text_muted << 8) | 0xa8)
             };
-            let marker_text = if completed { "✓" } else { "" };
-            let marker = div()
-                .size(px(30.0))
-                .flex_none()
-                .rounded_full()
-                .border_1()
-                .border_color(rgba((color << 8) | 0xaa))
-                .bg(rgb(tokens.ui.bg_elevated))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(14.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(color))
-                .child(marker_text);
-            let marker =
-                if active && !failed && tokens.motion.enabled && tokens.motion.spatial_enabled {
-                    marker
-                        .with_animation(
-                            format!("connection-stage-{attempt_id}-{index}"),
-                            Animation::new(oxideterm_gpui_ui::motion::scaled_duration(
-                                tokens, 1200,
-                            ))
-                            .repeat(),
-                            |marker, progress| {
-                                let wave = if progress < 0.5 {
-                                    progress * 2.0
-                                } else {
-                                    (1.0 - progress) * 2.0
-                                };
-                                marker.opacity(0.7 + wave * 0.3)
-                            },
-                        )
-                        .into_any_element()
-                } else {
-                    marker.into_any_element()
-                };
             div()
                 .flex_1()
                 .min_w_0()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(tokens.spacing.two))
-                .child(marker)
-                .child(
-                    // Full width + centered alignment so long translations
-                    // (ja/de) wrap inside the quarter-width cell instead of
-                    // spilling over the neighbouring stage labels.
-                    div()
-                        .w_full()
-                        .px(px(2.0))
-                        .text_align(gpui::TextAlign::Center)
-                        .text_size(px(12.0))
-                        .text_color(rgb(color))
-                        .child(i18n.t(label_key)),
-                )
-                .into_any_element()
-        })
-        .collect::<Vec<_>>();
-
-    let current_connector = current.min(stages.len() - 1);
-    let connectors = (0..stages.len() - 1)
-        .map(|index| {
-            let complete = ready || index < current_connector;
-            div()
-                .absolute()
-                .top(px(14.0))
-                .left(relative((index as f32 + 0.5) / stages.len() as f32))
-                .w(relative(1.0 / stages.len() as f32))
-                .h(px(2.0))
-                .bg(rgb(if complete {
-                    tokens.ui.success
+                .px(px(2.0))
+                .truncate()
+                .text_align(gpui::TextAlign::Center)
+                .text_size(px(11.0))
+                .line_height(px(14.0))
+                .font_weight(if active {
+                    gpui::FontWeight::MEDIUM
                 } else {
-                    tokens.ui.border
-                }))
+                    gpui::FontWeight::NORMAL
+                })
+                .text_color(text_color)
+                .child(i18n.t(label_key))
                 .into_any_element()
         })
         .collect::<Vec<_>>();
 
     div()
-        .relative()
         .w_full()
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .children(connectors),
-        )
-        .child(div().relative().w_full().flex().children(nodes))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(track_visual)
+        .child(div().w_full().flex().items_center().children(labels))
         .into_any_element()
-}
-
-fn render_connection_history(
-    tokens: &ThemeTokens,
-    i18n: &I18n,
-    history: &VecDeque<ConnectionTraceEvent>,
-) -> AnyElement {
-    let rows = history.iter().map(|entry| {
-        let color = match entry.status {
-            ConnectionTraceStatus::Ready => tokens.ui.success,
-            ConnectionTraceStatus::Failed => tokens.ui.error,
-            ConnectionTraceStatus::Running | ConnectionTraceStatus::Cancelled => {
-                tokens.ui.text_muted
-            }
-        };
-        let detail = entry
-            .detail
-            .clone()
-            .filter(|detail| !detail.is_empty())
-            .filter(|_| entry.status != ConnectionTraceStatus::Failed);
-        let text_color = if entry.status == ConnectionTraceStatus::Failed {
-            tokens.ui.error
-        } else {
-            tokens.ui.text_muted
-        };
-        div()
-            .w_full()
-            .flex()
-            .items_start()
-            .gap(px(tokens.spacing.two))
-            .child(
-                div()
-                    .mt(px(7.0))
-                    .size(px(6.0))
-                    .flex_none()
-                    .rounded_full()
-                    .bg(rgb(color)),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .text_size(px(12.0))
-                    .line_height(px(18.0))
-                    .text_color(rgb(text_color))
-                    .child(i18n.t(connection_trace_stage_key(entry.stage)))
-                    .when_some(detail, |row, detail| {
-                        row.child(
-                            div()
-                                .text_color(rgb(if entry.status == ConnectionTraceStatus::Failed {
-                                    tokens.ui.error
-                                } else {
-                                    tokens.ui.text_muted
-                                }))
-                                .child(detail),
-                        )
-                    }),
-            )
-    });
-
-    oxideterm_gpui_ui::semantic_surface(
-        tokens,
-        oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::InsetGroup)
-            .padding(oxideterm_gpui_ui::SurfacePadding::Normal),
-    )
-    .w_full()
-    .max_h(px(210.0))
-    .overflow_y_scrollbar()
-    .flex()
-    .flex_col()
-    .gap(px(tokens.spacing.two))
-    .children(rows)
-    .into_any_element()
 }
 
 fn render_connection_error_log(
@@ -2043,22 +1894,23 @@ fn render_connection_error_log(
     }
     let detail = event.detail.clone().filter(|detail| !detail.is_empty())?;
     Some(
-        oxideterm_gpui_ui::semantic_surface(
-            tokens,
-            oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::InsetGroup)
-                .padding(oxideterm_gpui_ui::SurfacePadding::Normal),
-        )
-        .w_full()
-        .max_h(px(210.0))
-        .overflow_y_scrollbar()
-        .border_color(rgba((tokens.ui.error << 8) | 0x88))
-        .bg(rgba((tokens.ui.error << 8) | 0x12))
-        .text_size(px(13.0))
-        .line_height(px(19.0))
-        .text_color(rgb(tokens.ui.error))
-        .whitespace_normal()
-        .child(detail)
-        .into_any_element(),
+        div()
+            .w_full()
+            .max_h(px(140.0))
+            .overflow_y_scrollbar()
+            .px(px(10.0))
+            .py(px(8.0))
+            .rounded(px(tokens.radii.md))
+            .border_1()
+            .border_color(rgba((tokens.ui.error << 8) | 0x66))
+            .bg(rgba((tokens.ui.error << 8) | 0x12))
+            .font_family(tokens.metrics.markdown_code_font_family)
+            .text_size(px(11.5))
+            .line_height(px(17.0))
+            .text_color(rgb(tokens.ui.error))
+            .whitespace_normal()
+            .child(detail)
+            .into_any_element(),
     )
 }
 
@@ -2106,14 +1958,6 @@ fn connection_trace_transport(stage: ConnectionTraceStage) -> TraceTransport {
     }
 }
 
-fn min_deadline(current: Option<Instant>, candidate: Option<Instant>) -> Option<Instant> {
-    match (current, candidate) {
-        (Some(current), Some(candidate)) => Some(current.min(candidate)),
-        (Some(current), None) => Some(current),
-        (None, candidate) => candidate,
-    }
-}
-
 pub(super) fn coalesce_connection_trace_running_events(
     events: Vec<ConnectionTraceEvent>,
 ) -> Vec<ConnectionTraceEvent> {
@@ -2133,93 +1977,6 @@ pub(super) fn coalesce_connection_trace_running_events(
         }
     }
     coalesced
-}
-
-fn render_tooltip(
-    tokens: &ThemeTokens,
-    tooltip: WorkspaceTooltip,
-    exit_duration: Duration,
-) -> AnyElement {
-    let exiting = tooltip.remove_at.is_some();
-    let target = if exiting { 0.0 } else { 1.0 };
-    let target_position = if exiting {
-        tooltip.position_from
-    } else {
-        gpui::point(tooltip.x, tooltip.y)
-    };
-    let surface = tooltip_surface(tokens, tooltip.label, None)
-        .debug_selector(|| "workspace-tooltip-surface".into());
-    let anchored_surface = if !tokens.motion.enabled {
-        tooltip.opacity.set(target);
-        tooltip.position.set(target_position);
-        anchored()
-            .anchor(Corner::TopLeft)
-            .position(gpui::point(px(target_position.x), px(target_position.y)))
-            .position_mode(AnchoredPositionMode::Window)
-            .child(surface.opacity(target))
-            .into_any_element()
-    } else {
-        let duration = if exiting {
-            exit_duration
-        } else {
-            oxideterm_gpui_ui::motion::duration(
-                tokens,
-                if tooltip.switching {
-                    oxideterm_gpui_ui::motion::MotionDuration::Control
-                } else {
-                    oxideterm_gpui_ui::motion::MotionDuration::Micro
-                },
-            )
-        };
-        let opacity = tooltip.opacity;
-        let from = tooltip.fade_from;
-        let position = tooltip.position;
-        let position_from = tooltip.position_from;
-        let spatial = tokens.motion.spatial_enabled;
-        let easing = if tooltip.switching && !exiting {
-            oxideterm_gpui_ui::motion::ease_in_out_cubic
-        } else {
-            oxideterm_gpui_ui::motion::ease_out_cubic
-        };
-        let surface = surface.with_animation(
-            ("workspace-tooltip-fade", tooltip.generation as usize),
-            Animation::new(duration).with_easing(easing),
-            move |surface, progress| {
-                let value = from + (target - from) * progress;
-                opacity.set(value);
-                oxideterm_gpui_ui::motion::surface_opacity(surface, value)
-            },
-        );
-        let anchor = anchored()
-            .anchor(Corner::TopLeft)
-            .position_mode(AnchoredPositionMode::Window)
-            .child(surface);
-        if spatial {
-            // Move the anchor so viewport fitting applies to every animation frame.
-            anchor
-                .with_animation(
-                    ("workspace-tooltip-position", tooltip.generation as usize),
-                    Animation::new(duration).with_easing(easing),
-                    move |anchor, progress| {
-                        let point = gpui::point(
-                            position_from.x + (target_position.x - position_from.x) * progress,
-                            position_from.y + (target_position.y - position_from.y) * progress,
-                        );
-                        position.set(point);
-                        anchor.position(gpui::point(px(point.x), px(point.y)))
-                    },
-                )
-                .into_any_element()
-        } else {
-            position.set(target_position);
-            anchor
-                .position(gpui::point(px(target_position.x), px(target_position.y)))
-                .into_any_element()
-        }
-    };
-    deferred(anchored_surface)
-        .with_priority(oxideterm_gpui_ui::modal::TAURI_TOOLTIP_LAYER_PRIORITY)
-        .into_any_element()
 }
 
 fn render_zen_hint(tokens: &ThemeTokens, label: &str) -> AnyElement {
@@ -2582,7 +2339,7 @@ mod tests {
                     workspace.show_required_plugin_notice(id, name, cx);
                 }
                 let overlay = workspace.overlay.read(cx);
-                let toast = overlay.standard_toasts.last().unwrap();
+                let toast = overlay.transients.standard_toasts.last().unwrap();
                 assert_eq!(toast.notice.title, format!("The {name} plugin is not installed. Install it from the plugin marketplace, then retry."));
                 let action = toast.action.as_ref().unwrap();
                 assert_eq!(action.target, NoticeActionTarget::Plugin(id.to_string()));
@@ -2616,7 +2373,7 @@ mod tests {
                 } else {
                     workspace.show_required_plugin_notice(id, name, cx);
                 }
-                let toast = workspace.overlay.read(cx).standard_toasts.last().unwrap();
+                let toast = workspace.overlay.read(cx).transients.standard_toasts.last().unwrap();
                 assert_eq!(toast.notice.title, format!("The installed {name} plugin is unavailable. Enable or update it in Plugin Manager, then retry."));
                 assert_eq!(toast.action.as_ref().unwrap().label, "Manage plugin");
                 assert_eq!(toast.action.as_ref().unwrap().target, NoticeActionTarget::Plugin(id.to_string()));
@@ -2659,8 +2416,10 @@ mod tests {
         let settings_path = default_settings_path();
         assert!(settings_path.starts_with(&fixture_dir));
         let mut settings = SettingsStore::load_from_path(settings_path).unwrap();
+        settings.settings_mut().onboarding_completed = true;
         settings.settings_mut().general.language = oxideterm_settings::Language::En;
         settings.settings_mut().ssh_config.auto_load_hosts = false;
+        settings.settings_mut().onboarding_completed = true;
         settings.save().unwrap();
 
         let (shell, cx) = cx.add_window_view(|window, cx| {
@@ -2719,7 +2478,7 @@ mod tests {
         let overlay = workspace.read_with(cx, |workspace, _| workspace.overlay.clone());
         overlay.read_with(cx, |overlay, _| {
             assert_eq!(
-                overlay.standard_toasts.iter().map(|toast| (
+                overlay.transients.standard_toasts.iter().map(|toast| (
                     toast.notice.title.as_str(), toast.notice.variant
                 )).collect::<Vec<_>>(),
                 vec![(
@@ -2748,17 +2507,32 @@ mod tests {
         let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::from_millis(300), cx));
         overlay.update(cx, |overlay, _| {
             let start = Instant::now();
-            overlay.queue_tooltip("cloud".into(), "Cloud sync".into(), 10.0, 20.0, start);
+            overlay.transients.queue_tooltip(
+                "cloud".into(),
+                "Cloud sync".into(),
+                10.0,
+                20.0,
+                start,
+            );
             overlay.process_due_deadlines(start + Duration::from_millis(299));
-            assert!(overlay.tooltip.is_none());
+            assert!(overlay.transients.tooltip.is_none());
             let shown = start + TOOLTIP_DELAY;
             overlay.process_due_deadlines(shown);
-            assert_eq!(overlay.tooltip.as_ref().unwrap().label, "Cloud sync");
-            assert!(!overlay.queue_tooltip("cloud".into(), "Cloud sync".into(), 12.0, 22.0, shown));
-            assert_eq!(overlay.tooltip.as_ref().unwrap().x, 10.0);
-            overlay.clear_tooltip("cloud", shown);
+            assert_eq!(
+                overlay.transients.tooltip.as_ref().unwrap().label,
+                "Cloud sync"
+            );
+            assert!(!overlay.transients.queue_tooltip(
+                "cloud".into(),
+                "Cloud sync".into(),
+                12.0,
+                22.0,
+                shown
+            ));
+            assert_eq!(overlay.transients.tooltip.as_ref().unwrap().x, 10.0);
+            overlay.transients.clear_tooltip("cloud", shown);
             assert_eq!(overlay.next_deadline(), Some(shown + TOOLTIP_EXIT_DURATION));
-            overlay.queue_tooltip(
+            overlay.transients.queue_tooltip(
                 "cloud".into(),
                 "Cloud sync".into(),
                 15.0,
@@ -2766,48 +2540,63 @@ mod tests {
                 shown + Duration::from_millis(30),
             );
             overlay.process_due_deadlines(shown + TOOLTIP_EXIT_DURATION);
-            let tooltip = overlay.tooltip.as_ref().unwrap();
+            let tooltip = overlay.transients.tooltip.as_ref().unwrap();
             assert_eq!(
                 (tooltip.label.as_str(), tooltip.x, tooltip.y),
                 ("Cloud sync", 15.0, 25.0)
             );
             let switch = shown + Duration::from_millis(100);
-            overlay.queue_tooltip("tools".into(), "Host tools".into(), 80.0, 25.0, switch);
-            let tooltip = overlay.tooltip.as_ref().unwrap();
+            overlay.transients.queue_tooltip(
+                "tools".into(),
+                "Host tools".into(),
+                80.0,
+                25.0,
+                switch,
+            );
+            let tooltip = overlay.transients.tooltip.as_ref().unwrap();
             assert_eq!(tooltip.label, "Host tools");
             assert!(tooltip.switching);
-            overlay.clear_tooltip("cloud", switch);
+            overlay.transients.clear_tooltip("cloud", switch);
             let exit = switch;
-            overlay.clear_tooltip("tools", exit);
-            overlay.clear_tooltip("tools", exit + Duration::from_millis(30));
+            overlay.transients.clear_tooltip("tools", exit);
+            overlay
+                .transients
+                .clear_tooltip("tools", exit + Duration::from_millis(30));
             overlay.process_due_deadlines(exit + Duration::from_millis(89));
-            assert_eq!(overlay.tooltip.as_ref().unwrap().id, "tools");
+            assert_eq!(overlay.transients.tooltip.as_ref().unwrap().id, "tools");
             overlay.process_due_deadlines(exit + TOOLTIP_EXIT_DURATION);
-            assert!(overlay.tooltip.is_none());
+            assert!(overlay.transients.tooltip.is_none());
             let warm = exit + Duration::from_millis(100);
-            overlay.queue_tooltip("theme".into(), "Theme".into(), 110.0, 25.0, warm);
-            assert_eq!(overlay.tooltip.as_ref().unwrap().id, "theme");
-            overlay.clear_tooltip("theme", warm);
+            overlay
+                .transients
+                .queue_tooltip("theme".into(), "Theme".into(), 110.0, 25.0, warm);
+            assert_eq!(overlay.transients.tooltip.as_ref().unwrap().id, "theme");
+            overlay.transients.clear_tooltip("theme", warm);
             let cold = warm + TOOLTIP_REENTRY_WINDOW;
             overlay.process_due_deadlines(cold);
-            overlay.queue_tooltip("late".into(), "Delayed again".into(), 0.0, 0.0, cold);
+            overlay
+                .transients
+                .queue_tooltip("late".into(), "Delayed again".into(), 0.0, 0.0, cold);
             overlay.process_due_deadlines(cold + TOOLTIP_DELAY - Duration::from_millis(1));
-            assert!(overlay.tooltip.is_none());
+            assert!(overlay.transients.tooltip.is_none());
             overlay.process_due_deadlines(cold + TOOLTIP_DELAY);
-            assert_eq!(overlay.tooltip.as_ref().unwrap().label, "Delayed again");
-            overlay.clear_all_tooltips();
+            assert_eq!(
+                overlay.transients.tooltip.as_ref().unwrap().label,
+                "Delayed again"
+            );
+            overlay.transients.clear_all_tooltips();
             let cancelled = cold + TOOLTIP_DELAY;
-            overlay.queue_tooltip(
+            overlay.transients.queue_tooltip(
                 "cancelled".into(),
                 "Never shown".into(),
                 0.0,
                 0.0,
                 cancelled,
             );
-            assert!(overlay.tooltip.is_none());
-            overlay.clear_tooltip("cancelled", cancelled);
+            assert!(overlay.transients.tooltip.is_none());
+            overlay.transients.clear_tooltip("cancelled", cancelled);
             overlay.process_due_deadlines(cancelled + TOOLTIP_DELAY);
-            assert!(overlay.tooltip.is_none());
+            assert!(overlay.transients.tooltip.is_none());
         });
     }
 
@@ -2843,9 +2632,15 @@ mod tests {
         let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::from_millis(200), cx));
         let start = Instant::now();
         let tooltip = overlay.update(cx, |overlay, _| {
-            overlay.queue_tooltip("cloud".into(), "Cloud sync".into(), 10.0, 20.0, start);
+            overlay.transients.queue_tooltip(
+                "cloud".into(),
+                "Cloud sync".into(),
+                10.0,
+                20.0,
+                start,
+            );
             overlay.process_due_deadlines(start + TOOLTIP_DELAY);
-            overlay.tooltip.clone().unwrap()
+            overlay.transients.tooltip.clone().unwrap()
         });
         let opacity = tooltip.opacity.clone();
         let position = tooltip.position.clone();
@@ -2866,14 +2661,14 @@ mod tests {
         assert_tooltip_origin(cx, 10.0, 20.375);
         view.update(cx, |view, cx| {
             overlay.update(cx, |overlay, _| {
-                overlay.queue_tooltip(
+                overlay.transients.queue_tooltip(
                     "tools".into(),
                     "Host tools".into(),
                     70.0,
                     20.0,
                     start + TOOLTIP_DELAY,
                 );
-                view.tooltip = overlay.tooltip.clone().unwrap();
+                view.tooltip = overlay.transients.tooltip.clone().unwrap();
             });
             cx.notify();
         });
@@ -2890,8 +2685,10 @@ mod tests {
         assert_tooltip_origin(cx, 40.0, 20.1875);
         view.update(cx, |view, cx| {
             overlay.update(cx, |overlay, _| {
-                overlay.clear_tooltip("tools", start + TOOLTIP_DELAY);
-                view.tooltip = overlay.tooltip.clone().unwrap();
+                overlay
+                    .transients
+                    .clear_tooltip("tools", start + TOOLTIP_DELAY);
+                view.tooltip = overlay.transients.tooltip.clone().unwrap();
             });
             cx.notify();
         });
@@ -2906,14 +2703,14 @@ mod tests {
         assert_tooltip_origin(cx, 40.0, 20.1875);
         view.update(cx, |view, cx| {
             overlay.update(cx, |overlay, _| {
-                overlay.queue_tooltip(
+                overlay.transients.queue_tooltip(
                     "tools".into(),
                     "Host tools".into(),
                     70.0,
                     20.0,
                     start + TOOLTIP_DELAY + Duration::from_millis(45),
                 );
-                view.tooltip = overlay.tooltip.clone().unwrap();
+                view.tooltip = overlay.transients.tooltip.clone().unwrap();
             });
             cx.notify();
         });
@@ -2930,8 +2727,14 @@ mod tests {
         let edge = start + TOOLTIP_DELAY + TOOLTIP_REENTRY_WINDOW;
         view.update(cx, |view, cx| {
             overlay.update(cx, |overlay, _| {
-                overlay.queue_tooltip("caption".into(), "Caption button".into(), 650.0, 20.0, edge);
-                view.tooltip = overlay.tooltip.clone().unwrap();
+                overlay.transients.queue_tooltip(
+                    "caption".into(),
+                    "Caption button".into(),
+                    650.0,
+                    20.0,
+                    edge,
+                );
+                view.tooltip = overlay.transients.tooltip.clone().unwrap();
             });
             cx.notify();
         });
@@ -2940,14 +2743,14 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.update(cx, |view, cx| {
             overlay.update(cx, |overlay, _| {
-                overlay.queue_tooltip(
+                overlay.transients.queue_tooltip(
                     "neighbor".into(),
                     "A neighboring button with a longer hint".into(),
                     620.0,
                     20.0,
                     edge + Duration::from_millis(120),
                 );
-                view.tooltip = overlay.tooltip.clone().unwrap();
+                view.tooltip = overlay.transients.tooltip.clone().unwrap();
             });
             cx.notify();
         });
@@ -3006,16 +2809,23 @@ mod tests {
         let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::ZERO, cx));
         overlay.update(cx, |overlay, _| {
             let now = Instant::now();
-            overlay.queue_tooltip("cloud".into(), "Cloud sync".into(), 0.0, 0.0, now);
+            overlay
+                .transients
+                .queue_tooltip("cloud".into(), "Cloud sync".into(), 0.0, 0.0, now);
             let shown = now + TOOLTIP_DELAY;
             overlay.process_due_deadlines(shown);
-            overlay.clear_tooltip("cloud", shown);
-            assert!(overlay.tooltip.is_none());
-            overlay.queue_tooltip("tools".into(), "Host tools".into(), 0.0, 0.0, shown);
-            assert_eq!(overlay.tooltip.as_ref().unwrap().label, "Host tools");
-            overlay.clear_all_tooltips();
+            overlay.transients.clear_tooltip("cloud", shown);
+            assert!(overlay.transients.tooltip.is_none());
+            overlay
+                .transients
+                .queue_tooltip("tools".into(), "Host tools".into(), 0.0, 0.0, shown);
+            assert_eq!(
+                overlay.transients.tooltip.as_ref().unwrap().label,
+                "Host tools"
+            );
+            overlay.transients.clear_all_tooltips();
             overlay.process_due_deadlines(shown + TOOLTIP_DELAY);
-            assert!(overlay.tooltip.is_none());
+            assert!(overlay.transients.tooltip.is_none());
         });
     }
 
@@ -3107,7 +2917,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn fast_connection_removes_its_completed_card_immediately(cx: &mut TestAppContext) {
+    fn fast_connection_shows_completed_card_for_success_ttl(cx: &mut TestAppContext) {
         let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::ZERO, cx));
         let event = |stage, status, progress| ConnectionTraceEvent {
             attempt_id: "fast-attempt".to_string(),
@@ -3126,6 +2936,7 @@ mod tests {
 
         overlay.update(cx, |overlay, _cx| {
             let now = Instant::now();
+            let ready_at = now + Duration::from_millis(80);
             overlay.apply_connection_trace_events(
                 vec![
                     event(
@@ -3139,9 +2950,23 @@ mod tests {
                         100.0,
                     ),
                 ],
-                now,
+                ready_at,
             );
 
+            let card = overlay
+                .connection_trace_cards
+                .get("fast-attempt")
+                .expect("completed SSH card stays visible long enough to play ready sweep");
+            assert_eq!(
+                card.displayed.as_ref().unwrap().stage,
+                ConnectionTraceStage::Ready
+            );
+            assert_eq!(
+                card.expires_at,
+                Some(ready_at + CONNECTION_TRACE_SUCCESS_TTL)
+            );
+
+            assert!(overlay.process_due_deadlines(ready_at + CONNECTION_TRACE_SUCCESS_TTL));
             assert!(!overlay.connection_trace_cards.contains_key("fast-attempt"));
         });
     }
@@ -3276,13 +3101,19 @@ mod tests {
 
         cx.read(|cx| {
             let overlay = overlay.read(cx);
-            assert_eq!(overlay.standard_toasts.len(), 130);
-            assert_eq!(overlay.standard_toasts[0].notice.title, "notice-0");
-            assert_eq!(overlay.standard_toasts[129].notice.title, "notice-129");
+            assert_eq!(overlay.transients.standard_toasts.len(), 130);
+            assert_eq!(
+                overlay.transients.standard_toasts[0].notice.title,
+                "notice-0"
+            );
+            assert_eq!(
+                overlay.transients.standard_toasts[129].notice.title,
+                "notice-129"
+            );
         });
         cx.executor().advance_clock(WORKSPACE_NOTICE_TTL);
         cx.run_until_parked();
-        cx.read(|cx| assert!(overlay.read(cx).standard_toasts.is_empty()));
+        cx.read(|cx| assert!(overlay.read(cx).transients.standard_toasts.is_empty()));
     }
 
     #[gpui::test]

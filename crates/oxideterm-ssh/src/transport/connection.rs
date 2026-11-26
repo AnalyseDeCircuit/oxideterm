@@ -9,6 +9,7 @@ struct PooledSshConnection {
     auth_banners: AuthBannerSink,
     agent_forwarding_accepted: Arc<AtomicBool>,
     agent_forwarding_request: tokio::sync::Mutex<()>,
+    last_rtt: RwLock<Option<(Duration, Instant)>>,
 }
 
 fn append_limited_command_output(
@@ -54,6 +55,7 @@ impl PooledSshConnection {
             auth_banners,
             agent_forwarding_accepted,
             agent_forwarding_request: tokio::sync::Mutex::new(()),
+            last_rtt: RwLock::new(None),
         }
     }
 
@@ -78,11 +80,59 @@ impl PooledSshConnection {
             auth_banners,
             agent_forwarding_accepted,
             agent_forwarding_request: tokio::sync::Mutex::new(()),
+            last_rtt: RwLock::new(None),
         }
+    }
+
+    pub(super) fn record_rtt(&self, rtt: Duration, measured_at: Instant) {
+        *self.last_rtt.write() = Some((rtt, measured_at));
+    }
+
+    pub(super) fn recent_rtt(&self, max_age: Duration) -> Option<Duration> {
+        let (rtt, measured_at) = (*self.last_rtt.read())?;
+        (measured_at.elapsed() <= max_age).then_some(rtt)
     }
 
     async fn is_closed(&self) -> bool {
         self.target.is_closed()
+    }
+}
+
+/// Closes an exec channel even when the capture future is dropped mid-flight.
+///
+/// Dropping russh's `Channel` does not send CHANNEL_CLOSE, so a cancelled
+/// caller (timeout, tab close, superseded probe) would otherwise leave the
+/// remote command running and the pooled connection holding a half-open
+/// channel. The graceful path takes the channel out first, so `Drop` only
+/// works for the cancelled case.
+struct ChannelCloseGuard(Option<russh::Channel<client::Msg>>);
+
+impl ChannelCloseGuard {
+    fn new(channel: russh::Channel<client::Msg>) -> Self {
+        Self(Some(channel))
+    }
+
+    fn get_mut(&mut self) -> &mut russh::Channel<client::Msg> {
+        self.0
+            .as_mut()
+            .expect("the capture takes the channel only after its read loop")
+    }
+
+    fn take(&mut self) -> Option<russh::Channel<client::Msg>> {
+        self.0.take()
+    }
+}
+
+impl Drop for ChannelCloseGuard {
+    fn drop(&mut self) {
+        let Some(channel) = self.0.take() else {
+            return;
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let _ = channel.close().await;
+            });
+        }
     }
 }
 
@@ -95,8 +145,17 @@ impl SshConnectionHandle {
     /// `ConnectionEntry` ownership requires the physical transport to be valid,
     /// independent of whether any terminal pane still exists.
     pub async fn transport_status(&self) -> ConnectionTransportStatus {
+        self.transport_status_now()
+    }
+
+    /// Returns whether this registry handle currently backs an open physical transport.
+    pub fn has_open_transport(&self) -> bool {
+        self.transport_status_now() == ConnectionTransportStatus::Open
+    }
+
+    pub(crate) fn transport_status_now(&self) -> ConnectionTransportStatus {
         if let Some(pooled) = self.physical::<PooledSshConnection>() {
-            if pooled.is_closed().await {
+            if pooled.target.is_closed() {
                 ConnectionTransportStatus::Closed
             } else {
                 ConnectionTransportStatus::Open
@@ -111,6 +170,14 @@ impl SshConnectionHandle {
         }
     }
 
+    pub(crate) fn recent_rtt(&self, max_age: Duration) -> Option<Duration> {
+        let pooled = self.physical::<PooledSshConnection>()?;
+        if pooled.target.is_closed() {
+            return None;
+        }
+        pooled.recent_rtt(max_age)
+    }
+
     pub async fn probe_alive(&self, probe_timeout: Duration) -> KeepaliveProbeResult {
         let Some(pooled) = self.physical::<PooledSshConnection>() else {
             return KeepaliveProbeResult::IoError;
@@ -120,18 +187,42 @@ impl SshConnectionHandle {
         }
 
         let handle = &pooled.target;
-        // Tauri's app-level heartbeat calls russh `send_keepalive(true)`.
-        // Use the same API and frame (`keepalive@openssh.com` with
-        // want_reply=true) so native preserves Tauri's timeout/error surface
-        // instead of using the stricter local `send_ping()` helper.
-        match timeout(probe_timeout, handle.send_keepalive(true)).await {
-            Ok(Ok(())) => KeepaliveProbeResult::Ok,
+        let started = Instant::now();
+        // russh's `send_keepalive(true)` only waits for local command-queue
+        // insertion and succeeds immediately on silent half-open sockets.
+        // `send_global_request` awaits the peer's reply (either success or
+        // `RequestDenied` proves a live round-trip).
+        match timeout(
+            probe_timeout,
+            handle.send_global_request("keepalive@openssh.com", &[], true),
+        )
+        .await
+        {
+            Ok(Ok(_)) | Ok(Err(russh::Error::RequestDenied)) => {
+                pooled.record_rtt(
+                    started.elapsed().max(Duration::from_millis(1)),
+                    Instant::now(),
+                );
+                KeepaliveProbeResult::Ok
+            }
             Ok(Err(error)) => {
-                let error = format!("{error:?}");
-                if error.contains("Disconnect") || error.contains("disconnect") {
+                if pooled.is_closed().await
+                    || matches!(
+                        error,
+                        russh::Error::Disconnect
+                            | russh::Error::SendError
+                            | russh::Error::RecvError
+                            | russh::Error::IO(_)
+                    )
+                {
                     KeepaliveProbeResult::IoError
                 } else {
-                    KeepaliveProbeResult::Timeout
+                    let error = format!("{error:?}");
+                    if error.contains("Disconnect") || error.contains("disconnect") {
+                        KeepaliveProbeResult::IoError
+                    } else {
+                        KeepaliveProbeResult::Timeout
+                    }
                 }
             }
             Err(_) => KeepaliveProbeResult::Timeout,
@@ -466,7 +557,46 @@ impl SshConnectionHandle {
             ));
         }
 
-        Self::capture_exec_on(&pooled, command, timeout, max_output_size, pty_size).await
+        Self::capture_exec_on(&pooled, command, timeout, max_output_size, pty_size, None).await
+    }
+
+    /// Runs a command on a clean exec channel and writes `stdin` into it.
+    ///
+    /// The payload never becomes part of the command line, so credentials stay
+    /// out of `ps` and the remote shell history. Both streams keep zeroizing
+    /// owners because a command can echo what it reads.
+    pub async fn run_command_capture_with_stdin(
+        &self,
+        command: &str,
+        stdin: Zeroizing<Vec<u8>>,
+        timeout: Duration,
+        max_output_size: usize,
+    ) -> Result<SshSecretCommandOutput, SshTransportError> {
+        let Some(pooled) = self.physical::<PooledSshConnection>() else {
+            return Err(SshTransportError::ConnectionFailed(
+                "no active SSH connection is available for remote command execution".to_string(),
+            ));
+        };
+        if pooled.is_closed().await {
+            return Err(SshTransportError::ConnectionFailed(
+                "SSH connection is closed and cannot execute remote commands".to_string(),
+            ));
+        }
+        let output = Self::capture_exec_on(
+            &pooled,
+            command,
+            timeout,
+            max_output_size,
+            None,
+            Some(stdin),
+        )
+        .await?;
+        Ok(SshSecretCommandOutput {
+            stdout: Zeroizing::new(output.stdout),
+            stderr: Zeroizing::new(output.stderr),
+            exit_code: output.exit_code,
+            truncated: output.truncated,
+        })
     }
 
     async fn capture_exec_on(
@@ -475,18 +605,26 @@ impl SshConnectionHandle {
         timeout: Duration,
         max_output_size: usize,
         pty_size: Option<(u32, u32)>,
+        stdin: Option<Zeroizing<Vec<u8>>>,
     ) -> Result<SshCommandCaptureBytes, SshTransportError> {
-        let mut channel = tokio::time::timeout(timeout, pooled.target.channel_open_session())
-            .await
-            .map_err(|_| SshTransportError::Timeout)?
-            .map_err(|error| SshTransportError::Channel(error.to_string()))?;
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
+        let mut channel = ChannelCloseGuard::new(
+            tokio::time::timeout(timeout, pooled.target.channel_open_session())
+                .await
+                .map_err(|_| SshTransportError::Timeout)?
+                .map_err(|error| SshTransportError::Channel(error.to_string()))?,
+        );
+        // Zeroizing from the first byte: an aborted, timed-out, or rejected
+        // command can still have echoed a secret into either stream, and every
+        // early return must wipe what was captured. Successful callers take the
+        // buffers out, so the plain-output path pays no wipe.
+        let mut stdout = Zeroizing::new(Vec::new());
+        let mut stderr = Zeroizing::new(Vec::new());
         let mut exit_status = None;
         let mut total_output_size = 0;
         let mut truncated = false;
         let mut rejected = false;
         let captured = tokio::time::timeout(timeout, async {
+            let channel = channel.get_mut();
             if let Some((columns, rows)) = pty_size {
                 channel
                     .request_pty(
@@ -505,6 +643,18 @@ impl SshConnectionHandle {
                 .exec(true, command)
                 .await
                 .map_err(|error| SshTransportError::Channel(error.to_string()))?;
+            // Bounded payloads are written before the read loop: the request
+            // never waits on the remote process to consume its input first.
+            if let Some(stdin) = stdin {
+                channel
+                    .data(stdin.as_slice())
+                    .await
+                    .map_err(|error| SshTransportError::Channel(error.to_string()))?;
+                channel
+                    .eof()
+                    .await
+                    .map_err(|error| SshTransportError::Channel(error.to_string()))?;
+            }
 
             while let Some(message) = channel.wait().await {
                 match message {
@@ -546,7 +696,11 @@ impl SshConnectionHandle {
             Ok::<(), SshTransportError>(())
         })
         .await;
-        let _ = tokio::time::timeout(timeout, channel.close()).await;
+        // Graceful close first; the guard disarms so a completed capture does
+        // not queue a second close.
+        if let Some(channel) = channel.take() {
+            let _ = tokio::time::timeout(timeout, channel.close()).await;
+        }
         captured.map_err(|_| SshTransportError::Timeout)??;
 
         if rejected {
@@ -554,8 +708,8 @@ impl SshConnectionHandle {
         }
 
         Ok(SshCommandCaptureBytes {
-            stdout,
-            stderr,
+            stdout: std::mem::take(&mut *stdout),
+            stderr: std::mem::take(&mut *stderr),
             exit_code: exit_status.and_then(|status| i32::try_from(status).ok()),
             truncated,
         })
@@ -701,26 +855,24 @@ impl SshConnectionHandle {
         Ok(())
     }
 
-    pub fn set_remote_forward_handler(
+    pub fn shared_remote_forward_handler<T: RemoteForwardHandler + Default>(
         &self,
-        handler: Arc<dyn RemoteForwardHandler>,
-    ) -> Result<(), SshTransportError> {
+    ) -> Result<Arc<T>, SshTransportError> {
         let Some(pooled) = self.physical::<PooledSshConnection>() else {
             return Err(SshTransportError::ConnectionFailed(
                 "no active SSH connection is available for remote port forwarding".to_string(),
             ));
         };
-        *pooled.remote_forward_handler.write() = Some(RemoteForwardRegistration {
-            connection_id: self.connection_id().to_string(),
-            handler,
+        // Each physical transport dispatches every logical node's incoming channels through one router.
+        let mut slot = pooled.remote_forward_handler.write();
+        let registration = slot.get_or_insert_with(|| RemoteForwardRegistration {
+            connection_id: self.connection_id().to_owned(),
+            handler: Arc::new(T::default()),
         });
-        Ok(())
-    }
-
-    pub fn clear_remote_forward_handler(&self) {
-        if let Some(pooled) = self.physical::<PooledSshConnection>() {
-            *pooled.remote_forward_handler.write() = None;
-        }
+        let handler: Arc<dyn std::any::Any + Send + Sync> = registration.handler.clone();
+        handler.downcast::<T>().map_err(|_| {
+            SshTransportError::ConnectionFailed("remote forward dispatcher type mismatch".into())
+        })
     }
 
     pub fn set_x11_forward_handler(
@@ -795,5 +947,136 @@ mod remote_forward_port_tests {
                 "{requested}/{returned}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn probe_alive_requires_peer_reply_and_times_out_on_silent_socket() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        struct Peer;
+        impl russh::server::Handler for Peer {
+            type Error = russh::Error;
+            async fn auth_none(&mut self, _: &str) -> Result<russh::server::Auth, Self::Error> {
+                Ok(russh::server::Auth::Accept)
+            }
+        }
+
+        let server_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server_addr = server_listener.local_addr().unwrap();
+        let proxy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_port = proxy_listener.local_addr().unwrap().port();
+        let key =
+            russh::keys::PrivateKey::random(&mut rand10::rng(), russh::keys::Algorithm::Ed25519)
+                .unwrap();
+        let fingerprint = key
+            .public_key()
+            .fingerprint(russh::keys::HashAlg::Sha256)
+            .to_string();
+        let blackhole = Arc::new(AtomicBool::new(false));
+        let blackhole_proxy = blackhole.clone();
+
+        let server_task = tokio::spawn(async move {
+            let (stream, _) = server_listener.accept().await.unwrap();
+            let session = russh::server::run_stream(
+                Arc::new(russh::server::Config {
+                    keys: vec![key],
+                    ..Default::default()
+                }),
+                stream,
+                Peer,
+            )
+            .await
+            .unwrap();
+            let _ = session.await;
+        });
+
+        let proxy_task = tokio::spawn(async move {
+            let (client_stream, _) = proxy_listener.accept().await.unwrap();
+            let server_stream = tokio::net::TcpStream::connect(server_addr).await.unwrap();
+            let (mut c_read, mut c_write) = client_stream.into_split();
+            let (mut s_read, mut s_write) = server_stream.into_split();
+            let bh_c2s = blackhole_proxy.clone();
+            let c2s = tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = match c_read.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    if bh_c2s.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    if s_write.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            let bh_s2c = blackhole_proxy;
+            let s2c = tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = match s_read.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    if bh_s2c.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    if c_write.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            let _ = tokio::join!(c2s, s2c);
+        });
+
+        let registry = SshConnectionRegistry::default();
+        let mut config = SshConfig::password("127.0.0.1", proxy_port, "fixture", "pw");
+        config.expected_host_key_fingerprint = Some(fingerprint);
+        config.trust_host_key = Some(false);
+        let handle = timeout(
+            Duration::from_secs(5),
+            SshTransportClient::new(config).connect_node_with_registry(
+                registry.clone(),
+                ConnectionConsumer::Terminal("probe-test".into()),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        registry.mark_state(handle.connection_id(), ConnectionState::Active);
+
+        assert_eq!(
+            handle.probe_alive(Duration::from_secs(2)).await,
+            KeepaliveProbeResult::Ok
+        );
+        assert!(handle.recent_rtt(Duration::from_secs(60)).is_some());
+
+        // Drop all forwarded packets while keeping the TCP sockets open to
+        // emulate a half-open network blackout.
+        blackhole.store(true, Ordering::Release);
+        assert_eq!(
+            handle.probe_alive(Duration::from_millis(150)).await,
+            KeepaliveProbeResult::Timeout
+        );
+
+        // Two consecutive sweep timeouts must tolerate brief weak-network
+        // stalls; the third marks the connection LinkDown.
+        for _ in 0..(crate::HEARTBEAT_FAIL_THRESHOLD - 1) {
+            let changed = registry
+                .probe_active_connections(Duration::from_millis(100))
+                .await;
+            assert!(changed.is_empty());
+            assert_eq!(handle.state(), ConnectionState::Active);
+        }
+        let changed = registry
+            .probe_active_connections(Duration::from_millis(100))
+            .await;
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].connection_id, handle.connection_id());
+        assert_eq!(handle.state(), ConnectionState::LinkDown);
+
+        proxy_task.abort();
+        server_task.abort();
     }
 }

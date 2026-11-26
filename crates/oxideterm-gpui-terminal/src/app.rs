@@ -1,7 +1,6 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque, hash_map::DefaultHasher},
+    collections::{HashMap, HashSet, VecDeque},
     env,
-    hash::{Hash, Hasher},
     ops::Range,
     rc::Rc,
     sync::{
@@ -25,12 +24,12 @@ use oxideterm_terminal::{
     KittyFileTransmissionPrompt, LocalPtyConfig, SerialControlLine, SerialControlState,
     SerialDisplayMode, SerialLineEnding, SerialRuntimeOptions, SerialSendMode, SerialSessionConfig,
     ShellIntegrationLifecycleState, ShellIntegrationStatus, SshSessionConfig, TelnetSessionConfig,
-    TermMode, TerminalCell, TerminalCommandMark, TerminalCommandMarkClosedBy,
-    TerminalCommandMarkConfidence, TerminalCommandMarkDetectionSource, TerminalCommandMarkEvent,
+    TermMode, TerminalCommandMark, TerminalCommandMarkClosedBy, TerminalCommandMarkConfidence,
+    TerminalCommandMarkDetectionSource, TerminalCommandMarkEvent,
     TerminalCwdIntegrationLaunchState, TerminalDrainBudget, TerminalDrainReport,
     TerminalEditorApplication, TerminalEditorClipboardOperation, TerminalEditorIntegrationEvent,
     TerminalEvent, TerminalLifecycle, TerminalOutputProcessor, TerminalProcessInfo,
-    TerminalProcessProbe, TerminalRow, TerminalSearchMatch, TerminalSession, TerminalSessionKind,
+    TerminalProcessProbe, TerminalSearchMatch, TerminalSession, TerminalSessionKind,
     TerminalSnapshot, TmuxSeparator, TmuxSeparatorDirection, TrzszTransferDirection,
     TrzszTransferSelection, serial_list_ports,
 };
@@ -78,7 +77,7 @@ use crate::trzsz_worker::{
     run_trzsz_worker_job,
 };
 use image_cache::ImageRenderCache;
-pub(crate) use image_cache::TerminalRenderedImage;
+pub use image_cache::TerminalRenderedImage;
 pub(crate) use ime::TerminalInputHandler;
 use scrollbar::{
     HorizontalScrollbarDrag, HorizontalScrollbarGeometry, ScrollbarDrag, ScrollbarGeometry,
@@ -169,12 +168,15 @@ const TERMINAL_AUTOSUGGEST_MAX_CANDIDATES: usize = 8;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TerminalPaneEvent {
     InputActivity,
+    LocalHistoryFile(oxideterm_terminal::LocalShellHistoryFile),
     X11ForwardingStatus(oxideterm_ssh::X11ForwardingStatus),
     Exited {
         exit_code: Option<i32>,
     },
     // Output contents stay pane-owned; consumers only learn that the visible buffer changed.
     OutputActivity,
+    // Connection-level Bell notifications highlight background tabs when opted in.
+    BellActivity,
     // CWD payloads stay pane-owned; Workspace only recomputes the active metadata key.
     CurrentDirectoryChanged,
     // Recording contents stay pane-owned; consumers only reschedule visible elapsed chrome.
@@ -539,6 +541,7 @@ pub struct TerminalPane {
     row_timestamps: Arc<TerminalRowTimestampStore>,
     metrics: TerminalMetrics,
     metrics_dirty: bool,
+    metrics_scale_factor_bits: u32,
     selection: Option<TerminalSelection>,
     paste_editor: Option<paste::PasteEditor>,
     // The pane observes only its session's capability and never stores the sandbox path.
@@ -609,7 +612,7 @@ pub struct TerminalPane {
     editor_integration: Option<ActiveTerminalEditorIntegration>,
     pending_editor_clipboard: Option<PendingTerminalEditorClipboard>,
     command_marks: Vec<TerminalCommandMark>,
-    command_marks_render_cache: Arc<[TerminalCommandMark]>,
+    command_marks_render_cache: Arc<[CommandMarkAnnotation]>,
     command_marks_render_cache_dirty: bool,
     selected_command_mark_id: Option<String>,
     command_mark_id_aliases: HashMap<String, String>,
@@ -631,8 +634,10 @@ pub struct TerminalPane {
     recorder: Option<TerminalRecorder>,
     session_log: Option<TerminalSessionLog>,
     last_session_log_path: Option<std::path::PathBuf>,
-    bell_flash: bool,
+    bell_flash_started_at: Option<Instant>,
+    bell_flash_generation: u64,
     terminal_exited: bool,
+    crt_power_off_started_at: Option<Instant>,
     ssh_reconnect_state: SshReconnectState,
     scroll_input_remainder_px: Pixels,
     smooth_scroll_offset_px: Pixels,
@@ -680,7 +685,7 @@ pub struct TerminalPane {
     input_latency_samples_micros: VecDeque<u64>,
     last_latency_sampled_input: Option<Instant>,
     image_cache: ImageRenderCache,
-    layout_cache: Arc<Mutex<TerminalLayoutCache>>,
+    layout_cache: Rc<std::cell::RefCell<TerminalLayoutCache>>,
     background_image_cache: BackgroundImageRenderCache,
     background_image_poll_active: bool,
     bounds: Option<Bounds<Pixels>>,
@@ -784,24 +789,12 @@ struct PendingTerminalCwd {
     created_at: Instant,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct TerminalRowTimestamp {
-    pub(crate) label: String,
-    signature: u64,
-    source_signature: u64,
-}
-
-/// Visual metadata follows the emulator row, independent of viewport coordinates.
-#[derive(Clone, Default)]
-pub(crate) struct TerminalRowTimestampStore {
-    pub(crate) entries: HashMap<u64, TerminalRowTimestamp>,
-}
-
-impl TerminalRowTimestampStore {
-    pub(crate) fn get(&self, identity: u64) -> Option<&TerminalRowTimestamp> {
-        self.entries.get(&identity)
-    }
-}
+pub use oxideterm_gpui_terminal_view::timestamps::{
+    TerminalRowTimestamp, TerminalRowTimestampStore,
+};
+use oxideterm_gpui_terminal_view::timestamps::{
+    record_timestampable_snapshot_rows, trim_row_timestamp_history,
+};
 
 #[derive(Clone)]
 struct TerminalSearchCache {
@@ -1204,6 +1197,7 @@ impl TerminalPane {
         let audit_context = terminal.lock().audit_context();
         let focus_handle = cx.focus_handle();
         let metrics = TerminalMetrics::measure_with_preferences(window, &preferences);
+        let metrics_scale_factor_bits = window.scale_factor().to_bits();
         window.focus(&focus_handle, cx);
         terminal.lock().set_focused(true)?;
         let trzsz_owner_id = format!(
@@ -1216,6 +1210,17 @@ impl TerminalPane {
         });
         let focus_out = cx.on_focus_out(&focus_handle, window, |this, _event, _window, cx| {
             this.handle_focus_change(false, cx);
+        });
+
+        // End the drag selection when the window loses activation. Releasing the
+        // left button outside the window never delivers `mouse_up`, so the drag
+        // autoscroll keeps running and only stops once the user comes back.
+        let window_activation = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() && this.selecting {
+                this.selecting = false;
+                this.selection_autoscroll_position = None;
+                cx.notify();
+            }
         });
 
         // GPUI unit tests use a deterministic single-thread scheduler, so real PTY threads must
@@ -1359,6 +1364,7 @@ impl TerminalPane {
             row_timestamps: Arc::new(TerminalRowTimestampStore::default()),
             metrics,
             metrics_dirty: false,
+            metrics_scale_factor_bits,
             selection: None,
             paste_editor: None,
             kitty_file_transmission,
@@ -1446,8 +1452,10 @@ impl TerminalPane {
             recorder: None,
             session_log,
             last_session_log_path: None,
-            bell_flash: false,
+            bell_flash_started_at: None,
+            bell_flash_generation: 0,
             terminal_exited: false,
+            crt_power_off_started_at: None,
             ssh_reconnect_state: SshReconnectState::Idle,
             scroll_input_remainder_px: px(0.0),
             smooth_scroll_offset_px: px(0.0),
@@ -1501,7 +1509,7 @@ impl TerminalPane {
                 cache.set_byte_limit(preferences.render_policy.image_cache_bytes);
                 cache
             },
-            layout_cache: Arc::new(Mutex::new(TerminalLayoutCache::default())),
+            layout_cache: Rc::default(),
             background_image_cache: {
                 let mut cache = BackgroundImageRenderCache::default();
                 cache.set_byte_limit(preferences.render_policy.image_cache_bytes);
@@ -1527,7 +1535,7 @@ impl TerminalPane {
             modem_progress: None,
             modem_transfer: None,
             modem_worker: None,
-            _subscriptions: vec![focus_in, focus_out],
+            _subscriptions: vec![focus_in, focus_out, window_activation],
         };
         pane.sync_terminal_output_events_enabled();
         Ok(pane)
@@ -1616,7 +1624,7 @@ impl TerminalPane {
             cx.notify();
         } else {
             // Protocol pixels and animation clocks survive; display resources can be rebuilt.
-            self.layout_cache.lock().clear();
+            self.layout_cache.borrow_mut().clear();
             let images = self.image_cache.suspend();
             // Defer until the current window is back in App.windows too.
             cx.defer(move |cx| {
@@ -1902,6 +1910,15 @@ impl TerminalPane {
 
     pub fn command_history(&self) -> SharedTerminalCommandHistory {
         self.command_history.clone()
+    }
+
+    pub fn bind_local_shell_history(
+        &mut self,
+        history: SharedTerminalCommandHistory,
+        cx: &mut Context<Self>,
+    ) {
+        history.adopt_pending_local_commands(&self.command_history);
+        self.set_command_history(history, cx);
     }
 
     pub fn set_command_history(
@@ -2289,6 +2306,14 @@ impl TerminalPane {
         if !next_settings.smooth_scroll {
             self.clear_smooth_scroll_remainder();
         }
+        if !preferences.crt_effect {
+            self.crt_power_off_started_at = None;
+        }
+        if preferences.bell_style == TerminalBellStyle::Off
+            || preferences.bell_policy == TerminalBellPolicy::Silent
+        {
+            self.bell_flash_started_at = None;
+        }
         self.settings = next_settings;
         self.apply_theme_transition(preferences.theme.clone(), cx);
         self.command_history = preferences.command_history.clone();
@@ -2312,6 +2337,17 @@ impl TerminalPane {
         self.reset_cursor_blink();
         self.wake_terminal_scheduler();
         cx.notify();
+    }
+
+    /// Starts the 260ms retro CRT beam-collapse animation before closing this pane.
+    /// Returns `true` when freshly started, or `false` if CRT is off or already collapsing.
+    pub fn start_crt_power_off(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.preferences.crt_effect || self.crt_power_off_started_at.is_some() {
+            return false;
+        }
+        self.crt_power_off_started_at = Some(Instant::now());
+        cx.notify();
+        true
     }
 
     pub fn set_appearance(
@@ -3771,6 +3807,12 @@ impl TerminalPane {
         let (report, events, mode) = {
             let mut terminal = self.terminal.lock();
             let report = terminal.read_pending_with_budget(budget);
+            if self.session_kind == TerminalSessionKind::LocalPty
+                && report.drained_bytes > 0
+                && let Some(file) = terminal.take_local_history_file()
+            {
+                cx.emit(TerminalPaneEvent::LocalHistoryFile(file));
+            }
             let events = terminal.take_events();
             let mode = terminal.mode();
             (report, events, mode)
@@ -4180,14 +4222,42 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::Bell => {
-                self.bell_flash = true;
+                if self.preferences.bell_policy == TerminalBellPolicy::Silent {
+                    return TerminalEventEffect::default();
+                }
+                if self.preferences.bell_policy == TerminalBellPolicy::TabHighlight {
+                    cx.emit(TerminalPaneEvent::BellActivity);
+                }
+                let style = self.preferences.bell_style;
+                if style == TerminalBellStyle::Off {
+                    return TerminalEventEffect::default();
+                }
+                // Throttle rapid consecutive BEL spam so held keys or CLI loops do not strobe.
+                if self
+                    .bell_flash_started_at
+                    .is_some_and(|started| started.elapsed() < Duration::from_millis(160))
+                {
+                    return TerminalEventEffect::default();
+                }
+                let duration_ms = match style {
+                    TerminalBellStyle::Off => 0,
+                    TerminalBellStyle::SoftFlash => 220,
+                    TerminalBellStyle::EdgeGlow => 260,
+                    TerminalBellStyle::CursorPulse => 320,
+                    TerminalBellStyle::HeaderStrip => 280,
+                };
+                self.bell_flash_started_at = Some(Instant::now());
+                self.bell_flash_generation = self.bell_flash_generation.wrapping_add(1);
+                let generation = self.bell_flash_generation;
                 cx.spawn(async move |weak, cx| {
                     cx.background_executor()
-                        .timer(Duration::from_millis(180))
+                        .timer(Duration::from_millis(duration_ms + 24))
                         .await;
                     let _ = weak.update(cx, |this, cx| {
-                        this.bell_flash = false;
-                        cx.notify();
+                        if this.bell_flash_generation == generation {
+                            this.bell_flash_started_at = None;
+                            cx.notify();
+                        }
                     });
                 })
                 .detach();
@@ -5262,103 +5332,6 @@ fn terminal_timestamp_label(hour: u32, minute: u32, second: u32, millis: u32) ->
     format!("[{hour:02}:{minute:02}:{second:02}.{millis:03}]")
 }
 
-fn record_timestampable_snapshot_rows(
-    store: &mut TerminalRowTimestampStore,
-    snapshot: &TerminalSnapshot,
-    label: &str,
-) {
-    for row in &snapshot.lines {
-        let key = terminal_row_timestamp_identity(row);
-        if key == 0 {
-            continue;
-        }
-        // The snapshot signature is a cheap invalidation key. Cursor-only changes
-        // still fall through to the content signature comparison below.
-        if store
-            .entries
-            .get(&key)
-            .is_some_and(|timestamp| timestamp.source_signature == row.signature)
-        {
-            continue;
-        }
-
-        if terminal_row_has_timestamp_content(row) {
-            let timestamp_signature = terminal_row_timestamp_signature(row);
-            if let Some(timestamp) = store.entries.get_mut(&key) {
-                if timestamp.signature != timestamp_signature {
-                    timestamp.label = label.to_string();
-                    timestamp.signature = timestamp_signature;
-                }
-                timestamp.source_signature = row.signature;
-            } else {
-                store.entries.insert(
-                    key,
-                    TerminalRowTimestamp {
-                        label: label.to_string(),
-                        signature: timestamp_signature,
-                        source_signature: row.signature,
-                    },
-                );
-            }
-        } else {
-            // Blank viewport rows are recycled later. Removing their metadata
-            // prevents new output from inheriting a stale line-modification time.
-            store.entries.remove(&key);
-        }
-    }
-}
-
-fn trim_row_timestamp_history(
-    row_timestamps: &mut HashMap<u64, TerminalRowTimestamp>,
-    retained_rows: usize,
-) {
-    // IDs are process-wide; other terminals can make them arbitrarily sparse.
-    // Batch pruning bounds memory without scanning the cache on every frame.
-    if row_timestamps.len() <= retained_rows.saturating_add(1024) {
-        return;
-    }
-    let mut identities: Vec<_> = row_timestamps.keys().copied().collect();
-    let remove_count = identities.len() - retained_rows;
-    identities.select_nth_unstable(remove_count);
-    let min_identity = identities[remove_count];
-    row_timestamps.retain(|identity, _| *identity >= min_identity);
-}
-
-fn terminal_row_timestamp_signature(row: &TerminalRow) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    row.wrapped.hash(&mut hasher);
-    // Ignore unstyled trailing padding so a grid resize does not restamp output.
-    // Styled blanks and links remain part of the content signature.
-    let content_end = row.cells.iter().rposition(terminal_cell_has_content);
-    let Some(content_end) = content_end else {
-        return hasher.finish();
-    };
-    for cell in &row.cells[..=content_end] {
-        cell.ch.hash(&mut hasher);
-        cell.zerowidth().hash(&mut hasher);
-        cell.wide.hash(&mut hasher);
-        cell.fg.hash(&mut hasher);
-        cell.bg.hash(&mut hasher);
-        cell.attrs.hash(&mut hasher);
-        cell.hyperlink().hash(&mut hasher);
-    }
-    hasher.finish()
-}
-
-fn terminal_row_has_timestamp_content(row: &TerminalRow) -> bool {
-    row.cells.iter().any(terminal_cell_has_content)
-}
-
-/// Explicit styling and links distinguish meaningful blanks from grid padding.
-fn terminal_cell_has_content(cell: &TerminalCell) -> bool {
-    !cell.ch.is_whitespace()
-        || !cell.zerowidth().is_empty()
-        || cell.style_origin.foreground_explicit()
-        || cell.style_origin.background_explicit()
-        || cell.attrs != Default::default()
-        || cell.hyperlink().is_some()
-}
-
 fn hex_color(color: u32) -> String {
     format!("#{:06x}", color & 0x00ff_ffff)
 }
@@ -5405,7 +5378,9 @@ mod tests {
     use std::{cell::Cell, collections::HashMap, sync::Arc};
 
     use gpui::{AppContext, IntoElement, Render, TestAppContext, div};
-    use oxideterm_terminal::{TerminalAttrs, TerminalCell, TerminalColor, TerminalCursorShape};
+    use oxideterm_terminal::{
+        TerminalAttrs, TerminalCell, TerminalColor, TerminalCursorShape, TerminalRow,
+    };
 
     #[gpui::test]
     fn plugin_text_action_captures_selection_before_focus_or_output_changes(

@@ -35,7 +35,6 @@ struct ConnectionFormModalSnapshot {
     proxy_command: zeroize::Zeroizing<String>,
     proxy_command_configured: bool,
     legacy_ssh_compatibility: bool,
-    ssh_algorithm_editor_open: bool,
     agent_forwarding: bool,
     identity_agent: String,
     agent_available: Option<bool>,
@@ -49,13 +48,19 @@ struct ConnectionFormModalSnapshot {
     mosh_udp_port: String,
     mosh_locale: String,
     connect_timeout_seconds_text: String,
+    keep_alive_interval_seconds_text: String,
+    keep_alive_count_max_text: String,
     active_drawer: Option<crate::form_state::ConnectionFormDrawer>,
     totp_picker_expanded: bool,
     totp_credential_id: Option<String>,
     proxy_hops_len: usize,
     upstream_proxy_policy: NewConnectionUpstreamProxyPolicy,
     x11_enabled: bool,
-    ssh_algorithms_customized: bool,
+    single_channel_mode: bool,
+    dedicated_new_terminal_connection: bool,
+    open_sftp_on_connect: bool,
+    appearance_customized: bool,
+    ssh_algorithms_custom_count: usize,
     terminal_customized: bool,
     // True when the selected BLE service offers both notify and write, i.e. it
     // can back a read/write terminal channel.
@@ -96,10 +101,9 @@ impl ConnectionFormModalSnapshot {
             pre_connect_command: form.pre_connect_command.clone(),
             proxy_command_enabled: form.proxy_command_enabled,
             // Rendering owns one bounded zeroizing copy; persisted forms retain only a keychain id.
-            proxy_command: zeroize::Zeroizing::new(form.proxy_command.clone()),
+            proxy_command: zeroize::Zeroizing::new(form.proxy_command.as_str().to_owned()),
             proxy_command_configured: form.proxy_command_keychain_id.is_some(),
             legacy_ssh_compatibility: form.legacy_ssh_compatibility,
-            ssh_algorithm_editor_open: form.ssh_algorithm_editor_open,
             agent_forwarding: form.agent_forwarding,
             identity_agent: form.identity_agent.clone(),
             agent_available: form.agent_available,
@@ -113,20 +117,36 @@ impl ConnectionFormModalSnapshot {
             mosh_udp_port: form.mosh_udp_port.clone(),
             mosh_locale: form.mosh_locale.clone(),
             connect_timeout_seconds_text: form.connect_timeout_seconds_text.clone(),
+            keep_alive_interval_seconds_text: form.keep_alive_interval_seconds_text.clone(),
+            keep_alive_count_max_text: form.keep_alive_count_max_text.clone(),
             active_drawer: form.active_drawer,
             totp_picker_expanded: form.totp_picker_expanded,
             totp_credential_id: form.totp_credential_id.clone(),
             proxy_hops_len: form.proxy_hops.len(),
             upstream_proxy_policy: form.upstream_proxy_policy,
             x11_enabled: form.x11_forwarding.enabled,
-            ssh_algorithms_customized: !form.ssh_algorithms.kex.is_empty()
-                || !form.ssh_algorithms.host_key.is_empty()
-                || !form.ssh_algorithms.cipher.is_empty()
-                || !form.ssh_algorithms.mac.is_empty()
-                || !form.ssh_algorithms.compression.is_empty(),
+            single_channel_mode: form.ssh_channel_strategy.requires_dedicated_consumers(),
+            dedicated_new_terminal_connection: form.dedicated_new_terminal_connection,
+            open_sftp_on_connect: form.open_sftp_on_connect,
+            appearance_customized: !form.icon.trim().is_empty()
+                || !form.color.trim().is_empty()
+                || !form.icon_background_color.trim().is_empty(),
+            ssh_algorithms_custom_count: [
+                !form.ssh_algorithms.kex.is_empty(),
+                !form.ssh_algorithms.host_key.is_empty(),
+                !form.ssh_algorithms.cipher.is_empty(),
+                !form.ssh_algorithms.mac.is_empty(),
+                !form.ssh_algorithms.compression.is_empty(),
+            ]
+            .into_iter()
+            .filter(|customized| *customized)
+            .count(),
             terminal_customized: form.terminal != Default::default()
                 || !form.pre_connect_command.trim().is_empty()
                 || !form.post_connect_command.trim().is_empty(),
+            #[cfg(target_family = "wasm")]
+            ble_can_open: false,
+            #[cfg(not(target_family = "wasm"))]
             ble_can_open: form
                 .ble
                 .selected_service_uuid
@@ -372,6 +392,16 @@ impl ConnectionFormView {
             .trim()
             .parse::<u64>()
             .is_ok_and(|seconds| seconds > 0);
+        let ssh_keepalive_valid = form
+            .keep_alive_interval_seconds_text
+            .trim()
+            .parse::<u32>()
+            .is_ok_and(|seconds| seconds > 0)
+            && form
+                .keep_alive_count_max_text
+                .trim()
+                .parse::<u32>()
+                .is_ok_and(|count| count > 0);
         let has_required_fields = if local_terminal_mode {
             true
         } else if serial_mode {
@@ -395,6 +425,7 @@ impl ConnectionFormView {
             !form.host.trim().is_empty()
                 && !form.username.trim().is_empty()
                 && (remote_desktop_edit_mode
+                    || form.empty_password
                     || form.password_present
                     || form.saved_password_keychain_id.is_some())
                 && form.port.trim().parse::<u16>().is_ok_and(|port| port > 0)
@@ -413,6 +444,7 @@ impl ConnectionFormView {
                 && !form.username.trim().is_empty()
                 && form.port.trim().parse::<u16>().is_ok()
                 && connect_timeout_valid
+                && ssh_keepalive_valid
         };
         let primary_disabled = form.pending || !has_required_fields;
         // Editing a saved BLE profile can persist metadata changes without a
@@ -421,33 +453,31 @@ impl ConnectionFormView {
             form.pending || !(has_required_fields || (ble_mode && form.ble_profile_id.is_some()));
         let form_visible = self.connection_form_state(cx).presence.phase()
             == oxideterm_gpui_ui::motion::ExitPhase::Visible;
-        let base_modal_width = if drill_down_mode || prompt_mode {
-            520.0
-        } else if shows_transport_selector {
-            composer::CONNECTION_STUDIO_WIDTH
+        let viewport_margin = composer::studio_viewport_margin(window);
+        let (modal_width, studio_fixed_height) = if drill_down_mode {
+            let max_w = (f32::from(window.viewport_size().width) - viewport_margin * 2.0).max(0.0);
+            // Drill-down renders 4 footer actions (Cancel, Save, Connect,
+            // Save & Connect); 640px fits verbose European labels on one row.
+            (640.0_f32.min(max_w), None)
+        } else if prompt_mode {
+            let max_w = (f32::from(window.viewport_size().width) - viewport_margin * 2.0).max(0.0);
+            (520.0_f32.min(max_w), None)
         } else {
-            composer::CONNECTION_STUDIO_EDIT_WIDTH
+            let (width, height) = composer::studio_modal_size(
+                window,
+                &self.tokens,
+                shows_transport_selector,
+                modal_max_height,
+            );
+            (width, Some(height))
         };
-        let studio_min_height = if drill_down_mode || prompt_mode {
-            None
-        } else {
-            Some(composer::CONNECTION_STUDIO_MIN_HEIGHT.min(modal_max_height))
-        };
-        let algorithm_editor_visible = form.ssh_algorithm_editor_open
-            && form.active_drawer == Some(crate::form_state::ConnectionFormDrawer::SshSecurity)
-            && (ssh_submission_mode || mosh_mode);
-        let requested_modal_width = if algorithm_editor_visible {
-            base_modal_width
-                + SSH_ALGORITHM_CATEGORY_COLUMN_WIDTH
-                + SSH_ALGORITHM_DETAIL_COLUMN_WIDTH
-                + self.tokens.metrics.modal_section_gap * 2.0
-        } else {
-            base_modal_width
-        };
-        let available_modal_width = (f32::from(window.viewport_size().width)
-            - NEW_CONNECTION_MODAL_VIEWPORT_MARGIN * 2.0)
-            .max(TAURI_EDIT_MODAL_WIDTH);
-        let modal_width = requested_modal_width.min(available_modal_width);
+        let modal_max_height = modal_max_height
+            .min((f32::from(window.viewport_size().height) - viewport_margin * 2.0).max(0.0));
+        let studio_layout = composer::StudioLayoutMetrics::compute(
+            modal_width,
+            &self.tokens,
+            shows_transport_selector,
+        );
         let light = theme.is_light();
         let modal_shadows = vec![
             gpui::BoxShadow {
@@ -465,10 +495,23 @@ impl ConnectionFormView {
                 inset: false,
             },
         ];
-        let uses_category_sidebar = !prompt_mode
+        let uses_ssh_summary_navigation = ssh_submission_mode
+            && !prompt_mode
+            && !drill_down_mode
+            && !mosh_mode
+            && !standalone_sftp_mode
+            && !serial_mode
+            && !ble_mode
+            && !local_terminal_mode
+            && !telnet_mode
+            && !ftp_mode
+            && !wsl_graphics_mode
+            && !remote_desktop_mode;
+        let uses_summary_navigation = !prompt_mode
             && !drill_down_mode
             && !wsl_graphics_mode
-            && (ssh_submission_mode
+            && !standalone_sftp_mode
+            && (uses_ssh_summary_navigation
                 || mosh_mode
                 || remote_desktop_mode
                 || serial_mode
@@ -476,262 +519,142 @@ impl ConnectionFormView {
                 || telnet_mode
                 || ftp_mode
                 || local_terminal_mode);
-        let show_general_page = !uses_category_sidebar || form.active_drawer.is_none();
-        let category_sidebar = uses_category_sidebar.then(|| {
+        let show_general_page = !uses_summary_navigation || form.active_drawer.is_none();
+        let subpage_header = (uses_summary_navigation && form.active_drawer.is_some()).then(|| {
             use crate::form_state::ConnectionFormDrawer;
-            let route_summary = if form.proxy_command_enabled {
-                Some("Proxy".to_string())
-            } else if form.proxy_hops_len > 0 {
-                Some(format!("{}", form.proxy_hops_len))
-            } else if !mosh_mode
-                && form.upstream_proxy_policy != NewConnectionUpstreamProxyPolicy::UseGlobal
-            {
-                Some("•".to_string())
-            } else {
-                None
-            };
-            let notes_summary = (!form.notes.trim().is_empty()).then(|| "•".to_string());
-            let terminal_summary = form.terminal_customized.then(|| "•".to_string());
-            let items = if local_terminal_mode {
-                vec![
-                    composer::CategoryNavItem {
-                        drawer: None,
-                        icon: LucideIcon::Terminal,
-                        label: self.i18n.t("ssh.form.basic_information"),
-                        summary: None,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Notes),
-                        icon: LucideIcon::Sparkles,
-                        label: self.i18n.t("ssh.form.appearance"),
-                        summary: notes_summary,
-                    },
-                ]
-            } else if serial_mode {
-                vec![
-                    composer::CategoryNavItem {
-                        drawer: None,
-                        icon: LucideIcon::Radio,
-                        label: self.i18n.t("modals.new_connection.serial_section_title"),
-                        summary: None,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Terminal),
-                        icon: LucideIcon::Terminal,
-                        label: self.i18n.t("ssh.form.terminal_options"),
-                        summary: terminal_summary,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Notes),
-                        icon: LucideIcon::Sparkles,
-                        label: self.i18n.t("ssh.form.appearance"),
-                        summary: notes_summary,
-                    },
-                ]
+            let active_drawer = form.active_drawer.unwrap();
+            let root_label = if serial_mode {
+                self.i18n.t("modals.new_connection.serial_section_title")
             } else if ble_mode {
-                vec![
-                    composer::CategoryNavItem {
-                        drawer: None,
-                        icon: LucideIcon::Bluetooth,
-                        label: self.i18n.t("modals.new_connection.ble_form_title"),
-                        summary: None,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::BleTransportOptions),
-                        icon: LucideIcon::Radio,
-                        label: self
-                            .i18n
-                            .t("modals.new_connection.ble_transport_options_title"),
-                        summary: None,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Terminal),
-                        icon: LucideIcon::Terminal,
-                        label: self.i18n.t("ssh.form.terminal_options"),
-                        summary: terminal_summary,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Notes),
-                        icon: LucideIcon::Sparkles,
-                        label: self.i18n.t("ssh.form.appearance"),
-                        summary: notes_summary,
-                    },
-                ]
-            } else if telnet_mode {
-                vec![
-                    composer::CategoryNavItem {
-                        drawer: None,
-                        icon: LucideIcon::Network,
-                        label: self.i18n.t("ssh.form.basic_information"),
-                        summary: None,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Route),
-                        icon: LucideIcon::Network,
-                        label: self.i18n.t("ssh.form.connection_route"),
-                        summary: (form.upstream_proxy_policy
-                            != NewConnectionUpstreamProxyPolicy::Direct)
-                            .then(|| "•".to_string()),
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Terminal),
-                        icon: LucideIcon::Terminal,
-                        label: self.i18n.t("ssh.form.terminal_options"),
-                        summary: terminal_summary,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Notes),
-                        icon: LucideIcon::Sparkles,
-                        label: self.i18n.t("ssh.form.appearance"),
-                        summary: notes_summary,
-                    },
-                ]
-            } else if ftp_mode {
-                vec![
-                    composer::CategoryNavItem {
-                        drawer: None,
-                        icon: LucideIcon::FolderSync,
-                        label: self.i18n.t("ssh.form.basic_information"),
-                        summary: None,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::FtpOptions),
-                        icon: LucideIcon::Network,
-                        label: self.i18n.t("ssh.form.connection_route"),
-                        summary: None,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Notes),
-                        icon: LucideIcon::Sparkles,
-                        label: self.i18n.t("ssh.form.appearance"),
-                        summary: notes_summary,
-                    },
-                ]
-            } else if let Some(protocol) = remote_desktop_protocol {
-                let mut items = vec![
-                    composer::CategoryNavItem {
-                        drawer: None,
-                        icon: LucideIcon::Monitor,
-                        label: self.i18n.t("ssh.form.basic_information"),
-                        summary: None,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Route),
-                        icon: LucideIcon::Network,
-                        label: self
-                            .i18n
-                            .t("modals.new_connection.remote_desktop_ssh_gateway"),
-                        summary: None,
-                    },
-                ];
-                if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc {
-                    items.push(composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::VncPreferences),
-                        icon: LucideIcon::ShieldCheck,
-                        label: self.i18n.t("modals.new_connection.vnc_preferences_title"),
-                        summary: None,
-                    });
-                }
-                items.push(composer::CategoryNavItem {
-                    drawer: Some(ConnectionFormDrawer::RemoteFeatures),
-                    icon: LucideIcon::AppWindow,
-                    label: self
-                        .i18n
-                        .t("modals.new_connection.remote_desktop_features_title"),
-                    summary: None,
-                });
-                items.push(composer::CategoryNavItem {
-                    drawer: Some(ConnectionFormDrawer::Terminal),
-                    icon: LucideIcon::Terminal,
-                    label: self.i18n.t("ssh.form.terminal_options"),
-                    summary: terminal_summary,
-                });
-                items.push(composer::CategoryNavItem {
-                    drawer: Some(ConnectionFormDrawer::Notes),
-                    icon: LucideIcon::Sparkles,
-                    label: self.i18n.t("ssh.form.appearance"),
-                    summary: notes_summary,
-                });
-                items
-            } else if mosh_mode {
-                vec![
-                    composer::CategoryNavItem {
-                        drawer: None,
-                        icon: LucideIcon::Wifi,
-                        label: self.i18n.t("ssh.form.basic_information"),
-                        summary: None,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Route),
-                        icon: LucideIcon::Network,
-                        label: self.i18n.t("ssh.form.connection_route"),
-                        summary: route_summary,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::MoshOptions),
-                        icon: LucideIcon::Terminal,
-                        label: self.i18n.t("mosh.form.advanced"),
-                        summary: None,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Notes),
-                        icon: LucideIcon::Sparkles,
-                        label: self.i18n.t("ssh.form.appearance"),
-                        summary: notes_summary,
-                    },
-                ]
+                self.i18n.t("modals.new_connection.ble_form_title")
             } else {
-                let security_summary = if form.gssapi_enabled {
-                    Some("KRB".to_string())
-                } else if form.agent_forwarding
-                    || form.legacy_ssh_compatibility
-                    || form.x11_enabled
-                    || form.ssh_algorithms_customized
-                {
-                    Some("•".to_string())
-                } else {
-                    None
-                };
-                vec![
-                    composer::CategoryNavItem {
-                        drawer: None,
-                        icon: LucideIcon::Server,
-                        label: self.i18n.t("ssh.form.basic_information"),
-                        summary: None,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Route),
-                        icon: LucideIcon::Network,
-                        label: self.i18n.t("ssh.form.connection_route"),
-                        summary: route_summary,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::SshSecurity),
-                        icon: LucideIcon::ShieldCheck,
-                        label: self.i18n.t("ssh.form.ssh_options"),
-                        summary: security_summary,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Terminal),
-                        icon: LucideIcon::Terminal,
-                        label: self.i18n.t("ssh.form.terminal_options"),
-                        summary: terminal_summary,
-                    },
-                    composer::CategoryNavItem {
-                        drawer: Some(ConnectionFormDrawer::Notes),
-                        icon: LucideIcon::Sparkles,
-                        label: self.i18n.t("ssh.form.appearance"),
-                        summary: notes_summary,
-                    },
-                ]
+                self.i18n.t("ssh.form.basic_information")
             };
-            self.render_studio_category_sidebar(
-                items,
-                form.active_drawer,
-                shows_icon_field,
-                Some(ConnectionFormDrawer::Notes),
-                cx,
-            )
+            let (parent_drawer, parent_label, current_label) = match active_drawer {
+                ConnectionFormDrawer::Route => (
+                    None,
+                    root_label,
+                    if remote_desktop_mode {
+                        self.i18n
+                            .t("modals.new_connection.remote_desktop_ssh_gateway")
+                    } else {
+                        self.i18n.t("ssh.form.connection_route")
+                    },
+                ),
+                ConnectionFormDrawer::SshSecurity => {
+                    (None, root_label, self.i18n.t("ssh.form.ssh_options"))
+                }
+                ConnectionFormDrawer::SshAlgorithms => {
+                    if uses_ssh_summary_navigation {
+                        (
+                            Some(ConnectionFormDrawer::SshSecurity),
+                            self.i18n.t("ssh.form.ssh_options"),
+                            self.i18n.t("ssh.form.ssh_algorithms"),
+                        )
+                    } else {
+                        (None, root_label, self.i18n.t("ssh.form.ssh_algorithms"))
+                    }
+                }
+                ConnectionFormDrawer::MoshOptions => {
+                    (None, root_label, self.i18n.t("mosh.form.advanced"))
+                }
+                ConnectionFormDrawer::FtpOptions => {
+                    (None, root_label, self.i18n.t("ssh.form.connection_route"))
+                }
+                ConnectionFormDrawer::VncPreferences => (
+                    None,
+                    root_label,
+                    self.i18n.t("modals.new_connection.vnc_preferences_title"),
+                ),
+                ConnectionFormDrawer::RemoteFeatures => (
+                    None,
+                    root_label,
+                    self.i18n
+                        .t("modals.new_connection.remote_desktop_features_title"),
+                ),
+                ConnectionFormDrawer::BleTransportOptions => (
+                    None,
+                    root_label,
+                    self.i18n
+                        .t("modals.new_connection.ble_transport_options_title"),
+                ),
+                ConnectionFormDrawer::Terminal => {
+                    (None, root_label, self.i18n.t("ssh.form.terminal_options"))
+                }
+                ConnectionFormDrawer::Notes => {
+                    (None, root_label, self.i18n.t("ssh.form.appearance"))
+                }
+                _ => (None, root_label.clone(), root_label),
+            };
+            div()
+                .flex_none()
+                .w_full()
+                .h(px(40.0))
+                .px(px(studio_layout.content_padding_x - 6.0))
+                .bg(rgb(theme.bg_elevated))
+                .border_b_1()
+                .border_color(rgba((theme.border << 8) | 0xb3))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .id("ssh-subpage-back")
+                        .debug_selector(|| "ssh-subpage-back".to_string())
+                        .px(px(6.0))
+                        .py(px(4.0))
+                        .rounded(px(self.tokens.radii.sm))
+                        .cursor_pointer()
+                        .hover(|el| el.bg(rgba((theme.bg_hover << 8) | 0x99)))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(theme.text_muted))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::ChevronLeft,
+                            14.0,
+                            rgb(theme.text_muted),
+                        ))
+                        .child(parent_label)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event, _window, cx| {
+                                this.close_new_connection_select(cx);
+                                this.reset_studio_form_scroll();
+                                this.update_connection_form_state(cx, |state| {
+                                    if let Some(form) = state.form.as_mut() {
+                                        form.active_drawer = parent_drawer;
+                                        form.ssh_algorithm_menu = None;
+                                        form.field_focused = false;
+                                        clear_connection_selection(form);
+                                    }
+                                });
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgba((theme.text_muted << 8) | 0x88))
+                        .child("/"),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.text_heading))
+                        .child(current_label),
+                )
+                .into_any_element()
         });
         // A long scrolling form uses an opaque theme surface: underlying text
         // must not bleed through, and live backdrop blur would add GPU work
@@ -762,7 +685,7 @@ impl ConnectionFormView {
                 .shadow(modal_shadows)
                 .overflow_hidden()
                 .w(px(modal_width))
-                .when_some(studio_min_height, |container, min_h| container.min_h(px(min_h)))
+                .when_some(studio_fixed_height, |container, h| container.h(px(h)))
                 .max_h(px(modal_max_height))
                 .flex()
                 .flex_col()
@@ -773,7 +696,7 @@ impl ConnectionFormView {
                     title,
                     Some(description),
                     shows_transport_selector,
-                    !uses_category_sidebar && shows_icon_field,
+                    !uses_summary_navigation && shows_icon_field,
                     cx,
                 ))
                 .child(
@@ -781,78 +704,105 @@ impl ConnectionFormView {
                         .flex_1()
                         .min_h(px(0.0))
                         .flex()
-                        .when_some(category_sidebar, |content, sidebar| content.child(sidebar))
+                        .when(shows_transport_selector, |content| {
+                            content.child(self.render_studio_protocol_sidebar(studio_layout, cx))
+                        })
                         .child(
                             div()
                                 .flex_1()
                                 .min_h(px(0.0))
                                 .min_w(px(0.0))
                                 .flex()
-                                .gap(px(self.tokens.metrics.modal_section_gap))
+                                .flex_col()
+                                .when_some(subpage_header, |pane, header| pane.child(header))
                                 .child(
                                     div()
-                                        .id("new-connection-modal-form-scroll")
                                         .flex_1()
                                         .min_h(px(0.0))
                                         .min_w(px(0.0))
-                                        .px(px(22.0))
-                                        .py(px(18.0))
-                                        .overflow_y_scroll()
-                                        .track_scroll(
-                                            &self.selectable_text_scroll_handle(
-                                                "new-connection-modal-form-scroll",
-                                            ),
-                                        )
-                                        .on_scroll(cx.listener(
-                                            |this, _event, _window, cx| {
-                                                // Tauri/Radix closes select content when the modal
-                                                // scroll body moves its trigger. Native caches the
-                                                // trigger anchor explicitly, so clear both popup
-                                                // ownership and the stale group-select bounds here.
-                                                if this.connection_form_state(cx).open_select.is_some() {
-                                                    this.close_new_connection_select(cx);
-                                                    this.clear_new_connection_select_anchor(cx);
-                                                    cx.notify();
-                                                }
-                                            },
-                                        ))
+                                        .relative()
                                         .child(
+                                            div()
+                                                .id("new-connection-modal-form-scroll")
+                                                .size_full()
+                                                .px(px(studio_layout.content_padding_x))
+                                                .py(px(if uses_summary_navigation && show_general_page {
+                                                    14.0
+                                                } else {
+                                                    18.0
+                                                }))
+                                                .overflow_y_scroll()
+                                                .track_scroll(
+                                                    &self.selectable_text_scroll_handle(
+                                                        "new-connection-modal-form-scroll",
+                                                    ),
+                                                )
+                                                .on_scroll(cx.listener(
+                                                    |this, _event, _window, cx| {
+                                                        // Tauri/Radix closes select content when the modal
+                                                        // scroll body moves its trigger. Native caches the
+                                                        // trigger anchor explicitly, so clear both popup
+                                                        // ownership and the stale group-select bounds here.
+                                                        if this.connection_form_state(cx).open_select.is_some() {
+                                                            this.close_new_connection_select(cx);
+                                                            this.clear_new_connection_select_anchor(cx);
+                                                            cx.notify();
+                                                        }
+                                                    },
+                                                ))
+                                                .child(
                                             div()
                                         .flex()
                                         .flex_col()
                                         .min_w(px(0.0))
-                                        .gap(px(self.tokens.metrics.modal_section_gap))
-                                        .when(mosh_mode, |content| {
+                                        .gap(px(if uses_summary_navigation && show_general_page {
+                                            10.0
+                                        } else {
+                                            self.tokens.metrics.modal_section_gap
+                                        }))
+                                        .when(mosh_mode && show_general_page, |content| {
                                             content.child(self.render_mosh_plugin_status(cx))
                                         })
                                         .when(local_terminal_mode, |content| {
                                             content.child(self.render_local_terminal_form_branch(
                                                 form.active_drawer,
+                                                studio_layout,
                                                 cx,
                                             ))
                                         })
                                         .when(serial_mode, |content| {
                                             content.child(self.render_serial_form_branch(
                                                 form.active_drawer,
+                                                studio_layout,
                                                 cx,
                                             ))
                                         })
                                         .when(ble_mode, |content| {
-                                            content.child(self.render_ble_form_branch(
-                                                form.active_drawer,
-                                                window,
-                                                cx,
-                                            ))
+                                            #[cfg(target_family = "wasm")]
+                                            {
+                                                content.child(self.render_web_ble_form_branch(cx))
+                                            }
+                                            #[cfg(not(target_family = "wasm"))]
+                                            {
+                                                content.child(self.render_ble_form_branch(
+                                                    form.active_drawer,
+                                                    studio_layout,
+                                                    window,
+                                                    cx,
+                                                ))
+                                            }
                                         })
                                         .when(telnet_mode, |content| {
                                             content.child(self.render_telnet_form_branch(
                                                 form.active_drawer,
+                                                studio_layout,
                                                 cx,
                                             ))
                                         })
                                         .when(ftp_mode, |content| {
                                             content.child(self.render_ftp_form_branch(
                                                 form.active_drawer,
+                                                studio_layout,
                                                 cx,
                                             ))
                                         })
@@ -863,6 +813,7 @@ impl ConnectionFormView {
                                             content.child(self.render_remote_desktop_form_branch(
                                                 protocol,
                                                 form.active_drawer,
+                                                studio_layout,
                                                 cx,
                                             ))
                                         })
@@ -901,96 +852,45 @@ impl ConnectionFormView {
                                         && !drill_down_mode
                                         && show_general_page,
                                     |content| {
+                                        let group_label = if edit_properties_mode
+                                            || mosh_edit_mode
+                                            || standalone_sftp_edit_mode
+                                        {
+                                            self.i18n.t("sessionManager.edit_properties.group")
+                                        } else {
+                                            self.i18n.t("ssh.form.group")
+                                        };
                                         let target_fields = div()
                                             .w_full()
                                             .flex()
                                             .flex_col()
-                                            .gap(px(14.0))
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .flex_row()
-                                                    .gap(px(12.0))
-                                                    .child(div().flex_1().min_w_0().child(
-                                                        self.render_connection_field(
-                                                            self.i18n.t("ssh.form.name"),
-                                                            &form.name,
-                                                            self.i18n.t("ssh.form.name_placeholder"),
-                                                            NewConnectionField::Name,
-                                                            false,
-                                                            cx,
-                                                        ),
-                                                    ))
-                                                    .child(div().w(px(196.0)).flex_none().child(
-                                                        self.render_connection_group_select(
-                                                            if edit_properties_mode
-                                                                || mosh_edit_mode
-                                                                || standalone_sftp_edit_mode
-                                                            {
-                                                                self.i18n.t(
-                                                                    "sessionManager.edit_properties.group",
-                                                                )
-                                                            } else {
-                                                                self.i18n.t("ssh.form.group")
-                                                            },
-                                                            &form.group,
-                                                            cx,
-                                                        ),
-                                                    )),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .flex_row()
-                                                    .gap(px(12.0))
-                                                    .child(div().flex_1().min_w_0().child(
-                                                        self.render_connection_field(
-                                                            if standalone_sftp_mode {
-                                                                self.i18n.t("sftp.standalone.host")
-                                                            } else {
-                                                                self.i18n.t("ssh.form.host")
-                                                            },
-                                                            &form.host,
-                                                            if standalone_sftp_mode {
-                                                                self.i18n.t(
-                                                                    "sftp.standalone.host_placeholder",
-                                                                )
-                                                            } else {
-                                                                self.i18n.t("ssh.form.host_placeholder")
-                                                            },
-                                                            NewConnectionField::Host,
-                                                            false,
-                                                            cx,
-                                                        ),
-                                                    ))
-                                                    .child(div().w(px(88.0)).flex_none().child(
-                                                        self.render_connection_field(
-                                                            if standalone_sftp_mode {
-                                                                self.i18n.t("sftp.standalone.port")
-                                                            } else {
-                                                                self.i18n.t("ssh.form.port")
-                                                            },
-                                                            &form.port,
-                                                            SSH_DEFAULT_PORT_TEXT.to_string(),
-                                                            NewConnectionField::Port,
-                                                            false,
-                                                            cx,
-                                                        ),
-                                                    ))
-                                                    .child(div().w(px(156.0)).flex_none().child(
-                                                        self.render_connection_field(
-                                                            self.i18n.t("ssh.form.username"),
-                                                            &form.username,
-                                                            "root".to_string(),
-                                                            NewConnectionField::Username,
-                                                            false,
-                                                            cx,
-                                                        ),
-                                                    )),
-                                            );
+                                            .gap(px(10.0))
+                                            .child(self.render_identity_row(
+                                                self.i18n.t("ssh.form.name"),
+                                                &form.name,
+                                                self.i18n.t("ssh.form.name_placeholder"),
+                                                NewConnectionField::Name,
+                                                Some((group_label, &form.group)),
+                                                uses_summary_navigation && shows_icon_field,
+                                                studio_layout,
+                                                cx,
+                                            ))
+                                            .child(self.render_unified_address_bar(
+                                                &form.username,
+                                                &form.host,
+                                                if standalone_sftp_mode {
+                                                    self.i18n
+                                                        .t("sftp.standalone.host_placeholder")
+                                                } else {
+                                                    self.i18n.t("ssh.form.host_placeholder")
+                                                },
+                                                &form.port,
+                                                studio_layout.content_width,
+                                                cx,
+                                            ));
                                         content
                                             .child(target_fields)
-                                            .child(div().w_full().h(px(1.0)).bg(rgb(theme.border)))
+                                            .child(self.form_hairline())
                                     },
                                 )
                                 .when(drill_down_mode, |content| {
@@ -1071,19 +971,19 @@ impl ConnectionFormView {
                                     let totp_toggle_chip = (!prompt_mode && !drill_down_mode).then(|| {
                                         div()
                                             .id("composer-totp-toggle")
-                                            .h(px(self.tokens.metrics.ui_tabs_list_height))
+                                            .h(px(self.tokens.metrics.ui_tabs_list_height + 2.0))
                                             .px(px(10.0))
                                             .rounded(px(self.tokens.radii.md))
                                             .border_1()
                                             .border_color(if totp_active || show_totp_select {
                                                 rgb(theme.accent)
                                             } else {
-                                                rgb(theme.border)
+                                                rgba((theme.border << 8) | 0x80)
                                             })
                                             .bg(if totp_active || show_totp_select {
                                                 rgba((theme.accent << 8) | 0x18)
                                             } else {
-                                                rgb(theme.bg_panel)
+                                                rgba((theme.bg_sunken << 8) | 0xc8)
                                             })
                                             .cursor_pointer()
                                             .hover(|el| el.bg(rgb(theme.bg_hover)))
@@ -1124,8 +1024,27 @@ impl ConnectionFormView {
                                     let authentication = div()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(14.0))
-                                        .child(
+                                        .gap(px(if uses_summary_navigation {
+                                            10.0
+                                        } else {
+                                            14.0
+                                        }))
+                                        .child(if studio_layout.content_width < 420.0 {
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(8.0))
+                                                .child(div().w_full().min_w_0().child(selector))
+                                                .when_some(totp_toggle_chip, |col, chip| {
+                                                    col.child(
+                                                        div()
+                                                            .w_full()
+                                                            .flex()
+                                                            .justify_end()
+                                                            .child(chip),
+                                                    )
+                                                })
+                                        } else {
                                             div()
                                                 .flex()
                                                 .items_end()
@@ -1133,8 +1052,8 @@ impl ConnectionFormView {
                                                 .child(div().flex_1().min_w_0().child(selector))
                                                 .when_some(totp_toggle_chip, |row, chip| {
                                                     row.child(chip)
-                                                }),
-                                        )
+                                                })
+                                        })
                                         .when(show_totp_select, |content| {
                                             content.child(self.render_connection_totp_select(false, cx))
                                         })
@@ -1214,44 +1133,71 @@ impl ConnectionFormView {
                                         && !drill_down_mode
                                         && !mosh_edit_mode
                                         && !standalone_sftp_edit_mode;
+                                    let empty_password_switch = self.render_connection_switch_row(
+                                        "ssh-empty-password",
+                                        self.i18n.t("ssh.form.use_empty_password"),
+                                        form.empty_password,
+                                        false,
+                                        |form| {
+                                            form.empty_password = !form.empty_password;
+                                            form.field_focused = false;
+                                            form.saved_password_keychain_id = None;
+                                            form.password_from_store = false;
+                                            form.password_loaded = true;
+                                            if form.empty_password {
+                                                form.password.zeroize();
+                                            }
+                                        },
+                                        cx,
+                                    );
                                     content.child(
+                                        if shows_save_checkbox
+                                            && uses_summary_navigation
+                                            && !studio_layout.compact_content
+                                        {
                                         div()
+                                            .w_full()
                                             .flex()
                                             .flex_row()
-                                            .flex_wrap()
                                             .items_center()
-                                            .gap(px(20.0))
-                                            .when(shows_save_checkbox, |row| {
-                                                row.child(self.render_connection_checkbox(
+                                            .gap(px(18.0))
+                                            .child(div().flex_1().min_w_0().child(
+                                                self.render_connection_switch_row(
                                                     "ssh-save-password",
                                                     self.i18n.t("ssh.form.save_password"),
                                                     form.save_password,
+                                                    false,
+                                                    |form| form.save_password = !form.save_password,
+                                                    cx,
+                                                ),
+                                            ))
+                                            .child(div().flex_1().min_w_0().child(empty_password_switch))
+                                    } else {
+                                        div()
+                                            .w_full()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .when(shows_save_checkbox, |rows| {
+                                                rows.child(self.render_connection_switch_row(
+                                                    "ssh-save-password",
+                                                    self.i18n.t("ssh.form.save_password"),
+                                                    form.save_password,
+                                                    false,
                                                     |form| form.save_password = !form.save_password,
                                                     cx,
                                                 ))
+                                                .child(self.form_hairline())
                                             })
-                                            .child(self.render_connection_checkbox(
-                                                "ssh-empty-password",
-                                                self.i18n.t("ssh.form.use_empty_password"),
-                                                form.empty_password,
-                                                |form| {
-                                                    form.empty_password = !form.empty_password;
-                                                    form.field_focused = false;
-                                                    form.saved_password_keychain_id = None;
-                                                    form.password_from_store = false;
-                                                    form.password_loaded = true;
-                                                    if form.empty_password {
-                                                        form.password.zeroize();
-                                                    }
-                                                },
-                                                cx,
-                                            )),
-                                    )
+                                            .child(empty_password_switch)
+                                    })
                                 })
                                 .when(prompt_mode, |content| {
-                                    content.child(self.render_connection_checkbox("ssh-save-credentials", 
+                                    content.child(self.render_connection_switch_row(
+                                        "ssh-save-credentials",
                                         self.i18n.t("ssh.form.save_credentials_after_login"),
                                         form.save_password,
+                                        false,
                                         |form| form.save_password = !form.save_password,
                                         cx,
                                     ))
@@ -1481,9 +1427,301 @@ impl ConnectionFormView {
                                             ))
                                     },
                                 )
+                                .when(
+                                    !prompt_mode
+                                        && !drill_down_mode
+                                        && !standalone_sftp_mode
+                                        && !uses_summary_navigation,
+                                    |content| {
+                                        content.child(
+                                            div()
+                                                .w_full()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(10.0))
+                                                .child(self.form_hairline())
+                                                .child(self.render_connection_switch_row(
+                                                    "ssh-kerberos",
+                                                    self.i18n.t("ssh.form.kerberos_preferred"),
+                                                    form.gssapi_enabled,
+                                                    false,
+                                                    |form| {
+                                                        form.gssapi_enabled = !form.gssapi_enabled;
+                                                    },
+                                                    cx,
+                                                ))
+                                                .when(form.gssapi_enabled, |sec| {
+                                                    sec.child(self.render_connection_hint(
+                                                        self.i18n.t("ssh.form.gssapi_desc"),
+                                                    ))
+                                                    .child(self.render_connection_field(
+                                                        self.i18n.t(
+                                                            "ssh.form.gssapi_server_identity",
+                                                        ),
+                                                        &form.gssapi_server_identity,
+                                                        self.i18n.t(
+                                                            "ssh.form.gssapi_server_identity_placeholder",
+                                                        ),
+                                                        NewConnectionField::GssapiServerIdentity,
+                                                        false,
+                                                        cx,
+                                                    ))
+                                                    .child(
+                                                        self.render_kerberos_credentials_status(
+                                                            form.gssapi_credentials_available,
+                                                        ),
+                                                    )
+                                                    .child(
+                                                        self.render_connection_switch_row_with_warning(
+                                                            "kerberos-delegation-help",
+                                                            "kerberos-delegation-tooltip",
+                                                            "ssh.form.gssapi_delegate_credentials",
+                                                            "ssh.form.gssapi_delegation_warning",
+                                                            form.gssapi_delegate_credentials,
+                                                            false,
+                                                            |form| {
+                                                                form.gssapi_delegate_credentials =
+                                                                    !form.gssapi_delegate_credentials;
+                                                            },
+                                                            cx,
+                                                        ),
+                                                    )
+                                                }),
+                                        )
+                                    },
+                                )
                                 .into_any_element();
                                     authentication
                                 }))
+                                .when(uses_ssh_summary_navigation && show_general_page, |content| {
+                                    use crate::form_state::ConnectionFormDrawer;
+                                    let route_highlighted = form.proxy_command_enabled
+                                        || form.proxy_hops_len > 0
+                                        || form.upstream_proxy_policy
+                                            != NewConnectionUpstreamProxyPolicy::UseGlobal;
+                                    let route_summary = if form.proxy_command_enabled {
+                                        self.i18n.t("ssh.form.proxy_command")
+                                    } else if form.proxy_hops_len > 0 {
+                                        self.i18n
+                                            .t("ssh.form.proxy_chain_count")
+                                            .replace("{{count}}", &form.proxy_hops_len.to_string())
+                                            .trim_end_matches(['.', '。'])
+                                            .to_string()
+                                    } else {
+                                        match form.upstream_proxy_policy {
+                                            NewConnectionUpstreamProxyPolicy::UseGlobal => {
+                                                self.i18n.t("modals.upstream_proxy.use_global")
+                                            }
+                                            NewConnectionUpstreamProxyPolicy::Direct => {
+                                                self.i18n.t("modals.upstream_proxy.direct")
+                                            }
+                                            NewConnectionUpstreamProxyPolicy::Custom => {
+                                                self.i18n.t("modals.upstream_proxy.custom")
+                                            }
+                                        }
+                                    };
+                                    let mut security_parts: Vec<String> = Vec::new();
+                                    if form.agent_forwarding {
+                                        security_parts.push(self.i18n.t("ssh.auth.agent"));
+                                    }
+                                    if form.x11_enabled {
+                                        security_parts.push("X11".to_string());
+                                    }
+                                    if form.gssapi_enabled {
+                                        security_parts.push("Kerberos".to_string());
+                                    }
+                                    if form.open_sftp_on_connect {
+                                        security_parts.push("SFTP".to_string());
+                                    }
+                                    if form.legacy_ssh_compatibility {
+                                        security_parts
+                                            .push(self.i18n.t("ssh.form.ssh_algorithms_legacy"));
+                                    }
+                                    if form.ssh_algorithms_custom_count > 0 {
+                                        security_parts.push(
+                                            self.i18n
+                                                .t("ssh.form.ssh_algorithms_custom_count")
+                                                .replace(
+                                                    "{{count}}",
+                                                    &form.ssh_algorithms_custom_count.to_string(),
+                                                ),
+                                        );
+                                    }
+                                    let security_highlighted = !security_parts.is_empty()
+                                        || form.single_channel_mode
+                                        || form.dedicated_new_terminal_connection;
+                                    let security_summary = if !security_parts.is_empty() {
+                                        security_parts.join(" · ")
+                                    } else if security_highlighted {
+                                        self.i18n.t("ssh.form.ssh_algorithms_custom")
+                                    } else {
+                                        self.i18n.t("ssh.form.ssh_algorithms_default")
+                                    };
+                                    let terminal_summary = if form.terminal_customized {
+                                        self.i18n.t("ssh.form.ssh_algorithms_custom")
+                                    } else {
+                                        self.i18n.t("ssh.form.ssh_algorithms_default")
+                                    };
+                                    let notes_trimmed = form.notes.trim();
+                                    let notes_highlighted =
+                                        !notes_trimmed.is_empty() || form.appearance_customized;
+                                    let notes_summary = if !notes_trimmed.is_empty() {
+                                        notes_trimmed
+                                            .lines()
+                                            .next()
+                                            .unwrap_or(notes_trimmed)
+                                            .to_string()
+                                    } else if form.appearance_customized {
+                                        self.i18n.t("ssh.form.ssh_algorithms_custom")
+                                    } else {
+                                        self.i18n.t("ssh.form.ssh_algorithms_default")
+                                    };
+
+                                    content.child(
+                                        div()
+                                            .w_full()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(self.form_hairline())
+                                            .child(self.render_connection_disclosure_row(
+                                                "ssh-summary-Route",
+                                                LucideIcon::Network,
+                                                self.i18n.t("ssh.form.connection_route"),
+                                                route_summary,
+                                                route_highlighted,
+                                                ConnectionFormDrawer::Route,
+                                                cx,
+                                            ))
+                                            .child(self.form_hairline())
+                                            .child(self.render_connection_disclosure_row(
+                                                "ssh-summary-SshSecurity",
+                                                LucideIcon::Shield,
+                                                self.i18n.t("ssh.form.ssh_options"),
+                                                security_summary,
+                                                security_highlighted,
+                                                ConnectionFormDrawer::SshSecurity,
+                                                cx,
+                                            ))
+                                            .child(self.form_hairline())
+                                            .child(self.render_connection_disclosure_row(
+                                                "ssh-summary-Terminal",
+                                                LucideIcon::Terminal,
+                                                self.i18n.t("ssh.form.terminal_options"),
+                                                terminal_summary,
+                                                form.terminal_customized,
+                                                ConnectionFormDrawer::Terminal,
+                                                cx,
+                                            ))
+                                            .child(self.form_hairline())
+                                            .child(self.render_connection_disclosure_row(
+                                                "ssh-summary-Notes",
+                                                LucideIcon::Sparkles,
+                                                self.i18n.t("ssh.form.appearance"),
+                                                notes_summary,
+                                                notes_highlighted,
+                                                ConnectionFormDrawer::Notes,
+                                                cx,
+                                            )),
+                                    )
+                                })
+                                .when(mosh_mode && show_general_page, |content| {
+                                    use crate::form_state::ConnectionFormDrawer;
+                                    let route_highlighted = form.proxy_hops_len > 0;
+                                    let route_summary = if form.proxy_hops_len > 0 {
+                                        self.i18n
+                                            .t("ssh.form.proxy_chain_count")
+                                            .replace("{{count}}", &form.proxy_hops_len.to_string())
+                                            .trim_end_matches(['.', '。'])
+                                            .to_string()
+                                    } else {
+                                        self.i18n.t("modals.upstream_proxy.direct")
+                                    };
+                                    let mosh_custom = !form.mosh_udp_host.trim().is_empty()
+                                        || !form.mosh_udp_port.trim().is_empty()
+                                        || !form.mosh_locale.trim().is_empty()
+                                        || !form.pre_connect_command.trim().is_empty()
+                                        || form.mosh_server_executable.trim() != "mosh-server"
+                                        || form.gssapi_enabled;
+                                    let mosh_summary = if form.gssapi_enabled {
+                                        "Kerberos".to_string()
+                                    } else if mosh_custom {
+                                        self.i18n.t("ssh.form.ssh_algorithms_custom")
+                                    } else {
+                                        self.i18n.t("ssh.form.ssh_algorithms_default")
+                                    };
+                                    let algorithms_summary = if form.ssh_algorithms_custom_count > 0 {
+                                        self.i18n
+                                            .t("ssh.form.ssh_algorithms_custom_count")
+                                            .replace(
+                                                "{{count}}",
+                                                &form.ssh_algorithms_custom_count.to_string(),
+                                            )
+                                    } else {
+                                        self.i18n.t("ssh.form.ssh_algorithms_follow_preset")
+                                    };
+                                    let notes_trimmed = form.notes.trim();
+                                    let notes_highlighted =
+                                        !notes_trimmed.is_empty() || form.appearance_customized;
+                                    let notes_summary = if !notes_trimmed.is_empty() {
+                                        notes_trimmed
+                                            .lines()
+                                            .next()
+                                            .unwrap_or(notes_trimmed)
+                                            .to_string()
+                                    } else if form.appearance_customized {
+                                        self.i18n.t("ssh.form.ssh_algorithms_custom")
+                                    } else {
+                                        self.i18n.t("ssh.form.ssh_algorithms_default")
+                                    };
+                                    content.child(
+                                        div()
+                                            .w_full()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(self.form_hairline())
+                                            .child(self.render_connection_disclosure_row(
+                                                "mosh-summary-Route",
+                                                LucideIcon::Network,
+                                                self.i18n.t("ssh.form.connection_route"),
+                                                route_summary,
+                                                route_highlighted,
+                                                ConnectionFormDrawer::Route,
+                                                cx,
+                                            ))
+                                            .child(self.form_hairline())
+                                            .child(self.render_connection_disclosure_row(
+                                                "mosh-summary-MoshOptions",
+                                                LucideIcon::Settings,
+                                                self.i18n.t("mosh.form.advanced"),
+                                                mosh_summary,
+                                                mosh_custom,
+                                                ConnectionFormDrawer::MoshOptions,
+                                                cx,
+                                            ))
+                                            .child(self.form_hairline())
+                                            .child(self.render_connection_disclosure_row(
+                                                "mosh-summary-SshAlgorithms",
+                                                LucideIcon::Lock,
+                                                self.i18n.t("ssh.form.ssh_algorithms"),
+                                                algorithms_summary,
+                                                form.ssh_algorithms_custom_count > 0,
+                                                ConnectionFormDrawer::SshAlgorithms,
+                                                cx,
+                                            ))
+                                            .child(self.form_hairline())
+                                            .child(self.render_connection_disclosure_row(
+                                                "mosh-summary-Notes",
+                                                LucideIcon::Sparkles,
+                                                self.i18n.t("ssh.form.appearance"),
+                                                notes_summary,
+                                                notes_highlighted,
+                                                ConnectionFormDrawer::Notes,
+                                                cx,
+                                            )),
+                                    )
+                                })
                                 .when(
                                     !prompt_mode
                                         && !drill_down_mode
@@ -1513,83 +1751,52 @@ impl ConnectionFormView {
                                                     .into_any_element(),
                                             ),
                                             Some(ConnectionFormDrawer::SshSecurity) => Some(
-                                                div()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .gap(px(12.0))
-                                                    .child(self.render_connection_checkbox(
-                                                        "ssh-kerberos",
-                                                        self.i18n.t("ssh.form.kerberos_preferred"),
-                                                        form.gssapi_enabled,
-                                                        |form| form.gssapi_enabled = !form.gssapi_enabled,
-                                                        cx,
-                                                    ))
-                                                    .when(form.gssapi_enabled, |sec| {
-                                                        sec.child(self.render_connection_hint(
-                                                            self.i18n.t("ssh.form.gssapi_desc"),
-                                                        ))
-                                                        .child(self.render_connection_field(
-                                                            self.i18n.t("ssh.form.gssapi_server_identity"),
-                                                            &form.gssapi_server_identity,
-                                                            self.i18n.t(
-                                                                "ssh.form.gssapi_server_identity_placeholder",
-                                                            ),
-                                                            NewConnectionField::GssapiServerIdentity,
-                                                            false,
-                                                            cx,
-                                                        ))
-                                                        .child(self.render_kerberos_credentials_status(
-                                                            form.gssapi_credentials_available,
-                                                        ))
-                                                        .child(
-                                                            self.render_connection_checkbox_with_warning(
-                                                                "kerberos-delegation-help",
-                                                                "kerberos-delegation-tooltip",
-                                                                "ssh.form.gssapi_delegate_credentials",
-                                                                "ssh.form.gssapi_delegation_warning",
-                                                                form.gssapi_delegate_credentials,
-                                                                |form| {
-                                                                    form.gssapi_delegate_credentials =
-                                                                        !form.gssapi_delegate_credentials;
-                                                                },
-                                                                cx,
-                                                            ),
-                                                        )
-                                                    })
-                                                    .child(div().h(px(1.0)).bg(rgb(theme.border)))
-                                                    .child(self.render_connection_ssh_options(
-                                                        form.agent_forwarding,
-                                                        form.legacy_ssh_compatibility,
-                                                        cx,
-                                                    ))
-                                                    .into_any_element(),
+                                                self.render_connection_ssh_options(
+                                                    form.agent_forwarding,
+                                                    form.legacy_ssh_compatibility,
+                                                    studio_layout.content_width,
+                                                    cx,
+                                                ),
                                             ),
+                                            Some(ConnectionFormDrawer::SshAlgorithms) => {
+                                                Some(self.render_ssh_algorithms_page(cx))
+                                            }
                                             Some(ConnectionFormDrawer::Terminal) => Some(
                                                 div()
                                                     .flex()
                                                     .flex_col()
                                                     .gap(px(self.tokens.metrics.modal_section_gap))
-                                                    .child(self.render_connection_terminal_options(cx))
-                                                    .child(self.render_connection_field(
-                                                        self.i18n.t("ssh.form.pre_connect_command"),
-                                                        &form.pre_connect_command,
-                                                        self.i18n.t(
-                                                            "ssh.form.pre_connect_command_placeholder",
-                                                        ),
-                                                        NewConnectionField::PreConnectCommand,
-                                                        false,
+                                                    .child(self.render_connection_terminal_options(
+                                                        studio_layout.narrow_content,
                                                         cx,
                                                     ))
-                                                    .child(self.render_connection_field(
-                                                        self.i18n.t("ssh.form.post_connect_command"),
-                                                        &form.post_connect_command,
-                                                        self.i18n.t(
-                                                            "ssh.form.post_connect_command_placeholder",
-                                                        ),
-                                                        NewConnectionField::PostConnectCommand,
-                                                        false,
-                                                        cx,
-                                                    ))
+                                                    .child(self.form_hairline())
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_col()
+                                                            .gap(px(12.0))
+                                                            .child(self.render_connection_field(
+                                                                self.i18n.t("ssh.form.pre_connect_command"),
+                                                                &form.pre_connect_command,
+                                                                self.i18n.t(
+                                                                    "ssh.form.pre_connect_command_placeholder",
+                                                                ),
+                                                                NewConnectionField::PreConnectCommand,
+                                                                false,
+                                                                cx,
+                                                            ))
+                                                            .child(self.render_connection_field(
+                                                                self.i18n.t("ssh.form.post_connect_command"),
+                                                                &form.post_connect_command,
+                                                                self.i18n.t(
+                                                                    "ssh.form.post_connect_command_placeholder",
+                                                                ),
+                                                                NewConnectionField::PostConnectCommand,
+                                                                false,
+                                                                cx,
+                                                            )),
+                                                    )
                                                     .into_any_element(),
                                             ),
                                             Some(ConnectionFormDrawer::Notes) => Some(
@@ -1629,8 +1836,12 @@ impl ConnectionFormView {
                                                 &form.mosh_udp_host,
                                                 &form.mosh_udp_port,
                                                 &form.mosh_locale,
+                                                studio_layout,
                                                 cx,
                                             ))
+                                        }
+                                        Some(ConnectionFormDrawer::SshAlgorithms) => {
+                                            Some(self.render_ssh_algorithms_page(cx))
                                         }
                                         Some(ConnectionFormDrawer::Notes) => Some(
                                             div()
@@ -1650,12 +1861,16 @@ impl ConnectionFormView {
                                 })
                                     })
                                 ),
+                                )
+                                .child(
+                                    oxideterm_gpui_ui::Scrollbar::new(
+                                        &self.selectable_text_scroll_handle(
+                                            "new-connection-modal-form-scroll",
+                                        ),
+                                    )
+                                    .axis(oxideterm_gpui_ui::ScrollbarAxis::Vertical),
+                                ),
                         )
-                        .when(algorithm_editor_visible, |content| {
-                            content
-                                .child(self.render_ssh_algorithm_category_column(cx))
-                                .child(self.render_ssh_algorithm_detail_column(cx))
-                        })
                         ),
                 )
                 .child({
@@ -1669,49 +1884,60 @@ impl ConnectionFormView {
                     } else {
                         form.error.clone()
                     };
-                    let left_cluster = div()
-                        .flex_1()
+                    let has_left_cluster = show_test_button || footer_feedback.is_some();
+                    let left_cluster = has_left_cluster.then(|| {
+                        div()
+                            .when(footer_feedback.is_some(), |left| {
+                                left.flex_1().min_w(px(140.0))
+                            })
+                            .when(footer_feedback.is_none(), |left| left.flex_none())
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .when(show_test_button, |left| {
+                                left.child(self.render_connection_button(
+                                    self.i18n.t("ssh.form.test"),
+                                    false,
+                                    ConnectionButtonAction::Test,
+                                    primary_disabled,
+                                    cx,
+                                ))
+                            })
+                            .when_some(footer_feedback, |left, error| {
+                                let feedback_color = if form.feedback_success {
+                                    theme.success
+                                } else {
+                                    theme.error
+                                };
+                                let icon = if form.feedback_success {
+                                    LucideIcon::CheckCircle
+                                } else {
+                                    LucideIcon::AlertCircle
+                                };
+                                left.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .text_color(rgb(feedback_color))
+                                        .child(Self::render_lucide_icon(
+                                            icon,
+                                            13.0,
+                                            rgb(feedback_color),
+                                        ))
+                                        .child(div().min_w_0().truncate().child(error)),
+                                )
+                            })
+                    });
+                    let right_cluster = div()
                         .min_w_0()
                         .flex()
+                        .flex_wrap()
                         .items_center()
-                        .gap(px(10.0))
-                        .when(show_test_button, |left| {
-                            left.child(self.render_connection_button(
-                                self.i18n.t("ssh.form.test"),
-                                false,
-                                ConnectionButtonAction::Test,
-                                primary_disabled,
-                                cx,
-                            ))
-                        })
-                        .when_some(footer_feedback, |left, error| {
-                            let feedback_color = if form.feedback_success {
-                                theme.success
-                            } else {
-                                theme.error
-                            };
-                            let icon = if form.feedback_success {
-                                LucideIcon::CheckCircle
-                            } else {
-                                LucideIcon::AlertCircle
-                            };
-                            left.child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.0))
-                                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                                    .text_color(rgb(feedback_color))
-                                    .child(Self::render_lucide_icon(icon, 13.0, rgb(feedback_color)))
-                                    .child(div().min_w_0().truncate().child(error)),
-                            )
-                        });
-                    let right_cluster = div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
+                        .justify_end()
                         .gap(px(8.0))
                         .child(self.render_connection_button(
                             self.i18n.t("ssh.form.cancel"),
@@ -1737,6 +1963,15 @@ impl ConnectionFormView {
                                 && !remote_desktop_mode
                                 && !wsl_graphics_mode,
                             |footer| {
+                                let primary_label = if local_transport_mode || local_terminal_mode {
+                                    self.i18n.t("modals.new_connection.local_save_and_open")
+                                } else if standalone_sftp_mode {
+                                    self.i18n.t("sftp.standalone.save_and_open")
+                                } else if form.pending && drill_down_mode {
+                                    self.i18n.t("ssh.drill_down.connecting")
+                                } else {
+                                    self.i18n.t("ssh.form.save_and_connect")
+                                };
                                 footer
                                     .child(self.render_connection_button(
                                         self.i18n.t("ssh.form.save"),
@@ -1745,33 +1980,8 @@ impl ConnectionFormView {
                                         save_disabled,
                                         cx,
                                     ))
-                                    .child(self.render_connection_button(
-                                        if local_transport_mode || local_terminal_mode {
-                                            self.i18n.t("modals.new_connection.local_open")
-                                        } else if standalone_sftp_mode {
-                                            self.i18n.t("sftp.standalone.open")
-                                        } else if drill_down_mode {
-                                            self.i18n.t("ssh.drill_down.connect")
-                                        } else {
-                                            self.i18n.t("ssh.form.connect")
-                                        },
-                                        false,
-                                        ConnectionButtonAction::Connect,
-                                        primary_disabled,
-                                        cx,
-                                    ))
-                                    .child(self.render_connection_button(
-                                        if local_transport_mode || local_terminal_mode {
-                                            self.i18n.t("modals.new_connection.local_save_and_open")
-                                        } else if standalone_sftp_mode {
-                                            self.i18n.t("sftp.standalone.save_and_open")
-                                        } else if form.pending && drill_down_mode {
-                                            self.i18n.t("ssh.drill_down.connecting")
-                                        } else {
-                                            self.i18n.t("ssh.form.save_and_connect")
-                                        },
-                                        true,
-                                        ConnectionButtonAction::SaveAndConnect,
+                                    .child(self.render_split_primary_action_button(
+                                        primary_label,
                                         primary_disabled,
                                         cx,
                                     ))
@@ -1832,17 +2042,8 @@ impl ConnectionFormView {
                                         primary_disabled,
                                         cx,
                                     ))
-                                    .child(self.render_connection_button(
-                                        self.i18n.t("ssh.form.connect"),
-                                        false,
-                                        ConnectionButtonAction::Connect,
-                                        primary_disabled,
-                                        cx,
-                                    ))
-                                    .child(self.render_connection_button(
+                                    .child(self.render_split_primary_action_button(
                                         self.i18n.t("ssh.form.save_and_connect"),
-                                        true,
-                                        ConnectionButtonAction::SaveAndConnect,
                                         primary_disabled,
                                         cx,
                                     ))
@@ -1865,12 +2066,18 @@ impl ConnectionFormView {
 
                     modal_footer(&self.tokens)
                         .flex_none()
+                        // Allow the footer to grow if narrow viewports or long
+                        // localized labels wrap buttons onto a second row.
+                        .h_auto()
+                        .min_h(px(self.tokens.metrics.modal_footer_height))
+                        .flex_wrap()
                         .bg(rgb(theme.bg_panel))
-                        .px(px(22.0))
+                        .px(px(studio_layout.content_padding_x))
                         .py(px(13.0))
-                        .justify_between()
+                        .when(has_left_cluster, |footer| footer.justify_between())
+                        .when(!has_left_cluster, |footer| footer.justify_end())
                         .gap(px(12.0))
-                        .child(left_cluster)
+                        .when_some(left_cluster, |footer, left| footer.child(left))
                         .child(right_cluster)
                 }),
                     form_visible,
@@ -1896,6 +2103,12 @@ impl ConnectionFormView {
         .into_any_element()
     }
 
+    #[cfg(target_family = "wasm")]
+    fn render_drill_saved_next_hop_picker(&self, _: &mut Context<Self>) -> AnyElement {
+        div().into_any_element()
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     fn render_drill_saved_next_hop_picker(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.tokens.ui;
         let Some(parent_node_id) = self
@@ -1974,6 +2187,7 @@ impl ConnectionFormView {
             .into_any_element()
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn render_drill_saved_next_hop_row(
         &self,
         parent_node_id: oxideterm_ssh::NodeId,
@@ -2048,7 +2262,7 @@ impl ConnectionFormView {
                 MouseButton::Left,
                 cx.listener(move |this, _event, window, cx| {
                     this.request(
-                        ConnectionsWindowRequest::ConnectNextHop {
+                        FormAction::ConnectNextHop {
                             parent: parent_node_id.clone(),
                             connection_id: connection_id.clone(),
                         },

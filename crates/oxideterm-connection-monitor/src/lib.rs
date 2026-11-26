@@ -8,6 +8,7 @@
 
 mod action;
 mod capture;
+pub mod container;
 mod docker;
 mod filesystem;
 mod gpu;
@@ -24,12 +25,14 @@ mod package;
 mod port;
 mod process;
 mod profiler;
+mod redis;
 mod scheduled_task;
 mod service;
 mod shell;
 mod stats;
 mod summary;
 mod tmux;
+mod windows;
 
 pub use action::{
     HostToolActionOutcome, host_tool_capture_failure_message, interpret_docker_action_output,
@@ -55,10 +58,11 @@ pub use filesystem::{
 };
 pub use gpu::{
     GPU_CHANNEL_OPEN_TIMEOUT, GPU_END_MARKER, GPU_MAX_OUTPUT_SIZE, GPU_SAMPLE_INTERVAL,
-    GPU_SAMPLE_TIMEOUT, GpuDevice, GpuProcess, GpuProvider, GpuSamplingTask, GpuSnapshot,
-    GpuSnapshotStatus, GpuSummary, GpuUpdate, build_gpu_sample_command, gpu_device_row_signature,
-    parse_gpu_snapshot, start_gpu_sampling_on,
+    GPU_SAMPLE_TIMEOUT, GpuDevice, GpuProcess, GpuProvider, GpuSnapshot, GpuSnapshotStatus,
+    GpuSummary, GpuUpdate, build_gpu_sample_command, gpu_device_row_signature, parse_gpu_snapshot,
 };
+#[cfg(not(target_family = "wasm"))]
+pub use gpu::{GpuSamplingTask, start_gpu_sampling_on};
 pub use log::{
     LogCaptureCommand, LogCommandCapability, LogPreset, ResourceLogEntry, ResourceLogSnapshot,
     ResourceLogStatus, build_log_follow_command, build_log_snapshot_command, log_level_label_key,
@@ -94,12 +98,27 @@ pub use process::{
     process_matches_filter, process_matches_query, process_row_signature, process_state_label_key,
     sort_process_rows, visible_process_rows,
 };
+#[cfg(not(target_family = "wasm"))]
+pub use profiler::ProfilerRegistry;
 pub use profiler::{
-    ConnectionProfilerSnapshot, ProfilerFailure, ProfilerRegistry, ProfilerState, ProfilerUpdate,
+    ConnectionProfilerSnapshot, ProfilerFailure, ProfilerState, ProfilerUpdate,
     RESOURCE_CHANNEL_OPEN_TIMEOUT, RESOURCE_END_MARKER, RESOURCE_MAX_CONSECUTIVE_FAILURES,
     RESOURCE_MAX_OUTPUT_SIZE, RESOURCE_SAMPLE_INTERVAL, RESOURCE_SAMPLE_TIMEOUT,
     ResourceSampleError, ResourceSampleShell, ResourceSampler, ResourceSamplerFuture,
     ResourceSamplingConfig, build_sample_command, build_sample_command_for, shell_init_command,
+};
+pub use redis::{
+    REDIS_KEY_EXISTS_SENTINEL, REDIS_KEYS_PER_DATABASE_LIMIT, REDIS_PROBE_TARGET, RedisCreateKind,
+    RedisKeyMutation, RedisPayloadError, RedisValueWriteKind, ResourceRedisDatabase,
+    ResourceRedisEndpoint, ResourceRedisEndpointKind, ResourceRedisKeyNode, ResourceRedisKeys,
+    ResourceRedisSnapshot, ResourceRedisStatus, ResourceRedisTtl, ResourceRedisValue,
+    ResourceRedisValueKind, parse_redis_key_mutation, parse_redis_keys, parse_redis_snapshot,
+    parse_redis_value, redis_create_key_command, redis_discovery_command,
+    redis_key_mutation_command, redis_key_tree, redis_keys_command, redis_keys_delete_command,
+    redis_replace_value_command, redis_search_pattern, redis_stdin_payload,
+    redis_stdin_payload_checked, redis_stdin_payload_with_body,
+    redis_stdin_payload_with_body_checked, redis_value_command, redis_value_json, redis_value_rows,
+    redis_value_text,
 };
 pub use scheduled_task::{
     ResourceScheduledTask, ResourceScheduledTaskSnapshot, ResourceScheduledTaskStatus,
@@ -123,8 +142,8 @@ pub use service::{
     service_state_label_key, visible_service_rows,
 };
 pub use stats::{
-    ConnectionMonitorConsumerKind, ConnectionPoolEntryState, ConnectionPoolEntrySummary,
-    ConnectionPoolMonitorStats, PoolConnectionMonitorSnapshot, PoolConnectionSummarySnapshot,
+    ConnectionPoolEntryState, ConnectionPoolEntrySummary, ConnectionPoolMonitorStats,
+    PoolConnectionMonitorSnapshot, PoolConnectionSummarySnapshot,
 };
 pub use summary::{
     CompactMonitorOptions, CompactMonitorRow, GpuMemorySummary, MonitorCpuCoreCell,

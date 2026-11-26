@@ -164,11 +164,15 @@ impl KnowledgeWorkspaceView {
             .pr(px(self.tokens.spacing.two))
             .border_b_1()
             .border_color(rgb(self.tokens.ui.border))
-            .bg(color_for_background(
-                self.tokens.ui.bg_secondary,
-                self.has_background,
-                KNOWLEDGE_BACKGROUND_SURFACE_ALPHA,
-            ))
+            .bg(if self.has_background {
+                oxideterm_gpui_ui::color_for_background(
+                    self.tokens.ui.bg_panel,
+                    true,
+                    oxideterm_gpui_ui::theme_glass_card_background_alpha(&self.tokens),
+                )
+            } else {
+                rgb(self.tokens.ui.bg_secondary)
+            })
             .child(self.knowledge_navigator_action(
                 "notes-toggle-navigation",
                 if navigator_visible {
@@ -831,7 +835,7 @@ impl KnowledgeWorkspaceView {
         let Some((notebook, id, version)) = data else {
             return;
         };
-        let store = self.rag_store(cx);
+        let store = self.knowledge_host(cx);
         let task = cx.spawn(async move |workspace, cx| {
             let result = cx
                 .background_executor()
@@ -841,13 +845,12 @@ impl KnowledgeWorkspaceView {
                             .rename_collection(&id, name.as_deref().unwrap_or_default())
                             .map(|_| None)
                     } else {
-                        let doc = store.edit_document_metadata(
+                        let doc = store.edit_metadata(
                             &id,
                             name.as_deref(),
                             target.as_deref(),
                             version,
                         )?;
-                        let _ = store.queue_bm25_rebuild();
                         Ok(Some(doc))
                     }
                 })

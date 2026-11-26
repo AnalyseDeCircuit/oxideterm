@@ -43,6 +43,9 @@ pub enum DockerActionKind {
     Start,
     Stop,
     Restart,
+    Pause,
+    Unpause,
+    Remove,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,20 +53,29 @@ pub struct DockerActionAvailability {
     pub can_start: bool,
     pub can_stop: bool,
     pub can_restart: bool,
+    pub can_pause: bool,
+    pub can_unpause: bool,
+    /// Removal is limited to containers that never ran or fully exited, so a
+    /// destructive remove never sits behind a running workload.
+    pub can_remove: bool,
+    /// Live log reads tolerate a paused freezer; exec does not.
     pub can_use_live_tools: bool,
+    pub can_exec: bool,
 }
 
 /// Returns the actions supported by the container's current lifecycle state.
 pub fn docker_action_availability(state: &str) -> DockerActionAvailability {
-    let is_live = matches!(
-        state.trim().to_ascii_lowercase().as_str(),
-        "running" | "restarting" | "paused"
-    );
+    let state = state.trim().to_ascii_lowercase();
+    let is_live = matches!(state.as_str(), "running" | "restarting" | "paused");
     DockerActionAvailability {
         can_start: !is_live,
         can_stop: is_live,
-        can_restart: is_live,
+        can_restart: matches!(state.as_str(), "running" | "paused"),
+        can_pause: state == "running",
+        can_unpause: state == "paused",
+        can_remove: matches!(state.as_str(), "exited" | "created" | "dead"),
         can_use_live_tools: is_live,
+        can_exec: state == "running",
     }
 }
 
@@ -283,6 +295,9 @@ pub fn build_docker_action_command(
         DockerActionKind::Start => "start",
         DockerActionKind::Stop => "stop",
         DockerActionKind::Restart => "restart",
+        DockerActionKind::Pause => "pause",
+        DockerActionKind::Unpause => "unpause",
+        DockerActionKind::Remove => "rm",
     };
     let command = build_docker_cli_command(os_type, operation, container_id);
     Ok(DockerActionCommand { command })
@@ -312,16 +327,15 @@ pub fn build_docker_follow_logs_command(container_id: &str) -> Result<String, St
 }
 
 fn build_docker_cli_command(os_type: &str, operation: &str, container_id: &str) -> String {
-    let command = match os_type {
+    match os_type {
         "Windows" | "windows" => format!(
             "powershell -NoProfile -ExecutionPolicy Bypass -Command \"docker {operation} {container_id}\""
         ),
-        _ => format!(
+        _ => crate::shell::posix_shell_command(&format!(
             "{}oxide_docker {operation} {container_id}",
             docker_unix_runner!()
-        ),
-    };
-    command
+        )),
+    }
 }
 
 pub fn docker_action_succeeded(exit_code: Option<i32>) -> bool {
@@ -480,7 +494,7 @@ fn docker_container_matches_query(container: &ResourceDockerContainer, query: &s
             .is_some_and(|ports| ports.to_lowercase().contains(query))
 }
 
-fn validated_container_id(container_id: &str) -> Result<&str, String> {
+pub(crate) fn validated_container_id(container_id: &str) -> Result<&str, String> {
     let container_id = container_id.trim();
     if container_id.len() < 12
         || !container_id
@@ -520,7 +534,7 @@ fn clean_error_marker_message(value: &str) -> String {
     }
 }
 
-fn compact_docker_command_message(value: &str) -> Option<String> {
+pub(crate) fn compact_docker_command_message(value: &str) -> Option<String> {
     let summary = value
         .lines()
         .map(str::trim)
@@ -553,14 +567,40 @@ mod tests {
     use super::*;
 
     #[cfg(unix)]
+    fn write_docker_stub_dir(tag: &str, docker_body: &str, sudo_body: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("oxide-docker-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, body) in [("docker", docker_body), ("sudo", sudo_body)] {
+            let path = dir.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        dir
+    }
+
+    #[cfg(unix)]
     #[test]
     fn docker_commands_preserve_original_failure_when_sudo_cannot_help() {
-        for error in [
+        for (index, error) in [
             "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
             "permission denied while trying to connect to the Docker daemon socket",
-        ] {
-            let fixture = format!(
-                "docker() {{ printf '%s\\n' '{error}' >&2; return 17; }}; sudo() {{ printf '%s\\n' 'sudo: a password is required' >&2; return 1; }};"
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let stub_dir = write_docker_stub_dir(
+                &format!("preserve-{index}"),
+                &format!("printf '%s\\n' '{error}' >&2; exit 17"),
+                "printf '%s\\n' 'sudo: a password is required' >&2; exit 1",
+            );
+            let path = format!(
+                "{}:{}",
+                stub_dir.display(),
+                std::env::var_os("PATH")
+                    .unwrap_or_default()
+                    .to_string_lossy()
             );
             for (kind, command) in [
                 ("sample", docker_sample_command("Linux").to_string()),
@@ -578,8 +618,8 @@ mod tests {
                 ),
             ] {
                 let output = std::process::Command::new("sh")
-                    .arg("-c")
-                    .arg(format!("{fixture}\n{command}"))
+                    .args(["-c", &command])
+                    .env("PATH", &path)
                     .output()
                     .unwrap();
                 let stdout = String::from_utf8(output.stdout).unwrap();
@@ -593,13 +633,14 @@ mod tests {
                     "{kind}"
                 );
             }
+            let _ = std::fs::remove_dir_all(&stub_dir);
         }
     }
 
     #[cfg(unix)]
     #[test]
     fn docker_commands_retry_only_permission_errors() {
-        for (error, expected_sudo) in [
+        for (index, (error, expected_sudo)) in [
             (
                 "Cannot connect to the Docker daemon. Is the docker daemon running?",
                 false,
@@ -609,9 +650,21 @@ mod tests {
                 "permission denied while trying to connect to the Docker daemon socket",
                 true,
             ),
-        ] {
-            let fixture = format!(
-                "docker() {{ printf '%s\\n' '{error}' >&2; return 17; }}; sudo() {{ printf '%s\\n' 'sudo succeeded'; }};"
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let stub_dir = write_docker_stub_dir(
+                &format!("retry-{index}"),
+                &format!("printf '%s\\n' '{error}' >&2; exit 17"),
+                "printf '%s\\n' 'sudo succeeded'",
+            );
+            let path = format!(
+                "{}:{}",
+                stub_dir.display(),
+                std::env::var_os("PATH")
+                    .unwrap_or_default()
+                    .to_string_lossy()
             );
             for command in [
                 docker_sample_command("Linux").to_string(),
@@ -623,7 +676,8 @@ mod tests {
                     .command,
             ] {
                 let output = std::process::Command::new("sh")
-                    .args(["-c", &format!("{fixture}\n{command}")])
+                    .args(["-c", &command])
+                    .env("PATH", &path)
                     .output()
                     .unwrap();
                 let stdout = String::from_utf8(output.stdout).unwrap();
@@ -634,6 +688,7 @@ mod tests {
                 );
                 assert_eq!(stdout.contains(error), !expected_sudo, "{error}: {stdout}");
             }
+            let _ = std::fs::remove_dir_all(&stub_dir);
         }
     }
 
@@ -810,8 +865,12 @@ mod tests {
                 DockerActionAvailability {
                     can_start: !live,
                     can_stop: live,
-                    can_restart: live,
+                    can_restart: matches!(state, "running" | "paused"),
+                    can_pause: state == "running",
+                    can_unpause: state == "paused",
+                    can_remove: matches!(state, "exited" | "created" | "dead"),
                     can_use_live_tools: live,
+                    can_exec: state == "running",
                 },
                 "{status}"
             );
@@ -915,6 +974,33 @@ mod tests {
             build_docker_action_command("Linux", "abc123;rm -rf /", DockerActionKind::Stop)
                 .is_err()
         );
+        let pause =
+            build_docker_action_command("Linux", "abc123def456", DockerActionKind::Pause).unwrap();
+        assert!(pause.command.contains("docker pause abc123def456"));
+        let remove =
+            build_docker_action_command("Linux", "abc123def456", DockerActionKind::Remove).unwrap();
+        assert!(remove.command.contains("docker rm abc123def456"));
+    }
+
+    #[test]
+    fn docker_availability_splits_exec_from_paused_live_tools() {
+        let running = docker_action_availability("running");
+        assert!(running.can_pause && running.can_exec && running.can_use_live_tools);
+        assert!(!running.can_unpause && !running.can_remove);
+
+        let paused = docker_action_availability("paused");
+        assert!(paused.can_unpause && paused.can_use_live_tools);
+        assert!(paused.can_stop && paused.can_restart);
+        assert!(!paused.can_exec && !paused.can_pause && !paused.can_remove);
+
+        // Docker rejects `pause` while a restart is in flight, but stopping must remain available during a restart loop.
+        let restarting = docker_action_availability("restarting");
+        assert!(!restarting.can_pause && restarting.can_stop && !restarting.can_restart);
+        // Docker refuses `exec` while the container restarts.
+        assert!(!restarting.can_unpause && restarting.can_use_live_tools && !restarting.can_exec);
+
+        let exited = docker_action_availability("exited");
+        assert!(exited.can_start && exited.can_remove && !exited.can_exec);
     }
 
     #[test]

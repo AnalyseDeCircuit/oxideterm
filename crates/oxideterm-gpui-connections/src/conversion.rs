@@ -270,6 +270,8 @@ pub fn build_ssh_config(
         username: username.clone(),
         auth,
         timeout_secs: form.connect_timeout_seconds,
+        keep_alive_interval_secs: form.keep_alive_interval_seconds,
+        keep_alive_count_max: form.keep_alive_count_max,
         agent_forwarding: !form.ssh_channel_strategy.requires_dedicated_consumers()
             && form.agent_forwarding,
         identity_agent: identity_agent_from_form(&form.identity_agent),
@@ -521,6 +523,10 @@ pub fn form_from_runtime_config(
     form.ssh_channel_strategy = config.ssh_channel_strategy;
     form.connect_timeout_seconds = config.timeout_secs;
     form.connect_timeout_seconds_text = config.timeout_secs.to_string();
+    form.keep_alive_interval_seconds = config.keep_alive_interval_secs;
+    form.keep_alive_interval_seconds_text = config.keep_alive_interval_secs.to_string();
+    form.keep_alive_count_max = config.keep_alive_count_max;
+    form.keep_alive_count_max_text = config.keep_alive_count_max.to_string();
     form.x11_forwarding = connection_x11_options(config.x11_forwarding);
     form.save_password = auth_fields.save_password;
 
@@ -558,6 +564,7 @@ pub fn proxy_hop_form_from_runtime_config(config: ProxyHopConfig) -> NewConnecti
     let auth_fields = runtime_auth_form_fields(config.auth);
     NewConnectionProxyHop {
         totp_credential_id: config.totp.map(|binding| binding.credential_id),
+        totp_picker_expanded: false,
         empty_password: auth_fields.empty_password,
         saved_connection_id: String::new(),
         persisted_proxy_hop_index: None,
@@ -1014,14 +1021,7 @@ pub fn serial_profile_group_from_form(group: &str, i18n: &oxideterm_i18n::I18n) 
     (!connection_group_is_ungrouped(group, i18n)).then(|| group.trim().to_owned())
 }
 
-pub fn connection_group_is_ungrouped(group: &str, i18n: &oxideterm_i18n::I18n) -> bool {
-    let group = group.trim();
-    group.is_empty()
-        || group == "Ungrouped"
-        || group == "未分组"
-        || group == i18n.t("ssh.form.ungrouped")
-        || group == i18n.t("sessionManager.edit_properties.ungrouped")
-}
+pub use crate::form_state::connection_group_is_ungrouped;
 
 pub fn asset_icon_from_form(icon: &str) -> Option<String> {
     // Empty means the asset should use its transport-specific fallback icon.
@@ -1065,3 +1065,6 @@ pub fn take_zeroizing_secret(value: &mut String) -> zeroize::Zeroizing<String> {
     // Preserve the UI allocation while transferring it to the runtime secret owner.
     zeroize::Zeroizing::new(std::mem::take(value))
 }
+
+mod serial;
+pub use serial::*;

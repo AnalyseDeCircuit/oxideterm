@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    cell::RefCell,
     collections::{HashMap, VecDeque},
     ops::Range,
-    rc::Rc,
     time::Duration,
 };
 
@@ -15,10 +13,9 @@ use super::{
     form_state::clear_connection_selection, saved_auth::SavedPasswordLoadError,
 };
 use crate::launch::PendingStandaloneSftpPairLaunch;
-use gpui::{Context, EventEmitter, Task, Timer};
+use gpui::{Context, EventEmitter, Task};
 use oxideterm_connections::{SaveConnectionRequest, SecretString};
 use oxideterm_editor_core::utf16::replace_utf16;
-use oxideterm_gpui_ui::select::{OverlayAnchor, SelectAnchorId};
 use oxideterm_ssh::{
     HostKeyStatus, KeyboardInteractivePromptRequest, NativeSessionTreeConnectAction,
     NativeSessionTreeConnectPlan, SshConfig, SshPromptError, UpstreamProxyConfig,
@@ -27,6 +24,7 @@ use oxideterm_workspace::delivery;
 
 /// Owns one proxy-chain connection attempt without duplicating authentication material.
 pub struct NativeProxyConnectRun {
+    pub(crate) parent_lease: Option<oxideterm_ssh::ConnectionConsumerLease>,
     pub generation: u64,
     pub plan: NativeSessionTreeConnectPlan,
     pub title: String,
@@ -37,6 +35,7 @@ pub struct NativeProxyConnectRun {
 
 /// Moves the one upstream-proxy value through a single preflight worker.
 pub struct ProxyConnectPreflightContext {
+    pub(crate) parent_lease: Option<oxideterm_ssh::ConnectionConsumerLease>,
     pub generation: u64,
     pub step_index: usize,
     pub upstream_proxy: Option<UpstreamProxyConfig>,
@@ -50,29 +49,7 @@ pub struct HostKeyDialogSnapshot {
     pub status: HostKeyStatus,
 }
 
-/// Shares layout-only select anchors without routing every prepaint through WorkspaceApp.
-#[derive(Clone, Default)]
-pub struct ConnectionSelectAnchorStore {
-    anchors: Rc<RefCell<HashMap<SelectAnchorId, OverlayAnchor>>>,
-}
-
-impl ConnectionSelectAnchorStore {
-    pub fn get(&self, id: SelectAnchorId) -> Option<OverlayAnchor> {
-        self.anchors.borrow().get(&id).copied()
-    }
-
-    pub fn update(&self, anchor: OverlayAnchor) -> bool {
-        if self.get(anchor.id) == Some(anchor) {
-            return false;
-        }
-        self.anchors.borrow_mut().insert(anchor.id, anchor);
-        true
-    }
-
-    pub fn clear(&self) {
-        self.anchors.borrow_mut().clear();
-    }
-}
+pub use crate::form_entity::ConnectionSelectAnchorStore;
 
 /// Owns connection-flow state that must survive independently of root rendering.
 pub struct ConnectionFlowEntity {
@@ -260,6 +237,7 @@ impl ConnectionFlowEntity {
     ) -> Option<ProxyConnectPreflightContext> {
         let run = self.active_proxy_connect_run.as_mut()?;
         let context = ProxyConnectPreflightContext {
+            parent_lease: run.parent_lease.take(),
             generation: run.generation,
             step_index: run.plan.current_index,
             upstream_proxy: run.upstream_proxy.take(),
@@ -279,6 +257,7 @@ impl ConnectionFlowEntity {
         if run.generation != context.generation || run.plan.current_index != context.step_index {
             return false;
         }
+        run.parent_lease = context.parent_lease;
         run.upstream_proxy = context.upstream_proxy;
         cx.notify();
         true
@@ -337,6 +316,16 @@ impl ConnectionFlowEntity {
         }
         cx.notify();
         result
+    }
+
+    pub fn proxy_chain_needs_node(&self, node_id: &oxideterm_ssh::NodeId) -> bool {
+        self.active_proxy_connect_run.as_ref().is_some_and(|run| {
+            run.plan
+                .steps
+                .iter()
+                .skip(run.plan.current_index)
+                .any(|step| &step.node_id == node_id)
+        })
     }
 
     pub fn active_proxy_connect_waits_for_node(&self, node_id: &oxideterm_ssh::NodeId) -> bool {
@@ -448,6 +437,11 @@ impl ConnectionFlowEntity {
         if !crate::input::replace_text(&mut self.form, field, replacement_range, text) {
             return false;
         }
+        if field == NewConnectionField::IdentityAgent
+            && let Some(form) = self.form.form.as_mut()
+        {
+            crate::form_state::refresh_identity_agent_availability(form);
+        }
         cx.notify();
         true
     }
@@ -499,7 +493,7 @@ impl ConnectionFlowEntity {
             return true;
         }
         self.connection_form_exit_task = Some(cx.spawn(async move |connection_flow, cx| {
-            Timer::after(delay).await;
+            cx.background_executor().timer(delay).await;
             let _ = connection_flow.update(cx, |connection_flow, cx| {
                 connection_flow.finish_connection_form_exit(generation, cx);
             });
@@ -722,7 +716,7 @@ impl ConnectionFlowEntity {
             return true;
         }
         self.jump_server_exit_task = Some(cx.spawn(async move |connection_flow, cx| {
-            Timer::after(delay).await;
+            cx.background_executor().timer(delay).await;
             let _ = connection_flow.update(cx, |connection_flow, cx| {
                 connection_flow.finish_jump_server_form_exit(generation, cx);
             });
@@ -737,37 +731,7 @@ impl ConnectionFlowEntity {
         }
         self.jump_server_exit_task = None;
         let commit = std::mem::take(&mut self.form.jump_server_exit_commits);
-        if let Some(form) = self.form.form.as_mut() {
-            if let Some(jump_server) = form.jump_server_form.take() {
-                let edit_index = form.jump_server_edit_index.take();
-                let proxy_hops = match form.jump_server_target {
-                    super::ConnectionRouteTarget::Primary => {
-                        form.proxy_chain_expanded = true;
-                        &mut form.proxy_hops
-                    }
-                    super::ConnectionRouteTarget::StandaloneSftpSecondary => {
-                        form.standalone_sftp_secondary.proxy_chain_expanded = true;
-                        &mut form.standalone_sftp_secondary.proxy_hops
-                    }
-                };
-                if let Some(index) = edit_index {
-                    // The existing hop is moved into the modal, so both save and cancel
-                    // restore it at its original position without duplicating secrets.
-                    proxy_hops.insert(index.min(proxy_hops.len()), jump_server);
-                } else if commit {
-                    proxy_hops.push(jump_server);
-                }
-                if commit {
-                    if form.auth_tab == super::SshAuthTab::TwoFactor {
-                        form.auth_tab = super::SshAuthTab::Password;
-                        form.focused_field = super::NewConnectionField::Password;
-                    }
-                    form.field_focused = false;
-                    form.selected_field = None;
-                    form.error = None;
-                }
-            }
-        }
+        self.form.finish_jump_edit(commit);
         self.form.jump_server_presence.reopen();
         cx.notify();
         true
@@ -838,7 +802,7 @@ impl ConnectionFlowEntity {
             return true;
         }
         self.host_key_exit_task = Some(cx.spawn(async move |connection_flow, cx| {
-            Timer::after(delay).await;
+            cx.background_executor().timer(delay).await;
             let _ = connection_flow.update(cx, |connection_flow, cx| {
                 connection_flow.finish_host_key_challenge_exit(generation, cx);
             });
@@ -965,7 +929,7 @@ impl ConnectionFlowEntity {
     fn schedule_keyboard_interactive_timer(&mut self, generation: u64, cx: &mut Context<Self>) {
         self.keyboard_interactive_timer_task = Some(cx.spawn(async move |connection_flow, cx| {
             loop {
-                Timer::after(Duration::from_secs(1)).await;
+                cx.background_executor().timer(Duration::from_secs(1)).await;
                 let keep_ticking = connection_flow
                     .update(cx, |connection_flow, cx| {
                         if connection_flow.keyboard_interactive_timer_generation != generation {
@@ -1163,7 +1127,7 @@ impl ConnectionFlowEntity {
             return true;
         }
         self.keyboard_interactive_exit_task = Some(cx.spawn(async move |connection_flow, cx| {
-            Timer::after(delay).await;
+            cx.background_executor().timer(delay).await;
             let _ = connection_flow.update(cx, |connection_flow, cx| {
                 connection_flow.finish_keyboard_interactive_exit(generation, cx);
             });

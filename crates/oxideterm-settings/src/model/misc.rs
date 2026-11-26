@@ -175,12 +175,33 @@ impl Default for ReconnectSettings {
     }
 }
 
+pub const NO_TIMEOUT_SECS: i64 = -1;
+
+pub fn configured_timeout(seconds: i64) -> Option<std::time::Duration> {
+    u64::try_from(seconds)
+        .ok()
+        .map(std::time::Duration::from_secs)
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionPoolSettings {
     pub idle_timeout_secs: i64,
     #[serde(flatten)]
     pub extra: ExtraFields,
+}
+
+impl ConnectionPoolSettings {
+    pub const DISCONNECT_IMMEDIATELY_SECS: i64 = -1;
+
+    pub fn idle_timeout(&self) -> Option<std::time::Duration> {
+        match self.idle_timeout_secs {
+            Self::DISCONNECT_IMMEDIATELY_SECS => Some(std::time::Duration::ZERO),
+            seconds if seconds > 0 => configured_timeout(seconds),
+            // Released settings use zero for "never", including exported snapshots.
+            _ => None,
+        }
+    }
 }
 
 impl Default for ConnectionPoolSettings {
@@ -365,6 +386,8 @@ pub struct HostToolsSettings {
     #[serde(default = "default_host_tool_enabled")]
     pub docker_enabled: bool,
     #[serde(default = "default_host_tool_enabled")]
+    pub redis_enabled: bool,
+    #[serde(default = "default_host_tool_enabled")]
     pub ports_enabled: bool,
     #[serde(default = "default_host_tool_enabled")]
     pub schedules_enabled: bool,
@@ -387,6 +410,7 @@ impl Default for HostToolsSettings {
             logs_enabled: true,
             tmux_enabled: true,
             docker_enabled: true,
+            redis_enabled: true,
             ports_enabled: true,
             schedules_enabled: true,
             filesystems_enabled: true,

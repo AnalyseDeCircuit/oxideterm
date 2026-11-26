@@ -1,9 +1,10 @@
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, App, ClipboardItem, Context, ExternalPaths,
-    FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Render, SharedString, Window, anchored, deferred, div, point, prelude::*, px, rgb, rgba,
+    Anchor, AnchoredPositionMode, AnyElement, App, BoxShadow, ClipboardItem, Context,
+    ExternalPaths, FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Render, SharedString, Window, anchored, deferred, div, point, prelude::*, px,
+    relative, rgb, rgba,
 };
 use oxideterm_gpui_ui::button::{
     ButtonRadius, ContextChipOptions, IconButtonOptions, context_chip, icon_button,
@@ -181,7 +182,7 @@ fn external_paths_for_local_terminal(paths: &[PathBuf]) -> Option<String> {
     Some(input)
 }
 
-const TERMINAL_VISUAL_BELL_OVERLAY_ALPHA: u8 = 0x66;
+const TERMINAL_VISUAL_BELL_MAX_SOFT_ALPHA: f32 = 112.0;
 
 fn terminal_pane_base_is_transparent(has_window_background: bool) -> bool {
     // Content-scoped images paint inside the pane above its fallback color.
@@ -190,8 +191,22 @@ fn terminal_pane_base_is_transparent(has_window_background: bool) -> bool {
     has_window_background
 }
 
-fn terminal_visual_bell_overlay_color(bell_background: u32) -> u32 {
-    serial_color_alpha(bell_background, TERMINAL_VISUAL_BELL_OVERLAY_ALPHA)
+fn terminal_visual_bell_duration_ms(style: TerminalBellStyle) -> u64 {
+    match style {
+        TerminalBellStyle::Off => 0,
+        TerminalBellStyle::SoftFlash => 220,
+        TerminalBellStyle::EdgeGlow => 260,
+        TerminalBellStyle::CursorPulse => 320,
+        TerminalBellStyle::HeaderStrip => 280,
+    }
+}
+
+fn terminal_visual_bell_soft_flash_color(bell_background: u32, progress: f32) -> u32 {
+    let alpha = ((progress * std::f32::consts::PI).sin().max(0.0)
+        * TERMINAL_VISUAL_BELL_MAX_SOFT_ALPHA)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    serial_color_alpha(bell_background, alpha)
 }
 
 fn terminal_cursor_shape_for_render(
@@ -215,8 +230,10 @@ impl Focusable for TerminalPane {
 
 impl Render for TerminalPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.metrics_dirty {
+        let current_scale_bits = window.scale_factor().to_bits();
+        if self.metrics_dirty || self.metrics_scale_factor_bits != current_scale_bits {
             self.metrics = TerminalMetrics::measure_with_preferences(window, &self.preferences);
+            self.metrics_scale_factor_bits = current_scale_bits;
             self.metrics_dirty = false;
         }
         if self.snapshot_dirty {
@@ -273,7 +290,7 @@ impl Render for TerminalPane {
         if self.preferences.show_performance_overlay {
             // Element timings are published after prepaint and paint, so the pane displays the
             // most recently completed frame without scheduling an extra diagnostic repaint.
-            let performance = self.layout_cache.lock().performance();
+            let performance = self.layout_cache.borrow().performance();
             self.render_stats.layout_micros = performance.layout_micros;
             self.render_stats.paint_micros = performance.paint_micros;
             self.render_stats.layout_cache_hit_percent = performance.cache_hit_percent;
@@ -319,11 +336,22 @@ impl Render for TerminalPane {
             let next = settled.saturating_add(super::THEME_DILATION_SETTLE_ROWS_PER_FRAME);
             self.theme_dilation_settle_row = (next < viewport_rows).then_some(next);
         }
+        let bell_duration_ms = terminal_visual_bell_duration_ms(self.preferences.bell_style);
+        let bell_progress = if bell_duration_ms == 0 {
+            None
+        } else {
+            self.bell_flash_started_at.and_then(|started| {
+                let elapsed_secs = now.saturating_duration_since(started).as_secs_f32();
+                let progress = elapsed_secs / (bell_duration_ms as f32 / 1000.0);
+                (progress < 1.0).then_some(progress.clamp(0.0, 1.0))
+            })
+        };
         if self.snapshot_dirty
             || self.smooth_scroll_animation.is_some()
             || fold_animating
             || theme_transition_colors.is_some()
             || self.theme_dilation_settle_row.is_some()
+            || bell_progress.is_some()
         {
             window.request_animation_frame();
         }
@@ -417,18 +445,144 @@ impl Render for TerminalPane {
         self.ensure_background_image_completion_poll(cx);
         let transparent_pane_base =
             terminal_pane_base_is_transparent(self.preferences.transparent_background);
-        let bell_flash_layer = self.bell_flash.then(|| {
-            // Keep the flash above image backgrounds but below terminal text.
-            // This preserves visual feedback without replacing the background.
+        let background_scrim = (transparent_pane_base || background_layer.is_some()).then(|| {
+            // Keep terminal imagery behind the same uniform canvas tint used by
+            // non-terminal tabs and sidebars so bright backgrounds never expose raw pixels.
+            let alpha = (self
+                .theme
+                .tokens
+                .metrics
+                .sidebar_vibrancy_alpha
+                .clamp(0.0, 1.0)
+                * 255.0)
+                .round() as u32;
             div()
                 .absolute()
-                .top_0()
-                .right_0()
-                .bottom_0()
-                .left_0()
-                .bg(rgba(terminal_visual_bell_overlay_color(
-                    self.theme.bell_background,
-                )))
+                .inset_0()
+                .bg(rgba((self.theme.background << 8) | alpha))
+        });
+        let bell_style = self.preferences.bell_style;
+        let bell_accent = self.theme.tokens.ui.accent;
+        let bell_flash_layer = bell_progress.and_then(|progress| {
+            (bell_style == TerminalBellStyle::SoftFlash).then(|| {
+                // Keep the soft flash above image backgrounds but below terminal text.
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .bottom_0()
+                    .left_0()
+                    .bg(rgba(terminal_visual_bell_soft_flash_color(
+                        self.theme.bell_background,
+                        progress,
+                    )))
+            })
+        });
+        let bell_overlay_layer = bell_progress.and_then(|progress| match bell_style {
+            TerminalBellStyle::EdgeGlow => {
+                let decay = (1.0 - progress).powi(2);
+                let border_alpha = (decay * 210.0).round().clamp(0.0, 255.0) as u8;
+                let glow_alpha = (decay * 130.0).round().clamp(0.0, 255.0) as u8;
+                Some(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .bottom_0()
+                        .left_0()
+                        .border_2()
+                        .border_color(rgba(serial_color_alpha(bell_accent, border_alpha)))
+                        .shadow(vec![BoxShadow {
+                            color: rgba(serial_color_alpha(bell_accent, glow_alpha)).into(),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(22.0),
+                            spread_radius: px(4.0),
+                            inset: true,
+                        }]),
+                )
+            }
+            TerminalBellStyle::HeaderStrip => {
+                let ease_out = 1.0 - (1.0 - progress).powi(3);
+                let span = (0.16 + 0.84 * ease_out).min(1.0);
+                let fade = (1.0 - progress).powf(1.4);
+                let bar_alpha = (fade * 240.0).round().clamp(0.0, 255.0) as u8;
+                let glow_alpha = (fade * 150.0).round().clamp(0.0, 255.0) as u8;
+                Some(
+                    div()
+                        .absolute()
+                        .top(px(terminal_top))
+                        .left_0()
+                        .right_0()
+                        .h(px(3.0))
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(relative((0.5 - span * 0.5).max(0.0)))
+                                .w(relative(span))
+                                .h(px(2.5))
+                                .rounded_full()
+                                .bg(rgba(serial_color_alpha(bell_accent, bar_alpha)))
+                                .shadow(vec![BoxShadow {
+                                    color: rgba(serial_color_alpha(bell_accent, glow_alpha)).into(),
+                                    offset: point(px(0.0), px(2.0)),
+                                    blur_radius: px(12.0),
+                                    spread_radius: px(1.0),
+                                    inset: false,
+                                }]),
+                        ),
+                )
+            }
+            _ => None,
+        });
+        let cursor_bell_layer = bell_progress.and_then(|progress| {
+            (bell_style == TerminalBellStyle::CursorPulse).then(|| {
+                let ease_out = 1.0 - (1.0 - progress).powi(3);
+                let diameter = 18.0 + 102.0 * ease_out;
+                let radius = diameter * 0.5;
+                let fade = (1.0 - progress).powi(2);
+                let ring_alpha = (fade * 230.0).round().clamp(0.0, 255.0) as u8;
+                let fill_alpha = (fade * 48.0).round().clamp(0.0, 255.0) as u8;
+                let glow_alpha = (fade * 140.0).round().clamp(0.0, 255.0) as u8;
+                let (center_x, center_y) = if snapshot.display_offset == 0
+                    && snapshot.cursor_row < viewport_rows
+                    && snapshot.cursor_shape != TerminalCursorShape::Hidden
+                {
+                    let cell_w = f32::from(self.metrics.cell_width);
+                    let line_h = self.metrics.line_height_f32();
+                    let text_left =
+                        self.timestamp_gutter_width() + self.command_mark_gutter_width();
+                    (
+                        text_left + (snapshot.cursor_col as f32 + 0.5) * cell_w
+                            - f32::from(self.horizontal_scroll_offset_px),
+                        (snapshot.cursor_row as f32 + 0.5) * line_h
+                            + f32::from(smooth_scroll_y_offset),
+                    )
+                } else if let Some(bounds) = self.bounds {
+                    (
+                        f32::from(bounds.size.width) * 0.5,
+                        f32::from(bounds.size.height) * 0.5,
+                    )
+                } else {
+                    (120.0, 80.0)
+                };
+                div()
+                    .absolute()
+                    .left(px(center_x - radius))
+                    .top(px(center_y - radius))
+                    .size(px(diameter))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(rgba(serial_color_alpha(bell_accent, ring_alpha)))
+                    .bg(rgba(serial_color_alpha(bell_accent, fill_alpha)))
+                    .shadow(vec![BoxShadow {
+                        color: rgba(serial_color_alpha(bell_accent, glow_alpha)).into(),
+                        offset: point(px(0.0), px(0.0)),
+                        blur_radius: px(16.0),
+                        spread_radius: px(2.0),
+                        inset: false,
+                    }])
+            })
         });
         let command_mark_ui_visible =
             command_mark_ui_available(self.settings.command_marks_enabled, terminal_mode)
@@ -440,10 +594,13 @@ impl Render for TerminalPane {
                 self.command_marks
                     .iter()
                     .cloned()
-                    .map(|mark| self.displayed_command_mark(mark))
+                    .map(|mark| command_mark_annotation(&self.displayed_command_mark(mark)))
                     .collect()
             } else {
-                Arc::from(self.command_marks.clone())
+                self.command_marks
+                    .iter()
+                    .map(command_mark_annotation)
+                    .collect()
             };
             self.command_marks_render_cache_dirty = false;
         }
@@ -492,7 +649,7 @@ impl Render for TerminalPane {
         .detect_file_paths_as_links(self.settings.detect_file_paths_as_links)
         .precomputed_search_matches()
         .selection_highlight_query(selection_highlight_query)
-        .command_marks(
+        .command_annotations(
             if command_actions_visible {
                 self.command_marks_render_cache.clone()
             } else {
@@ -542,10 +699,40 @@ impl Render for TerminalPane {
             cfg!(target_os = "macos") && self.session_kind() == TerminalSessionKind::LocalPty;
         let accepts_ssh_path_drop = self.session_kind() == TerminalSessionKind::SshPty;
         let accepts_external_path_drop = accepts_local_path_drop || accepts_ssh_path_drop;
+        let crt_collapse = if let Some(started) = self.crt_power_off_started_at {
+            let progress = (started.elapsed().as_secs_f32() / 0.26).clamp(0.0, 1.0);
+            if progress < 1.0 {
+                window.request_animation_frame();
+            }
+            progress
+        } else {
+            0.0
+        };
+        let optical_bloom = self.preferences.optical_bloom;
+        let crt_effect = self.preferences.crt_effect;
+        let post_process = (optical_bloom || crt_effect || crt_collapse > 0.0).then(|| {
+            gpui::TerminalPostProcessFilter {
+                bloom: if optical_bloom {
+                    0.42
+                } else if crt_effect {
+                    // Subtle phosphor bloom pairs naturally with CRT scanlines without blurring text.
+                    0.22
+                } else {
+                    0.0
+                },
+                bloom_radius: px(if optical_bloom { 9.0 } else { 6.5 }),
+                crt_curvature: if crt_effect { 0.026 } else { 0.0 },
+                crt_scanlines: if crt_effect { 1.0 } else { 0.0 },
+                crt_collapse,
+            }
+        });
         div()
             .id("terminal-pane")
             .size_full()
             .relative()
+            .when_some(post_process, |pane, filter| {
+                pane.terminal_post_process(filter)
+            })
             .cursor(if self.scrollbar_drag.is_some() {
                 gpui::CursorStyle::ClosedHand
             } else if self.scrollbar_hovered {
@@ -563,6 +750,20 @@ impl Render for TerminalPane {
             .text_size(self.metrics.font_size)
             .line_height(self.metrics.line_height)
             .track_focus(&self.focus_handle)
+            // Releasing the left button outside the pane (or the window) ends the
+            // drag and stops the autoscroll. A `mouse_up` outside the window never
+            // reaches the pane's `on_mouse_up`, so this is the only place that can
+            // catch it; otherwise dragging past the window edge keeps scrolling.
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _event, _window, cx| {
+                    if this.selecting {
+                        this.selecting = false;
+                        this.selection_autoscroll_position = None;
+                        cx.notify();
+                    }
+                }),
+            )
             .when(accepts_ssh_path_drop, |pane| {
                 let accent = self.theme.tokens.ui.accent;
                 pane.drag_over::<ExternalPaths>(move |style, _paths, _window, _cx| {
@@ -671,6 +872,7 @@ impl Render for TerminalPane {
                 |pane| pane.child(self.render_scrollbar_drag_capture(cx)),
             )
             .when_some(background_layer, |pane, background| pane.child(background))
+            .when_some(background_scrim, |pane, scrim| pane.child(scrim))
             .when_some(bell_flash_layer, |pane, flash| pane.child(flash))
             .child(
                 div()
@@ -682,9 +884,11 @@ impl Render for TerminalPane {
                     .bottom(px(self.preferences.padding_vertical))
                     .overflow_hidden()
                     .child(terminal_element)
+                    .when_some(cursor_bell_layer, |inner, pulse| inner.child(pulse))
                     .children(self.render_command_gutter_controls(cx))
                     .children(self.render_fold_summaries(cx)),
             )
+            .when_some(bell_overlay_layer, |pane, overlay| pane.child(overlay))
             .when(self.is_serial_transport(), |pane| {
                 pane.child(self.render_serial_control_bar(cx))
             })
@@ -2439,9 +2643,16 @@ impl TerminalPane {
             self.context_menu_presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible;
         let telnet_line_endings = self.terminal.lock().telnet_line_endings();
         let popup = if let Some(trigger) = menu.trigger.as_ref() {
+            let trigger_menu_width = oxideterm_gpui_ui::estimate_menu_width(
+                tokens,
+                TERMINAL_CONTEXT_MENU_WIDTH,
+                360.0,
+                true,
+                trigger.labels.iter().map(|label| label.as_str()),
+            );
             context_menu_event_boundary(
                 context_menu_content(tokens)
-                    .w(px(TERMINAL_CONTEXT_MENU_WIDTH))
+                    .w(px(trigger_menu_width))
                     .children(trigger.labels.iter().enumerate().map(|(index, label)| {
                         self.render_terminal_context_menu_item(
                             "lucide/zap.svg",
@@ -2457,9 +2668,56 @@ impl TerminalPane {
         } else if menu.serial_transfer_menu {
             self.render_serial_transfer_menu(cx)
         } else {
+            let mut label_rows: Vec<(&str, Option<&str>)> = vec![
+                (copy_label.as_str(), None),
+                (copy_command_label.as_str(), None),
+                (paste_label.as_str(), None),
+                (self.preferences.paste_labels.edit_title.as_str(), None),
+                (insert_selection_label.as_str(), None),
+                (replace_command_label.as_str(), None),
+                (send_to_ai_label.as_str(), None),
+                (fill_command_bar_label.as_str(), None),
+                (find_label.as_str(), None),
+                (manage_triggers_label.as_str(), None),
+                (select_command_label.as_str(), None),
+                (previous_command_label.as_str(), None),
+                (next_command_label.as_str(), None),
+                (
+                    clear_screen_label.as_str(),
+                    clear_screen_shortcut.as_deref(),
+                ),
+            ];
+            if self.session_kind == TerminalSessionKind::SshPty {
+                label_rows.push((
+                    self.preferences.command_selection_labels.shell_ide.as_str(),
+                    None,
+                ));
+            }
+            if self.kitty_file_transmission.is_some() {
+                label_rows.push((
+                    self.preferences
+                        .kitty_file_transmission_labels
+                        .title
+                        .as_str(),
+                    None,
+                ));
+            }
+            if let Some((_, fold_label)) = fold_action.as_ref() {
+                label_rows.push((fold_label.as_str(), None));
+            }
+            for action in &self.plugin_text_actions {
+                label_rows.push((action.label.as_str(), None));
+            }
+            let menu_width = oxideterm_gpui_ui::estimate_menu_width_with_shortcuts(
+                tokens,
+                TERMINAL_CONTEXT_MENU_WIDTH,
+                360.0,
+                true,
+                label_rows,
+            );
             context_menu_event_boundary(
                 context_menu_content(tokens)
-                    .w(px(TERMINAL_CONTEXT_MENU_WIDTH))
+                    .w(px(menu_width))
                     .children(self.plugin_text_actions.iter().cloned().map(|action| {
                         self.render_terminal_context_menu_item(
                             "lucide/puzzle.svg",
@@ -2760,9 +3018,23 @@ impl TerminalPane {
     fn render_serial_transfer_menu(&self, cx: &mut Context<Self>) -> gpui::Div {
         let tokens = &self.theme.tokens;
         let modem_labels = self.preferences.modem_labels.clone();
+        let menu_width = oxideterm_gpui_ui::estimate_menu_width(
+            tokens,
+            TERMINAL_CONTEXT_MENU_WIDTH,
+            340.0,
+            true,
+            [
+                modem_labels.xmodem_upload.as_str(),
+                modem_labels.xmodem_receive.as_str(),
+                modem_labels.ymodem_upload.as_str(),
+                modem_labels.ymodem_receive.as_str(),
+                modem_labels.zmodem_upload.as_str(),
+                modem_labels.zmodem_receive.as_str(),
+            ],
+        );
         context_menu_event_boundary(
             context_menu_content(tokens)
-                .w(px(TERMINAL_CONTEXT_MENU_WIDTH))
+                .w(px(menu_width))
                 .child(self.render_terminal_modem_context_menu_item(
                     modem_labels.xmodem_upload,
                     DetectedModemProtocol::Xmodem,
@@ -3083,6 +3355,7 @@ impl TerminalPane {
             .border_color(rgba(0xffffff33))
             .bg(rgba(0x0d0f12dd))
             .text_size(px(10.0))
+            .font_features(oxideterm_gpui_ui::tabular_nums_features())
             .font_family(SharedString::from(self.preferences.font_family.clone()))
             .child(
                 div()

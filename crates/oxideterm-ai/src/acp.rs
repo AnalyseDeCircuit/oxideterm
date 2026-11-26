@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     env, fmt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -43,18 +43,11 @@ use async_process::windows::CommandExt as AsyncProcessCommandExt;
 
 use crate::types::AiStreamEvent;
 
-mod cursor;
-mod handoff;
+use crate::acp_model::*;
+use crate::cursor::{CursorAskQuestion, CursorCreatePlan, CursorRequest};
 mod runtime;
-pub use cursor::{CursorAskQuestion, CursorCreatePlan, CursorRequest, CursorResponseSender};
-pub use handoff::{
-    AcpConversationHandoffCursor, AiMessageBackendKind, AiMessageBackendProvenance,
-    acp_conversation_handoff_cursor, ai_message_backend_provenance, build_acp_conversation_handoff,
-    store_ai_message_backend_provenance,
-};
 pub use runtime::{
-    AcpConnectionError, AcpConnectionManager, AcpConnectionState, AcpManagedEvent,
-    AcpManagedPromptRequest,
+    AcpConnectionError, AcpConnectionManager, AcpManagedEvent, AcpManagedPromptRequest,
 };
 
 #[cfg(windows)]
@@ -91,30 +84,6 @@ impl Drop for AcpLaunchConfig {
     fn drop(&mut self) {
         self.zeroize();
     }
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct AcpHostCapabilityPolicy {
-    pub fs_read_text_file: bool,
-    pub fs_write_text_file: bool,
-    pub terminal: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AcpAuthMethodKind {
-    Agent,
-    Environment,
-    Terminal,
-    Unsupported,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AcpAuthMethod {
-    pub method_id: String,
-    pub name: String,
-    pub description: Option<String>,
-    pub kind: AcpAuthMethodKind,
-    pub environment_variables: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -186,39 +155,6 @@ pub enum AcpClientEvent {
         request: KillTerminalRequest,
         response_tx: AcpClientResponseSender<KillTerminalResponse>,
     },
-}
-
-pub struct AcpTerminalCreateSpec {
-    pub command: String,
-    pub args: Vec<String>,
-    pub env: HashMap<String, String>,
-    pub cwd: Option<PathBuf>,
-    pub output_byte_limit: Option<usize>,
-}
-
-impl fmt::Debug for AcpTerminalCreateSpec {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("AcpTerminalCreateSpec")
-            .field("command", &"<redacted>")
-            .field("args", &format_args!("<redacted:{}>", self.args.len()))
-            .field("env", &format_args!("<redacted:{}>", self.env.len()))
-            .field("cwd", &self.cwd)
-            .field("output_byte_limit", &self.output_byte_limit)
-            .finish()
-    }
-}
-
-impl Drop for AcpTerminalCreateSpec {
-    fn drop(&mut self) {
-        // Agent-provided commands and environment values may contain secrets.
-        self.command.zeroize();
-        self.args.zeroize();
-        for value in self.env.values_mut() {
-            value.zeroize();
-        }
-        self.env.clear();
-    }
 }
 
 impl AcpClientEvent {
@@ -341,59 +277,6 @@ pub fn acp_terminal_not_found_error() -> agent_client_protocol::Error {
     acp_terminal_not_found()
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AcpPromptSessionOutcome {
-    pub session_id: String,
-    pub session_metadata: Option<serde_json::Value>,
-    pub session_config_options: Vec<AcpSessionConfigOption>,
-    pub session_modes: Option<AcpSessionModeState>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpSessionConfigChoice {
-    pub value_id: String,
-    pub label: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpSessionConfigOption {
-    pub config_id: String,
-    pub name: String,
-    pub category: Option<String>,
-    pub current_value_id: String,
-    pub choices: Vec<AcpSessionConfigChoice>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpSessionConfigSelection {
-    pub config_id: String,
-    pub value_id: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpSessionMode {
-    pub mode_id: String,
-    pub name: String,
-    pub description: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpSessionModeState {
-    pub current_mode_id: String,
-    pub available_modes: Vec<AcpSessionMode>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AcpLaunchModelHint {
-    Automatic,
-    Fixed(String),
-}
-
 /// Projects protocol configuration into stable, serializable application state.
 pub fn acp_session_config_options(options: &[SessionConfigOption]) -> Vec<AcpSessionConfigOption> {
     options
@@ -467,111 +350,6 @@ pub fn acp_session_mode_state(modes: Option<&SessionModeState>) -> Option<AcpSes
             })
             .collect(),
     })
-}
-
-/// Returns the first model selector because ACP defines option order as priority.
-pub fn acp_model_config_option(
-    options: &[AcpSessionConfigOption],
-) -> Option<&AcpSessionConfigOption> {
-    options.iter().find(|option| {
-        option.category.as_deref() == Some("model")
-            || (option.category.is_none()
-                && (option.config_id.eq_ignore_ascii_case("model")
-                    || option.name.eq_ignore_ascii_case("model")))
-    })
-}
-
-/// Reads an explicit model flag without assuming that an ACP agent exposes model metadata.
-pub fn acp_launch_model_hint(args: &[String]) -> Option<AcpLaunchModelHint> {
-    let mut args = args.iter();
-    while let Some(argument) = args.next() {
-        let value = if argument == "--model" {
-            args.next().map(String::as_str)
-        } else {
-            argument.strip_prefix("--model=")
-        };
-        let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
-            continue;
-        };
-        return Some(if value.eq_ignore_ascii_case("auto") {
-            AcpLaunchModelHint::Automatic
-        } else {
-            AcpLaunchModelHint::Fixed(value.to_string())
-        });
-    }
-    None
-}
-
-/// Detects OxideTerm's native Claude Code adapter, which learns the resolved model from the
-/// first prompt's stream instead of during ACP session creation.
-pub fn acp_model_report_is_deferred_until_first_prompt(args: &[String]) -> bool {
-    args.windows(2).any(|arguments| {
-        arguments[0] == "--acp-adapter" && arguments[1].eq_ignore_ascii_case("claude-code")
-    })
-}
-
-/// Detects OxideTerm's native Codex adapter, which publishes its model choices during
-/// ACP session creation without requiring a user prompt.
-pub fn acp_model_report_is_available_during_session_start(args: &[String]) -> bool {
-    args.windows(2).any(|arguments| {
-        arguments[0] == "--acp-adapter" && arguments[1].eq_ignore_ascii_case("codex")
-    })
-}
-
-/// Resolves a stored choice only while it remains valid in the latest snapshot.
-pub fn acp_selected_config_choice<'a>(
-    option: &'a AcpSessionConfigOption,
-    selection: Option<&AcpSessionConfigSelection>,
-) -> Option<&'a AcpSessionConfigChoice> {
-    let selected_value = selection
-        .filter(|selection| selection.config_id == option.config_id)
-        .and_then(|selection| {
-            option
-                .choices
-                .iter()
-                .find(|choice| choice.value_id == selection.value_id)
-        });
-    selected_value.or_else(|| {
-        option
-            .choices
-            .iter()
-            .find(|choice| choice.value_id == option.current_value_id)
-    })
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AcpPermissionOptionProjection {
-    pub option_id: String,
-    pub name: String,
-    pub kind: &'static str,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AcpPermissionRequestProjection {
-    pub tool_call_id: String,
-    pub name: String,
-    pub arguments: String,
-    pub summary: String,
-    pub risk: String,
-    pub options: Vec<AcpPermissionOptionProjection>,
-}
-
-/// Stable application-facing projection of ACP session state notifications.
-///
-/// Keeping protocol DTOs behind this boundary prevents the GPUI crate from
-/// becoming coupled to the wire schema while still preserving every stateful
-/// update needed to restore and render an ACP thread.
-#[derive(Clone, Debug, PartialEq)]
-pub enum AcpSessionStateUpdate {
-    ConfigOptions(Vec<AcpSessionConfigOption>),
-    CurrentMode(String),
-    AvailableCommands(Vec<serde_json::Value>),
-    Plan(serde_json::Value),
-    SessionInfo {
-        title: Option<String>,
-        details: serde_json::Value,
-    },
-    Usage(serde_json::Value),
 }
 
 pub fn acp_session_state_update(
@@ -1008,7 +786,10 @@ impl AcpStdioLauncher {
         agent_client_protocol::Error,
     > {
         let command_path = resolve_acp_command(self.config.command.trim());
-        let mut command = async_process::Command::new(command_path);
+        #[cfg(windows)]
+        let command_path = oxideterm_local_command::windows_batch_launch_path(&command_path)
+            .map_err(agent_client_protocol::Error::into_internal_error)?;
+        let mut command = async_process::Command::new(command_path.as_os_str());
         configure_acp_async_process(&mut command);
         command.args(&self.config.args);
         command.envs(&self.config.env);
@@ -2103,6 +1884,28 @@ mod tests {
         assert!(config.cwd.is_none());
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_acp_batch_entry_round_trips_stdio() {
+        use futures::AsyncReadExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let entry = directory.path().join("adapter fixture.cmd");
+        std::fs::write(&entry, "@echo off\r\nset /p line=\r\necho %~1:%line%\r\n").unwrap();
+        let mut config = launch_config();
+        config.command = entry.canonicalize().unwrap().to_str().unwrap().into();
+        config.args = vec!["two words".into()];
+        config.env.clear();
+        let launcher = build_acp_stdio_launcher(config).unwrap();
+        let (mut stdin, mut stdout, _, mut child) = launcher.spawn_process().unwrap();
+        stdin.write_all(b"handshake\r\n").await.unwrap();
+        stdin.close().await.unwrap();
+        let mut output = String::new();
+        stdout.read_to_string(&mut output).await.unwrap();
+        assert!(child.status().await.unwrap().success());
+        assert_eq!(output.trim_end(), "two words:handshake");
+    }
+
     #[test]
     fn launch_config_debug_redacts_args_and_env_values() {
         let debug = format!("{:?}", launch_config());
@@ -2609,4 +2412,4 @@ mod tests {
     }
 }
 
-pub(crate) use handoff::migrate_message_backends;
+pub(crate) use crate::handoff::migrate_message_backends;

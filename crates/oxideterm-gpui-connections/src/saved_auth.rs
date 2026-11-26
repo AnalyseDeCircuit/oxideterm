@@ -145,12 +145,7 @@ impl SavedAuthSaveTarget {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SavedPasswordLoadError {
-    NotFound,
-    Locked,
-    Unavailable,
-}
+pub use crate::form_state::SavedPasswordLoadError;
 
 impl SavedPasswordLoadError {
     pub fn from_store_error(error: &anyhow::Error) -> Self {
@@ -161,14 +156,6 @@ impl SavedPasswordLoadError {
                 Self::NotFound
             }
             _ => Self::Unavailable,
-        }
-    }
-
-    pub fn message_key(self) -> &'static str {
-        match self {
-            Self::NotFound => "sessionManager.edit_properties.password_not_found",
-            Self::Locked => "sessionManager.edit_properties.password_store_locked",
-            Self::Unavailable => "sessionManager.edit_properties.password_load_failed",
         }
     }
 }
@@ -332,6 +319,7 @@ mod tests {
             &NodeOrigin::ManualPreset {
                 saved_connection_id: connection.id.clone(),
                 hop_index: 0,
+                is_target: false,
             },
             SshPasswordPrompt {
                 host: "jump.test".into(),
@@ -380,6 +368,7 @@ mod tests {
             let origin = NodeOrigin::ManualPreset {
                 saved_connection_id: "saved-a".into(),
                 hop_index,
+                is_target: hop_index == 1,
             };
             let prompt = SshPasswordPrompt {
                 host: host.into(),

@@ -57,7 +57,13 @@ impl FileManagerView {
             .relative()
             .flex()
             .flex_row()
-            .bg(file_manager_bg(theme.bg, has_background))
+            // The enclosing `tab_canvas_surface` owns the uniform base tint when
+            // a background is active so toolbars and rails retain panel stepping.
+            .bg(if has_background {
+                rgba(0x00000000)
+            } else {
+                rgb(theme.bg)
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event, window, cx| {
@@ -336,7 +342,11 @@ impl FileManagerView {
             .flex_col()
             // The page toolbar already establishes the file-manager surface.
             // Keep the list body unframed so its internal dividers define hierarchy.
-            .bg(file_manager_bg(theme.bg, has_background))
+            .bg(if has_background {
+                rgba(0x00000000)
+            } else {
+                rgb(theme.bg)
+            })
             .child(self.render_file_manager_header(has_background, window, cx))
             .child(self.render_file_manager_columns(has_background, cx))
             .child(self.render_file_manager_filter(has_background, cx))
@@ -392,7 +402,7 @@ impl FileManagerView {
                 self.i18n.t("fileManager.home"),
                 cx.listener(|this, _event, _window, cx| {
                     this.blur_file_manager_inline_inputs(cx);
-                    this.set_file_manager_path(home_path(), cx);
+                    this.set_file_manager_path(this.file_manager.read(cx).fs.home(), cx);
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -848,7 +858,11 @@ impl FileManagerView {
                     cx.notify();
                 }
             }))
-            .bg(file_manager_bg(theme.bg, has_background));
+            .bg(if has_background {
+                rgba(0x00000000)
+            } else {
+                rgb(theme.bg)
+            });
         let (loading, error, list_scroll) = {
             let file_manager = self.file_manager.read(cx);
             (
@@ -999,6 +1013,7 @@ impl FileManagerView {
                                         .w(px(FILE_MANAGER_SIZE_COL))
                                         .flex_none()
                                         .text_align(gpui::TextAlign::Right)
+                                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
                                         .text_color(rgb(theme.text_muted))
                                         .child(row.size_text.clone()),
                                 )
@@ -1007,6 +1022,7 @@ impl FileManagerView {
                                         .w(px(FILE_MANAGER_MODIFIED_COL))
                                         .flex_none()
                                         .text_align(gpui::TextAlign::Right)
+                                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
                                         .text_color(rgb(theme.text_muted))
                                         .child(row.modified_text.clone()),
                                 )
@@ -1143,18 +1159,22 @@ impl FileManagerView {
                             cx,
                         ),
                     ))
-                    .child(self.render_selectable_display_text(
-                        "file-manager-operation-count",
-                        (&progress.file_name, progress.current, progress.total),
-                        format!(
-                            "{}/{} ({}%)",
-                            progress.current,
-                            progress.total,
-                            percent.round() as u32
-                        ),
-                        theme.text_muted,
-                        cx,
-                    )),
+                    .child(
+                        div()
+                            .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                            .child(self.render_selectable_display_text(
+                                "file-manager-operation-count",
+                                (&progress.file_name, progress.current, progress.total),
+                                format!(
+                                    "{}/{} ({}%)",
+                                    progress.current,
+                                    progress.total,
+                                    percent.round() as u32
+                                ),
+                                theme.text_muted,
+                                cx,
+                            )),
+                    ),
             )
             .child(
                 div()

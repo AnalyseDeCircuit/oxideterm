@@ -1,12 +1,9 @@
+use crate::data::{DetectedPort, ForwardRule, ForwardType, PortDetectionSnapshot};
 use crate::style::*;
-use gpui::{Context, ListAlignment, ListState, Timer, px};
+use gpui::{Context, Instant, ListAlignment, ListState, px};
 use oxideterm_editor_core::utf16::replace_utf16;
-use oxideterm_forwarding::{DetectedPort, ForwardRule, ForwardType, PortDetectionSnapshot};
 use oxideterm_gpui_ui::virtual_list::{TauriVirtualListSpec, VirtualListSignatureCache};
-use std::{
-    cell::RefCell,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, time::Duration};
 
 pub enum ForwardsInputKey {
     Unhandled,
@@ -421,8 +418,9 @@ impl ForwardsPageState {
         cx: &mut Context<Self>,
     ) {
         self.view.copied_forward_id = Some(forward_id.clone());
+        let timer = cx.background_executor().timer(delay);
         cx.spawn(async move |entity, cx| {
-            Timer::after(delay).await;
+            timer.await;
             let _ = entity.update(cx, |entity, cx| {
                 if entity.view.copied_forward_id.as_deref() == Some(&forward_id) {
                     entity.view.copied_forward_id = None;
@@ -452,6 +450,18 @@ impl PortDetectionViewState {
         connection_id: Option<String>,
         result: Result<PortDetectionSnapshot, String>,
     ) {
+        self.port_scan_pending = false;
+        match result {
+            Ok(snapshot) => self.apply_snapshot(connection_id, snapshot),
+            Err(_) => self.port_scan_error = None,
+        }
+    }
+
+    pub fn apply_snapshot(
+        &mut self,
+        connection_id: Option<String>,
+        snapshot: PortDetectionSnapshot,
+    ) {
         let state = self;
         if connection_id.is_some() && state.connection_id != connection_id {
             // Detection is connection-scoped. Reconnect must discard samples
@@ -462,39 +472,29 @@ impl PortDetectionViewState {
             state.has_scanned_ports = false;
             state.port_scan_error = None;
         }
-        state.port_scan_pending = false;
-        match result {
-            Ok(snapshot) => {
-                state.has_scanned_ports = snapshot.has_scanned;
-                state.detected_ports = snapshot.all_ports;
-                if !snapshot.new_ports.is_empty() {
-                    let existing = state
-                        .new_ports
-                        .iter()
-                        .map(|port| port.port)
-                        .collect::<std::collections::HashSet<_>>();
-                    state.new_ports.extend(
-                        snapshot
-                            .new_ports
-                            .into_iter()
-                            .filter(|port| !existing.contains(&port.port)),
-                    );
-                }
-                if !snapshot.closed_ports.is_empty() {
-                    let closed = snapshot
-                        .closed_ports
-                        .iter()
-                        .map(|port| port.port)
-                        .collect::<std::collections::HashSet<_>>();
-                    state.new_ports.retain(|port| !closed.contains(&port.port));
-                }
-                state.port_scan_error = None;
-            }
-            Err(_error) => {
-                // Sampling failures are retried while the surface is visible;
-                // they do not replace user-action errors in the form.
-                state.port_scan_error = None;
-            }
+        state.has_scanned_ports = snapshot.has_scanned;
+        state.detected_ports = snapshot.all_ports;
+        if !snapshot.new_ports.is_empty() {
+            let existing = state
+                .new_ports
+                .iter()
+                .map(|port| port.port)
+                .collect::<std::collections::HashSet<_>>();
+            state.new_ports.extend(
+                snapshot
+                    .new_ports
+                    .into_iter()
+                    .filter(|port| !existing.contains(&port.port)),
+            );
         }
+        if !snapshot.closed_ports.is_empty() {
+            let closed = snapshot
+                .closed_ports
+                .iter()
+                .map(|port| port.port)
+                .collect::<std::collections::HashSet<_>>();
+            state.new_ports.retain(|port| !closed.contains(&port.port));
+        }
+        state.port_scan_error = None;
     }
 }
