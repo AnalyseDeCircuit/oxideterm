@@ -100,6 +100,7 @@ cargo test -p oxideterm-gpui-remote-desktop --lib
 - 捕获/释放：Esc、窗口失焦、断开、关标签均有释放路径；单测 `relative_pointer_mode_forwards_device_deltas_only_while_captured`；
 - 未捕获时不发指针操作（同批单测覆盖）；
 - 重连与关标签清理：helper 进程退出、QEMU 会话通道释放（手工实测）；
+- 2026-11-26 复核：点击画面后物理指针被钉在 `(1280,696)`（warp 锚点），按 `Esc` 后指针恢复自由移动（`(1067,733)`）；`Stop-Process oxideterm-spice-helper` 后应用显示 `Helper exited with code -1` 而非冻结画面。
 - 显示布局：等比 `Contain` 与「拉伸填充」`de1cd30a` 两种模式，拉伸时输入映射同步按 `ObjectFit::Fill` 的 bounds 换算（误差 ≤3px）；
 - 动态分辨率：`Resize → HelperRequest::MonitorLayout → encode_monitors_config` 链路在 Ubuntu 24.04 + virtio-vga guest 上端到端可用（窗口 2100×1501 → guest 1400×1346）。
 
@@ -108,6 +109,7 @@ cargo test -p oxideterm-gpui-remote-desktop --lib
 - **多显示器**：qxl `max_outputs=2` 时 guest 上报两个 output、其中一个 0×0，客户端会直接拒绝发送 monitors config（参考客户端 remote-viewer 同样拒绝）。需要 virtio-vga 双头或带真实显示的桌面 guest 复测。
 - **HiDPI**：`scale_factor` 已透传给 helper，但 200% 缩放下的定位/光标大小未实测。
 - **macOS / Linux**：释放与捕获只有代码，无平台实测。
+- **重连按钮会被更新提示遮挡**（2026-11-26 发现）：断线时右下角「发现新版本」浮层压住页脚「重新连接」，用户点不到；浮层来自 `crates/oxideterm-gpui-ui/src/toaster.rs:6` 的 `absolute().right_0().bottom_0()`，属主线既有布局，需要在本功能页脚范围内避让。
 
 备注（避免重复踩坑）：`spice-vdagentd` 被 restart 后不会重新打开 virtio 端口，验收前必须先确认 fd；guest 与宿主时钟不一致会让 strace 关联结论作废。
 
