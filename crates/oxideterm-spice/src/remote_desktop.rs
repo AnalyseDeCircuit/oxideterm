@@ -2,16 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::Read;
+use std::path::PathBuf;
 
 use oxide_spice_helper_protocol::{
     HelperButtonState, HelperClipboardFormat, HelperClipboardSelection, HelperEvent,
-    HelperKeyState, HelperMonitor, HelperMouseButton, HelperMouseMode, HelperRequest,
+    HelperFileTransferState, HelperKeyState, HelperMonitor, HelperMouseButton, HelperMouseMode,
+    HelperRequest,
 };
 use oxideterm_remote_desktop::{
-    RemoteDesktopClipboardData, RemoteDesktopClipboardFormat, RemoteDesktopHelperEvent,
-    RemoteDesktopHelperRequest, RemoteDesktopKey, RemoteDesktopKeyState, RemoteDesktopLockKeys,
-    RemoteDesktopMonitorLayout, RemoteDesktopMouseButton, RemoteDesktopMouseButtonState,
-    RemoteDesktopSize,
+    RemoteDesktopClipboardData, RemoteDesktopClipboardFormat, RemoteDesktopFileTransferFailureKind,
+    RemoteDesktopHelperEvent, RemoteDesktopHelperRequest, RemoteDesktopKey, RemoteDesktopKeyState,
+    RemoteDesktopLockKeys, RemoteDesktopMonitorLayout, RemoteDesktopMouseButton,
+    RemoteDesktopMouseButtonState, RemoteDesktopSize,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -19,11 +23,30 @@ const SPICE_DISPLAY_DEPTH: u32 = 32;
 const SPICE_SCROLL_LOCK_BIT: u16 = 1 << 0;
 const SPICE_NUM_LOCK_BIT: u16 = 1 << 1;
 const SPICE_CAPS_LOCK_BIT: u16 = 1 << 2;
+/// Bytes handed to the helper per `FileTransferData` command. The helper forwards
+/// each chunk to the guest agent, so the chunk size trades IPC overhead against
+/// how much a slow guest link has to buffer.
+const SPICE_FILE_TRANSFER_CHUNK: usize = 256 * 1024;
+/// Chunks the adapter keeps ahead of the guest's acknowledged byte count. The
+/// helper's command queue is bounded, so pacing on acknowledgements keeps a
+/// large paste from flooding it.
+const SPICE_FILE_TRANSFER_WINDOW_CHUNKS: u64 = 4;
 
 pub struct SpiceRemoteDesktopEventActions {
     pub shared_event: Option<RemoteDesktopHelperEvent>,
     pub response: Option<HelperRequest>,
     pub event: Option<HelperEvent>,
+}
+
+/// One file queued by a `ClipboardFiles` request while it streams to the guest.
+struct SpiceUpload {
+    /// Neutral transfer id from the app, echoed back on progress events.
+    transfer_id: String,
+    path: PathBuf,
+    size: u64,
+    /// Bytes already written as `FileTransferData`.
+    sent: u64,
+    file: File,
 }
 
 /// Adapts the common remote-desktop controls without hiding SPICE-only events.
@@ -36,6 +59,9 @@ pub struct SpiceRemoteDesktopAdapter {
     monitor_layout: Vec<HelperMonitor>,
     layout: crate::SpiceDisplayLayout,
     fallback_size: RemoteDesktopSize,
+    /// Active uploads keyed by the helper's numeric transfer id.
+    uploads: HashMap<u64, SpiceUpload>,
+    next_upload_id: u64,
 }
 
 impl SpiceRemoteDesktopAdapter {
@@ -54,6 +80,8 @@ impl SpiceRemoteDesktopAdapter {
             monitor_layout,
             layout: crate::SpiceDisplayLayout::default(),
             fallback_size: initial_size,
+            uploads: HashMap::new(),
+            next_upload_id: 1,
         }
     }
 
@@ -204,8 +232,10 @@ impl SpiceRemoteDesktopAdapter {
             // The reader publishes complete desktop snapshots, including after a hidden frame.
             RemoteDesktopHelperRequest::RequestFrame => Vec::new(),
             RemoteDesktopHelperRequest::Close => vec![HelperRequest::Close],
-            RemoteDesktopHelperRequest::ClipboardFiles { .. }
-            | RemoteDesktopHelperRequest::VncListRemoteFiles { .. }
+            RemoteDesktopHelperRequest::ClipboardFiles { transfer_id, paths } => {
+                self.start_uploads(transfer_id, paths)
+            }
+            RemoteDesktopHelperRequest::VncListRemoteFiles { .. }
             | RemoteDesktopHelperRequest::VncDownloadRemoteFiles { .. }
             | RemoteDesktopHelperRequest::CancelVncFileTransfer { .. }
             | RemoteDesktopHelperRequest::CancelClipboardTransfer { .. }
@@ -214,6 +244,141 @@ impl SpiceRemoteDesktopAdapter {
             | RemoteDesktopHelperRequest::Authenticate { .. }
             | RemoteDesktopHelperRequest::Reconnect => Vec::new(),
         }
+    }
+
+    /// Opens every regular file in `paths` and starts streaming it to the guest.
+    ///
+    /// Each opened file gets its own numeric transfer id because the helper
+    /// tracks transfers by number while the app reports progress by its own id.
+    /// Directories and unreadable paths are skipped instead of failing the whole
+    /// paste: the clipboard can legitimately contain entries we cannot upload.
+    fn start_uploads(&mut self, transfer_id: String, paths: Vec<PathBuf>) -> Vec<HelperRequest> {
+        let mut requests = Vec::new();
+        for path in paths {
+            let Ok(file) = File::open(&path) else {
+                continue;
+            };
+            let Ok(metadata) = file.metadata() else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            let size = metadata.len();
+            let helper_id = self.next_upload_id;
+            self.next_upload_id += 1;
+            let file_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "download".to_owned());
+            requests.push(HelperRequest::FileTransferStart {
+                transfer_id: helper_id,
+                file_name,
+                size,
+            });
+            self.uploads.insert(
+                helper_id,
+                SpiceUpload {
+                    transfer_id: transfer_id.clone(),
+                    path,
+                    size,
+                    sent: 0,
+                    file,
+                },
+            );
+            // The guest acknowledges bytes per transfer, so the first chunk goes
+            // out immediately and the rest follow on each acknowledgement.
+            if let Some(data) = self.next_chunk(helper_id) {
+                requests.push(data);
+            }
+        }
+        requests
+    }
+
+    /// Reads the next chunk of an upload, or `None` when it is fully written.
+    fn next_chunk(&mut self, helper_id: u64) -> Option<HelperRequest> {
+        let upload = self.uploads.get_mut(&helper_id)?;
+        if upload.sent >= upload.size {
+            return None;
+        }
+        let remaining = upload.size - upload.sent;
+        let length = remaining.min(SPICE_FILE_TRANSFER_CHUNK as u64) as usize;
+        let mut data = vec![0u8; length];
+        upload.file.read_exact(&mut data).ok()?;
+        upload.sent += length as u64;
+        Some(HelperRequest::FileTransferData {
+            transfer_id: helper_id,
+            data,
+        })
+    }
+
+    fn upload_progress(&self, helper_id: u64) -> Option<RemoteDesktopHelperEvent> {
+        let upload = self.uploads.get(&helper_id)?;
+        Some(RemoteDesktopHelperEvent::VncFileTransferProgress {
+            transfer_id: upload.transfer_id.clone(),
+            file_name: upload
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            transferred_bytes: upload.sent,
+            total_bytes: upload.size,
+            completed_files: 0,
+            total_files: 1,
+        })
+    }
+
+    /// Advances one upload on a guest acknowledgement and reports its progress.
+    fn advance_upload(
+        &mut self,
+        helper_id: u64,
+        accepted_bytes: u64,
+    ) -> (Option<HelperRequest>, Option<RemoteDesktopHelperEvent>) {
+        let Some(upload) = self.uploads.get(&helper_id) else {
+            return (None, None);
+        };
+        let window = accepted_bytes
+            .saturating_add(SPICE_FILE_TRANSFER_WINDOW_CHUNKS * SPICE_FILE_TRANSFER_CHUNK as u64);
+        // Stay inside the helper's bounded command queue: never run more than a
+        // window ahead of what the guest has already accepted.
+        if upload.sent >= upload.size || upload.sent > window {
+            return (None, None);
+        }
+        let request = self.next_chunk(helper_id);
+        let progress = self.upload_progress(helper_id);
+        (request, progress)
+    }
+
+    fn finish_upload(
+        &mut self,
+        helper_id: u64,
+    ) -> (Option<HelperRequest>, Option<RemoteDesktopHelperEvent>) {
+        let Some(upload) = self.uploads.remove(&helper_id) else {
+            return (None, None);
+        };
+        let completed = RemoteDesktopHelperEvent::VncFileTransferCompleted {
+            transfer_id: upload.transfer_id,
+            paths: vec![upload.path],
+            skipped_files: 0,
+        };
+        (
+            Some(HelperRequest::FileTransferFinish {
+                transfer_id: helper_id,
+            }),
+            Some(completed),
+        )
+    }
+
+    fn fail_upload(
+        &mut self,
+        helper_id: u64,
+        kind: RemoteDesktopFileTransferFailureKind,
+    ) -> Option<RemoteDesktopHelperEvent> {
+        let upload = self.uploads.remove(&helper_id)?;
+        Some(RemoteDesktopHelperEvent::VncFileTransferFailed {
+            transfer_id: upload.transfer_id,
+            kind,
+        })
     }
 
     pub fn map_event(&mut self, event: HelperEvent) -> SpiceRemoteDesktopEventActions {
@@ -297,6 +462,46 @@ impl SpiceRemoteDesktopAdapter {
                 SpiceRemoteDesktopEventActions {
                     shared_event,
                     response: None,
+                    event: None,
+                }
+            }
+            HelperEvent::FileTransferState {
+                transfer_id,
+                state,
+                accepted_bytes,
+                failure,
+            } => {
+                let (response, shared_event) = match state {
+                    HelperFileTransferState::WaitingForGuest => (None, None),
+                    HelperFileTransferState::Sending
+                    | HelperFileTransferState::AwaitingCompletion => {
+                        self.advance_upload(transfer_id, accepted_bytes)
+                    }
+                    HelperFileTransferState::Completed => self.finish_upload(transfer_id),
+                    HelperFileTransferState::Cancelled => (
+                        None,
+                        self.fail_upload(
+                            transfer_id,
+                            RemoteDesktopFileTransferFailureKind::Canceled,
+                        ),
+                    ),
+                    HelperFileTransferState::Failed => {
+                        let kind = match failure {
+                            // A guest-side refusal is still a remote decision; only a
+                            // missing failure description means we cannot classify it.
+                            Some(_) => RemoteDesktopFileTransferFailureKind::Remote,
+                            None => RemoteDesktopFileTransferFailureKind::Protocol,
+                        };
+                        (None, self.fail_upload(transfer_id, kind))
+                    }
+                    HelperFileTransferState::AgentDisconnected => (
+                        None,
+                        self.fail_upload(transfer_id, RemoteDesktopFileTransferFailureKind::Remote),
+                    ),
+                };
+                SpiceRemoteDesktopEventActions {
+                    shared_event,
+                    response,
                     event: None,
                 }
             }
@@ -654,6 +859,135 @@ fn ascii_set1_scancode(code: &str) -> Option<u32> {
 mod tests {
     use super::*;
     use oxide_spice_helper_protocol::HelperTopologyMonitor;
+
+    fn adapter(read_only: bool) -> SpiceRemoteDesktopAdapter {
+        SpiceRemoteDesktopAdapter::new(
+            RemoteDesktopSize {
+                width: 800,
+                height: 600,
+            },
+            RemoteDesktopMonitorLayout::default(),
+            read_only,
+        )
+    }
+
+    /// Writes a temporary file with `length` bytes of a fixed pattern.
+    fn temp_file(name: &str, length: usize) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("oxideterm-spice-{name}-{}", std::process::id()));
+        std::fs::write(&path, vec![0x5a_u8; length]).expect("temp file");
+        path
+    }
+
+    #[test]
+    fn pasted_files_stream_as_helper_transfers() {
+        let mut adapter = adapter(false);
+        let path = temp_file("upload", SPICE_FILE_TRANSFER_CHUNK + 1024);
+        let requests = adapter.map_request(RemoteDesktopHelperRequest::ClipboardFiles {
+            transfer_id: "t-1".into(),
+            paths: vec![path],
+        });
+        assert!(matches!(
+            requests.first(),
+            Some(HelperRequest::FileTransferStart { size, .. }) if *size as usize == SPICE_FILE_TRANSFER_CHUNK + 1024
+        ));
+        let sent = requests
+            .iter()
+            .filter_map(|request| match request {
+                HelperRequest::FileTransferData { data, .. } => Some(data.len()),
+                _ => None,
+            })
+            .sum::<usize>();
+        assert_eq!(sent, SPICE_FILE_TRANSFER_CHUNK);
+        // The remaining bytes only follow once the guest accepts what it has.
+        let (response, progress) = adapter.advance_upload(1, 0);
+        assert!(matches!(
+            response,
+            Some(HelperRequest::FileTransferData { .. })
+        ));
+        assert!(matches!(
+            progress,
+            Some(RemoteDesktopHelperEvent::VncFileTransferProgress { .. })
+        ));
+    }
+
+    #[test]
+    fn completed_transfer_reports_finish_and_paths() {
+        let mut adapter = adapter(false);
+        let path = temp_file("complete", 8);
+        adapter.map_request(RemoteDesktopHelperRequest::ClipboardFiles {
+            transfer_id: "t-2".into(),
+            paths: vec![path.clone()],
+        });
+        let actions = adapter.map_event(HelperEvent::FileTransferState {
+            transfer_id: 1,
+            state: HelperFileTransferState::Completed,
+            accepted_bytes: 8,
+            failure: None,
+        });
+        assert!(matches!(
+            actions.response,
+            Some(HelperRequest::FileTransferFinish { transfer_id: 1 })
+        ));
+        assert!(matches!(
+            actions.shared_event,
+            Some(RemoteDesktopHelperEvent::VncFileTransferCompleted { paths, .. }) if paths == vec![path]
+        ));
+    }
+
+    #[test]
+    fn refused_transfer_reports_remote_failure() {
+        let mut adapter = adapter(false);
+        let path = temp_file("refused", 8);
+        adapter.map_request(RemoteDesktopHelperRequest::ClipboardFiles {
+            transfer_id: "t-3".into(),
+            paths: vec![path],
+        });
+        let actions = adapter.map_event(HelperEvent::FileTransferState {
+            transfer_id: 1,
+            state: HelperFileTransferState::Failed,
+            accepted_bytes: 0,
+            failure: None,
+        });
+        assert!(matches!(
+            actions.shared_event,
+            Some(RemoteDesktopHelperEvent::VncFileTransferFailed {
+                kind: RemoteDesktopFileTransferFailureKind::Protocol,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn read_only_adapter_never_uploads_files() {
+        let mut adapter = adapter(true);
+        let path = temp_file("readonly", 8);
+        assert!(
+            adapter
+                .map_request(RemoteDesktopHelperRequest::ClipboardFiles {
+                    transfer_id: "t-4".into(),
+                    paths: vec![path],
+                })
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn directories_are_skipped_without_failing_the_paste() {
+        let mut adapter = adapter(false);
+        let path = temp_file("mixed", 4);
+        let requests = adapter.map_request(RemoteDesktopHelperRequest::ClipboardFiles {
+            transfer_id: "t-5".into(),
+            paths: vec![std::env::temp_dir(), path],
+        });
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| matches!(request, HelperRequest::FileTransferStart { .. }))
+                .count(),
+            1
+        );
+    }
 
     #[test]
     fn read_only_blocks_user_and_tool_writes() {

@@ -99,6 +99,9 @@ fn required_helper_capabilities(config: &SpiceWorkerConfig) -> Vec<HelperCapabil
         HelperCapability::CoreSession,
         HelperCapability::DisplayCanvas,
         HelperCapability::Clipboard,
+        // Pasting files into the guest streams them through the session's
+        // file-transfer channel, so the helper must advertise it up front.
+        HelperCapability::FileTransfer,
     ];
     if config.audio_playback {
         capabilities.push(HelperCapability::Playback);

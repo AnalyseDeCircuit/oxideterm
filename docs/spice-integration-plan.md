@@ -14,7 +14,7 @@
 | 1 | 同步主线，恢复三平台构建 | 🟡 部分 | 已同步到 `ae6827e0`（116 个提交、4 处冲突已解），Windows 编译与单测通过；macOS/Linux 仍待 CI |
 | 2 | 真实连接与基础输入的可复现场景 | 🟢 基本完成 | QEMU + Debian guest 可一键重建，首帧像素级一致、键盘与鼠标均已验证 |
 | 3 | 鼠标捕获、显示布局、重连与关闭清理 | 🟡 部分 | 捕获/释放/重连/关标签清理/动态分辨率已验证；多显示器与 HiDPI 未验证 |
-| 4 | 剪贴板、音频、文件传输及重定向 | 🟡 部分 | 文本剪贴板双向可用；音频、文件传输、USB/智能卡重定向未接线 |
+| 4 | 剪贴板、音频、文件传输及重定向 | 🟡 部分 | 文本剪贴板双向可用；主机→guest 文件上传已接线（待桌面 guest 实测）；音频、下载方向、USB/智能卡重定向未接线 |
 | 5 | RDP/VNC 回归 + 正式打包 + 合入主线 | 🔴 未开始 | 未做回归断言、未打包（主线已改为插件分发）、分支未推送也未开 PR |
 
 ## 1. 同步主线，恢复当前三平台构建
@@ -128,18 +128,19 @@ rg -n "RemoteDesktopHelperRequest::" crates/oxideterm-spice/src/remote_desktop.r
 # 运行时：主机复制 → guest 终端 Ctrl+Shift+V ；guest 复制 → 主机粘贴
 ```
 
-**当前状态**：🟡 部分（文本剪贴板可用，其余未接）
+**当前状态**：🟡 部分（文本剪贴板与主机→guest 文件上传已接线，音频与重定向未接）
 
 | 能力 | 状态 | 证据 / 说明 |
 |---|---|---|
 | 剪贴板文本（双向） | ✅ | `ClipboardText` / `PasteText` / `Text` / `ClipboardData` 均已映射；GUI 实测通过 |
-| 剪贴板图片 / 文件 | ❌ | `ClipboardFiles` 在适配层直接返回空；helper 侧虽有能力位，未接线 |
-| 音频播放 | ❌ | 适配层无 `AudioPlayback` 分支；`required_helper_capabilities` 虽可按配置请求 `Playback`，但无数据面 |
+| 剪贴板图片 | ❌ | 适配层无图片分支；helper 有能力位但未接线 |
+| 剪贴板文件（主机→guest 上传） | 🟡 | `ClipboardFiles` → `FileTransferStart` / `FileTransferData` / `FileTransferFinish`，按 `FileTransferState.accepted_bytes` 以 256 KiB 块、4 块窗口限流；进度/完成/失败复用中立层 `VncFileTransfer*` 事件（命名沿用既有 UI，语义已泛化为引擎无关）。单测：`pasted_files_stream_as_helper_transfers` 等 5 项 |
+| 剪贴板文件（guest→主机 下载） | ❌ | helper IPC 只提供 host→guest 方向，无 guest 拉取请求 |
+| 音频播放 | ❌ | 适配层无 `AudioPlayback` 分支；`required_helper_capabilities` 可按配置请求 `Playback`，但无数据面 |
 | 音频录制 | ❌ | 同上 |
-| 文件传输 | ❌ | 旧分支 `crates/oxideterm-spice/src/upload.rs` 已迁入但未接入应用；只有 VNC 专用文件接口 |
 | USB / 智能卡 / WebDAV 重定向 | ❌ | 协议层面有 capability，代码未实现 |
 
-**下一步**：按风险从低到高接：文件传输（只读下载）→ 音频播放 → 剪贴板图片/文件 → 重定向。
+**下一步**：① 用带 agent 的桌面 guest 实测文件上传（当前 guest 只有 tty1 控制台，无法验证 agent 侧落地）；② 音频播放数据面；③ 剪贴板图片；④ 重定向。
 
 ## 5. 确认 RDP/VNC 回归与正式打包，再将集成合入主线
 
