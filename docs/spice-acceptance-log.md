@@ -537,3 +537,15 @@ issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕�
 - 计划文档迁到 `docs/spice-integration-plan.md`，根目录旧文件改名为本日志（并清掉了文件里的 1 个 NUL 字节，之前导致 `rg` 把它当二进制）。
 
 本轮未复核（需要桌面 guest 或非 Windows 平台）：鼠标绝对/相对定位、捕获与释放、多显示器、HiDPI、音频、文件传输、RDP/VNC 回归。
+
+### 16.1 捕获/释放与断线处理实测（同日第二轮）
+
+| 检查 | 方法 | 结果 |
+|---|---|---|
+| 指针捕获生效 | 点击画面后把物理指针移到 `(1700,1200)`，读 `GetCursorPos` | 光标被钉在 `(1280,696)`（warp 捕获锚点），证明捕获生效 |
+| `Esc` 释放 | 按 `Esc` 后再把指针移到 `(1600,1100)` | `GetCursorPos` 变为 `(1067,733)`，指针恢复自由，捕获已释放 |
+| 远端光标隐藏 | 捕获时 `GetCursorInfo` | `showing=False hCursor=0`（我们用 `.cursor(CursorStyle::None)` + 自绘远端光标） |
+| 侧栏区域恢复 | 指针移到侧栏 `(120,700)` | `showing=True hCursor=65561`，离开画面区域后系统光标正常显示 |
+| helper 异常退出处理 | `Stop-Process oxideterm-spice-helper` | 应用立即显示 `Remote desktop disconnected — Helper exited with code -1`，而不是继续显示冻结画面 |
+
+**发现的问题（本仓 UI，待修）**：断线时右下角「发现新版本 v2.4.0 → v2.4.1」提示浮层会盖住远程桌面页脚的「重新连接 / 断开连接」按钮，导致用户无法点击重连。浮层来自 `crates/oxideterm-gpui-ui/src/toaster.rs:6` 的 `toaster()`（`absolute().right_0().bottom_0()`），与页脚同一角落。属于主线既有布局行为，但会直接影响本功能的恢复路径，建议在页脚宽度内避让或把更新提示上移。
