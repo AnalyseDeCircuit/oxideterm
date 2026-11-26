@@ -578,3 +578,24 @@ issue #788 验收项 2 的“首帧”部分通过，剩余：指针模式/捕�
 - `cargo check --workspace --all-targets`：只剩一处**上游自带**的 Windows 测试编译错误 —— `crates/gpui-pre/gpui/tests/cached_line_paint.rs:311` 引用 `MonochromeSprite::pad`，而该结构体字段已改为 `enhance_glyph_edges`；该文件与 `upstream/main` 逐字节相同（`git diff upstream/main -- <file>` 为空），因此是主线自身在 Windows 上的既有破损，不是本次合并引入。
 
 合并提交：`35cf2f9d chore(merge): sync with upstream/main (ae6827e0)`。
+
+## 18. 2026-11-26 第 4 项：主机→guest 文件上传接线
+
+**改动**（提交 `3f38ec8d`）
+
+- `crates/oxideterm-spice/src/remote_desktop.rs`：`ClipboardFiles` 不再落空返回，改为按文件逐个 `FileTransferStart` + 256 KiB `FileTransferData` 分块上传；helper 的 `FileTransferState` 事件驱动补块（`accepted_bytes` + 4 块窗口，避免打满 helper 的有限命令队列），`Completed` 发 `FileTransferFinish` 并产出完成事件，`Cancelled`/`Failed`/`AgentDisconnected` 映射为中立失败事件。
+- `crates/oxideterm-spice/src/worker.rs`：`required_helper_capabilities` 增加 `FileTransfer`。
+- 事件复用中立层既有的 `VncFileTransferProgress/Completed/Failed`（命名保留以不动既有 UI，语义已泛化为引擎无关）。
+
+**测试**
+
+```bash
+cargo test -p oxideterm-spice --lib        # 17 passed（新增 5 项文件传输用例）
+cargo clippy -p oxideterm-spice --all-targets
+```
+
+**运行时边界**
+
+`scripts/spice-dev/verify_file_transfer.py 5932` 在只有 tty1 控制台的 guest 上未产生 `fileTransfer*` 事件：该 guest 没有运行 `spice-vdagent`，helper 停在等待 agent 的阶段。要验证真实上传，需要一个跑着 agent 的桌面 guest。
+
+**下一步**：桌面 guest 实测上传 → 音频播放数据面 → 剪贴板图片 → 重定向。
