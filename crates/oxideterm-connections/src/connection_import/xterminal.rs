@@ -264,6 +264,7 @@ fn parse_record(
         unsupported_fields: Vec::new(),
         duplicate: false,
         importable: true,
+        has_saved_password: false,
     };
     draft.id = format!("{}:{line_number}:{port}", draft_id(&draft));
     let secret = if selected_ids.is_some_and(|ids| ids.contains(&draft.id)) {
@@ -358,6 +359,7 @@ mod tests {
             selected_draft_ids,
             duplicate_strategy: ConnectionImportDuplicateStrategy::Skip,
             target_group: None,
+            master_password: None,
         }
     }
 

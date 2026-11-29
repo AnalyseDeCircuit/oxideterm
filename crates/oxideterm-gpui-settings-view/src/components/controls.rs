@@ -54,6 +54,7 @@ pub fn is_surface_input(input: SettingsInput) -> bool {
             | SettingsInput::DiscoveryField(_)
             | SettingsInput::DiscoveryMultiline(_)
             | SettingsInput::ConnectionImportTargetGroup
+            | SettingsInput::ConnectionImportMasterPassword
             | SettingsInput::NetworkProxyPassword
             | SettingsInput::NetworkProxyTestHost
             | SettingsInput::NetworkProxyTestPort

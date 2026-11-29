@@ -22,7 +22,7 @@ pub use connection_import::{
     ConnectionImportApplyRequest, ConnectionImportApplyResult, ConnectionImportDuplicateStrategy,
     ConnectionImportErrorInfo, ConnectionImportPreview, ConnectionImportSource,
     ImportedConnectionAuthType, ImportedConnectionDraft, ImportedProxyHopDraft,
-    apply_connection_import, preview_connection_import,
+    apply_connection_import, preview_connection_import, preview_connection_import_with_password,
 };
 pub use connection_transport::{
     ConnectionTransport, MOSH_DEFAULT_PORT_TEXT, RDP_DEFAULT_PORT_TEXT, SSH_DEFAULT_PORT_TEXT,

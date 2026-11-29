@@ -7472,6 +7472,7 @@ dependencies = [
 name = "oxideterm-connections"
 version = "2.4.2"
 dependencies = [
+ "aes 0.8.4",
  "anyhow",
  "argon2 0.5.3",
  "base64 0.22.1",

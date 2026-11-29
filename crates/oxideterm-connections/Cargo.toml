@@ -8,6 +8,7 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+aes.workspace = true
 parking_lot.workspace = true
 oxideterm-audit = { path = "../oxideterm-audit" }
 anyhow.workspace = true

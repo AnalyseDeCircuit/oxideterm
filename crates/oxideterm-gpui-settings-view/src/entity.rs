@@ -428,6 +428,7 @@ pub struct SettingsWorkspaceEntity {
     pub selected_connection_import_drafts: HashSet<String>,
     pub connection_import_duplicate_strategy: ConnectionImportDuplicateStrategy,
     pub connection_import_target_group: String,
+    pub connection_import_master_password: Zeroizing<String>,
     pub connection_import_path_picker_task: Option<Task<()>>,
     pub ssh_config_import_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence,
     pub ssh_config_import_dialog_exit_task: Option<Task<()>>,
@@ -624,6 +625,7 @@ impl SettingsWorkspaceEntity {
             selected_connection_import_drafts: HashSet::new(),
             connection_import_duplicate_strategy: ConnectionImportDuplicateStrategy::Skip,
             connection_import_target_group: String::new(),
+            connection_import_master_password: Zeroizing::new(String::new()),
             connection_import_path_picker_task: None,
             ssh_config_import_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             ssh_config_import_dialog_exit_task: None,
@@ -2160,6 +2162,9 @@ impl SettingsWorkspaceEntity {
             SettingsInput::ConnectionImportTargetGroup => {
                 Some(&self.connection_import_target_group)
             }
+            SettingsInput::ConnectionImportMasterPassword => {
+                Some(self.connection_import_master_password.as_str())
+            }
             SettingsInput::KnownHostsSearch => Some(&self.known_hosts.query),
             _ => None,
         }
@@ -2238,7 +2243,9 @@ impl SettingsWorkspaceEntity {
             | SettingsInput::LocalPrivilegeHostPatterns
             | SettingsInput::LocalPrivilegeSecondFactorPatterns
             | SettingsInput::LocalPrivilegeSecondFactorUserHint => true,
-            SettingsInput::ConnectionImportTargetGroup | SettingsInput::KnownHostsSearch => true,
+            SettingsInput::ConnectionImportTargetGroup
+            | SettingsInput::ConnectionImportMasterPassword
+            | SettingsInput::KnownHostsSearch => true,
             _ => false,
         };
         if !can_focus {
@@ -2502,6 +2509,9 @@ impl SettingsWorkspaceEntity {
             }
             SettingsInput::ConnectionImportTargetGroup => {
                 Some(&mut self.connection_import_target_group)
+            }
+            SettingsInput::ConnectionImportMasterPassword => {
+                Some(&mut *self.connection_import_master_password)
             }
             SettingsInput::KnownHostsSearch => Some(&mut self.known_hosts.query),
             _ => None,

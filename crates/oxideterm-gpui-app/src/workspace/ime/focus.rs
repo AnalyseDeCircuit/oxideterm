@@ -674,7 +674,8 @@ impl WorkspaceApp {
             | SettingsInput::DiscoverySecret(_)
             | SettingsInput::DiscoveryField(_)
             | SettingsInput::DiscoveryMultiline(_)
-            | SettingsInput::ConnectionImportTargetGroup => String::new(),
+            | SettingsInput::ConnectionImportTargetGroup
+            | SettingsInput::ConnectionImportMasterPassword => String::new(),
             SettingsInput::LocalPrivilegeLabel
             | SettingsInput::TotpName
             | SettingsInput::TotpSecret

@@ -162,6 +162,7 @@ impl SettingsWorkspaceEntity {
         self.connection_import_path_picker_task = None;
         self.connection_import_source = source;
         self.connection_import_paths.clear();
+        self.connection_import_master_password.zeroize();
         self.clear_connection_import_preview();
         self.connection_import_status = None;
         cx.notify();
@@ -190,6 +191,7 @@ impl SettingsWorkspaceEntity {
                 settings.connection_import_path_picker_task = None;
                 if let Some(paths) = selected_paths {
                     settings.connection_import_paths = paths;
+                    settings.connection_import_master_password.zeroize();
                     settings.clear_connection_import_preview();
                     settings.connection_import_status = None;
                     cx.notify();
@@ -258,6 +260,15 @@ impl SettingsWorkspaceEntity {
         cx.notify();
     }
 
+    pub fn connection_import_master_password(&self) -> Option<SecretString> {
+        (!self.connection_import_master_password.is_empty())
+            .then(|| SecretString::new(self.connection_import_master_password.as_str()))
+    }
+
+    pub fn clear_connection_import_master_password(&mut self) {
+        self.connection_import_master_password.zeroize();
+    }
+
     pub fn connection_import_apply_request(&self) -> Option<ConnectionImportApplyRequest> {
         if self.selected_connection_import_drafts.is_empty()
             || self.connection_import_paths.is_empty()
@@ -274,6 +285,7 @@ impl SettingsWorkspaceEntity {
                 .collect(),
             duplicate_strategy: self.connection_import_duplicate_strategy,
             target_group: optional_trimmed_string(&self.connection_import_target_group),
+            master_password: self.connection_import_master_password(),
         })
     }
 

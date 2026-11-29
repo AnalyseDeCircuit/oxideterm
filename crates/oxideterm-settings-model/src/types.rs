@@ -234,6 +234,7 @@ pub enum SettingsInput {
     ConnectionDefaultUsername,
     ConnectionDefaultPort,
     ConnectionImportTargetGroup,
+    ConnectionImportMasterPassword,
     KnownHostsSearch,
     NetworkProxyHost,
     NetworkProxyPort,
@@ -686,6 +687,7 @@ impl SettingsInput {
             Self::ConnectionDefaultUsername => 9,
             Self::ConnectionDefaultPort => 10,
             Self::ConnectionImportTargetGroup => 20,
+            Self::ConnectionImportMasterPassword => 31_021,
             Self::KnownHostsSearch => 31_020,
             Self::NetworkProxyHost => 32_000,
             Self::NetworkProxyPort => 32_001,
@@ -836,6 +838,7 @@ impl SettingsInput {
                 | Self::ManagedKeyFilePassphrase
                 | Self::ManagedKeyPastePrivateKey
                 | Self::ManagedKeyPastePassphrase
+                | Self::ConnectionImportMasterPassword
                 | Self::NetworkProxyPassword
         )
     }
