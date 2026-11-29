@@ -498,6 +498,24 @@ pub enum RemoteDesktopHelperEvent {
     PointerMode {
         mode: RemoteDesktopPointerMode,
     },
+    /// One block of decoded playback audio, already in S16LE interleaved form.
+    AudioData {
+        channel_id: u8,
+        stream_generation: u64,
+        sequence: u64,
+        timestamp_ms: u32,
+        channels: u32,
+        sample_rate_hz: u32,
+        /// Set when the guest stream restarted, so the sink must drop buffered audio.
+        discontinuity: bool,
+        pcm_s16le: Vec<u8>,
+    },
+    /// Playback channel lifecycle; the sink starts or stops according to `started`.
+    AudioState {
+        channel_id: u8,
+        stream_generation: Option<u64>,
+        started: bool,
+    },
     ClipboardText {
         text: String,
     },
@@ -553,6 +571,36 @@ pub enum RemoteDesktopHelperEvent {
 impl fmt::Debug for RemoteDesktopHelperEvent {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::AudioData {
+                channel_id,
+                stream_generation,
+                sequence,
+                timestamp_ms,
+                channels,
+                sample_rate_hz,
+                discontinuity,
+                pcm_s16le,
+            } => formatter
+                .debug_struct("AudioData")
+                .field("channel_id", channel_id)
+                .field("stream_generation", stream_generation)
+                .field("sequence", sequence)
+                .field("timestamp_ms", timestamp_ms)
+                .field("channels", channels)
+                .field("sample_rate_hz", sample_rate_hz)
+                .field("discontinuity", discontinuity)
+                .field("pcm_s16le", &format_args!("<{} bytes>", pcm_s16le.len()))
+                .finish(),
+            Self::AudioState {
+                channel_id,
+                stream_generation,
+                started,
+            } => formatter
+                .debug_struct("AudioState")
+                .field("channel_id", channel_id)
+                .field("stream_generation", stream_generation)
+                .field("started", started)
+                .finish(),
             Self::Status { status, message } => formatter
                 .debug_struct("Status")
                 .field("status", status)
