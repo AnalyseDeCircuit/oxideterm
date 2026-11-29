@@ -10,6 +10,7 @@ failure event instead of hanging.
 
 import json
 import subprocess
+import threading
 import sys
 import tempfile
 import time
@@ -52,7 +53,20 @@ def main():
     events = []
     deadline = time.time() + 45
     sent = False
-    while time.time() < deadline:
+
+    # The frame payload is binary and interleaved with the framed lines, so the
+    # protocol has to be read sequentially. A watchdog kills the bridge when the
+    # transfer stalls, which turns the block into a readable timeout instead.
+    def stall():
+        if process.poll() is None:
+            events.append("timeout")
+            process.kill()
+
+    watchdog = threading.Timer(45, stall)
+    watchdog.daemon = True
+    watchdog.start()
+
+    while True:
         line = process.stdout.readline()
         if not line:
             break
@@ -75,6 +89,8 @@ def main():
         if kind in ("fileTransferCompleted", "fileTransferFailed", "vncFileTransferFailed"):
             events.append(json.dumps(header))
             break
+
+    watchdog.cancel()
 
     process.stdin.close()
     print(json.dumps({"events": events}, indent=2))
