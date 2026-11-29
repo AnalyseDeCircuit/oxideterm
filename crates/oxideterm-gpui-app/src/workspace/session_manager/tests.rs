@@ -775,3 +775,87 @@ fn sftp_dialog_below_the_session_manager_is_visible_and_owns_escape(cx: &mut Tes
         })
         .unwrap();
 }
+
+#[gpui::test]
+fn cloud_sync_enable_sensitive_confirm_renders_and_enables_scope(cx: &mut TestAppContext) {
+    use crate::workspace::cloud_sync::CloudSyncConfirm;
+    use oxideterm_cloud_sync::BackendType;
+    use oxideterm_gpui_cloud_sync::{CloudSyncSelectAction, CloudSyncTab};
+    use oxideterm_gpui_ui::motion::ExitPhase;
+
+    let Some(fixture_dir) =
+        isolated_workspace_fixture(cx, "OXIDETERM_CLOUD_SYNC_CONFIRM_RENDER_TEST_DIR")
+    else {
+        return;
+    };
+    let (workspace, cx) = workspace_with_console_profiles(cx, &fixture_dir);
+    let window_handle = cx.windows()[0];
+    window_handle
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_cloud_sync_tab(window, cx);
+                workspace.cloud_sync.update(cx, |sync, cx| {
+                    sync.view.set_active_tab(CloudSyncTab::Configure);
+                    sync.apply_select_action(
+                        CloudSyncSelectAction::Backend(BackendType::GithubGist),
+                        cx,
+                    );
+                    sync.view.confirm = Some(CloudSyncConfirm::EnableSensitiveSync);
+                    sync.view.confirm_presence.reopen();
+                    sync.view.confirm_focused_action = None;
+                    cx.notify();
+                });
+            });
+        })
+        .unwrap();
+
+    // Drawing the main window renders CloudSyncConfirmPortal, whose frame
+    // builder queries selectable-text/IME state while GPUI holds the portal
+    // render lease.
+    window_handle
+        .update(cx, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+
+    workspace.read_with(cx, |workspace, cx| {
+        assert_eq!(
+            workspace.active_window_modal_owner(cx),
+            Some(
+                crate::workspace::root::modal_owner::ActiveWindowModalOwner::CloudSync {
+                    phase: ExitPhase::Visible,
+                }
+            )
+        );
+    });
+
+    window_handle
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                for key in ["tab", "tab", "enter"] {
+                    let event = KeyDownEvent {
+                        keystroke: gpui::Keystroke::parse(key).unwrap(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    };
+                    assert!(workspace.capture_active_window_modal_key(&event, window, cx));
+                }
+            });
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+
+    workspace.read_with(cx, |workspace, cx| {
+        assert_eq!(
+            workspace
+                .cloud_sync
+                .read(cx)
+                .controller
+                .store
+                .state()
+                .sync_scope
+                .sync_sensitive_credentials,
+            Some(true)
+        );
+    });
+}
