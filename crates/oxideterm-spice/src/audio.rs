@@ -305,3 +305,56 @@ fn apply_channel_volume(bytes: &mut [u8], channels: usize, muted: bool, volumes:
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::apply_channel_volume;
+
+    fn stereo_frame(left: i16, right: i16) -> [u8; 4] {
+        let mut frame = [0u8; 4];
+        frame[..2].copy_from_slice(&left.to_le_bytes());
+        frame[2..].copy_from_slice(&right.to_le_bytes());
+        frame
+    }
+
+    #[test]
+    fn mute_silences_every_sample() {
+        let mut bytes = stereo_frame(10_000, -10_000);
+        apply_channel_volume(&mut bytes, 2, true, &[u16::MAX, u16::MAX]);
+        assert_eq!(bytes, [0u8; 4]);
+    }
+
+    #[test]
+    fn half_volume_halves_each_channel_independently() {
+        let mut bytes = stereo_frame(20_000, 10_000);
+        apply_channel_volume(&mut bytes, 2, false, &[u16::MAX / 2, u16::MAX / 4]);
+        // 20000 * (65535 / 2) / 65535 truncates to 9999, not 10000.
+        assert_eq!(i16::from_le_bytes([bytes[0], bytes[1]]), 9_999);
+        assert_eq!(i16::from_le_bytes([bytes[2], bytes[3]]), 2_499);
+    }
+
+    #[test]
+    fn missing_volume_entries_leave_samples_untouched() {
+        let mut bytes = stereo_frame(12_345, -12_345);
+        apply_channel_volume(&mut bytes, 2, false, &[u16::MAX]);
+        assert_eq!(i16::from_le_bytes([bytes[0], bytes[1]]), 12_345);
+        assert_eq!(i16::from_le_bytes([bytes[2], bytes[3]]), -12_345);
+    }
+
+    #[test]
+    fn empty_volume_list_is_a_no_op() {
+        let mut bytes = stereo_frame(4_242, 4_242);
+        apply_channel_volume(&mut bytes, 2, false, &[]);
+        assert_eq!(i16::from_le_bytes([bytes[0], bytes[1]]), 4_242);
+    }
+
+    #[test]
+    fn partial_trailing_frame_is_left_untouched() {
+        let mut bytes = [0u8; 6];
+        bytes[..4].copy_from_slice(&stereo_frame(10_000, 10_000));
+        bytes[4..].copy_from_slice(&500i16.to_le_bytes());
+        apply_channel_volume(&mut bytes, 2, false, &[u16::MAX / 2, u16::MAX / 2]);
+        assert_eq!(i16::from_le_bytes([bytes[0], bytes[1]]), 4_999);
+        assert_eq!(i16::from_le_bytes([bytes[4], bytes[5]]), 500);
+    }
+}
