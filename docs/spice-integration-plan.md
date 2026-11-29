@@ -143,6 +143,8 @@ rg -n "RemoteDesktopHelperRequest::" crates/oxideterm-spice/src/remote_desktop.r
 | USB / 智能卡 / WebDAV 重定向 | ❌ | 协议层面有 capability，代码未实现 |
 
 **下一步**：① 文件上传需一台 `spice-vdagent` 上报 file-xfer 的桌面 guest（最小 xterm 会话不会上报，见 §19 证据）；② 音频播放数据面；③ 剪贴板图片；④ 重定向。
+**音频/重定向的接法（2026-11-29 定稿）**：音频与重定向统一走 bridge 的**单一 stdout 通道**，复用现有二进制分帧（与 `frameBinary` 同一机制），不新开管道、不改上游 IPC。理由：本仓即可完成、不依赖 OxideSpice 发版；若后续出现画面/音频互相挤占，再评估拆通道。落地顺序：音频播放（`PortWrite`/`RecordBegin` 解出 PCM → 中立层 `AudioData` → `oxideterm-pcm-audio`）→ 剪贴板图片（视 `HelperClipboardFormat` 而定）→ USB/智能卡/WebDAV（需授权 UI）。
+
 
 ## 5. 确认 RDP/VNC 回归与正式打包，再将集成合入主线
 
@@ -173,3 +175,4 @@ python scripts/quality/audit_i18n.py                  # 文案完整性
 | guest 环境不可复现（WSL 重启丢 /tmp） | 一键重建脚本 + 版本矩阵写进 runbook |
 | RDP/VNC 因中立层改动回归 | 中立层改动必须附对应单测，并在合入前跑真实 RDP/VNC |
 | 插件分发模型尚未定型 | 先按官方 RDP 插件形态实现，等上游确认后再适配 |
+
