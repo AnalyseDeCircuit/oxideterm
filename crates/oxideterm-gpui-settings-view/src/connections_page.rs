@@ -56,6 +56,7 @@ pub enum ConnectionRequest {
     ProxyCommand(bool),
     OpenSsh,
     CloseSsh,
+    ExportSshConfig,
     SaveDiscovery {
         source: oxideterm_settings::DiscoverySource,
         secrets: Vec<(String, zeroize::Zeroizing<String>)>,
@@ -449,20 +450,43 @@ impl ConnectionPage<'_> {
                     .into_any_element(),
                     cx,
                 ),
-                div()
-                    .flex()
-                    .justify_start()
-                    .child(self.workspace_toolbar_action_button(
-                        self.i18n.t("settings_view.connections.ssh_config.open"),
-                        Some(render_icon(
-                            "lucide/folder-input.svg",
-                            16.0,
-                            rgb(self.tokens.ui.text),
-                        )),
-                        self.connection_import_secondary_button_options(false),
-                        self.press(ConnectionRequest::OpenSsh),
-                    ))
-                    .into_any_element(),
+                {
+                    let has_saved_connections = !self.store.connections().is_empty();
+                    let mut actions = div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(self.workspace_toolbar_action_button(
+                            self.i18n.t("settings_view.connections.ssh_config.open"),
+                            Some(render_icon(
+                                "lucide/folder-input.svg",
+                                16.0,
+                                rgb(self.tokens.ui.text),
+                            )),
+                            self.connection_import_secondary_button_options(false),
+                            self.press(ConnectionRequest::OpenSsh),
+                        ))
+                        .child(self.workspace_toolbar_action_button(
+                            self.i18n.t("settings_view.connections.ssh_config.export"),
+                            Some(render_icon(
+                                "lucide/download.svg",
+                                16.0,
+                                rgb(self.tokens.ui.text),
+                            )),
+                            self.connection_import_secondary_button_options(!has_saved_connections),
+                            self.press(ConnectionRequest::ExportSshConfig),
+                        ));
+                    if let Some(status) = self.state.read(cx).ssh_config_export_status() {
+                        actions = div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(actions)
+                            .child(self.connection_status_row(status.to_owned()));
+                    }
+                    actions.into_any_element()
+                },
             ]),
         )
     }

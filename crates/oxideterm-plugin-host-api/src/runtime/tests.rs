@@ -1606,3 +1606,49 @@ async fn windows_process_batch_entry_completes_activation_handshake() {
     );
     fs::remove_dir_all(plugin_dir).unwrap();
 }
+
+#[tokio::test]
+async fn process_spawn_retries_transient_etxtbsy_only() {
+    let mut busy_attempts = 0usize;
+    let recovered = super::process::retry_on_executable_file_busy(|| {
+        busy_attempts += 1;
+        if busy_attempts < 3 {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::ExecutableFileBusy,
+                "Text file busy",
+            ))
+        } else {
+            Ok("spawned")
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(recovered, "spawned");
+    assert_eq!(busy_attempts, 3);
+
+    let mut non_retryable_attempts = 0usize;
+    let error = super::process::retry_on_executable_file_busy::<()>(|| {
+        non_retryable_attempts += 1;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "permission denied",
+        ))
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    assert_eq!(non_retryable_attempts, 1);
+
+    let mut exhausted_attempts = 0usize;
+    let exhausted = super::process::retry_on_executable_file_busy::<()>(|| {
+        exhausted_attempts += 1;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::ExecutableFileBusy,
+            "Text file busy",
+        ))
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(exhausted.kind(), std::io::ErrorKind::ExecutableFileBusy);
+    assert_eq!(exhausted_attempts, 6);
+}

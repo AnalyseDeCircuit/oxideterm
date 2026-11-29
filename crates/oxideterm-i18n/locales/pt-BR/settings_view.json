@@ -1122,7 +1122,12 @@
         "batch_import_skipped": "{{count}} host(s) ignorado(s) (já existente(s))",
         "already_imported": "Já importado",
         "open": "Gerenciar importações",
-        "close": "Fechar"
+        "close": "Fechar",
+        "export": "Exportar SSH Config",
+        "export_success": "{count} host(s) SSH exportado(s) para {path} (sem senhas).",
+        "export_managed_keys_note": "{count} host(s) usam chaves gerenciadas (não exportadas)",
+        "export_proxy_commands_note": "{count} entrada(s) ProxyCommand omitida(s)",
+        "export_failed": "Falha ao exportar SSH Config: {error}"
       },
       "importers": {
         "title": "Importar de outros clientes",

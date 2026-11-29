@@ -1122,7 +1122,12 @@
         "batch_import_skipped": "跳過 {{count}} 個主機（已存在）",
         "already_imported": "已導入",
         "open": "管理匯入",
-        "close": "關閉"
+        "close": "關閉",
+        "export": "匯出 SSH Config",
+        "export_success": "已匯出 {count} 個 SSH 主機到 {path}（不含密碼）。",
+        "export_managed_keys_note": "{count} 個主機使用受管金鑰（未匯出私鑰）",
+        "export_proxy_commands_note": "已省略 {count} 筆 ProxyCommand",
+        "export_failed": "匯出 SSH Config 失敗：{error}"
       },
       "importers": {
         "title": "從其他客戶端匯入",

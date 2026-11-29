@@ -26,6 +26,10 @@ impl SettingsWorkspaceEntity {
         }
     }
 
+    pub fn ssh_config_export_status(&self) -> Option<&str> {
+        self.ssh_config_export_status.as_deref()
+    }
+
     pub fn ssh_config_import_dialog_open(&self) -> bool {
         self.ssh_config_import_dialog_open
     }

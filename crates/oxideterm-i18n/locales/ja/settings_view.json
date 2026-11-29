@@ -1122,7 +1122,12 @@
         "batch_import_skipped": "{{count}} 件のホストをスキップしました（既存）",
         "already_imported": "インポート済み",
         "open": "インポートを管理",
-        "close": "閉じる"
+        "close": "閉じる",
+        "export": "SSH Config をエクスポート",
+        "export_success": "{count} 件の SSH ホストを {path} にエクスポートしました（パスワードなし）。",
+        "export_managed_keys_note": "{count} 件のホストは管理鍵を使用（未エクスポート）",
+        "export_proxy_commands_note": "{count} 件の ProxyCommand を省略",
+        "export_failed": "SSH Config のエクスポートに失敗しました: {error}"
       },
       "importers": {
         "title": "他のクライアントからインポート",

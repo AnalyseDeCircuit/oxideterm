@@ -6,6 +6,7 @@ mod keychain;
 pub mod oxide_file;
 mod secret;
 mod ssh_config;
+mod ssh_config_export;
 mod ssh_config_sync;
 mod ssh_keys;
 mod ssh_paths;
@@ -42,6 +43,10 @@ pub use ssh_config::{
     canonical_ssh_config_alias, default_ssh_config_path, import_ssh_config_alias,
     is_literal_ssh_config_alias_query, list_ssh_config_hosts, list_ssh_config_hosts_from_path,
     resolve_proxy_command, resolve_ssh_config_alias,
+};
+pub use ssh_config_export::{
+    DEFAULT_SSH_CONFIG_EXPORT_FILENAME, SshConfigExport, SshConfigExportSummary,
+    export_connections_to_ssh_config, write_connections_to_ssh_config_file,
 };
 pub use ssh_config_sync::{
     SshConfigSyncOutcome, SshConfigSyncService, sync_ssh_config_path_into_store,

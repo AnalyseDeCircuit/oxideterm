@@ -146,7 +146,27 @@ fn parses_connections_export_format() {
         panic!("expected connections export command");
     };
     assert_eq!(args.format, ConnectionsExportFormat::RawSafe);
+    assert_eq!(args.output, None);
     assert!(args.json);
+
+    let ssh_config_cli = Cli::parse_from([
+        "oxideterm",
+        "connections",
+        "export",
+        "--format",
+        "ssh-config",
+        "-o",
+        "./oxideterm_ssh_config",
+    ]);
+    let Command::Connections(ConnectionsCommand {
+        action: ConnectionsAction::Export(ssh_args),
+    }) = ssh_config_cli.command
+    else {
+        panic!("expected connections export command");
+    };
+    assert_eq!(ssh_args.format, ConnectionsExportFormat::SshConfig);
+    assert_eq!(ssh_args.output.as_deref(), Some("./oxideterm_ssh_config"));
+    assert!(!ssh_args.json);
 }
 
 #[test]

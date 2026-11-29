@@ -1122,7 +1122,12 @@
         "batch_import_skipped": "Đã bỏ qua {{count}} máy chủ (đã tồn tại)",
         "already_imported": "Đã nhập",
         "open": "Quản lý nhập",
-        "close": "Đóng"
+        "close": "Đóng",
+        "export": "Xuất SSH Config",
+        "export_success": "Đã xuất {count} máy chủ SSH tới {path} (không kèm mật khẩu).",
+        "export_managed_keys_note": "{count} máy chủ dùng khóa được quản lý (không xuất)",
+        "export_proxy_commands_note": "Đã bỏ qua {count} mục ProxyCommand",
+        "export_failed": "Xuất SSH Config thất bại: {error}"
       },
       "importers": {
         "title": "Nhập từ client khác",

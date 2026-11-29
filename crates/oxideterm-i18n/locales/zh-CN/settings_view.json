@@ -1122,7 +1122,12 @@
         "batch_import_skipped": "跳过 {{count}} 个主机（已存在）",
         "already_imported": "已导入",
         "open": "管理导入",
-        "close": "关闭"
+        "close": "关闭",
+        "export": "导出 SSH Config",
+        "export_success": "已导出 {count} 个 SSH 主机到 {path}（不含密码）。",
+        "export_managed_keys_note": "{count} 个主机使用托管密钥（未导出私钥）",
+        "export_proxy_commands_note": "已省略 {count} 条 ProxyCommand",
+        "export_failed": "导出 SSH Config 失败：{error}"
       },
       "importers": {
         "title": "从其他客户端导入",

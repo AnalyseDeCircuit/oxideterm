@@ -3,11 +3,12 @@
 
 use oxideterm_connections::{
     ConnectionInfo, ConnectionStore, SavedConnectionsConflictStrategy,
-    SavedConnectionsSyncSnapshot, validate_group_name,
+    SavedConnectionsSyncSnapshot, SshConfigExportSummary, export_connections_to_ssh_config,
+    validate_group_name, write_connections_to_ssh_config_file,
 };
 use serde::Serialize;
 use serde_json::Value;
-use std::fs;
+use std::{fs, path::Path};
 
 use crate::{
     args::{
@@ -630,15 +631,52 @@ fn show_connection(args: ConnectionShowArgs) -> CliResult<()> {
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SshConfigConnectionsExportResponse {
+    path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_path: Option<String>,
+    format: &'static str,
+    #[serde(flatten)]
+    summary: SshConfigExportSummary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<String>,
+}
+
 fn export_connections(args: ConnectionsExportArgs) -> CliResult<()> {
     let store = load_connection_store(args.json)?;
-    if args.format == ConnectionsExportFormat::RawSafe {
-        return export_raw_safe_connections(args, &store);
+    match args.format {
+        ConnectionsExportFormat::RawSafe => return export_raw_safe_connections(args, &store),
+        ConnectionsExportFormat::SshConfig => return export_ssh_config_connections(args, &store),
+        ConnectionsExportFormat::Sync => {}
     }
     // Sync export mirrors cloud-sync payload shape and omits credential material.
     let snapshot = store
         .export_saved_connections_snapshot()
         .map_err(|error| runtime_error(error, args.json))?;
+    if let Some(output_path) = args.output {
+        let pretty = serde_json::to_string_pretty(&snapshot)
+            .map_err(|error| CliError::new("serialization_failed", error.to_string(), args.json))?;
+        write_export_file(&output_path, &pretty, args.json)?;
+        return match output::format_from_flag(args.json) {
+            OutputFormat::Json => output::write_json(&serde_json::json!({
+                "path": store.path().display().to_string(),
+                "outputPath": output_path,
+                "format": "sync",
+                "revision": snapshot.revision,
+                "exportedAt": snapshot.exported_at,
+                "count": snapshot.records.len(),
+            })),
+            OutputFormat::Text => {
+                output::write_text(format!(
+                    "Exported {} connection record(s) to {output_path}.",
+                    snapshot.records.len()
+                ));
+                Ok(())
+            }
+        };
+    }
     match output::format_from_flag(args.json) {
         OutputFormat::Json => output::write_json(&serde_json::json!({
             "path": store.path().display().to_string(),
@@ -655,6 +693,95 @@ fn export_connections(args: ConnectionsExportArgs) -> CliResult<()> {
             Ok(())
         }
     }
+}
+
+fn export_ssh_config_connections(
+    args: ConnectionsExportArgs,
+    store: &ConnectionStore,
+) -> CliResult<()> {
+    let response = build_ssh_config_export_response(store, args.output.as_deref(), args.json)?;
+    match output::format_from_flag(args.json) {
+        OutputFormat::Json => output::write_json(&response),
+        OutputFormat::Text => {
+            if let Some(output_path) = &response.output_path {
+                output::write_text(format_ssh_config_export_file_text(
+                    output_path,
+                    &response.summary,
+                ));
+            } else if let Some(content) = &response.content {
+                print!("{content}");
+            }
+            Ok(())
+        }
+    }
+}
+
+fn build_ssh_config_export_response(
+    store: &ConnectionStore,
+    output_path: Option<&str>,
+    json: bool,
+) -> CliResult<SshConfigConnectionsExportResponse> {
+    if let Some(output_path) = output_path {
+        let summary =
+            write_connections_to_ssh_config_file(Path::new(output_path), store.connections())
+                .map_err(|error| runtime_error(error, json))?;
+        return Ok(SshConfigConnectionsExportResponse {
+            path: store.path().display().to_string(),
+            output_path: Some(output_path.to_owned()),
+            format: "ssh-config",
+            summary,
+            content: None,
+        });
+    }
+    let exported = export_connections_to_ssh_config(store.connections());
+    Ok(SshConfigConnectionsExportResponse {
+        path: store.path().display().to_string(),
+        output_path: None,
+        format: "ssh-config",
+        summary: exported.summary,
+        content: Some(exported.content),
+    })
+}
+
+fn format_ssh_config_export_file_text(
+    output_path: &str,
+    summary: &SshConfigExportSummary,
+) -> String {
+    let mut parts = vec![format!(
+        "Exported {} SSH host(s) to {output_path} (without passwords).",
+        summary.exported_hosts
+    )];
+    if summary.managed_key_hosts > 0 {
+        parts.push(format!(
+            "{} host(s) use managed keys (not exported)",
+            summary.managed_key_hosts
+        ));
+    }
+    if summary.omitted_proxy_commands > 0 {
+        parts.push(format!(
+            "{} ProxyCommand entry/entries omitted",
+            summary.omitted_proxy_commands
+        ));
+    }
+    if summary.skipped_invalid > 0 {
+        parts.push(format!(
+            "{} connection(s) skipped (invalid host or port)",
+            summary.skipped_invalid
+        ));
+    }
+    parts.join(" · ")
+}
+
+fn write_export_file(output_path: &str, contents: &str, json: bool) -> CliResult<()> {
+    let path = Path::new(output_path);
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|error| CliError::new("write_failed", error.to_string(), json))?;
+    }
+    fs::write(path, contents)
+        .map_err(|error| CliError::new("write_failed", error.to_string(), json))
 }
 
 fn diff_connections_snapshot(args: crate::args::ConnectionsDiffArgs) -> CliResult<i32> {
@@ -689,6 +816,26 @@ fn export_raw_safe_connections(
         groups: store.groups().to_vec(),
         connections: store.connection_infos(),
     };
+    if let Some(output_path) = args.output {
+        let pretty = serde_json::to_string_pretty(&response)
+            .map_err(|error| CliError::new("serialization_failed", error.to_string(), args.json))?;
+        write_export_file(&output_path, &pretty, args.json)?;
+        return match output::format_from_flag(args.json) {
+            OutputFormat::Json => output::write_json(&serde_json::json!({
+                "path": response.path,
+                "outputPath": output_path,
+                "format": response.format,
+                "count": response.count,
+            })),
+            OutputFormat::Text => {
+                output::write_text(format!(
+                    "Exported {} connection(s) to {output_path}.",
+                    response.count
+                ));
+                Ok(())
+            }
+        };
+    }
     match output::format_from_flag(args.json) {
         OutputFormat::Json => output::write_json(&response),
         OutputFormat::Text => {

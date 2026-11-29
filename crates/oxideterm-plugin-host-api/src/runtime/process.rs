@@ -8,6 +8,7 @@ use super::*;
 use tokio::sync::{Notify, mpsc};
 
 const PROCESS_OUTPUT_QUEUE_CAPACITY: usize = 32;
+const EXECUTABLE_BUSY_RETRY_DELAYS_MS: [u64; 5] = [5, 10, 20, 40, 80];
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -17,6 +18,27 @@ fn build_process_command(executable: &Path) -> Result<tokio::process::Command, P
     let executable = oxideterm_local_command::windows_batch_launch_path(executable)
         .map_err(|error| PluginError::runtime("process_spawn_failed", error.to_string()))?;
     Ok(tokio::process::Command::new(executable.as_os_str()))
+}
+
+pub(super) async fn retry_on_executable_file_busy<T>(
+    mut spawn: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let mut retries = EXECUTABLE_BUSY_RETRY_DELAYS_MS.into_iter();
+    loop {
+        match spawn() {
+            Ok(value) => return Ok(value),
+            // On Linux, a concurrent fork() in another thread can temporarily inherit
+            // a just-closed write fd for a newly unpacked or written executable,
+            // causing execve() to fail transiently with ETXTBSY until the child execs.
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                let Some(delay_ms) = retries.next() else {
+                    return Err(error);
+                };
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 pub struct NativeProcessPluginRuntime {
@@ -132,12 +154,14 @@ impl NativeProcessPluginRuntime {
                 // process-backed plugins; stdio remains captured via pipes.
                 command.creation_flags(CREATE_NO_WINDOW);
             }
-            let mut child = command.spawn().map_err(|error| {
-                PluginError::runtime(
-                    "process_spawn_failed",
-                    format!("Cannot start native plugin process: {error}"),
-                )
-            })?;
+            let mut child = retry_on_executable_file_busy(|| command.spawn())
+                .await
+                .map_err(|error| {
+                    PluginError::runtime(
+                        "process_spawn_failed",
+                        format!("Cannot start native plugin process: {error}"),
+                    )
+                })?;
             let stdin = child.stdin.take().ok_or_else(|| {
                 PluginError::runtime(
                     "process_stdin_unavailable",

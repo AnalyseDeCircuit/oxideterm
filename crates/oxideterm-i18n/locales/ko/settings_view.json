@@ -1122,7 +1122,12 @@
         "batch_import_skipped": "{{count}}개의 호스트를 건너뛰었습니다 (이미 존재)",
         "already_imported": "이미 가져옴",
         "open": "가져오기 관리",
-        "close": "닫기"
+        "close": "닫기",
+        "export": "SSH Config 내보내기",
+        "export_success": "{count}개의 SSH 호스트를 {path}(으)로 내보냈습니다(비밀번호 제외).",
+        "export_managed_keys_note": "{count}개 호스트는 관리 키 사용(내보내지 않음)",
+        "export_proxy_commands_note": "ProxyCommand {count}개 생략됨",
+        "export_failed": "SSH Config 내보내기 실패: {error}"
       },
       "importers": {
         "title": "다른 클라이언트에서 가져오기",
