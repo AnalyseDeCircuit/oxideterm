@@ -14,6 +14,7 @@ mod command_palette;
 mod connection_monitor;
 mod delivery;
 mod detached_tab_window;
+mod discovery;
 mod file_manager;
 mod forwards;
 mod graphics;
@@ -73,7 +74,7 @@ mod tabs;
 mod terminal_archive;
 mod terminal_cast;
 mod terminal_command_bar;
-mod terminal_command_sender;
+use oxideterm_gpui_command_sender as terminal_command_sender;
 mod terminal_context_actions;
 mod terminal_cwd;
 mod terminal_entity;
@@ -333,14 +334,6 @@ use oxideterm_gpui_shell::tabs::{
     strip::{MeasuredTabStrip, ShellTabRequest},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct TabContextMenu {
-    tab_id: TabId,
-    x: f32,
-    y: f32,
-    merge_submenu: Option<SplitDirection>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct TabRenameDialog {
     // The dialog edits display metadata for one canonical terminal tab only.
@@ -424,7 +417,7 @@ pub(super) struct ThemeTransitionState {
 pub(crate) struct WorkspaceApp {
     focus_handle: FocusHandle,
     main_window_tabs: Entity<MeasuredTabStrip>,
-    tab_context_menu: Option<TabContextMenu>,
+    tab_context_menu: Option<(TabId, Entity<oxideterm_gpui_shell::tabs::menu::TabMenu>)>,
     tab_rename_dialog: Option<TabRenameDialog>,
     detached_tab_return_drag: Option<DetachedTabReturnDrag>,
     detached_tab_return_handoff: Option<DetachedTabReturnHandoff>,
@@ -650,6 +643,9 @@ pub(crate) struct WorkspaceApp {
     connection_store: ConnectionStore,
     // The connection-layer worker owns SSH config parsing and persistence.
     ssh_config_sync_service: Option<SshConfigSyncService>,
+    pending_discovery_opens: HashMap<discovery::DiscoveryOpenKey, discovery::PendingDiscoveryOpen>,
+    discovery: Arc<oxideterm_discovery::DiscoveryService>,
+    _discovery_updates: Task<()>,
     _session_manager_subscription: Subscription,
     remote_desktop: Entity<remote_desktop::RemoteDesktopWorkspaceEntity>,
     local_shells: Vec<ShellInfo>,
@@ -760,9 +756,10 @@ impl WorkspaceApp {
 
 use oxideterm_terminal::command_completion::TerminalCommandSuggestion;
 
-#[derive(Clone)]
 struct DetachedLocalTerminalSession {
     history: SharedTerminalCommandHistory,
+    instance: Option<local_sessions::LocalTerminalInstance>,
+    discovery_pane: Option<(Entity<TerminalPane>, Subscription)>,
     session_id: TerminalSessionId,
     title: String,
     session: SharedTerminalSession,

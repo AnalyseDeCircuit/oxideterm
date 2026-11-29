@@ -42,6 +42,7 @@ pub enum ConnectionsWindowRequest {
         intent: SshConnectionIntent,
     },
     PreflightFailed {
+        discovery: bool,
         intent: SshConnectionIntent,
         message: String,
         inline: bool,
@@ -407,6 +408,11 @@ impl ConnectionsViews {
     pub fn refresh_ble_adapters(&self, cx: &mut App) {
         self.form_body
             .update(cx, |view, cx| view.refresh_ble_adapters(cx));
+    }
+
+    pub fn refresh_container_engines(&self, cx: &mut App) {
+        self.form_body
+            .update(cx, |view, cx| view.refresh_container_engines(true, cx));
     }
 
     pub fn finish_jump_form(&self, commit: bool, tokens: &ThemeTokens, cx: &mut App) {

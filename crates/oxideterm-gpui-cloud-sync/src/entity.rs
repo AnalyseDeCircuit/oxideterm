@@ -613,6 +613,13 @@ impl CloudSyncWorkspaceEntity {
         true
     }
 
+    pub fn confirm_phase(&self) -> Option<oxideterm_gpui_ui::motion::ExitPhase> {
+        self.view
+            .confirm
+            .as_ref()
+            .map(|_| self.view.confirm_presence.phase())
+    }
+
     pub fn schedule_confirm_exit(
         &mut self,
         presence_generation: u64,

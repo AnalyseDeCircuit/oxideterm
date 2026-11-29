@@ -635,6 +635,9 @@ impl WorkspaceApp {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.node_allows_session_tools(&node_id) {
+            return;
+        }
         let initial_path = self.active_ssh_terminal_cwd_path_for_node(&node_id, cx);
         if self.ide_workspace.read(cx).tab_for_node(&node_id).is_some() {
             self.open_ide_folder_picker_tab_with_initial_path(
@@ -739,6 +742,9 @@ impl WorkspaceApp {
         access: Option<oxideterm_ide_fs::RemoteAccess>,
         cx: &mut Context<Self>,
     ) {
+        if !self.node_allows_session_tools(&node_id) {
+            return;
+        }
         let node_title = self
             .ssh_nodes
             .get(&node_id)
@@ -769,17 +775,7 @@ impl WorkspaceApp {
             let runtime_settings = self.ide_runtime_settings();
             let initial_path = initial_path_override.unwrap_or_else(|| "/".to_string());
 
-            self.insert_tab(
-                Tab {
-                    id: tab_id,
-                    kind: TabKind::Ide,
-                    title,
-                    title_source: TabTitleSource::Static,
-                    root_pane: None,
-                    active_pane_id: None,
-                },
-                cx,
-            );
+            // Tab insertion selects it immediately and delivers its first mount to the surface.
             self.ide_workspace.update(cx, |workspace, cx| {
                 workspace.create_folder_picker_surface(
                     tab_id,
@@ -792,6 +788,17 @@ impl WorkspaceApp {
                     cx,
                 );
             });
+            self.insert_tab(
+                Tab {
+                    id: tab_id,
+                    kind: TabKind::Ide,
+                    title,
+                    title_source: TabTitleSource::Static,
+                    root_pane: None,
+                    active_pane_id: None,
+                },
+                cx,
+            );
             tab_id
         };
 

@@ -671,7 +671,11 @@ impl WorkspaceApp {
             | SettingsInput::ManagedKeyPastePrivateKey
             | SettingsInput::ManagedKeyPastePassphrase
             | SettingsInput::ManagedKeyRenameName
-            | SettingsInput::ConnectionImportTargetGroup => String::new(),
+            | SettingsInput::DiscoverySecret(_)
+            | SettingsInput::DiscoveryField(_)
+            | SettingsInput::DiscoveryMultiline(_)
+            | SettingsInput::ConnectionImportTargetGroup
+            | SettingsInput::ConnectionImportMasterPassword => String::new(),
             SettingsInput::LocalPrivilegeLabel
             | SettingsInput::TotpName
             | SettingsInput::TotpSecret

@@ -2,7 +2,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU8, AtomicUsize, Ordering},
         Arc, Mutex, Weak,
     },
     task::{Context, Poll, Waker},
@@ -141,6 +141,7 @@ pub(crate) struct RequestEntry {
 pub(crate) struct PendingRequest {
     request_key: RequestKey,
     response: oneshot::Receiver<SftpResult<Packet>>,
+    written: Option<oneshot::Receiver<()>>,
     lifecycle: Arc<RequestLifecycle>,
     requests: Weak<SharedRequests>,
     completed: bool,
@@ -151,17 +152,23 @@ impl PendingRequest {
     fn new(
         request_key: RequestKey,
         response: oneshot::Receiver<SftpResult<Packet>>,
+        written: oneshot::Receiver<()>,
         lifecycle: Arc<RequestLifecycle>,
         requests: &Arc<SharedRequests>,
     ) -> Self {
         Self {
             request_key,
             response,
+            written: Some(written),
             lifecycle,
             requests: Arc::downgrade(requests),
             completed: false,
             cancel_on_drop: true,
         }
+    }
+
+    pub(crate) fn take_written_receiver(&mut self) -> Option<oneshot::Receiver<()>> {
+        self.written.take()
     }
 
     /// Leaves a best-effort request owned by the live session after the local
@@ -180,6 +187,7 @@ impl PendingRequest {
         Self {
             request_key: Some(u32::MAX),
             response,
+            written: None,
             lifecycle: Arc::new(RequestLifecycle::queued()),
             requests: Weak::new(),
             completed: false,
@@ -265,6 +273,7 @@ impl CapacityWaiters {
 struct OutboundFrame {
     request_key: RequestKey,
     bytes: Bytes,
+    written: oneshot::Sender<()>,
     lifecycle: Arc<RequestLifecycle>,
     // A cancelled queued request releases its registration immediately, but
     // the frame keeps this shared permit until the writer skips and drops it.
@@ -295,6 +304,7 @@ pub(crate) struct SessionTransport {
     capacity_waiters: Arc<CapacityWaiters>,
     cancellation: CancellationToken,
     requests: Arc<SharedRequests>,
+    written_packets: Arc<AtomicUsize>,
     max_inflight_bytes: usize,
 }
 
@@ -313,8 +323,13 @@ impl SessionTransport {
             capacity_waiters,
             cancellation,
             requests,
+            written_packets: Arc::new(AtomicUsize::new(0)),
             max_inflight_bytes,
         }
+    }
+
+    pub(crate) fn written_packet_count(&self) -> usize {
+        self.written_packets.load(Ordering::Relaxed)
     }
 
     fn frame_permits(&self, frame_len: usize) -> SftpResult<u32> {
@@ -377,9 +392,15 @@ impl SessionTransport {
         &self,
         request_key: RequestKey,
         permit: OwnedSemaphorePermit,
-    ) -> SftpResult<(PendingRequest, Arc<RequestLifecycle>, Arc<InflightPermit>)> {
+    ) -> SftpResult<(
+        PendingRequest,
+        oneshot::Sender<()>,
+        Arc<RequestLifecycle>,
+        Arc<InflightPermit>,
+    )> {
         let lifecycle = Arc::new(RequestLifecycle::queued());
         let (response, receiver) = oneshot::channel();
+        let (written_tx, written_rx) = oneshot::channel();
         let inflight_permit = Arc::new(InflightPermit {
             permit: Some(permit),
             capacity_waiters: self.capacity_waiters.clone(),
@@ -400,7 +421,14 @@ impl SessionTransport {
             }
         }
         Ok((
-            PendingRequest::new(request_key, receiver, lifecycle.clone(), &self.requests),
+            PendingRequest::new(
+                request_key,
+                receiver,
+                written_rx,
+                lifecycle.clone(),
+                &self.requests,
+            ),
+            written_tx,
             lifecycle,
             inflight_permit,
         ))
@@ -433,11 +461,12 @@ impl SessionTransport {
                 "encoded frame length changed after byte reservation".to_owned(),
             ));
         }
-        let (pending, lifecycle, inflight_permit) =
+        let (pending, written, lifecycle, inflight_permit) =
             self.register_request(request_key, reservation.permit)?;
         let frame = OutboundFrame {
             request_key,
             bytes,
+            written,
             lifecycle: lifecycle.clone(),
             _inflight_permit: inflight_permit,
         };
@@ -477,11 +506,12 @@ impl SessionTransport {
             )
             .into());
         }
-        let (pending, lifecycle, inflight_permit) =
+        let (pending, written, lifecycle, inflight_permit) =
             self.register_request(request_key, reservation.permit)?;
         let frame = OutboundFrame {
             request_key,
             bytes,
+            written,
             lifecycle: lifecycle.clone(),
             _inflight_permit: inflight_permit,
         };
@@ -619,7 +649,7 @@ where
                 },
             };
 
-            let write_result = select! {
+            let write_result: io::Result<bool> = select! {
                 biased;
                 _ = write_transport.cancellation.cancelled() => break,
                 result = async {
@@ -627,14 +657,24 @@ where
                     // writer. If cancellation wins before this branch is polled,
                     // the request remains queued and has no remote side effect.
                     if !frame.lifecycle.mark_sent() {
-                        return Ok(());
+                        return Ok(false);
                     }
-                    writer.write_owned(frame.bytes).await
+                    writer.write_owned(frame.bytes).await?;
+                    Ok(true)
                 } => result,
             };
-            if let Err(error) = write_result {
-                warn!("SFTP transport write failed: {error}");
-                break;
+            match write_result {
+                Ok(true) => {
+                    write_transport
+                        .written_packets
+                        .fetch_add(1, Ordering::Relaxed);
+                    let _ = frame.written.send(());
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    warn!("SFTP transport write failed: {error}");
+                    break;
+                }
             }
         }
 

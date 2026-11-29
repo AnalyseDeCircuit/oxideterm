@@ -1,6 +1,8 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, Context, Empty, Entity, IntoElement, KeyDownEvent, ParentElement, Render,
     Subscription, Window, div,
@@ -31,7 +33,7 @@ pub struct CloudSyncConfirmFrame {
 pub struct CloudSyncConfirmPortal {
     sync: Entity<CloudSyncWorkspaceEntity>,
     frame: Box<dyn Fn(&App) -> Option<CloudSyncConfirmFrame>>,
-    dispatch: Box<dyn Fn(ConfirmDialogAction, &mut App)>,
+    dispatch: Rc<dyn Fn(ConfirmDialogAction, &mut App)>,
     phase: Option<ExitPhase>,
     _sync_changed: Subscription,
 }
@@ -43,14 +45,8 @@ impl CloudSyncConfirmPortal {
         dispatch: impl Fn(ConfirmDialogAction, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        fn phase(sync: &CloudSyncWorkspaceEntity) -> Option<ExitPhase> {
-            sync.view
-                .confirm
-                .as_ref()
-                .map(|_| sync.view.confirm_presence.phase())
-        }
         let sync_changed = cx.observe(sync, |portal, sync, cx| {
-            let next = phase(sync.read(cx));
+            let next = sync.read(cx).confirm_phase();
             if portal.phase.is_some() || next.is_some() {
                 portal.phase = next;
                 cx.notify();
@@ -59,14 +55,10 @@ impl CloudSyncConfirmPortal {
         Self {
             sync: sync.clone(),
             frame: Box::new(frame),
-            dispatch: Box::new(dispatch),
-            phase: phase(sync.read(cx)),
+            dispatch: Rc::new(dispatch),
+            phase: sync.read(cx).confirm_phase(),
             _sync_changed: sync_changed,
         }
-    }
-
-    pub fn phase(&self) -> Option<ExitPhase> {
-        self.phase
     }
 
     /// Move footer focus locally and return any activation for window dispatch.
@@ -207,14 +199,20 @@ impl Render for CloudSyncConfirmPortal {
                     .into_any_element(),
             },
             focused_action,
-            cx.listener(|this, _, _, cx| {
-                (this.dispatch)(ConfirmDialogAction::Cancel, cx);
-                cx.stop_propagation();
-            }),
-            cx.listener(|this, _, _, cx| {
-                (this.dispatch)(ConfirmDialogAction::Confirm, cx);
-                cx.stop_propagation();
-            }),
+            {
+                let dispatch = Rc::clone(&self.dispatch);
+                move |_, _, cx| {
+                    dispatch(ConfirmDialogAction::Cancel, cx);
+                    cx.stop_propagation();
+                }
+            },
+            {
+                let dispatch = Rc::clone(&self.dispatch);
+                move |_, _, cx| {
+                    dispatch(ConfirmDialogAction::Confirm, cx);
+                    cx.stop_propagation();
+                }
+            },
         )
     }
 }

@@ -113,6 +113,8 @@ pub fn cloud_sync_error_code(error: &str) -> Option<&str> {
                 Some("secret_access_cancelled")
             } else if lower.starts_with("secret access failed") {
                 Some("secret_access_failed")
+            } else if lower.starts_with("decryption failed") {
+                Some("sync_decryption_failed")
             } else {
                 None
             }

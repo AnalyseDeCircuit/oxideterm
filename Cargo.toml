@@ -2,6 +2,7 @@
 members = [
   "crates/oxideterm-image-decoder",
   "crates/oxideterm-background-media",
+  "crates/oxideterm-docker",
   "crates/oxideterm-gpui-background",
   "crates/fernomade/crypto",
   "crates/fernomade/predict",
@@ -23,6 +24,7 @@ members = [
   "crates/oxideterm-gpui-host-tools",
   "crates/oxideterm-gpui-onboarding",
   "crates/oxideterm-gpui-quick-commands",
+  "crates/oxideterm-gpui-command-sender",
   "crates/oxideterm-gpui-file-manager",
   "crates/oxideterm-gpui-sftp",
   "crates/oxideterm-gpui-remote-desktop",
@@ -51,6 +53,7 @@ members = [
   "crates/oxideterm-gpui-editor",
   "crates/oxideterm-gpui-ide",
   "crates/oxideterm-connections",
+  "crates/oxideterm-discovery",
   "crates/oxideterm-desktop-presence",
   "crates/oxideterm-quick-commands",
   "crates/oxideterm-connection-monitor",
@@ -128,7 +131,7 @@ gpui-pre-linux = { path = "crates/gpui-pre/gpui_linux" }
 gpui-pre-web = { path = "crates/gpui-pre/gpui_web" }
 gpui-pre-wgpu = { path = "crates/gpui-pre/gpui_wgpu" }
 # Keep the SSH protocol fork independent from application lint and test targets.
-russh = { git = "https://github.com/AnalyseDeCircuit/russh", rev = "630bc79d7d759d11354855a7dd5b3e663d14c3ab" }
+russh = { git = "https://github.com/AnalyseDeCircuit/russh", rev = "8daa445111d89e35fda56507e060c450d5347501" }
 russh-sftp = { path = "crates/russh-sftp" }
 vte = { path = "crates/vte" }
 
@@ -136,7 +139,7 @@ vte = { path = "crates/vte" }
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
-version = "2.4.1"
+version = "2.4.2"
 
 [workspace.dependencies]
 accesskit = { version = "0.24.0", features = ["enumn"] }
@@ -241,7 +244,7 @@ rand10 = { package = "rand", version = "0.10" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "socks", "stream", "system-proxy"] }
 rmcp = { version = "3.1.2", default-features = false, features = ["server", "transport-streamable-http-server"] }
 rmp-serde = "1"
-russh = { version = "=0.65.0", features = ["des"] }
+russh = { version = "=0.65.4", features = ["des"] }
 scap = { version = "0.0.8-zed", package = "zed-scap", default-features = false }
 schemars = { version = "1.0", features = ["indexmap2"] }
 semver = { version = "1.0", features = ["serde"] }
@@ -249,7 +252,7 @@ serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["preserve_order", "raw_value"] }
 serde_yaml = "0.9"
 sha2 = "0.10"
-signature = "3.0.0-rc.10"
+signature = "3"
 serialport = "4"
 slotmap = "1.0.6"
 smallvec = { version = "1.6", features = ["union", "const_new"] }

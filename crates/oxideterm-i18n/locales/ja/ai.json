@@ -184,7 +184,9 @@
       "edit_failed": "メッセージの編集に失敗しました：バックエンドの履歴をクリアできませんでした。",
       "delete_failed": "メッセージの削除に失敗しました：バックエンドエラー。",
       "copy": "返答をコピー",
-      "copied": "コピーしました"
+      "copied": "コピーしました",
+      "expand_message": "すべて表示",
+      "collapse_message": "折りたたむ"
     },
     "thinking": {
       "thinking": "考え中...",

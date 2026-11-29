@@ -1,5 +1,8 @@
 use gpui::{App, Context, PathPromptOptions};
-use oxideterm_connections::ConnectionImportSource;
+use oxideterm_connections::{
+    ConnectionImportSource, DEFAULT_SSH_CONFIG_EXPORT_FILENAME, SavedConnection,
+    write_connections_to_ssh_config_file,
+};
 use oxideterm_i18n::I18n;
 use oxideterm_settings::PersistedSettings;
 use oxideterm_settings_model::ThemeTarget;
@@ -32,6 +35,64 @@ pub fn pick_path(
 ) -> impl Future<Output = Option<PathBuf>> + use<> {
     let selection = pick_paths(cx, prompt, directories, false);
     async move { selection.await?.into_iter().next() }
+}
+
+pub fn pick_save_path(
+    cx: &App,
+    directory: PathBuf,
+    suggested_name: &str,
+) -> impl Future<Output = Result<Option<PathBuf>, String>> + use<> {
+    let receiver = cx.prompt_for_new_path(&directory, Some(suggested_name));
+    async move {
+        match receiver.await {
+            Ok(Ok(path)) => Ok(path),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
+fn default_ssh_config_export_directory() -> PathBuf {
+    // Prefer a user-visible directory so users pick a standalone file rather than
+    // colliding with ~/.ssh/config; the backend still blocks ~/.ssh/config explicitly.
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    if let Some(home) = home {
+        let downloads = home.join("Downloads");
+        if downloads.is_dir() {
+            return downloads;
+        }
+        return home;
+    }
+    PathBuf::from(".")
+}
+
+fn format_ssh_config_export_status(
+    i18n: &I18n,
+    path: &Path,
+    summary: &oxideterm_connections::SshConfigExportSummary,
+) -> String {
+    let mut parts = vec![i18n.t_with(
+        "settings_view.connections.ssh_config.export_success",
+        &[
+            ("count", &summary.exported_hosts.to_string()),
+            ("path", &path.display().to_string()),
+        ],
+    )];
+    if summary.managed_key_hosts > 0 {
+        parts.push(i18n.t_with(
+            "settings_view.connections.ssh_config.export_managed_keys_note",
+            &[("count", &summary.managed_key_hosts.to_string())],
+        ));
+    }
+    if summary.omitted_proxy_commands > 0 {
+        parts.push(i18n.t_with(
+            "settings_view.connections.ssh_config.export_proxy_commands_note",
+            &[("count", &summary.omitted_proxy_commands.to_string())],
+        ));
+    }
+    parts.join(" · ")
 }
 
 impl SettingsWorkspaceEntity {
@@ -89,6 +150,52 @@ impl SettingsWorkspaceEntity {
             },
             cx,
         );
+    }
+
+    pub fn export_ssh_config(
+        &mut self,
+        connections: Vec<SavedConnection>,
+        i18n: &I18n,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = pick_save_path(
+            cx,
+            default_ssh_config_export_directory(),
+            DEFAULT_SSH_CONFIG_EXPORT_FILENAME,
+        );
+        let i18n = i18n.clone();
+        self.ssh_config_export_task = Some(cx.spawn(async move |settings, cx| {
+            let status = match selection.await {
+                Ok(None) => None,
+                Err(error) => Some(i18n.t_with(
+                    "settings_view.connections.ssh_config.export_failed",
+                    &[("error", &error)],
+                )),
+                Ok(Some(path)) => {
+                    let write_path = path.clone();
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            write_connections_to_ssh_config_file(&write_path, &connections)
+                        })
+                        .await;
+                    Some(match result {
+                        Ok(summary) => format_ssh_config_export_status(&i18n, &path, &summary),
+                        Err(error) => i18n.t_with(
+                            "settings_view.connections.ssh_config.export_failed",
+                            &[("error", &error.to_string())],
+                        ),
+                    })
+                }
+            };
+            let _ = settings.update(cx, |settings, cx| {
+                settings.ssh_config_export_task = None;
+                if let Some(status) = status {
+                    settings.ssh_config_export_status = Some(status);
+                }
+                cx.notify();
+            });
+        }));
     }
 
     pub fn pick_theme_import(

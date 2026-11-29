@@ -184,7 +184,9 @@
       "edit_failed": "메시지 편집 실패: 백엔드 기록을 지울 수 없습니다.",
       "delete_failed": "메시지 삭제 실패: 백엔드 오류.",
       "copy": "응답 복사",
-      "copied": "복사됨"
+      "copied": "복사됨",
+      "expand_message": "더 보기",
+      "collapse_message": "접기"
     },
     "thinking": {
       "thinking": "생각 중...",

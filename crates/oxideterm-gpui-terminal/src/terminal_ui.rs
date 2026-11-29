@@ -27,7 +27,7 @@ use crate::{
 
 pub(crate) const DEFAULT_COLS: usize = 120;
 pub(crate) const DEFAULT_ROWS: usize = 40;
-pub(crate) const DEFAULT_SCROLLBACK_LINES: usize = 1000;
+pub(crate) const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 pub(crate) const SCROLLBAR_HIT_WIDTH: f32 = 16.0;
 pub(crate) const SCROLLBAR_GAP: f32 = 0.0;
 pub(crate) const SCROLLBAR_HIDE_DELAY: Duration = Duration::from_secs(1);
@@ -407,6 +407,7 @@ impl Default for TerminalAutosuggestLabels {
 #[derive(Clone, Debug)]
 pub struct TerminalCommandSelectionLabels {
     pub actions: String,
+    pub open_link: String,
     pub copy: String,
     pub copy_title: String,
     pub copy_command: String,
@@ -433,6 +434,7 @@ impl Default for TerminalCommandSelectionLabels {
     fn default() -> Self {
         Self {
             actions: "Command selection actions".to_string(),
+            open_link: "Open link".to_string(),
             copy: "Copy".to_string(),
             copy_title: "Copy command output".to_string(),
             copy_command: "Copy command".to_string(),
@@ -776,30 +778,7 @@ impl Default for TerminalKittyFileTransmissionLabels {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct TerminalPasteLabels {
-    pub edit_title: String,
-    pub strip_fence: String,
-    pub undo: String,
-    pub redo: String,
-    pub editor_menu: oxideterm_gpui_editor::EditorContextMenuLabels,
-    pub cancel: String,
-    pub paste: String,
-}
-
-impl Default for TerminalPasteLabels {
-    fn default() -> Self {
-        Self {
-            edit_title: "Edit before pasting".into(),
-            strip_fence: "Remove code block markers".into(),
-            undo: "Undo".into(),
-            redo: "Redo".into(),
-            editor_menu: oxideterm_gpui_editor::EditorContextMenuLabels::default(),
-            cancel: "Cancel".to_string(),
-            paste: "Paste".to_string(),
-        }
-    }
-}
+pub use oxideterm_gpui_editor::paste::TerminalPasteLabels;
 
 pub use oxideterm_gpui_background::{
     BackgroundFit as TerminalBackgroundFit, BackgroundPreferences as TerminalBackgroundPreferences,

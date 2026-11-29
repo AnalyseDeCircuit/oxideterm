@@ -55,6 +55,7 @@ use oxideterm_i18n::I18n;
 use oxideterm_settings::{AiActiveBackend, AiThinkingStyle};
 use oxideterm_theme::ThemeTokens;
 
+#[cfg(not(target_family = "wasm"))]
 use super::editor::AiEditorView;
 use crate::state::{AiChatInitializationError, AiWorkspaceEntity, ai_chat_virtual_list_spec};
 
@@ -182,10 +183,11 @@ pub struct AiSidebarChildren {
     pub header: Entity<super::AiChatHeaderView>,
     pub background: Entity<crate::background::AiBackgroundTaskView>,
     pub model_trigger: Entity<crate::model_picker::AiModelPickerView>,
-    pub composer: Entity<AiEditorView>,
+    pub composer: gpui::AnyView,
 }
 
 pub struct AiRenameFrame {
+    pub field: Option<gpui::AnyView>,
     pub anchor: TextInputAnchorId,
     pub viewport: TextInputViewport,
     pub marked: Option<String>,
@@ -202,6 +204,7 @@ pub struct AiOverlayFrame {
 }
 
 pub struct AiTranscriptFrame {
+    pub can_insert_command: bool,
     pub overlay: AiOverlayFrame,
 
     pub composer: AiComposerFrame,
@@ -229,6 +232,7 @@ pub enum AiTranscriptRequest {
     AcpPermission(u64, String, Option<String>),
     InsertCommand(String),
     ImagePreviewFailed,
+    RefreshOverlay,
     AgentModelLocked,
     BeginRename(String, String),
     RenamePointer(MouseDownEvent),
@@ -331,7 +335,7 @@ impl From<AiTranscriptBindings> for PortableTranscriptBindings {
 
 pub struct AiAssistantSidebarView {
     state: Entity<AiWorkspaceEntity>,
-    message_editor: Entity<AiEditorView>,
+    message_editor: gpui::AnyView,
     views: AiSidebarChildren,
     bindings: PortableTranscriptBindings,
     frame: Option<AiTranscriptFrame>,
@@ -365,7 +369,7 @@ impl AiAssistantSidebarView {
 
     pub fn with_bindings(
         state: Entity<AiWorkspaceEntity>,
-        message_editor: Entity<AiEditorView>,
+        message_editor: impl Into<gpui::AnyView>,
         views: AiSidebarChildren,
         bindings: PortableTranscriptBindings,
         tokens: ThemeTokens,
@@ -375,7 +379,7 @@ impl AiAssistantSidebarView {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         Self {
             state,
-            message_editor,
+            message_editor: message_editor.into(),
             views,
             bindings,
             frame: None,
@@ -775,8 +779,12 @@ impl AiAssistantSidebarView {
         });
     }
 
-    fn insert_ai_code_block_command(&self, a0: String, cx: &mut App) {
-        (self.bindings.request)(AiTranscriptRequest::InsertCommand(a0), None, cx);
+    fn insert_ai_code_block_command(&self, command: String, window: &mut Window, cx: &mut App) {
+        (self.bindings.request)(
+            AiTranscriptRequest::InsertCommand(command),
+            Some(window),
+            cx,
+        );
     }
 
     fn retry_ai_chat_initialization(&self, cx: &mut App) {
@@ -901,6 +909,7 @@ pub enum AiSidebarLayerKind {
     SummaryConfirm,
     ClearAllConfirm,
     DeleteMessageConfirm,
+    ImagePreview,
 }
 
 #[derive(IntoElement)]
@@ -943,6 +952,7 @@ impl gpui::RenderOnce for AiSidebarLayer {
                 AiSidebarLayerKind::DeleteMessageConfirm => {
                     view.render_ai_delete_message_confirm_dialog(cx)
                 }
+                AiSidebarLayerKind::ImagePreview => view.render_ai_image_preview_modal(cx),
             }
         })
     }
@@ -988,5 +998,41 @@ impl AiTranscriptPolicy {
             },
             policy.agent_models,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ai_chat_message_list_signature, ai_user_message_needs_collapse,
+        fit_ai_image_preview_dimensions,
+    };
+
+    #[test]
+    fn user_message_collapse_threshold_and_signature_invalidation() {
+        assert!(!ai_user_message_needs_collapse("short prompt"));
+        assert!(!ai_user_message_needs_collapse("1\n2\n3\n4\n5\n6"));
+        assert!(ai_user_message_needs_collapse("1\n2\n3\n4\n5\n6\n7"));
+        // Long wrapped paragraph without newlines should also collapse past 6 lines.
+        assert!(ai_user_message_needs_collapse(&"a".repeat(260)));
+        assert!(ai_user_message_needs_collapse(&"中".repeat(130)));
+
+        let collapsed_sig = ai_chat_message_list_signature(42, None, false);
+        let expanded_sig = ai_chat_message_list_signature(42, None, true);
+        assert_ne!(
+            collapsed_sig, expanded_sig,
+            "toggling user message expansion must invalidate virtual list row height"
+        );
+    }
+
+    #[test]
+    fn image_preview_dimensions_preserve_aspect_ratio_within_viewport() {
+        let (wide_w, wide_h) = fit_ai_image_preview_dimensions(3840, 2160, Some((1200.0, 800.0)));
+        assert!(wide_w <= 960.0 + 0.01);
+        assert!(wide_h <= 700.0 + 0.01);
+        assert!(((wide_w / wide_h) - (3840.0 / 2160.0)).abs() < 0.01);
+
+        let (small_w, small_h) = fit_ai_image_preview_dimensions(200, 150, Some((1200.0, 800.0)));
+        assert_eq!((small_w, small_h), (200.0, 150.0));
     }
 }

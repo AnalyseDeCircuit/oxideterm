@@ -17,6 +17,7 @@ pub enum ConnectionSubmissionEffect {
     LocalTerminal(LocalFormSubmission),
     Console(ConsoleFormOpen),
     Ble(BleOpenRequest),
+    Container(crate::submission::ContainerOpenRequest),
     Mosh(Box<PreparedMoshConnect>, Option<String>),
     Desktop(DesktopFormOpen),
     WslGraphics,
@@ -201,6 +202,18 @@ impl ConnectionFlowEntity {
         cx: &mut Context<Self>,
     ) -> Option<ConnectionSubmission> {
         use ConnectionSubmissionEffect::*;
+        if let Some(expected) = self.form.form.as_ref().and_then(|form| form.saved_identity)
+            && let Some(id) = &self.form.editing_saved_connection_id
+            && (store.refresh_if_changed().is_err()
+                || store.saved_ssh_identity(id) != Some(expected))
+        {
+            self.set_form_feedback(
+                None,
+                Some(i18n.t("modals.new_connection.saved_identity_changed")),
+                cx,
+            );
+            return None;
+        }
         Some(match self.plan_submission(action, i18n, cx)? {
             FormSubmission::Ftp => effect(Ftp),
             FormSubmission::LocalTerminal => {
@@ -213,6 +226,7 @@ impl ConnectionFlowEntity {
                 .submit_telnet(store, i18n, action, cx)?
                 .into_effect(|open| Console(ConsoleFormOpen::Telnet(open))),
             FormSubmission::Ble => self.submit_ble(store, i18n, action, cx)?.into_effect(Ble),
+            FormSubmission::Container => self.submit_container(store, i18n, action, cx)?,
             FormSubmission::Mosh => self
                 .submit_mosh(store, i18n, action, cx)?
                 .into_effect(|open| Mosh(Box::new(open), self.reconnect_id().map(str::to_owned))),

@@ -999,19 +999,22 @@ impl WindowsWindowInner {
         if activated {
             this.state.last_reported_modifiers.set(None);
             this.state.last_reported_capslock.set(None);
-
-            if let Some(mut func) = this.state.callbacks.input.take() {
-                let input = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
-                    modifiers: current_modifiers(),
-                    capslock: current_capslock(),
-                });
-                func(input);
-                this.state.callbacks.input.set(Some(func));
-            }
         }
 
         self.executor
             .spawn(async move {
+                // Defer input dispatch alongside active_status_change because Win32 can send
+                // WM_ACTIVATE synchronously during window mutations while GPUI borrows App.
+                if activated {
+                    if let Some(mut func) = this.state.callbacks.input.take() {
+                        let input = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                            modifiers: current_modifiers(),
+                            capslock: current_capslock(),
+                        });
+                        func(input);
+                        this.state.callbacks.input.set(Some(func));
+                    }
+                }
                 if let Some(mut func) = this.state.callbacks.active_status_change.take() {
                     func(activated);
                     this.state.callbacks.active_status_change.set(Some(func));

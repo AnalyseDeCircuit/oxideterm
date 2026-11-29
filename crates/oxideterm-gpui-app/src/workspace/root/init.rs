@@ -182,6 +182,21 @@ impl WorkspaceApp {
                 .worker_threads(Self::WORKSPACE_ASYNC_RUNTIME_WORKER_THREADS)
                 .build()?,
         );
+        let discovery = oxideterm_discovery::DiscoveryService::shared(
+            connection_store.path(),
+            &forwarding_runtime,
+        );
+        let mut discovery_changes = discovery.subscribe();
+        let discovery_updates = cx.spawn(async move |workspace, cx| {
+            while discovery_changes.changed().await.is_ok() {
+                if workspace
+                    .update(cx, |workspace, cx| workspace.publish_discovery_catalog(cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         cx.set_http_client(Arc::new(
             oxideterm_gpui_platform::http_client::AssetHttpClient::new(forwarding_runtime.clone())?,
         ));
@@ -617,7 +632,7 @@ impl WorkspaceApp {
                 header: chat_header,
                 background: background_view,
                 model_trigger: model_picker.sidebar.clone(),
-                composer: composer_editor,
+                composer: composer_editor.into(),
             },
             tokens,
             i18n.clone(),
@@ -1149,6 +1164,9 @@ impl WorkspaceApp {
             window_state_save_task: None,
             connection_store,
             ssh_config_sync_service: None,
+            discovery,
+            pending_discovery_opens: HashMap::new(),
+            _discovery_updates: discovery_updates,
             _session_manager_subscription: session_manager_subscription,
             remote_desktop,
             local_shells,
@@ -1192,10 +1210,12 @@ impl WorkspaceApp {
         workspace.bootstrap_cloud_sync_controller(cx);
         workspace.start_public_mcp_delivery(cx);
         workspace.sync_ssh_config_sync_service();
+        workspace.reconcile_discovery_sources(cx);
         if workspace.rails.section == SidebarSection::Connections
             && !workspace.rails.left.collapsed()
         {
             workspace.refresh_session_manager_ssh_config_hosts(cx);
+            workspace.discovery.ensure_visible();
         }
         workspace.restore_session_tree_snapshot();
         workspace.start_startup_ssh_tunnels(window, cx);
@@ -1493,7 +1513,10 @@ impl WorkspaceApp {
                 SettingsCursorStyle::Bar => TerminalCursorShape::Bar,
             },
             cursor_blink: terminal.cursor_blink,
-            scrollback_lines: terminal.scrollback.clamp(500, 20_000) as usize,
+            scrollback_lines: terminal.scrollback.clamp(
+                oxideterm_settings::TERMINAL_SCROLLBACK_MIN,
+                oxideterm_settings::TERMINAL_SCROLLBACK_MAX,
+            ) as usize,
             smooth_scroll: terminal.smooth_scroll,
             optical_bloom: terminal.optical_bloom,
             crt_effect: terminal.crt_effect,
@@ -1548,6 +1571,9 @@ impl WorkspaceApp {
             paste_labels: TerminalPasteLabels {
                 edit_title: self.i18n.t("terminal.paste.edit_title"),
                 strip_fence: self.i18n.t("terminal.paste.strip_fence"),
+                send_by_line: self.i18n.t("terminal.paste.send_by_line"),
+                stop_sending: self.i18n.t("terminal.paste.stop_sending"),
+                interrupted: self.i18n.t("terminal.paste.interrupted"),
                 undo: self.i18n.t("terminal.paste.undo"),
                 redo: self.i18n.t("terminal.paste.redo"),
                 editor_menu: oxideterm_gpui_editor::EditorContextMenuLabels {
@@ -1602,6 +1628,7 @@ impl WorkspaceApp {
             },
             command_selection_labels: TerminalCommandSelectionLabels {
                 actions: self.i18n.t("terminal.command_selection.actions"),
+                open_link: self.i18n.t("terminal.command_selection.open_link"),
                 copy: self.i18n.t("terminal.command_selection.copy"),
                 copy_title: self.i18n.t("terminal.command_selection.copy_title"),
                 copy_command: self.i18n.t("terminal.command_selection.copy_command"),

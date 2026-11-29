@@ -467,6 +467,9 @@ impl WorkspaceApp {
                     cx.stop_propagation();
                     return;
                 }
+                if this.tab_context_menu.is_some() {
+                    return;
+                }
                 if this.active_window_modal_owner(cx).is_some() {
                     // Yield only to the modal's own input or editor, never background routing.
                     return;
@@ -529,6 +532,12 @@ impl WorkspaceApp {
                 if active_ime_target.is_some()
                     && this.handle_active_text_input_edit_shortcut(&event.keystroke, cx)
                 {
+                    if active_ime_target == Some(WorkspaceImeTarget::TerminalCommandSenderCompact)
+                        && this.terminal_command_sender.read(cx).is_expanded()
+                    {
+                        let sender_id = this.terminal_command_sender.read(cx).active_document_id();
+                        this.focus_terminal_command_sender_editor(sender_id, window, cx);
+                    }
                     window.prevent_default();
                     cx.stop_propagation();
                 } else if active_ime_target.is_some()
@@ -1023,7 +1032,16 @@ impl WorkspaceApp {
                     if this.handle_ide_modal_edit_action("v", window, cx) {
                         return;
                     }
+                    let active_ime_target = this.active_ime_target(cx);
                     if this.paste_active_text_input(cx) {
+                        if active_ime_target
+                            == Some(WorkspaceImeTarget::TerminalCommandSenderCompact)
+                            && this.terminal_command_sender.read(cx).is_expanded()
+                        {
+                            let sender_id =
+                                this.terminal_command_sender.read(cx).active_document_id();
+                            this.focus_terminal_command_sender_editor(sender_id, window, cx);
+                        }
                         return;
                     }
                     if this.paste_into_active_ide_editor(cx) {
@@ -1422,8 +1440,8 @@ impl WorkspaceApp {
             .when_some(self.render_split_drop_preview(window), |root, preview| {
                 root.child(preview)
             })
-            .when_some(self.render_tab_context_menu(window, cx), |root, menu| {
-                root.child(menu)
+            .when_some(self.tab_context_menu.as_ref(), |root, (_, menu)| {
+                root.child(menu.clone())
             })
             .at(DesktopPortal::TerminalCastPlayer as u16)
             .when_some(self.render_terminal_cast_player(cx), |root, player| {

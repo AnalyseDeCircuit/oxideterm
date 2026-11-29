@@ -6,6 +6,7 @@ pub enum TerminalSessionKind {
     Mosh,
     Serial,
     Ble,
+    ContainerExec,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -129,6 +130,12 @@ pub struct TerminalSessionStatus {
 
 pub trait TerminalSessionBackend: Send {
     fn kind(&self) -> TerminalSessionKind;
+    /// Launch identity of a container-exec session, used by the workspace to
+    /// focus an existing session instead of stacking duplicates. Other
+    /// backends have no container identity.
+    fn container_connection(&self) -> Option<&oxideterm_docker::ContainerConnectionConfig> {
+        None
+    }
     fn title(&self) -> Option<String>;
     fn lifecycle(&self) -> TerminalLifecycle;
     fn is_interactive(&self) -> bool {
@@ -165,7 +172,7 @@ pub trait TerminalSessionBackend: Send {
         false
     }
     fn acquire_shell_channel(&mut self) -> Result<crate::ShellChannelAcquisition> {
-        bail!("Shell IDE requires an SSH terminal")
+        bail!("This terminal does not support Shell IDE")
     }
     fn write_input(&mut self, bytes: &[u8]) -> Result<()>;
     fn reconnect_ssh(&mut self, _config: SshSessionConfig) -> Result<()> {
@@ -179,6 +186,20 @@ pub trait TerminalSessionBackend: Send {
     fn feed_local_display(&mut self, _bytes: &[u8]) {}
     fn write_text(&mut self, text: &str) -> Result<()>;
     fn paste_text(&mut self, text: &str) -> Result<()>;
+    fn paste_line(&mut self, text: &str) -> Result<()> {
+        let Some(body) = text
+            .strip_suffix("\r\n")
+            .or_else(|| text.strip_suffix(['\r', '\n']))
+        else {
+            return self.paste_text(text);
+        };
+        // Enter is a user key outside any paste boundaries. The backend applies
+        // the same line-ending policy as a manually submitted line.
+        if !body.is_empty() {
+            self.paste_text(body)?;
+        }
+        self.write_input(b"\r")
+    }
     fn set_encoding(&mut self, encoding: TerminalEncoding);
     /// Replaces the colors used for ANSI/default cells and color-query replies.
     fn set_palette(&mut self, palette: TerminalPalette);

@@ -184,7 +184,9 @@
       "edit_failed": "Falha ao editar mensagem: não foi possível limpar o histórico no backend.",
       "delete_failed": "Falha ao excluir mensagem: erro de backend.",
       "copy": "Copiar resposta",
-      "copied": "Copiado!"
+      "copied": "Copiado!",
+      "expand_message": "Mostrar mais",
+      "collapse_message": "Mostrar menos"
     },
     "thinking": {
       "thinking": "Pensando...",

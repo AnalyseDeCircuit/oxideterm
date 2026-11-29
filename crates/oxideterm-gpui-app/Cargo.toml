@@ -36,7 +36,9 @@ oxideterm-app-lock = { path = "../oxideterm-app-lock" }
 oxideterm-cloud-sync = { path = "../oxideterm-cloud-sync" }
 oxideterm-connection-monitor = { path = "../oxideterm-connection-monitor" }
 oxideterm-connections = { path = "../oxideterm-connections" }
+oxideterm-discovery = { path = "../oxideterm-discovery" }
 oxideterm-desktop-presence = { path = "../oxideterm-desktop-presence" }
+oxideterm-docker = { path = "../oxideterm-docker" }
 oxideterm-editor-core = { path = "../oxideterm-editor-core" }
 oxideterm-forwarding = { path = "../oxideterm-forwarding" }
 oxideterm-gpui-cloud-sync = { path = "../oxideterm-gpui-cloud-sync" }
@@ -51,6 +53,7 @@ oxideterm-gpui-file-manager = { path = "../oxideterm-gpui-file-manager" }
 oxideterm-gpui-sftp = { path = "../oxideterm-gpui-sftp" }
 oxideterm-gpui-onboarding = { path = "../oxideterm-gpui-onboarding" }
 oxideterm-gpui-quick-commands = { path = "../oxideterm-gpui-quick-commands" }
+oxideterm-gpui-command-sender = { path = "../oxideterm-gpui-command-sender" }
 oxideterm-gpui-platform = { path = "../oxideterm-gpui-platform" }
 oxideterm-gpui-remote-desktop = { path = "../oxideterm-gpui-remote-desktop" }
 oxideterm-gpui-settings-view = { path = "../oxideterm-gpui-settings-view" }

@@ -184,7 +184,9 @@
       "edit_failed": "Échec de la modification du message : impossible de supprimer l'historique sur le backend.",
       "delete_failed": "Échec de la suppression du message : erreur backend.",
       "copy": "Copier la réponse",
-      "copied": "Copié !"
+      "copied": "Copié !",
+      "expand_message": "Afficher plus",
+      "collapse_message": "Réduire"
     },
     "thinking": {
       "thinking": "Réflexion...",

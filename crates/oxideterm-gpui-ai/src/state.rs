@@ -487,18 +487,11 @@ impl AiWorkspaceEntity {
         self.chat_ui.image_import = task;
     }
 
-    pub fn set_chat_image_preview(&mut self, image: Option<(String, Arc<gpui::Image>)>) {
+    pub fn set_chat_image_preview(&mut self, image: Option<AiImagePreview>) {
         if image.is_none() {
             self.chat_ui.image_preview_task = None;
         }
         self.chat_ui.image_preview = image;
-        self.chat_ui
-            .message_signature_cache
-            .borrow_mut()
-            .invalidate_all();
-        self.chat_ui
-            .message_list_state
-            .remeasure_items(0..self.chat_ui.message_list_state.item_count());
     }
 
     pub fn set_chat_image_preview_task(&mut self, task: Task<()>) {
@@ -557,6 +550,7 @@ impl AiWorkspaceEntity {
         self.chat_ui.reasoning_menu_open = false;
         self.chat_ui.safety_menu_open = false;
         self.chat_ui.context_popover_open = false;
+        self.set_chat_image_preview(None);
         self.clear_conversation_rename();
     }
 
@@ -851,10 +845,12 @@ impl AiWorkspaceEntity {
     pub fn clear_chat_expansions(&mut self) {
         self.chat_ui.thinking_expansion_state.clear();
         self.chat_ui.tool_call_expansion_state.clear();
+        self.chat_ui.user_message_expansion_state.clear();
     }
 
     pub fn remove_thinking_expansion(&mut self, message_id: &str) {
         self.chat_ui.thinking_expansion_state.remove(message_id);
+        self.chat_ui.user_message_expansion_state.remove(message_id);
     }
 
     pub fn clear_chat_input_after_submit(&mut self) {
@@ -1043,6 +1039,17 @@ impl AiWorkspaceEntity {
         self.anchor_chat_before_disclosure();
         if !self.chat_ui.tool_call_expansion_state.remove(&key) {
             self.chat_ui.tool_call_expansion_state.insert(key);
+        }
+    }
+
+    pub fn toggle_user_message_expansion(&mut self, message_id: String) {
+        self.anchor_chat_before_disclosure();
+        if !self
+            .chat_ui
+            .user_message_expansion_state
+            .remove(&message_id)
+        {
+            self.chat_ui.user_message_expansion_state.insert(message_id);
         }
     }
 
@@ -4185,6 +4192,16 @@ pub struct AiToolCandidateSelectionState {
     footer_focus: Option<AiChatFooterAction>,
 }
 
+/// Active image lightbox preview rendered above the workspace chrome.
+#[derive(Clone)]
+pub struct AiImagePreview {
+    pub id: String,
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+    pub image: Arc<gpui::Image>,
+}
+
 /// Owns AI chat presentation, conversation persistence, streaming, and compaction state.
 pub struct AiChatWorkspaceState {
     pub overlay_window_size: Option<(f32, f32)>,
@@ -4210,7 +4227,7 @@ pub struct AiChatWorkspaceState {
     pub draft: String,
     pub images: Vec<oxideterm_ai::AiImageAttachment>,
     pub image_import: Option<Task<()>>,
-    pub image_preview: Option<(String, Arc<gpui::Image>)>,
+    pub image_preview: Option<AiImagePreview>,
     pub image_preview_task: Option<Task<()>>,
     pub image_thumbnails: RefCell<HashMap<String, Arc<gpui::Image>>>,
     pub input_focused: bool,
@@ -4225,6 +4242,7 @@ pub struct AiChatWorkspaceState {
     pub editing_message_caret_position: std::cell::Cell<Option<(usize, usize, usize)>>,
     pub thinking_expansion_state: HashMap<String, bool>,
     pub tool_call_expansion_state: HashSet<String>,
+    pub user_message_expansion_state: HashSet<String>,
     pub tool_candidate_selection: Option<AiToolCandidateSelectionState>,
     pub autocomplete_index: usize,
     pub autocomplete_scroll: ScrollHandle,
@@ -4293,6 +4311,7 @@ impl AiChatWorkspaceState {
             editing_message_caret_position: std::cell::Cell::new(None),
             thinking_expansion_state: HashMap::new(),
             tool_call_expansion_state: HashSet::new(),
+            user_message_expansion_state: HashSet::new(),
             tool_candidate_selection: None,
             autocomplete_index: 0,
             autocomplete_scroll: ScrollHandle::new(),

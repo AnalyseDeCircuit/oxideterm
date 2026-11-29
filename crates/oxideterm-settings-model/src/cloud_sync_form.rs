@@ -395,37 +395,39 @@ pub fn apply_cloud_sync_form_input_owned(
         SettingsInput::CloudSyncMicrosoftOauthClientId => form.microsoft_oauth_client_id = draft,
         SettingsInput::CloudSyncGoogleOauthClientId => form.google_oauth_client_id = draft,
         SettingsInput::CloudSyncAutoUploadInterval => form.auto_upload_interval_mins = draft,
+        // Leaving a secret field blank keeps any stored credential intact;
+        // explicit deletion goes through the per-field Clear confirmation.
         SettingsInput::CloudSyncToken => {
+            form.token_touched = !draft.trim().is_empty();
             form.token = draft;
-            form.token_touched = true;
         }
         SettingsInput::CloudSyncGitToken => {
+            form.git_token_touched = !draft.trim().is_empty();
             form.git_token = draft;
-            form.git_token_touched = true;
         }
         SettingsInput::CloudSyncBasicUsername => {
+            form.basic_username_touched = !draft.trim().is_empty();
             form.basic_username = draft;
-            form.basic_username_touched = true;
         }
         SettingsInput::CloudSyncBasicPassword => {
+            form.basic_password_touched = !draft.trim().is_empty();
             form.basic_password = draft;
-            form.basic_password_touched = true;
         }
         SettingsInput::CloudSyncAccessKeyId => {
+            form.access_key_id_touched = !draft.trim().is_empty();
             form.access_key_id = draft;
-            form.access_key_id_touched = true;
         }
         SettingsInput::CloudSyncSecretAccessKey => {
+            form.secret_access_key_touched = !draft.trim().is_empty();
             form.secret_access_key = draft;
-            form.secret_access_key_touched = true;
         }
         SettingsInput::CloudSyncSessionToken => {
+            form.session_token_touched = !draft.trim().is_empty();
             form.session_token = draft;
-            form.session_token_touched = true;
         }
         SettingsInput::CloudSyncSyncPassword => {
+            form.sync_password_touched = !draft.trim().is_empty();
             form.sync_password = draft;
-            form.sync_password_touched = true;
         }
         _ => return Err(draft),
     }
@@ -529,5 +531,34 @@ mod tests {
         assert_eq!(draft.sync_password, "sync-secret");
         assert_eq!(draft.sync_password.as_ptr(), original_pointer);
         assert!(draft.sync_password_touched);
+    }
+
+    #[test]
+    fn empty_secret_blur_does_not_mark_secret_touched() {
+        let mut draft = CloudSyncFormDraft::from_settings(&CloudSyncSettings::default());
+
+        let sync_focused =
+            take_cloud_sync_form_input_value(&mut draft, SettingsInput::CloudSyncSyncPassword)
+                .expect("cloud sync password input");
+        apply_cloud_sync_form_input_owned(
+            &mut draft,
+            SettingsInput::CloudSyncSyncPassword,
+            sync_focused,
+        )
+        .expect("cloud sync password input");
+
+        apply_cloud_sync_form_input_owned(
+            &mut draft,
+            SettingsInput::CloudSyncBasicPassword,
+            "   ".to_string(),
+        )
+        .expect("cloud sync basic password input");
+
+        assert!(!draft.sync_password_touched);
+        assert!(!draft.basic_password_touched);
+
+        let handoff = draft.take_secret_handoff();
+        assert!(handoff.sync_password.is_none());
+        assert!(handoff.basic_password.is_none());
     }
 }

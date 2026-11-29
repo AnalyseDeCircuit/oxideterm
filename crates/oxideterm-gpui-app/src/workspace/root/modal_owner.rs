@@ -833,7 +833,9 @@ impl WorkspaceApp {
             )
         };
         let settings_chrome = &self.settings_views.window_chrome.read(cx).state;
-        let cloud_sync_phase = self.cloud_sync_confirm.read(cx).phase();
+        // Read the state entity rather than the render portal; CloudSyncConfirmPortal
+        // queries selectable-text / IME state while GPUI holds its render lease.
+        let cloud_sync_phase = self.cloud_sync.read(cx).confirm_phase();
         let native_plugin_phase = {
             let plugins = self.plugin_entity.read(cx);
             plugins

@@ -12,6 +12,19 @@ impl ConnectionPage<'_> {
                     &[("count", &preview.errors.len().to_string())],
                 )));
             }
+            if importer.source == ConnectionImportSource::MobaXterm {
+                if preview.saved_passwords_matched > 0 {
+                    rows.push(self.connection_status_row(self.i18n.t_with(
+                        "settings_view.connections.importers.mobaxterm_passwords_matched",
+                        &[("count", &preview.saved_passwords_matched.to_string())],
+                    )));
+                }
+                for notice in &preview.notices {
+                    if let Some(key) = mobaxterm_notice_key(notice) {
+                        rows.push(self.connection_status_row(self.i18n.t(key)));
+                    }
+                }
+            }
             rows.push(self.connection_import_preview_toolbar(
                 &preview,
                 &importer.selected_draft_ids,
@@ -30,10 +43,14 @@ impl ConnectionPage<'_> {
 
         self.connection_section(
             "settings_view.connections.importers.title",
-            if importer.source == ConnectionImportSource::XTerminal {
-                "settings_view.connections.importers.xterminal_hint"
-            } else {
-                "settings_view.connections.importers.description"
+            match importer.source {
+                ConnectionImportSource::XTerminal => {
+                    "settings_view.connections.importers.xterminal_hint"
+                }
+                ConnectionImportSource::MobaXterm => {
+                    "settings_view.connections.importers.mobaxterm_hint"
+                }
+                _ => "settings_view.connections.importers.description",
             },
             rows,
         )
@@ -76,6 +93,21 @@ impl ConnectionPage<'_> {
                             .child(self.i18n.t("settings_view.connections.importers.paths")),
                     )
                     .child(self.connection_import_path_toolbar(source, !paths.is_empty(), cx))
+                    .when(source == ConnectionImportSource::MobaXterm, |column| {
+                        column.child(
+                            self.field(
+                                SettingsInput::ConnectionImportMasterPassword,
+                                "",
+                                self.i18n.t(
+                                    "settings_view.connections.importers.mobaxterm_master_password",
+                                ),
+                                None,
+                                TextInputContentAlign::Start,
+                                true,
+                                cx,
+                            ),
+                        )
+                    })
                     .child(self.connection_import_path_summary(paths)),
             )
             .into_any_element()
@@ -641,4 +673,28 @@ pub fn imported_auth_label(auth_type: ImportedConnectionAuthType, _i18n: &I18n) 
         ImportedConnectionAuthType::Agent => "agent",
     }
     .to_string()
+}
+
+fn mobaxterm_notice_key(notice: &str) -> Option<&'static str> {
+    match notice {
+        "mobaxterm_master_password_required" => {
+            Some("settings_view.connections.importers.mobaxterm_master_password_required")
+        }
+        "mobaxterm_master_password_invalid" => {
+            Some("settings_view.connections.importers.mobaxterm_master_password_invalid")
+        }
+        "mobaxterm_passwords_in_registry" => {
+            Some("settings_view.connections.importers.mobaxterm_passwords_in_registry")
+        }
+        "mobaxterm_passwords_decrypt_failed" => {
+            Some("settings_view.connections.importers.mobaxterm_passwords_decrypt_failed")
+        }
+        "mobaxterm_passwords_unmatched" => {
+            Some("settings_view.connections.importers.mobaxterm_passwords_unmatched")
+        }
+        "mobaxterm_passwords_partial_failed" => {
+            Some("settings_view.connections.importers.mobaxterm_passwords_partial_failed")
+        }
+        _ => None,
+    }
 }

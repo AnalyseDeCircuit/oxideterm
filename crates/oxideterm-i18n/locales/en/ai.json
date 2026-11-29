@@ -184,7 +184,9 @@
       "edit_failed": "Failed to edit message: could not clear history on backend.",
       "delete_failed": "Failed to delete message: backend error.",
       "copy": "Copy response",
-      "copied": "Copied!"
+      "copied": "Copied!",
+      "expand_message": "Show more",
+      "collapse_message": "Show less"
     },
     "thinking": {
       "thinking": "Thinking...",

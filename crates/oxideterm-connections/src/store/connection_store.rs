@@ -2,7 +2,6 @@ impl ConnectionStore {
     pub fn load(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
         let mut store = Self::load_without_side_effects(path)?;
-        store.normalize();
         if store.migrate_legacy_credentials()? {
             store.save()?;
         }
@@ -13,26 +12,34 @@ impl ConnectionStore {
     }
 
     pub fn load_read_only(path: impl Into<PathBuf>) -> Result<Self> {
-        let path = path.into();
-        let mut store = Self::load_without_side_effects(path)?;
         // CLI and inspection callers need normalized data without triggering
         // legacy keychain migration or rewriting the store on disk.
-        store.normalize();
-        Ok(store)
+        Self::load_without_side_effects(path.into())
     }
 
     fn load_without_side_effects(path: PathBuf) -> Result<Self> {
-        let loaded = if path.exists() {
-            let bytes =
-                fs::read(&path).with_context(|| format!("failed to read {}", path.display()))?;
-            decode_connection_store_data(&bytes)
-                .with_context(|| format!("failed to parse {}", path.display()))?
-        } else {
-            LoadedConnectionStoreData {
-                data: ConnectionStoreData::default(),
-                format: ConnectionStoreStorageFormat::Missing,
+        let revision = write_coordination::StoreRevision::open(&path);
+        let gate = revision.gate.clone();
+        let generation = gate.lock();
+        let loaded = match fs::read(&path) {
+            Ok(bytes) => {
+                let loaded = decode_connection_store_data(&bytes)
+                    .with_context(|| format!("failed to parse {}", path.display()))?;
+                generation.observe_file(Some(&bytes));
+                loaded
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                generation.observe_file(None);
+                LoadedConnectionStoreData {
+                    data: ConnectionStoreData::default(),
+                    format: ConnectionStoreStorageFormat::Missing,
+                }
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("failed to read {}", path.display()));
             }
         };
+        revision.observe(generation.get());
         #[cfg(target_os = "macos")]
         let privilege_keychain = ConnectionKeychain::with_macos_device_owner_authentication(
             PRIVILEGE_CREDENTIAL_KEYCHAIN_SERVICE,
@@ -42,14 +49,17 @@ impl ConnectionStore {
         let privilege_keychain =
             ConnectionKeychain::with_service(PRIVILEGE_CREDENTIAL_KEYCHAIN_SERVICE);
 
-        Ok(Self {
+        let mut store = Self {
+            revision,
             path,
             data: loaded.data,
             storage_format: loaded.format,
             keychain: ConnectionKeychain::default(),
             managed_keychain: ConnectionKeychain::with_service(MANAGED_SSH_KEYCHAIN_SERVICE),
             privilege_keychain,
-        })
+        };
+        store.normalize();
+        Ok(store)
     }
 
     pub fn path(&self) -> &Path {
@@ -70,6 +80,17 @@ impl ConnectionStore {
 
     pub fn serial_profiles(&self) -> &[SerialProfile] {
         &self.data.serial_profiles
+    }
+
+    pub fn container_profiles(&self) -> &[ContainerProfile] {
+        &self.data.container_profiles
+    }
+
+    pub fn get_container_profile(&self, id: &str) -> Option<&ContainerProfile> {
+        self.data
+            .container_profiles
+            .iter()
+            .find(|profile| profile.id == id)
     }
 
     pub fn ble_profiles(&self) -> &[BleProfile] {
@@ -119,13 +140,20 @@ impl ConnectionStore {
     }
 
     pub fn save(&self) -> Result<()> {
+        let generation = self.revision.gate.lock();
+        if generation.get() != self.revision.observed() {
+            bail!("The connection store changed in another window; reload before saving");
+        }
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)
                 .with_context(|| format!("failed to create {}", parent.display()))?;
         }
         let data = encode_connection_store_data(&self.data, self.storage_format)?;
         atomic_write_file(&self.path, &data)
-            .with_context(|| format!("failed to replace {}", self.path.display()))
+            .with_context(|| format!("failed to replace {}", self.path.display()))?;
+        generation.observe_file(Some(&data));
+        self.revision.observe(generation.get());
+        Ok(())
     }
 
     fn data_dir(&self) -> Result<&Path> {
@@ -216,6 +244,9 @@ impl ConnectionStore {
         &mut self,
         request: SaveConnectionRequest,
     ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
+        let gate = self.revision.gate.clone();
+        let generation = gate.lock();
+        self.refresh_for_write(generation.get())?;
         let audit = oxideterm_audit::AuditOperation::begin(
             oxideterm_audit::AuditCategory::Configuration,
             "configuration_save",
@@ -236,6 +267,9 @@ impl ConnectionStore {
                 .get(&id)
                 .map(collect_connection_keychain_ids)
                 .unwrap_or_default();
+            let original_identity = self.saved_ssh_identity(&id);
+            let secret_replaced = request.auth.has_secret_draft()
+                || request.proxy_chain.iter().any(|hop| hop.auth.has_secret_draft());
             let existing = self.get(&id).cloned();
             let previous_last_used_at = existing.as_ref().and_then(|conn| conn.last_used_at);
             let existing_auth = existing.as_ref().map(|conn| conn.auth.clone());
@@ -358,6 +392,9 @@ impl ConnectionStore {
                 self.ensure_group(group)?;
             }
             self.record_cleared_credentials(previous_credentials);
+            if original_identity.is_some() && (secret_replaced || self.saved_ssh_identity(&id) != original_identity) {
+                self.data.rotate_ssh_identity(&id);
+            }
             self.normalize();
             self.save()?;
             for keychain_id in old_keychain_ids
@@ -381,6 +418,9 @@ impl ConnectionStore {
     }
 
     pub fn delete(&mut self, id: &str) -> Result<bool> {
+        let gate = self.revision.gate.clone();
+        let generation = gate.lock();
+        self.refresh_for_write(generation.get())?;
         let audit = oxideterm_audit::AuditOperation::begin(
             oxideterm_audit::AuditCategory::Configuration,
             "configuration_delete",
@@ -417,6 +457,9 @@ impl ConnectionStore {
 
     /// Replaces only the chosen authentication policy after its credentials have been confirmed.
     pub fn set_connection_auth(&mut self, id: &str, auth: SavedAuth) -> Result<bool> {
+        let gate = self.revision.gate.clone();
+        let generation = gate.lock();
+        self.refresh_for_write(generation.get())?;
         let audit = oxideterm_audit::AuditOperation::begin(
             oxideterm_audit::AuditCategory::Configuration,
             "credential_set",
@@ -440,6 +483,7 @@ impl ConnectionStore {
             connection.auth = auth;
             connection.updated_at = Some(Utc::now());
             let next_keychain_ids = collect_connection_keychain_ids(connection);
+            self.data.rotate_ssh_identity(id);
             self.record_cleared_credentials(previous_credentials);
             self.save()?;
             for keychain_id in old_keychain_ids
@@ -512,6 +556,7 @@ impl ConnectionStore {
                         plaintext_password: None,
                     };
                     connection.updated_at = Some(Utc::now());
+                    self.data.rotate_ssh_identity(id);
                     self.save()?;
                     return Ok(true);
                 }
@@ -532,6 +577,7 @@ impl ConnectionStore {
                 ConnectionCredentialSlot::UpstreamProxy => unreachable!("handled above"),
             }
             connection.updated_at = Some(Utc::now());
+            self.data.rotate_ssh_identity(id);
             self.save()?;
             Ok(true)
         })();
@@ -945,6 +991,55 @@ impl ConnectionStore {
         self.move_session_assets_to_group(ids, &[], &[], &[], &[], &[], &[], &[], &[], &[], group)
     }
 
+    /// Moves container profile group assignments in one metadata save. Kept
+    /// separate from move_session_assets_to_group so that call site keeps its
+    /// published arity while container profiles join batch group moves.
+    pub fn move_container_profiles_to_group(
+        &mut self,
+        container_profile_ids: &[String],
+        group: Option<&str>,
+    ) -> Result<usize> {
+        let original_groups = self.data.groups.clone();
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            None,
+            Some("group_assignment"),
+        );
+        let audit_result = (|| {
+            let group = normalize_optional_group_name(group)?;
+            let id_set = container_profile_ids.iter().collect::<HashSet<_>>();
+            let now = Utc::now();
+            let mut updated = 0;
+            for profile in &mut self.data.container_profiles {
+                if id_set.contains(&profile.id) && profile.group != group {
+                    profile.group = group.clone();
+                    profile.updated_at = now;
+                    updated += 1;
+                }
+            }
+            if updated > 0 {
+                self.normalize();
+                self.save()?;
+            }
+            Ok(updated)
+        })();
+        if audit_result.is_err() {
+            self.data.groups = original_groups;
+        }
+        audit.finish(
+            match &audit_result {
+                Ok(0) => oxideterm_audit::AuditOutcome::Unchanged,
+                Ok(_) => oxideterm_audit::AuditOutcome::Succeeded,
+                Err(_) => oxideterm_audit::AuditOutcome::Failed,
+            },
+            oxideterm_audit::AuditEvidence::Protocol,
+            None,
+            None,
+        );
+        audit_result
+    }
+
     /// Moves all saved Session Manager asset types in one metadata save.
     pub fn move_session_assets_to_group(
         &mut self,
@@ -960,6 +1055,9 @@ impl ConnectionStore {
         plugin_profile_ids: &[String],
         group: Option<&str>,
     ) -> Result<usize> {
+        let gate = self.revision.gate.clone();
+        let generation = gate.lock();
+        self.refresh_for_write(generation.get())?;
         let original_groups = self.data.groups.clone();
         let audit = oxideterm_audit::AuditOperation::begin(
             oxideterm_audit::AuditCategory::Configuration,
@@ -1351,6 +1449,124 @@ impl ConnectionStore {
         let Some(profile) = self
             .data
             .serial_profiles
+            .iter_mut()
+            .find(|profile| profile.id == id)
+        else {
+            return Ok(false);
+        };
+        let now = Utc::now();
+        profile.last_used_at = Some(now);
+        profile.updated_at = now;
+        self.save()?;
+        Ok(true)
+    }
+
+    pub fn upsert_container_profile(
+        &mut self,
+        request: SaveContainerProfileRequest,
+    ) -> Result<ContainerProfile> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_save",
+            request.id.as_deref(),
+            Some(&request.name),
+        );
+        let audit_result = (|| {
+            let group = normalize_optional_group_name(request.group.as_deref())?;
+            let now = Utc::now();
+            let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let mut profile = self
+                .data
+                .container_profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .cloned()
+                .unwrap_or_else(|| {
+                    ContainerProfile::new(
+                        request.name.trim(),
+                        request.engine.clone(),
+                        request.container_name.trim(),
+                        request.namespace.clone(),
+                        request.pod_container.clone(),
+                        request.launch.clone(),
+                    )
+                });
+            profile.id = id.clone();
+            profile.name = request.name.trim().to_string();
+            profile.group = group;
+            profile.notes = normalize_optional_text(request.notes);
+            profile.icon = normalize_optional_text(request.icon);
+            profile.color = normalize_optional_text(request.color);
+            profile.icon_background_color = normalize_optional_text(request.icon_background_color);
+            profile.engine = request.engine;
+            profile.container_name = request.container_name.trim().to_string();
+            profile.namespace = request.namespace;
+            profile.pod_container = request.pod_container;
+            profile.launch = request.launch;
+            profile.terminal = request.terminal;
+            if !self
+                .data
+                .container_profiles
+                .iter()
+                .any(|existing| existing.id == id)
+            {
+                profile.created_at = now;
+            }
+            profile.updated_at = now;
+            profile.validate()?;
+
+            if let Some(existing) = self
+                .data
+                .container_profiles
+                .iter_mut()
+                .find(|existing| existing.id == id)
+            {
+                *existing = profile.clone();
+            } else {
+                self.data.container_profiles.push(profile.clone());
+            }
+            self.data
+                .container_tombstones
+                .retain(|t| t.id != profile.id);
+            self.normalize();
+            self.save()?;
+            Ok(profile)
+        })();
+        audit.result(&audit_result);
+        audit_result
+    }
+
+    pub fn delete_container_profile(&mut self, id: &str) -> Result<bool> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "configuration_delete",
+            Some(id),
+            None,
+        );
+        let audit_result = (|| {
+            let before = self.data.container_profiles.len();
+            self.data.container_profiles.retain(|profile| profile.id != id);
+            let deleted = self.data.container_profiles.len() != before;
+            if deleted {
+                self.data.container_tombstones =
+                    active_connection_tombstones(&self.data.container_tombstones);
+                self.data.container_tombstones.retain(|t| t.id != id);
+                self.data.container_tombstones.push(DeletedConnectionTombstone {
+                    id: id.to_owned(),
+                    deleted_at: Utc::now(),
+                });
+                self.save()?;
+            }
+            Ok(deleted)
+        })();
+        audit.changed(&audit_result);
+        audit_result
+    }
+
+    pub fn mark_container_profile_used(&mut self, id: &str) -> Result<bool> {
+        let Some(profile) = self
+            .data
+            .container_profiles
             .iter_mut()
             .find(|profile| profile.id == id)
         else {
@@ -3132,6 +3348,7 @@ impl ConnectionStore {
                 return Err(error);
             }
             self.data = candidate.data;
+            self.revision.observe(candidate.revision.observed());
             let _ = self.retry_persisted_keychain_cleanup();
             Ok(credential)
         })();
@@ -3172,6 +3389,7 @@ impl ConnectionStore {
             candidate.touch_privilege_scope(connection_id);
             candidate.save()?;
             self.data = candidate.data;
+            self.revision.observe(candidate.revision.observed());
             let _ = self.retry_persisted_keychain_cleanup();
             Ok(true)
         })();
@@ -4567,6 +4785,12 @@ impl ConnectionStore {
             .serial_profiles
             .iter()
             .filter_map(|profile| profile.group.clone())
+            .chain(
+                self.data
+                    .container_profiles
+                    .iter()
+                    .filter_map(|profile| profile.group.clone()),
+            )
             .chain(self.data.ftp_profiles.iter().filter_map(|profile|profile.group.clone()))
             .chain(
                 self.data
@@ -4674,6 +4898,7 @@ impl ConnectionStore {
         deleted_at: DateTime<Utc>,
     ) -> Option<SavedConnection> {
         let removed = self.remove_connection_without_tombstone(id)?;
+        self.data.ssh_identity_generations.remove(&removed.id);
         self.upsert_connection_tombstone(removed.id.clone(), deleted_at);
         Some(removed)
     }

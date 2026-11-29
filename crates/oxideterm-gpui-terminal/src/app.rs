@@ -102,43 +102,7 @@ struct TmuxSeparatorDrag {
     last_point: TerminalPoint,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TerminalShortcut {
-    Copy,
-    Paste,
-    Terminate,
-    Kill,
-    WordBackward,
-    WordForward,
-    SuggestPrevious,
-    SuggestNext,
-    PageUp,
-    PageDown,
-    LineUp,
-    LineDown,
-    Top,
-    Bottom,
-}
-
-pub struct TerminalKeybindings {
-    pub bindings: Vec<(gpui::KeyBinding, TerminalShortcut)>,
-    pub normalize: fn(&gpui::Keystroke) -> Option<gpui::Keystroke>,
-}
-impl gpui::Global for TerminalKeybindings {}
-impl TerminalKeybindings {
-    pub fn resolve(&self, key: &gpui::Keystroke) -> Option<TerminalShortcut> {
-        let key = (self.normalize)(key)?;
-        self.bindings
-            .iter()
-            .find(|(binding, _)| {
-                binding
-                    .keystrokes()
-                    .first()
-                    .is_some_and(|binding| key.should_match(binding))
-            })
-            .map(|(_, action)| *action)
-    }
-}
+pub use oxideterm_gpui_terminal_view::input::{TerminalKeybindings, TerminalShortcut};
 
 pub type SharedTerminalSession = Arc<Mutex<TerminalSession>>;
 /// Input interceptors receive the raw bytes plus the owning terminal session
@@ -147,6 +111,8 @@ pub type SharedTerminalSession = Arc<Mutex<TerminalSession>>;
 pub type TerminalInputInterceptor =
     Arc<dyn Fn(&[u8], Option<&str>) -> TerminalInputInterceptorResult + Send + Sync>;
 pub type TerminalInputBroadcaster = Rc<dyn Fn(TerminalBroadcastInputKind, &[u8], &mut App)>;
+pub type LinePasteBroadcast = Box<dyn FnMut(&[u8], &mut App) -> bool>;
+pub type LinePasteBroadcastFactory = Rc<dyn Fn(&mut App) -> LinePasteBroadcast>;
 const PRIVILEGE_PROMPT_DEBUG_ENV: &str = "OXIDETERM_PRIVILEGE_DEBUG";
 const TERMINAL_ANIMATION_INTERVAL: Duration = Duration::from_millis(16);
 const SMOOTH_SCROLL_ANIMATION_DURATION: Duration = Duration::from_millis(165);
@@ -194,6 +160,8 @@ pub enum TerminalPaneEvent {
     TriggerInteractionRequested,
     // Dropped OS paths stay pane-owned until Workspace routes them to SFTP.
     ExternalPathsDropped,
+    // Clipboard image payloads stay pane-owned until Workspace uploads them via SFTP.
+    ClipboardImagePasted,
     // Search completion is asynchronous; Workspace reads the latest pane-owned status.
     SearchStatusChanged,
     // The pane retains the hovered value; Workspace owns tooltip timing and placement.
@@ -213,11 +181,18 @@ pub enum TerminalPaneEvent {
     },
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TerminalClipboardImage {
+    pub extension: &'static str,
+    pub bytes: Vec<u8>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalBroadcastInputKind {
     Protocol,
     Text,
     Paste,
+    PasteLine,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -456,6 +431,7 @@ fn populate_default_session_log_context(
         TerminalSessionKind::Mosh => "mosh",
         TerminalSessionKind::Serial => "serial",
         TerminalSessionKind::Ble => "ble",
+        TerminalSessionKind::ContainerExec => "container",
     };
     if context.protocol.is_empty() {
         context.protocol = protocol.to_string();
@@ -544,6 +520,8 @@ pub struct TerminalPane {
     metrics_scale_factor_bits: u32,
     selection: Option<TerminalSelection>,
     paste_editor: Option<paste::PasteEditor>,
+    line_paste_task: Option<gpui::Task<()>>,
+    line_paste_submitted: usize,
     // The pane observes only its session's capability and never stores the sandbox path.
     kitty_file_transmission: Option<KittyFileTransmissionControl>,
     kitty_file_transmission_prompt: Option<KittyFileTransmissionPrompt>,
@@ -567,6 +545,7 @@ pub struct TerminalPane {
     plugin_session_id: Option<String>,
     win32_pressed_keys: HashSet<String>,
     input_broadcaster: Option<TerminalInputBroadcaster>,
+    line_paste_broadcast_factory: Option<LinePasteBroadcastFactory>,
     #[cfg(test)]
     test_accepts_input: bool,
     input_locked: bool,
@@ -639,6 +618,7 @@ pub struct TerminalPane {
     terminal_exited: bool,
     crt_power_off_started_at: Option<Instant>,
     ssh_reconnect_state: SshReconnectState,
+    discovery_reopen_label: Option<String>,
     scroll_input_remainder_px: Pixels,
     smooth_scroll_offset_px: Pixels,
     smooth_scroll_animation: Option<SmoothScrollAnimation>,
@@ -668,6 +648,10 @@ pub struct TerminalPane {
     /// Paths dropped from the OS onto an SSH pane. The workspace drains this
     /// after `ExternalPathsDropped` so the terminal crate never owns SFTP policy.
     dropped_external_paths: Vec<std::path::PathBuf>,
+    /// Clipboard image pasted into an SSH pane. The workspace drains this after
+    /// `ClipboardImagePasted` so the terminal crate never owns SFTP policy.
+    pending_clipboard_image: Option<TerminalClipboardImage>,
+    ssh_reconnect_generation: u64,
     last_drain_budget_exhausted: bool,
     scheduler_wake_sender: Sender<()>,
     process_info_refresh_in_flight: bool,
@@ -716,6 +700,7 @@ pub(crate) struct TerminalContextMenu {
     pub y: f32,
     pub serial_transfer_menu: bool,
     pub trigger: Option<trigger_interaction::TriggerMenu>,
+    pub link: Option<TerminalLinkRange>,
     pub target: TerminalPoint,
     pub has_selection: bool,
     pub reference_line: usize,
@@ -1061,6 +1046,25 @@ impl TerminalPane {
         Self::from_session(terminal, preferences, window, cx)
     }
 
+    pub fn new_container_exec_with_preferences(
+        config: oxideterm_terminal::DockerExecSessionConfig,
+        preferences: TerminalUiPreferences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Self> {
+        let terminal = Arc::new(Mutex::new(
+            TerminalSession::container_exec_with_graphics_and_encoding(
+                config,
+                DEFAULT_COLS,
+                DEFAULT_ROWS,
+                graphics_options_from_preferences(&preferences),
+                preferences.terminal_encoding,
+                preferences.scrollback_lines,
+            ),
+        ));
+        Self::from_session(terminal, preferences, window, cx)
+    }
+
     pub fn new_mosh_with_preferences(
         config: oxideterm_terminal::MoshTerminalConfig,
         mut preferences: TerminalUiPreferences,
@@ -1367,6 +1371,8 @@ impl TerminalPane {
             metrics_scale_factor_bits,
             selection: None,
             paste_editor: None,
+            line_paste_task: None,
+            line_paste_submitted: 0,
             kitty_file_transmission,
             kitty_file_transmission_prompt: None,
             tmux_prompt: None,
@@ -1383,6 +1389,7 @@ impl TerminalPane {
             plugin_session_id: None,
             win32_pressed_keys: HashSet::new(),
             input_broadcaster: None,
+            line_paste_broadcast_factory: None,
             #[cfg(test)]
             test_accepts_input: false,
             input_locked: false,
@@ -1457,6 +1464,7 @@ impl TerminalPane {
             terminal_exited: false,
             crt_power_off_started_at: None,
             ssh_reconnect_state: SshReconnectState::Idle,
+            discovery_reopen_label: None,
             scroll_input_remainder_px: px(0.0),
             smooth_scroll_offset_px: px(0.0),
             smooth_scroll_animation: None,
@@ -1482,6 +1490,8 @@ impl TerminalPane {
             last_terminal_input: Instant::now(),
             last_terminal_activity: Instant::now(),
             dropped_external_paths: Vec::new(),
+            pending_clipboard_image: None,
+            ssh_reconnect_generation: 0,
             last_drain_budget_exhausted: false,
             scheduler_wake_sender,
             process_info_refresh_in_flight: false,
@@ -2537,6 +2547,7 @@ impl TerminalPane {
     }
 
     pub fn shutdown(&mut self) {
+        self.stop_line_paste();
         let mut terminal = self.terminal.lock();
         // A shell IDE owns this exact PTY until its agent has restored the shell.
         // Removing the pane relinquishes its Arc; it must not cancel the IDE lease.
@@ -2549,8 +2560,13 @@ impl TerminalPane {
         self.terminal.lock().lifecycle()
     }
 
+    pub fn set_discovery_reopen_label(&mut self, label: String, cx: &mut Context<Self>) {
+        self.discovery_reopen_label = Some(label);
+        cx.notify();
+    }
+
     pub fn can_reconnect_ssh(&self) -> bool {
-        self.session_kind == TerminalSessionKind::SshPty
+        (self.session_kind == TerminalSessionKind::SshPty || self.discovery_reopen_label.is_some())
             && self.terminal_exited
             && self.ssh_reconnect_state == SshReconnectState::Idle
     }
@@ -2587,11 +2603,17 @@ impl TerminalPane {
         config: SshSessionConfig,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        self.stop_line_paste();
         self.terminal.lock().reconnect_ssh(config)?;
+        self.ssh_reconnect_generation = self.ssh_reconnect_generation.wrapping_add(1);
         self.ssh_reconnect_state = SshReconnectState::StartingShell;
         let _ = self.scheduler_wake_sender.try_send(());
         cx.notify();
         Ok(())
+    }
+
+    pub fn ssh_reconnect_generation(&self) -> u64 {
+        self.ssh_reconnect_generation
     }
 
     pub fn session_kind(&self) -> TerminalSessionKind {
@@ -2936,6 +2958,16 @@ impl TerminalPane {
         cx.notify();
     }
 
+    pub fn can_open_shell_ide(&self) -> bool {
+        match self.session_kind {
+            TerminalSessionKind::LocalPty => self.terminal.lock().is_interactive(),
+            TerminalSessionKind::SshPty => self
+                .ssh_connection_handle()
+                .is_none_or(|connection| connection.allows_additional_channels()),
+            _ => false,
+        }
+    }
+
     pub fn ssh_connection_handle(&self) -> Option<SshConnectionHandle> {
         self.terminal.lock().ssh_connection_handle()
     }
@@ -3135,14 +3167,25 @@ impl TerminalPane {
     }
 
     pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.stop_line_paste();
         let secret_entry = self.input_answers_privilege_prompt(text.as_bytes());
-        if self.paste_text_without_broadcast(text, cx) && !secret_entry {
+        if self.paste_text_without_broadcast(text, false, cx) && !secret_entry {
             self.broadcast_user_input(TerminalBroadcastInputKind::Paste, text.as_bytes(), cx);
         }
     }
 
-    fn paste_text_without_broadcast(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        if !self.terminal_accepts_input() {
+    /// Pastes text into this pane only, without broadcasting to synced panes.
+    pub fn paste_text_to_self(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        self.paste_text_without_broadcast(text, false, cx)
+    }
+
+    fn paste_text_without_broadcast(
+        &mut self,
+        text: &str,
+        submit_line_ending: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.terminal_accepts_input() || (submit_line_ending && self.ai_waiting_for_secret()) {
             return false;
         }
         let Some(bytes) = self.apply_plugin_input_interceptor(text.as_bytes(), cx) else {
@@ -3161,6 +3204,7 @@ impl TerminalPane {
         // Preserve bracketed paste encoding when hook output is still text;
         // binary hook output falls back to raw protocol bytes.
         let result = match std::str::from_utf8(&bytes) {
+            Ok(text) if submit_line_ending => self.terminal.lock().paste_line(text),
             Ok(text) => self.terminal.lock().paste_text(text),
             Err(_) => self.terminal.lock().write_protocol_bytes(&bytes),
         };
@@ -3185,6 +3229,10 @@ impl TerminalPane {
 
     pub fn take_dropped_external_paths(&mut self) -> Vec<std::path::PathBuf> {
         std::mem::take(&mut self.dropped_external_paths)
+    }
+
+    pub fn take_pasted_clipboard_image(&mut self) -> Option<TerminalClipboardImage> {
+        self.pending_clipboard_image.take()
     }
 
     pub fn send_command_line(&mut self, command: &str, cx: &mut Context<Self>) -> bool {
@@ -3600,6 +3648,11 @@ impl TerminalPane {
 
     pub fn set_input_broadcaster(&mut self, broadcaster: Option<TerminalInputBroadcaster>) {
         self.input_broadcaster = broadcaster;
+        self.line_paste_broadcast_factory = None;
+    }
+
+    pub fn set_line_paste_broadcast_factory(&mut self, factory: LinePasteBroadcastFactory) {
+        self.line_paste_broadcast_factory = Some(factory);
     }
 
     pub fn send_broadcast_input(
@@ -3628,8 +3681,15 @@ impl TerminalPane {
             }
             TerminalBroadcastInputKind::Text => std::str::from_utf8(bytes)
                 .is_ok_and(|text| self.commit_text_without_broadcast(text, cx)),
-            TerminalBroadcastInputKind::Paste => std::str::from_utf8(bytes)
-                .is_ok_and(|text| self.paste_text_without_broadcast(text, cx)),
+            TerminalBroadcastInputKind::Paste | TerminalBroadcastInputKind::PasteLine => {
+                std::str::from_utf8(bytes).is_ok_and(|text| {
+                    self.paste_text_without_broadcast(
+                        text,
+                        kind == TerminalBroadcastInputKind::PasteLine,
+                        cx,
+                    )
+                })
+            }
         };
         let command_id = self.last_broadcast_mark_id.take();
         self.broadcast_parent_id = None;
@@ -3662,6 +3722,9 @@ impl TerminalPane {
             self.shell_ide_progress = None;
         }
         if self.shell_ide_preparing != preparing {
+            if preparing {
+                self.stop_line_paste();
+            }
             self.shell_ide_preparing = preparing;
             cx.notify();
         }
@@ -3674,6 +3737,9 @@ impl TerminalPane {
         // Tauri TerminalView drops user input while a node is link-down or
         // reconnecting. Keep that readiness gate before plugin hooks so plugins
         // cannot accidentally send input into a standby SSH transport.
+        if locked {
+            self.stop_line_paste();
+        }
         self.input_locked = locked;
         cx.notify();
     }
@@ -3718,23 +3784,51 @@ impl TerminalPane {
         if self.paste_editor.is_some() {
             return;
         }
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        let Some(clipboard_item) = cx.read_from_clipboard() else {
             return;
         };
-        if text.is_empty() {
+        if let Some(text) = clipboard_item.text() {
+            if text.is_empty() {
+                return;
+            }
+            if !self.terminal_accepts_input() {
+                return;
+            }
+            if self.settings.paste_protection && paste_needs_confirmation(&text) {
+                self.open_paste_editor(Zeroizing::new(text), prefix, cx);
+                return;
+            }
+            if !prefix.is_empty() {
+                self.send_user_protocol_bytes(prefix, cx);
+            }
+            self.paste_text(&text, cx);
             return;
         }
-        if !self.terminal_accepts_input() {
+        // Only SSH panes upload image-only clipboard payloads via SFTP; local
+        // terminals keep existing behavior so local CLIs can read the clipboard directly.
+        if !prefix.is_empty()
+            || self.session_kind != TerminalSessionKind::SshPty
+            || !self.terminal_accepts_input()
+        {
             return;
         }
-        if self.settings.paste_protection && paste_needs_confirmation(&text) {
-            self.open_paste_editor(Zeroizing::new(text), prefix, cx);
+        let Some(image) = clipboard_item
+            .entries()
+            .iter()
+            .find_map(|entry| match entry {
+                gpui::ClipboardEntry::Image(image) if !image.bytes.is_empty() => {
+                    Some(TerminalClipboardImage {
+                        extension: image.format.extension(),
+                        bytes: image.bytes.clone(),
+                    })
+                }
+                _ => None,
+            })
+        else {
             return;
-        }
-        if !prefix.is_empty() {
-            self.send_user_protocol_bytes(prefix, cx);
-        }
-        self.paste_text(&text, cx);
+        };
+        self.pending_clipboard_image = Some(image);
+        cx.emit(TerminalPaneEvent::ClipboardImagePasted);
     }
 
     fn resolve_kitty_file_transmission(
@@ -4280,6 +4374,7 @@ impl TerminalPane {
                 self.win32_pressed_keys.clear();
                 self.tmux_prompt = None;
                 self.paste_editor = None;
+                self.stop_line_paste();
                 self.marked_text = None;
                 self.marked_text_caret_utf16 = None;
                 self.selection = None;
@@ -4302,6 +4397,7 @@ impl TerminalPane {
                 self.cancel_pending_tmux_mouse();
                 self.notify_trzsz_connection_lost_if_active();
                 self.notify_modem_connection_lost_if_active();
+                self.stop_line_paste();
                 self.terminal_exited = true;
                 self.emit_trzsz_notice(
                     self.preferences.processing_failed_message.clone(),
@@ -4321,6 +4417,7 @@ impl TerminalPane {
                 self.cancel_pending_tmux_mouse();
                 self.notify_trzsz_connection_lost_if_active();
                 self.notify_modem_connection_lost_if_active();
+                self.stop_line_paste();
                 self.terminal_exited = true;
                 TerminalEventEffect::notify()
             }
@@ -4332,6 +4429,7 @@ impl TerminalPane {
                 self.notify_trzsz_connection_lost_if_active();
                 self.notify_modem_connection_lost_if_active();
                 let should_emit_exit = !self.terminal_exited;
+                self.stop_line_paste();
                 self.terminal_exited = true;
                 self.title = match code {
                     Some(code) => format!("Process exited ({code})").into(),
@@ -4930,7 +5028,7 @@ impl TerminalPane {
         self.cwd_source == Some(TerminalWorkingDirectorySource::ShellIntegration)
     }
 
-    fn terminal_accepts_input(&self) -> bool {
+    pub fn terminal_accepts_input(&self) -> bool {
         if self.shell_ide_preparing {
             return false;
         }
@@ -5282,13 +5380,7 @@ impl TerminalPane {
 
 impl EventEmitter<TerminalPaneEvent> for TerminalPane {}
 
-pub fn paste_needs_confirmation(text: &str) -> bool {
-    const PASTE_LINE_THRESHOLD: usize = 1;
-    const PASTE_CHAR_THRESHOLD: usize = 50;
-
-    text.contains('\n')
-        && (text.split('\n').count() > PASTE_LINE_THRESHOLD || text.len() > PASTE_CHAR_THRESHOLD)
-}
+pub use oxideterm_gpui_terminal_view::input::paste_needs_confirmation;
 
 fn terminal_trigger_input(text: &str, append_enter: bool) -> Option<Zeroizing<String>> {
     if text.is_empty() && !append_enter {
@@ -5381,6 +5473,67 @@ mod tests {
     use oxideterm_terminal::{
         TerminalAttrs, TerminalCell, TerminalColor, TerminalCursorShape, TerminalRow,
     };
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires native fonts and a Metal device"]
+    fn wide_han_run_renders_at_the_same_pixels_as_independent_cells() {
+        let mut cx = gpui::HeadlessAppContext::with_platform(
+            Arc::new(gpui_apple::AppleTextSystem::new()),
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        let window = cx
+            .open_window(gpui::size(px(320.), px(120.)), |window, cx| {
+                cx.new(|cx| {
+                    TerminalPane::new_recording_playback(
+                        32,
+                        5,
+                        TerminalUiPreferences {
+                            character_spacing: 1.12,
+                            cursor_blink: false,
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    )
+                    .unwrap()
+                })
+            })
+            .unwrap();
+        let mut frame = |text: &str| {
+            cx.update(|cx| {
+                window
+                    .update(cx, |pane, _, cx| {
+                        pane.feed_recording_output(
+                            format!("\x1b[?25l\x1b[H\x1b[2K{text}").as_bytes(),
+                            cx,
+                        );
+                    })
+                    .unwrap()
+            });
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+            cx.capture_screenshot(window.into()).unwrap()
+        };
+        let empty = frame("");
+        let odd = frame("连  成");
+        let even = frame("  接  功");
+        let together = frame("连接成功");
+        assert!(
+            odd != empty && even != empty,
+            "both reference frames must contain ink"
+        );
+        for (x, y, pixel) in together.enumerate_pixels() {
+            let first = odd.get_pixel(x, y);
+            let expected = if first != empty.get_pixel(x, y) {
+                first
+            } else {
+                even.get_pixel(x, y)
+            };
+            assert_eq!(pixel, expected, "glyph placement differs at ({x}, {y})");
+        }
+    }
 
     #[gpui::test]
     fn plugin_text_action_captures_selection_before_focus_or_output_changes(
@@ -5550,6 +5703,170 @@ mod tests {
                 );
             });
         }
+    }
+
+    #[gpui::test]
+    fn context_menu_captures_openable_link_at_pointer_and_omits_plain_text(
+        cx: &mut TestAppContext,
+    ) {
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            TerminalPane::new_recording_playback(80, 24, Default::default(), window, cx).unwrap()
+        });
+        cx.simulate_resize(gpui::size(px(800.0), px(600.0)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        pane.update(cx, |pane, cx| {
+            pane.settings.detect_file_paths_as_links = true;
+            pane.feed_recording_output(
+                b"see https://ubuntu.com/esm and /tmp/archive.tar.gz here\r\n",
+                cx,
+            );
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        pane.update(cx, |pane, cx| {
+            pane.bounds = Some(gpui::Bounds::new(
+                gpui::point(px(0.0), px(0.0)),
+                gpui::size(px(800.0), px(600.0)),
+            ));
+            let origin = pane.content_origin();
+            let padding_x = px(pane.terminal_content_padding_x());
+            let cell_width = pane.metrics.cell_width;
+            let cell_x = |col: usize| origin.x + padding_x + cell_width * (col as f32 + 0.5);
+            let cell_y = origin.y + px(TERMINAL_CONTENT_PADDING) + pane.metrics.line_height * 0.5;
+
+            // Right-clicking a URL exposes it for opening from the context menu.
+            pane.open_terminal_context_menu(
+                &gpui::MouseDownEvent {
+                    position: gpui::point(cell_x(10), cell_y),
+                    button: gpui::MouseButton::Right,
+                    ..Default::default()
+                },
+                cx,
+            );
+            let url_link = pane
+                .context_menu
+                .as_ref()
+                .and_then(|menu| menu.link.clone())
+                .expect("right-clicking a URL must capture an openable link");
+            assert_eq!(url_link.kind, TerminalLinkKind::Url);
+            assert_eq!(url_link.target, "https://ubuntu.com/esm");
+
+            // Right-clicking an openable path link captures it and activates through
+            // the same link-opening path as click activation.
+            pane.open_terminal_context_menu(
+                &gpui::MouseDownEvent {
+                    position: gpui::point(cell_x(35), cell_y),
+                    button: gpui::MouseButton::Right,
+                    ..Default::default()
+                },
+                cx,
+            );
+            let path_link = pane
+                .context_menu
+                .as_ref()
+                .and_then(|menu| menu.link.clone())
+                .expect("right-clicking an archive path must capture an openable link");
+            assert_eq!(path_link.kind, TerminalLinkKind::Path);
+            assert_eq!(path_link.target, "/tmp/archive.tar.gz");
+            pane.activate_terminal_link(&path_link, cx);
+            assert_eq!(
+                pane.context_action_requested,
+                Some(TerminalContextAction::PreviewArchiveCommand)
+            );
+            assert_eq!(
+                pane.archive_path_requested.as_deref().map(String::as_str),
+                Some("/tmp/archive.tar.gz")
+            );
+
+            // Right-clicking ordinary non-link text omits the open-link entry.
+            pane.open_terminal_context_menu(
+                &gpui::MouseDownEvent {
+                    position: gpui::point(cell_x(1), cell_y),
+                    button: gpui::MouseButton::Right,
+                    ..Default::default()
+                },
+                cx,
+            );
+            assert_eq!(
+                pane.context_menu
+                    .as_ref()
+                    .and_then(|menu| menu.link.as_ref()),
+                None
+            );
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn shell_ide_is_available_for_a_live_local_terminal_and_hidden_in_playback(
+        cx: &mut TestAppContext,
+    ) {
+        let (live, cx) = cx.add_window_view(|window, cx| {
+            TerminalPane::new_local_with_config_and_preferences(
+                LocalPtyConfig {
+                    shell: Some(oxideterm_terminal::ShellInfo::new("sh", "sh", "/bin/sh")),
+                    load_profile: false,
+                    ..Default::default()
+                },
+                Default::default(),
+                window,
+                cx,
+            )
+            .unwrap()
+        });
+        assert!(live.read_with(cx, |pane, _| pane.can_open_shell_ide()));
+        live.update(cx, |pane, cx| {
+            let acquisition = pane.terminal.lock().acquire_shell_channel().unwrap();
+            let lease = acquisition.blocking_recv().unwrap().unwrap();
+            pane.recorder = Some(TerminalRecorder::start(
+                DEFAULT_COLS,
+                DEFAULT_ROWS,
+                TerminalRecordingOptions {
+                    capture_input: true,
+                    title: None,
+                    theme: None,
+                },
+            ));
+            assert!(!pane.send_broadcast_input(TerminalBroadcastInputKind::Text, b"false && ", cx));
+            drop(lease);
+            // Only execution by the shell produces the contiguous output marker.
+            let command = "printf 'pty-%s\\n' ok\r";
+            assert!(pane.send_broadcast_input(
+                TerminalBroadcastInputKind::Text,
+                command.as_bytes(),
+                cx
+            ));
+            let cast = pane.recorder.take().unwrap().stop();
+            let recording =
+                oxideterm_terminal_recording::AsciicastRecording::parse("broadcast.cast", &cast)
+                    .unwrap();
+            let inputs: Vec<_> = recording
+                .events
+                .iter()
+                .filter(|event| {
+                    event.kind == oxideterm_terminal_recording::AsciicastEventKind::Input
+                })
+                .map(|event| event.data.as_str())
+                .collect();
+            assert_eq!(inputs, [command]);
+        });
+        let terminal = live.read_with(cx, |pane, _| pane.terminal.clone());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !terminal.lock().buffer_text().contains("pty-ok") {
+            assert!(
+                Instant::now() < deadline,
+                "the restored PTY did not execute the broadcast"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let playback = cx.update(|window, cx| {
+            cx.new(|cx| {
+                TerminalPane::new_recording_playback(80, 24, Default::default(), window, cx)
+                    .unwrap()
+            })
+        });
+        assert!(!playback.read_with(cx, |pane, _| pane.can_open_shell_ide()));
     }
 
     #[cfg(unix)]

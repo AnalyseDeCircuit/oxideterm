@@ -1,5 +1,8 @@
 {
   "sessionManager": {
+    "browser_load_failed": "Không thể tải các kết nối đã lưu. Thay đổi sẽ chỉ được giữ trong thẻ này.",
+    "browser_not_saved": "Các thay đổi kết nối chỉ có trong thẻ này. Hãy cho phép trang web lưu dữ liệu rồi lưu lại.",
+    "browser_conflict": "Một thẻ khác đã thay đổi các kết nối. Các chỉnh sửa của bạn chưa được lưu. Hãy tải lại để xem phiên bản đã lưu.",
     "title": "Quản lý phiên",
     "toolbar": {
       "search_placeholder": "Tìm kiếm kết nối...",
@@ -334,6 +337,13 @@
       "preset_aws_name": "Mẫu có sẵn - AWS",
       "apply_blocked_issues": "Hãy sửa các vấn đề đã liệt kê trước khi thêm",
       "templates_load_failed": "Không đọc được mẫu đã lưu"
+    },
+    "container_profiles": {
+      "delete": "Xóa",
+      "open_failed": "Mở hồ sơ container thất bại",
+      "container_not_found": "Không có container nào khớp với tên đã lưu; nó có thể đã bị xóa hoặc đổi tên.",
+      "confirm_delete": "Xóa hồ sơ container \"{{name}}\"?",
+      "delete_failed": "Xóa hồ sơ container thất bại"
     }
   }
 }

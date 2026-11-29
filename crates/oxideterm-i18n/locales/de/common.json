@@ -172,6 +172,9 @@
     "cmd_open_runtime": "Dashboard öffnen",
     "cmd_health_check": "Gesundheitscheck ausführen",
     "health_result": "{{healthy}}/{{total}} Verbindungen gesund",
+    "cmd_demo_session_status": "Status der Demo-Terminals anzeigen",
+    "demo_session_status": "Laufende Demo-Terminals: {{running}} von {{total}}",
+    "gateway_auth_unavailable": "Dieses Gateway kann keine SSH-Passwörter empfangen.",
     "cmd_shell_launcher": "Shell-Starter",
     "cmd_detach_terminal": "Terminal abtrennen",
     "cmd_cleanup_dead": "Tote Sitzungen bereinigen",
@@ -220,6 +223,7 @@
     "status_connecting": "Verbindung wird hergestellt"
   },
   "topology": {
+    "demo_workspace": "SSH-Hosts und Dateiendpunkte in diesem Demo-Arbeitsbereich.",
     "button_title": "Topologie-Ansicht",
     "title": "Verbindungsmatrix",
     "system_status": "SYSTEMSTATUS: ONLINE",
@@ -298,6 +302,7 @@
     "marketplace_all": "Alle",
     "marketplace_updates_only": "Nur Updates",
     "manager_title": "Plugin-Verwaltung",
+    "browser_catalog_description": "Hier finden Sie den offiziellen Katalog für Desktop-Plugins. Im Browser-Arbeitsbereich werden keine Plugins ausgeführt.",
     "manager_description": "Installierte Plugins verwalten und Registry durchsuchen",
     "compatibility_title": "Kompatibilität",
     "manager_compatibility_notice": "Native Plugins können ein Manifest, WASM oder einen separaten Prozess verwenden. Ältere JavaScript-Plugins aus der Tauri-Version können weiterhin geprüft oder deinstalliert, aber nicht in der nativen Version ausgeführt werden.",
@@ -516,7 +521,8 @@
         "github_oauth_client_id": "GitHub OAuth Client ID",
         "microsoft_oauth_client_id": "Microsoft OAuth-Client-ID",
         "microsoft_access_token": "Microsoft-Zugriffstoken",
-        "google_oauth_client_id": "Google OAuth-Client-ID"
+        "google_oauth_client_id": "Google OAuth-Client-ID",
+        "sync_container_profiles": "Container-Profile synchronisieren"
       },
       "auth": {
         "bearer": "Bearer",
@@ -556,7 +562,8 @@
         "plugin_settings_selected_detail": "Ausgewählte Plugins: {{plugins}}",
         "plugin_settings_disabled_detail": "Plugin-Einstellungen sind im aktuellen Synchronisierungsumfang ausgeschlossen.",
         "sensitive_credentials_enabled_detail": "Verschlüsselte Objekte mit sensiblen Anmeldedaten sind enthalten.",
-        "sensitive_credentials_disabled_detail": "Verbindungspasswörter, Schlüssel-Passphrasen, verwaltete private Schlüssel, KI-Schlüssel und Berechtigungsdaten sind ausgeschlossen, bis die Synchronisierung sensibler Anmeldedaten aktiviert ist."
+        "sensitive_credentials_disabled_detail": "Verbindungspasswörter, Schlüssel-Passphrasen, verwaltete private Schlüssel, KI-Schlüssel und Berechtigungsdaten sind ausgeschlossen, bis die Synchronisierung sensibler Anmeldedaten aktiviert ist.",
+        "container_profiles_detail": "Container-Verbindungsprofile sind enthalten."
       },
       "notes": {
         "upload_only": "Automatische Synchronisierung lädt nur hoch. Remote-Aktualisierungen erfordern immer eine Benutzerbestätigung.",
@@ -594,6 +601,7 @@
         "missing_s3_access_key_id": "Konfigurieren Sie die S3 Access Key ID vor der Synchronisierung.",
         "missing_s3_secret_access_key": "Konfigurieren Sie den S3 Secret Access Key vor der Synchronisierung.",
         "missing_sync_password": "Konfigurieren Sie ein Sync-Passwort, bevor Sie Snapshots hochladen oder importieren.",
+        "sync_decryption_failed": "Die entfernten Sync-Daten konnten nicht entschlüsselt werden. Prüfen Sie, ob Ihr Sync-Passwort mit dem Passwort auf dem anderen Gerät übereinstimmt (nicht Ihr WebDAV- oder Anbieter-Kontopasswort), oder ob die entfernte Datei beschädigt ist.",
         "remote_changed_before_upload": "Remote-Snapshot wurde seit der letzten bekannten Revision geändert. Bitte zuerst abrufen und prüfen, bevor Sie erneut hochladen.",
         "remote_update_conflict_hint": "Remote-Revision {{revision}} weicht von Ihrer letzten bekannten Revision ab, während lokale Änderungen noch ausstehen.",
         "etag_conflict_detected": "Der Remote-Snapshot wurde während des Hochladens geändert. Prüfen Sie die Remote-Änderungen, bevor Sie es erneut versuchen.",
@@ -770,7 +778,9 @@
         "sensitive_summary_title": "Sensible Anmeldedaten",
         "profile_credential_actions": "{{name}}: {{stored}} gespeicherte Zugangsdaten, {{cleared}} Löschanforderungen.",
         "sensitive_remote_summary": "Die verschlüsselten Remote-Anmeldedaten enthalten {{connections}} Verbindungsdatensatz/-sätze und {{portableSecrets}} portable Geheimnis(se). Werte bleiben verborgen.",
-        "sensitive_upload_summary": "Es werden {{passwords}} Passwort/Passwörter, {{keyPassphrases}} Schlüssel-Passphrase(n), {{managedKeys}} verwaltete Schlüssel, {{managedKeyPassphrases}} Passphrase(n) für verwaltete Schlüssel und {{portableSecrets}} portable Geheimnis(se) hochgeladen."
+        "sensitive_upload_summary": "Es werden {{passwords}} Passwort/Passwörter, {{keyPassphrases}} Schlüssel-Passphrase(n), {{managedKeys}} verwaltete Schlüssel, {{managedKeyPassphrases}} Passphrase(n) für verwaltete Schlüssel und {{portableSecrets}} portable Geheimnis(se) hochgeladen.",
+        "container_profiles_label": "Container-Profile",
+        "toggle_container_profiles": "Container-Profile importieren ({{count}})"
       },
       "confirm": {
         "import_title": "Remote-Snapshot importieren?",
@@ -817,6 +827,7 @@
       },
       "history_empty": "Noch kein Synchronisierungsverlauf.",
       "native_description": "Verschlüsselte, selbst gehostete Synchronisierung für OxideTerm.",
+      "browser_preview": "Konfigurationsvorschau. Änderungen gelten nur auf dieser Seite. Es werden keine Daten synchronisiert.",
       "native_scope_summary": "Standardmäßig synchronisierte App-Bereiche: {{sections}}.",
       "native_service_pending": "Der integrierte Synchronisierungsdienst wird mit der Kompatibilitätsschicht verbunden.",
       "native_service_ready": "Der integrierte Synchronisierungsdienst ist mit der Kompatibilitätsschicht verbunden.",
@@ -934,7 +945,10 @@
         "tls_mode": "TLS-Modus",
         "tls_verification": "TLS-Prüfung",
         "tls_server_name": "TLS-Servername",
-        "setting_field": "Einstellungsfeld"
+        "setting_field": "Einstellungsfeld",
+        "container_name": "Containername",
+        "engine": "Engine",
+        "launch_mode": "Startmodus"
       },
       "tabs": {
         "overview": "Übersicht",
@@ -1215,6 +1229,9 @@
     "quick_start_desc": "Legen Sie direkt los — öffnen Sie ein lokales Terminal, verbinden Sie sich mit einem Server oder importieren Sie Ihre vorhandene SSH-Konfiguration.",
     "open_terminal": "Terminal öffnen",
     "open_terminal_desc": "Eine lokale Shell-Sitzung starten",
+    "demo_terminal_desc": "Ein Terminal im Demo-Arbeitsbereich öffnen",
+    "browser_save_failed": "Die Einrichtung konnte nicht gespeichert werden. Erlaube dieser Website das Speichern von Daten und versuche es erneut.",
+    "gateway_terminal_desc": "Ein Terminal auf dem verbundenen Gateway öffnen",
     "new_connection": "Neue Verbindung",
     "new_connection_desc": "Mit einem SSH-Server verbinden",
     "import_apps": "Aus anderen Anwendungen importieren",
@@ -1404,6 +1421,9 @@
     "confirm_close_all_desc": "Alle {{count}} Tabs schließen? Aktive Verbindungen werden getrennt.",
     "confirm_close_other_title": "Andere Tabs schließen",
     "confirm_close_other_desc": "{{count}} andere Tabs schließen? Aktive Verbindungen werden getrennt.",
+    "web_close_tabs": "{{count}} Tabs schließen? Ihre Terminals empfangen danach keine Ausgabe mehr.",
+    "close_terminals": "Terminals schließen",
+    "close_terminals_desc": "Diese {{count}} Terminals schließen? Andere Bereiche bleiben geöffnet.",
     "confirm_close_tabs_to_right_title": "Tabs rechts schließen",
     "confirm_close_tabs_to_right_desc": "{{count}} Tabs rechts schließen? Aktive SSH-Sitzungen werden getrennt.",
     "send_to_background": "In den Hintergrund senden",

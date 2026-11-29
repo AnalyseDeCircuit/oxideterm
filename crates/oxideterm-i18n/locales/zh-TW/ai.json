@@ -184,7 +184,9 @@
       "edit_failed": "訊息編輯失敗：無法清除後端歷史記錄。",
       "delete_failed": "訊息刪除失敗：後端錯誤。",
       "copy": "複製回覆",
-      "copied": "已複製"
+      "copied": "已複製",
+      "expand_message": "展開全部",
+      "collapse_message": "收合"
     },
     "thinking": {
       "thinking": "思考中...",

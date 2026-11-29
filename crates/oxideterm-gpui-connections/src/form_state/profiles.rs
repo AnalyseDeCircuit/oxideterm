@@ -1,4 +1,50 @@
 use super::*;
+use std::collections::HashSet;
+
+pub fn duplicate_connection_template_name<'a>(
+    source_name: &str,
+    existing_names: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let occupied_names = existing_names
+        .into_iter()
+        .map(|name| name.trim().to_lowercase())
+        .collect::<HashSet<_>>();
+    let base_name = duplicate_template_base_name(source_name);
+
+    // Match the Tauri duplicate-template flow: the first candidate is
+    // "<name> Copy", then numbered copies are appended until the draft is unique.
+    for copy_index in 1usize.. {
+        let candidate = if copy_index == 1 {
+            format!("{base_name} Copy")
+        } else {
+            format!("{base_name} Copy {copy_index}")
+        };
+        if !occupied_names.contains(&candidate.to_lowercase()) {
+            return candidate;
+        }
+    }
+    unreachable!("unbounded duplicate-name search must eventually find a free name")
+}
+
+fn duplicate_template_base_name(source_name: &str) -> String {
+    let trimmed = source_name.trim();
+    let stripped = if let Some(base_name) = trimmed.strip_suffix(" Copy") {
+        base_name.trim()
+    } else if let Some((base_name, copy_index)) = trimmed.rsplit_once(" Copy ") {
+        if !copy_index.is_empty() && copy_index.chars().all(|ch| ch.is_ascii_digit()) {
+            base_name.trim()
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    if stripped.is_empty() {
+        "Connection".to_string()
+    } else {
+        stripped.to_string()
+    }
+}
 
 #[cfg(not(target_family = "wasm"))]
 pub fn form_from_remote_desktop_profile(
@@ -128,6 +174,46 @@ pub fn form_from_serial_profile(
     form.serial_flow_control = terminal_serial_flow_from_profile(&profile.flow_control);
     form.terminal = profile.terminal.clone();
     form.focused_field = NewConnectionField::SerialProfileName;
+    form
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn form_from_container_profile(
+    profile: &oxideterm_connections::ContainerProfile,
+    ungrouped_label: String,
+) -> NewConnectionForm {
+    // The edit form re-selects engine and container asynchronously from the
+    // stored profile; pending_* fields carry the match keys into the listing
+    // callbacks.
+    let mut form = NewConnectionForm::default();
+    form.transport = NewConnectionTransport::Container;
+    form.serial_profile_name = profile.name.clone();
+    form.group = profile.group.clone().unwrap_or(ungrouped_label);
+    form.notes = profile.notes.clone().unwrap_or_default();
+    form.icon = profile.icon.clone().unwrap_or_default();
+    form.color = profile.color.clone().unwrap_or_default();
+    form.icon_background_color = profile.icon_background_color.clone().unwrap_or_default();
+    form.terminal = profile.terminal.clone();
+    form.container.profile_id = Some(profile.id.clone());
+    form.container.pending_engine = Some(profile.engine.clone());
+    form.container.pending_container_name = Some(profile.container_name.clone());
+    form.container.pending_pod_container = profile.pod_container.clone();
+    // The container branch renders the profile name via SerialProfileName,
+    // the same field submit_container reads back.
+    form.focused_field = NewConnectionField::SerialProfileName;
+    match &profile.launch {
+        oxideterm_docker::ContainerLaunchMode::Shell { shell } => {
+            form.container.launch_mode = ContainerFormLaunchMode::Shell;
+            form.container.shell = shell.clone().unwrap_or_default();
+        }
+        oxideterm_docker::ContainerLaunchMode::Command { command } => {
+            form.container.launch_mode = ContainerFormLaunchMode::Command;
+            form.container.custom_command = command.clone();
+        }
+        oxideterm_docker::ContainerLaunchMode::Attach => {
+            form.container.launch_mode = ContainerFormLaunchMode::Attach;
+        }
+    }
     form
 }
 

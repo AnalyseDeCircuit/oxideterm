@@ -1,6 +1,7 @@
 use gpui::Context;
 use oxideterm_connections::{
-    ConnectionStore, ManagedSshKeyInfo, apply_connection_import, preview_connection_import,
+    ConnectionStore, ManagedSshKeyInfo, apply_connection_import,
+    preview_connection_import_with_password,
 };
 use oxideterm_i18n::I18n;
 use std::collections::HashSet;
@@ -282,7 +283,13 @@ impl SettingsWorkspaceEntity {
             .iter()
             .map(|conn| conn.name.clone())
             .collect::<HashSet<_>>();
-        match preview_connection_import(source, &paths, &existing_names) {
+        let master_password = self.connection_import_master_password();
+        match preview_connection_import_with_password(
+            source,
+            &paths,
+            &existing_names,
+            master_password.as_ref(),
+        ) {
             Ok(preview) => {
                 self.apply_connection_import_preview(Ok(preview), cx);
             }
@@ -336,6 +343,10 @@ impl SettingsWorkspaceEntity {
                 } else {
                     parts.join(" · ")
                 };
+                if result.imported > 0 {
+                    // Wipe the master password draft once credentials have been stored.
+                    self.clear_connection_import_master_password();
+                }
                 self.set_connection_import_status(Some(status), cx);
                 self.preview_settings_connection_import(store, i18n, cx);
                 result.imported > 0

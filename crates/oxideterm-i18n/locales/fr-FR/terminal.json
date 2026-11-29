@@ -1,5 +1,6 @@
 {
   "terminal": {
+    "demo_shell_welcome": "Terminal de démonstration dans le navigateur. Tapez help pour afficher les commandes.",
     "ssh_latency": {
       "measured": "Temps aller-retour SSH : {{millis}} ms, réseau et réponse du serveur compris. Mis à jour il y a {{seconds}} s.",
       "pending": "Mesure de la latence SSH…",
@@ -101,6 +102,10 @@
     },
     "paste": {
       "edit_title": "Modifier avant de coller",
+      "clipboard_read_failed": "Impossible de lire le presse-papiers. Utilisez le raccourci clavier pour coller.",
+      "send_by_line": "Envoyer ligne par ligne",
+      "stop_sending": "Arrêter l’envoi",
+      "interrupted": "{{sent}} lignes entièrement envoyées. Envoi interrompu à la ligne {{line}}.",
       "strip_fence": "Retirer les délimiteurs du bloc de code",
       "undo": "Annuler",
       "redo": "Rétablir",
@@ -122,6 +127,7 @@
       "copy": "Copier",
       "copy_title": "Copier la sortie de la commande",
       "copy_command": "Copier la commande",
+      "open_link": "Ouvrir le lien",
       "send_to_ai": "Envoyer à OxideSens",
       "fill_command_bar": "Remplir la barre de commande",
       "insert_selection_into_command": "Insérer la sélection ici",
@@ -639,7 +645,7 @@
       "sftp": "SFTP",
       "convert": "Convertir en IDE",
       "return": "Retour au terminal",
-      "confirm": "Confirmez que le terminal affiche une invite shell sans saisie en attente. Les commandes ou l’agent utilisent l’utilisateur, le conteneur et le dossier actuels. La saisie est suspendue jusqu’au retour depuis l’IDE.",
+      "confirm": "Seuls les shells Linux sont pris en charge. Continuez depuis une invite de commande vide.",
       "failed": "Impossible de démarrer l’accès aux fichiers. Vérifiez le shell et les prérequis. Reconnectez le terminal si sa restauration a échoué.",
       "preparing": "Démarrage du service de fichiers IDE ; la saisie du terminal est suspendue…",
       "ssh": "SSH",
@@ -654,6 +660,7 @@
       "connection_failed": "Échec de la connexion BLE : {error}",
       "runtime_init_failed": "Échec de l'initialisation du runtime BLE",
       "adapter_index_out_of_range": "L'index de l'adaptateur Bluetooth {n} est hors plage",
+      "write_failed": "Échec de l’écriture Bluetooth. Reconnectez l’appareil pour envoyer d’autres données.",
       "service_not_found": "Service {uuid} introuvable",
       "no_notify_write_pair": "Le service sélectionné n'a pas de paire de caractéristiques notify+write"
     }
@@ -671,5 +678,18 @@
   },
   "workspace": {
     "new_local_terminal": "Nouveau terminal local"
+  },
+  "local_shell": {
+    "background": {
+      "kill": "Terminer",
+      "lines": "lignes",
+      "resume": "Reprendre",
+      "title": "Sessions en arrière-plan"
+    },
+    "toast": {
+      "attached": "Session reprise",
+      "detached": "Session mise en arrière-plan",
+      "detached_desc": "{{shell}} s’exécute en arrière-plan"
+    }
   }
 }

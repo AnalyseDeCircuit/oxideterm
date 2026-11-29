@@ -441,3 +441,54 @@ fn batch_write_is_refused_while_any_row_is_invalid() {
     batch::ensure_rows_valid(&preview, true, true)
         .expect("a dry run reports invalid rows instead of failing");
 }
+
+#[test]
+fn ssh_config_export_writes_standalone_file_and_returns_stdout_payload() {
+    let directory = tempfile::tempdir().unwrap();
+    let store_path = directory.path().join("connections.json");
+    let mut store = ConnectionStore::load(&store_path).unwrap();
+    let spec = serde_json::from_value(serde_json::json!({
+        "name": "Prod Edge",
+        "host": "edge.example.com",
+        "port": 2222,
+        "username": "ops",
+        "auth": { "type": "key", "key_path": "~/.ssh/id_ed25519" }
+    }))
+    .unwrap();
+    let request = connection_request_from_spec(spec, None, &store, true).unwrap();
+    store.upsert(request).unwrap();
+
+    let stdout_response = build_ssh_config_export_response(&store, None, true).unwrap();
+    assert_eq!(stdout_response.format, "ssh-config");
+    assert_eq!(stdout_response.output_path, None);
+    assert_eq!(stdout_response.summary.exported_hosts, 1);
+    let content = stdout_response
+        .content
+        .as_deref()
+        .expect("stdout mode includes rendered ssh_config content");
+    assert!(content.contains("Host Prod-Edge\n"));
+    assert!(content.contains("    HostName edge.example.com\n"));
+    assert!(content.contains("    Port 2222\n"));
+    assert!(content.contains("    User ops\n"));
+    assert!(content.contains("    IdentityFile ~/.ssh/id_ed25519\n"));
+
+    let output_path = directory.path().join("oxideterm_ssh_config");
+    let output_str = output_path.to_string_lossy().into_owned();
+    let file_response =
+        build_ssh_config_export_response(&store, Some(output_str.as_str()), false).unwrap();
+    assert_eq!(
+        file_response.output_path.as_deref(),
+        Some(output_str.as_str())
+    );
+    assert_eq!(file_response.content, None);
+    assert_eq!(file_response.summary.exported_hosts, 1);
+    assert_eq!(fs::read_to_string(&output_path).unwrap(), content);
+
+    let default_path = oxideterm_connections::default_ssh_config_path();
+    let refused =
+        build_ssh_config_export_response(&store, Some(&default_path.to_string_lossy()), true);
+    assert!(
+        refused.is_err(),
+        "CLI ssh-config export must refuse overwriting the default ~/.ssh/config"
+    );
+}

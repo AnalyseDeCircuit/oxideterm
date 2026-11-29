@@ -481,6 +481,46 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(TerminalSessionId, SharedTerminalSession)> {
+        let instance =
+            super::super::local_sessions::LocalTerminalInstance::new(&terminal_config, title);
+        self.create_terminal_tab_for_pty(terminal_config, instance, window, cx)
+    }
+
+    pub(in crate::workspace) fn create_discovery_terminal_tab(
+        &mut self,
+        terminal_config: LocalPtyConfig,
+        source: &oxideterm_discovery::DiscoverySource,
+        target_label: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(TerminalSessionId, SharedTerminalSession)> {
+        use super::super::local_sessions::{DiscoveryTerminalDisplay, LocalTerminalInstance};
+        // Retain presentation metadata only; the provider launch arguments belong to this PTY.
+        let instance = LocalTerminalInstance {
+            profile_id: None,
+            discovery: Some(DiscoveryTerminalDisplay {
+                source_id: source.id.clone(),
+                source_name: source.name.clone(),
+                target_label: target_label.clone(),
+            }),
+            title: format!("{} · {}", source.name, target_label),
+            shell: None,
+            cwd: None,
+            remove_env: Vec::new(),
+        };
+        let session = self.create_terminal_tab_for_pty(terminal_config, instance, window, cx)?;
+        self.expanded_ssh_nodes
+            .insert(DiscoveryTerminalDisplay::group_id(&source.id));
+        Ok(session)
+    }
+
+    fn create_terminal_tab_for_pty(
+        &mut self,
+        terminal_config: LocalPtyConfig,
+        instance: super::super::local_sessions::LocalTerminalInstance,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(TerminalSessionId, SharedTerminalSession)> {
         // Shell Launcher selections must use the same tab and pane lifecycle as
         // the default-shell shortcut; only the PTY configuration differs.
         let tab_id = self.alloc_tab_id(cx);
@@ -491,10 +531,7 @@ impl WorkspaceApp {
         let mut preferences =
             self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
         preference_overrides.apply_to(&mut preferences);
-        let instance = super::super::local_sessions::LocalTerminalInstance::new(
-            &terminal_config,
-            title.clone(),
-        );
+        let title = instance.title.clone();
         let shared_session = TerminalPane::local_shared_session(terminal_config, &preferences)?;
         let pane = cx.new(|cx| {
             TerminalPane::from_shared_session(shared_session.clone(), preferences, window, cx)
@@ -678,6 +715,126 @@ impl WorkspaceApp {
         // Creation bypasses sync_active_tab_surface, so node ownership must be
         // re-derived here; otherwise a previously highlighted host row stays
         // lit after the new terminal tab takes over.
+        self.sync_active_ssh_node_from_terminal_session(cx);
+        self.needs_active_pane_focus = true;
+        pane.update(cx, |pane, cx| pane.focus(window, cx));
+        self.reveal_active_tab(window, cx);
+        cx.notify();
+        Ok(session_id)
+    }
+
+    /// Opens a container exec terminal (Docker socket or kube pod). Container
+    /// identities are volatile, so records keep the resolved launch config; a
+    /// record whose profile or target is reopened reuses its row instead of
+    /// stacking a duplicate.
+    pub(in crate::workspace) fn create_container_terminal_tab_for_connection(
+        &mut self,
+        config: oxideterm_docker::ContainerConnectionConfig,
+        terminal_options: ConnectionTerminalOptions,
+        title: String,
+        connection_attempt_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<TerminalSessionId> {
+        if let Some(id) = connection_attempt_id.as_deref()
+            && !self.standalone_connections.is_connecting_attempt(id)
+        {
+            anyhow::bail!("Container connection attempt is no longer active");
+        }
+        // Reopening an identical container target focuses the live session
+        // instead of stacking a duplicate tab and active-session row, matching
+        // the SSH saved-connection reuse behavior.
+        if let Some(session_id) = self
+            .tab_host
+            .read(cx)
+            .container_session_id_matching(&config, cx)
+            && self.focus_terminal_session(session_id, window, cx)
+        {
+            if let Some(attempt_id) = &connection_attempt_id {
+                let surface =
+                    standalone_connections::StandaloneConnectionSurface::Terminal(session_id);
+                self.standalone_connections
+                    .adopt_existing_surface_for_attempt(attempt_id, surface);
+            }
+            return Ok(session_id);
+        }
+        let tab_id = self.alloc_tab_id(cx);
+        let pane_id = self.alloc_pane_id(cx);
+        let session_id = self.alloc_session_id(cx);
+        // BLE-style revive: a closed tab leaves its released row until
+        // retention prunes it, so a form reopen reuses that row instead of
+        // stacking a second active-session record for the same target.
+        let connection_attempt_id = match connection_attempt_id {
+            Some(attempt_id) => attempt_id,
+            None => self
+                .standalone_connections
+                .released_container_record(&config)
+                .and_then(|record_id| self.begin_standalone_reconnect(&record_id, cx))
+                .unwrap_or_else(|| {
+                    self.standalone_connections.insert_pending(
+                        standalone_connections::StandaloneConnectionKind::Container,
+                        title.clone(),
+                        standalone_connections::StandaloneConnectionLaunch::Container {
+                            config: config.clone(),
+                            terminal_options: terminal_options.clone(),
+                        },
+                    )
+                }),
+        };
+        // Sync the resolved identity onto the row (the profile-backed draft is
+        // name-keyed) so later reopens match the live pane's config, and keep
+        // the row title aligned with the fresh tab label.
+        self.standalone_connections.set_attempt_container_config(
+            &connection_attempt_id,
+            &config,
+            &title,
+        );
+        let mut preference_overrides = terminal_preference_overrides(
+            terminal_options,
+            &self.settings_store.settings().terminal,
+        );
+        preference_overrides.session_log_context = Some(TerminalSessionLogContext {
+            session: title.clone(),
+            host: match &config.engine {
+                oxideterm_docker::EngineTarget::DockerSocket { socket_path } => socket_path.clone(),
+                oxideterm_docker::EngineTarget::Kube { namespace, .. } => namespace.clone(),
+            },
+            username: String::new(),
+            protocol: "container-exec".to_string(),
+        });
+        let mut preferences =
+            self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
+        // Container shells must not share the user's local shell history.
+        preferences.command_history = SharedTerminalCommandHistory::default();
+        preference_overrides.apply_to(&mut preferences);
+        let pane_config = oxideterm_terminal::DockerExecSessionConfig { connection: config };
+        let pane = cx.new(|cx| {
+            TerminalPane::new_container_exec_with_preferences(pane_config, preferences, window, cx)
+                .expect("failed to initialize container terminal pane")
+                .with_preference_overrides(preference_overrides)
+        });
+
+        // Same local-transport treatment as Telnet: no SSH node ownership, but
+        // full tab/pane/session registry participation.
+        self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
+        self.refresh_native_plugin_terminal_hooks(cx);
+        self.insert_tab(
+            Tab {
+                id: tab_id,
+                kind: TabKind::LocalTerminal,
+                title,
+                title_source: TabTitleSource::Static,
+                root_pane: Some(PaneNode::leaf(pane_id, session_id)),
+                active_pane_id: Some(pane_id),
+            },
+            cx,
+        );
+        self.bind_terminal_location(tab_id, pane_id, session_id, cx);
+        let surface = standalone_connections::StandaloneConnectionSurface::Terminal(session_id);
+        self.standalone_connections
+            .bind_surface_for_attempt(&connection_attempt_id, surface);
+        self.set_main_window_active_tab(Some(tab_id), cx);
+        self.active_surface = ActiveSurface::Terminal;
         self.sync_active_ssh_node_from_terminal_session(cx);
         self.needs_active_pane_focus = true;
         pane.update(cx, |pane, cx| pane.focus(window, cx));
@@ -1582,6 +1739,32 @@ impl WorkspaceApp {
         }
     }
 
+    pub(in crate::workspace) fn allow_discovery_channel_request(
+        &mut self,
+        node_id: &NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(origin) = self.node_router.runtime_store().discovery_origin(node_id) else {
+            return true;
+        };
+        if origin.allows_asset_channels() {
+            return true;
+        }
+        if self
+            .discovery
+            .can_open(&origin.source_id, &origin.target_id)
+        {
+            self.prompt_reopen_discovery_target(node_id, window, cx);
+        } else {
+            self.report_discovery_open_failure(
+                oxideterm_discovery::DiscoveryFailure::StaleTarget,
+                cx,
+            );
+        }
+        false
+    }
+
     pub(in crate::workspace) fn ssh_terminal_session_config(
         &mut self,
         node_id: &NodeId,
@@ -1621,7 +1804,9 @@ impl WorkspaceApp {
                     connection.options.ssh_channel_strategy,
                 )
             });
-        let dedicated_new_terminal_connection = reuse_connection_id.is_none()
+        let discovery_origin = self.node_router.runtime_store().discovery_origin(node_id);
+        let dedicated_new_terminal_connection = discovery_origin.is_none()
+            && reuse_connection_id.is_none()
             && should_use_dedicated_terminal_connection(
                 allow_dedicated_connection,
                 saved_connection_policy.map(|policy| policy.0),
@@ -1653,13 +1838,12 @@ impl WorkspaceApp {
             .insert(node_id.clone(), preferences.command_history.clone());
         preference_overrides.apply_to(&mut preferences);
         let consumer = ConnectionConsumer::Terminal(session_id.0.to_string());
-        let route_lease = self
-            .ssh_registry
-            .lease_consumer(
-                &connection_id,
-                ConnectionConsumer::NodeRouter(format!("pane:{}", uuid::Uuid::new_v4())),
-            )
-            .ok_or_else(|| anyhow::anyhow!("SSH terminal route is no longer connected"))?;
+        let admission = if allow_dedicated_connection && discovery_origin.is_some() {
+            self.ssh_registry.admit_terminal(&connection_id)
+        } else {
+            self.ssh_registry.admit_initial_terminal(&connection_id)
+        }
+        .ok_or_else(|| anyhow::anyhow!(self.i18n.t("settings_view.discovery.stale_target")))?;
         let session_config = if dedicated_new_terminal_connection {
             // This zeroizing, secret-bearing snapshot moves directly into the
             // terminal task and is never copied into WorkspaceSshNode UI state.
@@ -1690,13 +1874,11 @@ impl WorkspaceApp {
         } else {
             // The default path adds a channel to the node-owned transport and
             // never clones its authentication configuration.
-            SshSessionConfig::for_existing_connection(connection_id, host, port, username)
+            SshSessionConfig::for_existing_connection(connection_id.clone(), host, port, username)
                 .with_x11_forwarding_override(node_x11_forwarding)
                 .with_registry(self.ssh_registry.clone(), consumer)
         }
-        .with_route_lease(route_lease)
-        // Opening another terminal never replays a post-connect command unless
-        // the caller explicitly supplies one.
+        .with_terminal_route(connection_id, Some(admission))
         .with_post_connect_command(post_connect_command)
         // Both policies keep remounted tabs on the deferred PTY boundary
         // so authentication cannot briefly start at a fallback size.
@@ -1714,6 +1896,10 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(PaneId, TerminalSessionId)> {
+        if allow_dedicated_connection && !self.allow_discovery_channel_request(node_id, window, cx)
+        {
+            anyhow::bail!(self.i18n.t("settings_view.discovery.reopen"));
+        }
         let pane_id = self.alloc_pane_id(cx);
         let session_id = self.alloc_session_id(cx);
         let session_config = self.ssh_terminal_session_config(
@@ -1784,14 +1970,20 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<TerminalSessionId> {
-        let session_id = self.create_ssh_terminal_tab_for_existing_node_with_policy(
-            node_id,
-            post_connect_command,
-            title,
-            false,
-            window,
-            cx,
-        )?;
+        let session_id = self
+            .create_ssh_terminal_tab_for_existing_node_with_policy(
+                node_id,
+                post_connect_command,
+                title,
+                false,
+                window,
+                cx,
+            )
+            .inspect_err(|_| {
+                if let Some(origin) = self.node_router.runtime_store().discovery_origin(node_id) {
+                    origin.finish_open_request();
+                }
+            })?;
         self.maybe_open_sftp_after_terminal_open(
             node_id,
             session_id,
@@ -2079,30 +2271,40 @@ impl WorkspaceApp {
                             || pane.read(cx).ssh_reconnect_starting()
                     });
                 if !already_running {
-                    opened |= self.reconnect_ssh_terminal_session(session_id, &request.node_id, cx);
+                    opened |= self.reconnect_ssh_terminal_session(
+                        session_id,
+                        &request.node_id,
+                        false,
+                        cx,
+                    );
                 }
                 continue;
             }
-            if self
-                .create_initial_ssh_terminal_tab_for_existing_node(
-                    &request.node_id,
-                    request.post_connect_command,
-                    request.title,
-                    request.open_sftp_on_connect,
-                    window,
-                    cx,
-                )
-                .is_ok()
-            {
-                let mark_used_connection_id = request.mark_used_connection_id.clone();
-                if let Some(save_request) = request.save_after_open {
-                    self.save_connection_after_terminal_open(save_request, cx);
+            if let Err(error) = self.create_initial_ssh_terminal_tab_for_existing_node(
+                &request.node_id,
+                request.post_connect_command,
+                request.title,
+                request.open_sftp_on_connect,
+                window,
+                cx,
+            ) {
+                if self
+                    .node_router
+                    .runtime_store()
+                    .discovery_origin(&request.node_id)
+                    .is_some()
+                {
+                    self.report_discovery_open_error(error.to_string(), cx);
                 }
-                if let Some(connection_id) = mark_used_connection_id.as_deref() {
-                    self.mark_saved_connection_used_for_node(&request.node_id, connection_id);
-                }
-                opened = true;
+                continue;
             }
+            if let Some(save_request) = request.save_after_open {
+                self.save_connection_after_terminal_open(save_request, cx);
+            }
+            if let Some(connection_id) = request.mark_used_connection_id.as_deref() {
+                self.mark_saved_connection_used_for_node(&request.node_id, connection_id);
+            }
+            opened = true;
         }
         opened
     }
@@ -2113,7 +2315,7 @@ impl WorkspaceApp {
             .is_ok_and(|snapshot| snapshot.state.readiness == NodeReadiness::Ready)
     }
 
-    fn register_terminal_endpoint_session(
+    pub(in crate::workspace) fn register_terminal_endpoint_session(
         &mut self,
         node_id: &NodeId,
         session_id: TerminalSessionId,

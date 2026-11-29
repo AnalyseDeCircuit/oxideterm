@@ -53,6 +53,7 @@ impl CloudSyncRuntime<'_> {
             let password_touched = !settings.local_file_mode
                 && !destination_changed
                 && cloud_sync.view.form.sync_password_touched
+                && crate::non_empty_secret(&cloud_sync.view.form.sync_password).is_some()
                 && state
                     .secret_hints
                     .get(
@@ -97,9 +98,13 @@ impl CloudSyncRuntime<'_> {
         });
         let secret_result = (|| -> anyhow::Result<()> {
             if !settings.local_file_mode {
-                if let Some(value) = secret_handoff.sync_password.as_deref() {
+                if let Some(value) = secret_handoff
+                    .sync_password
+                    .as_deref()
+                    .and_then(|value| crate::non_empty_secret(value))
+                {
                     let reference = format!("sync-v3-password-{}", uuid::Uuid::new_v4());
-                    provider.store_secret(&reference, crate::non_empty_secret(value))?;
+                    provider.store_secret(&reference, Some(value))?;
                     settings.sync_password_ref = Some(reference);
                 }
                 secret_handoff.sync_password = None;

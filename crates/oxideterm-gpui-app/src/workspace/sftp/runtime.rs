@@ -17,32 +17,7 @@ fn sftp_terminal_directory_pane(
     recent.get(node).copied()
 }
 
-fn sftp_open_presentation(
-    preferred: oxideterm_settings::SftpPresentationPreference,
-    existing_tab: bool,
-    sftp_tab_active: bool,
-) -> oxideterm_settings::SftpPresentationPreference {
-    // The sidebar is hidden while an SFTP tab is active and must not take over
-    // its shared entity. Existing tabs also retain their detached-window routing.
-    if existing_tab || sftp_tab_active {
-        oxideterm_settings::SftpPresentationPreference::Tab
-    } else {
-        preferred
-    }
-}
-
-fn sidebar_sftp_target(
-    opened: Option<&NodeId>,
-    pinned: bool,
-    focused: Option<NodeId>,
-) -> Option<NodeId> {
-    let opened = opened?;
-    if pinned {
-        Some(opened.clone())
-    } else {
-        focused
-    }
-}
+use oxideterm_gpui_sftp::{sftp_open_presentation, sidebar_sftp_target};
 
 impl WorkspaceApp {
     fn dedicated_sftp_connection_slot(
@@ -436,6 +411,9 @@ impl WorkspaceApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.node_allows_session_tools(&node_id) {
+            return;
+        }
         match self.sftp_presentation_for_node(
             &node_id,
             self.settings_store.settings().sftp.presentation,
@@ -480,6 +458,9 @@ impl WorkspaceApp {
         initial_remote_path: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if !self.node_allows_session_tools(&node_id) {
+            return;
+        }
         let node_title = self
             .ssh_nodes
             .get(&node_id)
@@ -715,6 +696,9 @@ impl WorkspaceApp {
         remote_path: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if !self.node_allows_session_tools(&node_id) {
+            return;
+        }
         let _scope = self.enter_sftp_surface(SftpSurfaceId::Sidebar);
         // An explicit request for another server stays visible until the user enables following.
         self.embedded_sftp_pinned = self.active_ssh_terminal_node_id(cx).as_ref() != Some(&node_id);
@@ -790,6 +774,7 @@ impl WorkspaceApp {
             self.embedded_sftp_pinned,
             self.active_ssh_terminal_node_id(cx),
         )
+        .filter(|node| self.node_allows_session_tools(node))
     }
 
     pub(in crate::workspace) fn embedded_sftp_sidebar_dialog_view<'a>(
@@ -1241,19 +1226,6 @@ mod remote_load_state_tests {
     }
 
     #[test]
-    fn sftp_presentation_reuses_tabs_without_changing_first_open_preference() {
-        use oxideterm_settings::SftpPresentationPreference::{Ask, Sidebar, Tab};
-
-        for preference in [Ask, Sidebar, Tab] {
-            assert_eq!(sftp_open_presentation(preference, false, false), preference);
-            // Reuse an existing tab even when another tab or window is focused.
-            assert_eq!(sftp_open_presentation(preference, true, false), Tab);
-            // A different node must not activate a hidden sidebar either.
-            assert_eq!(sftp_open_presentation(preference, false, true), Tab);
-        }
-    }
-
-    #[test]
     fn sftp_ready_event_preserves_pending_terminal_cwd() {
         let mut sftp = SftpWorkspaceEntity::default();
         // The shared session may become ready after the terminal cwd has queued a newer load.
@@ -1438,23 +1410,6 @@ mod tests {
         let request = state.start_remote_load(surface, &remote).unwrap();
         assert_eq!(request.path, "/manual");
         assert!(request.audit_request.is_none());
-    }
-
-    #[test]
-    fn sidebar_follows_focus_unless_pinned_and_stays_closed_until_opened() {
-        let a = NodeId::new("a");
-        let b = NodeId::new("b");
-        assert_eq!(
-            sidebar_sftp_target(Some(&a), false, Some(b.clone())),
-            Some(b.clone())
-        );
-        assert_eq!(
-            sidebar_sftp_target(Some(&a), true, Some(b.clone())),
-            Some(a.clone())
-        );
-        assert_eq!(sidebar_sftp_target(Some(&a), false, None), None);
-        assert_eq!(sidebar_sftp_target(Some(&a), true, None), Some(a));
-        assert_eq!(sidebar_sftp_target(None, false, Some(b)), None);
     }
 
     #[gpui::test]

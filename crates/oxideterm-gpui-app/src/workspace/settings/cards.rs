@@ -311,7 +311,8 @@ impl WorkspaceApp {
             | SettingsInput::ManagedKeyPastePrivateKey
             | SettingsInput::ManagedKeyPastePassphrase
             | SettingsInput::ManagedKeyRenameName
-            | SettingsInput::ConnectionImportTargetGroup => {}
+            | SettingsInput::ConnectionImportTargetGroup
+            | SettingsInput::ConnectionImportMasterPassword => {}
             SettingsInput::LocalPrivilegeLabel
             | SettingsInput::TotpName
             | SettingsInput::TotpSecret

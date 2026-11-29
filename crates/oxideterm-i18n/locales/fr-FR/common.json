@@ -172,6 +172,9 @@
     "cmd_open_runtime": "Ouvrir le tableau de bord",
     "cmd_health_check": "Exécuter le bilan de santé",
     "health_result": "{{healthy}}/{{total}} connexions saines",
+    "cmd_demo_session_status": "Afficher l’état des terminaux de démonstration",
+    "demo_session_status": "Terminaux de démonstration actifs : {{running}} sur {{total}}",
+    "gateway_auth_unavailable": "Cette passerelle ne prend pas en charge les mots de passe SSH.",
     "cmd_shell_launcher": "Lanceur de shell",
     "cmd_detach_terminal": "Détacher le terminal",
     "cmd_cleanup_dead": "Nettoyer les sessions mortes",
@@ -220,6 +223,7 @@
     "status_connecting": "Connexion"
   },
   "topology": {
+    "demo_workspace": "Hôtes SSH et points d’accès aux fichiers de cet espace de démonstration.",
     "button_title": "Vue topologique",
     "title": "Matrice de connexions",
     "system_status": "ÉTAT_SYSTÈME: EN LIGNE",
@@ -298,6 +302,7 @@
     "marketplace_all": "Tout",
     "marketplace_updates_only": "Mises à jour uniquement",
     "manager_title": "Gestionnaire de plugins",
+    "browser_catalog_description": "Consultez le catalogue officiel des extensions de bureau. Elles ne s’exécutent pas dans l’espace de travail du navigateur.",
     "manager_description": "Gérer les extensions installées et parcourir le registre",
     "compatibility_title": "Compatibilité",
     "manager_compatibility_notice": "Les extensions natives peuvent utiliser un manifeste, WASM ou un processus séparé. Les anciennes extensions JavaScript de la version Tauri peuvent toujours être consultées ou désinstallées, mais ne peuvent pas s’exécuter dans la version native.",
@@ -516,7 +521,8 @@
         "github_oauth_client_id": "GitHub OAuth Client ID",
         "microsoft_oauth_client_id": "ID client OAuth Microsoft",
         "microsoft_access_token": "Jeton d’accès Microsoft",
-        "google_oauth_client_id": "ID client OAuth Google"
+        "google_oauth_client_id": "ID client OAuth Google",
+        "sync_container_profiles": "Synchroniser les profils de conteneurs"
       },
       "auth": {
         "bearer": "Bearer",
@@ -556,7 +562,8 @@
         "plugin_settings_selected_detail": "Plugins sélectionnés : {{plugins}}",
         "plugin_settings_disabled_detail": "Les paramètres de plugins sont exclus du périmètre de synchronisation actuel.",
         "sensitive_credentials_enabled_detail": "Les objets chiffrés contenant des identifiants sensibles sont inclus.",
-        "sensitive_credentials_disabled_detail": "Les mots de passe de connexion, phrases secrètes de clés, clés privées gérées, clés IA et identifiants d'élévation sont exclus tant que la synchronisation des identifiants sensibles n'est pas activée."
+        "sensitive_credentials_disabled_detail": "Les mots de passe de connexion, phrases secrètes de clés, clés privées gérées, clés IA et identifiants d'élévation sont exclus tant que la synchronisation des identifiants sensibles n'est pas activée.",
+        "container_profiles_detail": "Les profils de connexion de conteneurs sont inclus."
       },
       "notes": {
         "upload_only": "La synchronisation automatique ne fait qu'envoyer. Les mises à jour distantes nécessitent toujours une confirmation de l'utilisateur.",
@@ -594,6 +601,7 @@
         "missing_s3_access_key_id": "Configurez l'Access Key ID S3 avant de synchroniser.",
         "missing_s3_secret_access_key": "Configurez le Secret Access Key S3 avant de synchroniser.",
         "missing_sync_password": "Configurez un mot de passe de synchronisation avant d'envoyer ou d'importer des snapshots.",
+        "sync_decryption_failed": "Impossible de déchiffrer les données de synchronisation distantes. Vérifiez que votre mot de passe de synchronisation correspond à celui défini sur l'autre appareil (et non au mot de passe de votre compte WebDAV ou fournisseur), ou vérifiez si le fichier distant est corrompu.",
         "remote_changed_before_upload": "Le snapshot distant a changé depuis la dernière révision connue. Récupérez et prévisualisez avant d'envoyer à nouveau.",
         "remote_update_conflict_hint": "La révision distante {{revision}} diffère de votre dernière révision connue alors que des modifications locales sont en attente.",
         "etag_conflict_detected": "Le snapshot distant a changé pendant l'envoi. Vérifiez les modifications distantes avant de réessayer.",
@@ -770,7 +778,9 @@
         "sensitive_summary_title": "Identifiants sensibles",
         "profile_credential_actions": "{{name}} : {{stored}} identifiants enregistrés, {{cleared}} demandes de suppression.",
         "sensitive_remote_summary": "Les identifiants distants chiffrés contiennent {{connections}} enregistrement(s) de connexion et {{portableSecrets}} secret(s) portable(s). Les valeurs restent masquées.",
-        "sensitive_upload_summary": "Enverra {{passwords}} mot(s) de passe, {{keyPassphrases}} phrase(s) secrète(s) de clé, {{managedKeys}} clé(s) gérée(s), {{managedKeyPassphrases}} phrase(s) de clé gérée et {{portableSecrets}} secret(s) portable(s)."
+        "sensitive_upload_summary": "Enverra {{passwords}} mot(s) de passe, {{keyPassphrases}} phrase(s) secrète(s) de clé, {{managedKeys}} clé(s) gérée(s), {{managedKeyPassphrases}} phrase(s) de clé gérée et {{portableSecrets}} secret(s) portable(s).",
+        "container_profiles_label": "Profils de conteneurs",
+        "toggle_container_profiles": "Importer les profils de conteneurs ({{count}})"
       },
       "confirm": {
         "import_title": "Importer le snapshot distant ?",
@@ -817,6 +827,7 @@
       },
       "history_empty": "Aucun historique de synchronisation pour le moment.",
       "native_description": "Synchronisation chiffrée auto-hébergée pour OxideTerm.",
+      "browser_preview": "Aperçu de la configuration. Les modifications restent sur cette page. Aucune donnée n’est synchronisée.",
       "native_scope_summary": "Sections de l'application synchronisées par défaut : {{sections}}.",
       "native_service_pending": "Le service de synchronisation intégré est en cours de connexion à la couche de compatibilité.",
       "native_service_ready": "Le service de synchronisation intégré est connecté à la couche de compatibilité.",
@@ -934,7 +945,10 @@
         "tls_mode": "Mode TLS",
         "tls_verification": "Vérification TLS",
         "tls_server_name": "Nom du serveur TLS",
-        "setting_field": "Champ de réglage"
+        "setting_field": "Champ de réglage",
+        "container_name": "Nom du conteneur",
+        "engine": "Moteur",
+        "launch_mode": "Mode de lancement"
       },
       "tabs": {
         "overview": "Aperçu",
@@ -1215,6 +1229,9 @@
     "quick_start_desc": "Lancez-vous directement — ouvrez un terminal local, connectez-vous à un serveur ou importez votre configuration SSH existante.",
     "open_terminal": "Ouvrir un terminal",
     "open_terminal_desc": "Lancer une session shell locale",
+    "demo_terminal_desc": "Ouvrir un terminal dans l’espace de démonstration",
+    "browser_save_failed": "Impossible d’enregistrer la configuration. Autorisez ce site à stocker des données, puis réessayez.",
+    "gateway_terminal_desc": "Ouvrir un terminal sur la passerelle connectée",
     "new_connection": "Nouvelle connexion",
     "new_connection_desc": "Se connecter à un serveur SSH",
     "import_apps": "Importer depuis d’autres applications",
@@ -1404,6 +1421,9 @@
     "confirm_close_all_desc": "Fermer les {{count}} onglets ? Les connexions actives seront déconnectées.",
     "confirm_close_other_title": "Fermer les autres onglets",
     "confirm_close_other_desc": "Fermer les {{count}} autres onglets ? Les connexions actives seront déconnectées.",
+    "web_close_tabs": "Fermer {{count}} onglets ? Leurs terminaux ne recevront plus de sortie.",
+    "close_terminals": "Fermer les terminaux",
+    "close_terminals_desc": "Fermer ces {{count}} terminaux ? Les autres volets resteront ouverts.",
     "confirm_close_tabs_to_right_title": "Fermer les onglets à droite",
     "confirm_close_tabs_to_right_desc": "Fermer les {{count}} onglets à droite ? Les sessions SSH actives seront déconnectées.",
     "send_to_background": "Envoyer en arrière-plan",

@@ -6,10 +6,12 @@ mod keychain;
 pub mod oxide_file;
 mod secret;
 mod ssh_config;
+mod ssh_config_export;
 mod ssh_config_sync;
 mod ssh_keys;
 mod ssh_paths;
 mod store;
+pub use store::SavedSshIdentity;
 pub mod totp;
 pub use batch::{
     BatchAddResult, BatchDataParse, BatchDataRow, BatchDuplicateNamePolicy,
@@ -21,7 +23,7 @@ pub use connection_import::{
     ConnectionImportApplyRequest, ConnectionImportApplyResult, ConnectionImportDuplicateStrategy,
     ConnectionImportErrorInfo, ConnectionImportPreview, ConnectionImportSource,
     ImportedConnectionAuthType, ImportedConnectionDraft, ImportedProxyHopDraft,
-    apply_connection_import, preview_connection_import,
+    apply_connection_import, preview_connection_import, preview_connection_import_with_password,
 };
 pub use connection_transport::{
     ConnectionTransport, MOSH_DEFAULT_PORT_TEXT, RDP_DEFAULT_PORT_TEXT, SSH_DEFAULT_PORT_TEXT,
@@ -42,6 +44,10 @@ pub use ssh_config::{
     is_literal_ssh_config_alias_query, list_ssh_config_hosts, list_ssh_config_hosts_from_path,
     resolve_proxy_command, resolve_ssh_config_alias,
 };
+pub use ssh_config_export::{
+    DEFAULT_SSH_CONFIG_EXPORT_FILENAME, SshConfigExport, SshConfigExportSummary,
+    export_connections_to_ssh_config, write_connections_to_ssh_config_file,
+};
 pub use ssh_config_sync::{
     SshConfigSyncOutcome, SshConfigSyncService, sync_ssh_config_path_into_store,
 };
@@ -54,8 +60,9 @@ pub use store::{
     ConnectionTerminalBackspaceSequence, ConnectionTerminalBellPolicy,
     ConnectionTerminalDeleteSequence, ConnectionTerminalEncoding, ConnectionTerminalOptions,
     ConnectionTerminalSessionLogPolicy, ConnectionX11ForwardingMode,
-    ConnectionX11ForwardingOptions, CredentialOwner, CredentialSlot, CredentialSyncSelection,
-    CredentialTarget, DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS, DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX,
+    ConnectionX11ForwardingOptions, ContainerProfile, ContainerProfilesSyncSnapshot,
+    CredentialOwner, CredentialSlot, CredentialSyncSelection, CredentialTarget,
+    DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS, DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX,
     DEFAULT_SSH_KEEP_ALIVE_INTERVAL_SECONDS, DEFAULT_X11_UNTRUSTED_TIMEOUT_SECONDS,
     DeletedConnectionTombstone, FtpProfile, FtpProfilesSyncSnapshot, FtpSecurity,
     GLOBAL_UPSTREAM_PROXY_PASSWORD_KEYCHAIN_ID, LOCAL_SHELL_PRIVILEGE_CONNECTION_ID,
@@ -66,16 +73,16 @@ pub use store::{
     PrivilegeCredentialSyncRecord, PrivilegePromptType, PrivilegeResponseMode,
     ProfileCredentialRestoreSummary, ProxyHopInfo, RemoteDesktopProfile,
     RemoteDesktopProfilesSyncSnapshot, ResolvedConnectionConfiguration, SaveBleProfileRequest,
-    SaveConnectionRequest, SaveFtpProfileRequest, SaveLocalTerminalProfileRequest,
-    SaveMoshProfileRequest, SavePrivilegeCredentialRequest, SaveRemoteDesktopProfileRequest,
-    SaveSerialProfileRequest, SaveStandaloneSftpProfileRequest, SaveTelnetProfileRequest,
-    SavedAuth, SavedConnection, SavedConnectionRuntimeSecrets, SavedConnectionSyncRecord,
-    SavedConnectionsConflictStrategy, SavedConnectionsSyncCleanup, SavedConnectionsSyncSnapshot,
-    SavedMoshProfileRuntimeSecrets, SavedPrivilegeCredential, SavedProxyCommand, SavedProxyHop,
-    SavedStandaloneSftpEndpointRuntimeSecrets, SavedStandaloneSftpProfileRuntimeSecrets,
-    SavedUpstreamProxyAuth, SavedUpstreamProxyConfig, SavedUpstreamProxyPolicy,
-    SavedUpstreamProxyProtocol, SerialDisplayMode, SerialFlowControl, SerialLineEnding,
-    SerialParity, SerialProfile, SerialProfilesSyncSnapshot, SerialSendMode,
+    SaveConnectionRequest, SaveContainerProfileRequest, SaveFtpProfileRequest,
+    SaveLocalTerminalProfileRequest, SaveMoshProfileRequest, SavePrivilegeCredentialRequest,
+    SaveRemoteDesktopProfileRequest, SaveSerialProfileRequest, SaveStandaloneSftpProfileRequest,
+    SaveTelnetProfileRequest, SavedAuth, SavedConnection, SavedConnectionRuntimeSecrets,
+    SavedConnectionSyncRecord, SavedConnectionsConflictStrategy, SavedConnectionsSyncCleanup,
+    SavedConnectionsSyncSnapshot, SavedMoshProfileRuntimeSecrets, SavedPrivilegeCredential,
+    SavedProxyCommand, SavedProxyHop, SavedStandaloneSftpEndpointRuntimeSecrets,
+    SavedStandaloneSftpProfileRuntimeSecrets, SavedUpstreamProxyAuth, SavedUpstreamProxyConfig,
+    SavedUpstreamProxyPolicy, SavedUpstreamProxyProtocol, SerialDisplayMode, SerialFlowControl,
+    SerialLineEnding, SerialParity, SerialProfile, SerialProfilesSyncSnapshot, SerialSendMode,
     SshAlgorithmPreferences, SshChannelStrategy, StandaloneSftpEndpoint, StandaloneSftpProfile,
     StandaloneSftpProfilesSyncSnapshot, StandaloneSftpTransferMode, TelnetProfile,
     TelnetProfilesSyncSnapshot, default_telnet_upstream_proxy, is_profile_credential,

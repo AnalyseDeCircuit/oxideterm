@@ -418,8 +418,11 @@ pub struct SettingsWorkspaceEntity {
     pub cli_companion_loading: bool,
     pub cli_companion_error: Option<String>,
     pub cli_companion_task: Option<Task<()>>,
+    pub(crate) discovery: crate::connections_page::DiscoverySettingsState,
     pub ssh_config_import_dialog_open: bool,
     pub ssh_config_selected_hosts: HashSet<String>,
+    pub ssh_config_export_status: Option<String>,
+    pub ssh_config_export_task: Option<Task<()>>,
     pub connection_import_status: Option<String>,
     pub connection_import_source: ConnectionImportSource,
     pub connection_import_paths: Vec<String>,
@@ -427,6 +430,7 @@ pub struct SettingsWorkspaceEntity {
     pub selected_connection_import_drafts: HashSet<String>,
     pub connection_import_duplicate_strategy: ConnectionImportDuplicateStrategy,
     pub connection_import_target_group: String,
+    pub connection_import_master_password: Zeroizing<String>,
     pub connection_import_path_picker_task: Option<Task<()>>,
     pub ssh_config_import_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence,
     pub ssh_config_import_dialog_exit_task: Option<Task<()>>,
@@ -613,8 +617,11 @@ impl SettingsWorkspaceEntity {
             cli_companion_loading: false,
             cli_companion_error: None,
             cli_companion_task: None,
+            discovery: Default::default(),
             ssh_config_import_dialog_open: false,
             ssh_config_selected_hosts: HashSet::new(),
+            ssh_config_export_status: None,
+            ssh_config_export_task: None,
             connection_import_status: None,
             connection_import_source: ConnectionImportSource::SecureCrt,
             connection_import_paths: Vec::new(),
@@ -622,6 +629,7 @@ impl SettingsWorkspaceEntity {
             selected_connection_import_drafts: HashSet::new(),
             connection_import_duplicate_strategy: ConnectionImportDuplicateStrategy::Skip,
             connection_import_target_group: String::new(),
+            connection_import_master_password: Zeroizing::new(String::new()),
             connection_import_path_picker_task: None,
             ssh_config_import_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             ssh_config_import_dialog_exit_task: None,
@@ -692,6 +700,9 @@ impl SettingsWorkspaceEntity {
         }
         self.totp_draft = None;
         self.totp_error = None;
+        if tab != SettingsTab::Discovery {
+            self.discovery.editor = None;
+        }
         if tab == SettingsTab::Connections {
             self.refresh_known_hosts(cx);
         }
@@ -2105,6 +2116,20 @@ impl SettingsWorkspaceEntity {
             SettingsInput::PortableCurrentPassword => Some(&self.portable_current_password),
             SettingsInput::PortableNewPassword => Some(&self.portable_new_password),
             SettingsInput::PortableConfirmPassword => Some(&self.portable_confirm_password),
+            SettingsInput::DiscoverySecret(index) => self
+                .discovery
+                .editor
+                .as_ref()?
+                .fields
+                .get(index)?
+                .secret_value(),
+            SettingsInput::DiscoveryField(index) | SettingsInput::DiscoveryMultiline(index) => self
+                .discovery
+                .editor
+                .as_ref()?
+                .fields
+                .get(index)
+                .map(|field| field.value.as_str()),
             SettingsInput::ManagedKeyFilePath => Some(&self.managed_key_file_path),
             SettingsInput::ManagedKeyFileName => Some(&self.managed_key_file_name),
             SettingsInput::ManagedKeyFilePassphrase => Some(&self.managed_key_file_passphrase),
@@ -2141,6 +2166,9 @@ impl SettingsWorkspaceEntity {
             SettingsInput::ConnectionImportTargetGroup => {
                 Some(&self.connection_import_target_group)
             }
+            SettingsInput::ConnectionImportMasterPassword => {
+                Some(self.connection_import_master_password.as_str())
+            }
             SettingsInput::KnownHostsSearch => Some(&self.known_hosts.query),
             _ => None,
         }
@@ -2172,6 +2200,11 @@ impl SettingsWorkspaceEntity {
         let can_focus = match input {
             _ if input.is_ai_mcp() => self.ai_mcp.input(input).is_some(),
             SettingsInput::TerminalCommandSpecsJson => self.command_specs_open(),
+            SettingsInput::DiscoverySecret(_)
+            | SettingsInput::DiscoveryField(_)
+            | SettingsInput::DiscoveryMultiline(_) => {
+                self.settings_entity_input_value(input).is_some()
+            }
             SettingsInput::SettingsSearch => self.settings_search_open,
             SettingsInput::CustomThemeName
             | SettingsInput::CustomThemeTerminalColor(_)
@@ -2214,7 +2247,9 @@ impl SettingsWorkspaceEntity {
             | SettingsInput::LocalPrivilegeHostPatterns
             | SettingsInput::LocalPrivilegeSecondFactorPatterns
             | SettingsInput::LocalPrivilegeSecondFactorUserHint => true,
-            SettingsInput::ConnectionImportTargetGroup | SettingsInput::KnownHostsSearch => true,
+            SettingsInput::ConnectionImportTargetGroup
+            | SettingsInput::ConnectionImportMasterPassword
+            | SettingsInput::KnownHostsSearch => true,
             _ => false,
         };
         if !can_focus {
@@ -2355,6 +2390,11 @@ impl SettingsWorkspaceEntity {
 
     fn clear_settings_entity_input_error(&mut self, input: SettingsInput) {
         match input {
+            SettingsInput::DiscoveryField(index) | SettingsInput::DiscoveryMultiline(index) => {
+                if let Some(editor) = &mut self.discovery.editor {
+                    editor.clear_dependent_secrets(index);
+                }
+            }
             SettingsInput::PortableCurrentPassword
             | SettingsInput::PortableNewPassword
             | SettingsInput::PortableConfirmPassword => self.portable_action_error = None,
@@ -2422,6 +2462,20 @@ impl SettingsWorkspaceEntity {
             SettingsInput::PortableCurrentPassword => Some(&mut self.portable_current_password),
             SettingsInput::PortableNewPassword => Some(&mut self.portable_new_password),
             SettingsInput::PortableConfirmPassword => Some(&mut self.portable_confirm_password),
+            SettingsInput::DiscoverySecret(index) => self
+                .discovery
+                .editor
+                .as_mut()?
+                .fields
+                .get_mut(index)?
+                .secret_value_mut(),
+            SettingsInput::DiscoveryField(index) | SettingsInput::DiscoveryMultiline(index) => self
+                .discovery
+                .editor
+                .as_mut()?
+                .fields
+                .get_mut(index)
+                .map(|field| &mut field.value),
             SettingsInput::ManagedKeyFilePath => Some(&mut self.managed_key_file_path),
             SettingsInput::ManagedKeyFileName => Some(&mut self.managed_key_file_name),
             SettingsInput::ManagedKeyFilePassphrase => Some(&mut self.managed_key_file_passphrase),
@@ -2459,6 +2513,9 @@ impl SettingsWorkspaceEntity {
             }
             SettingsInput::ConnectionImportTargetGroup => {
                 Some(&mut self.connection_import_target_group)
+            }
+            SettingsInput::ConnectionImportMasterPassword => {
+                Some(&mut *self.connection_import_master_password)
             }
             SettingsInput::KnownHostsSearch => Some(&mut self.known_hosts.query),
             _ => None,

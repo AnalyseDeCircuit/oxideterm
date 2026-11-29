@@ -172,6 +172,9 @@
     "cmd_open_runtime": "Open Dashboard",
     "cmd_health_check": "Run Health Check",
     "health_result": "{{healthy}}/{{total}} connections healthy",
+    "cmd_demo_session_status": "Show demo terminal status",
+    "demo_session_status": "Demo terminals running: {{running}} of {{total}}",
+    "gateway_auth_unavailable": "This gateway cannot receive SSH passwords.",
     "cmd_shell_launcher": "Shell Launcher",
     "cmd_detach_terminal": "Detach Terminal",
     "cmd_cleanup_dead": "Cleanup Dead Sessions",
@@ -227,6 +230,7 @@
     "status_connecting": "Connecting"
   },
   "topology": {
+    "demo_workspace": "SSH hosts and file endpoints in this demo workspace.",
     "button_title": "Topology View",
     "title": "Connection Matrix",
     "system_status": "SYSTEM_STATUS: ONLINE",
@@ -298,6 +302,7 @@
     "marketplace_all": "All",
     "marketplace_updates_only": "Updates only",
     "manager_title": "Plugin Manager",
+    "browser_catalog_description": "Browse the official desktop plugin catalog. Plugins don’t run in the browser workspace.",
     "manager_description": "Manage installed plugins and browse the plugin registry",
     "compatibility_title": "Compatibility",
     "manager_compatibility_notice": "Native plugins can use a manifest, WASM, or a separate process. Legacy JavaScript plugins from the Tauri version remain available for inspection or removal, but cannot run in the native version.",
@@ -508,7 +513,8 @@
         "github_oauth_client_id": "GitHub OAuth Client ID",
         "microsoft_oauth_client_id": "Microsoft OAuth Client ID",
         "microsoft_access_token": "Microsoft Access Token",
-        "google_oauth_client_id": "Google OAuth Client ID"
+        "google_oauth_client_id": "Google OAuth Client ID",
+        "sync_container_profiles": "Sync container profiles"
       },
       "auth": {
         "bearer": "Bearer",
@@ -548,7 +554,8 @@
         "plugin_settings_selected_detail": "Selected plugins: {{plugins}}",
         "plugin_settings_disabled_detail": "Plugin settings are excluded by the current sync scope.",
         "sensitive_credentials_enabled_detail": "Encrypted sensitive credential objects are included.",
-        "sensitive_credentials_disabled_detail": "Connection passwords, key passphrases, managed private keys, AI keys, and privilege credentials are excluded until sensitive credential sync is enabled."
+        "sensitive_credentials_disabled_detail": "Connection passwords, key passphrases, managed private keys, AI keys, and privilege credentials are excluded until sensitive credential sync is enabled.",
+        "container_profiles_detail": "Container connection profiles are included."
       },
       "notes": {
         "upload_only": "Auto sync only uploads. Remote updates always require user confirmation.",
@@ -586,6 +593,7 @@
         "missing_s3_access_key_id": "Configure the S3 access key ID before syncing.",
         "missing_s3_secret_access_key": "Configure the S3 secret access key before syncing.",
         "missing_sync_password": "Configure a sync password before uploading or importing snapshots.",
+        "sync_decryption_failed": "Failed to decrypt remote sync data. Verify that your Sync Password matches the password used on the other device (not your WebDAV or provider account password), or check whether the remote file is corrupted.",
         "remote_changed_before_upload": "Remote snapshot changed since the last known revision. Pull and preview before uploading again.",
         "remote_update_conflict_hint": "Remote revision {{revision}} differs from your last known revision while local changes are still pending.",
         "etag_conflict_detected": "The remote snapshot changed during upload. Check remote changes before retrying.",
@@ -762,7 +770,9 @@
         "sensitive_summary_title": "Sensitive credentials",
         "profile_credential_actions": "{{name}}: {{stored}} saved credential(s), {{cleared}} deletion request(s).",
         "sensitive_remote_summary": "Remote encrypted credentials include {{connections}} connection record(s) and {{portableSecrets}} portable secret(s). Values stay hidden.",
-        "sensitive_upload_summary": "Will upload {{passwords}} password(s), {{keyPassphrases}} key passphrase(s), {{managedKeys}} managed key(s), {{managedKeyPassphrases}} managed-key passphrase(s), and {{portableSecrets}} portable secret(s)."
+        "sensitive_upload_summary": "Will upload {{passwords}} password(s), {{keyPassphrases}} key passphrase(s), {{managedKeys}} managed key(s), {{managedKeyPassphrases}} managed-key passphrase(s), and {{portableSecrets}} portable secret(s).",
+        "container_profiles_label": "Container Profiles",
+        "toggle_container_profiles": "Import container profiles ({{count}})"
       },
       "confirm": {
         "import_title": "Import remote snapshot?",
@@ -808,6 +818,7 @@
         "google_oauth_client_id": "Google Desktop OAuth client ID"
       },
       "native_description": "Encrypted self-hosted sync for OxideTerm.",
+      "browser_preview": "Configuration preview. Changes stay on this page; no data is synced.",
       "native_service_pending": "The built-in sync service is being connected to the compatibility layer.",
       "native_service_ready": "The built-in sync service is connected to the compatibility layer.",
       "native_scope_summary": "Default synced app sections: {{sections}}.",
@@ -926,7 +937,10 @@
         "tls_mode": "TLS mode",
         "tls_verification": "TLS verification",
         "tls_server_name": "TLS server name",
-        "setting_field": "Setting field"
+        "setting_field": "Setting field",
+        "container_name": "Container name",
+        "engine": "Engine",
+        "launch_mode": "Launch mode"
       },
       "tabs": {
         "overview": "Overview",
@@ -1215,6 +1229,9 @@
     "quick_start_desc": "Get started right away — open a local terminal, connect to a server, or import your existing SSH config.",
     "open_terminal": "Open Terminal",
     "open_terminal_desc": "Launch a local shell session",
+    "demo_terminal_desc": "Open a terminal in the demo workspace",
+    "browser_save_failed": "Could not save your setup. Allow this site to store data and try again.",
+    "gateway_terminal_desc": "Open a terminal on the connected gateway",
     "new_connection": "New Connection",
     "new_connection_desc": "Connect to an SSH server",
     "import_apps": "Import from Other Apps",
@@ -1404,6 +1421,9 @@
     "confirm_close_all_desc": "Close all {{count}} tabs? Active connections will be disconnected.",
     "confirm_close_other_title": "Close Other Tabs",
     "confirm_close_other_desc": "Close {{count}} other tabs? Active connections will be disconnected.",
+    "web_close_tabs": "Close {{count}} tabs? Their terminals will stop receiving output.",
+    "close_terminals": "Close terminals",
+    "close_terminals_desc": "Close these {{count}} terminals? Other panes will stay open.",
     "confirm_close_tabs_to_right_title": "Close Tabs to the Right",
     "confirm_close_tabs_to_right_desc": "Close {{count}} tabs to the right? Active SSH sessions will be disconnected.",
     "send_to_background": "Send to Background",

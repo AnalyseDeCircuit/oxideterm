@@ -172,6 +172,9 @@
     "cmd_open_runtime": "ダッシュボードを開く",
     "cmd_health_check": "ヘルスチェックを実行",
     "health_result": "{{healthy}}/{{total}} 接続が正常",
+    "cmd_demo_session_status": "デモ端末の状態を表示",
+    "demo_session_status": "稼働中のデモ端末：{{total}} 件中 {{running}} 件",
+    "gateway_auth_unavailable": "このゲートウェイは SSH パスワードに対応していません。",
     "cmd_shell_launcher": "シェルランチャー",
     "cmd_detach_terminal": "ターミナルを切り離す",
     "cmd_cleanup_dead": "無効なセッションを削除",
@@ -220,6 +223,7 @@
     "status_connecting": "接続中"
   },
   "topology": {
+    "demo_workspace": "このデモワークスペースで使用中の SSH ホストとファイル接続先。",
     "button_title": "トポロジビュー",
     "title": "接続マトリックス",
     "system_status": "システムステータス: オンライン",
@@ -298,6 +302,7 @@
     "marketplace_all": "すべて",
     "marketplace_updates_only": "更新可能のみ",
     "manager_title": "プラグイン管理",
+    "browser_catalog_description": "デスクトップ版の公式プラグインカタログを閲覧できます。ブラウザーのワークスペースではプラグインは実行されません。",
     "manager_description": "インストール済みプラグインの管理とレジストリの閲覧",
     "compatibility_title": "互換性",
     "manager_compatibility_notice": "ネイティブプラグインはマニフェスト、WASM、または別プロセスを使用できます。Tauri 版の旧 JavaScript プラグインは引き続き確認またはアンインストールできますが、ネイティブ版では実行できません。",
@@ -516,7 +521,8 @@
         "github_oauth_client_id": "GitHub OAuth Client ID",
         "microsoft_oauth_client_id": "Microsoft OAuth クライアント ID",
         "microsoft_access_token": "Microsoft アクセストークン",
-        "google_oauth_client_id": "Google OAuth クライアント ID"
+        "google_oauth_client_id": "Google OAuth クライアント ID",
+        "sync_container_profiles": "コンテナプロファイルを同期"
       },
       "auth": {
         "bearer": "Bearer",
@@ -556,7 +562,8 @@
         "plugin_settings_selected_detail": "選択済みプラグイン: {{plugins}}",
         "plugin_settings_disabled_detail": "現在の同期範囲ではプラグイン設定は除外されています。",
         "sensitive_credentials_enabled_detail": "暗号化された機密資格情報オブジェクトが含まれます。",
-        "sensitive_credentials_disabled_detail": "接続パスワード、鍵パスフレーズ、管理対象秘密鍵、AI キー、権限昇格資格情報は、機密資格情報同期を有効にするまで除外されます。"
+        "sensitive_credentials_disabled_detail": "接続パスワード、鍵パスフレーズ、管理対象秘密鍵、AI キー、権限昇格資格情報は、機密資格情報同期を有効にするまで除外されます。",
+        "container_profiles_detail": "コンテナ接続プロファイルが含まれます。"
       },
       "notes": {
         "upload_only": "自動同期はアップロードのみ行います。リモートの更新は常にユーザーの確認が必要です。",
@@ -594,6 +601,7 @@
         "missing_s3_access_key_id": "同期を実行する前に、S3 Access Key ID を設定してください。",
         "missing_s3_secret_access_key": "同期を実行する前に、S3 Secret Access Key を設定してください。",
         "missing_sync_password": "アップロードまたはインポートを実行する前に、同期パスワードを設定してください。",
+        "sync_decryption_failed": "リモートの同期データを復号できませんでした。同期パスワードが他のデバイスで設定したものと一致しているか確認してください（WebDAV などのアカウントパスワードではありません）。リモートファイルが破損していないかも確認してください。",
         "remote_changed_before_upload": "リモートのスナップショットが変更されています。アップロードする前に、プルしてプレビューしてください。",
         "remote_update_conflict_hint": "リモートリビジョン {{revision}} がローカルの記録と一致せず、ローカルに未同期の変更があります。",
         "etag_conflict_detected": "アップロード中にリモートのスナップショットが変更されました。リモートを確認してから再試行してください。",
@@ -770,7 +778,9 @@
         "sensitive_summary_title": "機密資格情報",
         "profile_credential_actions": "{{name}}：保存済み認証情報 {{stored}} 件、削除要求 {{cleared}} 件。",
         "sensitive_remote_summary": "リモートの暗号化資格情報には {{connections}} 件の接続レコードと {{portableSecrets}} 件のポータブルシークレットが含まれます。値は常に非表示です。",
-        "sensitive_upload_summary": "{{passwords}} 件のパスワード、{{keyPassphrases}} 件の鍵パスフレーズ、{{managedKeys}} 件の管理鍵、{{managedKeyPassphrases}} 件の管理鍵パスフレーズ、{{portableSecrets}} 件のポータブルシークレットをアップロードします。"
+        "sensitive_upload_summary": "{{passwords}} 件のパスワード、{{keyPassphrases}} 件の鍵パスフレーズ、{{managedKeys}} 件の管理鍵、{{managedKeyPassphrases}} 件の管理鍵パスフレーズ、{{portableSecrets}} 件のポータブルシークレットをアップロードします。",
+        "container_profiles_label": "コンテナプロファイル",
+        "toggle_container_profiles": "コンテナプロファイルをインポート ({{count}})"
       },
       "confirm": {
         "import_title": "リモートスナップショットをインポートしますか？",
@@ -817,6 +827,7 @@
       },
       "history_empty": "同期履歴はまだありません。",
       "native_description": "OxideTerm 向けの暗号化されたセルフホスト同期。",
+      "browser_preview": "設定のプレビューです。変更はこのページ内にのみ反映され、データは同期されません。",
       "native_scope_summary": "既定で同期されるアプリ セクション: {{sections}}。",
       "native_service_pending": "組み込み同期サービスを互換レイヤーに接続しています。",
       "native_service_ready": "組み込み同期サービスは互換レイヤーに接続されています。",
@@ -934,7 +945,10 @@
         "tls_mode": "TLS モード",
         "tls_verification": "TLS 検証",
         "tls_server_name": "TLS サーバー名",
-        "setting_field": "設定フィールド"
+        "setting_field": "設定フィールド",
+        "container_name": "コンテナ名",
+        "engine": "エンジン",
+        "launch_mode": "起動モード"
       },
       "tabs": {
         "overview": "概要",
@@ -1215,6 +1229,9 @@
     "quick_start_desc": "すぐに始めましょう — ローカルターミナルを開く、サーバーに接続する、既存の SSH 設定をインポートする。",
     "open_terminal": "ターミナルを開く",
     "open_terminal_desc": "ローカルシェルセッションを起動",
+    "demo_terminal_desc": "デモワークスペースでターミナルを開く",
+    "browser_save_failed": "設定を保存できませんでした。このサイトでのデータ保存を許可して、もう一度お試しください。",
+    "gateway_terminal_desc": "接続中のゲートウェイでターミナルを開く",
     "new_connection": "新規接続",
     "new_connection_desc": "SSH サーバーに接続",
     "import_apps": "他のアプリからインポート",
@@ -1404,6 +1421,9 @@
     "confirm_close_all_desc": "{{count}} 個のタブをすべて閉じますか？アクティブな接続は切断されます。",
     "confirm_close_other_title": "他のタブを閉じる",
     "confirm_close_other_desc": "他の {{count}} 個のタブを閉じますか？アクティブな接続は切断されます。",
+    "web_close_tabs": "{{count}} 個のタブを閉じますか？ 閉じたタブの端末は出力を受信しなくなります。",
+    "close_terminals": "端末を閉じる",
+    "close_terminals_desc": "これらの端末（{{count}} 個）を閉じますか？ ほかのペインは開いたままになります。",
     "confirm_close_tabs_to_right_title": "右側のタブを閉じる",
     "confirm_close_tabs_to_right_desc": "右側の {{count}} 個のタブを閉じますか？アクティブな SSH セッションは切断されます。",
     "send_to_background": "バックグラウンドに送る",

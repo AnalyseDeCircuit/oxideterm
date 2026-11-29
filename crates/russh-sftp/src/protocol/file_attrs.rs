@@ -201,14 +201,16 @@ pub struct FileAttributes {
     pub mtime: Option<u32>,
 }
 
+/// `S_IFMT`: POSIX file type is a 4-bit value, not independent bit flags.
+const FILE_TYPE_MASK: u32 = 0o170000;
+
 macro_rules! impl_fn_type {
     ($get_name:ident, $set_name:ident, $doc_name:expr, $flag:ident) => {
         #[doc = "Returns `true` if is a "]
         #[doc = $doc_name]
         pub fn $get_name(&self) -> bool {
-            self.permissions.map_or(false, |b| {
-                FileMode::from_bits_truncate(b).contains(FileMode::$flag)
-            })
+            self.permissions
+                .is_some_and(|b| b & FILE_TYPE_MASK == FileMode::$flag.bits())
         }
 
         #[doc = "Set flag if is a "]
@@ -231,16 +233,20 @@ impl FileAttributes {
     impl_fn_type!(is_block, set_block, "block", BLK);
     impl_fn_type!(is_fifo, set_fifo, "fifo", FIFO);
 
-    /// Set mode flag
+    /// Set the file type, replacing any previous file type bits.
     pub fn set_type(&mut self, mode: FileMode) {
         let perms = self.permissions.unwrap_or(0);
-        self.permissions = Some(perms | mode.bits());
+        self.permissions = Some((perms & !FILE_TYPE_MASK) | (mode.bits() & FILE_TYPE_MASK));
     }
 
-    /// Remove mode flag
+    /// Clear the file type bits only if they match `mode`.
     pub fn remove_type(&mut self, mode: FileMode) {
         let perms = self.permissions.unwrap_or(0);
-        self.permissions = Some(perms & !mode.bits());
+        self.permissions = Some(if perms & FILE_TYPE_MASK == mode.bits() {
+            perms & !FILE_TYPE_MASK
+        } else {
+            perms
+        });
     }
 
     /// Returns the file type
@@ -302,6 +308,7 @@ impl FileAttributes {
 /// For simple conversion of [`Metadata`] into [`FileAttributes`]
 impl From<&Metadata> for FileAttributes {
     fn from(metadata: &Metadata) -> Self {
+        #[cfg_attr(unix, allow(unused_mut))]
         let mut attrs = Self {
             size: Some(metadata.len()),
             #[cfg(unix)]
@@ -321,8 +328,18 @@ impl From<&Metadata> for FileAttributes {
             ..Default::default()
         };
 
-        attrs.set_dir(metadata.is_dir());
-        attrs.set_regular(!metadata.is_dir());
+        // Unix `metadata.mode()` already carries the exact POSIX file type
+        // (including symlinks, sockets, FIFOs, and device nodes).
+        #[cfg(not(unix))]
+        {
+            if metadata.is_symlink() {
+                attrs.set_symlink(true);
+            } else if metadata.is_dir() {
+                attrs.set_dir(true);
+            } else if metadata.is_file() {
+                attrs.set_regular(true);
+            }
+        }
 
         attrs
     }
@@ -403,7 +420,7 @@ impl<'de> Deserialize<'de> for FileAttributes {
             {
                 let attrs = FileAttr::from_bits_truncate(seq.next_element::<u32>()?.unwrap_or(0));
 
-                Ok(FileAttributes {
+                let file_attrs = FileAttributes {
                     size: if attrs.contains(FileAttr::SIZE) {
                         seq.next_element::<u64>()?
                     } else {
@@ -436,10 +453,89 @@ impl<'de> Deserialize<'de> for FileAttributes {
                     } else {
                         None
                     },
-                })
+                };
+
+                // Extended attribute pairs are not exposed, but must be consumed as raw
+                // byte strings so following records (e.g. next SSH_FXP_NAME entry) stay aligned.
+                if attrs.contains(FileAttr::EXTENDED) {
+                    let count = seq.next_element::<u32>()?.unwrap_or(0);
+                    for _ in 0..count {
+                        seq.next_element::<(serde_bytes::ByteBuf, serde_bytes::ByteBuf)>()?;
+                    }
+                }
+
+                Ok(file_attrs)
             }
         }
 
         deserializer.deserialize_any(FileAttributesVisitor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{de, protocol::Name, ser};
+
+    #[test]
+    fn file_type_predicates_and_mutators_treat_mode_as_exclusive_value() {
+        // S_IFLNK (0o120000) shares bits with S_IFREG (0o100000) and S_IFCHR (0o020000).
+        let symlink = FileAttributes {
+            permissions: Some(FileMode::LNK.bits() | 0o777),
+            ..Default::default()
+        };
+        assert!(symlink.is_symlink());
+        assert!(!symlink.is_regular());
+        assert!(!symlink.is_character());
+        assert!(!symlink.is_dir());
+        assert_eq!(symlink.file_type(), FileType::Symlink);
+
+        // S_IFBLK (0o060000) shares bits with S_IFDIR (0o040000) and S_IFCHR (0o020000).
+        let block = FileAttributes {
+            permissions: Some(FileMode::BLK.bits() | 0o660),
+            ..Default::default()
+        };
+        assert!(block.is_block());
+        assert!(!block.is_dir());
+        assert!(!block.is_character());
+        assert_eq!(block.file_type(), FileType::Other);
+
+        let mut attrs = FileAttributes {
+            permissions: Some(FileMode::DIR.bits() | 0o755),
+            ..Default::default()
+        };
+        attrs.set_regular(true);
+        assert_eq!(attrs.permissions, Some(FileMode::REG.bits() | 0o755));
+        attrs.remove_type(FileMode::DIR);
+        assert_eq!(attrs.permissions, Some(FileMode::REG.bits() | 0o755));
+        attrs.remove_type(FileMode::REG);
+        assert_eq!(attrs.permissions, Some(0o755));
+    }
+
+    #[test]
+    fn extended_attrs_with_binary_values_are_consumed_without_desyncing_name_entries() {
+        let binary_val = serde_bytes::Bytes::new(&[0xff, 0x00, 0xfe]);
+        let mut bytes = ser::to_bytes(&(
+            (1_u32, 2_u32),
+            (
+                "first",
+                "",
+                0x8000_0001_u32,
+                10_u64,
+                1_u32,
+                "ext@example",
+                binary_val,
+            ),
+            ("second", "", 0x0000_0001_u32, 20_u64),
+        ))
+        .unwrap();
+        let name: Name = de::from_bytes(&mut bytes).unwrap();
+
+        let entries: Vec<_> = name
+            .files
+            .iter()
+            .map(|file| (file.filename.as_str(), file.attrs.size))
+            .collect();
+        assert_eq!(entries, [("first", Some(10)), ("second", Some(20))]);
     }
 }
