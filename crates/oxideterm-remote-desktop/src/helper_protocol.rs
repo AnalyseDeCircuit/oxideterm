@@ -263,6 +263,8 @@ pub enum RemoteDesktopHelperRequest {
     UpdateDisplayLayout {
         layout: RemoteDesktopMonitorLayout,
     },
+    AudioPlaybackStart,
+    AudioPlaybackStop,
     SynchronizeLockKeys {
         keys: RemoteDesktopLockKeys,
     },
@@ -275,6 +277,8 @@ pub enum RemoteDesktopHelperRequest {
 impl fmt::Debug for RemoteDesktopHelperRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::AudioPlaybackStart => formatter.write_str("AudioPlaybackStart"),
+            Self::AudioPlaybackStop => formatter.write_str("AudioPlaybackStop"),
             Self::StartConnect {
                 protocol,
                 endpoint,
