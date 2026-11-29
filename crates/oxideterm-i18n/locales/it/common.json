@@ -601,6 +601,7 @@
         "missing_s3_access_key_id": "Configura l'Access Key ID S3 prima di sincronizzare.",
         "missing_s3_secret_access_key": "Configura la Secret Access Key S3 prima di sincronizzare.",
         "missing_sync_password": "Configura una password di sincronizzazione prima di caricare o importare snapshot.",
+        "sync_decryption_failed": "Impossibile decrittare i dati di sincronizzazione remoti. Verifica che la password di sincronizzazione corrisponda a quella usata sull'altro dispositivo (non alla password dell'account WebDAV o del provider) o controlla che il file remoto non sia danneggiato.",
         "remote_changed_before_upload": "Lo snapshot remoto è cambiato dall'ultima revisione conosciuta. Scarica e visualizza l'anteprima prima di caricare di nuovo.",
         "remote_update_conflict_hint": "La revisione remota {{revision}} differisce dall'ultima revisione conosciuta mentre ci sono ancora modifiche locali in sospeso.",
         "etag_conflict_detected": "Lo snapshot remoto è cambiato durante il caricamento. Controlla le modifiche remote prima di riprovare.",

@@ -601,6 +601,7 @@
         "missing_s3_access_key_id": "동기화를 실행하기 전에 S3 Access Key ID를 설정하세요.",
         "missing_s3_secret_access_key": "동기화를 실행하기 전에 S3 Secret Access Key를 설정하세요.",
         "missing_sync_password": "업로드 또는 가져오기를 실행하기 전에 동기화 비밀번호를 설정하세요.",
+        "sync_decryption_failed": "원격 동기화 데이터를 복호화하지 못했습니다. 동기화 비밀번호가 다른 기기에서 설정한 비밀번호와 일치하는지 확인하세요(WebDAV 등 스토리지 계정 비밀번호가 아님). 원격 파일이 손상되었는지도 확인하세요.",
         "remote_changed_before_upload": "원격 스냅샷이 변경되었습니다. 업로드하기 전에 가져와서 미리보기를 하세요.",
         "remote_update_conflict_hint": "원격 리비전 {{revision}}이(가) 로컬 기록과 일치하지 않으며, 로컬에 미동기화 변경 사항이 있습니다.",
         "etag_conflict_detected": "업로드 중에 원격 스냅샷이 변경되었습니다. 원격을 확인한 후 다시 시도하세요.",

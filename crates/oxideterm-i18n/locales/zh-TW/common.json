@@ -601,6 +601,7 @@
         "missing_s3_access_key_id": "請先設定 S3 Access Key ID，再執行同步。",
         "missing_s3_secret_access_key": "請先設定 S3 Secret Access Key，再執行同步。",
         "missing_sync_password": "請先設定同步密碼，再執行上傳或匯入。",
+        "sync_decryption_failed": "無法解密雲端同步資料。請確認「同步密碼」與另一台裝置上設定的同步密碼一致（並非 WebDAV 等儲存服務帳號密碼），或檢查雲端檔案是否已損壞。",
         "remote_changed_before_upload": "遠端快照已經變化，請先拉取並預覽，再決定是否繼續上傳。",
         "remote_update_conflict_hint": "遠端版本 {{revision}} 與本機紀錄不一致，而且本機還有未同步改動。",
         "etag_conflict_detected": "上傳過程中遠端快照已變化。請先檢查遠端再重試。",

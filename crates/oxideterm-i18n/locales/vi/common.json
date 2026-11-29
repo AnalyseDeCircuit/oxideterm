@@ -601,6 +601,7 @@
         "missing_s3_access_key_id": "Cấu hình Access Key ID S3 trước khi đồng bộ.",
         "missing_s3_secret_access_key": "Cấu hình Secret Access Key S3 trước khi đồng bộ.",
         "missing_sync_password": "Cấu hình mật khẩu đồng bộ trước khi tải lên hoặc nhập ảnh chụp.",
+        "sync_decryption_failed": "Không thể giải mã dữ liệu đồng bộ từ xa. Hãy kiểm tra mật khẩu đồng bộ có khớp với mật khẩu đã dùng trên thiết bị kia không (không phải mật khẩu tài khoản WebDAV hoặc nhà cung cấp), hoặc kiểm tra xem tệp từ xa có bị hỏng không.",
         "remote_changed_before_upload": "Ảnh chụp từ xa đã thay đổi kể từ phiên bản đã biết gần nhất. Tải xuống và xem trước trước khi tải lên lại.",
         "remote_update_conflict_hint": "Phiên bản từ xa {{revision}} khác với phiên bản đã biết gần nhất trong khi vẫn còn thay đổi cục bộ chưa xử lý.",
         "etag_conflict_detected": "Ảnh chụp từ xa đã thay đổi trong quá trình tải lên. Kiểm tra các thay đổi từ xa trước khi thử lại.",

@@ -32,9 +32,17 @@ impl CloudSyncRuntime<'_> {
             self.finish_cloud_sync_error("sync", "password_change_separate_settings".into(), cx);
             return;
         }
-        let Some(password) = handoff.sync_password.take() else {
+        let Some(mut password) = handoff.sync_password.take() else {
             return;
         };
+        // Trim in place so password rotation matches configuration persistence without duplicating the secret buffer.
+        let trimmed = password.trim();
+        if trimmed.len() != password.len() {
+            let start = trimmed.as_ptr() as usize - password.as_ptr() as usize;
+            let len = trimmed.len();
+            password.truncate(start + len);
+            password.drain(..start);
+        }
         if password.chars().count() < 6 {
             self.finish_cloud_sync_error("sync", "password_too_short".into(), cx);
             return;

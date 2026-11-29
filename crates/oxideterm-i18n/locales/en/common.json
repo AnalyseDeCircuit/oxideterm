@@ -593,6 +593,7 @@
         "missing_s3_access_key_id": "Configure the S3 access key ID before syncing.",
         "missing_s3_secret_access_key": "Configure the S3 secret access key before syncing.",
         "missing_sync_password": "Configure a sync password before uploading or importing snapshots.",
+        "sync_decryption_failed": "Failed to decrypt remote sync data. Verify that your Sync Password matches the password used on the other device (not your WebDAV or provider account password), or check whether the remote file is corrupted.",
         "remote_changed_before_upload": "Remote snapshot changed since the last known revision. Pull and preview before uploading again.",
         "remote_update_conflict_hint": "Remote revision {{revision}} differs from your last known revision while local changes are still pending.",
         "etag_conflict_detected": "The remote snapshot changed during upload. Check remote changes before retrying.",

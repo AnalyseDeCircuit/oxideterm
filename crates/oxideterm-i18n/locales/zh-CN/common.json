@@ -593,6 +593,7 @@
         "missing_s3_access_key_id": "请先配置 S3 Access Key ID，再执行同步。",
         "missing_s3_secret_access_key": "请先配置 S3 Secret Access Key，再执行同步。",
         "missing_sync_password": "请先配置同步密码，再执行上传或导入。",
+        "sync_decryption_failed": "无法解密云端同步数据。请确认「同步密码」与另一台设备上设置的同步密码一致（并非 WebDAV 等存储服务账号密码），或检查云端文件是否已损坏。",
         "remote_changed_before_upload": "远端快照已经变化，请先拉取并预览，再决定是否继续上传。",
         "remote_update_conflict_hint": "远端版本 {{revision}} 与本地记录不一致，而且本地还有未同步改动。",
         "etag_conflict_detected": "上传过程中远端快照已变化。请先检查远端再重试。",

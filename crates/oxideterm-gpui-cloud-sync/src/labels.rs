@@ -340,6 +340,9 @@ pub fn cloud_sync_error_message_spec(error: &str) -> CloudSyncErrorMessageSpec {
         "missing_sync_password" => {
             CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.errors.missing_sync_password")
         }
+        "sync_decryption_failed" => {
+            CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.errors.sync_decryption_failed")
+        }
         "sync_remote_empty" => {
             CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.causal.remote_empty")
         }
@@ -559,6 +562,18 @@ mod tests {
         assert_eq!(
             spec.confirm_label_key,
             "plugin.cloud_sync.actions.force_upload"
+        );
+    }
+
+    #[test]
+    fn decryption_failed_maps_to_sync_password_error_key() {
+        assert_eq!(
+            cloud_sync_error_message_spec("Decryption failed (wrong password or corrupted data)"),
+            CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.errors.sync_decryption_failed")
+        );
+        assert_eq!(
+            cloud_sync_error_message_spec("unexpected backend failure"),
+            CloudSyncErrorMessageSpec::Raw("unexpected backend failure".to_string())
         );
     }
 }

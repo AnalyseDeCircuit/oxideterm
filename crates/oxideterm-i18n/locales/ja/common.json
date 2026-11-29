@@ -601,6 +601,7 @@
         "missing_s3_access_key_id": "同期を実行する前に、S3 Access Key ID を設定してください。",
         "missing_s3_secret_access_key": "同期を実行する前に、S3 Secret Access Key を設定してください。",
         "missing_sync_password": "アップロードまたはインポートを実行する前に、同期パスワードを設定してください。",
+        "sync_decryption_failed": "リモートの同期データを復号できませんでした。同期パスワードが他のデバイスで設定したものと一致しているか確認してください（WebDAV などのアカウントパスワードではありません）。リモートファイルが破損していないかも確認してください。",
         "remote_changed_before_upload": "リモートのスナップショットが変更されています。アップロードする前に、プルしてプレビューしてください。",
         "remote_update_conflict_hint": "リモートリビジョン {{revision}} がローカルの記録と一致せず、ローカルに未同期の変更があります。",
         "etag_conflict_detected": "アップロード中にリモートのスナップショットが変更されました。リモートを確認してから再試行してください。",
