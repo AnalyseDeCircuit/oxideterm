@@ -184,7 +184,9 @@
       "edit_failed": "Modifica messaggio fallita: impossibile cancellare la cronologia sul backend.",
       "delete_failed": "Eliminazione messaggio fallita: errore backend.",
       "copy": "Copia risposta",
-      "copied": "Copiato!"
+      "copied": "Copiato!",
+      "expand_message": "Mostra di più",
+      "collapse_message": "Mostra meno"
     },
     "thinking": {
       "thinking": "Pensando...",

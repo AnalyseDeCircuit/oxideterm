@@ -14,6 +14,7 @@ pub fn has_floating_sidebar_overlay(
         || chat.reasoning_menu_open
         || chat.safety_menu_open
         || chat.context_popover_open
+        || chat.image_preview.is_some()
         || has_autocomplete()
 }
 
@@ -28,6 +29,11 @@ pub fn render_floating_sidebar_overlay(
     dismiss: impl Fn(&mut Window, &mut App) + Clone + 'static,
 ) -> Option<AnyElement> {
     use crate::state::AiModelSelectorScope;
+    if state.chat_ui().image_preview.is_some() {
+        return Some(
+            AiSidebarLayer::new(transcript, AiSidebarLayerKind::ImagePreview).into_any_element(),
+        );
+    }
     let panel_anchor = anchors.get(&SelectAnchorId::AiPanelRoot).copied()?;
     let panel_left = f32::from(panel_anchor.bounds.left());
     let panel_right = f32::from(panel_anchor.bounds.right());

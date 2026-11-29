@@ -194,6 +194,9 @@ impl WorkspaceApp {
                             // The floating layer is mounted by the window, so closing it invalidates that layer.
                             cx.notify();
                         }
+                        AiTranscriptRequest::RefreshOverlay => {
+                            cx.notify();
+                        }
                         AiTranscriptRequest::NewConversation => {
                             app.create_ai_sidebar_conversation(None, cx);
                         }

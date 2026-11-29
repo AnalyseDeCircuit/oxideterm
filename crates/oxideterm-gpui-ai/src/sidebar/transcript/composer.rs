@@ -870,14 +870,16 @@ impl AiAssistantSidebarView {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .p(px(8.0));
+            .px(px(8.0))
+            .pt(px(8.0))
+            .pb(px(4.0));
         if !images.is_empty() {
             column = column.child(
                 div()
                     .id("ai-draft-images")
-                    .max_h(px(220.0))
+                    .w_full()
+                    .min_w_0()
                     .overflow_x_scroll()
-                    .overflow_y_scroll()
                     .child(self.render_ai_images(&images, true, cx)),
             );
         }

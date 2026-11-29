@@ -74,10 +74,15 @@ pub fn ai_chat_message_base_signature(message: &AiChatMessage) -> u64 {
     std::hash::Hasher::finish(&hasher)
 }
 
-fn ai_chat_message_list_signature(base_signature: u64, thinking_expanded: Option<&bool>) -> u64 {
+fn ai_chat_message_list_signature(
+    base_signature: u64,
+    thinking_expanded: Option<&bool>,
+    user_message_expanded: bool,
+) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     std::hash::Hash::hash(&base_signature, &mut hasher);
     std::hash::Hash::hash(&thinking_expanded, &mut hasher);
+    std::hash::Hash::hash(&user_message_expanded, &mut hasher);
     std::hash::Hasher::finish(&hasher)
 }
 
@@ -183,6 +188,7 @@ impl AiAssistantSidebarView {
                                 .unwrap_or_default()
                                 .rotate_left(24),
                         chat_ui.thinking_expansion_state.get(&message.id),
+                        chat_ui.user_message_expansion_state.contains(&message.id),
                     );
                     if message.role == AiChatRole::User {
                         prompts.push(AiStickyPrompt {

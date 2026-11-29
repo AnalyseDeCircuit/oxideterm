@@ -184,7 +184,9 @@
       "edit_failed": "Chỉnh sửa tin nhắn thất bại: không thể xóa lịch sử trên backend.",
       "delete_failed": "Xóa tin nhắn thất bại: lỗi backend.",
       "copy": "Sao chép phản hồi",
-      "copied": "Đã sao chép!"
+      "copied": "Đã sao chép!",
+      "expand_message": "Xem thêm",
+      "collapse_message": "Thu gọn"
     },
     "thinking": {
       "thinking": "Đang suy nghĩ...",

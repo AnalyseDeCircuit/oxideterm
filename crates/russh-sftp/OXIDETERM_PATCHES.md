@@ -20,6 +20,20 @@ pending state even on failure, and empty stream reads/writes send no requests.
 Packet payload sizing accounts for the complete frame and both local and server
 limits.
 
+Selected protocol and transport bugfixes backported from upstream 4.0.0 without
+adopting its `jiff` or `raw-string` breaking changes:
+
+- `FileAttributes` treats POSIX file type bits (`S_IFMT = 0o170000`) as an
+  exclusive 4-bit value instead of overlapping bitflags, preserves exact Unix
+  file types in `From<&Metadata>`, and consumes `SSH_FILEXFER_ATTR_EXTENDED`
+  pairs as raw byte strings so subsequent `SSH_FXP_NAME` entries stay aligned.
+- `StatusCode` deserializes unknown peer status codes (such as SFTP v4+ or
+  vendor codes >= 9) as `StatusCode::Failure` instead of failing packet decode
+  and terminating the session.
+- `RawSftpSession::request` counts its reply timeout after the frame is written
+  to the outbound stream, restarting the wait while the outbound queue makes
+  progress and timing out if the write half stalls.
+
 The following upstream changes are deliberately not used:
 
 - Ordinary `AsyncRead` remains single-request. OxideTerm uses the separate

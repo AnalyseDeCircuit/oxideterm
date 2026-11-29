@@ -325,10 +325,26 @@ impl RawSftpSession {
     }
 
     async fn request(&self, id: Option<u32>, packet: Packet) -> SftpResult<Packet> {
-        let rx = self.send(id, packet).await?;
-        let timeout = self.timeout.load(Ordering::Relaxed);
+        let mut rx = self.send(id, packet).await?;
+        let timeout = Duration::from_secs(self.timeout.load(Ordering::Relaxed));
 
-        match runtime::timeout(Duration::from_secs(timeout), rx).await {
+        // Do not charge time spent behind actively draining outbound writes to
+        // this request's reply timeout, while still timing out if the write half stalls.
+        if let Some(mut written_rx) = rx.take_written_receiver() {
+            loop {
+                let seen = self.transport.written_packet_count();
+                match runtime::timeout(timeout, &mut written_rx).await {
+                    Ok(Ok(())) | Ok(Err(_)) => break,
+                    Err(_) if self.transport.written_packet_count() != seen => continue,
+                    Err(error) => {
+                        self.transport.close();
+                        return Err(error);
+                    }
+                }
+            }
+        }
+
+        match runtime::timeout(timeout, rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(Error::UnexpectedBehavior("sender dropped".into())),
             Err(error) => {
@@ -1062,5 +1078,66 @@ mod tests {
             .expect("close frame body is readable");
         let mut body = Bytes::from(body);
         assert!(matches!(Packet::try_from(&mut body), Ok(Packet::Close(_))));
+    }
+
+    #[tokio::test]
+    async fn request_timeout_skips_active_write_queue_delay() {
+        use tokio::io::AsyncWriteExt;
+
+        let (client_stream, mut server_stream) = tokio::io::duplex(64);
+        let session = RawSftpSession::new(client_stream);
+        session.set_timeout(1);
+
+        let (init_result, ()) = tokio::join!(session.init(), async {
+            let packet_len = server_stream.read_u32().await.unwrap();
+            let mut body = vec![0; packet_len as usize];
+            server_stream.read_exact(&mut body).await.unwrap();
+            let version = Bytes::try_from(Packet::Version(Version::new())).unwrap();
+            server_stream.write_all(&version).await.unwrap();
+        });
+        init_result.expect("SFTP init handshake");
+
+        let mut queued_writes = Vec::new();
+        for _ in 0..5 {
+            queued_writes.push(
+                session
+                    .write_nowait_raw("handle", 0, b"0123456789abcdef")
+                    .await
+                    .expect("queued write"),
+            );
+        }
+
+        // Five writes drained at 250 ms each take >1 s (the request timeout),
+        // yet the queued stat request must succeed once it is actually written.
+        let (stat_result, ()) = tokio::join!(session.stat("/ready"), async {
+            for _ in 0..6 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let packet_len = server_stream.read_u32().await.unwrap();
+                let mut body = vec![0; packet_len as usize];
+                server_stream.read_exact(&mut body).await.unwrap();
+                let mut body = Bytes::from(body);
+                let packet = Packet::try_from(&mut body).unwrap();
+                let id = packet.get_request_id();
+                let reply = match packet {
+                    Packet::Stat(_) => Packet::Attrs(Attrs {
+                        id,
+                        attrs: FileAttributes {
+                            size: Some(42),
+                            ..Default::default()
+                        },
+                    }),
+                    _ => Packet::error(id, StatusCode::Ok),
+                };
+                let wire = Bytes::try_from(reply).unwrap();
+                server_stream.write_all(&wire).await.unwrap();
+            }
+        });
+
+        for pending in queued_writes {
+            let reply = pending.await.unwrap().unwrap();
+            assert!(matches!(reply, Packet::Status(_)));
+        }
+        let attrs = stat_result.expect("queued request must not time out while queue drains");
+        assert_eq!(attrs.attrs.size, Some(42));
     }
 }

@@ -184,7 +184,9 @@
       "edit_failed": "Nachricht bearbeiten fehlgeschlagen: Verlauf konnte nicht im Backend gelöscht werden.",
       "delete_failed": "Nachricht löschen fehlgeschlagen: Backend-Fehler.",
       "copy": "Antwort kopieren",
-      "copied": "Kopiert!"
+      "copied": "Kopiert!",
+      "expand_message": "Mehr anzeigen",
+      "collapse_message": "Weniger anzeigen"
     },
     "thinking": {
       "thinking": "Denkt nach...",

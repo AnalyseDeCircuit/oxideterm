@@ -355,6 +355,7 @@ impl Assistant {
                                 s.dismiss_model_selector();
                                 cx.notify();
                             }),
+                            AiTranscriptRequest::RefreshOverlay => cx.notify(),
                             AiTranscriptRequest::OpenSettings => {
                                 if let Some(w) = w {
                                     (a.on_open_settings)(w, cx);

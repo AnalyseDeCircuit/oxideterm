@@ -184,7 +184,9 @@
       "edit_failed": "消息编辑失败：无法清除后端历史记录。",
       "delete_failed": "消息删除失败：后端错误。",
       "copy": "复制回复",
-      "copied": "已复制"
+      "copied": "已复制",
+      "expand_message": "展开全部",
+      "collapse_message": "收起"
     },
     "thinking": {
       "thinking": "思考中...",
