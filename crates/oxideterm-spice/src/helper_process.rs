@@ -49,7 +49,13 @@ pub(crate) fn spawn_helper(command: &SpiceHelperCommand) -> Result<OwnedHelper, 
         .current_dir(&command.working_directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        // The helper owns the SPICE session and only logs diagnostics when asked;
+        // tests and manual probes need that stream, production runs keep it closed.
+        .stderr(if std::env::var_os("OXIDETERM_SPICE_HELPER_STDERR").is_some() {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        });
     #[cfg(windows)]
     process.creation_flags(HELPER_CREATE_NO_WINDOW);
     process.spawn().map(OwnedHelper)
