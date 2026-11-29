@@ -6971,7 +6971,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-spice-helper-protocol"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "oxide-spice-protocol",
  "serde",
@@ -6982,7 +6982,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-spice-protocol"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "thiserror 2.0.20",
 ]

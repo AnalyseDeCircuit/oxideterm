@@ -1,10 +1,9 @@
 [package]
 name = "oxide-spice-protocol"
 description = "Checked SPICE wire protocol types, parsers, and encoders"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
-license = "Apache-2.0"
-publish = false
+license = "MIT OR Apache-2.0"
 
 [dependencies]
-thiserror.workspace = true
+thiserror = "2"
