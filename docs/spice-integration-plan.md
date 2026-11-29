@@ -134,7 +134,7 @@ rg -n "RemoteDesktopHelperRequest::" crates/oxideterm-spice/src/remote_desktop.r
 |---|---|---|
 | 剪贴板文本（双向） | ✅ | `ClipboardText` / `PasteText` / `Text` / `ClipboardData` 均已映射；GUI 实测通过 |
 | 剪贴板图片 | ❌ | 适配层无图片分支；helper 有能力位但未接线 |
-| 剪贴板文件（主机→guest 上传） | 🟡 | `ClipboardFiles` → `FileTransferStart` / `FileTransferData` / `FileTransferFinish`，按 `FileTransferState.accepted_bytes` 以 256 KiB 块、4 块窗口限流；进度/完成/失败复用中立层 `VncFileTransfer*` 事件（命名沿用既有 UI，语义已泛化为引擎无关）。单测：`pasted_files_stream_as_helper_transfers` 等 5 项 |
+| 剪贴板文件（主机→guest 上传） | 🟡 | `ClipboardFiles` → `FileTransferStart` / `FileTransferData` / `FileTransferFinish`，按 `FileTransferState.accepted_bytes` 以 256 KiB 块、4 块窗口限流；进度/完成/失败复用中立层 `VncFileTransfer*` 事件（命名沿用既有 UI，语义已泛化为引擎无关）。单测：`pasted_files_stream_as_helper_transfers` 等 5 项。运行时：bridge 已发出 `FileTransferStart`，helper 回 `FileTransferState::Failed`（无 detail）→ 中立层 `kind: protocol`；`remote-viewer` 对照显示该 guest 的 `spice-vdagent` 只上报 12 项能力（mouse state / monitors config / reply / clipboard / clipboard selection / sparse monitors / line-end lf / max-clipboard / volume-sync / graphics device info / no release on re-grab / clipboard grab serial），**无任何 file-xfer 能力位** |
 | 剪贴板文件（guest→主机 下载） | ❌ | helper IPC 只提供 host→guest 方向，无 guest 拉取请求 |
 | 音频播放 | ❌ | 适配层无 `AudioPlayback` 分支；`required_helper_capabilities` 可按配置请求 `Playback`，但无数据面 |
 | 音频录制 | ❌ | 同上 |
