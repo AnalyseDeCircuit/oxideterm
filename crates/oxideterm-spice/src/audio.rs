@@ -12,6 +12,7 @@ use oxide_spice_helper_protocol::{
     HelperEvent, HelperPlaybackStateKind, HelperRecordStateKind, HelperRequest,
 };
 use oxideterm_pcm_audio::{PcmS16LeCapture, PcmS16LePlayback};
+use oxideterm_remote_desktop::RemoteDesktopHelperEvent;
 
 struct PlaybackChannel {
     sample_rate_hz: u32,
@@ -41,6 +42,8 @@ pub(crate) struct SpiceAudioRuntime {
     capture_enabled: bool,
     playback: HashMap<u8, PlaybackChannel>,
     playback_settings: HashMap<u8, ChannelGain>,
+    /// Latest status waiting to be forwarded to the UI; kept out of the PCM path.
+    pending_status: Option<RemoteDesktopHelperEvent>,
     record: HashMap<u8, RecordChannel>,
     record_settings: HashMap<u8, ChannelGain>,
 }
@@ -52,11 +55,27 @@ impl SpiceAudioRuntime {
             capture_enabled,
             playback: HashMap::new(),
             playback_settings: HashMap::new(),
+            pending_status: None,
             record: HashMap::new(),
             record_settings: HashMap::new(),
         }
     }
 
+    /// Takes the status change produced by the last handled event, if any.
+    pub(crate) fn take_status(&mut self) -> Option<RemoteDesktopHelperEvent> {
+        self.pending_status.take()
+    }
+
+    /// Records a status change for the UI without touching the PCM fast path.
+    fn publish_status(&mut self, channel_id: u8, playing: bool) {
+        let gain = self.playback_settings.get(&channel_id);
+        self.pending_status = Some(RemoteDesktopHelperEvent::AudioStatus {
+            channel_id,
+            playing,
+            muted: gain.is_some_and(|gain| gain.muted),
+            volumes: gain.map_or_else(Vec::new, |gain| gain.volumes.clone()),
+        });
+    }
     /// Consumes PCM on the SPICE reader thread so audio never enters the GPUI mailbox.
     pub(crate) fn handle_event(
         &mut self,
@@ -76,12 +95,14 @@ impl SpiceAudioRuntime {
                     HelperPlaybackStateKind::Stopped | HelperPlaybackStateKind::Closed
                 ) {
                     self.playback.remove(channel_id);
+                    self.publish_status(*channel_id, false);
                 } else if *state == HelperPlaybackStateKind::Started
                     && let (Some(channels), Some(sample_rate_hz)) = (channels, sample_rate_hz)
                     && let Ok(channels) = u16::try_from(*channels)
                     && channels > 0
                 {
                     self.ensure_playback(*channel_id, *sample_rate_hz, channels);
+                    self.publish_status(*channel_id, true);
                 }
                 false
             }
@@ -102,6 +123,7 @@ impl SpiceAudioRuntime {
                     channel.volumes.clone_from(volumes);
                     channel.muted = *muted;
                 }
+                self.publish_status(*channel_id, self.playback.contains_key(channel_id));
                 false
             }
             HelperEvent::PlaybackData {
@@ -308,7 +330,69 @@ fn apply_channel_volume(bytes: &mut [u8], channels: usize, muted: bool, volumes:
 
 #[cfg(test)]
 mod tests {
-    use super::apply_channel_volume;
+    use super::{SpiceAudioRuntime, apply_channel_volume};
+    use oxide_spice_helper_protocol::{HelperEvent, HelperPlaybackStateKind};
+    use oxideterm_remote_desktop::RemoteDesktopHelperEvent;
+
+    fn settings_event(channel_id: u8, volumes: Vec<u16>, muted: bool) -> HelperEvent {
+        HelperEvent::PlaybackSettings {
+            channel_id,
+            volumes,
+            muted,
+            latency_ms: None,
+        }
+    }
+
+    #[test]
+    fn settings_report_status_without_touching_pcm() {
+        let mut runtime = SpiceAudioRuntime::new(true, false);
+        let (request_tx, _request_rx) = crossbeam_channel::unbounded();
+        let mut event = settings_event(0, vec![u16::MAX / 2, u16::MAX / 4], true);
+
+        assert!(!runtime.handle_event(&mut event, &request_tx));
+
+        match runtime.take_status() {
+            Some(RemoteDesktopHelperEvent::AudioStatus {
+                channel_id,
+                playing,
+                muted,
+                volumes,
+            }) => {
+                assert_eq!(channel_id, 0);
+                assert!(
+                    !playing,
+                    "settings alone must not claim the channel is playing"
+                );
+                assert!(muted);
+                assert_eq!(volumes, vec![u16::MAX / 2, u16::MAX / 4]);
+            }
+            other => panic!("expected an audio status, got {other:?}"),
+        }
+        assert!(runtime.take_status().is_none(), "status is consumed once");
+    }
+
+    #[test]
+    fn stopped_state_reports_not_playing() {
+        let mut runtime = SpiceAudioRuntime::new(true, false);
+        let (request_tx, _request_rx) = crossbeam_channel::unbounded();
+        let mut event = HelperEvent::PlaybackState {
+            connection_generation: 1,
+            channel_id: 0,
+            stream_generation: None,
+            state: HelperPlaybackStateKind::Stopped,
+            mode_timestamp_ms: None,
+            start_timestamp_ms: None,
+            channels: None,
+            sample_rate_hz: None,
+        };
+
+        assert!(!runtime.handle_event(&mut event, &request_tx));
+
+        match runtime.take_status() {
+            Some(RemoteDesktopHelperEvent::AudioStatus { playing, .. }) => assert!(!playing),
+            other => panic!("expected an audio status, got {other:?}"),
+        }
+    }
 
     fn stereo_frame(left: i16, right: i16) -> [u8; 4] {
         let mut frame = [0u8; 4];

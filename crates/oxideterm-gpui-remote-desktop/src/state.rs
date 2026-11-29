@@ -478,9 +478,8 @@ impl RemoteDesktopViewState {
 
     pub fn apply_event(&mut self, event: RemoteDesktopHelperEvent) {
         match event {
-            // Playback frames are consumed by the audio session, not by the surface state.
-            RemoteDesktopHelperEvent::AudioData { .. }
-            | RemoteDesktopHelperEvent::AudioState { .. } => {}
+            // Playback status is owned by the audio sink; the surface has nothing to render.
+            RemoteDesktopHelperEvent::AudioStatus { .. } => {}
             RemoteDesktopHelperEvent::Status { status, message } => {
                 if matches!(
                     status,

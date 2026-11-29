@@ -235,13 +235,7 @@ impl SpiceRemoteDesktopAdapter {
             RemoteDesktopHelperRequest::ClipboardFiles { transfer_id, paths } => {
                 self.start_uploads(transfer_id, paths)
             }
-            // The helper owns the playback channel id it hands out in `RecordBegin`;
-            // it is opaque to us, so a single stream always asks for channel 0 and
-            // stops by dropping the frames it produces.
-            RemoteDesktopHelperRequest::AudioPlaybackStart => {
-                vec![HelperRequest::RecordBegin { channel_id: 0 }]
-            }
-            RemoteDesktopHelperRequest::AudioPlaybackStop => Vec::new(),
+
             RemoteDesktopHelperRequest::VncListRemoteFiles { .. }
             | RemoteDesktopHelperRequest::VncDownloadRemoteFiles { .. }
             | RemoteDesktopHelperRequest::CancelVncFileTransfer { .. }

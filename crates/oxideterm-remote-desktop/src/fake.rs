@@ -45,8 +45,6 @@ impl RemoteDesktopFakeBackend {
         request: RemoteDesktopHelperRequest,
     ) -> Vec<RemoteDesktopHelperEvent> {
         match request {
-            RemoteDesktopHelperRequest::AudioPlaybackStart
-            | RemoteDesktopHelperRequest::AudioPlaybackStop => Vec::new(),
             RemoteDesktopHelperRequest::StartConnect {
                 protocol,
                 endpoint,

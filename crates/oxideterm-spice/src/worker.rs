@@ -379,6 +379,10 @@ fn read_events(
             }
         };
         if audio.handle_event(&mut event, &capture_request_tx) {
+            // Playback status is tiny and belongs to the UI; the PCM itself stays on this thread.
+            if let Some(status) = audio.take_status() {
+                send_remote_event(&delivery_tx, &worker_id, status);
+            }
             continue;
         }
         let mapping = if matches!(event, HelperEvent::Topology { .. }) {
