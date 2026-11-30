@@ -11,7 +11,6 @@ use oxideterm_gpui_ui::{
     },
     checkbox::{CheckboxOptions, CheckboxState, checkbox, checkbox_with_state},
     icons::LucideIcon,
-    switch::switch,
 };
 use oxideterm_settings::PersistedSettings;
 use oxideterm_settings_model::{
@@ -45,7 +44,6 @@ impl AiContextPage<'_> {
     pub(crate) fn render(&self, section: SettingsSectionId, cx: &App) -> AnyElement {
         let settings = self.controls.settings;
         let card = match section {
-            SettingsSectionId::AiContextControls => self.ai_context_controls_section(settings, cx),
             SettingsSectionId::AiContextSystemPrompt => self.ai_system_prompt_section(settings, cx),
             SettingsSectionId::AiContextMemory => self.ai_memory_section(settings, cx),
             SettingsSectionId::AiToolsToolUse => self.ai_tool_use_section(settings, cx),
@@ -89,50 +87,6 @@ impl AiContextPage<'_> {
             .text_color(color)
             .into_any_element()
     }
-    fn ai_context_controls_section(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
-        self.settings_card(
-            "settings_view.ai.context_controls",
-            "settings_view.ai.context_automatic_hint",
-            vec![
-                self.ai_context_source_row(
-                    "settings_view.ai.context_source_ide",
-                    "settings_view.ai.context_source_ide_hint",
-                    settings.ai.context_sources.ide,
-                    set_ai_context_source_ide,
-                    cx,
-                ),
-                self.ai_context_source_row(
-                    "settings_view.ai.context_source_sftp",
-                    "settings_view.ai.context_source_sftp_hint",
-                    settings.ai.context_sources.sftp,
-                    set_ai_context_source_sftp,
-                    cx,
-                ),
-            ],
-        )
-    }
-
-    fn ai_context_source_row(
-        &self,
-        label_key: &str,
-        hint_key: &str,
-        checked: bool,
-        setter: fn(&mut PersistedSettings, bool),
-        _cx: &App,
-    ) -> AnyElement {
-        settings_ai_context_source_row(
-            self.tokens,
-            self.i18n.t(label_key),
-            self.i18n.t(hint_key),
-            switch(self.tokens, label_key.to_owned(), String::new(), checked).into_any_element(),
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            self.edit(move |settings| setter(settings, !checked)),
-        )
-        .into_any_element()
-    }
-
     fn ai_system_prompt_section(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
         let has_custom_prompt = !settings.ai.custom_system_prompt.trim().is_empty();
         self.settings_card(

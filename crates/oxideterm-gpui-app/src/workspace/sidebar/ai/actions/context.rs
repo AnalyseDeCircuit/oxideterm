@@ -172,9 +172,6 @@ impl WorkspaceApp {
         &self,
         cx: &App,
     ) -> Option<oxideterm_gpui_ide::IdeAiContextSnapshot> {
-        if !self.settings_store.settings().ai.context_sources.ide {
-            return None;
-        }
         let active_ide_tab = self
             .active_content_tab(cx)
             .and_then(|tab| (tab.kind == TabKind::Ide).then_some(tab.id));
@@ -187,9 +184,6 @@ impl WorkspaceApp {
         &self,
         cx: &App,
     ) -> Option<(NodeId, String, Vec<String>)> {
-        if !self.settings_store.settings().ai.context_sources.sftp {
-            return None;
-        }
         let tab_id = self.active_content_tab_id(cx)?;
         let node_id = self.sftp_tab_nodes.get(&tab_id)?.clone();
         let _scope = self.enter_sftp_surface(crate::workspace::sftp::SftpSurfaceId::Tab(tab_id));

@@ -50,6 +50,7 @@ mod interaction;
 mod lifecycle;
 mod panel;
 mod public_mcp;
+mod spice;
 mod vendor_files;
 
 pub use certificate::{RemoteDesktopCertificateAcceptance, RemoteDesktopCertificateChallengeState};
@@ -59,6 +60,7 @@ pub use input::{DesktopShortcutMatcher, desktop_shortcut_matches};
 pub use interaction::remote_desktop_keyboard_capture;
 pub use panel::{DesktopWindowAction, RemoteDesktopPanelView};
 pub use public_mcp::RemoteDesktopPublicClipboardSnapshot;
+use spice::RemoteDesktopSpiceRuntimeState;
 use vendor_files::*;
 
 const REMOTE_DESKTOP_SCROLL_LINE: f32 = 38.0;
@@ -205,7 +207,10 @@ struct RemoteDesktopRenderDiagnostics {
     pending_texture_upload_bytes: u64,
     dirty_tiles_refreshed: u64,
     frame_tiles_created: u64,
+    frame_tiles_reused: u64,
+    recovery_requests: u64,
     retired_images: u64,
+    retired_textures: u64,
     total_apply_micros: u64,
     max_apply_micros: u64,
 }
@@ -218,6 +223,7 @@ impl RemoteDesktopRenderDiagnostics {
         apply_elapsed: Duration,
         apply_stats: RemoteDesktopFrameApplyStats,
         retired_images: usize,
+        retired_textures: usize,
     ) {
         self.batches = self.batches.saturating_add(1);
         self.events_drained = self.events_drained.saturating_add(drained_events as u64);
@@ -262,7 +268,13 @@ impl RemoteDesktopRenderDiagnostics {
         self.frame_tiles_created = self
             .frame_tiles_created
             .saturating_add(apply_stats.frame_tiles_created as u64);
+        self.frame_tiles_reused = self
+            .frame_tiles_reused
+            .saturating_add(apply_stats.frame_tiles_reused as u64);
         self.retired_images = self.retired_images.saturating_add(retired_images as u64);
+        self.retired_textures = self
+            .retired_textures
+            .saturating_add(retired_textures as u64);
         let apply_micros = duration_micros_u64(apply_elapsed);
         self.total_apply_micros = self.total_apply_micros.saturating_add(apply_micros);
         self.max_apply_micros = self.max_apply_micros.max(apply_micros);
@@ -462,7 +474,7 @@ pub struct RemoteDesktopSessionEntity {
     active_gesture: Option<Arc<()>>,
     public_mcp_clipboard: Option<RemoteDesktopPublicClipboard>,
     clipboard_activation: Option<Subscription>,
-    last_clipboard_files: Option<(u64, Option<u32>)>,
+    last_synced_clipboard: Option<(u8, u64, Option<u32>)>,
     audit_context: Option<oxideterm_audit::AuditContext>,
     connect_audit: Option<oxideterm_audit::AuditOperation>,
     file_audits: HashMap<String, oxideterm_audit::AuditOperation>,
@@ -490,6 +502,7 @@ pub struct RemoteDesktopSessionEntity {
     wheel_pixel_remainder: RemoteDesktopWheelDelta,
     render_diagnostics: RemoteDesktopRenderDiagnostics,
     vnc_files: RemoteDesktopVncFileBrowserState,
+    spice: RemoteDesktopSpiceRuntimeState,
 }
 
 impl RemoteDesktopSessionEntity {
@@ -520,6 +533,8 @@ impl RemoteDesktopSessionEntity {
         frame_slot: RemoteDesktopFrameDeliverySlot,
         window_handle: AnyWindowHandle,
     ) -> Self {
+        let spice_compression = profile.session_options.spice.image_compression;
+        let spice_video_codec = profile.session_options.spice.video_codec;
         let audit_context = remote_desktop_audit_context(&profile);
         let (delivery_tx, delivery_rx) = mpsc::channel();
         let mut state = RemoteDesktopViewState::new(profile.label.clone(), profile.protocol)
@@ -550,7 +565,7 @@ impl RemoteDesktopSessionEntity {
             active_gesture: None,
             public_mcp_clipboard: None,
             clipboard_activation: None,
-            last_clipboard_files: None,
+            last_synced_clipboard: None,
             audit_context,
             connect_audit: None,
             file_audits: HashMap::new(),
@@ -580,6 +595,11 @@ impl RemoteDesktopSessionEntity {
             wheel_pixel_remainder: remote_desktop_empty_wheel_delta(),
             render_diagnostics: RemoteDesktopRenderDiagnostics::default(),
             vnc_files: RemoteDesktopVncFileBrowserState::default(),
+            spice: RemoteDesktopSpiceRuntimeState {
+                image_compression: spice_compression,
+                video_codec: spice_video_codec,
+                ..RemoteDesktopSpiceRuntimeState::default()
+            },
         }
     }
 
@@ -881,6 +901,8 @@ pub fn preview_remote_desktop_profile(
         protocol,
         endpoint: RemoteDesktopEndpoint::for_protocol("preview.local", protocol),
         transport_endpoint: None,
+        shared_folder: None,
+        shared_folder_writable: false,
         socks_proxy: None,
         username: None,
         domain: None,

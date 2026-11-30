@@ -11,7 +11,19 @@ use crate::{
     RemoteDesktopFrameUpdate, RemoteDesktopFrameUpdateBatch, RemoteDesktopMonitorLayout,
     RemoteDesktopProtocol, RemoteDesktopRemoteFileEntry, RemoteDesktopSecret,
     RemoteDesktopSessionOptions, RemoteDesktopSessionStatus, RemoteDesktopSize,
+    RemoteDesktopSpiceCompression, RemoteDesktopSpiceVideoCodec,
 };
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDesktopSpiceUsbDevice {
+    pub id: String,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub label: String,
+    #[serde(default)]
+    pub redirected: bool,
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,8 +47,16 @@ pub struct RemoteDesktopServerCertificate {
 pub enum RemoteDesktopServerIdentityKind {
     #[default]
     X509Certificate,
+    RsaPublicKey,
+    RsaAuthenticationOnly,
     AnonymousTls,
     InsecureLegacy,
+}
+
+impl RemoteDesktopServerIdentityKind {
+    pub fn can_pin(self) -> bool {
+        matches!(self, Self::X509Certificate | Self::RsaPublicKey)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -152,6 +172,10 @@ pub enum RemoteDesktopHelperRequest {
         transport_endpoint: Option<RemoteDesktopEndpoint>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         socks_proxy: Option<crate::RemoteDesktopSocksProxy>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shared_folder: Option<PathBuf>,
+        #[serde(default)]
+        shared_folder_writable: bool,
         /// Indicates whether the UI can answer a later password challenge
         /// without sending any credential material during preflight.
         #[serde(default)]
@@ -227,6 +251,11 @@ pub enum RemoteDesktopHelperRequest {
         request_id: String,
         path: String,
     },
+    VncUploadLocalFiles {
+        transfer_id: String,
+        local_paths: Vec<PathBuf>,
+        remote_directory: String,
+    },
     VncDownloadRemoteFiles {
         transfer_id: String,
         remote_paths: Vec<String>,
@@ -238,6 +267,25 @@ pub enum RemoteDesktopHelperRequest {
     },
     CancelClipboardTransfer {
         transfer_id: String,
+    },
+    SpiceMountIso {
+        path: PathBuf,
+    },
+    SpiceEjectIso,
+    SpiceSetUsbDeviceRedirected {
+        device_id: String,
+        redirected: bool,
+    },
+    SpiceUploadLocalFiles {
+        transfer_id: String,
+        local_paths: Vec<PathBuf>,
+    },
+    SpiceCancelFileTransfer {
+        transfer_id: String,
+    },
+    SpiceSetDisplayTuning {
+        image_compression: RemoteDesktopSpiceCompression,
+        video_codec: RemoteDesktopSpiceVideoCodec,
     },
     UpdateDisplayLayout {
         layout: RemoteDesktopMonitorLayout,
@@ -259,6 +307,8 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 endpoint,
                 transport_endpoint,
                 socks_proxy,
+                shared_folder,
+                shared_folder_writable,
                 password_available,
                 username_available,
                 size,
@@ -272,6 +322,8 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 .field("endpoint", endpoint)
                 .field("transport_endpoint", transport_endpoint)
                 .field("socks_proxy", socks_proxy)
+                .field("shares_folder", &shared_folder.is_some())
+                .field("shared_folder_writable", shared_folder_writable)
                 .field("password_available", password_available)
                 .field("username_available", username_available)
                 .field("size", size)
@@ -384,6 +436,15 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 .field("request_id", request_id)
                 .field("path", &format_args!("<redacted:{}>", path.chars().count()))
                 .finish(),
+            Self::VncUploadLocalFiles {
+                transfer_id,
+                local_paths,
+                ..
+            } => formatter
+                .debug_struct("VncUploadLocalFiles")
+                .field("transfer_id", transfer_id)
+                .field("file_count", &local_paths.len())
+                .finish_non_exhaustive(),
             Self::VncDownloadRemoteFiles {
                 transfer_id,
                 remote_paths,
@@ -403,6 +464,39 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
             Self::CancelClipboardTransfer { transfer_id } => formatter
                 .debug_struct("CancelClipboardTransfer")
                 .field("transfer_id", transfer_id)
+                .finish(),
+            Self::SpiceMountIso { path: _ } => formatter
+                .debug_struct("SpiceMountIso")
+                .field("path", &"<redacted path>")
+                .finish(),
+            Self::SpiceEjectIso => formatter.write_str("SpiceEjectIso"),
+            Self::SpiceSetUsbDeviceRedirected {
+                device_id,
+                redirected,
+            } => formatter
+                .debug_struct("SpiceSetUsbDeviceRedirected")
+                .field("device_id", device_id)
+                .field("redirected", redirected)
+                .finish(),
+            Self::SpiceUploadLocalFiles {
+                transfer_id,
+                local_paths,
+            } => formatter
+                .debug_struct("SpiceUploadLocalFiles")
+                .field("transfer_id", transfer_id)
+                .field("file_count", &local_paths.len())
+                .finish(),
+            Self::SpiceCancelFileTransfer { transfer_id } => formatter
+                .debug_struct("SpiceCancelFileTransfer")
+                .field("transfer_id", transfer_id)
+                .finish(),
+            Self::SpiceSetDisplayTuning {
+                image_compression,
+                video_codec,
+            } => formatter
+                .debug_struct("SpiceSetDisplayTuning")
+                .field("image_compression", image_compression)
+                .field("video_codec", video_codec)
                 .finish(),
             Self::UpdateDisplayLayout { layout } => formatter
                 .debug_struct("UpdateDisplayLayout")
@@ -439,6 +533,12 @@ pub enum RemoteDesktopHelperEvent {
     },
     ServerCertificate {
         certificate: RemoteDesktopServerCertificate,
+    },
+    /// Requests session credentials (such as a SPICE ticket) without impersonating
+    /// an interactive server-identity challenge; transport TLS verification remains
+    /// owned by the helper's configured CA / subject policy.
+    CredentialsRequired {
+        challenge_id: String,
     },
     Frame {
         frame: RemoteDesktopFrame,
@@ -502,6 +602,28 @@ pub enum RemoteDesktopHelperEvent {
         transfer_id: String,
         kind: RemoteDesktopFileTransferFailureKind,
     },
+    SpiceIsoStateChanged {
+        mounted_name: Option<String>,
+    },
+    SpiceUsbDevicesUpdated {
+        devices: Vec<RemoteDesktopSpiceUsbDevice>,
+    },
+    SpiceFileTransferProgress {
+        transfer_id: String,
+        file_name: String,
+        transferred_bytes: u64,
+        total_bytes: u64,
+        completed_files: u32,
+        total_files: u32,
+    },
+    SpiceFileTransferCompleted {
+        transfer_id: String,
+        file_count: u32,
+    },
+    SpiceFileTransferFailed {
+        transfer_id: String,
+        kind: RemoteDesktopFileTransferFailureKind,
+    },
     ConnectionFailure {
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -543,6 +665,10 @@ impl fmt::Debug for RemoteDesktopHelperEvent {
                 .field("issuer", &certificate.issuer)
                 .field("valid_from", &certificate.valid_from)
                 .field("valid_to", &certificate.valid_to)
+                .finish(),
+            Self::CredentialsRequired { challenge_id } => formatter
+                .debug_struct("CredentialsRequired")
+                .field("challenge_id", challenge_id)
                 .finish(),
             Self::Frame { frame } => formatter
                 .debug_struct("Frame")
@@ -663,6 +789,46 @@ impl fmt::Debug for RemoteDesktopHelperEvent {
                 .field("transfer_id", transfer_id)
                 .field("kind", kind)
                 .finish(),
+            Self::SpiceIsoStateChanged { mounted_name } => formatter
+                .debug_struct("SpiceIsoStateChanged")
+                .field("mounted", &mounted_name.is_some())
+                .finish(),
+            Self::SpiceUsbDevicesUpdated { devices } => formatter
+                .debug_struct("SpiceUsbDevicesUpdated")
+                .field("device_count", &devices.len())
+                .finish(),
+            Self::SpiceFileTransferProgress {
+                transfer_id,
+                file_name,
+                transferred_bytes,
+                total_bytes,
+                completed_files,
+                total_files,
+            } => formatter
+                .debug_struct("SpiceFileTransferProgress")
+                .field("transfer_id", transfer_id)
+                .field(
+                    "file_name",
+                    &format_args!("<redacted:{}>", file_name.chars().count()),
+                )
+                .field("transferred_bytes", transferred_bytes)
+                .field("total_bytes", total_bytes)
+                .field("completed_files", completed_files)
+                .field("total_files", total_files)
+                .finish(),
+            Self::SpiceFileTransferCompleted {
+                transfer_id,
+                file_count,
+            } => formatter
+                .debug_struct("SpiceFileTransferCompleted")
+                .field("transfer_id", transfer_id)
+                .field("file_count", file_count)
+                .finish(),
+            Self::SpiceFileTransferFailed { transfer_id, kind } => formatter
+                .debug_struct("SpiceFileTransferFailed")
+                .field("transfer_id", transfer_id)
+                .field("kind", kind)
+                .finish(),
             Self::ConnectionFailure { message, category } => formatter
                 .debug_struct("ConnectionFailure")
                 .field("message", message)
@@ -738,6 +904,8 @@ mod tests {
             protocol: RemoteDesktopProtocol::Rdp,
             endpoint: RemoteDesktopEndpoint::new("desktop.test", 3389),
             transport_endpoint: None,
+            shared_folder: None,
+            shared_folder_writable: false,
             socks_proxy: Some(crate::RemoteDesktopSocksProxy {
                 host: "proxy.test".into(),
                 port: 1080,

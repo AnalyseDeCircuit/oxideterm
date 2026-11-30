@@ -4482,7 +4482,7 @@ mod sorting_tests {
         ];
         local.active_local_session_count = 2;
         rows.push(local);
-        assert_eq!(active_connection_count(&rows), 10);
+        assert_eq!(active_connection_count(&rows), 11);
         for readiness in [
             ActiveSessionReadiness::Disconnected,
             ActiveSessionReadiness::Error,
@@ -4492,9 +4492,9 @@ mod sorting_tests {
             inactive.node_view.readiness = readiness;
             rows.push(inactive);
         }
-        assert_eq!(active_connection_count(&rows), 10);
+        assert_eq!(active_connection_count(&rows), 11);
         rows[0].node_view.readiness = ActiveSessionReadiness::Disconnected;
-        assert_eq!(active_connection_count(&rows), 9);
+        assert_eq!(active_connection_count(&rows), 10);
     }
 
     #[test]

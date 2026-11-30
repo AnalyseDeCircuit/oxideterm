@@ -50,6 +50,8 @@ impl RemoteDesktopFakeBackend {
                 endpoint,
                 transport_endpoint: _,
                 socks_proxy: _,
+                shared_folder: _,
+                shared_folder_writable: _,
                 size,
                 scale_factor: _,
                 read_only,
@@ -124,9 +126,16 @@ impl RemoteDesktopFakeBackend {
             | RemoteDesktopHelperRequest::ClipboardData { .. }
             | RemoteDesktopHelperRequest::ClipboardFiles { .. }
             | RemoteDesktopHelperRequest::VncListRemoteFiles { .. }
+            | RemoteDesktopHelperRequest::VncUploadLocalFiles { .. }
             | RemoteDesktopHelperRequest::VncDownloadRemoteFiles { .. }
             | RemoteDesktopHelperRequest::CancelVncFileTransfer { .. }
             | RemoteDesktopHelperRequest::CancelClipboardTransfer { .. }
+            | RemoteDesktopHelperRequest::SpiceMountIso { .. }
+            | RemoteDesktopHelperRequest::SpiceEjectIso
+            | RemoteDesktopHelperRequest::SpiceSetUsbDeviceRedirected { .. }
+            | RemoteDesktopHelperRequest::SpiceUploadLocalFiles { .. }
+            | RemoteDesktopHelperRequest::SpiceCancelFileTransfer { .. }
+            | RemoteDesktopHelperRequest::SpiceSetDisplayTuning { .. }
             | RemoteDesktopHelperRequest::UpdateDisplayLayout { .. }
             | RemoteDesktopHelperRequest::Authenticate { .. }
             | RemoteDesktopHelperRequest::SynchronizeLockKeys { .. }

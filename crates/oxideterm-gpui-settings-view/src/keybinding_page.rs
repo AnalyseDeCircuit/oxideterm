@@ -1052,25 +1052,10 @@ impl<S: KeybindingOwner> KeybindingPageView<'_, S> {
                     .into_any_element(),
                 description: None,
                 cancel_label: div()
-                    // Dialog action labels mirror browser select-none buttons.
-                    .child(self.render_display_text_with_role(
-                        KeybindingTextRole::NonSelectable,
-                        "settings-keybindings-reset-dialog",
-                        "cancel",
-                        self.i18n.t("common.actions.cancel"),
-                        self.tokens.ui.text,
-                        cx,
-                    ))
+                    .child(self.i18n.t("common.actions.cancel"))
                     .into_any_element(),
                 confirm_label: div()
-                    .child(self.render_display_text_with_role(
-                        KeybindingTextRole::NonSelectable,
-                        "settings-keybindings-reset-dialog",
-                        "confirm",
-                        self.i18n.t("settings_view.keybindings.reset_all"),
-                        self.tokens.ui.text,
-                        cx,
-                    ))
+                    .child(self.i18n.t("settings_view.keybindings.reset_all"))
                     .into_any_element(),
             },
             confirm.focused_action,

@@ -232,7 +232,13 @@ impl WorkspaceApp {
         let audit_context = remote_desktop_audit_context(profile);
         let mut connect_audit =
             desktop_connection_audit(audit_context.as_ref(), "desktop_connect", None);
-        let target_endpoint = profile.endpoint.clone();
+        let mut target_endpoint = profile.endpoint.clone();
+        if profile.protocol == RemoteDesktopProtocol::Spice
+            && profile.session_options.spice.proxy.trim().is_empty()
+            && let Some(tls_port) = profile.session_options.spice.tls_port.filter(|&p| p > 0)
+        {
+            target_endpoint.port = tls_port;
+        }
         let result = (|| {
             let Some(gateway) = self
                 .connection_store

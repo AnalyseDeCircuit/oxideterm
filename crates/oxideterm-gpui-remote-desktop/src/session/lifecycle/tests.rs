@@ -692,7 +692,7 @@ fn rdp_activation_announces_files_without_paste_and_does_not_echo_remote_files(
                 vec![local_path.clone()].into(),
             ))],
         });
-        session.update(cx, |session, cx| session.bind_file_clipboard(window, cx));
+        session.update(cx, |session, cx| session.bind_local_clipboard(window, cx));
         session
     });
     assert!(
@@ -707,7 +707,7 @@ fn rdp_activation_announces_files_without_paste_and_does_not_echo_remote_files(
         }
         _ => panic!("activation must advertise files without injecting a paste shortcut"),
     }
-    window.update(|_, cx| session.update(cx, |session, cx| session.sync_local_file_clipboard(cx)));
+    window.update(|_, cx| session.update(cx, |session, cx| session.sync_local_clipboard(cx)));
     assert!(
         rx.try_recv().is_err(),
         "the same file selection must not be announced twice"
@@ -733,7 +733,7 @@ fn rdp_activation_announces_files_without_paste_and_does_not_echo_remote_files(
                     .and_then(|item| remote_desktop_clipboard_paths_from_item(&item)),
                 Some(vec![remote_path])
             );
-            session.sync_local_file_clipboard(cx);
+            session.sync_local_clipboard(cx);
         })
     });
     assert!(
@@ -748,12 +748,57 @@ fn rdp_activation_announces_files_without_paste_and_does_not_echo_remote_files(
                     vec![PathBuf::from("/tmp/not-shared.txt")].into(),
                 ))],
             });
-            session.sync_local_file_clipboard(cx);
+            session.sync_local_clipboard(cx);
         })
     });
     assert!(
         rx.try_recv().is_err(),
         "disabled file sharing must block automatic announcements"
+    );
+
+    // Local text must still sync automatically even when file sharing is off.
+    window.update(|_, cx| {
+        session.update(cx, |session, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("hello from mac".into()));
+            session.sync_local_clipboard(cx);
+        })
+    });
+    match rx.try_recv().unwrap() {
+        RemoteDesktopHelperRequest::ClipboardText { text } => {
+            assert_eq!(text, "hello from mac");
+        }
+        _ => panic!("local text must be advertised via ClipboardText without injecting paste"),
+    }
+    window.update(|_, cx| session.update(cx, |session, cx| session.sync_local_clipboard(cx)));
+    assert!(
+        rx.try_recv().is_err(),
+        "the same local text must not be announced twice"
+    );
+
+    // Remote text written to the local clipboard must not echo back to RDP.
+    window.update(|window, cx| {
+        session.update(cx, |session, cx| {
+            session
+                .delivery_tx
+                .send(RemoteDesktopWorkerDelivery::Event {
+                    tab_id: session.tab_id,
+                    generation: session.worker_generation,
+                    event: RemoteDesktopHelperEvent::ClipboardText {
+                        text: "copied on windows".into(),
+                    },
+                })
+                .unwrap();
+            session.poll_deliveries(window, cx);
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some("copied on windows".to_string())
+            );
+            session.sync_local_clipboard(cx);
+        })
+    });
+    assert!(
+        rx.try_recv().is_err(),
+        "remote clipboard text must not be echoed back to RDP"
     );
 }
 
@@ -815,12 +860,23 @@ fn hidden_rdp_and_vnc_sessions_apply_control_deliveries(cx: &mut TestAppContext)
             }
             session.schedule_window_event(DesktopWindowDelivery::Mailbox(1), cx);
         });
+        cx.update(|cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("active-session-text".into()))
+        });
         cx.run_until_parked();
 
         assert_eq!(
             cx.read_from_clipboard().and_then(|item| item.text()),
-            Some(format!("hidden-{protocol:?}"))
+            Some("active-session-text".to_string()),
+            "hidden session must not overwrite the OS clipboard"
         );
+        assert!(matches!(
+            cx.read(|cx| session.read(cx).public_mcp_clipboard.as_ref().map(|entry| match entry {
+                RemoteDesktopPublicClipboard::Text(text) => Some(text.as_str().to_owned()),
+                _ => None,
+            })),
+            Some(Some(text)) if text == format!("hidden-{protocol:?}")
+        ));
         assert_eq!(
             events.try_recv().unwrap(),
             RemoteDesktopSessionEvent::ClipboardTransferFailed
@@ -877,12 +933,11 @@ fn hidden_rdp_and_vnc_sessions_apply_control_deliveries(cx: &mut TestAppContext)
             session.schedule_window_event(DesktopWindowDelivery::Mailbox(1), cx);
         });
         cx.run_until_parked();
-        let clipboard_item = cx.read_from_clipboard().unwrap();
-        assert!(matches!(
-            clipboard_item.entries().first(),
-            Some(ClipboardEntry::ExternalPaths(paths))
-                if paths.paths() == std::slice::from_ref(&clipboard_path)
-        ));
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("active-session-text".to_string()),
+            "hidden file completion must not overwrite the OS clipboard"
+        );
 
         session.update(cx, |session, cx| {
             session
@@ -901,11 +956,15 @@ fn hidden_rdp_and_vnc_sessions_apply_control_deliveries(cx: &mut TestAppContext)
             session.schedule_window_event(DesktopWindowDelivery::Mailbox(1), cx);
         });
         cx.run_until_parked();
-        assert!(matches!(
-            cx.read_from_clipboard()
-                .and_then(|item| item.entries.into_iter().next()),
-            Some(ClipboardEntry::Image(_))
-        ));
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("active-session-text".to_string()),
+            "hidden image delivery must not overwrite the OS clipboard"
+        );
+        assert!(cx.read(|cx| matches!(
+            session.read(cx).public_mcp_clipboard,
+            Some(RemoteDesktopPublicClipboard::Image { .. })
+        )));
     }
 }
 

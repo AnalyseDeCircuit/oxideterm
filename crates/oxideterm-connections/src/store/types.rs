@@ -82,8 +82,21 @@ pub enum SavedAuth {
 impl SavedAuth {
     pub(super) fn has_secret_draft(&self) -> bool {
         match self.conventional_fallback() {
-            Self::Password { plaintext_password, .. } => plaintext_password.is_some(),
-            Self::Key { plaintext_passphrase, .. } | Self::Certificate { plaintext_passphrase, .. } | Self::ManagedKey { plaintext_passphrase, .. } => plaintext_passphrase.is_some(),
+            Self::Password {
+                plaintext_password, ..
+            } => plaintext_password.is_some(),
+            Self::Key {
+                plaintext_passphrase,
+                ..
+            }
+            | Self::Certificate {
+                plaintext_passphrase,
+                ..
+            }
+            | Self::ManagedKey {
+                plaintext_passphrase,
+                ..
+            } => plaintext_passphrase.is_some(),
             _ => false,
         }
     }
@@ -356,7 +369,9 @@ impl SshAlgorithmPreferences {
             for algorithm in algorithms {
                 if algorithm.is_empty()
                     || algorithm.len() > MAX_SSH_ALGORITHM_NAME_BYTES
-                    || algorithm.bytes().any(|byte| byte == b',' || byte.is_ascii_whitespace())
+                    || algorithm
+                        .bytes()
+                        .any(|byte| byte == b',' || byte.is_ascii_whitespace())
                 {
                     bail!("Invalid SSH {category} algorithm name");
                 }
@@ -524,7 +539,6 @@ pub enum SavedUpstreamProxyAuth {
     },
 }
 
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedUpstreamProxyConfig {
@@ -546,7 +560,9 @@ pub enum SavedUpstreamProxyPolicy {
     #[default]
     UseGlobal,
     Direct,
-    Custom { proxy: SavedUpstreamProxyConfig },
+    Custom {
+        proxy: SavedUpstreamProxyConfig,
+    },
 }
 
 impl SavedUpstreamProxyPolicy {
@@ -554,7 +570,6 @@ impl SavedUpstreamProxyPolicy {
         matches!(self, Self::UseGlobal)
     }
 }
-
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SavedProxyCommand {
@@ -571,10 +586,7 @@ impl fmt::Debug for SavedProxyCommand {
             .field("keychain_id", &self.keychain_id)
             .field(
                 "plaintext_command",
-                &self
-                    .plaintext_command
-                    .as_ref()
-                    .map(|_| "[redacted secret]"),
+                &self.plaintext_command.as_ref().map(|_| "[redacted secret]"),
             )
             .finish()
     }
@@ -667,7 +679,10 @@ pub(crate) enum LegacyPrivilegeCredentialKind {
 impl LegacyPrivilegeCredentialKind {
     pub(crate) fn into_parts(self) -> (PrivilegePromptType, PrivilegeResponseMode) {
         match self {
-            Self::SudoPassword => (PrivilegePromptType::Sudo, PrivilegeResponseMode::PasswordOnly),
+            Self::SudoPassword => (
+                PrivilegePromptType::Sudo,
+                PrivilegeResponseMode::PasswordOnly,
+            ),
             Self::SuPassword => (PrivilegePromptType::Su, PrivilegeResponseMode::PasswordOnly),
             // Old two-stage credentials carried only prompt fragments, so
             // Custom preserves their original first-stage matching behavior.
@@ -850,7 +865,10 @@ pub struct SavedConnection {
     pub auth: SavedAuth,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_chain: Vec<SavedProxyHop>,
-    #[serde(default, skip_serializing_if = "SavedUpstreamProxyPolicy::is_use_global")]
+    #[serde(
+        default,
+        skip_serializing_if = "SavedUpstreamProxyPolicy::is_use_global"
+    )]
     pub upstream_proxy: SavedUpstreamProxyPolicy,
     /// Manual ProxyCommand text stays in the protected store; metadata keeps only its reference.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1535,8 +1553,13 @@ pub enum MoshIpFamily {
 pub enum MoshUdpPortSelection {
     #[default]
     Automatic,
-    Fixed { port: u16 },
-    Range { start: u16, end: u16 },
+    Fixed {
+        port: u16,
+    },
+    Range {
+        start: u16,
+        end: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -1688,7 +1711,10 @@ pub struct StandaloneSftpEndpoint {
     pub connect_timeout_seconds: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_chain: Vec<SavedProxyHop>,
-    #[serde(default, skip_serializing_if = "SavedUpstreamProxyPolicy::is_use_global")]
+    #[serde(
+        default,
+        skip_serializing_if = "SavedUpstreamProxyPolicy::is_use_global"
+    )]
     pub upstream_proxy: SavedUpstreamProxyPolicy,
     /// Manual ProxyCommand text stays in protected storage; metadata keeps only its reference.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1796,7 +1822,10 @@ pub struct StandaloneSftpProfile {
     pub connect_timeout_seconds: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proxy_chain: Vec<SavedProxyHop>,
-    #[serde(default, skip_serializing_if = "SavedUpstreamProxyPolicy::is_use_global")]
+    #[serde(
+        default,
+        skip_serializing_if = "SavedUpstreamProxyPolicy::is_use_global"
+    )]
     pub upstream_proxy: SavedUpstreamProxyPolicy,
     /// Manual ProxyCommand text stays in protected storage; metadata keeps only its reference.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2236,9 +2265,11 @@ impl MoshProfile {
             }
             MoshUdpPortSelection::Fixed { .. } | MoshUdpPortSelection::Range { .. } => {}
         }
-        if self.locale.as_deref().is_some_and(|locale| {
-            locale.trim().is_empty() || locale.contains(['\0', '\r', '\n'])
-        }) {
+        if self
+            .locale
+            .as_deref()
+            .is_some_and(|locale| locale.trim().is_empty() || locale.contains(['\0', '\r', '\n']))
+        {
             bail!("Mosh locale is invalid");
         }
         self.ssh_algorithms.validate()?;
@@ -2364,14 +2395,16 @@ impl RemoteDesktopProfile {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.protocol != RemoteDesktopProtocol::Rdp
-            && !matches!(self.upstream_proxy, SavedUpstreamProxyPolicy::Direct)
+        if !matches!(
+            self.protocol,
+            RemoteDesktopProtocol::Rdp | RemoteDesktopProtocol::Vnc
+        ) && !matches!(self.upstream_proxy, SavedUpstreamProxyPolicy::Direct)
         {
-            bail!("Upstream proxy is supported only for RDP profiles");
+            bail!("Upstream proxy is supported only for RDP and VNC profiles");
         }
         if let SavedUpstreamProxyPolicy::Custom { proxy } = &self.upstream_proxy {
             if proxy.protocol != SavedUpstreamProxyProtocol::Socks5 {
-                bail!("RDP supports SOCKS5 proxies only");
+                bail!("Remote desktop supports SOCKS5 proxies only");
             }
             non_empty(proxy.host.trim(), "Upstream proxy host")?;
             if proxy.port == 0 {
@@ -2485,17 +2518,11 @@ impl fmt::Debug for SavedConnectionRuntimeSecrets {
             )
             .field(
                 "upstream_proxy",
-                &self
-                    .upstream_proxy
-                    .as_ref()
-                    .map(|_| "[redacted secret]"),
+                &self.upstream_proxy.as_ref().map(|_| "[redacted secret]"),
             )
             .field(
                 "proxy_command",
-                &self
-                    .proxy_command
-                    .as_ref()
-                    .map(|_| "[redacted secret]"),
+                &self.proxy_command.as_ref().map(|_| "[redacted secret]"),
             )
             .finish()
     }

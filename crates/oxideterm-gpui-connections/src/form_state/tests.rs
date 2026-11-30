@@ -160,13 +160,16 @@ fn remote_desktop_edit_form_restores_options_without_loading_secret() {
         rdp: RemoteDesktopRdpOptions {
             network_profile: RemoteDesktopRdpNetworkProfile::Broadband,
             disable_graphics_pipeline: true,
+            ..Default::default()
         },
         vnc: RemoteDesktopVncOptions {
             security_policy: RemoteDesktopVncSecurityPolicy::AllowLegacy,
             session_mode: RemoteDesktopVncSessionMode::Exclusive,
             image_quality: RemoteDesktopVncImageQuality::BestQuality,
             compression: RemoteDesktopVncCompression::High,
+            ..Default::default()
         },
+        spice: Default::default(),
     };
     let now = Utc::now();
     let profile = RemoteDesktopProfile {
@@ -200,7 +203,7 @@ fn remote_desktop_edit_form_restores_options_without_loading_secret() {
             },
         },
         read_only: true,
-        session_options,
+        session_options: session_options.clone(),
         pre_connect_command: None,
         created_at: now,
         updated_at: now,
@@ -210,6 +213,7 @@ fn remote_desktop_edit_form_restores_options_without_loading_secret() {
     let form = form_from_remote_desktop_profile(&profile, "Ungrouped".to_string());
 
     assert_eq!(form.remote_desktop_profile_id.as_deref(), Some("remote-1"));
+    assert_eq!(form.rdp_domain, "EXAMPLE");
     assert_eq!(form.transport, NewConnectionTransport::Rdp);
     assert_eq!(form.name, "Lab desktop");
     assert_eq!(form.host, "rdp.example.com");

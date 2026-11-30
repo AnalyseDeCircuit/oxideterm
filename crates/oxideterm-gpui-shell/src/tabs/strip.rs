@@ -4,7 +4,6 @@ use gpui::{
     MouseMoveEvent, Pixels, Point, Rgba, ScrollEvent, Window, div, prelude::*, px, rgb, rgba, svg,
 };
 use oxideterm_gpui_ui::{
-    button::{IconButtonOptions, icon_button},
     icons::LucideIcon,
     motion::{MotionDuration, MotionPhase, lerp, phase_spring},
 };
@@ -18,7 +17,6 @@ pub enum ShellTabRequest {
     Reorder(TabId, usize),
     NewTab,
     ContextMenu(TabId, Point<Pixels>),
-    DoubleClick(TabId),
     Detach(TabDragState),
     ShowTitle(TabId, String, Point<Pixels>),
     HideTitle(TabId),
@@ -65,7 +63,6 @@ pub struct TabStripFrame {
     pub filler: Option<AnyElement>,
     pub quick_actions: Option<AnyElement>,
     pub quick_actions_width: f32,
-    pub new_tab_label: Option<String>,
 }
 type FrameSource = dyn Fn(&TabStripState, &Window, &mut App) -> Option<TabStripFrame>;
 type Dispatch = dyn Fn(ShellTabRequest, &mut Window, &mut App);
@@ -589,9 +586,6 @@ impl Render for MeasuredTabStrip {
                         }
                     });
                     select(ShellTabRequest::Select(tab_id), window, cx);
-                    if event.click_count == 2 {
-                        select(ShellTabRequest::DoubleClick(tab_id), window, cx)
-                    }
                     cx.stop_propagation()
                 })
                 .on_mouse_down(MouseButton::Right, move |event, window, cx| {
@@ -723,42 +717,11 @@ impl Render for MeasuredTabStrip {
             ));
         }
 
-        let trailing = frame.quick_actions_width
-            + if frame.new_tab_label.is_some() {
-                tokens.metrics.tabbar_height
-            } else {
-                0.
-            };
-        let new_tab = self.dispatch.clone();
-        let accessible_new_tab = new_tab.clone();
+        let trailing = frame.quick_actions_width;
         let bar = bar
             .child(self.pointer_capture(layout, tokens.metrics.tabbar_height, cx))
             .child(scroll_viewport.children(frame.filler))
             .child(self.scrollbar(&tokens, trailing, cx))
-            .when_some(frame.new_tab_label, |bar, label| {
-                bar.child(
-                    icon_button(
-                        &tokens,
-                        icon(
-                            LucideIcon::Plus,
-                            tokens.metrics.sidebar_action_icon_size,
-                            rgb(theme.text_muted),
-                        ),
-                        IconButtonOptions::compact(tokens.metrics.tabbar_height),
-                    )
-                    .id("workspace-new-tab")
-                    .flex_none()
-                    .role(gpui::Role::Button)
-                    .aria_label(label.clone())
-                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
-                        accessible_new_tab(ShellTabRequest::NewTab, window, cx)
-                    })
-                    .tooltip(move |_, cx| {
-                        oxideterm_gpui_ui::tooltip::tooltip_view(tokens, label.clone(), None, cx)
-                    })
-                    .on_click(move |_, window, cx| new_tab(ShellTabRequest::NewTab, window, cx)),
-                )
-            })
             .children(frame.quick_actions)
             .into_any_element();
         if frame.translucent {

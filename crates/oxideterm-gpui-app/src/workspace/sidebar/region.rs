@@ -46,12 +46,6 @@ impl WorkspaceApp {
     ) -> AnyElement {
         context_sidebar_frame_chrome(self.rails.right.width())
             .child(self.render_context_right_sidebar_region(cx))
-            .child(oxideterm_gpui_ui::surface::panel_edge_highlight(
-                &self.tokens,
-                self.workspace_sidebar_background(self.tokens.ui.shell_bg())
-                    .a,
-                0.0,
-            ))
             .into_any_element()
     }
 

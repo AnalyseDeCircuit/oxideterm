@@ -2495,7 +2495,7 @@ impl WorkspaceApp {
                         .child(label),
                 )
             })
-            .child(self.render_native_plugin_manager_text_input(input, placeholder, cx))
+            .child(self.render_native_plugin_manager_text_input(input, placeholder, None, cx))
             .into_any_element()
     }
 
@@ -2511,20 +2511,24 @@ impl WorkspaceApp {
             .relative()
             .min_w(px(0.0))
             .max_w_full()
+            .child(self.render_native_plugin_manager_text_input(input, placeholder, Some(36.0), cx))
             .child(
                 div()
                     .absolute()
                     .left(px(12.0))
-                    .top(px(10.0))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
                     .child(Self::render_lucide_icon(icon, 16.0, rgb(theme.text_muted))),
             )
-            .child(self.render_native_plugin_manager_text_input(input, placeholder, cx))
     }
 
     fn render_native_plugin_manager_text_input(
         &self,
         input: SettingsInput,
         placeholder: String,
+        leading_padding: Option<f32>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let focused = self.focused_settings_input == Some(input);
@@ -2554,7 +2558,8 @@ impl WorkspaceApp {
                 TextInputContentAlign::Start,
             )
             .w_full()
-            .min_w(px(0.0)),
+            .min_w(px(0.0))
+            .when_some(leading_padding, |input, padding| input.pl(px(padding))),
             move |this, cx| {
                 let current = this.current_settings_input_value(input, cx);
                 this.focus_settings_input(input, current, cx);

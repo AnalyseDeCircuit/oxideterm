@@ -82,6 +82,7 @@ pub struct RemoteDesktopViewState {
     cursor_image: Option<Arc<RenderImage>>,
     retired_images: Vec<Arc<RenderImage>>,
     retired_textures: Vec<Arc<DynamicTexture>>,
+    recycled_frame_buffers: Vec<Vec<u8>>,
     read_only: bool,
     pending_resize: Option<RemoteDesktopSize>,
     negotiated_capabilities: Option<NegotiatedCapabilities>,
@@ -115,7 +116,7 @@ impl PartialEq for RemoteDesktopViewState {
 struct CachedRemoteDesktopFrameImage {
     size: RemoteDesktopSize,
     generation: u64,
-    bytes: Arc<Mutex<Vec<u8>>>,
+    bytes: Arc<Mutex<Arc<Vec<u8>>>>,
     texture: Arc<DynamicTexture>,
     next_texture_update_sequence: u64,
     pending_texture_updates: Arc<Mutex<Vec<RemoteDesktopTextureUpdate>>>,
@@ -145,6 +146,7 @@ pub struct RemoteDesktopFrameApplyStats {
     pub dirty_frame_pixels: u64,
     pub dirty_tiles_refreshed: usize,
     pub frame_tiles_created: usize,
+    pub frame_tiles_reused: usize,
     pub pending_texture_updates: usize,
     pub pending_texture_upload_bytes: usize,
 }
@@ -154,7 +156,7 @@ pub(crate) struct RemoteDesktopFrameSurface {
     pub(crate) size: RemoteDesktopSize,
     pub(crate) generation: u64,
     pub(crate) texture: Arc<DynamicTexture>,
-    backing_bytes: Arc<Mutex<Vec<u8>>>,
+    backing_bytes: Arc<Mutex<Arc<Vec<u8>>>>,
     pub(crate) pending_texture_updates: Arc<Mutex<Vec<RemoteDesktopTextureUpdate>>>,
     prepared_texture_uploads: Arc<Mutex<Vec<RemoteDesktopTextureUpload>>>,
     renderer_upload_state: Arc<Mutex<RemoteDesktopRendererUploadState>>,
@@ -175,8 +177,16 @@ pub(crate) struct RemoteDesktopTextureUpdate {
 pub(crate) struct RemoteDesktopTextureUpload {
     pub(crate) sequence_ids: Vec<u64>,
     pub(crate) rect: RemoteDesktopRect,
-    pub(crate) bytes: Arc<[u8]>,
+    pub(crate) bytes: Arc<Vec<u8>>,
     renderer_resource_generation: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FullFrameApplyOutcome {
+    IgnoredStale,
+    Created,
+    Reused,
+    Corrupted,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -227,16 +237,12 @@ impl RemoteDesktopFrameSurface {
                 .iter()
                 .flat_map(|update| update.sequence_ids.iter().copied())
                 .collect();
-            return copy_bgra_rect_from_backing(&backing_bytes, self.size, rect)
-                .map(|bytes| {
-                    vec![RemoteDesktopTextureUpload {
-                        sequence_ids,
-                        rect,
-                        bytes: Arc::from(bytes),
-                        renderer_resource_generation: Some(renderer_resource_generation),
-                    }]
-                })
-                .unwrap_or_default();
+            return vec![RemoteDesktopTextureUpload {
+                sequence_ids,
+                rect,
+                bytes: Arc::clone(&backing_bytes),
+                renderer_resource_generation: Some(renderer_resource_generation),
+            }];
         }
         self.prepared_texture_uploads
             .lock()
@@ -311,39 +317,97 @@ impl fmt::Debug for CachedRemoteDesktopFrameImage {
 }
 
 impl CachedRemoteDesktopFrameImage {
-    fn from_frame(frame: &RemoteDesktopFrame, generation: u64) -> Option<Self> {
+    fn from_frame(frame: RemoteDesktopFrame, generation: u64) -> Option<Self> {
         if !frame.is_complete() {
             return None;
         }
 
-        let mut bytes = frame.bytes.clone();
-        convert_framebuffer_bytes_to_gpui_bgra(&mut bytes, frame.format);
+        let RemoteDesktopFrame {
+            size: frame_size,
+            format,
+            mut bytes,
+            ..
+        } = frame;
+        convert_framebuffer_bytes_to_gpui_bgra(&mut bytes, format);
+        let shared_bytes = Arc::new(bytes);
         let texture = Arc::new(DynamicTexture::new(size(
-            DevicePixels(i32::try_from(frame.size.width).ok()?),
-            DevicePixels(i32::try_from(frame.size.height).ok()?),
+            DevicePixels(i32::try_from(frame_size.width).ok()?),
+            DevicePixels(i32::try_from(frame_size.height).ok()?),
         )));
+        let full_rect = RemoteDesktopRect::new(0, 0, frame_size.width, frame_size.height);
         let pending_texture_updates = Arc::new(Mutex::new(vec![RemoteDesktopTextureUpdate {
             sequence_ids: vec![0],
-            rect: RemoteDesktopRect::new(0, 0, frame.size.width, frame.size.height),
+            rect: full_rect,
         }]));
         let prepared_texture_uploads = Arc::new(Mutex::new(vec![RemoteDesktopTextureUpload {
             sequence_ids: vec![0],
-            rect: RemoteDesktopRect::new(0, 0, frame.size.width, frame.size.height),
-            bytes: Arc::from(bytes.clone()),
+            rect: full_rect,
+            bytes: Arc::clone(&shared_bytes),
             renderer_resource_generation: None,
         }]));
         let renderer_upload_state =
             Arc::new(Mutex::new(RemoteDesktopRendererUploadState::default()));
         Some(Self {
-            size: frame.size,
+            size: frame_size,
             generation,
-            bytes: Arc::new(Mutex::new(bytes)),
+            bytes: Arc::new(Mutex::new(shared_bytes)),
             texture,
             next_texture_update_sequence: 1,
             pending_texture_updates,
             prepared_texture_uploads,
             renderer_upload_state,
         })
+    }
+
+    /// Replaces the complete framebuffer in place while keeping the existing
+    /// GPU `DynamicTexture` alive when consecutive full frames have the same
+    /// resolution. Returns the displaced backing buffer when no paint upload
+    /// still references it so the caller can recycle it.
+    fn replace_frame(
+        &mut self,
+        frame: RemoteDesktopFrame,
+        generation: u64,
+    ) -> Result<Option<Vec<u8>>, ()> {
+        if frame.size != self.size || !frame.is_complete() {
+            return Err(());
+        }
+
+        let RemoteDesktopFrame {
+            format, mut bytes, ..
+        } = frame;
+        convert_framebuffer_bytes_to_gpui_bgra(&mut bytes, format);
+        let shared_bytes = Arc::new(bytes);
+        let full_rect = RemoteDesktopRect::new(0, 0, self.size.width, self.size.height);
+        let sequence_id = self.next_texture_update_sequence;
+        self.next_texture_update_sequence = self.next_texture_update_sequence.saturating_add(1);
+
+        // Preserve the same lock order as `pending_texture_uploads`:
+        // backing_bytes -> pending_texture_updates -> prepared_texture_uploads.
+        let displaced = {
+            let Ok(mut backing_bytes) = self.bytes.lock() else {
+                return Err(());
+            };
+            let Ok(mut pending_updates) = self.pending_texture_updates.lock() else {
+                return Err(());
+            };
+            let Ok(mut prepared_uploads) = self.prepared_texture_uploads.lock() else {
+                return Err(());
+            };
+            let old_backing = std::mem::replace(&mut *backing_bytes, Arc::clone(&shared_bytes));
+            *pending_updates = vec![RemoteDesktopTextureUpdate {
+                sequence_ids: vec![sequence_id],
+                rect: full_rect,
+            }];
+            *prepared_uploads = vec![RemoteDesktopTextureUpload {
+                sequence_ids: vec![sequence_id],
+                rect: full_rect,
+                bytes: shared_bytes,
+                renderer_resource_generation: None,
+            }];
+            old_backing
+        };
+        self.generation = generation;
+        Ok(Arc::try_unwrap(displaced).ok())
     }
 
     fn apply_update(&mut self, update: &RemoteDesktopFrameUpdate) -> bool {
@@ -367,7 +431,11 @@ impl CachedRemoteDesktopFrameImage {
             let Ok(mut bytes) = self.bytes.lock() else {
                 return None;
             };
-            if !copy_update_to_bgra_backing(&mut bytes, self.size.width, update) {
+            if !copy_update_to_bgra_backing(
+                Arc::make_mut(&mut *bytes).as_mut_slice(),
+                self.size.width,
+                update,
+            ) {
                 return None;
             }
         }
@@ -406,13 +474,20 @@ impl CachedRemoteDesktopFrameImage {
         let uploads = upload_updates
             .iter()
             .filter_map(|update| {
-                copy_bgra_rect_from_backing(&backing_bytes, self.size, update.rect).map(|bytes| {
-                    RemoteDesktopTextureUpload {
-                        sequence_ids: update.sequence_ids.clone(),
-                        rect: update.rect,
-                        bytes: Arc::from(bytes),
-                        renderer_resource_generation: None,
-                    }
+                let bytes = if is_full_frame_rect(self.size, update.rect) {
+                    Arc::clone(&backing_bytes)
+                } else {
+                    Arc::new(copy_bgra_rect_from_backing(
+                        &backing_bytes,
+                        self.size,
+                        update.rect,
+                    )?)
+                };
+                Some(RemoteDesktopTextureUpload {
+                    sequence_ids: update.sequence_ids.clone(),
+                    rect: update.rect,
+                    bytes,
+                    renderer_resource_generation: None,
                 })
             })
             .collect();
@@ -453,6 +528,7 @@ impl RemoteDesktopViewState {
             cursor_image: None,
             retired_images: Vec::new(),
             retired_textures: Vec::new(),
+            recycled_frame_buffers: Vec::new(),
             read_only: false,
             pending_resize: None,
             negotiated_capabilities: None,
@@ -511,30 +587,7 @@ impl RemoteDesktopViewState {
                 self.awaiting_graphics_epoch = Some(graphics_epoch);
             }
             RemoteDesktopHelperEvent::Frame { frame } => {
-                if self.frame_epoch_is_stale(frame.graphics_epoch) {
-                    return;
-                }
-                self.active_graphics_epoch = Some(frame.graphics_epoch);
-                self.awaiting_graphics_epoch = None;
-                self.status = RemoteDesktopSessionStatus::Connected;
-                self.size = Some(frame.size);
-                self.retire_frame_image();
-                let generation = self.advance_texture_generation();
-                self.frame_image = CachedRemoteDesktopFrameImage::from_frame(&frame, generation);
-                self.corrupted_frame =
-                    self.frame_image
-                        .is_none()
-                        .then(|| CorruptedRemoteDesktopFrame {
-                            size: frame.size,
-                            format: frame.format,
-                            byte_len: frame.bytes.len(),
-                        });
-                self.message = None;
-                self.error_category = None;
-                self.pending_resize = None;
-                if self.frame_image.is_some() {
-                    self.advance_frame_generation();
-                }
+                let _ = self.apply_full_frame(frame);
             }
             RemoteDesktopHelperEvent::FrameUpdate { update } => {
                 if self.is_current_graphics_epoch(update.graphics_epoch)
@@ -550,12 +603,12 @@ impl RemoteDesktopViewState {
                     self.pending_resize = None;
                     self.advance_frame_generation();
                 } else if self.can_accept_full_update(update.graphics_epoch)
-                    && let Some(frame) = frame_from_full_update(&update)
+                    && let Some(frame) = update.into_full_frame()
                 {
                     // Full-frame updates carry a complete backing buffer. Use
                     // them to recover if the previous base frame was missing or
                     // belonged to an earlier desktop activation.
-                    self.apply_event(RemoteDesktopHelperEvent::Frame { frame });
+                    let _ = self.apply_full_frame(frame);
                 }
             }
             RemoteDesktopHelperEvent::FrameUpdateBatch { batch } => {
@@ -632,7 +685,13 @@ impl RemoteDesktopViewState {
             | RemoteDesktopHelperEvent::VncFileTransferProgress { .. }
             | RemoteDesktopHelperEvent::VncFileTransferCompleted { .. }
             | RemoteDesktopHelperEvent::VncFileTransferFailed { .. }
-            | RemoteDesktopHelperEvent::ServerCertificate { .. } => {
+            | RemoteDesktopHelperEvent::SpiceIsoStateChanged { .. }
+            | RemoteDesktopHelperEvent::SpiceUsbDevicesUpdated { .. }
+            | RemoteDesktopHelperEvent::SpiceFileTransferProgress { .. }
+            | RemoteDesktopHelperEvent::SpiceFileTransferCompleted { .. }
+            | RemoteDesktopHelperEvent::SpiceFileTransferFailed { .. }
+            | RemoteDesktopHelperEvent::ServerCertificate { .. }
+            | RemoteDesktopHelperEvent::CredentialsRequired { .. } => {
                 // Clipboard changes are handled by the app surface that owns
                 // focus, clipboard, certificate prompts, and pointer capture.
             }
@@ -650,24 +709,22 @@ impl RemoteDesktopViewState {
             match event {
                 RemoteDesktopHelperEvent::Frame { frame } => {
                     record_frame_trace(&mut stats, frame.trace_id);
-                    let texture_generation = self.texture_generation;
-                    self.apply_event(RemoteDesktopHelperEvent::Frame { frame });
-                    if self.texture_generation == texture_generation {
-                        continue;
-                    }
-                    stats.full_frames += 1;
-                    if self.frame_image.is_some() {
-                        stats.frame_tiles_created += 1;
-                        if let Some(frame_image) = self.frame_image.as_ref()
-                            && let Ok(updates) = frame_image.pending_texture_updates.lock()
-                        {
-                            let pending = pending_texture_stats(&updates);
-                            stats.pending_texture_updates = pending.pending_texture_updates;
-                            stats.pending_texture_upload_bytes =
-                                pending.pending_texture_upload_bytes;
+                    match self.apply_full_frame(frame) {
+                        FullFrameApplyOutcome::IgnoredStale => continue,
+                        FullFrameApplyOutcome::Created => {
+                            stats.full_frames += 1;
+                            stats.frame_tiles_created += 1;
+                            self.record_pending_texture_stats(&mut stats);
                         }
-                    } else {
-                        stats.corrupted_frames += 1;
+                        FullFrameApplyOutcome::Reused => {
+                            stats.full_frames += 1;
+                            stats.frame_tiles_reused += 1;
+                            self.record_pending_texture_stats(&mut stats);
+                        }
+                        FullFrameApplyOutcome::Corrupted => {
+                            stats.full_frames += 1;
+                            stats.corrupted_frames += 1;
+                        }
                     }
                 }
                 RemoteDesktopHelperEvent::FrameUpdate { update } => {
@@ -724,26 +781,103 @@ impl RemoteDesktopViewState {
             self.pending_resize = None;
             self.advance_frame_generation();
         } else if self.can_accept_full_update(update.graphics_epoch)
-            && let Some(frame) = frame_from_full_update(&update)
+            && let Some(frame) = update.into_full_frame()
         {
             stats.full_update_recoveries += 1;
             record_frame_trace(stats, frame.trace_id);
-            self.apply_event(RemoteDesktopHelperEvent::Frame { frame });
-            stats.full_frames += 1;
-            if self.frame_image.is_some() {
-                stats.frame_tiles_created += 1;
-                if let Some(frame_image) = self.frame_image.as_ref()
-                    && let Ok(updates) = frame_image.pending_texture_updates.lock()
-                {
-                    let pending = pending_texture_stats(&updates);
-                    stats.pending_texture_updates = pending.pending_texture_updates;
-                    stats.pending_texture_upload_bytes = pending.pending_texture_upload_bytes;
+            match self.apply_full_frame(frame) {
+                FullFrameApplyOutcome::IgnoredStale => {}
+                FullFrameApplyOutcome::Created => {
+                    stats.full_frames += 1;
+                    stats.frame_tiles_created += 1;
+                    self.record_pending_texture_stats(stats);
                 }
-            } else {
-                stats.corrupted_frames += 1;
+                FullFrameApplyOutcome::Reused => {
+                    stats.full_frames += 1;
+                    stats.frame_tiles_reused += 1;
+                    self.record_pending_texture_stats(stats);
+                }
+                FullFrameApplyOutcome::Corrupted => {
+                    stats.full_frames += 1;
+                    stats.corrupted_frames += 1;
+                }
             }
         } else {
             stats.dirty_updates_rejected += 1;
+        }
+    }
+
+    fn apply_full_frame(&mut self, frame: RemoteDesktopFrame) -> FullFrameApplyOutcome {
+        if self.frame_epoch_is_stale(frame.graphics_epoch) {
+            return FullFrameApplyOutcome::IgnoredStale;
+        }
+        self.active_graphics_epoch = Some(frame.graphics_epoch);
+        self.awaiting_graphics_epoch = None;
+        self.status = RemoteDesktopSessionStatus::Connected;
+        self.size = Some(frame.size);
+        self.message = None;
+        self.error_category = None;
+        self.pending_resize = None;
+
+        if !frame.is_complete() {
+            self.retire_frame_image();
+            let _ = self.advance_texture_generation();
+            self.corrupted_frame = Some(CorruptedRemoteDesktopFrame {
+                size: frame.size,
+                format: frame.format,
+                byte_len: frame.bytes.len(),
+            });
+            return FullFrameApplyOutcome::Corrupted;
+        }
+
+        let generation = self.advance_texture_generation();
+        if let Some(existing) = self.frame_image.as_mut()
+            && existing.size == frame.size
+        {
+            return match existing.replace_frame(frame, generation) {
+                Ok(displaced) => {
+                    if let Some(buffer) = displaced {
+                        // Keep at most one warm full-frame buffer to hand back to the reader thread.
+                        self.recycled_frame_buffers.clear();
+                        self.recycled_frame_buffers.push(buffer);
+                    }
+                    self.corrupted_frame = None;
+                    self.advance_frame_generation();
+                    FullFrameApplyOutcome::Reused
+                }
+                Err(()) => FullFrameApplyOutcome::Corrupted,
+            };
+        }
+
+        // Different resolution (or first frame): allocate a matching DynamicTexture.
+        self.retire_frame_image();
+        let frame_size = frame.size;
+        let frame_format = frame.format;
+        let frame_byte_len = frame.bytes.len();
+        self.frame_image = CachedRemoteDesktopFrameImage::from_frame(frame, generation);
+        self.corrupted_frame = self
+            .frame_image
+            .is_none()
+            .then_some(CorruptedRemoteDesktopFrame {
+                size: frame_size,
+                format: frame_format,
+                byte_len: frame_byte_len,
+            });
+        if self.frame_image.is_some() {
+            self.advance_frame_generation();
+            FullFrameApplyOutcome::Created
+        } else {
+            FullFrameApplyOutcome::Corrupted
+        }
+    }
+
+    fn record_pending_texture_stats(&self, stats: &mut RemoteDesktopFrameApplyStats) {
+        if let Some(frame_image) = self.frame_image.as_ref()
+            && let Ok(updates) = frame_image.pending_texture_updates.lock()
+        {
+            let pending = pending_texture_stats(&updates);
+            stats.pending_texture_updates = pending.pending_texture_updates;
+            stats.pending_texture_upload_bytes = pending.pending_texture_upload_bytes;
         }
     }
 
@@ -810,7 +944,7 @@ impl RemoteDesktopViewState {
     pub fn frame_snapshot(&self) -> Option<RemoteDesktopFrameSnapshot> {
         let frame = self.frame_image.as_ref()?;
         let graphics_epoch = self.active_graphics_epoch?;
-        let bgra_bytes = frame.bytes.lock().ok()?.clone();
+        let bgra_bytes = (**frame.bytes.lock().ok()?).clone();
         Some(RemoteDesktopFrameSnapshot {
             size: frame.size,
             graphics_epoch,
@@ -837,6 +971,10 @@ impl RemoteDesktopViewState {
 
     pub fn take_retired_textures(&mut self) -> Vec<Arc<DynamicTexture>> {
         std::mem::take(&mut self.retired_textures)
+    }
+
+    pub fn take_recycled_frame_buffers(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.recycled_frame_buffers)
     }
 
     pub fn take_all_images(&mut self) -> Vec<Arc<RenderImage>> {
@@ -904,25 +1042,6 @@ fn render_image_for_cursor_shape(shape: &RemoteDesktopCursorShape) -> Option<Arc
     }
     let buffer = RgbaImage::from_raw(shape.size.width, shape.size.height, bytes)?;
     Some(Arc::new(RenderImage::new(vec![ImageFrame::new(buffer)])))
-}
-
-fn frame_from_full_update(update: &RemoteDesktopFrameUpdate) -> Option<RemoteDesktopFrame> {
-    if update.compression != RemoteDesktopFrameCompression::None
-        || !update.is_complete()
-        || update.rect.x != 0
-        || update.rect.y != 0
-        || update.rect.width != update.size.width
-        || update.rect.height != update.size.height
-    {
-        return None;
-    }
-
-    let frame = RemoteDesktopFrame::new(update.size, update.format, update.bytes.clone())
-        .with_graphics_epoch(update.graphics_epoch);
-    Some(match update.trace_id {
-        Some(trace_id) => frame.with_trace_id(trace_id),
-        None => frame,
-    })
 }
 
 fn pending_texture_stats(
@@ -1112,20 +1231,43 @@ fn record_frame_trace(stats: &mut RemoteDesktopFrameApplyStats, trace_id: Option
     stats.last_trace_id = Some(trace_id);
 }
 
+#[inline]
+fn swap_rgba_to_bgra_u128_le(word: u128) -> u128 {
+    // In little-endian lanes [R, G, B, A], keep G+A and swap R (bits 0..8) with B (bits 16..24).
+    const GA_MASK: u128 = 0xff00_ff00_ff00_ff00_ff00_ff00_ff00_ff00;
+    const B_MASK: u128 = 0x00ff_0000_00ff_0000_00ff_0000_00ff_0000;
+    const R_MASK: u128 = 0x0000_00ff_0000_00ff_0000_00ff_0000_00ff;
+    (word & GA_MASK) | ((word & B_MASK) >> 16) | ((word & R_MASK) << 16)
+}
+
+const BGRA_OPAQUE_ALPHA_U128_LE: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
+
 fn convert_framebuffer_bytes_to_gpui_bgra(bytes: &mut [u8], format: RemoteDesktopFrameFormat) {
     match format {
         RemoteDesktopFrameFormat::Rgba8 => {
-            // GPUI's RenderImage cache expects BGRA bytes, while the helper
+            // GPUI's texture upload expects BGRA bytes, while the helper
             // protocol keeps RGBA explicit for engines that already produce it.
-            for pixel in bytes.chunks_exact_mut(4) {
+            let (chunks, remainder) = bytes.as_chunks_mut::<16>();
+            for chunk in chunks {
+                let swapped = swap_rgba_to_bgra_u128_le(u128::from_le_bytes(*chunk));
+                *chunk = swapped.to_le_bytes();
+            }
+            for pixel in remainder.chunks_exact_mut(4) {
                 pixel.swap(0, 2);
             }
         }
         RemoteDesktopFrameFormat::Bgra8 => {
-            // Some desktop buffers use the fourth byte
-            // as unused padding rather than alpha. Remote desktop framebuffers
-            // are opaque, so make that explicit before uploading to GPUI.
-            for pixel in bytes.chunks_exact_mut(4) {
+            // Some desktop buffers use the fourth byte as unused padding rather
+            // than alpha. Remote desktop framebuffers are opaque, so force
+            // alpha = 0xff while avoiding writes when pixels are already opaque.
+            let (chunks, remainder) = bytes.as_chunks_mut::<16>();
+            for chunk in chunks {
+                let word = u128::from_le_bytes(*chunk);
+                if (word & BGRA_OPAQUE_ALPHA_U128_LE) != BGRA_OPAQUE_ALPHA_U128_LE {
+                    *chunk = (word | BGRA_OPAQUE_ALPHA_U128_LE).to_le_bytes();
+                }
+            }
+            for pixel in remainder.chunks_exact_mut(4) {
                 pixel[3] = 0xff;
             }
         }
@@ -1223,7 +1365,12 @@ fn copy_bgra_rect_from_backing(
 fn copy_update_row_to_bgra(dst_row: &mut [u8], src_row: &[u8], format: RemoteDesktopFrameFormat) {
     match format {
         RemoteDesktopFrameFormat::Rgba8 => {
-            for (dst, src) in dst_row.chunks_exact_mut(4).zip(src_row.chunks_exact(4)) {
+            let (dst_chunks, dst_rem) = dst_row.as_chunks_mut::<16>();
+            let (src_chunks, src_rem) = src_row.as_chunks::<16>();
+            for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
+                *dst = swap_rgba_to_bgra_u128_le(u128::from_le_bytes(*src)).to_le_bytes();
+            }
+            for (dst, src) in dst_rem.chunks_exact_mut(4).zip(src_rem.chunks_exact(4)) {
                 dst[0] = src[2];
                 dst[1] = src[1];
                 dst[2] = src[0];
@@ -1231,7 +1378,12 @@ fn copy_update_row_to_bgra(dst_row: &mut [u8], src_row: &[u8], format: RemoteDes
             }
         }
         RemoteDesktopFrameFormat::Bgra8 => {
-            for (dst, src) in dst_row.chunks_exact_mut(4).zip(src_row.chunks_exact(4)) {
+            let (dst_chunks, dst_rem) = dst_row.as_chunks_mut::<16>();
+            let (src_chunks, src_rem) = src_row.as_chunks::<16>();
+            for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
+                *dst = (u128::from_le_bytes(*src) | BGRA_OPAQUE_ALPHA_U128_LE).to_le_bytes();
+            }
+            for (dst, src) in dst_rem.chunks_exact_mut(4).zip(src_rem.chunks_exact(4)) {
                 dst[0] = src[0];
                 dst[1] = src[1];
                 dst[2] = src[2];
@@ -1265,14 +1417,14 @@ mod tests {
     const TEST_RENDERER_RESOURCE_GENERATION: u64 = 7;
 
     fn frame_bgra_bytes(state: &RemoteDesktopViewState) -> Vec<u8> {
-        state
+        (**state
             .frame_image
             .as_ref()
             .expect("frame should be cached")
             .bytes
             .lock()
-            .expect("frame bytes should not be poisoned")
-            .clone()
+            .expect("frame bytes should not be poisoned"))
+        .clone()
     }
 
     fn frame_texture(state: &RemoteDesktopViewState) -> Arc<DynamicTexture> {
@@ -1747,7 +1899,7 @@ mod tests {
             let remaining = surface.pending_texture_uploads(renderer_generation);
             assert_eq!(remaining.len(), 1);
             assert_eq!(remaining[0].rect, RemoteDesktopRect::new(2, 0, 1, 1));
-            assert_eq!(remaining[0].bytes.as_ref(), [0x40, 0x50, 0x60, 0xff]);
+            assert_eq!(remaining[0].bytes.as_slice(), [0x40, 0x50, 0x60, 0xff]);
         }
     }
 
@@ -1772,7 +1924,7 @@ mod tests {
         let refresh = surface.pending_texture_uploads(11);
         assert_eq!(refresh.len(), 1);
         assert_eq!(refresh[0].rect, RemoteDesktopRect::new(0, 0, 2, 1));
-        assert_eq!(refresh[0].bytes.as_ref(), frame_bgra_bytes(&state));
+        assert_eq!(refresh[0].bytes.as_slice(), frame_bgra_bytes(&state));
         assert_eq!(refresh[0].renderer_resource_generation, Some(11));
 
         surface.acknowledge_texture_upload(&refresh[0]);
@@ -1847,7 +1999,7 @@ mod tests {
         assert_eq!(updates.len(), 1);
         assert_eq!(updates[0].rect, RemoteDesktopRect::new(0, 0, 2, 1));
         assert_eq!(
-            updates[0].bytes.as_ref(),
+            updates[0].bytes.as_slice(),
             [0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xff]
         );
     }
@@ -1891,7 +2043,7 @@ mod tests {
             RemoteDesktopRect::new(60, 0, 3, 1)
         );
         assert_eq!(
-            updates.last().unwrap().bytes.as_ref(),
+            updates.last().unwrap().bytes.as_slice(),
             [30, 30, 30, 0xff, 0, 0, 0, 0x00, 31, 31, 31, 0xff]
         );
     }
@@ -2160,5 +2312,90 @@ mod tests {
         assert_eq!(retired.len(), 1);
         assert!(Arc::ptr_eq(&retired[0], &second_image));
         assert!(state.cursor_image().is_none());
+    }
+
+    #[test]
+    fn same_resolution_full_frames_reuse_dynamic_texture_and_share_upload_buffer() {
+        let mut state = RemoteDesktopViewState::new("Server", RemoteDesktopProtocol::Rdp);
+        // 5 pixels exercises both the 16-byte (4-pixel) SWAR loop and the 4-byte tail.
+        let size = RemoteDesktopSize {
+            width: 5,
+            height: 1,
+        };
+        let first_rgba = vec![
+            0x01, 0x02, 0x03, 0xff, 0x11, 0x12, 0x13, 0xff, 0x21, 0x22, 0x23, 0xff, 0x31, 0x32,
+            0x33, 0xff, 0x41, 0x42, 0x43, 0xff,
+        ];
+        let first_stats = state.apply_frame_events([RemoteDesktopHelperEvent::Frame {
+            frame: RemoteDesktopFrame::new(size, RemoteDesktopFrameFormat::Rgba8, first_rgba),
+        }]);
+        assert_eq!(first_stats.frame_tiles_created, 1);
+        assert_eq!(first_stats.frame_tiles_reused, 0);
+        assert_eq!(
+            frame_bgra_bytes(&state),
+            vec![
+                0x03, 0x02, 0x01, 0xff, 0x13, 0x12, 0x11, 0xff, 0x23, 0x22, 0x21, 0xff, 0x33, 0x32,
+                0x31, 0xff, 0x43, 0x42, 0x41, 0xff,
+            ]
+        );
+        let initial_texture = frame_texture(&state);
+        assert!(state.take_retired_textures().is_empty());
+        // Acknowledge frame 1 so its backing Arc has strong count 1 and can be recycled.
+        let first_surface = state.frame_surface().expect("first surface should exist");
+        let first_uploads =
+            first_surface.pending_texture_uploads(TEST_RENDERER_RESOURCE_GENERATION);
+        let first_ptr = first_uploads[0].bytes.as_ptr();
+        first_surface.acknowledge_texture_uploads(&first_uploads);
+        drop(first_uploads);
+
+        // Second full frame at the same size reuses the GPU texture and shares the buffer.
+        let second_bgra = vec![
+            0x10, 0x20, 0x30, 0x00, 0x14, 0x24, 0x34, 0xff, 0x18, 0x28, 0x38, 0x00, 0x1c, 0x2c,
+            0x3c, 0xff, 0x50, 0x60, 0x70, 0x00,
+        ];
+        let second_stats = state.apply_frame_events([RemoteDesktopHelperEvent::Frame {
+            frame: RemoteDesktopFrame::new(size, RemoteDesktopFrameFormat::Bgra8, second_bgra),
+        }]);
+        assert_eq!(second_stats.full_frames, 1);
+        assert_eq!(second_stats.frame_tiles_created, 0);
+        assert_eq!(second_stats.frame_tiles_reused, 1);
+        assert!(Arc::ptr_eq(&initial_texture, &frame_texture(&state)));
+        assert!(state.take_retired_textures().is_empty());
+        let recycled = state.take_recycled_frame_buffers();
+        assert_eq!(recycled.len(), 1);
+        assert_eq!(recycled[0].as_ptr(), first_ptr);
+        assert_eq!(state.texture_generation(), 2);
+
+        let surface = state.frame_surface().expect("surface should exist");
+        let uploads = surface.pending_texture_uploads(TEST_RENDERER_RESOURCE_GENERATION);
+        assert_eq!(uploads.len(), 1);
+        let backing_arc = Arc::clone(&state.frame_image.as_ref().unwrap().bytes.lock().unwrap());
+        assert!(Arc::ptr_eq(&backing_arc, &uploads[0].bytes));
+        assert_eq!(
+            uploads[0].bytes.as_slice(),
+            &[
+                0x10, 0x20, 0x30, 0xff, 0x14, 0x24, 0x34, 0xff, 0x18, 0x28, 0x38, 0xff, 0x1c, 0x2c,
+                0x3c, 0xff, 0x50, 0x60, 0x70, 0xff,
+            ]
+        );
+
+        // Changing resolution retires the old texture and creates a matching replacement.
+        let resized = RemoteDesktopSize {
+            width: 2,
+            height: 1,
+        };
+        let resized_stats = state.apply_frame_events([RemoteDesktopHelperEvent::Frame {
+            frame: RemoteDesktopFrame::new(
+                resized,
+                RemoteDesktopFrameFormat::Bgra8,
+                vec![0xaa, 0xbb, 0xcc, 0xff, 0xdd, 0xee, 0xff, 0xff],
+            ),
+        }]);
+        assert_eq!(resized_stats.frame_tiles_created, 1);
+        assert_eq!(resized_stats.frame_tiles_reused, 0);
+        assert!(!Arc::ptr_eq(&initial_texture, &frame_texture(&state)));
+        let retired = state.take_retired_textures();
+        assert_eq!(retired.len(), 1);
+        assert!(Arc::ptr_eq(&retired[0], &initial_texture));
     }
 }

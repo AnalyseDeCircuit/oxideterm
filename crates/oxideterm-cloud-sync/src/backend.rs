@@ -1676,6 +1676,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn git_repository_requests_identify_the_client_with_user_agent() {
+        // GitHub's REST API answers requests without a User-Agent with 403
+        // before authentication is considered.
+        let executor = Arc::new(FakeHttpExecutor::new([response(
+            StatusCode::NOT_FOUND,
+            HeaderMap::new(),
+            Value::Null,
+        )]));
+        let backend = CloudSyncBackend::with_http_executor(executor.clone());
+        let config = CloudSyncSettings {
+            backend_type: BackendType::Git,
+            git_repository: "owner/repo".to_string(),
+            ..CloudSyncSettings::default()
+        };
+        let secrets = CloudSyncSecrets {
+            git_token: Some(Zeroizing::new("git-test-token".to_string())),
+            ..CloudSyncSecrets::default()
+        };
+
+        let metadata = backend
+            .fetch_remote_metadata(&config, &secrets)
+            .await
+            .unwrap();
+
+        assert!(!metadata.exists);
+        let requests = executor.requests();
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        assert_eq!(request.method, Method::GET);
+        assert!(
+            request
+                .url
+                .as_str()
+                .starts_with("https://api.github.com/repos/owner/repo/contents/")
+        );
+        assert_eq!(request.headers.get(USER_AGENT).unwrap(), "OxideTerm");
+    }
+
+    #[tokio::test]
     async fn cloud_request_retries_retry_after_response_without_network() {
         let mut retry_headers = HeaderMap::new();
         retry_headers.insert(RETRY_AFTER, HeaderValue::from_static("0"));

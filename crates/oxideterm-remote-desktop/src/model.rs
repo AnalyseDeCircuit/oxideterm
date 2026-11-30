@@ -43,8 +43,32 @@ pub enum RemoteDesktopVncCompression {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VncRoute {
+    #[default]
+    Direct,
+    Repeater,
+    Reverse,
+}
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VncDepth {
+    #[default]
+    Full,
+    Rgb565,
+    Rgb332,
+}
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopVncOptions {
+    #[serde(default)]
+    pub route: VncRoute,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub route_address: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repeater_id: String,
+    #[serde(default)]
+    pub depth: VncDepth,
     #[serde(default)]
     pub security_policy: RemoteDesktopVncSecurityPolicy,
     #[serde(default)]
@@ -117,9 +141,19 @@ pub struct NegotiatedCapabilities {
     #[serde(default)]
     pub vendor_file_upload: NegotiatedCapabilityStatus,
     #[serde(default)]
+    pub vendor_directory_upload: NegotiatedCapabilityStatus,
+    #[serde(default)]
     pub extended_key_events: NegotiatedCapabilityStatus,
     #[serde(default)]
     pub extended_mouse_buttons: NegotiatedCapabilityStatus,
+    #[serde(default)]
+    pub spice_webdav: NegotiatedCapabilityStatus,
+    #[serde(default)]
+    pub spice_usb_cdrom: NegotiatedCapabilityStatus,
+    #[serde(default)]
+    pub spice_usb_redirection: NegotiatedCapabilityStatus,
+    #[serde(default)]
+    pub spice_file_upload: NegotiatedCapabilityStatus,
     #[serde(default)]
     pub lock_key_sync: NegotiatedCapabilityStatus,
 }
@@ -218,9 +252,17 @@ pub enum RemoteDesktopRdpNetworkProfile {
 }
 
 /// RDP-specific controls persisted with a connection profile.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopRdpOptions {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub alternate_shell: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub work_dir: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub negotiate_kerberos: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub redirect_printer: bool,
     #[serde(default)]
     pub network_profile: RemoteDesktopRdpNetworkProfile,
     /// Disables the EGFX dynamic channel so the server falls back to bitmap updates.
@@ -228,7 +270,95 @@ pub struct RemoteDesktopRdpOptions {
     pub disable_graphics_pipeline: bool,
 }
 
+impl std::fmt::Debug for RemoteDesktopRdpOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A launch command can contain arguments that do not belong in diagnostics.
+        f.debug_struct("RemoteDesktopRdpOptions")
+            .field("has_start_program", &!self.alternate_shell.is_empty())
+            .field("has_work_dir", &!self.work_dir.is_empty())
+            .field("negotiate_kerberos", &self.negotiate_kerberos)
+            .field("redirect_printer", &self.redirect_printer)
+            .field("network_profile", &self.network_profile)
+            .field("disable_graphics_pipeline", &self.disable_graphics_pipeline)
+            .finish()
+    }
+}
+
+/// Preferred SPICE image compression algorithm.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RemoteDesktopSpiceCompression {
+    #[default]
+    Auto,
+    Off,
+    Glz,
+    Lz,
+    Quic,
+    Lz4,
+}
+
+/// Preferred SPICE video streaming codec.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RemoteDesktopSpiceVideoCodec {
+    #[default]
+    Auto,
+    Mjpeg,
+    Vp8,
+    H264,
+    Vp9,
+}
+
+/// SPICE-specific connection and runtime preferences persisted with a profile.
+#[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDesktopSpiceOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub host_subject: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ca_cert_pem: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tls_ciphers: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub proxy: String,
+    #[serde(default)]
+    pub image_compression: RemoteDesktopSpiceCompression,
+    #[serde(default)]
+    pub video_codec: RemoteDesktopSpiceVideoCodec,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disable_wallpaper: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disable_font_smooth: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disable_animation: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub usb_redirection: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smartcard: bool,
+}
+
+impl std::fmt::Debug for RemoteDesktopSpiceOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteDesktopSpiceOptions")
+            .field("tls_port", &self.tls_port)
+            .field("has_host_subject", &!self.host_subject.is_empty())
+            .field("has_ca_cert", &!self.ca_cert_pem.is_empty())
+            .field("has_tls_ciphers", &!self.tls_ciphers.is_empty())
+            .field("has_proxy", &!self.proxy.is_empty())
+            .field("image_compression", &self.image_compression)
+            .field("video_codec", &self.video_codec)
+            .field("disable_wallpaper", &self.disable_wallpaper)
+            .field("disable_font_smooth", &self.disable_font_smooth)
+            .field("disable_animation", &self.disable_animation)
+            .field("usb_redirection", &self.usb_redirection)
+            .field("smartcard", &self.smartcard)
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopSessionOptions {
     #[serde(default)]
@@ -241,6 +371,8 @@ pub struct RemoteDesktopSessionOptions {
     pub rdp: RemoteDesktopRdpOptions,
     #[serde(default)]
     pub vnc: RemoteDesktopVncOptions,
+    #[serde(default)]
+    pub spice: RemoteDesktopSpiceOptions,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -421,6 +553,12 @@ pub struct RemoteDesktopConnectionProfile {
     /// Runtime-only proxy credentials belong to the session, never to profile exports.
     #[serde(skip)]
     pub socks_proxy: Option<std::sync::Arc<RemoteDesktopSocksProxy>>,
+    /// Local picker grant for this tab; a restored or imported profile must never grant access.
+    #[serde(skip)]
+    pub shared_folder: Option<std::path::PathBuf>,
+    /// Explicit per-session write grant for `shared_folder`; defaults to read-only.
+    #[serde(skip)]
+    pub shared_folder_writable: bool,
     pub username: Option<String>,
     pub domain: Option<String>,
     pub credential_ref: Option<String>,
@@ -456,6 +594,8 @@ impl RemoteDesktopConnectionProfile {
             endpoint,
             transport_endpoint: None,
             socks_proxy: None,
+            shared_folder: None,
+            shared_folder_writable: false,
             username: None,
             domain: None,
             credential_ref: None,
@@ -861,6 +1001,23 @@ pub struct RemoteDesktopFrameUpdate {
 }
 
 impl RemoteDesktopFrameUpdate {
+    /// A standalone, uncompressed desktop-sized update can also establish a new base.
+    pub fn into_full_frame(self) -> Option<RemoteDesktopFrame> {
+        if self.compression != RemoteDesktopFrameCompression::None
+            || self.rect != RemoteDesktopRect::new(0, 0, self.size.width, self.size.height)
+            || !self.is_complete()
+        {
+            return None;
+        }
+        Some(RemoteDesktopFrame {
+            size: self.size,
+            format: self.format,
+            graphics_epoch: self.graphics_epoch,
+            trace_id: self.trace_id,
+            bytes: self.bytes,
+        })
+    }
+
     pub fn new(
         size: RemoteDesktopSize,
         rect: RemoteDesktopRect,

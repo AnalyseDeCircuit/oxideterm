@@ -797,6 +797,7 @@ fn remote_desktop_options(options: &PublicRemoteDesktopOptions) -> RemoteDesktop
                 }
             },
             disable_graphics_pipeline: options.disable_rdp_graphics_pipeline,
+            ..Default::default()
         },
         vnc: RemoteDesktopVncOptions {
             security_policy: match options.vnc_security_policy {
@@ -822,7 +823,9 @@ fn remote_desktop_options(options: &PublicRemoteDesktopOptions) -> RemoteDesktop
                 PublicVncCompression::Balanced => RemoteDesktopVncCompression::Balanced,
                 PublicVncCompression::High => RemoteDesktopVncCompression::High,
             },
+            ..Default::default()
         },
+        spice: Default::default(),
     }
 }
 

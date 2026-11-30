@@ -15,6 +15,10 @@ mod helper_process;
 mod helper_protocol;
 mod model;
 mod provider;
+mod rdp_file;
+pub use rdp_file::RdpFile;
+mod spice_vv;
+pub use spice_vv::SpiceVvFile;
 mod request_writer;
 mod secret;
 mod worker;
@@ -36,7 +40,8 @@ pub use helper_protocol::{
     RemoteDesktopClipboardData, RemoteDesktopClipboardFormat, RemoteDesktopErrorCategory,
     RemoteDesktopHelperEvent, RemoteDesktopHelperRequest, RemoteDesktopKey, RemoteDesktopKeyState,
     RemoteDesktopLockKeys, RemoteDesktopMouseButton, RemoteDesktopMouseButtonState,
-    RemoteDesktopServerCertificate, RemoteDesktopServerIdentityKind, RemoteDesktopWheelDelta,
+    RemoteDesktopServerCertificate, RemoteDesktopServerIdentityKind, RemoteDesktopSpiceUsbDevice,
+    RemoteDesktopWheelDelta,
 };
 pub use model::{
     NegotiatedCapabilities, NegotiatedCapabilityStatus,
@@ -50,8 +55,9 @@ pub use model::{
     RemoteDesktopRdpOptions, RemoteDesktopRect, RemoteDesktopRemoteFileEntry,
     RemoteDesktopRemoteFileKind, RemoteDesktopSessionId, RemoteDesktopSessionOptions,
     RemoteDesktopSessionStatus, RemoteDesktopSize, RemoteDesktopSocksProxy,
+    RemoteDesktopSpiceCompression, RemoteDesktopSpiceOptions, RemoteDesktopSpiceVideoCodec,
     RemoteDesktopVncCompression, RemoteDesktopVncImageQuality, RemoteDesktopVncOptions,
-    RemoteDesktopVncSecurityPolicy, RemoteDesktopVncSessionMode,
+    RemoteDesktopVncSecurityPolicy, RemoteDesktopVncSessionMode, VncDepth, VncRoute,
 };
 pub use provider::{
     REMOTE_DESKTOP_PLUGIN_PROTOCOL_VERSION, RemoteDesktopProviderCapabilities,

@@ -93,7 +93,12 @@ impl WorkspaceApp {
                     let owner = oxide_environment.upgrade()?;
                     let app = owner.read(cx);
                     let store = &app.connection_store;
-                    Some(OxideDialogEnvironment::from_store(store))
+                    let mut env = OxideDialogEnvironment::from_store(store);
+                    env.ui_font = super::settings_ui_font_family(
+                        &app.settings_store.settings().appearance.ui_font_family,
+                    )
+                    .into();
+                    Some(env)
                 }),
                 ime: Rc::new(move |input, cx| {
                     Some(

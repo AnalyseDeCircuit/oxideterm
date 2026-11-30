@@ -136,7 +136,7 @@ vte = { path = "crates/vte" }
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
-version = "2.4.2"
+version = "2.4.3"
 
 [workspace.dependencies]
 accesskit = { version = "0.24.0", features = ["enumn"] }
@@ -460,6 +460,13 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.oxideterm-image-decoder]
+opt-level = 2
+
+# Remote desktop decodes, normalizes, and uploads multi-megabyte framebuffers continuously in dev builds.
+[profile.dev.package.oxideterm-remote-desktop]
+opt-level = 2
+
+[profile.dev.package.oxideterm-gpui-remote-desktop]
 opt-level = 2
 
 # GIF playback now decodes frames as they are presented, not only during initial loading.

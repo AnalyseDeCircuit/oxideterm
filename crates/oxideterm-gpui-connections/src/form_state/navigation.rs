@@ -128,6 +128,9 @@ pub fn next_connection_field(
         if !empty_password {
             fields.push(NewConnectionField::Password);
         }
+        if transport == NewConnectionTransport::Rdp {
+            fields.push(NewConnectionField::RdpDomain);
+        }
         let index = fields
             .iter()
             .position(|candidate| *candidate == field)

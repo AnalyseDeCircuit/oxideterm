@@ -993,24 +993,10 @@ impl AiAssistantSidebarView {
                         .into_any_element(),
                 ),
                 cancel_label: div()
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::NonSelectable,
-                        "ai-safety-confirm",
-                        "cancel",
-                        self.i18n.t("ai.safety_mode.confirm_cancel"),
-                        self.tokens.ui.text,
-                        cx,
-                    ))
+                    .child(self.i18n.t("ai.safety_mode.confirm_cancel"))
                     .into_any_element(),
                 confirm_label: div()
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::NonSelectable,
-                        "ai-safety-confirm",
-                        "confirm",
-                        self.i18n.t("ai.safety_mode.confirm_enable"),
-                        self.tokens.ui.text,
-                        cx,
-                    ))
+                    .child(self.i18n.t("ai.safety_mode.confirm_enable"))
                     .into_any_element(),
             },
             self.frame().overlay.confirm_focus,
@@ -1378,24 +1364,10 @@ impl AiAssistantSidebarView {
                     .into_any_element(),
                 description: None,
                 cancel_label: div()
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::NonSelectable,
-                        "ai-summarize-confirm",
-                        "cancel",
-                        self.i18n.t("common.cancel"),
-                        self.tokens.ui.text,
-                        cx,
-                    ))
+                    .child(self.i18n.t("common.cancel"))
                     .into_any_element(),
                 confirm_label: div()
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::NonSelectable,
-                        "ai-summarize-confirm",
-                        "confirm",
-                        self.i18n.t("ai.context.summarize"),
-                        self.tokens.ui.text,
-                        cx,
-                    ))
+                    .child(self.i18n.t("ai.context.summarize"))
                     .into_any_element(),
             },
             self.frame().overlay.confirm_focus,
@@ -1437,24 +1409,10 @@ impl AiAssistantSidebarView {
                     .into_any_element(),
                 description: None,
                 cancel_label: div()
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::NonSelectable,
-                        "ai-clear-all-confirm",
-                        "cancel",
-                        self.i18n.t("common.actions.cancel"),
-                        self.tokens.ui.text,
-                        cx,
-                    ))
+                    .child(self.i18n.t("common.actions.cancel"))
                     .into_any_element(),
                 confirm_label: div()
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::NonSelectable,
-                        "ai-clear-all-confirm",
-                        "confirm",
-                        self.i18n.t("common.actions.confirm"),
-                        self.tokens.ui.text,
-                        cx,
-                    ))
+                    .child(self.i18n.t("common.actions.confirm"))
                     .into_any_element(),
             },
             snapshot.focused_action,
@@ -1499,24 +1457,10 @@ impl AiAssistantSidebarView {
                     .into_any_element(),
                 description: None,
                 cancel_label: div()
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::NonSelectable,
-                        "ai-delete-message-confirm",
-                        "cancel",
-                        self.i18n.t("common.actions.cancel"),
-                        self.tokens.ui.text,
-                        cx,
-                    ))
+                    .child(self.i18n.t("common.actions.cancel"))
                     .into_any_element(),
                 confirm_label: div()
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::NonSelectable,
-                        "ai-delete-message-confirm",
-                        "confirm",
-                        self.i18n.t("common.actions.confirm"),
-                        self.tokens.ui.text,
-                        cx,
-                    ))
+                    .child(self.i18n.t("common.actions.confirm"))
                     .into_any_element(),
             },
             snapshot.focused_action,

@@ -3418,6 +3418,7 @@ impl ConnectionFormView {
             host,
             port,
             username,
+            rdp_domain,
             keeps_saved_password,
             save_password,
             empty_password,
@@ -3436,6 +3437,7 @@ impl ConnectionFormView {
                 form.host.clone(),
                 form.port.clone(),
                 form.username.clone(),
+                form.rdp_domain.clone(),
                 form.remote_desktop_profile_id.is_some()
                     && form.saved_password_keychain_id.is_some(),
                 form.save_password,
@@ -3449,7 +3451,7 @@ impl ConnectionFormView {
                     || !form.color.trim().is_empty()
                     || !form.icon_background_color.trim().is_empty(),
                 form.remote_desktop_read_only,
-                form.remote_desktop_session_options.vnc,
+                form.remote_desktop_session_options.vnc.clone(),
                 form.remote_desktop_session_options.clone(),
             )
         })
@@ -3499,6 +3501,72 @@ impl ConnectionFormView {
                 )
             })
             .into_any_element();
+        #[cfg(not(target_family = "wasm"))]
+        let basic = if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp {
+            let allow_import = self.connection_form_state(cx).mode()
+                == crate::form_state::NewConnectionFormMode::NewConnection
+                && self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .is_some_and(|f| f.remote_desktop_profile_id.is_none());
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(basic)
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .when(allow_import, |row| {
+                            row.child(self.workspace_toolbar_action_button(
+                                self.i18n.t("modals.new_connection.rdp_import"),
+                                None,
+                                ToolbarButtonOptions::default(),
+                                cx.listener(|this, _, _, cx| this.import_rdp_file(cx)),
+                            ))
+                        })
+                        .child(self.workspace_toolbar_action_button(
+                            self.i18n.t("modals.new_connection.rdp_export"),
+                            None,
+                            ToolbarButtonOptions::default(),
+                            cx.listener(|this, _, _, cx| this.export_rdp_file(cx)),
+                        )),
+                )
+                .into_any_element()
+        } else if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Spice {
+            let allow_import = self.connection_form_state(cx).mode()
+                == crate::form_state::NewConnectionFormMode::NewConnection
+                && self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .is_some_and(|f| f.remote_desktop_profile_id.is_none());
+            if allow_import {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(basic)
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(self.workspace_toolbar_action_button(
+                                self.i18n.t("modals.new_connection.spice_import_vv"),
+                                None,
+                                ToolbarButtonOptions::default(),
+                                cx.listener(|this, _, _, cx| this.import_spice_vv_file(cx)),
+                            )),
+                    )
+                    .into_any_element()
+            } else {
+                basic
+            }
+        } else {
+            basic
+        };
         let username_placeholder =
             if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp {
                 "Administrator".to_string()
@@ -3608,6 +3676,19 @@ impl ConnectionFormView {
             .flex_col()
             .gap(px(10.0))
             .child(credentials_row)
+            .when(
+                protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp,
+                |col| {
+                    col.child(self.render_connection_field(
+                        self.i18n.t("modals.new_connection.rdp_domain"),
+                        &rdp_domain,
+                        String::new(),
+                        NewConnectionField::RdpDomain,
+                        false,
+                        cx,
+                    ))
+                },
+            )
             .child(password_switches)
             .into_any_element();
 
@@ -3618,15 +3699,20 @@ impl ConnectionFormView {
                 .find(|connection| connection.id == id)
                 .map(|connection| connection.name.clone())
         });
+        let supports_proxy = matches!(
+            protocol,
+            oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp
+                | oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc
+        );
         let route_highlighted = ssh_gateway_connection_id.is_some()
-            || (protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp
+            || (supports_proxy
                 && upstream_proxy_policy != NewConnectionUpstreamProxyPolicy::Direct);
         let route_summary = if let Some(name) = gateway_name {
             name
         } else if ssh_gateway_connection_id.is_some() {
             self.i18n
                 .t("modals.new_connection.remote_desktop_ssh_gateway_missing")
-        } else if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp
+        } else if supports_proxy
             && upstream_proxy_policy != NewConnectionUpstreamProxyPolicy::Direct
         {
             match upstream_proxy_policy {
@@ -3749,7 +3835,7 @@ impl ConnectionFormView {
                                 cx,
                             ),
                         );
-                        if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp {
+                        if supports_proxy {
                             gateway = gateway.child(
                                 self.render_connection_hint(
                                     self.i18n
@@ -3888,6 +3974,14 @@ impl ConnectionFormView {
     }
 
     fn render_vnc_connection_preferences(&self, cx: &mut Context<Self>) -> AnyElement {
+        use RemoteDesktopVncPreference::{Depth, Route};
+        use oxideterm_remote_desktop::{VncDepth, VncRoute};
+        let vnc = self
+            .connection_form_state(cx)
+            .form
+            .as_ref()
+            .map(|f| f.remote_desktop_session_options.vnc.clone())
+            .unwrap_or_default();
         div()
             .flex()
             .flex_col()
@@ -3919,6 +4013,71 @@ impl ConnectionFormView {
                 VNC_COMPRESSION_PREFERENCES,
                 cx,
             ))
+            .child(self.form_hairline())
+            .child(self.render_vnc_preference_group(
+                "modals.new_connection.vnc_depth",
+                "",
+                &[
+                    (
+                        Depth(VncDepth::Full),
+                        "modals.new_connection.vnc_depth_full",
+                    ),
+                    (
+                        Depth(VncDepth::Rgb565),
+                        "modals.new_connection.vnc_depth_16",
+                    ),
+                    (Depth(VncDepth::Rgb332), "modals.new_connection.vnc_depth_8"),
+                ],
+                cx,
+            ))
+            .child(self.form_hairline())
+            .child(self.render_vnc_preference_group(
+                "modals.new_connection.vnc_route",
+                "",
+                &[
+                    (Route(VncRoute::Direct), "modals.upstream_proxy.direct"),
+                    (
+                        Route(VncRoute::Repeater),
+                        "modals.new_connection.vnc_repeater",
+                    ),
+                    (
+                        Route(VncRoute::Reverse),
+                        "modals.new_connection.vnc_reverse",
+                    ),
+                ],
+                cx,
+            ))
+            .when(vnc.route != VncRoute::Direct, |col| {
+                col.child(
+                    self.render_connection_field(
+                        if vnc.route == VncRoute::Reverse {
+                            self.i18n.t("modals.new_connection.vnc_listener")
+                        } else {
+                            self.i18n.t("modals.new_connection.vnc_repeater")
+                        },
+                        &vnc.route_address,
+                        if vnc.route == VncRoute::Reverse {
+                            "127.0.0.1:5500"
+                        } else {
+                            "repeater:5900"
+                        }
+                        .into(),
+                        NewConnectionField::VncRouteAddress,
+                        false,
+                        cx,
+                    ),
+                )
+                .when(vnc.route == VncRoute::Repeater, |col| {
+                    col.child(self.render_connection_field(
+                        self.i18n.t("modals.new_connection.vnc_repeater_id"),
+                        &vnc.repeater_id,
+                        String::new(),
+                        NewConnectionField::VncRepeaterId,
+                        false,
+                        cx,
+                    ))
+                })
+            })
             .into_any_element()
     }
 
@@ -3933,7 +4092,7 @@ impl ConnectionFormView {
             .connection_form_state(cx)
             .form
             .as_ref()
-            .map(|form| form.remote_desktop_session_options.vnc)
+            .map(|form| form.remote_desktop_session_options.vnc.clone())
             .unwrap_or_default();
         let options = preferences
             .iter()
@@ -3972,7 +4131,9 @@ impl ConnectionFormView {
                 self.i18n.t(title_key),
                 self.render_sunken_segmented_track().children(options),
             ))
-            .child(self.render_connection_hint(self.i18n.t(hint_key)))
+            .when(!hint_key.is_empty(), |col| {
+                col.child(self.render_connection_hint(self.i18n.t(hint_key)))
+            })
             .into_any_element()
     }
 
@@ -3982,6 +4143,67 @@ impl ConnectionFormView {
         capabilities: &oxideterm_remote_desktop::RemoteDesktopProviderCapabilities,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        #[cfg(not(target_family = "wasm"))]
+        let folder_control = ((protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp
+            && capabilities.rdp_shared_folder)
+            || (protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Spice
+                && capabilities.spice_webdav))
+            .then(|| {
+                let (selected, writable) = self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .map(|f| (f.rdp_shared_folder.clone(), f.rdp_shared_folder_writable))
+                    .unwrap_or((None, false));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(self.workspace_toolbar_action_button(
+                        self.i18n.t("modals.new_connection.rdp_share_folder"),
+                        None,
+                        ToolbarButtonOptions::default(),
+                        cx.listener(|this, _, _, cx| this.pick_rdp_shared_folder(cx)),
+                    ))
+                    .when_some(selected, |col, path| {
+                        col.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(self.render_connection_hint(path.display().to_string()))
+                                .child(self.workspace_toolbar_action_button(
+                                    self.i18n.t("common.actions.cancel"),
+                                    None,
+                                    ToolbarButtonOptions::default(),
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_connection_form_state(cx, |state| {
+                                            if let Some(f) = state.form.as_mut() {
+                                                f.rdp_shared_folder = None;
+                                                f.rdp_shared_folder_writable = false;
+                                            }
+                                        });
+                                        cx.notify();
+                                    }),
+                                )),
+                        )
+                        .child(
+                            self.render_connection_checkbox(
+                                "rdp-shared-folder-writable",
+                                self.i18n
+                                    .t("modals.new_connection.rdp_share_folder_writable"),
+                                writable,
+                                |form| {
+                                    form.rdp_shared_folder_writable =
+                                        !form.rdp_shared_folder_writable
+                                },
+                                cx,
+                            ),
+                        )
+                    })
+            });
+        #[cfg(target_family = "wasm")]
+        let folder_control: Option<gpui::Div> = None;
         div()
             .flex()
             .flex_col()
@@ -4006,6 +4228,7 @@ impl ConnectionFormView {
                 capabilities,
                 cx,
             ))
+            .children(folder_control)
             .when(
                 protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp,
                 |features| {
@@ -4013,12 +4236,344 @@ impl ConnectionFormView {
                         .child(self.form_hairline())
                         .child(self.render_rdp_network_profile(cx))
                         .child(self.form_hairline())
+                        .child({
+                            let opt = self
+                                .connection_form_state(cx)
+                                .form
+                                .as_ref()
+                                .map(|f| f.remote_desktop_session_options.rdp.clone())
+                                .unwrap_or_default();
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(self.render_connection_switch_row(
+                                    "rdp-negotiate-kerberos",
+                                    self.i18n.t("modals.new_connection.rdp_kerberos"),
+                                    opt.negotiate_kerberos,
+                                    false,
+                                    |f| {
+                                        f.remote_desktop_session_options.rdp.negotiate_kerberos ^=
+                                            true
+                                    },
+                                    cx,
+                                ))
+                                .child(self.render_connection_field(
+                                    self.i18n.t("modals.new_connection.rdp_start_program"),
+                                    &opt.alternate_shell,
+                                    String::new(),
+                                    NewConnectionField::RdpAlternateShell,
+                                    false,
+                                    cx,
+                                ))
+                                .child(self.render_connection_field(
+                                    self.i18n.t("modals.new_connection.rdp_work_dir"),
+                                    &opt.work_dir,
+                                    String::new(),
+                                    NewConnectionField::RdpWorkDir,
+                                    false,
+                                    cx,
+                                ))
+                                .when(capabilities.rdp_printer || opt.redirect_printer, |col| {
+                                    col.child(self.render_connection_switch_row(
+                                        "rdp-local-printer",
+                                        self.i18n.t("modals.new_connection.rdp_printer"),
+                                        opt.redirect_printer,
+                                        false,
+                                        |f| {
+                                            f.remote_desktop_session_options.rdp.redirect_printer ^=
+                                                true
+                                        },
+                                        cx,
+                                    ))
+                                })
+                        })
+                        .child(self.form_hairline())
                         .child(self.render_remote_desktop_feature_group(
                             "modals.new_connection.remote_desktop_compatibility_group",
                             RDP_COMPATIBILITY_FEATURES,
                             capabilities,
                             cx,
                         ))
+                },
+            )
+            .when(
+                protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Spice,
+                |features| {
+                    let (spice, tls_port_text) = self
+                        .connection_form_state(cx)
+                        .form
+                        .as_ref()
+                        .map(|f| {
+                            (
+                                f.remote_desktop_session_options.spice.clone(),
+                                f.spice_tls_port_text.clone(),
+                            )
+                        })
+                        .unwrap_or_default();
+                    let compressions = [
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceCompression::Auto,
+                            "Auto",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceCompression::Off,
+                            "Off",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceCompression::Glz,
+                            "GLZ",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceCompression::Lz,
+                            "LZ",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceCompression::Quic,
+                            "QUIC",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceCompression::Lz4,
+                            "LZ4",
+                        ),
+                    ];
+                    let codecs = [
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceVideoCodec::Auto,
+                            "Auto",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceVideoCodec::Mjpeg,
+                            "MJPEG",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceVideoCodec::Vp8,
+                            "VP8",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceVideoCodec::H264,
+                            "H.264",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceVideoCodec::Vp9,
+                            "VP9",
+                        ),
+                    ];
+                    features
+                        .child(self.form_hairline())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(self.render_connection_field(
+                                    self.i18n.t("modals.new_connection.spice_tls_port"),
+                                    &tls_port_text,
+                                    "5901".to_string(),
+                                    NewConnectionField::SpiceTlsPort,
+                                    false,
+                                    cx,
+                                ))
+                                .child(self.render_connection_field(
+                                    self.i18n.t("modals.new_connection.spice_host_subject"),
+                                    &spice.host_subject,
+                                    String::new(),
+                                    NewConnectionField::SpiceHostSubject,
+                                    false,
+                                    cx,
+                                ))
+                                .child(self.render_connection_field(
+                                    self.i18n.t("modals.new_connection.spice_tls_ciphers"),
+                                    &spice.tls_ciphers,
+                                    String::new(),
+                                    NewConnectionField::SpiceTlsCiphers,
+                                    false,
+                                    cx,
+                                ))
+                                .child(self.render_connection_field(
+                                    self.i18n.t("modals.new_connection.spice_proxy"),
+                                    &spice.proxy,
+                                    "http://proxy:3128".to_string(),
+                                    NewConnectionField::SpiceProxy,
+                                    false,
+                                    cx,
+                                ))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(self.workspace_toolbar_action_button(
+                                            self.i18n.t("modals.new_connection.spice_load_ca"),
+                                            None,
+                                            ToolbarButtonOptions::default(),
+                                            cx.listener(|this, _, _, cx| {
+                                                this.pick_spice_ca_cert(cx)
+                                            }),
+                                        ))
+                                        .when(!spice.ca_cert_pem.is_empty(), |row| {
+                                            row.child(
+                                                self.render_connection_hint(
+                                                    self.i18n
+                                                        .t("modals.new_connection.spice_ca_loaded"),
+                                                ),
+                                            )
+                                            .child(
+                                                self.workspace_toolbar_action_button(
+                                                    self.i18n.t("common.actions.cancel"),
+                                                    None,
+                                                    ToolbarButtonOptions::default(),
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.update_connection_form_state(
+                                                            cx,
+                                                            |state| {
+                                                                if let Some(f) = state.form.as_mut()
+                                                                {
+                                                                    f.remote_desktop_session_options
+                                                                .spice
+                                                                .ca_cert_pem
+                                                                .clear();
+                                                                }
+                                                            },
+                                                        );
+                                                        cx.notify();
+                                                    }),
+                                                ),
+                                            )
+                                        }),
+                                ),
+                        )
+                        .child(self.form_hairline())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(form_field(
+                                    &self.tokens,
+                                    self.i18n.t("modals.new_connection.spice_image_compression"),
+                                    div().flex().flex_wrap().gap_1().children(
+                                        compressions.into_iter().enumerate().map(
+                                            |(idx, (choice, label))| {
+                                                self.render_sunken_segmented_tab(
+                                                    SharedString::from(format!(
+                                                        "spice-compression-{idx}"
+                                                    )),
+                                                    label.to_string(),
+                                                    spice.image_compression == choice,
+                                                )
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        this.update_connection_form_state(
+                                                            cx,
+                                                            |state| {
+                                                                if let Some(f) = state.form.as_mut()
+                                                                {
+                                                                    f.remote_desktop_session_options
+                                                                        .spice
+                                                                        .image_compression = choice;
+                                                                }
+                                                            },
+                                                        );
+                                                        cx.notify();
+                                                    }),
+                                                )
+                                            },
+                                        ),
+                                    ),
+                                ))
+                                .child(form_field(
+                                    &self.tokens,
+                                    self.i18n.t("modals.new_connection.spice_video_codec"),
+                                    div().flex().flex_wrap().gap_1().children(
+                                        codecs.into_iter().enumerate().map(
+                                            |(idx, (choice, label))| {
+                                                self.render_sunken_segmented_tab(
+                                                    SharedString::from(format!(
+                                                        "spice-video-codec-{idx}"
+                                                    )),
+                                                    label.to_string(),
+                                                    spice.video_codec == choice,
+                                                )
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        this.update_connection_form_state(
+                                                            cx,
+                                                            |state| {
+                                                                if let Some(f) = state.form.as_mut()
+                                                                {
+                                                                    f.remote_desktop_session_options
+                                                                        .spice
+                                                                        .video_codec = choice;
+                                                                }
+                                                            },
+                                                        );
+                                                        cx.notify();
+                                                    }),
+                                                )
+                                            },
+                                        ),
+                                    ),
+                                ))
+                                .child(self.render_connection_switch_row(
+                                    "spice-usb-redirection",
+                                    self.i18n.t("modals.new_connection.spice_usb_redirection"),
+                                    spice.usb_redirection,
+                                    false,
+                                    |f| {
+                                        f.remote_desktop_session_options.spice.usb_redirection ^=
+                                            true
+                                    },
+                                    cx,
+                                ))
+                                .child(self.render_connection_switch_row(
+                                    "spice-smartcard",
+                                    self.i18n.t("modals.new_connection.spice_smartcard"),
+                                    spice.smartcard,
+                                    false,
+                                    |f| f.remote_desktop_session_options.spice.smartcard ^= true,
+                                    cx,
+                                ))
+                                .child(self.render_connection_switch_row(
+                                    "spice-disable-wallpaper",
+                                    self.i18n.t("modals.new_connection.spice_disable_wallpaper"),
+                                    spice.disable_wallpaper,
+                                    false,
+                                    |f| {
+                                        f.remote_desktop_session_options.spice.disable_wallpaper ^=
+                                            true
+                                    },
+                                    cx,
+                                ))
+                                .child(
+                                    self.render_connection_switch_row(
+                                        "spice-disable-font-smooth",
+                                        self.i18n
+                                            .t("modals.new_connection.spice_disable_font_smooth"),
+                                        spice.disable_font_smooth,
+                                        false,
+                                        |f| {
+                                            f.remote_desktop_session_options
+                                                .spice
+                                                .disable_font_smooth ^= true
+                                        },
+                                        cx,
+                                    ),
+                                )
+                                .child(self.render_connection_switch_row(
+                                    "spice-disable-animation",
+                                    self.i18n.t("modals.new_connection.spice_disable_animation"),
+                                    spice.disable_animation,
+                                    false,
+                                    |f| {
+                                        f.remote_desktop_session_options.spice.disable_animation ^=
+                                            true
+                                    },
+                                    cx,
+                                )),
+                        )
                 },
             )
             .into_any_element()

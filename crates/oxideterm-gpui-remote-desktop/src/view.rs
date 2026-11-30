@@ -302,7 +302,7 @@ fn paint_remote_desktop_surface(
             ),
         );
         if window
-            .update_dynamic_texture(&surface.texture, update_bounds, update.bytes.as_ref())
+            .update_dynamic_texture(&surface.texture, update_bounds, update.bytes.as_slice())
             .is_ok()
         {
             uploaded_count = uploaded_count.saturating_add(1);

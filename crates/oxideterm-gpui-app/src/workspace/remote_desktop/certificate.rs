@@ -67,7 +67,7 @@ impl WorkspaceApp {
         challenge: RemoteDesktopCertificateChallengeState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if challenge.certificate.identity_kind != RemoteDesktopServerIdentityKind::X509Certificate {
+        if !challenge.certificate.identity_kind.can_pin() {
             return self
                 .render_remote_desktop_weak_security_dialog(tab_id, generation, challenge, cx);
         }
@@ -208,12 +208,14 @@ impl WorkspaceApp {
                 "remote_desktop.vnc_anonymous_tls_title",
                 "remote_desktop.vnc_anonymous_tls_description",
             ),
-            RemoteDesktopServerIdentityKind::InsecureLegacy => (
+            RemoteDesktopServerIdentityKind::InsecureLegacy
+            | RemoteDesktopServerIdentityKind::RsaAuthenticationOnly => (
                 "remote_desktop.vnc_legacy_security_title",
                 "remote_desktop.vnc_legacy_security_description",
             ),
-            RemoteDesktopServerIdentityKind::X509Certificate => {
-                unreachable!("X.509 certificate challenges use the certificate trust dialog")
+            RemoteDesktopServerIdentityKind::X509Certificate
+            | RemoteDesktopServerIdentityKind::RsaPublicKey => {
+                unreachable!("persistent identities use the fingerprint trust dialog")
             }
         };
         let endpoint = challenge.certificate.endpoint.format_authority();
@@ -233,6 +235,17 @@ impl WorkspaceApp {
             .child(self.i18n.t(description_key))
             .child(endpoint_label)
             .child(method_label)
+            .when(
+                challenge.certificate.identity_kind
+                    == RemoteDesktopServerIdentityKind::RsaAuthenticationOnly,
+                |col| {
+                    col.child(
+                        self.i18n
+                            .t("remote_desktop.certificate_presented_fingerprint"),
+                    )
+                    .child(challenge.certificate.sha256_fingerprint.clone())
+                },
+            )
             .into_any_element();
         let challenge_id = challenge.certificate.challenge_id.clone();
         let fingerprint = challenge.certificate.sha256_fingerprint;

@@ -21,7 +21,9 @@ use crate::{ForwardStats, ForwardingError};
 
 pub const FORWARD_BRIDGE_READ_BUFFER_SIZE: usize = 32 * 1024;
 pub const FORWARD_BRIDGE_CHANNEL_CAPACITY: usize = 32;
-pub const DEFAULT_FORWARD_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+// Match OpenSSH (-L/-R/-D): do not tear down quiet forwarded TCP connections on
+// an arbitrary idle timer; lifecycle follows peer close, rule stop, or SSH disconnect.
+pub const DEFAULT_FORWARD_IDLE_TIMEOUT: Option<Duration> = None;
 
 #[derive(Clone, Debug, Default)]
 pub struct ActiveConnectionCounter {
@@ -116,7 +118,7 @@ pub async fn bridge_tcp_to_ssh_stream(
     tcp_stream: TcpStream,
     ssh_stream: BoxedSshForwardStream,
     stats: BridgeStatsRecorder,
-    idle_timeout: Duration,
+    idle_timeout: Option<Duration>,
     shutdown_rx: watch::Receiver<bool>,
     log_prefix: String,
 ) -> Result<(), ForwardingError> {
@@ -136,7 +138,7 @@ pub(crate) async fn bridge_tcp_to_ssh_stream_with_existing_connection(
     tcp_stream: TcpStream,
     ssh_stream: BoxedSshForwardStream,
     stats: BridgeStatsRecorder,
-    idle_timeout: Duration,
+    idle_timeout: Option<Duration>,
     shutdown_rx: watch::Receiver<bool>,
     log_prefix: String,
 ) -> Result<(), ForwardingError> {
@@ -156,7 +158,7 @@ async fn bridge_tcp_to_ssh_stream_inner(
     tcp_stream: TcpStream,
     ssh_stream: BoxedSshForwardStream,
     stats: BridgeStatsRecorder,
-    idle_timeout: Duration,
+    idle_timeout: Option<Duration>,
     shutdown_rx: watch::Receiver<bool>,
     log_prefix: String,
     track_connection: bool,
@@ -183,7 +185,7 @@ async fn bridge_split_streams_inner<LR, LW, SR, SW>(
     ssh_read: SR,
     ssh_write: SW,
     stats: BridgeStatsRecorder,
-    idle_timeout: Duration,
+    idle_timeout: Option<Duration>,
     shutdown_rx: watch::Receiver<bool>,
     log_prefix: String,
 ) -> Result<(), ForwardingError>
@@ -241,7 +243,14 @@ pub(crate) async fn wait_for_shutdown(mut shutdown_rx: watch::Receiver<bool>) {
     }
 }
 
-async fn wait_for_idle(mut activity_rx: watch::Receiver<u64>, idle_timeout: Duration) -> bool {
+async fn wait_for_idle(
+    mut activity_rx: watch::Receiver<u64>,
+    idle_timeout: Option<Duration>,
+) -> bool {
+    let Some(idle_timeout) = idle_timeout else {
+        std::future::pending::<()>().await;
+        return false;
+    };
     loop {
         match tokio::time::timeout(idle_timeout, activity_rx.changed()).await {
             Ok(Ok(())) => continue,
@@ -322,7 +331,7 @@ mod tests {
         local_stream: L,
         ssh_stream: S,
         stats: BridgeStatsRecorder,
-        idle_timeout: Duration,
+        idle_timeout: Option<Duration>,
         shutdown_rx: watch::Receiver<bool>,
     ) -> Result<(), ForwardingError>
     where
@@ -428,7 +437,7 @@ mod tests {
                 local_stream,
                 ssh_stream,
                 task_stats,
-                idle_timeout,
+                Some(idle_timeout),
                 shutdown_rx,
             )
             .await
@@ -466,7 +475,7 @@ mod tests {
                 local_stream,
                 ssh_stream,
                 BridgeStatsRecorder::default(),
-                idle_timeout,
+                Some(idle_timeout),
                 shutdown_rx,
             )
             .await
@@ -498,7 +507,7 @@ mod tests {
                 local_stream,
                 ssh_stream,
                 BridgeStatsRecorder::default(),
-                Duration::from_secs(5),
+                DEFAULT_FORWARD_IDLE_TIMEOUT,
                 shutdown_rx,
             )
             .await
@@ -522,18 +531,17 @@ mod tests {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         drop(shutdown_tx);
 
-        tokio::time::timeout(
+        let result = tokio::time::timeout(
             Duration::from_millis(200),
             bridge_test_streams(
                 local_stream,
                 ssh_stream,
                 BridgeStatsRecorder::default(),
-                Duration::from_secs(5),
+                DEFAULT_FORWARD_IDLE_TIMEOUT,
                 shutdown_rx,
             ),
         )
-        .await
-        .unwrap()
-        .unwrap();
+        .await;
+        assert!(matches!(result, Ok(Ok(()))));
     }
 }

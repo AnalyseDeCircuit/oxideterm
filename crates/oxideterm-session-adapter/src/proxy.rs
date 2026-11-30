@@ -114,7 +114,7 @@ pub fn rdp_socks_proxy_from_saved_policy(
         return Ok(None);
     };
     if proxy.protocol != UpstreamProxyProtocol::Socks5 {
-        return Err("RDP supports SOCKS5 upstream proxies only".into());
+        return Err("Remote desktop supports SOCKS5 upstream proxies only".into());
     }
     let auth = match proxy.auth {
         UpstreamProxyAuth::None => None,
