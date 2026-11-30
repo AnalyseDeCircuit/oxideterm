@@ -81,6 +81,7 @@ pub use image_cache::TerminalRenderedImage;
 pub(crate) use ime::TerminalInputHandler;
 use scrollbar::{
     HorizontalScrollbarDrag, HorizontalScrollbarGeometry, ScrollbarDrag, ScrollbarGeometry,
+    ScrollbarMotionState,
 };
 
 #[derive(Clone, Debug)]
@@ -626,6 +627,7 @@ pub struct TerminalPane {
     scrollbar_drag: Option<ScrollbarDrag>,
     scrollbar_visible: bool,
     scrollbar_hovered: bool,
+    scrollbar_motion: ScrollbarMotionState,
     scrollbar_hide_deadline: Option<Instant>,
     scrollbar_hide_task: Option<gpui::Task<()>>,
     // Horizontal panning belongs to the visual timestamp overlay and never
@@ -1472,6 +1474,7 @@ impl TerminalPane {
             scrollbar_drag: None,
             scrollbar_visible: false,
             scrollbar_hovered: false,
+            scrollbar_motion: ScrollbarMotionState::default(),
             scrollbar_hide_deadline: None,
             scrollbar_hide_task: None,
             horizontal_scroll_offset_px: px(0.0),

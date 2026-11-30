@@ -186,7 +186,8 @@ impl DisclosureMotions {
             return content.into_any_element();
         };
         let from = entry.from;
-        let target = if entry.expanded { 1.0 } else { 0.0 };
+        let expanded = entry.expanded;
+        let target = if expanded { 1.0 } else { 0.0 };
         let opacity = entry.opacity.clone();
         let spatial = tokens.motion.spatial_enabled;
         let height = height.filter(|_| spatial);
@@ -209,11 +210,16 @@ impl DisclosureMotions {
             .with_easing(crate::motion::ease_out_cubic),
             move |mut element, progress| {
                 let value = from + (target - from) * progress;
+                let (extent, content_opacity) = if spatial && height.is_some() {
+                    crate::motion::staggered_reveal_factors(value, expanded)
+                } else {
+                    (value, value)
+                };
                 opacity.set(value);
-                element.opacity = value;
-                element.height = height.map(|target_height| target_height * value);
+                element.opacity = content_opacity;
+                element.height = height.map(|target_height| target_height * extent);
                 element.offset_y = if spatial && height.is_some() {
-                    -6.0 * (1.0 - value)
+                    -6.0 * (1.0 - extent)
                 } else {
                     0.0
                 };

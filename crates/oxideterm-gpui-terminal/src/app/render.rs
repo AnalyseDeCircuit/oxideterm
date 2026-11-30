@@ -624,6 +624,19 @@ impl Render for TerminalPane {
             (!candidates.is_empty())
                 .then(|| self.render_terminal_autosuggest_overlay(candidates, terminal_top, cx))
         };
+        let scrollbar_active = self.scrollbar_hovered || self.scrollbar_drag.is_some();
+        let scrollbar_animated = self.theme.tokens.motion.enabled && !cx.reduce_motion();
+        let (scrollbar_opacity, scrollbar_emphasis, scrollbar_animating) =
+            self.scrollbar_motion.advance(
+                self.scrollbar_visible,
+                scrollbar_active,
+                &self.theme.tokens,
+                now,
+                scrollbar_animated,
+            );
+        if scrollbar_animating {
+            window.request_animation_frame();
+        }
         let terminal_element = TerminalElement::new_with_images_and_bidi(
             snapshot,
             rendered_images,
@@ -690,7 +703,9 @@ impl Render for TerminalPane {
         .viewport_rows(viewport_rows)
         .scrollbar_display_offset(scrollbar_display_offset)
         .scrollbar_visible(self.scrollbar_visible)
-        .scrollbar_active(self.scrollbar_hovered || self.scrollbar_drag.is_some())
+        .scrollbar_active(scrollbar_active)
+        .scrollbar_opacity(scrollbar_opacity)
+        .scrollbar_emphasis(scrollbar_emphasis)
         .scroll_y_offset(smooth_scroll_y_offset)
         .scroll_x_offset(self.horizontal_scroll_offset_px)
         .performance_metrics_enabled(performance_metrics_enabled)
