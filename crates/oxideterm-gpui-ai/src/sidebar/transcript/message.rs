@@ -719,58 +719,107 @@ impl AiAssistantSidebarView {
                         ),
                     ),
             );
-        } else if !read_only && user && !message.is_streaming && !editing {
-            let delete_id = message.id.clone();
-            let edit_id = message.id.clone();
-            body = body.child(
-                div()
+        } else if user && !editing {
+            let show_edit_delete = !read_only && !message.is_streaming;
+            let collapsible =
+                !message.content.is_empty() && ai_user_message_needs_collapse(&message.content);
+            if show_edit_delete || collapsible {
+                let expanded = !collapsible
+                    || self
+                        .state
+                        .read(cx)
+                        .chat_ui()
+                        .user_message_expansion_state
+                        .contains(&message.id);
+                let mut actions = div()
+                    .w_full()
                     .mt(px(6.0))
                     .flex()
                     .items_center()
-                    .gap(px(2.0))
-                    .child(
+                    .gap(px(2.0));
+                if show_edit_delete {
+                    let delete_id = message.id.clone();
+                    let edit_id = message.id.clone();
+                    actions = actions
+                        .child(
+                            ai_message_action(
+                                &self.tokens,
+                                self.i18n.t("ai.message.edit"),
+                                Self::render_lucide_icon(
+                                    LucideIcon::Pencil,
+                                    12.0,
+                                    rgba((self.tokens.ui.text_muted << 8) | 0x66),
+                                ),
+                                false,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _event, window, cx| {
+                                    (this.bindings.request)(
+                                        AiTranscriptRequest::EditMessage(edit_id.clone()),
+                                        Some(window),
+                                        cx,
+                                    );
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        )
+                        .child(
+                            ai_message_action(
+                                &self.tokens,
+                                self.i18n.t("ai.message.delete"),
+                                Self::render_lucide_icon(
+                                    LucideIcon::Trash2,
+                                    12.0,
+                                    rgba((self.tokens.ui.text_muted << 8) | 0x66),
+                                ),
+                                true,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _event, _window, cx| {
+                                    this.request_delete_ai_message(delete_id.clone(), cx);
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        );
+                }
+                if collapsible {
+                    let toggle_id = message.id.clone();
+                    actions = actions.child(
                         ai_message_action(
                             &self.tokens,
-                            self.i18n.t("ai.message.edit"),
+                            self.i18n.t(if expanded {
+                                "ai.message.collapse_message"
+                            } else {
+                                "ai.message.expand_message"
+                            }),
                             Self::render_lucide_icon(
-                                LucideIcon::Pencil,
+                                if expanded {
+                                    LucideIcon::ChevronDown
+                                } else {
+                                    LucideIcon::ChevronRight
+                                },
                                 12.0,
                                 rgba((self.tokens.ui.text_muted << 8) | 0x66),
                             ),
                             false,
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _event, window, cx| {
-                                (this.bindings.request)(
-                                    AiTranscriptRequest::EditMessage(edit_id.clone()),
-                                    Some(window),
-                                    cx,
-                                );
-                                cx.stop_propagation();
-                            }),
-                        ),
-                    )
-                    .child(
-                        ai_message_action(
-                            &self.tokens,
-                            self.i18n.t("ai.message.delete"),
-                            Self::render_lucide_icon(
-                                LucideIcon::Trash2,
-                                12.0,
-                                rgba((self.tokens.ui.text_muted << 8) | 0x66),
-                            ),
-                            true,
-                        )
+                        .when(show_edit_delete, |btn| btn.ml_auto())
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _event, _window, cx| {
-                                this.request_delete_ai_message(delete_id.clone(), cx);
+                                this.state.update(cx, |ai, _| {
+                                    ai.toggle_user_message_expansion(toggle_id.clone());
+                                });
                                 cx.stop_propagation();
+                                cx.notify();
                             }),
                         ),
-                    ),
-            );
+                    );
+                }
+                body = body.child(actions);
+            }
         }
         if !user
             && last_assistant
@@ -798,17 +847,21 @@ impl AiAssistantSidebarView {
     ) -> AnyElement {
         if message.role == AiChatRole::User {
             let group_id = selectable_text_id("ai-user-message", &message.id);
-            let collapsible = ai_user_message_needs_collapse(&message.content);
-            let expanded = !collapsible
-                || self
+            let collapsed = ai_user_message_needs_collapse(&message.content)
+                && !self
                     .state
                     .read(cx)
                     .chat_ui()
                     .user_message_expansion_state
                     .contains(&message.id);
-            let text_block = div()
+            return div()
                 .w_full()
                 .min_w_0()
+                .when(collapsed, |block| {
+                    block
+                        .max_h(px(AI_USER_MESSAGE_COLLAPSED_MAX_HEIGHT))
+                        .overflow_hidden()
+                })
                 .text_size(px(13.0))
                 .line_height(px(AI_USER_MESSAGE_LINE_HEIGHT))
                 .text_color(rgb(self.tokens.ui.text))
@@ -834,89 +887,7 @@ impl AiAssistantSidebarView {
                                 ))
                                 .into_any_element()
                         }),
-                );
-            if !collapsible {
-                return text_block.into_any_element();
-            }
-            let content_node = if expanded {
-                text_block.into_any_element()
-            } else {
-                let fade_color = gpui::Hsla::from(self.frame().panel_background);
-                div()
-                    .relative()
-                    .w_full()
-                    .min_w_0()
-                    .max_h(px(AI_USER_MESSAGE_COLLAPSED_MAX_HEIGHT))
-                    .overflow_hidden()
-                    .child(text_block)
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .bottom_0()
-                            .h(px(28.0))
-                            .bg(gpui::linear_gradient(
-                                180.0,
-                                gpui::linear_color_stop(fade_color.alpha(0.0), 0.0),
-                                gpui::linear_color_stop(fade_color.alpha(0.88), 1.0),
-                            )),
-                    )
-                    .into_any_element()
-            };
-            let toggle_id = message.id.clone();
-            let toggle = div()
-                .id(SharedString::from(format!(
-                    "ai-user-msg-toggle-{}",
-                    message.id
-                )))
-                .mt(px(4.0))
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .px(px(4.0))
-                .py(px(2.0))
-                .rounded(px(self.tokens.radii.sm))
-                .cursor_pointer()
-                .text_size(px(11.5))
-                .text_color(rgb(self.tokens.ui.text_muted))
-                .hover(|style| {
-                    style
-                        .text_color(rgb(self.tokens.ui.text))
-                        .bg(rgba((self.tokens.ui.text_muted << 8) | 0x1a))
-                })
-                .child(Self::render_lucide_icon(
-                    if expanded {
-                        LucideIcon::ChevronDown
-                    } else {
-                        LucideIcon::ChevronRight
-                    },
-                    12.0,
-                    rgb(self.tokens.ui.text_muted),
-                ))
-                .child(self.i18n.t(if expanded {
-                    "ai.message.collapse_message"
-                } else {
-                    "ai.message.expand_message"
-                }))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _event, _window, cx| {
-                        this.state.update(cx, |ai, _| {
-                            ai.toggle_user_message_expansion(toggle_id.clone());
-                        });
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                );
-            return div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .items_start()
-                .child(content_node)
-                .child(toggle)
+                )
                 .into_any_element();
         }
 

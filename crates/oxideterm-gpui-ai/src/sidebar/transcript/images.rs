@@ -73,6 +73,7 @@ impl AiAssistantSidebarView {
                 rgba((self.tokens.ui.border << 8) | 0xcc)
             };
             let accent_border = rgb(self.tokens.ui.accent);
+            let inner_radius = (self.tokens.radii.md - 1.0).max(0.0);
             let tile = self
                 .agent_control(
                     format!("ai-image-{}-{draft}", image.id),
@@ -91,9 +92,11 @@ impl AiAssistantSidebarView {
                                 format!("ai-image-cache-{}", image.id),
                                 0,
                             ))
+                            .size_full()
                             .child(
                                 gpui::img(thumbnail)
                                     .size_full()
+                                    .rounded(px(inner_radius))
                                     .object_fit(gpui::ObjectFit::Cover),
                             ),
                         ),
@@ -257,6 +260,7 @@ impl AiAssistantSidebarView {
                                 gpui::img(preview.image)
                                     .w(px(display_w))
                                     .h(px(display_h))
+                                    .rounded(px(self.tokens.radii.md))
                                     .object_fit(gpui::ObjectFit::Contain),
                             ),
                     ),
