@@ -139,11 +139,12 @@ impl ContainerTransport {
 
     /// The CLI arguments that point the engine at this transport.
     ///
-    /// Docker and `wslc`-style CLIs take `-H`; Podman takes `--url`. `wslc`
-    /// has no remoting at all: discovery never yields such a transport, and a
-    /// directly constructed instance must not emit a flag the engine cannot
-    /// accept either. `os_type` selects the shell that will run the generated
-    /// line, so the endpoint is quoted in that shell's dialect.
+    /// Docker and `wslc`-style CLIs take `-H`, Podman takes `--url`, and
+    /// `nerdctl` takes `--address` (`-H` is only a deprecated alias there).
+    /// `wslc` has no remoting at all: discovery never yields such a transport,
+    /// and a directly constructed instance must not emit a flag the engine
+    /// cannot accept either. `os_type` selects the shell that will run the
+    /// generated line, so the endpoint is quoted in that shell's dialect.
     pub fn connection_flag_for(&self, engine: ContainerEngine, os_type: &str) -> Option<String> {
         if !engine.supports_remoting() {
             return None;
@@ -153,10 +154,13 @@ impl ContainerTransport {
         };
         let flag = match engine {
             ContainerEngine::Podman => "--url",
+            ContainerEngine::Nerdctl => "--address",
             _ => "-H",
         };
         let mut text = format!("{flag} {}", quote_argument(os_type, endpoint));
-        if self.tls() {
+        // `--tlsverify` belongs to the docker/podman CLIs; nerdctl has no TLS
+        // flags, so its endpoint is always addressed in plaintext.
+        if self.tls() && engine != ContainerEngine::Nerdctl {
             text.push_str(" --tlsverify");
         }
         Some(text)
@@ -196,6 +200,12 @@ mod tests {
             socket.connection_flag_for(ContainerEngine::Podman, "Linux"),
             Some("--url 'unix:///var/run/docker.sock'".to_string())
         );
+        // nerdctl addresses containerd through `--address`; `-H` is only a
+        // deprecated alias there and it has no TLS flags to append.
+        assert_eq!(
+            socket.connection_flag_for(ContainerEngine::Nerdctl, "Linux"),
+            Some("--address 'unix:///var/run/docker.sock'".to_string())
+        );
         assert_eq!(
             ContainerTransport::Cli.connection_flag_for(ContainerEngine::Docker, "Linux"),
             None
@@ -216,6 +226,11 @@ mod tests {
         assert_eq!(
             tcp.connection_flag_for(ContainerEngine::Docker, "Linux"),
             Some("-H 'tcp://10.0.0.2:2376' --tlsverify".to_string())
+        );
+        // A TLS-marked endpoint must not hand nerdctl a flag it cannot parse.
+        assert_eq!(
+            tcp.connection_flag_for(ContainerEngine::Nerdctl, "Linux"),
+            Some("--address 'tcp://10.0.0.2:2376'".to_string())
         );
         assert_eq!(tcp.preference(), 1);
         assert_eq!(ContainerTransport::Cli.preference(), 2);

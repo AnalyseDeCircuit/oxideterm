@@ -43,10 +43,15 @@ pub fn stats_command(os_type: &str, instance: &ContainerInstance) -> String {
     };
     // Docker's `stats` context has no JSON projection before CLI 23.0 (the
     // `json` keyword does not exist and `{{json .}}` yields `{}`), so Docker
-    // prints explicit fields; Podman and wslc keep their JSON shapes.
+    // prints explicit fields. `nerdctl` formats the same eight columns but calls
+    // the id `.ID`, and it has no `json` keyword at all. Podman and wslc keep
+    // their JSON shapes.
     let format = match instance.engine {
         ContainerEngine::Docker => {
             "--format '{{.Container}}\\t{{.Name}}\\t{{.CPUPerc}}\\t{{.MemUsage}}\\t{{.MemPerc}}\\t{{.NetIO}}\\t{{.BlockIO}}\\t{{.PIDs}}'"
+        }
+        ContainerEngine::Nerdctl => {
+            "--format '{{.ID}}\\t{{.Name}}\\t{{.CPUPerc}}\\t{{.MemUsage}}\\t{{.MemPerc}}\\t{{.NetIO}}\\t{{.BlockIO}}\\t{{.PIDs}}'"
         }
         _ => "--format json",
     };
@@ -398,6 +403,17 @@ mod tests {
         assert!(!stats_command("Windows", &wslc).contains("--no-stream"));
         let podman = ContainerInstance::new(ContainerEngine::Podman, ContainerTransport::Cli, None);
         assert!(stats_command("Linux", &podman).contains("stats --no-stream --format json"));
+    }
+
+    #[test]
+    fn nerdctl_stats_requests_the_id_field_and_a_single_sample() {
+        let nerdctl =
+            ContainerInstance::new(ContainerEngine::Nerdctl, ContainerTransport::Cli, None);
+        let command = crate::shell::decoded_posix_script(&stats_command("Linux", &nerdctl));
+        // nerdctl's formatted stats entry names the id `.ID`: the docker
+        // template would fail to execute and leave every stat row empty.
+        assert!(command.contains("stats --no-stream --format '{{.ID}}"));
+        assert!(!command.contains("{{.Container}}"));
     }
 
     #[test]

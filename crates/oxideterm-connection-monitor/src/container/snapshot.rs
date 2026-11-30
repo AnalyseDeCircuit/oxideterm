@@ -23,8 +23,9 @@ pub fn snapshot_command(os_type: &str, instance: &ContainerInstance) -> String {
     }
 }
 
-/// Records stay one-per-line on every engine: Docker/`wslc` use `--format
-/// json`, Podman uses a compact Go template. Arrays are also accepted by the
+/// Records stay one-per-line on every engine: Docker and `nerdctl` project
+/// `{{json .}}`, Podman appends explicit columns to the same projection, and
+/// `wslc` accepts only the `json` keyword. Arrays are also accepted by the
 /// reader, but they are never the projection here because their pretty-printed
 /// lines cannot be capped without cutting a record.
 fn posix_snapshot(instance: &ContainerInstance) -> String {
@@ -33,9 +34,9 @@ fn posix_snapshot(instance: &ContainerInstance) -> String {
     let pods = instance.engine.supports_pods();
     let mut script = String::new();
     script.push_str("echo '===CONTAINER==='; ");
-    // Podman's template form prints one compact object per line (status, ports
-    // and age projected alongside), so line caps keep whole records. Docker and
-    // `wslc` do the same through `--format json`.
+    // One compact object per line keeps the 500-row cap from cutting a record;
+    // Podman adds status, ports and the running age because its `{{json .}}`
+    // leaves them empty.
     script.push_str(&format!(
         "if command -v {program} >/dev/null 2>&1; then \
          oxide_ctr=$({prefix} ps -a --no-trunc {} 2>/dev/null); oxide_ctr_rc=$?; \
@@ -117,15 +118,17 @@ fn list_section(
 }
 
 /// Podman projects empty `Status`/`Ports` through `{{json .}}`, so the extra
-/// columns supply them. Docker keeps the explicit template because the `json`
-/// format keyword only exists in CLI 23.0+, while `{{json .}}` works back to
-/// 19.03; `wslc` is the opposite and rejects a template.
+/// columns supply them. Docker and `nerdctl` keep the explicit template because
+/// the `json` format keyword only exists in CLI 23.0+, while `{{json .}}` works
+/// back to 19.03; `wslc` is the opposite and rejects a template. `nerdctl`'s
+/// `ps` context has no `State`/`RunningFor`, so its state is derived from the
+/// status line and the creation column stays unused.
 fn row_format(instance: &ContainerInstance) -> &'static str {
     match instance.engine {
         ContainerEngine::Podman => {
             "--format '{{json .}}\\t{{.Status}}\\t{{.Ports}}\\t{{.RunningFor}}\\t{{.Pid}}'"
         }
-        ContainerEngine::Docker => "--format '{{json .}}'",
+        ContainerEngine::Docker | ContainerEngine::Nerdctl => "--format '{{json .}}'",
         ContainerEngine::Wslc => "--format json",
     }
 }
@@ -134,7 +137,9 @@ fn row_format(instance: &ContainerInstance) -> &'static str {
 /// back to Docker 19.03, while `wslc` is the opposite and rejects a template.
 fn list_projection(instance: &ContainerInstance) -> &'static str {
     match instance.engine {
-        ContainerEngine::Podman | ContainerEngine::Docker => "--format '{{json .}}'",
+        ContainerEngine::Podman | ContainerEngine::Docker | ContainerEngine::Nerdctl => {
+            "--format '{{json .}}'"
+        }
         ContainerEngine::Wslc => "--format json",
     }
 }
@@ -256,6 +261,22 @@ mod tests {
             "podman --url 'unix:///run/user/1000/podman/podman.sock' ps -a --no-trunc --format '{{json .}}\\t{{.Status}}\\t{{.Ports}}\\t{{.RunningFor}}\\t{{.Pid}}'"
         ));
         assert!(script.contains("pod ps --format '{{json .}}\\t{{.Created}}'"));
+    }
+
+    #[test]
+    fn nerdctl_snapshot_reuses_docker_projections_without_pods() {
+        let script = crate::shell::decoded_posix_script(&snapshot_command(
+            "Linux",
+            &instance(ContainerEngine::Nerdctl, ContainerTransport::Cli),
+        ));
+        assert!(script.contains("nerdctl ps -a --no-trunc --format '{{json .}}'"));
+        assert!(script.contains("nerdctl images --format '{{json .}}'"));
+        assert!(script.contains("nerdctl volume ls --format '{{json .}}'"));
+        assert!(script.contains("nerdctl network ls --format '{{json .}}'"));
+        // containerd has no pod inventory, and its `ps` context carries no host
+        // PID, so the docker-style batched inspect has to fill that column.
+        assert!(!script.contains("pod ps"));
+        assert!(script.contains("nerdctl inspect --format '{{.Id}} {{.State.Pid}}'"));
     }
 
     #[test]

@@ -164,10 +164,13 @@ fn validated_path(path: &str) -> Result<&str, String> {
 
 #[allow(dead_code)]
 fn engine_supports_attach(engine: ContainerEngine) -> bool {
-    // Attach is available on every engine, including `wslc`.
+    // Attach is available on every engine, including `wslc` and `nerdctl`.
     matches!(
         engine,
-        ContainerEngine::Docker | ContainerEngine::Podman | ContainerEngine::Wslc
+        ContainerEngine::Docker
+            | ContainerEngine::Podman
+            | ContainerEngine::Nerdctl
+            | ContainerEngine::Wslc
     )
 }
 
