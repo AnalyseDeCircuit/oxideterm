@@ -330,6 +330,21 @@ impl WorkspaceApp {
                                         Ok(opened) => opened,
                                         Err(reason) => return this.report_discovery_open_failure(reason, cx),
                                     };
+                                    let registered = this.plugin_entity.update(cx, |entity, _| {
+                                        if let Some(entry) =
+                                            entity.discovery_instances.entries.get_mut(&instance_id)
+                                        {
+                                            entry.terminal = Some(terminal);
+                                            entry.cleanup = Some((cleanup, lease));
+                                            true
+                                        } else {
+                                            terminal.lock().shutdown();
+                                            false
+                                        }
+                                    });
+                                    if !registered {
+                                        return;
+                                    }
                                     if let Some(location) =
                                         this.tab_host.read(cx).terminal_location(session_id)
                                         && let Some(pane) = this
@@ -343,17 +358,8 @@ impl WorkspaceApp {
                                                 cx,
                                             )
                                         });
+                                        this.refresh_terminal_trigger_pane(location.pane_id, cx);
                                     }
-                                    this.plugin_entity.update(cx, |entity, _| {
-                                        if let Some(entry) =
-                                            entity.discovery_instances.entries.get_mut(&instance_id)
-                                        {
-                                            entry.terminal = Some(terminal);
-                                            entry.cleanup = Some((cleanup, lease));
-                                        } else {
-                                            terminal.lock().shutdown();
-                                        }
-                                    });
                                 });
                             }
                             DiscoveryLaunch::Ssh {
@@ -474,7 +480,6 @@ impl WorkspaceApp {
             .map_err(|_| DiscoveryFailure::Unavailable)?;
         self.plugin_entity
             .update(cx, |plugins, _| plugins.release_discovery_terminal(&old));
-        self.refresh_terminal_trigger_pane(pane_id, cx);
         self.refresh_native_plugin_terminal_hooks(cx);
         Ok(next)
     }

@@ -2631,6 +2631,7 @@ impl TerminalPane {
             self.kitty_file_transmission = terminal.kitty_file_transmission_control();
         }
         self.terminal = next.clone();
+        self.ssh_reconnect_generation = self.ssh_reconnect_generation.wrapping_add(1);
         self.sync_terminal_output_events_enabled();
         self.handle_terminal_event(TerminalEvent::SessionRestarted, cx);
         let _ = self.scheduler_wake_sender.try_send(());

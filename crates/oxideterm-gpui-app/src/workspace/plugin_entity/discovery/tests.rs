@@ -78,6 +78,8 @@ fn discovery_pty_reconnect_uses_the_original_pane_and_history(cx: &mut TestAppCo
     };
     exit(&original, b"echo before-reconnect\rexit 17\r", 17);
     let next = workspace.update(cx, |ws, cx| {
+        let pane = ws.tab_host.read(cx).panes()[&pane_id].clone();
+        let broadcast_generation = pane.read(cx).ssh_reconnect_generation();
         assert!(matches!(
             ws.reconnect_discovery_terminal(sibling_pane, session, config(), cx),
             Err(DiscoveryFailure::StaleTarget)
@@ -85,6 +87,10 @@ fn discovery_pty_reconnect_uses_the_original_pane_and_history(cx: &mut TestAppCo
         let next = ws
             .reconnect_discovery_terminal(pane_id, session, config(), cx)
             .unwrap();
+        assert_ne!(
+            pane.read(cx).ssh_reconnect_generation(),
+            broadcast_generation
+        );
         assert_eq!(ws.tabs(cx).len(), tab_count);
         let host = ws.tab_host.read(cx);
         assert!(Arc::ptr_eq(
