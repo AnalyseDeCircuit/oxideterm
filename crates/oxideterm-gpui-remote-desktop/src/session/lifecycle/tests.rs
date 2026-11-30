@@ -860,7 +860,9 @@ fn hidden_rdp_and_vnc_sessions_apply_control_deliveries(cx: &mut TestAppContext)
             }
             session.schedule_window_event(DesktopWindowDelivery::Mailbox(1), cx);
         });
-        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("active-session-text".into())));
+        cx.update(|cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("active-session-text".into()))
+        });
         cx.run_until_parked();
 
         assert_eq!(

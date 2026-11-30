@@ -2511,12 +2511,7 @@ impl WorkspaceApp {
             .relative()
             .min_w(px(0.0))
             .max_w_full()
-            .child(self.render_native_plugin_manager_text_input(
-                input,
-                placeholder,
-                Some(36.0),
-                cx,
-            ))
+            .child(self.render_native_plugin_manager_text_input(input, placeholder, Some(36.0), cx))
             .child(
                 div()
                     .absolute()

@@ -1,6 +1,4 @@
-use gpui::{
-    AnyElement, BoxShadow, Div, Rgba, Styled, div, point, prelude::*, px, rgb, rgba,
-};
+use gpui::{AnyElement, BoxShadow, Div, Rgba, Styled, div, point, prelude::*, px, rgb, rgba};
 use oxideterm_theme::ThemeTokens;
 
 /// Uniform base tint painted behind non-terminal tab content when an image or

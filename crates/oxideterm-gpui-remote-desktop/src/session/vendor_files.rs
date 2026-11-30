@@ -76,13 +76,15 @@ impl RemoteDesktopSessionEntity {
     pub(super) fn vnc_file_browser_available(&self) -> bool {
         self.vnc_file_capabilities().is_some_and(|c| {
             c.vendor_file_list.is_supported()
-                || (c.vendor_files.is_supported() && c.vendor_file_list == NegotiatedCapabilityStatus::Unknown)
+                || (c.vendor_files.is_supported()
+                    && c.vendor_file_list == NegotiatedCapabilityStatus::Unknown)
         })
     }
 
     pub(super) fn vnc_file_download_available(&self) -> bool {
-        self.vnc_file_capabilities()
-            .is_some_and(|c| c.vendor_file_list.is_supported() && c.vendor_file_download.is_supported())
+        self.vnc_file_capabilities().is_some_and(|c| {
+            c.vendor_file_list.is_supported() && c.vendor_file_download.is_supported()
+        })
     }
 
     pub(super) fn vnc_file_upload_available(&self) -> bool {

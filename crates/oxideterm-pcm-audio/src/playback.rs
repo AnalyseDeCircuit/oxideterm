@@ -90,11 +90,7 @@ struct AudioPlaybackWorker {
 
 impl AudioPlaybackWorker {
     /// Spawns a session-owned worker and waits until the output stream is open.
-    fn spawn(
-        queue: Arc<BoundedPcmQueue>,
-        sample_rate: u32,
-        channels: u16,
-    ) -> Result<Self, String> {
+    fn spawn(queue: Arc<BoundedPcmQueue>, sample_rate: u32, channels: u16) -> Result<Self, String> {
         let (shutdown_tx, shutdown_rx) = mpsc::sync_channel(1);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let handle = thread::Builder::new()
@@ -152,8 +148,14 @@ fn run_pcm_output(
             .default_output_device()
             .ok_or_else(|| "no default output device".to_string())?;
         let (config, sample_format) = compatible_output_config(&device, sample_rate, channels)?;
-        let stream =
-            build_output_stream(&device, &config, sample_format, sample_rate, channels, queue)?;
+        let stream = build_output_stream(
+            &device,
+            &config,
+            sample_format,
+            sample_rate,
+            channels,
+            queue,
+        )?;
         stream
             .play()
             .map_err(|error| format!("start output stream: {error}"))?;
@@ -230,9 +232,13 @@ fn build_output_stream(
     queue: Arc<BoundedPcmQueue>,
 ) -> Result<Stream, String> {
     match sample_format {
-        SampleFormat::I8 => {
-            build_typed_output_stream::<i8>(device, config, input_sample_rate, input_channels, queue)
-        }
+        SampleFormat::I8 => build_typed_output_stream::<i8>(
+            device,
+            config,
+            input_sample_rate,
+            input_channels,
+            queue,
+        ),
         SampleFormat::I16 => build_typed_output_stream::<i16>(
             device,
             config,
@@ -261,9 +267,13 @@ fn build_output_stream(
             input_channels,
             queue,
         ),
-        SampleFormat::U8 => {
-            build_typed_output_stream::<u8>(device, config, input_sample_rate, input_channels, queue)
-        }
+        SampleFormat::U8 => build_typed_output_stream::<u8>(
+            device,
+            config,
+            input_sample_rate,
+            input_channels,
+            queue,
+        ),
         SampleFormat::U16 => build_typed_output_stream::<u16>(
             device,
             config,
