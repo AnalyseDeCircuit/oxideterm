@@ -7193,20 +7193,27 @@ dependencies = [
 
 [[package]]
 name = "oxide-spice-helper-protocol"
-version = "0.1.2"
+version = "0.1.5"
 dependencies = [
+ "http",
  "oxide-spice-protocol",
+ "rustix",
+ "rustls-pki-types",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.20",
  "zeroize",
 ]
 
 [[package]]
 name = "oxide-spice-protocol"
-version = "0.1.2"
+version = "0.1.5"
 dependencies = [
+ "serde",
+ "serde_json",
  "thiserror 2.0.20",
+ "zeroize",
 ]
 
 [[package]]

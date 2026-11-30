@@ -442,6 +442,7 @@ mod tests {
             full_refresh: true,
             format: HelperPixelFormat::Rgba8,
             pixels,
+            multimedia_time: None,
         }
     }
     fn mapped(composer: &mut SpiceFrameComposer, event: HelperEvent) -> RemoteDesktopHelperEvent {

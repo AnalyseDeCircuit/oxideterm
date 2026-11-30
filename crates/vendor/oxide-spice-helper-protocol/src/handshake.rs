@@ -70,6 +70,8 @@ pub const FULL_HELPER_CAPABILITIES: &[HelperCapability] = &[
 pub struct HelperHello {
     pub protocol_version: u32,
     pub required_capabilities: Vec<HelperCapability>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact_wire: bool,
 }
 
 impl HelperHello {
@@ -77,6 +79,7 @@ impl HelperHello {
         Self {
             protocol_version: HELPER_IPC_PROTOCOL_VERSION,
             required_capabilities,
+            compact_wire: false,
         }
     }
 }
@@ -141,6 +144,8 @@ pub struct HelperHelloAck {
     pub helper_version: String,
     pub target: String,
     pub capabilities: Vec<HelperCapability>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact_wire: bool,
     pub compatible: bool,
     pub rejection: Option<HelperHandshakeRejection>,
 }
@@ -160,7 +165,22 @@ pub enum HelperHelloAckError {
     MissingCapabilities(Vec<HelperCapability>),
 }
 
+/// Encoding selected for this connection. Missing extension fields in a v1 handshake mean legacy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WireEncoding {
+    #[default]
+    Legacy,
+    Compact,
+}
 impl HelperHelloAck {
+    pub fn wire_encoding(&self, hello: &HelperHello) -> Result<WireEncoding, HelperHelloAckError> {
+        self.validate_for(hello)?;
+        Ok(if self.compact_wire && hello.compact_wire {
+            WireEncoding::Compact
+        } else {
+            WireEncoding::Legacy
+        })
+    }
     pub fn require_compatible(&self) -> Result<(), HelperHelloAckError> {
         match (&self.rejection, self.compatible) {
             (None, true) => Ok(()),
@@ -178,7 +198,8 @@ impl HelperHelloAck {
                 actual: self.protocol_version,
             });
         }
-        if self.helper_version.is_empty()
+        if (self.compact_wire && !hello.compact_wire)
+            || self.helper_version.is_empty()
             || self.target.is_empty()
             || self.capabilities.len() > MAX_REQUIRED_CAPABILITIES
         {
@@ -223,6 +244,7 @@ impl ServerHandshake {
             helper_version: self.build.helper_version.clone(),
             target: self.build.target.clone(),
             capabilities: self.build.capabilities.clone(),
+            compact_wire: hello.compact_wire && rejection.is_none(),
             compatible: rejection.is_none(),
             rejection,
         }
@@ -263,6 +285,30 @@ mod tests {
     }
 
     #[test]
+    fn compact_wire_requires_an_offer_and_an_acknowledgement() {
+        let server = ServerHandshake::new(full_build());
+        let old: HelperHello =
+            serde_json::from_str(r#"{"protocolVersion":1,"requiredCapabilities":[]}"#).unwrap();
+        assert_eq!(
+            server.negotiate(old.clone()).wire_encoding(&old).unwrap(),
+            WireEncoding::Legacy
+        );
+        let offer = HelperHello {
+            compact_wire: true,
+            ..old
+        };
+        let old_ack:HelperHelloAck=serde_json::from_str(r#"{"protocolVersion":1,"helperVersion":"0.1.4","target":"linux","capabilities":[],"compatible":true,"rejection":null}"#).unwrap();
+        assert_eq!(old_ack.wire_encoding(&offer).unwrap(), WireEncoding::Legacy);
+        assert_eq!(
+            server
+                .negotiate(offer.clone())
+                .wire_encoding(&offer)
+                .unwrap(),
+            WireEncoding::Compact
+        );
+    }
+
+    #[test]
     fn full_build_accepts_the_complete_delivery_contract() {
         let acknowledgement = ServerHandshake::new(full_build())
             .negotiate(HelperHello::current(FULL_HELPER_CAPABILITIES.to_vec()));
@@ -274,6 +320,7 @@ mod tests {
     fn incompatible_version_is_rejected_before_session_state() {
         let acknowledgement = ServerHandshake::new(full_build()).negotiate(HelperHello {
             protocol_version: HELPER_IPC_PROTOCOL_VERSION + 1,
+            compact_wire: false,
             required_capabilities: Vec::new(),
         });
         assert!(matches!(

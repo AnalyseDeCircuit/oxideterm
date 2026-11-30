@@ -4,8 +4,8 @@
 use std::{fmt, path::PathBuf};
 
 use oxide_spice_helper_protocol::{
-    HelperConnectOptions, HelperEndpoint, HelperEvent, HelperSasl, HelperSecret,
-    HelperTransportSecurity,
+    HelperChannelSubscriptions, HelperConnectOptions, HelperEndpoint, HelperEvent, HelperSasl,
+    HelperSecret, HelperTransportSecurity,
 };
 use oxideterm_remote_desktop::{
     RemoteDesktopFrameDeliverySlot, RemoteDesktopHelperEvent, RemoteDesktopWorkerId,
@@ -88,11 +88,24 @@ pub enum SpiceSasl {
     },
 }
 
+/// Optional SPICE side channels this session consumes.
+///
+/// The helper only links the channels listed here; an unrequested playback or
+/// record channel would otherwise be skipped and the audio stream would stay empty.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SpiceChannelSubscriptions {
+    pub playback: bool,
+    pub record: bool,
+    pub usbredir: bool,
+    pub smartcard: bool,
+}
+
 pub struct SpiceConnectOptions {
     pub endpoint: SpiceEndpoint,
     pub ticket: SpiceSecret,
     pub transport_security: SpiceTransportSecurity,
     pub sasl: Option<SpiceSasl>,
+    pub subscriptions: SpiceChannelSubscriptions,
 }
 
 impl SpiceConnectOptions {
@@ -105,6 +118,7 @@ impl SpiceConnectOptions {
             ticket,
             transport_security: SpiceTransportSecurity::Plain,
             sasl: None,
+            subscriptions: SpiceChannelSubscriptions::default(),
         }
     }
 
@@ -147,6 +161,16 @@ impl SpiceConnectOptions {
             ticket: self.ticket.into_helper_secret(),
             transport_security,
             sasl,
+            subscriptions: HelperChannelSubscriptions {
+                playback: self.subscriptions.playback,
+                record: self.subscriptions.record,
+                usbredir: self.subscriptions.usbredir,
+                smartcard: self.subscriptions.smartcard,
+                ..HelperChannelSubscriptions::default()
+            },
+            request_migration_tickets: false,
+            max_clipboard_bytes: None,
+            tls_ciphers: None,
         }
     }
 }

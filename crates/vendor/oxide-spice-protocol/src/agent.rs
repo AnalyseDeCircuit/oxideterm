@@ -464,6 +464,82 @@ impl AgentCapabilities {
     }
 }
 
+/// Guest desktop visual effects and color-depth configuration (`VDAgentDisplayConfig`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AgentDisplayConfig {
+    pub disable_wallpaper: bool,
+    pub disable_font_smooth: bool,
+    pub disable_animation: bool,
+    /// Optional color depth override (`16` or `32` bits per pixel).
+    pub color_depth: Option<u32>,
+}
+
+const DISPLAY_CONFIG_FLAG_DISABLE_WALLPAPER: u32 = 1 << 0;
+const DISPLAY_CONFIG_FLAG_DISABLE_FONT_SMOOTH: u32 = 1 << 1;
+const DISPLAY_CONFIG_FLAG_DISABLE_ANIMATION: u32 = 1 << 2;
+const DISPLAY_CONFIG_FLAG_SET_COLOR_DEPTH: u32 = 1 << 3;
+
+pub fn encode_display_config(config: &AgentDisplayConfig) -> Result<Vec<u8>, DecodeError> {
+    let mut flags = 0_u32;
+    if config.disable_wallpaper {
+        flags |= DISPLAY_CONFIG_FLAG_DISABLE_WALLPAPER;
+    }
+    if config.disable_font_smooth {
+        flags |= DISPLAY_CONFIG_FLAG_DISABLE_FONT_SMOOTH;
+    }
+    if config.disable_animation {
+        flags |= DISPLAY_CONFIG_FLAG_DISABLE_ANIMATION;
+    }
+    let depth = match config.color_depth {
+        None => 0_u32,
+        Some(depth @ (16 | 32)) => {
+            flags |= DISPLAY_CONFIG_FLAG_SET_COLOR_DEPTH;
+            depth
+        }
+        Some(_) => {
+            return Err(DecodeError::new(
+                DecodeErrorKind::InvalidValue,
+                4,
+                "agent display config color depth",
+            ));
+        }
+    };
+    let mut output = Vec::with_capacity(8);
+    output.extend_from_slice(&flags.to_le_bytes());
+    output.extend_from_slice(&depth.to_le_bytes());
+    Ok(output)
+}
+
+pub fn decode_display_config(payload: &[u8]) -> Result<AgentDisplayConfig, DecodeError> {
+    if payload.len() < 8 {
+        return Err(DecodeError::new(
+            DecodeErrorKind::Truncated,
+            payload.len(),
+            "agent display config",
+        ));
+    }
+    let flags = u32::from_le_bytes(payload[..4].try_into().expect("display config flags"));
+    let depth = u32::from_le_bytes(payload[4..8].try_into().expect("display config depth"));
+    let color_depth = if flags & DISPLAY_CONFIG_FLAG_SET_COLOR_DEPTH != 0 {
+        if !matches!(depth, 16 | 32) {
+            return Err(DecodeError::new(
+                DecodeErrorKind::InvalidValue,
+                4,
+                "agent display config color depth",
+            ));
+        }
+        Some(depth)
+    } else {
+        None
+    };
+    Ok(AgentDisplayConfig {
+        disable_wallpaper: flags & DISPLAY_CONFIG_FLAG_DISABLE_WALLPAPER != 0,
+        disable_font_smooth: flags & DISPLAY_CONFIG_FLAG_DISABLE_FONT_SMOOTH != 0,
+        disable_animation: flags & DISPLAY_CONFIG_FLAG_DISABLE_ANIMATION != 0,
+        color_depth,
+    })
+}
+
 /// A parsed Clipboard Grab with negotiated optional fields removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentClipboardGrab {

@@ -1,9 +1,12 @@
 [package]
 name = "oxide-spice-protocol"
-description = "Checked SPICE wire protocol types, parsers, and encoders"
-version = "0.1.2"
+description = "SPICE wire protocol types shared by the OxideSpice helper and host applications"
+version = "0.1.5"
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0"
 
 [dependencies]
-thiserror = "2"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+thiserror = "2.0.20"
+zeroize = { version = "1.8.1", features = ["derive"] }

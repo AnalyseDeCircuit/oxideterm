@@ -332,6 +332,12 @@ pub struct CompositeEmbeddedImage {
 /// Either a live Display surface or an embedded raster used by Composite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompositeImage {
+    Cached {
+        id: u64,
+        width: u32,
+        height: u32,
+        lossless: bool,
+    },
     Surface(CompositeSurface),
     Embedded(CompositeEmbeddedImage),
 }
@@ -341,6 +347,7 @@ impl CompositeImage {
         match self {
             Self::Surface(image) => image.width,
             Self::Embedded(image) => image.width,
+            Self::Cached { width, .. } => width,
         }
     }
 
@@ -348,6 +355,7 @@ impl CompositeImage {
         match self {
             Self::Surface(image) => image.height,
             Self::Embedded(image) => image.height,
+            Self::Cached { height, .. } => height,
         }
     }
 
@@ -525,6 +533,14 @@ fn decode_composite_image(
     let image_flags = descriptor.u8("Composite image flags")?;
     let width = descriptor.u32("Composite image width")?;
     let height = descriptor.u32("Composite image height")?;
+    if matches!(image_type, 103 | 106) && image_flags & !2 == 0 {
+        return Ok(CompositeImage::Cached {
+            id: image_id,
+            width,
+            height,
+            lossless: image_type == 106,
+        });
+    }
     if width == 0 || height == 0 {
         return Err(DecodeError::new(
             DecodeErrorKind::InvalidValue,
@@ -539,11 +555,11 @@ fn decode_composite_image(
             "Composite image flags",
         ));
     }
-    if image_flags & 0b101 != 0 {
+    if image_type == IMAGE_TYPE_SURFACE && image_flags & 0b101 != 0 {
         return Err(DecodeError::new(
             DecodeErrorKind::Unsupported,
             descriptor_range.start + 9,
-            "disabled Composite image cache",
+            "surface pixmap cache flags",
         ));
     }
     if image_type != IMAGE_TYPE_SURFACE {

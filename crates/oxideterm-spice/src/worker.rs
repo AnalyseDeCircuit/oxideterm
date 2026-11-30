@@ -26,7 +26,7 @@ use oxideterm_remote_desktop::{
 use zeroize::Zeroize;
 
 use crate::{
-    SpiceHelperCommand, SpiceWorkerConfig, SpiceWorkerDelivery,
+    SpiceChannelSubscriptions, SpiceHelperCommand, SpiceWorkerConfig, SpiceWorkerDelivery,
     audio::SpiceAudioRuntime,
     frame::{SpiceFrameComposer, SpiceFrameMapping},
     helper_process,
@@ -170,6 +170,14 @@ fn run_worker(
     let mut stdin = child.stdin.take().ok_or(SpiceWorkerError::MissingStdin)?;
     let stdout = child.stdout.take().ok_or(SpiceWorkerError::MissingStdout)?;
     let hello = HelperHello::current(required_helper_capabilities(&config));
+    // The helper only links the optional channels the host claims to consume, so the
+    // subscription set must mirror the capabilities requested in the hello above.
+    let subscriptions = SpiceChannelSubscriptions {
+        playback: config.audio_playback,
+        record: config.audio_capture,
+        usbredir: false,
+        smartcard: false,
+    };
     let (write_tx, write_rx) = crossbeam_channel::bounded::<HelperRequest>(256);
     let (write_result_tx, write_result_rx) = crossbeam_channel::bounded(1);
     let writer = thread::Builder::new()
@@ -274,7 +282,9 @@ fn run_worker(
             recv(handshake) -> ready => {
                 match ready {
                     Ok(Ok(())) => {
-                        let options = connect.take().unwrap().into_helper_options();
+                        let mut connect_options = connect.take().unwrap();
+                        connect_options.subscriptions = subscriptions;
+                        let options = connect_options.into_helper_options();
                         if write_tx.try_send(HelperRequest::Connect { options }).is_err() {
                             break Err(SpiceWorkerError::WriterUnavailable);
                         }

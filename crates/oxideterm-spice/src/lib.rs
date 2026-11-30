@@ -14,8 +14,8 @@ mod worker;
 pub use frame::SpiceDisplayLayout;
 
 pub use model::{
-    SpiceConnectOptions, SpiceEndpoint, SpiceHelperCommand, SpiceSasl, SpiceSecret,
-    SpiceTransportSecurity, SpiceWorkerConfig, SpiceWorkerDelivery,
+    SpiceChannelSubscriptions, SpiceConnectOptions, SpiceEndpoint, SpiceHelperCommand, SpiceSasl,
+    SpiceSecret, SpiceTransportSecurity, SpiceWorkerConfig, SpiceWorkerDelivery,
 };
 pub use oxide_spice_helper_protocol::{
     HelperAgentFeatures as SpiceAgentFeatures, HelperAgentStateKind as SpiceAgentStateKind,
