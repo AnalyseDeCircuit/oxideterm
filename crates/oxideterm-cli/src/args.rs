@@ -238,7 +238,7 @@ pub enum Command {
     #[command(about = "Open a new local terminal tab in the native GUI")]
     Terminal(crate::terminal::TerminalArgs),
     #[command(
-        about = "Open an ssh://, telnet://, mosh://, rdp://, or vnc:// URI in the native GUI"
+        about = "Open an ssh://, telnet://, mosh://, rdp://, vnc://, or spice:// URI in the native GUI"
     )]
     Open(ConnectionUriArgs),
     #[command(about = "Inspect and manage saved SSH port forwards")]

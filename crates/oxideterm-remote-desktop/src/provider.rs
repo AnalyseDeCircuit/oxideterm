@@ -170,20 +170,22 @@ pub fn read_manifest(
     Ok(manifest)
 }
 
-pub fn builtin_provider_manifest(protocol: RemoteDesktopProtocol) -> RemoteDesktopProviderManifest {
+pub fn builtin_provider_manifest(
+    protocol: RemoteDesktopProtocol,
+) -> Option<RemoteDesktopProviderManifest> {
     builtin_provider_manifest_with_mode(protocol, false)
 }
 
 pub fn builtin_preview_provider_manifest(
     protocol: RemoteDesktopProtocol,
-) -> RemoteDesktopProviderManifest {
+) -> Option<RemoteDesktopProviderManifest> {
     builtin_provider_manifest_with_mode(protocol, true)
 }
 
 fn builtin_provider_manifest_with_mode(
     protocol: RemoteDesktopProtocol,
     fake_preview: bool,
-) -> RemoteDesktopProviderManifest {
+) -> Option<RemoteDesktopProviderManifest> {
     let (id, name, command) = match protocol {
         RemoteDesktopProtocol::Rdp => (
             BUILTIN_RDP_PROVIDER_ID,
@@ -195,13 +197,14 @@ fn builtin_provider_manifest_with_mode(
             "Built-in VNC Helper",
             "oxideterm-vnc-helper",
         ),
+        RemoteDesktopProtocol::Spice => return None,
     };
     let mut args = vec!["--stdio".to_string()];
     if fake_preview {
         args.push("--fake".to_string());
     }
 
-    RemoteDesktopProviderManifest {
+    Some(RemoteDesktopProviderManifest {
         id: id.to_string(),
         name: name.to_string(),
         description: "Bundled OxideTerm remote desktop helper.".to_string(),
@@ -216,7 +219,7 @@ fn builtin_provider_manifest_with_mode(
         ui: Some(RemoteDesktopProviderUi {
             default_port: Some(protocol.default_port()),
         }),
-    }
+    })
 }
 
 fn builtin_provider_capabilities(
@@ -241,18 +244,20 @@ fn builtin_provider_capabilities(
 
 pub fn builtin_provider_registry()
 -> Result<RemoteDesktopProviderRegistry, RemoteDesktopProviderError> {
-    RemoteDesktopProviderRegistry::from_manifests([
-        builtin_provider_manifest(RemoteDesktopProtocol::Rdp),
-        builtin_provider_manifest(RemoteDesktopProtocol::Vnc),
-    ])
+    RemoteDesktopProviderRegistry::from_manifests(
+        [RemoteDesktopProtocol::Rdp, RemoteDesktopProtocol::Vnc]
+            .into_iter()
+            .filter_map(builtin_provider_manifest),
+    )
 }
 
 pub fn builtin_preview_provider_registry()
 -> Result<RemoteDesktopProviderRegistry, RemoteDesktopProviderError> {
-    RemoteDesktopProviderRegistry::from_manifests([
-        builtin_preview_provider_manifest(RemoteDesktopProtocol::Rdp),
-        builtin_preview_provider_manifest(RemoteDesktopProtocol::Vnc),
-    ])
+    RemoteDesktopProviderRegistry::from_manifests(
+        [RemoteDesktopProtocol::Rdp, RemoteDesktopProtocol::Vnc]
+            .into_iter()
+            .filter_map(builtin_preview_provider_manifest),
+    )
 }
 
 fn validate_provider_id(value: &str) -> Result<(), RemoteDesktopProviderError> {

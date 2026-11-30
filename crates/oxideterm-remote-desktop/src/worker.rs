@@ -490,7 +490,7 @@ mod tests {
             RemoteDesktopEndpoint::for_protocol("preview.local", RemoteDesktopProtocol::Vnc);
         let request = initial_connect_request(
             &vnc_profile,
-            &builtin_provider_manifest(RemoteDesktopProtocol::Vnc),
+            &builtin_provider_manifest(RemoteDesktopProtocol::Vnc).unwrap(),
             true,
             RemoteDesktopSize {
                 width: 1280,
@@ -520,7 +520,7 @@ mod tests {
 
     #[test]
     fn effective_options_never_exceed_provider_capabilities() {
-        let mut provider = builtin_provider_manifest(RemoteDesktopProtocol::Vnc);
+        let mut provider = builtin_provider_manifest(RemoteDesktopProtocol::Vnc).unwrap();
         // A custom provider can still cap user options below built-in support.
         provider.capabilities.clipboard_data = false;
         provider.capabilities.clipboard_files = false;
@@ -633,7 +633,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn close_kills_and_reaps_a_helper_that_ignores_the_protocol() {
-        let mut provider = builtin_provider_manifest(RemoteDesktopProtocol::Rdp);
+        let mut provider = builtin_provider_manifest(RemoteDesktopProtocol::Rdp).unwrap();
         provider.entry.command = "sh".to_string();
         provider.entry.args = vec![
             "-c".to_string(),

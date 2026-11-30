@@ -281,6 +281,7 @@ pub enum RemoteDesktopProtocol {
     #[default]
     Rdp,
     Vnc,
+    Spice,
 }
 
 impl RemoteDesktopProtocol {
@@ -289,6 +290,7 @@ impl RemoteDesktopProtocol {
         match scheme.to_ascii_lowercase().as_str() {
             "rdp" => Some(Self::Rdp),
             "vnc" => Some(Self::Vnc),
+            "spice" => Some(Self::Spice),
             _ => None,
         }
     }
@@ -297,6 +299,7 @@ impl RemoteDesktopProtocol {
         match self {
             Self::Rdp => "rdp",
             Self::Vnc => "vnc",
+            Self::Spice => "spice",
         }
     }
 
@@ -304,6 +307,7 @@ impl RemoteDesktopProtocol {
         match self {
             Self::Rdp => 3389,
             Self::Vnc => 5900,
+            Self::Spice => 5900,
         }
     }
 }
@@ -575,6 +579,15 @@ mod quick_connect_tests {
             (
                 "vnc://[::1]:5902",
                 Some((RemoteDesktopProtocol::Vnc, "::1", 5902, "vnc://[::1]:5902")),
+            ),
+            (
+                "spice://vm.test",
+                Some((
+                    RemoteDesktopProtocol::Spice,
+                    "vm.test",
+                    5900,
+                    "spice://vm.test:5900",
+                )),
             ),
             ("vnc://example.com/screen", None),
             ("vnc://user@example.com", None),
