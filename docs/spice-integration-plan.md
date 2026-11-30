@@ -11,11 +11,11 @@
 
 | # | issue 清单项 | 状态 | 一句话结论 |
 |---|---|---|---|
-| 1 | 同步主线，恢复三平台构建 | 🟡 部分 | 已同步到 `ae6827e0`（116 个提交、4 处冲突已解），Windows 编译与单测通过；macOS/Linux 仍待 CI |
+| 1 | 同步主线，恢复三平台构建 | 🟡 部分 | 已连续同步到 `77226c57`（v2.4.2，merge `d7a35155`），Windows 编译与单测通过；macOS/Linux 仍待 CI |
 | 2 | 真实连接与基础输入的可复现场景 | 🟢 基本完成 | QEMU + Debian guest 可一键重建，首帧像素级一致、键盘与鼠标均已验证 |
-| 3 | 鼠标捕获、显示布局、重连与关闭清理 | 🟡 部分 | 捕获/释放/重连/关标签清理/动态分辨率已验证；多显示器与 HiDPI 未验证 |
-| 4 | 剪贴板、音频、文件传输及重定向 | 🟡 部分 | 文本剪贴板双向可用；主机→guest 文件上传代码就绪，但当前 guest 的 `spice-vdagent` 不上报 file-xfer 能力（remote-viewer 对照确认），端到端需支持该能力的 guest；音频、图片剪贴板、USB/智能卡重定向未接线 |
-| 5 | RDP/VNC 回归 + 正式打包 + 合入主线 | 🔴 未开始 | 未做回归断言、未打包（主线已改为插件分发）、分支未推送也未开 PR |
+| 3 | 鼠标捕获、显示布局、重连与关闭清理 | 🟢 基本完成 | 绝对/相对指针、捕获释放（Esc/失焦/关窗）、拉伸填充、`virtio-vga` guest 动态分辨率、重连与关标签清理均已验证；多显示器与 HiDPI 待真机 |
+| 4 | 剪贴板、音频、文件传输及重定向 | 🟡 部分 | 文本与图片剪贴板双向已接线；文件上传受 guest agent 能力限制；音频链路已对齐 OxideSpice 0.1.5 订阅协议，但受阻于上游缺陷（OxideSpice#3）；USB/智能卡重定向不在 issue 必做范围 |
+| 5 | RDP/VNC 回归 + 正式打包 + 合入主线 | 🟡 部分 | VNC 已用 TigerVNC 完成画面/键盘/指针回归（20 小时无断线）；RDP 未回归；插件包未产出；分支未推送 |
 
 ## 1. 同步主线，恢复当前三平台构建
 
@@ -130,7 +130,7 @@ rg -n "RemoteDesktopHelperRequest::" crates/oxideterm-spice/src/remote_desktop.r
 # 运行时：主机复制 → guest 终端 Ctrl+Shift+V ；guest 复制 → 主机粘贴
 ```
 
-**当前状态**：🟡 部分（文本剪贴板可用；文件上传代码完成但受 guest agent 能力限制；音频与重定向未接）
+**当前状态**：🟡 部分（文本/图片剪贴板双向已接线；文件上传代码完成但受 guest agent 能力限制；音频已对齐 OxideSpice 0.1.5 的订阅协议，受阻于上游 OxideSpice#3；USB/智能卡重定向不在 issue 必做范围）
 
 | 能力 | 状态 | 证据 / 说明 |
 |---|---|---|
@@ -142,7 +142,7 @@ rg -n "RemoteDesktopHelperRequest::" crates/oxideterm-spice/src/remote_desktop.r
 | 音频录制 | ❌ | 同上 |
 | USB / 智能卡 / WebDAV 重定向 | ❌ | 协议层面有 capability，代码未实现 |
 
-**下一步**：① 文件上传需一台 `spice-vdagent` 上报 file-xfer 的桌面 guest（最小 xterm 会话不会上报，见 §19 证据）；② 音频播放数据面；③ 剪贴板图片；④ 重定向。
+**下一步**：① 等 OxideSpice#3 修复后换 helper 做音频出声验收（QEMU 侧用 `-audiodev wav` 断言收到 PCM）；② 文件上传需一台 `spice-vdagent` 上报 file-xfer 的桌面 guest（见 §19 证据）；③ 重定向按需再做。
 **音频/重定向的接法（2026-11-29 定稿）**：音频与重定向统一走 bridge 的**单一 stdout 通道**，复用现有二进制分帧（与 `frameBinary` 同一机制），不新开管道、不改上游 IPC。理由：本仓即可完成、不依赖 OxideSpice 发版；若后续出现画面/音频互相挤占，再评估拆通道。落地顺序：音频播放（`PortWrite`/`RecordBegin` 解出 PCM → 中立层 `AudioData` → `oxideterm-pcm-audio`）→ 剪贴板图片（视 `HelperClipboardFormat` 而定）→ USB/智能卡/WebDAV（需授权 UI）。
 
 
