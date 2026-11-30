@@ -121,6 +121,11 @@ impl ConnectionFormState {
                 | NewConnectionField::TunnelTargetHost
                 | NewConnectionField::Host
                 | NewConnectionField::Username
+                | NewConnectionField::RdpDomain
+                | NewConnectionField::RdpAlternateShell
+                | NewConnectionField::RdpWorkDir
+                | NewConnectionField::VncRouteAddress
+                | NewConnectionField::VncRepeaterId
                 | NewConnectionField::Group
                 | NewConnectionField::Notes
                 | NewConnectionField::InitialRemotePath

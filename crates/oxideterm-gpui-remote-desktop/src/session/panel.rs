@@ -257,7 +257,12 @@ impl DesktopChrome<'_> {
             })
             .children(certificate_dialog)
             .when(session.vnc_files.open, |surface| {
-                surface.child(self.render_vnc_file_browser(session.vnc_files.clone(), cx))
+                surface.child(self.render_vnc_file_browser(
+                    session.vnc_files.clone(),
+                    session.vnc_file_upload_available(),
+                    session.vnc_file_download_available(),
+                    cx,
+                ))
             })
             .into_any_element()
     }
@@ -586,7 +591,8 @@ impl DesktopChrome<'_> {
             NegotiatedCapabilityStatus::Unsupported => self.i18n.t("remote_desktop.resize_fixed"),
             NegotiatedCapabilityStatus::Unknown => self.i18n.t("remote_desktop.resize_unknown"),
         };
-        let vnc_file_download_available = session.vnc_file_download_available();
+        let vnc_file_browser_available =
+            session.vnc_file_download_available() || session.vnc_file_upload_available();
         let vnc_capability_presentation =
             (snapshot.protocol == RemoteDesktopProtocol::Vnc).then(|| {
                 self.remote_desktop_vnc_capability_presentation(
@@ -708,7 +714,7 @@ impl DesktopChrome<'_> {
                     .flex()
                     .items_center()
                     .gap(px(self.tokens.spacing.one))
-                    .when(vnc_file_download_available, |actions| {
+                    .when(vnc_file_browser_available, |actions| {
                         actions.child(self.remote_desktop_footer_action_button(
                             format!("remote-desktop-files-{}", tab_id.0),
                             LucideIcon::FolderOpen,

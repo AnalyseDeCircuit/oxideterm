@@ -75,6 +75,59 @@ impl RemoteDesktopSessionEntity {
                 })
     }
 
+    pub(super) fn vnc_file_upload_available(&self) -> bool {
+        let state = self.state.snapshot();
+        self.profile.protocol == RemoteDesktopProtocol::Vnc
+            && !self.profile.read_only
+            && self.profile.session_options.clipboard.files
+            && state.status == RemoteDesktopSessionStatus::Connected
+            && state.negotiated_capabilities.as_ref().is_some_and(|c| {
+                c.vendor_file_list.is_supported() && c.vendor_directory_upload.is_supported()
+            })
+    }
+    fn choose_vnc_upload_files(&mut self, cx: &mut Context<Self>) {
+        if !self.vnc_file_upload_available()
+            || self.vnc_files.current_path.is_empty()
+            || self.vnc_files.pending_request_id.is_some()
+        {
+            return;
+        }
+        let directory = self.vnc_files.current_path.clone();
+        let generation = self.worker_generation;
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: None,
+        });
+        cx.spawn(async move |weak, cx| {
+            let Ok(Ok(Some(paths))) = picker.await else {
+                return;
+            };
+            let _ = weak.update(cx, |session, cx| {
+                if paths.is_empty()
+                    || generation != session.worker_generation
+                    || !session.vnc_files.open
+                    || !session.vnc_file_upload_available()
+                    || session.vnc_files.current_path != directory
+                    || session.vnc_files.pending_request_id.is_some()
+                    || session.vnc_files.transfer.is_some()
+                {
+                    return;
+                }
+                session.send_request(RemoteDesktopHelperRequest::VncUploadLocalFiles {
+                    transfer_id: uuid::Uuid::new_v4().to_string(),
+                    local_paths: paths,
+                    remote_directory: directory.clone(),
+                });
+                // Tight has no upload success acknowledgement; show the next server listing instead.
+                session.request_vnc_file_list(directory);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn request_vnc_file_list(&mut self, path: String) {
         let request_id = uuid::Uuid::new_v4().to_string();
         self.vnc_files.pending_request_id = Some(request_id.clone());
@@ -163,7 +216,7 @@ impl RemoteDesktopSessionEntity {
 
 impl RemoteDesktopSessionEntity {
     pub(super) fn open_vnc_file_browser(&mut self, cx: &mut Context<Self>) {
-        if !self.vnc_file_download_available() {
+        if !self.vnc_file_download_available() && !self.vnc_file_upload_available() {
             return;
         }
         self.vnc_files.open = true;
@@ -202,7 +255,10 @@ impl RemoteDesktopSessionEntity {
     }
 
     fn choose_vnc_download_destination(&mut self, i18n: &I18n, cx: &mut Context<Self>) {
-        if self.vnc_files.transfer.is_some() || self.vnc_files.selected_paths.is_empty() {
+        if !self.vnc_file_download_available()
+            || self.vnc_files.transfer.is_some()
+            || self.vnc_files.selected_paths.is_empty()
+        {
             return;
         }
         let remote_paths = self
@@ -233,6 +289,7 @@ impl RemoteDesktopSessionEntity {
                 if session.worker_generation != generation
                     || session.vnc_files.transfer.is_some()
                     || !session.vnc_files.open
+                    || !session.vnc_file_download_available()
                 {
                     return;
                 }
@@ -279,10 +336,13 @@ impl DesktopChrome<'_> {
     pub(super) fn render_vnc_file_browser(
         &self,
         browser: RemoteDesktopVncFileBrowserState,
+        can_upload: bool,
+        can_download: bool,
         cx: &mut Context<RemoteDesktopSessionEntity>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let loading = browser.pending_request_id.is_some();
+        let disable_upload = loading || browser.list_failed || browser.current_path.is_empty();
         let path_label = if browser.current_path.is_empty() {
             self.i18n.t("remote_desktop.file_browser_roots")
         } else {
@@ -443,8 +503,8 @@ impl DesktopChrome<'_> {
                 })
                 .child(modal_header(
                     &self.tokens,
-                    self.i18n.t("remote_desktop.file_browser_title"),
-                    self.i18n.t("remote_desktop.file_browser_description"),
+                    self.i18n.t("remote_desktop.file_browser"),
+                    String::new(),
                 ))
                 .child(
                     modal_body(&self.tokens)
@@ -588,7 +648,17 @@ impl DesktopChrome<'_> {
                                 }),
                             ))
                         })
-                        .when(browser.transfer.is_none(), |footer| {
+                        .when(can_upload && browser.transfer.is_none(), |footer| {
+                            footer.child(self.workspace_toolbar_action_button(
+                                self.i18n.t("fileManager.upload"),
+                                None,
+                                compact_vnc_file_button(disable_upload),
+                                cx.listener(|session, _, _, cx| {
+                                    session.choose_vnc_upload_files(cx)
+                                }),
+                            ))
+                        })
+                        .when(can_download && browser.transfer.is_none(), |footer| {
                             footer.child(self.workspace_toolbar_action_button(
                                 self.i18n.t("remote_desktop.file_download"),
                                 Some(Self::render_lucide_icon(

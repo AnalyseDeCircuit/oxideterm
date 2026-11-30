@@ -15,6 +15,8 @@ mod helper_process;
 mod helper_protocol;
 mod model;
 mod provider;
+mod rdp_file;
+pub use rdp_file::RdpFile;
 mod request_writer;
 mod secret;
 mod worker;
@@ -51,7 +53,7 @@ pub use model::{
     RemoteDesktopRemoteFileKind, RemoteDesktopSessionId, RemoteDesktopSessionOptions,
     RemoteDesktopSessionStatus, RemoteDesktopSize, RemoteDesktopSocksProxy,
     RemoteDesktopVncCompression, RemoteDesktopVncImageQuality, RemoteDesktopVncOptions,
-    RemoteDesktopVncSecurityPolicy, RemoteDesktopVncSessionMode,
+    RemoteDesktopVncSecurityPolicy, RemoteDesktopVncSessionMode, VncDepth, VncRoute,
 };
 pub use provider::{
     REMOTE_DESKTOP_PLUGIN_PROTOCOL_VERSION, RemoteDesktopProviderCapabilities,

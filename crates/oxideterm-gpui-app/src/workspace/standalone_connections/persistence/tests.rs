@@ -254,6 +254,7 @@ fn temporary_sessions_persist_metadata_and_reauthenticate_into_the_same_record()
             protocol,
             endpoint: RemoteDesktopEndpoint::new(host, port),
             transport_endpoint: Some(RemoteDesktopEndpoint::new("127.0.0.1", 59999)),
+            shared_folder: None,
             socks_proxy: Some(Arc::new(RemoteDesktopSocksProxy {
                 host: "proxy.test".into(),
                 port: 1080,

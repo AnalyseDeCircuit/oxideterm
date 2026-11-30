@@ -102,7 +102,12 @@ impl RemoteDesktopSessionEntity {
             _ => None,
         };
         let file_transfer = match &request {
-            RemoteDesktopHelperRequest::ClipboardFiles { transfer_id, paths } => Some((
+            RemoteDesktopHelperRequest::ClipboardFiles { transfer_id, paths }
+            | RemoteDesktopHelperRequest::VncUploadLocalFiles {
+                transfer_id,
+                local_paths: paths,
+                ..
+            } => Some((
                 transfer_id.clone(),
                 format!("local_to_remote files={}", paths.len()),
             )),

@@ -462,7 +462,12 @@ impl ConnectionFormView {
                             .connection_form_state(cx)
                             .form
                             .as_ref()
-                            .is_some_and(|form| form.transport == NewConnectionTransport::Rdp)
+                            .is_some_and(|form| {
+                                matches!(
+                                    form.transport,
+                                    NewConnectionTransport::Rdp | NewConnectionTransport::Vnc
+                                )
+                            })
                     {
                         continue;
                     }

@@ -190,6 +190,7 @@ impl BrowserConnectionCapabilities {
 
 #[derive(Clone, Default)]
 pub struct ConnectionFormEnvironment {
+    pub global_upstream_proxy_configured: bool,
     pub browser: Option<BrowserConnectionCapabilities>,
     pub connections: Vec<ConnectionInfo>,
     pub groups: Vec<String>,
@@ -218,6 +219,7 @@ impl ConnectionFormEnvironment {
     ) -> Self {
         Self {
             connections: store.connection_infos(),
+            global_upstream_proxy_configured: settings.network.upstream_proxy.is_some(),
             groups: store.groups().to_vec(),
             totp: store
                 .totp_credentials()

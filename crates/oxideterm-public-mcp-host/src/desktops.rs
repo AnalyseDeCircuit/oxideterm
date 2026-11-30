@@ -74,6 +74,7 @@ impl PublicMcpHost {
                 protocol: saved.protocol,
                 endpoint: RemoteDesktopEndpoint::new(saved.host, saved.port),
                 transport_endpoint: None,
+                shared_folder: None,
                 socks_proxy: None,
                 username: saved.username,
                 domain: saved.domain,

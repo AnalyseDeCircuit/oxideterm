@@ -881,6 +881,7 @@ pub fn preview_remote_desktop_profile(
         protocol,
         endpoint: RemoteDesktopEndpoint::for_protocol("preview.local", protocol),
         transport_endpoint: None,
+        shared_folder: None,
         socks_proxy: None,
         username: None,
         domain: None,

@@ -46,6 +46,14 @@ pub struct RemoteDesktopProviderCapabilities {
     pub cursor: bool,
     #[serde(default)]
     pub binary_frames: bool,
+    #[serde(default)]
+    pub rdp_launch_options: bool,
+    #[serde(default)]
+    pub rdp_printer: bool,
+    #[serde(default)]
+    pub rdp_shared_folder: bool,
+    #[serde(default)]
+    pub vnc_route_options: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -239,6 +247,10 @@ fn builtin_provider_capabilities(
         resize: true,
         cursor: true,
         binary_frames: true,
+        rdp_launch_options: protocol == RemoteDesktopProtocol::Rdp,
+        rdp_printer: protocol == RemoteDesktopProtocol::Rdp,
+        rdp_shared_folder: protocol == RemoteDesktopProtocol::Rdp,
+        vnc_route_options: protocol == RemoteDesktopProtocol::Vnc,
     }
 }
 

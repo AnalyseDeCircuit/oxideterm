@@ -2330,6 +2330,7 @@ mod tests {
                             protocol,
                             endpoint: oxideterm_remote_desktop::RemoteDesktopEndpoint::for_protocol("fixture.invalid", protocol),
                             transport_endpoint: None,
+                            shared_folder: None,
                             socks_proxy: None,
                             username: None,
                             domain: None,

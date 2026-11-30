@@ -50,6 +50,7 @@ impl RemoteDesktopFakeBackend {
                 endpoint,
                 transport_endpoint: _,
                 socks_proxy: _,
+                shared_folder: _,
                 size,
                 scale_factor: _,
                 read_only,
@@ -124,6 +125,7 @@ impl RemoteDesktopFakeBackend {
             | RemoteDesktopHelperRequest::ClipboardData { .. }
             | RemoteDesktopHelperRequest::ClipboardFiles { .. }
             | RemoteDesktopHelperRequest::VncListRemoteFiles { .. }
+            | RemoteDesktopHelperRequest::VncUploadLocalFiles { .. }
             | RemoteDesktopHelperRequest::VncDownloadRemoteFiles { .. }
             | RemoteDesktopHelperRequest::CancelVncFileTransfer { .. }
             | RemoteDesktopHelperRequest::CancelClipboardTransfer { .. }

@@ -35,8 +35,16 @@ pub struct RemoteDesktopServerCertificate {
 pub enum RemoteDesktopServerIdentityKind {
     #[default]
     X509Certificate,
+    RsaPublicKey,
+    RsaAuthenticationOnly,
     AnonymousTls,
     InsecureLegacy,
+}
+
+impl RemoteDesktopServerIdentityKind {
+    pub fn can_pin(self) -> bool {
+        matches!(self, Self::X509Certificate | Self::RsaPublicKey)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -152,6 +160,8 @@ pub enum RemoteDesktopHelperRequest {
         transport_endpoint: Option<RemoteDesktopEndpoint>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         socks_proxy: Option<crate::RemoteDesktopSocksProxy>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shared_folder: Option<PathBuf>,
         /// Indicates whether the UI can answer a later password challenge
         /// without sending any credential material during preflight.
         #[serde(default)]
@@ -227,6 +237,11 @@ pub enum RemoteDesktopHelperRequest {
         request_id: String,
         path: String,
     },
+    VncUploadLocalFiles {
+        transfer_id: String,
+        local_paths: Vec<PathBuf>,
+        remote_directory: String,
+    },
     VncDownloadRemoteFiles {
         transfer_id: String,
         remote_paths: Vec<String>,
@@ -259,6 +274,7 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 endpoint,
                 transport_endpoint,
                 socks_proxy,
+                shared_folder,
                 password_available,
                 username_available,
                 size,
@@ -272,6 +288,7 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 .field("endpoint", endpoint)
                 .field("transport_endpoint", transport_endpoint)
                 .field("socks_proxy", socks_proxy)
+                .field("shares_folder", &shared_folder.is_some())
                 .field("password_available", password_available)
                 .field("username_available", username_available)
                 .field("size", size)
@@ -384,6 +401,15 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 .field("request_id", request_id)
                 .field("path", &format_args!("<redacted:{}>", path.chars().count()))
                 .finish(),
+            Self::VncUploadLocalFiles {
+                transfer_id,
+                local_paths,
+                ..
+            } => formatter
+                .debug_struct("VncUploadLocalFiles")
+                .field("transfer_id", transfer_id)
+                .field("file_count", &local_paths.len())
+                .finish_non_exhaustive(),
             Self::VncDownloadRemoteFiles {
                 transfer_id,
                 remote_paths,
@@ -738,6 +764,7 @@ mod tests {
             protocol: RemoteDesktopProtocol::Rdp,
             endpoint: RemoteDesktopEndpoint::new("desktop.test", 3389),
             transport_endpoint: None,
+            shared_folder: None,
             socks_proxy: Some(crate::RemoteDesktopSocksProxy {
                 host: "proxy.test".into(),
                 port: 1080,

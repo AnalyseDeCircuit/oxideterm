@@ -84,6 +84,28 @@ fn run_remote_desktop_worker_with_close_grace(
     delivery_tx: mpsc::Sender<RemoteDesktopWorkerDelivery>,
     close_grace_period: Duration,
 ) {
+    let options = &config.profile.session_options;
+    let missing = match config.profile.protocol {
+        crate::RemoteDesktopProtocol::Rdp => {
+            (!config.provider.capabilities.rdp_launch_options
+                && (options.rdp.negotiate_kerberos
+                    || !options.rdp.alternate_shell.is_empty()
+                    || !options.rdp.work_dir.is_empty()))
+                || (options.rdp.redirect_printer && !config.provider.capabilities.rdp_printer)
+                || (config.profile.shared_folder.is_some()
+                    && !config.provider.capabilities.rdp_shared_folder)
+        }
+        crate::RemoteDesktopProtocol::Vnc => {
+            !config.provider.capabilities.vnc_route_options
+                && (options.vnc.route != crate::VncRoute::Direct
+                    || options.vnc.depth != crate::VncDepth::Full)
+        }
+        _ => false,
+    };
+    if missing {
+        send_delivery(&delivery_tx,RemoteDesktopWorkerDelivery::TransportFailed{worker_id:config.worker_id,message:"The installed remote desktop plugin does not support the requested connection options.".into()});
+        return;
+    }
     match helper_process::spawn_remote_desktop_helper(&config.provider) {
         Ok(mut helper) => {
             let stdout = helper.child.stdout.take();
@@ -236,7 +258,7 @@ pub fn initial_connect_request(
     scale_factor: Option<u32>,
     monitor_layout: RemoteDesktopMonitorLayout,
 ) -> RemoteDesktopHelperRequest {
-    let session_options = effective_session_options(profile.session_options, provider);
+    let session_options = effective_session_options(profile.session_options.clone(), provider);
     let monitor_layout = if session_options.display.use_all_monitors {
         monitor_layout
     } else {
@@ -251,6 +273,7 @@ pub fn initial_connect_request(
             .socks_proxy
             .as_ref()
             .map(|proxy| proxy.duplicate_for_connect()),
+        shared_folder: profile.shared_folder.clone(),
         password_available,
         username_available: profile
             .username
@@ -448,6 +471,7 @@ mod tests {
             ),
             transport_endpoint: None,
             socks_proxy: None,
+            shared_folder: None,
             username: None,
             domain: None,
             credential_ref: None,
@@ -540,6 +564,7 @@ mod tests {
             rdp: crate::RemoteDesktopRdpOptions {
                 network_profile: crate::RemoteDesktopRdpNetworkProfile::LowBandwidth,
                 disable_graphics_pipeline: true,
+                ..Default::default()
             },
             vnc: crate::RemoteDesktopVncOptions::default(),
         };

@@ -43,8 +43,32 @@ pub enum RemoteDesktopVncCompression {
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VncRoute {
+    #[default]
+    Direct,
+    Repeater,
+    Reverse,
+}
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VncDepth {
+    #[default]
+    Full,
+    Rgb565,
+    Rgb332,
+}
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopVncOptions {
+    #[serde(default)]
+    pub route: VncRoute,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub route_address: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repeater_id: String,
+    #[serde(default)]
+    pub depth: VncDepth,
     #[serde(default)]
     pub security_policy: RemoteDesktopVncSecurityPolicy,
     #[serde(default)]
@@ -116,6 +140,8 @@ pub struct NegotiatedCapabilities {
     pub vendor_file_download: NegotiatedCapabilityStatus,
     #[serde(default)]
     pub vendor_file_upload: NegotiatedCapabilityStatus,
+    #[serde(default)]
+    pub vendor_directory_upload: NegotiatedCapabilityStatus,
     #[serde(default)]
     pub extended_key_events: NegotiatedCapabilityStatus,
     #[serde(default)]
@@ -218,9 +244,17 @@ pub enum RemoteDesktopRdpNetworkProfile {
 }
 
 /// RDP-specific controls persisted with a connection profile.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopRdpOptions {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub alternate_shell: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub work_dir: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub negotiate_kerberos: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub redirect_printer: bool,
     #[serde(default)]
     pub network_profile: RemoteDesktopRdpNetworkProfile,
     /// Disables the EGFX dynamic channel so the server falls back to bitmap updates.
@@ -228,7 +262,21 @@ pub struct RemoteDesktopRdpOptions {
     pub disable_graphics_pipeline: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+impl std::fmt::Debug for RemoteDesktopRdpOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A launch command can contain arguments that do not belong in diagnostics.
+        f.debug_struct("RemoteDesktopRdpOptions")
+            .field("has_start_program", &!self.alternate_shell.is_empty())
+            .field("has_work_dir", &!self.work_dir.is_empty())
+            .field("negotiate_kerberos", &self.negotiate_kerberos)
+            .field("redirect_printer", &self.redirect_printer)
+            .field("network_profile", &self.network_profile)
+            .field("disable_graphics_pipeline", &self.disable_graphics_pipeline)
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopSessionOptions {
     #[serde(default)]
@@ -421,6 +469,9 @@ pub struct RemoteDesktopConnectionProfile {
     /// Runtime-only proxy credentials belong to the session, never to profile exports.
     #[serde(skip)]
     pub socks_proxy: Option<std::sync::Arc<RemoteDesktopSocksProxy>>,
+    /// Local picker grant for this tab; a restored or imported profile must never grant access.
+    #[serde(skip)]
+    pub shared_folder: Option<std::path::PathBuf>,
     pub username: Option<String>,
     pub domain: Option<String>,
     pub credential_ref: Option<String>,
@@ -456,6 +507,7 @@ impl RemoteDesktopConnectionProfile {
             endpoint,
             transport_endpoint: None,
             socks_proxy: None,
+            shared_folder: None,
             username: None,
             domain: None,
             credential_ref: None,

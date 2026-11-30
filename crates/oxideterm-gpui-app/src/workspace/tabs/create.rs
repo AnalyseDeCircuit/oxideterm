@@ -438,6 +438,7 @@ impl WorkspaceApp {
             protocol,
             endpoint,
             transport_endpoint: None,
+            shared_folder: None,
             socks_proxy: None,
             username: launch.username,
             domain: launch.domain,

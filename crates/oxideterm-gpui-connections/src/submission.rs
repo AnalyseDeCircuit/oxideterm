@@ -1823,7 +1823,11 @@ pub fn prepare_remote_desktop_form(
         form.error = Some(i18n.t("modals.new_connection.remote_desktop_password_required"));
         return None;
     }
-    let proxy_policy = if protocol == RemoteDesktopProtocol::Rdp {
+    let supports_proxy = matches!(
+        protocol,
+        RemoteDesktopProtocol::Rdp | RemoteDesktopProtocol::Vnc
+    );
+    let proxy_policy = if supports_proxy {
         match rdp_proxy_policy_from_form(form) {
             Ok(policy) => policy,
             Err(key) => {
@@ -1834,26 +1838,25 @@ pub fn prepare_remote_desktop_form(
     } else {
         SavedUpstreamProxyPolicy::Direct
     };
-    let socks_proxy =
-        if protocol == RemoteDesktopProtocol::Rdp && action != NewConnectionSubmitAction::Save {
-            match oxideterm_session_adapter::rdp_socks_proxy_from_saved_policy(
-                store,
-                settings,
-                &proxy_policy,
-                form.remote_desktop_ssh_gateway_connection_id.is_some(),
-            ) {
-                Ok(proxy) => proxy,
-                Err(error) => {
-                    form.error = Some(format!(
-                        "{}: {error}",
-                        i18n.t("modals.new_connection.remote_desktop_proxy_failed")
-                    ));
-                    return None;
-                }
+    let socks_proxy = if supports_proxy && action != NewConnectionSubmitAction::Save {
+        match oxideterm_session_adapter::rdp_socks_proxy_from_saved_policy(
+            store,
+            settings,
+            &proxy_policy,
+            form.remote_desktop_ssh_gateway_connection_id.is_some(),
+        ) {
+            Ok(proxy) => proxy,
+            Err(error) => {
+                form.error = Some(format!(
+                    "{}: {error}",
+                    i18n.t("modals.new_connection.remote_desktop_proxy_failed")
+                ));
+                return None;
             }
-        } else {
-            None
-        };
+        }
+    } else {
+        None
+    };
     let label = remote_desktop_profile_label(&form.name, protocol, &host, port);
     let username = Some(form.username.trim().to_string()).filter(|username| !username.is_empty());
     let password = if form.empty_password {
@@ -1878,7 +1881,13 @@ pub fn prepare_remote_desktop_form(
             || existing_profile.as_ref().is_some_and(|p| p.empty_password));
 
     let source_profile = existing_profile.as_ref().or(reconnect_profile);
-    let domain = source_profile.and_then(|profile| profile.domain.clone());
+    let domain = if protocol == RemoteDesktopProtocol::Rdp {
+        Some(form.rdp_domain.trim())
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    } else {
+        source_profile.and_then(|profile| profile.domain.clone())
+    };
     let read_only = if protocol == RemoteDesktopProtocol::Spice {
         form.remote_desktop_read_only
     } else {
@@ -1903,7 +1912,7 @@ pub fn prepare_remote_desktop_form(
         credential: credential_to_save,
         clear_credential,
         read_only,
-        session_options: form.remote_desktop_session_options,
+        session_options: form.remote_desktop_session_options.clone(),
         pre_connect_command: (!form.pre_connect_command.trim().is_empty())
             .then(|| form.pre_connect_command.trim().to_string()),
     });
@@ -1915,6 +1924,11 @@ pub fn prepare_remote_desktop_form(
         protocol,
         endpoint: RemoteDesktopEndpoint::new(host, port),
         transport_endpoint: None,
+        shared_folder: if protocol == RemoteDesktopProtocol::Rdp {
+            form.rdp_shared_folder.clone()
+        } else {
+            None
+        },
         socks_proxy,
         username,
         domain,
@@ -1922,7 +1936,7 @@ pub fn prepare_remote_desktop_form(
         read_only,
         // A reconnect reuses the profile, so keep the user's per-session
         // redirection choices on the profile instead of rebuilding defaults.
-        session_options: form.remote_desktop_session_options,
+        session_options: form.remote_desktop_session_options.clone(),
     };
     form.pending = true;
     form.error = None;
@@ -2297,8 +2311,11 @@ pub fn prepare_saved_desktop_open(
             i18n.t("sessionManager.remote_desktop_profiles.open_failed")
         )
     })?;
-    let socks_proxy = if saved.protocol == RemoteDesktopProtocol::Rdp {
-        if password.is_none() {
+    let socks_proxy = if matches!(
+        saved.protocol,
+        RemoteDesktopProtocol::Rdp | RemoteDesktopProtocol::Vnc
+    ) {
+        if saved.protocol == RemoteDesktopProtocol::Rdp && password.is_none() {
             // Imported and synced profiles may lack device-local credentials.
             let mut form =
                 crate::form_state::form_from_remote_desktop_profile(&saved, String::new());
@@ -2328,6 +2345,7 @@ pub fn prepare_saved_desktop_open(
         protocol: saved.protocol,
         endpoint: RemoteDesktopEndpoint::new(saved.host, saved.port),
         transport_endpoint: None,
+        shared_folder: None,
         socks_proxy,
         username: saved.username,
         domain: saved.domain,

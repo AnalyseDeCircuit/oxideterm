@@ -4,7 +4,7 @@
 use std::io::{BufRead, Read, Write};
 
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::{
     REMOTE_DESKTOP_MAX_FRAME_UPDATE_BATCH_REGIONS, RemoteDesktopClipboardData,
@@ -122,23 +122,37 @@ pub fn write_request_line(
             },
             &data.bytes,
         ),
-        _ => write_line(writer, request),
+        _ if request_contains_sensitive_data(request) => write_sensitive_line(writer, request),
+        _ => write_plain_line(writer, request),
     }
 }
 
 pub fn read_request_line(
     reader: &mut impl BufRead,
 ) -> Result<Option<RemoteDesktopHelperRequest>, RemoteDesktopJsonLineError> {
-    // Requests can contain credentials during the authentication stage.
-    let mut line = Zeroizing::new(String::new());
+    let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
         return Ok(None);
     }
-    let trimmed = trim_json_line(&line)?;
-    if let Ok(header) = serde_json::from_str::<RemoteDesktopBinaryRequestHeader>(trimmed) {
-        return read_binary_request(reader, header).map(Some);
+    let result = (|| {
+        let trimmed = trim_json_line(&line)?;
+        if may_be_binary_request_header(trimmed)
+            && let Ok(header) = serde_json::from_str::<RemoteDesktopBinaryRequestHeader>(trimmed)
+        {
+            return read_binary_request(reader, header).map(Some);
+        }
+        decode_line(trimmed).map(Some)
+    })();
+    // Zeroize credential- or text-bearing lines, as well as malformed lines
+    // whose variant could not be identified.
+    if match &result {
+        Ok(Some(request)) => request_contains_sensitive_data(request),
+        Ok(None) => false,
+        Err(_) => true,
+    } {
+        line.zeroize();
     }
-    decode_line(trimmed).map(Some)
+    result
 }
 
 pub fn encode_event_line(
@@ -194,23 +208,74 @@ pub fn write_event_line(
             },
             &data.bytes,
         ),
-        _ => write_line(writer, event),
+        _ if event_contains_sensitive_data(event) => write_sensitive_line(writer, event),
+        _ => write_plain_line(writer, event),
     }
 }
 
 pub fn read_event_line(
     reader: &mut impl BufRead,
 ) -> Result<Option<RemoteDesktopHelperEvent>, RemoteDesktopJsonLineError> {
-    // Clipboard text can contain user secrets even when protocol events do not.
-    let mut line = Zeroizing::new(String::new());
+    let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
         return Ok(None);
     }
-    let trimmed = trim_json_line(&line)?;
-    if let Ok(header) = serde_json::from_str::<RemoteDesktopBinaryEventHeader>(trimmed) {
-        return read_binary_event(reader, header).map(Some);
+    let result = (|| {
+        let trimmed = trim_json_line(&line)?;
+        if may_be_binary_event_header(trimmed)
+            && let Ok(header) = serde_json::from_str::<RemoteDesktopBinaryEventHeader>(trimmed)
+        {
+            return read_binary_event(reader, header).map(Some);
+        }
+        decode_line(trimmed).map(Some)
+    })();
+    // Clipboard text can contain user secrets even when high-frequency frame
+    // and cursor headers do not; also clear unparseable lines defensively.
+    if match &result {
+        Ok(Some(event)) => event_contains_sensitive_data(event),
+        Ok(None) => false,
+        Err(_) => true,
+    } {
+        line.zeroize();
     }
-    decode_line(trimmed).map(Some)
+    result
+}
+
+fn may_be_binary_request_header(trimmed: &str) -> bool {
+    // Fast-path skip avoids a guaranteed failed JSON parse on high-frequency
+    // pointer and keyboard requests while preserving full JSON compatibility
+    // (including unicode-escaped type tags).
+    trimmed.starts_with("{\"type\":\"clipboardDataBinary\"")
+        || trimmed.contains("clipboardDataBinary")
+        || trimmed.contains("\\u")
+}
+
+fn may_be_binary_event_header(trimmed: &str) -> bool {
+    trimmed.starts_with("{\"type\":\"frameBinary\"")
+        || trimmed.starts_with("{\"type\":\"frameUpdateBinary\"")
+        || trimmed.starts_with("{\"type\":\"frameUpdateBatchBinary\"")
+        || trimmed.starts_with("{\"type\":\"clipboardDataBinary\"")
+        || trimmed.contains("Binary")
+        || trimmed.contains("\\u")
+}
+
+fn request_contains_sensitive_data(request: &RemoteDesktopHelperRequest) -> bool {
+    matches!(
+        request,
+        RemoteDesktopHelperRequest::StartConnect {
+            socks_proxy: Some(_),
+            ..
+        } | RemoteDesktopHelperRequest::Connect { .. }
+            | RemoteDesktopHelperRequest::Authenticate { .. }
+            | RemoteDesktopHelperRequest::Key { .. }
+            | RemoteDesktopHelperRequest::Text { .. }
+            | RemoteDesktopHelperRequest::ClipboardText { .. }
+            | RemoteDesktopHelperRequest::PasteText { .. }
+    )
+}
+
+fn event_contains_sensitive_data(event: &RemoteDesktopHelperEvent) -> bool {
+    matches!(event, RemoteDesktopHelperEvent::ClipboardText { .. })
 }
 
 fn encode_line<T: serde::Serialize>(
@@ -223,6 +288,14 @@ fn encode_line<T: serde::Serialize>(
     Ok(line)
 }
 
+fn encode_plain_line<T: serde::Serialize>(
+    value: &T,
+) -> Result<String, RemoteDesktopJsonLineError> {
+    let mut line = serde_json::to_string(value)?;
+    line.push('\n');
+    Ok(line)
+}
+
 fn decode_line<T: serde::de::DeserializeOwned>(
     line: &str,
 ) -> Result<T, RemoteDesktopJsonLineError> {
@@ -230,11 +303,20 @@ fn decode_line<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_str(trimmed)?)
 }
 
-fn write_line<T: serde::Serialize>(
+fn write_sensitive_line<T: serde::Serialize>(
     writer: &mut impl Write,
     value: &T,
 ) -> Result<(), RemoteDesktopJsonLineError> {
     writer.write_all(encode_line(value)?.as_bytes())?;
+    writer.flush()?;
+    Ok(())
+}
+
+fn write_plain_line<T: serde::Serialize>(
+    writer: &mut impl Write,
+    value: &T,
+) -> Result<(), RemoteDesktopJsonLineError> {
+    writer.write_all(encode_plain_line(value)?.as_bytes())?;
     writer.flush()?;
     Ok(())
 }
@@ -252,7 +334,7 @@ fn write_binary_event(
     header: RemoteDesktopBinaryEventHeader,
     payload: &[u8],
 ) -> Result<(), RemoteDesktopJsonLineError> {
-    writer.write_all(encode_line(&header)?.as_bytes())?;
+    writer.write_all(encode_plain_line(&header)?.as_bytes())?;
     writer.write_all(payload)?;
     writer.flush()?;
     Ok(())
@@ -263,7 +345,7 @@ fn write_binary_request(
     header: RemoteDesktopBinaryRequestHeader,
     payload: &[u8],
 ) -> Result<(), RemoteDesktopJsonLineError> {
-    writer.write_all(encode_line(&header)?.as_bytes())?;
+    writer.write_all(encode_plain_line(&header)?.as_bytes())?;
     writer.write_all(payload)?;
     writer.flush()?;
     Ok(())
@@ -299,7 +381,7 @@ fn write_binary_frame_update_batch(
         updates,
         payload_len,
     };
-    writer.write_all(encode_line(&header)?.as_bytes())?;
+    writer.write_all(encode_plain_line(&header)?.as_bytes())?;
     for update in &batch.updates {
         writer.write_all(&update.bytes)?;
     }

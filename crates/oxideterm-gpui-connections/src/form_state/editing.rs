@@ -126,6 +126,17 @@ pub fn current_connection_field_mut(form: &mut NewConnectionForm) -> &mut String
         NewConnectionField::TunnelTargetPort => &mut form.tunnel_target_port,
         NewConnectionField::Port => &mut form.port,
         NewConnectionField::Username => &mut form.username,
+        NewConnectionField::RdpDomain => &mut form.rdp_domain,
+        NewConnectionField::VncRouteAddress => {
+            &mut form.remote_desktop_session_options.vnc.route_address
+        }
+        NewConnectionField::VncRepeaterId => {
+            &mut form.remote_desktop_session_options.vnc.repeater_id
+        }
+        NewConnectionField::RdpAlternateShell => {
+            &mut form.remote_desktop_session_options.rdp.alternate_shell
+        }
+        NewConnectionField::RdpWorkDir => &mut form.remote_desktop_session_options.rdp.work_dir,
         NewConnectionField::Password => password_draft_mut(form),
         NewConnectionField::KeyPath => &mut form.key_path,
         NewConnectionField::ManagedKeyId => &mut form.managed_key_id,
@@ -293,6 +304,15 @@ pub fn current_connection_field(form: &NewConnectionForm) -> &str {
         NewConnectionField::TunnelTargetPort => &form.tunnel_target_port,
         NewConnectionField::Port => &form.port,
         NewConnectionField::Username => &form.username,
+        NewConnectionField::RdpDomain => &form.rdp_domain,
+        NewConnectionField::VncRouteAddress => {
+            &form.remote_desktop_session_options.vnc.route_address
+        }
+        NewConnectionField::VncRepeaterId => &form.remote_desktop_session_options.vnc.repeater_id,
+        NewConnectionField::RdpAlternateShell => {
+            &form.remote_desktop_session_options.rdp.alternate_shell
+        }
+        NewConnectionField::RdpWorkDir => &form.remote_desktop_session_options.rdp.work_dir,
         NewConnectionField::Password => &form.password,
         NewConnectionField::KeyPath => &form.key_path,
         NewConnectionField::ManagedKeyId => &form.managed_key_id,
