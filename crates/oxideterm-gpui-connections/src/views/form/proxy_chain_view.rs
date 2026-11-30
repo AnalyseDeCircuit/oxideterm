@@ -1059,7 +1059,11 @@ impl ConnectionFormView {
                     name: Some(row_content * 0.42),
                     image: Some(row_content * (1.0 - 0.42 - 0.18) - 2.0 * self.tokens.spacing.two),
                     namespace: None,
-                    state: Some(row_content * 0.18),
+                    state: Some(
+                        (row_content * 0.18
+                            - super::field_controls::container_state_dot_overhead(&self.tokens))
+                        .max(0.0),
+                    ),
                     base_size: self.tokens.metrics.ui_text_sm,
                     small_size: self.tokens.metrics.ui_text_xs,
                 };
