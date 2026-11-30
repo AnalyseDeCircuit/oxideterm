@@ -207,7 +207,10 @@ struct RemoteDesktopRenderDiagnostics {
     pending_texture_upload_bytes: u64,
     dirty_tiles_refreshed: u64,
     frame_tiles_created: u64,
+    frame_tiles_reused: u64,
+    recovery_requests: u64,
     retired_images: u64,
+    retired_textures: u64,
     total_apply_micros: u64,
     max_apply_micros: u64,
 }
@@ -220,6 +223,7 @@ impl RemoteDesktopRenderDiagnostics {
         apply_elapsed: Duration,
         apply_stats: RemoteDesktopFrameApplyStats,
         retired_images: usize,
+        retired_textures: usize,
     ) {
         self.batches = self.batches.saturating_add(1);
         self.events_drained = self.events_drained.saturating_add(drained_events as u64);
@@ -264,7 +268,13 @@ impl RemoteDesktopRenderDiagnostics {
         self.frame_tiles_created = self
             .frame_tiles_created
             .saturating_add(apply_stats.frame_tiles_created as u64);
+        self.frame_tiles_reused = self
+            .frame_tiles_reused
+            .saturating_add(apply_stats.frame_tiles_reused as u64);
         self.retired_images = self.retired_images.saturating_add(retired_images as u64);
+        self.retired_textures = self
+            .retired_textures
+            .saturating_add(retired_textures as u64);
         let apply_micros = duration_micros_u64(apply_elapsed);
         self.total_apply_micros = self.total_apply_micros.saturating_add(apply_micros);
         self.max_apply_micros = self.max_apply_micros.max(apply_micros);

@@ -1001,6 +1001,23 @@ pub struct RemoteDesktopFrameUpdate {
 }
 
 impl RemoteDesktopFrameUpdate {
+    /// A standalone, uncompressed desktop-sized update can also establish a new base.
+    pub fn into_full_frame(self) -> Option<RemoteDesktopFrame> {
+        if self.compression != RemoteDesktopFrameCompression::None
+            || self.rect != RemoteDesktopRect::new(0, 0, self.size.width, self.size.height)
+            || !self.is_complete()
+        {
+            return None;
+        }
+        Some(RemoteDesktopFrame {
+            size: self.size,
+            format: self.format,
+            graphics_epoch: self.graphics_epoch,
+            trace_id: self.trace_id,
+            bytes: self.bytes,
+        })
+    }
+
     pub fn new(
         size: RemoteDesktopSize,
         rect: RemoteDesktopRect,

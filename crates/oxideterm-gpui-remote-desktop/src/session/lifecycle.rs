@@ -161,6 +161,7 @@ impl RemoteDesktopSessionEntity {
         self.state.begin_transport_reconnect();
         let retired_images = self.state.take_retired_images();
         let retired_textures = self.state.take_retired_textures();
+        let _ = self.state.take_recycled_frame_buffers();
         self.drop_images(retired_images, window, cx);
         Self::drop_textures(retired_textures, window);
 
@@ -262,6 +263,8 @@ impl RemoteDesktopSessionEntity {
                     // Saturation breaks delta continuity, so the session asks
                     // its helper for one new base frame.
                     if let Some(worker) = self.worker.as_ref() {
+                        self.render_diagnostics.recovery_requests =
+                            self.render_diagnostics.recovery_requests.saturating_add(1);
                         worker.send(RemoteDesktopHelperRequest::RequestFrame);
                     }
                 }
@@ -671,17 +674,22 @@ impl RemoteDesktopSessionEntity {
         let apply_elapsed = apply_started_at.elapsed();
         let retired_images = self.state.take_retired_images();
         let retired_textures = self.state.take_retired_textures();
+        for buffer in self.state.take_recycled_frame_buffers() {
+            frame_slot.recycle_frame_buffer(buffer);
+        }
         let retired_image_count = retired_images.len();
+        let retired_texture_count = retired_textures.len();
         self.render_diagnostics.record_batch(
             drained_events,
             budget_hit,
             apply_elapsed,
             apply_stats,
             retired_image_count,
+            retired_texture_count,
         );
         if remote_desktop_diagnostics_enabled() {
             eprintln!(
-                "[oxideterm:remote-desktop-render] tab={:?} protocol={:?} provider={} resize={} clipboard_data={} gen={generation} trace={:?}->{:?} drained={drained_events} budget_hit={budget_hit} apply_us={} full={} updates={} dirty_applied={} dirty_rejected={} dirty_px={} dirty_frame_px={} pending_texture_updates={} pending_texture_bytes={} texture_updates={} textures_created={} retired={} full_update_recoveries={} totals={:?}",
+                "[oxideterm:remote-desktop-render] tab={:?} protocol={:?} provider={} resize={} clipboard_data={} gen={generation} trace={:?}->{:?} drained={drained_events} budget_hit={budget_hit} apply_us={} full={} updates={} dirty_applied={} dirty_rejected={} dirty_px={} dirty_frame_px={} pending_texture_updates={} pending_texture_bytes={} texture_updates={} textures_created={} textures_reused={} retired_images={} retired_textures={} recovery_requests={} full_update_recoveries={} totals={:?}",
                 self.tab_id,
                 self.profile.protocol,
                 self.provider.id,
@@ -700,7 +708,10 @@ impl RemoteDesktopSessionEntity {
                 apply_stats.pending_texture_upload_bytes,
                 apply_stats.dirty_tiles_refreshed,
                 apply_stats.frame_tiles_created,
+                apply_stats.frame_tiles_reused,
                 retired_image_count,
+                retired_texture_count,
+                self.render_diagnostics.recovery_requests,
                 apply_stats.full_update_recoveries,
                 self.render_diagnostics,
             );

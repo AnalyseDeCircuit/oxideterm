@@ -191,9 +191,20 @@ pub trait AiModelPickerHost: AiChatActions {
     fn refresh_ai_model_selector_provider_statuses(&mut self, cx: &mut Self::Cx<'_>) {
         self.ensure_ai_provider_key_statuses(cx);
         let providers = self.ai_model_selector_providers(cx);
+        // Only schedule background ACP probes for plugins that are currently available;
+        // unavailable plugins must not trigger interactive "enable plugin" toasts on mount
+        // or dropdown open.
+        let available_plugins: std::collections::HashSet<String> = self
+            .chat_settings()
+            .acp_agents
+            .iter()
+            .filter_map(|agent| agent.plugin_id.as_deref())
+            .filter(|id| self.ai_picker_plugin_available(id, cx))
+            .map(str::to_owned)
+            .collect();
         let settings = self.chat_settings();
         let agents = self.chat_state().update(&mut **cx, |ai, _| {
-            ai.refresh_picker_statuses(providers, settings)
+            ai.refresh_picker_statuses(providers, settings, |id| available_plugins.contains(id))
         });
         for agent_id in agents {
             self.test_ai_acp_agent(agent_id, cx);

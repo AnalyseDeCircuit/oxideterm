@@ -462,6 +462,13 @@ opt-level = 2
 [profile.dev.package.oxideterm-image-decoder]
 opt-level = 2
 
+# Remote desktop decodes, normalizes, and uploads multi-megabyte framebuffers continuously in dev builds.
+[profile.dev.package.oxideterm-remote-desktop]
+opt-level = 2
+
+[profile.dev.package.oxideterm-gpui-remote-desktop]
+opt-level = 2
+
 # GIF playback now decodes frames as they are presented, not only during initial loading.
 [profile.dev.package.gif]
 opt-level = 2

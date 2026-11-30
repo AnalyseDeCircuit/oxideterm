@@ -216,6 +216,13 @@ pub fn write_event_line(
 pub fn read_event_line(
     reader: &mut impl BufRead,
 ) -> Result<Option<RemoteDesktopHelperEvent>, RemoteDesktopJsonLineError> {
+    read_event_line_with_frame_buffer(reader, &mut |len| vec![0; len])
+}
+
+pub(crate) fn read_event_line_with_frame_buffer(
+    reader: &mut impl BufRead,
+    take_frame_buffer: &mut impl FnMut(usize) -> Vec<u8>,
+) -> Result<Option<RemoteDesktopHelperEvent>, RemoteDesktopJsonLineError> {
     let mut line = String::new();
     if reader.read_line(&mut line)? == 0 {
         return Ok(None);
@@ -225,7 +232,7 @@ pub fn read_event_line(
         if may_be_binary_event_header(trimmed)
             && let Ok(header) = serde_json::from_str::<RemoteDesktopBinaryEventHeader>(trimmed)
         {
-            return read_binary_event(reader, header).map(Some);
+            return read_binary_event(reader, header, take_frame_buffer).map(Some);
         }
         decode_line(trimmed).map(Some)
     })();
@@ -390,6 +397,7 @@ fn write_binary_frame_update_batch(
 fn read_binary_event(
     reader: &mut impl Read,
     header: RemoteDesktopBinaryEventHeader,
+    take_frame_buffer: &mut impl FnMut(usize) -> Vec<u8>,
 ) -> Result<RemoteDesktopHelperEvent, RemoteDesktopJsonLineError> {
     let header = match header {
         RemoteDesktopBinaryEventHeader::FrameUpdateBatchBinary {
@@ -409,7 +417,10 @@ fn read_binary_event(
             payload_len,
         ));
     }
-    let mut payload = vec![0; payload_len];
+    let mut payload = match &header {
+        RemoteDesktopBinaryEventHeader::FrameBinary { .. } => take_frame_buffer(payload_len),
+        _ => vec![0; payload_len],
+    };
     reader.read_exact(&mut payload)?;
     Ok(match header {
         RemoteDesktopBinaryEventHeader::FrameBinary {

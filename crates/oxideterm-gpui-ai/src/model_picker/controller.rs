@@ -369,6 +369,7 @@ impl AiWorkspaceEntity {
         &mut self,
         providers: Vec<AiProviderView>,
         settings: &AiSettings,
+        plugin_available: impl Fn(&str) -> bool,
     ) -> Vec<String> {
         let mut agents_to_probe = Vec::new();
         for provider in providers {
@@ -377,7 +378,7 @@ impl AiWorkspaceEntity {
                 if settings.acp_agents.iter().any(|agent| {
                     agent.id == agent_id
                         && agent.enabled
-                        && agent.plugin_id.is_some()
+                        && agent.plugin_id.as_deref().is_some_and(&plugin_available)
                         && agent.status.state == AcpAgentRuntimeState::Unknown
                 }) {
                     agents_to_probe.push(agent_id.to_owned());
@@ -465,5 +466,46 @@ mod model_selector_status_signature_tests {
             ai_model_selector_status_signature(&base),
             ai_model_selector_status_signature(&model_only_change)
         );
+    }
+
+    #[gpui::test]
+    fn refresh_picker_statuses_skips_unavailable_acp_plugins(cx: &mut gpui::TestAppContext) {
+        let runtime = std::sync::Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("test tokio runtime"),
+        );
+        let entity = cx
+            .new(|cx| AiWorkspaceEntity::new(runtime, oxideterm_ai::AiProviderKeyStore::new(), cx));
+        let make_agent = |id: &str, plugin_id: &str| AcpAgentConfig {
+            id: id.to_string(),
+            display_name: id.to_string(),
+            plugin_id: Some(plugin_id.to_string()),
+            command: String::new(),
+            args: Vec::new(),
+            env: std::collections::BTreeMap::new(),
+            cwd: None,
+            enabled: true,
+            auth: Default::default(),
+            capability_policy: Default::default(),
+            status: Default::default(),
+        };
+        let mut settings = AiSettings::default();
+        settings.acp_agents = vec![
+            make_agent("codex", "com.oxideterm.acp.codex"),
+            make_agent("claude", "com.oxideterm.acp.claude"),
+        ];
+        let providers = vec![
+            provider(&ai_acp_provider_id("codex"), "acp", "", true),
+            provider(&ai_acp_provider_id("claude"), "acp", "", true),
+        ];
+
+        let scheduled = entity.update(cx, |state, _| {
+            state.refresh_picker_statuses(providers, &settings, |plugin_id| {
+                plugin_id == "com.oxideterm.acp.claude"
+            })
+        });
+        assert_eq!(scheduled, vec!["claude".to_string()]);
     }
 }

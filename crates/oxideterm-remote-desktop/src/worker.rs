@@ -4,15 +4,17 @@
 use std::{io::BufReader, sync::mpsc, thread, time::Duration};
 
 use crate::{
-    RemoteDesktopConnectionProfile, RemoteDesktopFakeBackend, RemoteDesktopFrameDeliverySlot,
-    RemoteDesktopHelperEvent, RemoteDesktopHelperRequest, RemoteDesktopMonitorLayout,
-    RemoteDesktopProviderManifest, RemoteDesktopSecret, RemoteDesktopSessionId,
-    RemoteDesktopSessionOptions, RemoteDesktopSize, is_remote_desktop_frame_event, read_event_line,
+    RemoteDesktopConnectionProfile, RemoteDesktopFakeBackend, RemoteDesktopFrameCompression,
+    RemoteDesktopFrameDeliverySlot, RemoteDesktopFrameFormat, RemoteDesktopHelperEvent,
+    RemoteDesktopHelperRequest, RemoteDesktopMonitorLayout, RemoteDesktopProviderManifest,
+    RemoteDesktopSecret, RemoteDesktopSessionId, RemoteDesktopSessionOptions, RemoteDesktopSize,
+    codec::read_event_line_with_frame_buffer, is_remote_desktop_frame_event,
 };
 use crate::{helper_process, request_writer};
 
 const HELPER_CLOSE_GRACE_PERIOD: Duration = Duration::from_secs(2);
 const HELPER_LIVENESS_CHECK_INTERVAL: Duration = Duration::from_millis(250);
+const HELPER_STDOUT_READ_BUFFER_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct RemoteDesktopReaderOutcome {
@@ -334,14 +336,17 @@ fn read_remote_desktop_events(
     delivery_tx: mpsc::Sender<RemoteDesktopWorkerDelivery>,
     frame_slot: RemoteDesktopFrameDeliverySlot,
 ) -> RemoteDesktopReaderOutcome {
-    let mut reader = BufReader::new(stdout);
+    let mut reader = BufReader::with_capacity(HELPER_STDOUT_READ_BUFFER_BYTES, stdout);
     let mut outcome = RemoteDesktopReaderOutcome::default();
     loop {
-        match read_event_line(&mut reader) {
-            Ok(Some(event)) => {
+        match read_event_line_with_frame_buffer(&mut reader, &mut |len| {
+            frame_slot.take_reusable_frame_buffer(len)
+        }) {
+            Ok(Some(mut event)) => {
                 if is_terminal_helper_event(&event) {
                     outcome.terminal_delivery_sent = true;
                 }
+                normalize_frame_event_to_opaque_bgra(&mut event);
                 deliver_worker_event(&worker_id, event, &delivery_tx, &frame_slot);
             }
             Ok(None) => break,
@@ -361,6 +366,71 @@ fn read_remote_desktop_events(
         }
     }
     outcome
+}
+
+/// Offloads RGBA->BGRA channel swapping and opaque alpha normalization onto the
+/// background helper reader thread so the UI thread never rewrites full frames.
+fn normalize_frame_event_to_opaque_bgra(event: &mut RemoteDesktopHelperEvent) {
+    match event {
+        RemoteDesktopHelperEvent::Frame { frame } if frame.is_complete() => {
+            normalize_pixels_to_opaque_bgra(&mut frame.bytes, frame.format);
+            frame.format = RemoteDesktopFrameFormat::Bgra8;
+        }
+        RemoteDesktopHelperEvent::FrameUpdate { update }
+            if update.compression == RemoteDesktopFrameCompression::None
+                && update.is_complete() =>
+        {
+            normalize_pixels_to_opaque_bgra(&mut update.bytes, update.format);
+            update.format = RemoteDesktopFrameFormat::Bgra8;
+        }
+        RemoteDesktopHelperEvent::FrameUpdateBatch { batch } => {
+            for update in &mut batch.updates {
+                if update.compression == RemoteDesktopFrameCompression::None && update.is_complete()
+                {
+                    normalize_pixels_to_opaque_bgra(&mut update.bytes, update.format);
+                    update.format = RemoteDesktopFrameFormat::Bgra8;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn normalize_pixels_to_opaque_bgra(bytes: &mut [u8], format: RemoteDesktopFrameFormat) {
+    const OPAQUE_ALPHA_U128_LE: u128 = 0xff00_0000_ff00_0000_ff00_0000_ff00_0000;
+    const G_MASK_U128_LE: u128 = 0x0000_ff00_0000_ff00_0000_ff00_0000_ff00;
+    const B_MASK_U128_LE: u128 = 0x00ff_0000_00ff_0000_00ff_0000_00ff_0000;
+    const R_MASK_U128_LE: u128 = 0x0000_00ff_0000_00ff_0000_00ff_0000_00ff;
+
+    match format {
+        RemoteDesktopFrameFormat::Rgba8 => {
+            let (chunks, remainder) = bytes.as_chunks_mut::<16>();
+            for chunk in chunks {
+                let word = u128::from_le_bytes(*chunk);
+                let swapped = OPAQUE_ALPHA_U128_LE
+                    | (word & G_MASK_U128_LE)
+                    | ((word & B_MASK_U128_LE) >> 16)
+                    | ((word & R_MASK_U128_LE) << 16);
+                *chunk = swapped.to_le_bytes();
+            }
+            for pixel in remainder.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+                pixel[3] = 0xff;
+            }
+        }
+        RemoteDesktopFrameFormat::Bgra8 => {
+            let (chunks, remainder) = bytes.as_chunks_mut::<16>();
+            for chunk in chunks {
+                let word = u128::from_le_bytes(*chunk);
+                if (word & OPAQUE_ALPHA_U128_LE) != OPAQUE_ALPHA_U128_LE {
+                    *chunk = (word | OPAQUE_ALPHA_U128_LE).to_le_bytes();
+                }
+            }
+            for pixel in remainder.chunks_exact_mut(4) {
+                pixel[3] = 0xff;
+            }
+        }
+    }
 }
 
 fn is_terminal_helper_event(event: &RemoteDesktopHelperEvent) -> bool {
