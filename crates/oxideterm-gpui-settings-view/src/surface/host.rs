@@ -216,7 +216,7 @@ impl<'a> SettingsPageFrame<'a> {
         let state = host.settings_state().read(cx);
         let data = match section {
             AiGeneralSettings | AiGeneralPrivacy | AiToolsWebSearch => SettingsPageData::AiBasic,
-            AiContextControls | AiContextSystemPrompt | AiContextMemory | AiToolsToolUse => {
+            AiContextSystemPrompt | AiContextMemory | AiToolsToolUse => {
                 SettingsPageData::AiContext
             }
             AiContextModelWindows => {

@@ -288,9 +288,7 @@ fn encode_line<T: serde::Serialize>(
     Ok(line)
 }
 
-fn encode_plain_line<T: serde::Serialize>(
-    value: &T,
-) -> Result<String, RemoteDesktopJsonLineError> {
+fn encode_plain_line<T: serde::Serialize>(value: &T) -> Result<String, RemoteDesktopJsonLineError> {
     let mut line = serde_json::to_string(value)?;
     line.push('\n');
     Ok(line)

@@ -191,9 +191,9 @@ fn parse_optional_port(value: &str) -> io::Result<Option<u16>> {
     if value.is_empty() || value == "0" || value == "-1" {
         return Ok(None);
     }
-    let parsed = value.parse::<u16>().map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidData, "Invalid SPICE port number")
-    })?;
+    let parsed = value
+        .parse::<u16>()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Invalid SPICE port number"))?;
     if parsed == 0 {
         return Ok(None);
     }

@@ -534,6 +534,12 @@ pub enum RemoteDesktopHelperEvent {
     ServerCertificate {
         certificate: RemoteDesktopServerCertificate,
     },
+    /// Requests session credentials (such as a SPICE ticket) without impersonating
+    /// an interactive server-identity challenge; transport TLS verification remains
+    /// owned by the helper's configured CA / subject policy.
+    CredentialsRequired {
+        challenge_id: String,
+    },
     Frame {
         frame: RemoteDesktopFrame,
     },
@@ -659,6 +665,10 @@ impl fmt::Debug for RemoteDesktopHelperEvent {
                 .field("issuer", &certificate.issuer)
                 .field("valid_from", &certificate.valid_from)
                 .field("valid_to", &certificate.valid_to)
+                .finish(),
+            Self::CredentialsRequired { challenge_id } => formatter
+                .debug_struct("CredentialsRequired")
+                .field("challenge_id", challenge_id)
                 .finish(),
             Self::Frame { frame } => formatter
                 .debug_struct("Frame")

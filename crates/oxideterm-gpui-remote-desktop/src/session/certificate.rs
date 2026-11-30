@@ -23,6 +23,32 @@ pub enum RemoteDesktopCertificateAcceptance {
 }
 
 impl RemoteDesktopSessionEntity {
+    pub(super) fn handle_credentials_required(&mut self, generation: u64, challenge_id: String) {
+        if self.worker_generation != generation
+            || self.profile.protocol != RemoteDesktopProtocol::Spice
+        {
+            return;
+        }
+        let Some(sender) = self
+            .worker
+            .as_ref()
+            .and_then(RemoteDesktopWorkerOwner::request_sender_cloned)
+        else {
+            return;
+        };
+        let password = self
+            .password
+            .as_ref()
+            .map(RemoteDesktopSecret::duplicate_for_reauthentication);
+        let _ = sender.send(RemoteDesktopHelperRequest::Authenticate {
+            challenge_id,
+            sha256_fingerprint: String::new(),
+            username: self.profile.username.clone(),
+            password,
+            domain: self.profile.domain.clone(),
+        });
+    }
+
     pub(super) fn handle_certificate(
         &mut self,
         generation: u64,

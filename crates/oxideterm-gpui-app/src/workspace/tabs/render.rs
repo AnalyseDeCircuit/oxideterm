@@ -257,7 +257,6 @@ impl WorkspaceApp {
             filler: Some(self.render_window_drag_region("workspace-tabbar-drag-region", cx)),
             quick_actions,
             quick_actions_width: self.zen_exit_tabbar_width(),
-            new_tab_label: (!locked).then(|| self.i18n.t("menu.new_terminal")),
         }
     }
     fn workspace_tab_background(&self, active: bool) -> Rgba {

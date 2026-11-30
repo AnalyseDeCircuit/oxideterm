@@ -227,55 +227,59 @@ impl OxideDialogs {
             .child(oxideterm_gpui_ui::motion::form_transition(
                 &self.tokens,
                 "batch-add-dialog-transition",
-                material_surface(&self.tokens, div(), MaterialRole::Dialog)
-                    .w(px(BATCH_ADD_DIALOG_WIDTH))
-                    .h(px(BATCH_ADD_DIALOG_HEIGHT))
-                    .max_w(relative(0.92))
-                    .max_h(relative(OXIDE_MODAL_MAX_HEIGHT_RATIO))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(self.tokens.radii.lg))
-                    .border_1()
-                    .border_color(rgb(theme.border))
-                    .overflow_hidden()
-                    .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                        cx.stop_propagation();
-                    })
-                    .child(
-                        div()
-                            .px(px(OXIDE_MODAL_HEADER_PX))
-                            .py(px(OXIDE_MODAL_HEADER_PY))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .border_b_1()
-                            .border_color(rgb(theme.border))
-                            .child(
-                                div()
-                                    .text_size(px(20.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(theme.text_heading))
-                                    .child(self.render_display_text_with_role(
-                                        SelectableTextRole::PlainDocument,
-                                        "batch-add-dialog",
-                                        "title",
-                                        self.i18n.t("sessionManager.batchAdd.title"),
-                                        theme.text_heading,
-                                        cx,
-                                    )),
-                            )
-                            .child(close_button),
-                    )
-                    .child(body)
-                    .child(
-                        div()
-                            .px(px(OXIDE_MODAL_BODY_P))
-                            .pt(px(8.0))
-                            .pb(px(OXIDE_MODAL_HEADER_PY))
-                            .border_t_1()
-                            .border_color(rgb(theme.border))
-                            .child(footer),
-                    ),
+                oxideterm_gpui_ui::surface::theme_overlay_surface_shadow(
+                    div()
+                        .bg(rgb(theme.bg_elevated))
+                        .w(px(BATCH_ADD_DIALOG_WIDTH))
+                        .h(px(BATCH_ADD_DIALOG_HEIGHT))
+                        .max_w(relative(0.92))
+                        .max_h(relative(OXIDE_MODAL_MAX_HEIGHT_RATIO))
+                        .flex()
+                        .flex_col()
+                        .rounded(px(self.tokens.radii.lg))
+                        .border_1()
+                        .border_color(rgb(theme.border))
+                        .overflow_hidden()
+                        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                            cx.stop_propagation();
+                        })
+                        .child(
+                            div()
+                                .px(px(OXIDE_MODAL_HEADER_PX))
+                                .py(px(OXIDE_MODAL_HEADER_PY))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .border_b_1()
+                                .border_color(rgb(theme.border))
+                                .child(
+                                    div()
+                                        .text_size(px(20.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(theme.text_heading))
+                                        .child(self.render_display_text_with_role(
+                                            SelectableTextRole::PlainDocument,
+                                            "batch-add-dialog",
+                                            "title",
+                                            self.i18n.t("sessionManager.batchAdd.title"),
+                                            theme.text_heading,
+                                            cx,
+                                        )),
+                                )
+                                .child(close_button),
+                        )
+                        .child(body)
+                        .child(
+                            div()
+                                .px(px(OXIDE_MODAL_BODY_P))
+                                .pt(px(8.0))
+                                .pb(px(OXIDE_MODAL_HEADER_PY))
+                                .border_t_1()
+                                .border_color(rgb(theme.border))
+                                .child(footer),
+                        ),
+                    &self.tokens,
+                ),
                 phase == oxideterm_gpui_ui::motion::ExitPhase::Visible,
             ))
             .into_any_element()
@@ -1326,6 +1330,47 @@ impl OxideDialogs {
             .into_any_element()
     }
 
+    fn render_batch_segmented_track(&self) -> Div {
+        let theme = self.tokens.ui;
+        segmented_tabs(&self.tokens)
+            .h(px(26.0))
+            .rounded(px(self.tokens.radii.md))
+            .bg(rgba((theme.bg_sunken << 8) | 0xc8))
+            .border_1()
+            .border_color(rgba((theme.border << 8) | 0x66))
+            .p(px(2.0))
+            .gap(px(2.0))
+    }
+
+    fn render_batch_segmented_tab(
+        &self,
+        id: &'static str,
+        label: String,
+        selected: bool,
+    ) -> gpui::Stateful<Div> {
+        let theme = self.tokens.ui;
+        segmented_tab(&self.tokens, label, selected)
+            .id(id)
+            .flex_none()
+            .h_full()
+            .min_h_0()
+            .py_0()
+            .px(px(10.0))
+            .rounded(px(self.tokens.radii.sm))
+            .text_size(px(self.tokens.metrics.ui_text_xs))
+            .bg(if selected {
+                rgb(theme.bg_card)
+            } else {
+                rgba(0x00000000)
+            })
+            .when(selected, |el| {
+                el.border_1().border_color(rgba((theme.border << 8) | 0xc0))
+            })
+            .when(!selected, |el| {
+                el.hover(|el| el.text_color(rgb(theme.text)))
+            })
+    }
+
     fn render_batch_add_duplicate_policy(
         &self,
         snapshot: &BatchAddDialogSnapshot,
@@ -1343,14 +1388,11 @@ impl OxideDialogs {
                 "batch-add-duplicate-rename",
             ),
         ];
-        let mut group = segmented_tabs(&self.tokens)
-            .border_1()
-            .border_color(rgb(self.tokens.ui.border));
+        let mut group = self.render_batch_segmented_track();
         for (policy, key, id) in options {
             let selected = snapshot.duplicate == policy;
             group = group.child(
-                segmented_tab(&self.tokens, self.i18n.t(key), selected)
-                    .id(id)
+                self.render_batch_segmented_tab(id, self.i18n.t(key), selected)
                     .debug_selector(move || id.to_owned())
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1394,14 +1436,11 @@ impl OxideDialogs {
                 "batch-add-auth-key",
             ),
         ];
-        let mut group = segmented_tabs(&self.tokens)
-            .border_1()
-            .border_color(rgb(self.tokens.ui.border));
+        let mut group = self.render_batch_segmented_track();
         for (kind, key, id) in kinds {
             let selected = snapshot.auth_kind == kind;
             group = group.child(
-                segmented_tab(&self.tokens, self.i18n.t(key), selected)
-                    .id(id)
+                self.render_batch_segmented_tab(id, self.i18n.t(key), selected)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _event, _window, cx| {

@@ -27,26 +27,6 @@ fn settings_ai_textarea_shows_placeholder(display_value: &str, marked_text: Opti
     display_value.is_empty() && marked_text.is_none_or(str::is_empty)
 }
 
-pub fn settings_ai_context_source_row(
-    tokens: &ThemeTokens,
-    label: String,
-    hint: String,
-    checkbox: AnyElement,
-) -> gpui::Div {
-    // The row chrome is reusable, while caller-provided handlers keep settings
-    // mutation and event propagation in the app crate.
-    div()
-        .w_full()
-        .min_w(px(0.0))
-        .cursor_pointer()
-        .child(crate::settings_row(
-            tokens,
-            div().child(label).into_any_element(),
-            Some(div().child(hint).into_any_element()),
-            checkbox,
-        ))
-}
-
 pub fn settings_ai_textarea_surface(
     tokens: &ThemeTokens,
     min_height: f32,

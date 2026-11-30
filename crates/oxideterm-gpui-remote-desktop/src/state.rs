@@ -637,7 +637,8 @@ impl RemoteDesktopViewState {
             | RemoteDesktopHelperEvent::SpiceFileTransferProgress { .. }
             | RemoteDesktopHelperEvent::SpiceFileTransferCompleted { .. }
             | RemoteDesktopHelperEvent::SpiceFileTransferFailed { .. }
-            | RemoteDesktopHelperEvent::ServerCertificate { .. } => {
+            | RemoteDesktopHelperEvent::ServerCertificate { .. }
+            | RemoteDesktopHelperEvent::CredentialsRequired { .. } => {
                 // Clipboard changes are handled by the app surface that owns
                 // focus, clipboard, certificate prompts, and pointer capture.
             }

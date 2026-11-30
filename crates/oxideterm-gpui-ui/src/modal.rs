@@ -328,16 +328,7 @@ pub fn dialog_content(tokens: &ThemeTokens) -> Div {
             .rounded(px(tokens.radii.lg))
             .overflow_hidden()
             .border_1()
-            .border_color(rgba((theme.border << 8) | 0xb3))
-            .child(crate::surface::panel_edge_highlight(
-                tokens,
-                if backdrop_blur_allowed() {
-                    tokens.metrics.panel_vibrancy_alpha
-                } else {
-                    1.0
-                },
-                tokens.radii.lg,
-            ));
+            .border_color(rgba((theme.border << 8) | 0xb3));
     crate::surface::theme_overlay_surface_shadow(content, tokens)
 }
 

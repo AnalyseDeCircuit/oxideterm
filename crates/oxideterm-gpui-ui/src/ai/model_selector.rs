@@ -45,7 +45,7 @@ pub enum AiModelSelectorProviderState {
 }
 
 pub fn ai_model_selector_root() -> Div {
-    div().relative().min_w_0().flex_1()
+    div().relative().min_w_0().max_w_full()
 }
 
 pub fn ai_model_selector_no_provider_button(
@@ -83,7 +83,6 @@ pub fn ai_model_selector_trigger_compact(
 ) -> Div {
     let trigger = div()
         .flex()
-        .w_full()
         .max_w_full()
         .min_w_0()
         .items_center()
@@ -124,7 +123,7 @@ pub fn ai_model_selector_trigger_compact(
                     tokens.ui.warning
                 })),
         )
-        .child(div().min_w_0().flex_1().truncate().child(label.into()))
+        .child(div().min_w_0().truncate().child(label.into()))
         .child(div().flex_none().child(chevron));
     // The model selector is visually a compact select trigger. Keep its
     // browser focus-visible ring inside the primitive so page renderers only

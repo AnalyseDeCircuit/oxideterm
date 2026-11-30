@@ -1,12 +1,33 @@
 impl AiAssistantSidebarView {
     pub fn render_ai_sidebar_model_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let leading = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(self.views.model_trigger.clone())
+            .when_some(self.render_ai_reasoning_indicator(cx), |group, indicator| {
+                group.child(indicator)
+            });
+        let trailing = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .when_some(self.render_ai_acp_plan_indicator(cx), |group, indicator| {
+                group.child(indicator)
+            })
+            .child(self.render_ai_safety_indicator(cx))
+            .child(self.render_ai_tool_indicator(cx));
         div()
             .w_full()
             .relative()
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .justify_between()
+            .gap(px(8.0))
             .min_w_0()
             .px(px(12.0))
             // A shorter footer lets the chat body lower the divider together with its controls.
@@ -14,15 +35,8 @@ impl AiAssistantSidebarView {
             .border_t_1()
             .border_color(rgba((self.tokens.ui.border << 8) | 0x33))
             .bg(self.context_sidebar_content_background(self.tokens.ui.shell_bg()))
-            .child(self.views.model_trigger.clone())
-            .when_some(self.render_ai_reasoning_indicator(cx), |bar, indicator| {
-                bar.child(indicator)
-            })
-            .when_some(self.render_ai_acp_plan_indicator(cx), |bar, indicator| {
-                bar.child(indicator)
-            })
-            .child(self.render_ai_safety_indicator(cx))
-            .child(self.render_ai_tool_indicator(cx))
+            .child(leading)
+            .child(trailing)
             .into_any_element()
     }
 
@@ -189,12 +203,6 @@ impl AiAssistantSidebarView {
             self.render_ai_acp_authentication_prompt(cx),
             |root, prompt| root.child(prompt),
         )
-        .child(oxideterm_gpui_ui::motion::auto_height(
-            &self.tokens,
-            "ai-context-region",
-            self.ai_should_show_context_chips(cx)
-                .then(|| self.render_ai_context_chips(cx)),
-        ))
         .child(oxideterm_gpui_ui::motion::auto_height(
             &self.tokens,
             "ai-queue-region",
@@ -645,114 +653,6 @@ impl AiAssistantSidebarView {
                 })
                 .into_any_element(),
         )
-    }
-
-    fn ai_should_show_context_chips(&self, _cx: &mut Context<Self>) -> bool {
-        self.frame().composer.terminal_context
-            || self.frame().composer.split_context
-            || self.frame().composer.ide_context
-            || self.frame().composer.sftp_context
-    }
-
-    pub fn render_ai_context_chips(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut chips = ai_chat_input_chips(&self.tokens);
-        if self.frame().composer.terminal_context {
-            chips = chips.child(oxideterm_gpui_ui::motion::fade_in(
-                &self.tokens,
-                "ai-terminal-context-enter",
-                ai_context_chip(
-                    &self.tokens,
-                    self.i18n.t("ai.input.context"),
-                    AiTone::Accent,
-                    self.state.read(cx).chat_ui().include_context,
-                    Self::render_lucide_icon(
-                        LucideIcon::Terminal,
-                        12.0,
-                        rgb(if self.state.read(cx).chat_ui().include_context {
-                            self.tokens.ui.accent
-                        } else {
-                            self.tokens.ui.text_muted
-                        }),
-                    ),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _event, _window, cx| {
-                        this.state.update(cx, |ai, _cx| {
-                            ai.toggle_chat_context();
-                        });
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                ),
-                oxideterm_gpui_ui::motion::MotionDuration::Micro,
-            ));
-        }
-        if self.frame().composer.split_context && self.state.read(cx).chat_ui().include_context {
-            chips = chips.child(oxideterm_gpui_ui::motion::fade_in(
-                &self.tokens,
-                "ai-split-context-enter",
-                ai_context_chip(
-                    &self.tokens,
-                    self.i18n.t("ai.input.panes"),
-                    AiTone::Blue,
-                    self.state.read(cx).chat_ui().include_all_panes,
-                    Self::render_lucide_icon(
-                        LucideIcon::SplitSquareHorizontal,
-                        12.0,
-                        rgb(if self.state.read(cx).chat_ui().include_all_panes {
-                            self.tokens.ui.info
-                        } else {
-                            self.tokens.ui.text_muted
-                        }),
-                    ),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _event, _window, cx| {
-                        this.state.update(cx, |ai, _cx| {
-                            ai.toggle_chat_all_panes();
-                        });
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                ),
-                oxideterm_gpui_ui::motion::MotionDuration::Micro,
-            ));
-        }
-        if self.frame().composer.ide_context {
-            chips = chips.child(oxideterm_gpui_ui::motion::fade_in(
-                &self.tokens,
-                "ai-ide-context-enter",
-                ai_context_chip(
-                    &self.tokens,
-                    self.i18n.t("ai.input.ide_context"),
-                    AiTone::Emerald,
-                    true,
-                    Self::render_lucide_icon(LucideIcon::Code2, 12.0, rgb(self.tokens.ui.success)),
-                ),
-                oxideterm_gpui_ui::motion::MotionDuration::Micro,
-            ));
-        }
-        if self.frame().composer.sftp_context {
-            chips = chips.child(oxideterm_gpui_ui::motion::fade_in(
-                &self.tokens,
-                "ai-sftp-context-enter",
-                ai_context_chip(
-                    &self.tokens,
-                    self.i18n.t("ai.input.sftp_context"),
-                    AiTone::Orange,
-                    true,
-                    Self::render_lucide_icon(
-                        LucideIcon::FolderOpen,
-                        12.0,
-                        rgb(self.tokens.ui.warning),
-                    ),
-                ),
-                oxideterm_gpui_ui::motion::MotionDuration::Micro,
-            ));
-        }
-        chips.into_any_element()
     }
 
     pub fn render_ai_reasoning_indicator(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

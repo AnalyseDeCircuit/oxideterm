@@ -50,7 +50,7 @@ pub trait AiModelPickerHost: AiChatActions {
         use super::AiModelPickerRequest::*;
         match request {
             Refresh(provider) => self.refresh_ai_provider_from_selector(provider, cx),
-            Discover(id) => self.schedule_ai_acp_model_discovery(id, cx),
+            Discover(id) => self.schedule_ai_acp_model_discovery(id, true, cx),
             Select(provider, model) => self.select_ai_model_from_selector(provider, model, cx),
             SelectAcpModel(agent, config, value) => {
                 self.select_ai_acp_model_from_selector(agent, config, value, cx)
@@ -91,7 +91,12 @@ pub trait AiModelPickerHost: AiChatActions {
         self.redraw_chat_chrome(cx);
     }
 
-    fn schedule_ai_acp_model_discovery(&mut self, agent_id: String, cx: &mut Self::Cx<'_>) {
+    fn schedule_ai_acp_model_discovery(
+        &mut self,
+        agent_id: String,
+        notify_if_unavailable: bool,
+        cx: &mut Self::Cx<'_>,
+    ) {
         let Some((conversation_id, mut agent)) = self
             .chat_state()
             .read(cx)
@@ -100,7 +105,9 @@ pub trait AiModelPickerHost: AiChatActions {
             return;
         };
         if self.resolve_ai_acp_plugin(&mut agent, cx).is_err() {
-            self.show_acp_plugin_requirement(&agent, cx);
+            if notify_if_unavailable {
+                self.show_acp_plugin_requirement(&agent, cx);
+            }
             return;
         }
         self.chat_state().update(&mut **cx, |ai, _cx| {
@@ -134,7 +141,7 @@ pub trait AiModelPickerHost: AiChatActions {
         self.clear_chat_composition();
         if let Some(agent) = opened {
             if let Some(agent_id) = agent {
-                self.schedule_ai_acp_model_discovery(agent_id, cx);
+                self.schedule_ai_acp_model_discovery(agent_id, false, cx);
             }
             self.refresh_ai_model_selector_provider_statuses(cx);
             self.focus_picker_window(window, cx);

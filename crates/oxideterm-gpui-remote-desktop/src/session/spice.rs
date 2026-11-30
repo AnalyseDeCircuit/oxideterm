@@ -242,7 +242,12 @@ impl RemoteDesktopSessionEntity {
                     } else {
                         oxideterm_audit::AuditOutcome::Failed
                     };
-                    audit.finish(outcome, oxideterm_audit::AuditEvidence::Protocol, None, None);
+                    audit.finish(
+                        outcome,
+                        oxideterm_audit::AuditEvidence::Protocol,
+                        None,
+                        None,
+                    );
                 }
                 Some(RemoteDesktopDeliveryIntent::VncFileTransferFailed(kind))
             }

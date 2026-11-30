@@ -118,7 +118,7 @@ impl RemoteDesktopSessionEntity {
 
     pub(super) fn shutdown_worker(&mut self) {
         self.interrupt_gesture();
-        self.last_clipboard_files = None;
+        self.last_synced_clipboard = None;
         self.reset_vnc_file_browser_connection();
         if let Some(mut worker) = self.worker.take() {
             worker.shutdown();
@@ -279,6 +279,9 @@ impl RemoteDesktopSessionEntity {
                             self.handle_certificate(generation, certificate, cx);
                             changed = true;
                         }
+                        RemoteDesktopHelperEvent::CredentialsRequired { challenge_id } => {
+                            self.handle_credentials_required(generation, challenge_id);
+                        }
                         RemoteDesktopHelperEvent::ClipboardText { text }
                             if self.profile.session_options.clipboard.text =>
                         {
@@ -290,12 +293,19 @@ impl RemoteDesktopSessionEntity {
                                 Some(text.len() as u64),
                             );
                             // Keep a session-scoped zeroizing copy for explicitly authorized
-                            // Public MCP reads; the platform clipboard remains the UI boundary.
+                            // Public MCP reads; only the active visible session may overwrite the OS clipboard.
                             self.public_mcp_clipboard = Some(RemoteDesktopPublicClipboard::Text(
                                 Zeroizing::new(text.clone()),
                             ));
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
-                            self.last_clipboard_files = None;
+                            if self.ui_frame_visible && window.is_window_active() {
+                                let text_hash = gpui::hash(&text);
+                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                self.last_synced_clipboard = Some((
+                                    CLIPBOARD_KIND_TEXT,
+                                    text_hash,
+                                    cx.clipboard_sequence_number(),
+                                ));
+                            }
                             changed = true;
                         }
                         RemoteDesktopHelperEvent::ClipboardData { data }
@@ -312,9 +322,16 @@ impl RemoteDesktopSessionEntity {
                                 format: data.format,
                                 bytes: Zeroizing::new(data.bytes.clone()),
                             });
-                            if let Some(item) = remote_desktop_clipboard_item_from_data(data) {
-                                cx.write_to_clipboard(item);
-                                self.last_clipboard_files = None;
+                            if self.ui_frame_visible && window.is_window_active() {
+                                let data_hash = gpui::hash(&(data.format, &data.bytes));
+                                if let Some(item) = remote_desktop_clipboard_item_from_data(data) {
+                                    cx.write_to_clipboard(item);
+                                    self.last_synced_clipboard = Some((
+                                        CLIPBOARD_KIND_IMAGE,
+                                        data_hash,
+                                        cx.clipboard_sequence_number(),
+                                    ));
+                                }
                             }
                             changed = true;
                         }
@@ -329,13 +346,18 @@ impl RemoteDesktopSessionEntity {
                                 oxideterm_audit::AuditOutcome::Sent,
                                 None,
                             );
-                            cx.write_to_clipboard(ClipboardItem {
-                                entries: vec![ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
-                                    paths.into(),
-                                ))],
-                            });
-                            self.last_clipboard_files =
-                                Some((path_hash, cx.clipboard_sequence_number()));
+                            if self.ui_frame_visible && window.is_window_active() {
+                                cx.write_to_clipboard(ClipboardItem {
+                                    entries: vec![ClipboardEntry::ExternalPaths(
+                                        gpui::ExternalPaths(paths.into()),
+                                    )],
+                                });
+                                self.last_synced_clipboard = Some((
+                                    CLIPBOARD_KIND_FILES,
+                                    path_hash,
+                                    cx.clipboard_sequence_number(),
+                                ));
+                            }
                             changed = true;
                         }
                         RemoteDesktopHelperEvent::ClipboardTransferFailed {
@@ -358,7 +380,9 @@ impl RemoteDesktopSessionEntity {
                         event @ (RemoteDesktopHelperEvent::SpiceIsoStateChanged { .. }
                         | RemoteDesktopHelperEvent::SpiceUsbDevicesUpdated { .. }
                         | RemoteDesktopHelperEvent::SpiceFileTransferProgress { .. }
-                        | RemoteDesktopHelperEvent::SpiceFileTransferCompleted { .. }
+                        | RemoteDesktopHelperEvent::SpiceFileTransferCompleted {
+                            ..
+                        }
                         | RemoteDesktopHelperEvent::SpiceFileTransferFailed { .. }) => {
                             if let Some(intent) = self.handle_spice_event(event) {
                                 intents.push(intent);
@@ -532,7 +556,7 @@ impl RemoteDesktopSessionEntity {
                             if connection_established {
                                 self.mark_connection_established();
                                 if window.is_window_active() {
-                                    self.sync_local_file_clipboard(cx);
+                                    self.sync_local_clipboard(cx);
                                 }
                             }
                             let retired_images = self.state.take_retired_images();

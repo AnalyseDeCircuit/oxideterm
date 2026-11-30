@@ -7,12 +7,21 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[features]
+default = ["app"]
+app = [
+  "dep:oxideterm-connections",
+  "dep:oxideterm-settings",
+  "dep:parking_lot",
+  "dep:reqwest",
+]
+
 [dependencies]
 tokio.workspace = true
 base64.workspace = true
-oxideterm-connections = { path = "../oxideterm-connections" }
-oxideterm-settings = { path = "../oxideterm-settings" }
-parking_lot.workspace = true
-reqwest.workspace = true
+oxideterm-connections = { path = "../oxideterm-connections", optional = true }
+oxideterm-settings = { path = "../oxideterm-settings", optional = true }
+parking_lot = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
 thiserror.workspace = true
 zeroize.workspace = true

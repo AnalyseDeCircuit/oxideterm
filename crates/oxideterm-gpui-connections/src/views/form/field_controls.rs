@@ -3550,12 +3550,15 @@ impl ConnectionFormView {
                     .gap_2()
                     .child(basic)
                     .child(
-                        div().flex().gap_2().child(self.workspace_toolbar_action_button(
-                            self.i18n.t("modals.new_connection.spice_import_vv"),
-                            None,
-                            ToolbarButtonOptions::default(),
-                            cx.listener(|this, _, _, cx| this.import_spice_vv_file(cx)),
-                        )),
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(self.workspace_toolbar_action_button(
+                                self.i18n.t("modals.new_connection.spice_import_vv"),
+                                None,
+                                ToolbarButtonOptions::default(),
+                                cx.listener(|this, _, _, cx| this.import_spice_vv_file(cx)),
+                            )),
                     )
                     .into_any_element()
             } else {
@@ -4184,14 +4187,19 @@ impl ConnectionFormView {
                                     }),
                                 )),
                         )
-                        .child(self.render_connection_checkbox(
-                            "rdp-shared-folder-writable",
-                            self.i18n
-                                .t("modals.new_connection.rdp_share_folder_writable"),
-                            writable,
-                            |form| form.rdp_shared_folder_writable = !form.rdp_shared_folder_writable,
-                            cx,
-                        ))
+                        .child(
+                            self.render_connection_checkbox(
+                                "rdp-shared-folder-writable",
+                                self.i18n
+                                    .t("modals.new_connection.rdp_share_folder_writable"),
+                                writable,
+                                |form| {
+                                    form.rdp_shared_folder_writable =
+                                        !form.rdp_shared_folder_writable
+                                },
+                                cx,
+                            ),
+                        )
                     })
             });
         #[cfg(target_family = "wasm")]
@@ -4404,26 +4412,34 @@ impl ConnectionFormView {
                                             }),
                                         ))
                                         .when(!spice.ca_cert_pem.is_empty(), |row| {
-                                            row.child(self.render_connection_hint(
-                                                self.i18n
-                                                    .t("modals.new_connection.spice_ca_loaded"),
-                                            ))
-                                            .child(self.workspace_toolbar_action_button(
-                                                self.i18n.t("common.actions.cancel"),
-                                                None,
-                                                ToolbarButtonOptions::default(),
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.update_connection_form_state(cx, |state| {
-                                                        if let Some(f) = state.form.as_mut() {
-                                                            f.remote_desktop_session_options
+                                            row.child(
+                                                self.render_connection_hint(
+                                                    self.i18n
+                                                        .t("modals.new_connection.spice_ca_loaded"),
+                                                ),
+                                            )
+                                            .child(
+                                                self.workspace_toolbar_action_button(
+                                                    self.i18n.t("common.actions.cancel"),
+                                                    None,
+                                                    ToolbarButtonOptions::default(),
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.update_connection_form_state(
+                                                            cx,
+                                                            |state| {
+                                                                if let Some(f) = state.form.as_mut()
+                                                                {
+                                                                    f.remote_desktop_session_options
                                                                 .spice
                                                                 .ca_cert_pem
                                                                 .clear();
-                                                        }
-                                                    });
-                                                    cx.notify();
-                                                }),
-                                            ))
+                                                                }
+                                                            },
+                                                        );
+                                                        cx.notify();
+                                                    }),
+                                                ),
+                                            )
                                         }),
                                 ),
                         )
@@ -4531,17 +4547,21 @@ impl ConnectionFormView {
                                     },
                                     cx,
                                 ))
-                                .child(self.render_connection_switch_row(
-                                    "spice-disable-font-smooth",
-                                    self.i18n.t("modals.new_connection.spice_disable_font_smooth"),
-                                    spice.disable_font_smooth,
-                                    false,
-                                    |f| {
-                                        f.remote_desktop_session_options.spice.disable_font_smooth ^=
-                                            true
-                                    },
-                                    cx,
-                                ))
+                                .child(
+                                    self.render_connection_switch_row(
+                                        "spice-disable-font-smooth",
+                                        self.i18n
+                                            .t("modals.new_connection.spice_disable_font_smooth"),
+                                        spice.disable_font_smooth,
+                                        false,
+                                        |f| {
+                                            f.remote_desktop_session_options
+                                                .spice
+                                                .disable_font_smooth ^= true
+                                        },
+                                        cx,
+                                    ),
+                                )
                                 .child(self.render_connection_switch_row(
                                     "spice-disable-animation",
                                     self.i18n.t("modals.new_connection.spice_disable_animation"),

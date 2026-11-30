@@ -182,20 +182,10 @@ impl Render for CloudSyncConfirmPortal {
                         .into_any_element()
                 }),
                 cancel_label: div()
-                    .child((frame.text)(
-                        SelectableTextRole::NonSelectable,
-                        "cancel",
-                        frame.i18n.t("common.cancel"),
-                        frame.tokens.ui.text,
-                    ))
+                    .child(frame.i18n.t("common.cancel"))
                     .into_any_element(),
                 confirm_label: div()
-                    .child((frame.text)(
-                        SelectableTextRole::NonSelectable,
-                        "confirm",
-                        frame.i18n.t(copy.confirm_label_key),
-                        frame.tokens.ui.text,
-                    ))
+                    .child(frame.i18n.t(copy.confirm_label_key))
                     .into_any_element(),
             },
             focused_action,

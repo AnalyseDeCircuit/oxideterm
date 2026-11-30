@@ -81,7 +81,6 @@ pub enum SettingsSectionId {
     AiGeneralSettings,
     AiGeneralPrivacy,
     AiProvidersSettings,
-    AiContextControls,
     AiContextSystemPrompt,
     AiContextMemory,
     AiContextModelWindows,
@@ -340,11 +339,10 @@ pub fn ai_settings_sections(page: AiSettingsPage) -> &'static [SettingsSectionId
             SettingsSectionId::AiPageSwitcher,
             SettingsSectionId::AiProvidersSettings,
         ],
-        // Context controls, prompt, memory, and model windows are
-        // separate cards so each virtual row owns one stable responsibility.
+        // Prompt, memory, and model windows are separate cards so each virtual
+        // row owns one stable responsibility.
         AiSettingsPage::Context => &[
             SettingsSectionId::AiPageSwitcher,
-            SettingsSectionId::AiContextControls,
             SettingsSectionId::AiContextSystemPrompt,
             SettingsSectionId::AiContextMemory,
             SettingsSectionId::AiContextModelWindows,

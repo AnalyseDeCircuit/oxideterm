@@ -119,7 +119,7 @@ impl Render for RemoteDesktopPanelView {
             window_action: self.window_action.clone(),
         };
         session.update(cx, |session, cx| {
-            session.bind_file_clipboard(window, cx);
+            session.bind_local_clipboard(window, cx);
             chrome.render(session, window, cx, resize_menu_open, certificate_dialog)
         })
     }
@@ -160,7 +160,7 @@ impl DesktopChrome<'_> {
             .relative()
             .on_hover(cx.listener(|session, hovered: &bool, window, cx| {
                 if *hovered && window.is_window_active() {
-                    session.sync_local_file_clipboard(cx);
+                    session.sync_local_clipboard(cx);
                 }
             }))
             .child(remote_desktop_surface_with_geometry_and_i18n(
@@ -197,7 +197,7 @@ impl DesktopChrome<'_> {
                 .on_mouse_down(button, move |event: &MouseDownEvent, window, cx| {
                     if owner
                         .update(cx, |session, cx| {
-                            session.sync_local_file_clipboard(cx);
+                            session.sync_local_clipboard(cx);
                             if session.handle_mouse_button(
                                 event.position,
                                 remote_button,
@@ -619,8 +619,7 @@ impl DesktopChrome<'_> {
             NegotiatedCapabilityStatus::Unsupported => self.i18n.t("remote_desktop.resize_fixed"),
             NegotiatedCapabilityStatus::Unknown => self.i18n.t("remote_desktop.resize_unknown"),
         };
-        let vnc_file_browser_available =
-            session.vnc_file_download_available() || session.vnc_file_upload_available();
+        let vnc_file_browser_available = session.vnc_file_browser_available();
         let vnc_capability_presentation = match snapshot.protocol {
             RemoteDesktopProtocol::Vnc => Some(self.remote_desktop_vnc_capability_presentation(
                 snapshot.negotiated_capabilities.as_ref(),
@@ -762,10 +761,9 @@ impl DesktopChrome<'_> {
                     .when(session.spice_usb_cdrom_available(), |actions| {
                         let mounted = session.spice.mounted_iso_name.clone();
                         let label = match mounted.as_deref() {
-                            Some(name) => format!(
-                                "{}: {name}",
-                                self.i18n.t("remote_desktop.spice_eject_iso")
-                            ),
+                            Some(name) => {
+                                format!("{}: {name}", self.i18n.t("remote_desktop.spice_eject_iso"))
+                            }
                             None => self.i18n.t("remote_desktop.spice_mount_iso"),
                         };
                         let is_mounted = mounted.is_some();
@@ -966,14 +964,12 @@ impl DesktopChrome<'_> {
         session: &RemoteDesktopSessionEntity,
         cx: &mut Context<RemoteDesktopSessionEntity>,
     ) -> AnyElement {
-        let mut menu = context_menu_event_boundary(
-            dropdown_menu_content(self.tokens).w(px(260.0)),
-        )
-        .child(dropdown_menu_label(
-            self.tokens,
-            self.i18n.t("remote_desktop.spice_usb_devices"),
-            false,
-        ));
+        let mut menu = context_menu_event_boundary(dropdown_menu_content(self.tokens).w(px(260.0)))
+            .child(dropdown_menu_label(
+                self.tokens,
+                self.i18n.t("remote_desktop.spice_usb_devices"),
+                false,
+            ));
         if session.spice.usb_devices.is_empty() {
             menu = menu.child(dropdown_menu_item(
                 self.tokens,
@@ -1042,14 +1038,12 @@ impl DesktopChrome<'_> {
             (RemoteDesktopSpiceVideoCodec::H264, "H.264"),
             (RemoteDesktopSpiceVideoCodec::Vp9, "VP9"),
         ];
-        let mut menu = context_menu_event_boundary(
-            dropdown_menu_content(self.tokens).w(px(220.0)),
-        )
-        .child(dropdown_menu_label(
-            self.tokens,
-            self.i18n.t("remote_desktop.spice_image_compression"),
-            false,
-        ));
+        let mut menu = context_menu_event_boundary(dropdown_menu_content(self.tokens).w(px(220.0)))
+            .child(dropdown_menu_label(
+                self.tokens,
+                self.i18n.t("remote_desktop.spice_image_compression"),
+                false,
+            ));
         for (choice, label) in compressions {
             let item = dropdown_menu_item(
                 self.tokens,
@@ -1171,7 +1165,8 @@ impl DesktopChrome<'_> {
             ),
             format!(
                 "{}: {}",
-                self.i18n.t("remote_desktop.capability_spice_usb_redirection"),
+                self.i18n
+                    .t("remote_desktop.capability_spice_usb_redirection"),
                 status(capabilities.spice_usb_redirection)
             ),
             format!(

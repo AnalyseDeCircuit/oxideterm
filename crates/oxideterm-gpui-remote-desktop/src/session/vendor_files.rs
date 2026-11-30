@@ -61,27 +61,33 @@ impl RemoteDesktopSessionEntity {
         self.vnc_files.transfer = None;
     }
 
-    pub(super) fn vnc_file_download_available(&self) -> bool {
+    fn vnc_file_capabilities(&self) -> Option<NegotiatedCapabilities> {
         let snapshot = self.state.snapshot();
-        self.profile.protocol == RemoteDesktopProtocol::Vnc
+        if self.profile.protocol == RemoteDesktopProtocol::Vnc
             && self.profile.session_options.clipboard.files
             && snapshot.status == RemoteDesktopSessionStatus::Connected
-            && snapshot
-                .negotiated_capabilities
-                .as_ref()
-                .is_some_and(|capabilities| {
-                    capabilities.vendor_file_list.is_supported()
-                        && capabilities.vendor_file_download.is_supported()
-                })
+        {
+            snapshot.negotiated_capabilities
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn vnc_file_browser_available(&self) -> bool {
+        self.vnc_file_capabilities().is_some_and(|c| {
+            c.vendor_file_list.is_supported()
+                || (c.vendor_files.is_supported() && c.vendor_file_list == NegotiatedCapabilityStatus::Unknown)
+        })
+    }
+
+    pub(super) fn vnc_file_download_available(&self) -> bool {
+        self.vnc_file_capabilities()
+            .is_some_and(|c| c.vendor_file_list.is_supported() && c.vendor_file_download.is_supported())
     }
 
     pub(super) fn vnc_file_upload_available(&self) -> bool {
-        let state = self.state.snapshot();
-        self.profile.protocol == RemoteDesktopProtocol::Vnc
-            && !self.profile.read_only
-            && self.profile.session_options.clipboard.files
-            && state.status == RemoteDesktopSessionStatus::Connected
-            && state.negotiated_capabilities.as_ref().is_some_and(|c| {
+        !self.profile.read_only
+            && self.vnc_file_capabilities().is_some_and(|c| {
                 c.vendor_file_list.is_supported() && c.vendor_directory_upload.is_supported()
             })
     }
@@ -216,7 +222,7 @@ impl RemoteDesktopSessionEntity {
 
 impl RemoteDesktopSessionEntity {
     pub(super) fn open_vnc_file_browser(&mut self, cx: &mut Context<Self>) {
-        if !self.vnc_file_download_available() && !self.vnc_file_upload_available() {
+        if !self.vnc_file_browser_available() {
             return;
         }
         self.vnc_files.open = true;

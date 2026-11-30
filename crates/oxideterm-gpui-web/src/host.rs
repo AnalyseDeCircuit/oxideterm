@@ -1509,8 +1509,6 @@ impl Workspace {
             filler: None,
             quick_actions,
             quick_actions_width,
-            new_tab_label: (self.ready && !self.onboarding_locked())
-                .then(|| self.i18n.t("menu.new_terminal")),
         }
     }
     pub(super) fn tab_request(
@@ -1523,7 +1521,6 @@ impl Workspace {
             return;
         }
         match r {
-            ShellTabRequest::DoubleClick(id) => self.begin_tab_rename(id, w, cx),
             ShellTabRequest::ContextMenu(id, pos) => self.open_tab_menu(id, pos, w, cx),
             ShellTabRequest::Select(id) => {
                 self.activate_page(id, cx);

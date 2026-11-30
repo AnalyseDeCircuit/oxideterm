@@ -420,14 +420,12 @@ fn placeholder_body(
     i18n: Option<&I18n>,
 ) -> AnyElement {
     let (key, fallback) = match status {
-        RemoteDesktopSessionStatus::Idle => (
-            "remote_desktop.status_idle",
-            "Remote desktop is idle",
-        ),
-        RemoteDesktopSessionStatus::Connecting => (
-            "remote_desktop.status_connecting",
-            "Opening remote desktop",
-        ),
+        RemoteDesktopSessionStatus::Idle => {
+            ("remote_desktop.status_idle", "Remote desktop is idle")
+        }
+        RemoteDesktopSessionStatus::Connecting => {
+            ("remote_desktop.status_connecting", "Opening remote desktop")
+        }
         RemoteDesktopSessionStatus::Reconnecting => (
             "remote_desktop.status_reconnecting",
             "Reconnecting remote desktop",
