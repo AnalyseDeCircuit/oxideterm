@@ -80,9 +80,9 @@ use zeroize::Zeroize;
 use crate::{
     configuration::{RuntimeSecretHandoff, upstream_proxy_config_from_form},
     form_state::{
-        NewConnectionForm, NewConnectionProxyHop,
-        NewConnectionUpstreamProxyAuth, NewConnectionUpstreamProxyPolicy, SshAuthTab,
-        identity_agent_from_form, identity_agent_selector,
+        NewConnectionForm, NewConnectionProxyHop, NewConnectionUpstreamProxyAuth,
+        NewConnectionUpstreamProxyPolicy, SshAuthTab, identity_agent_from_form,
+        identity_agent_selector,
     },
 };
 

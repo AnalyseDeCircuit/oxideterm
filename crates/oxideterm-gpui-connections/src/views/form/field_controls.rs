@@ -324,7 +324,13 @@ fn container_table_row(
             "container-state",
             &entry.state,
             state_color,
-            fits(&entry.state, metrics.small_size, false, false, metrics.state),
+            fits(
+                &entry.state,
+                metrics.small_size,
+                false,
+                false,
+                metrics.state,
+            ),
         )
         .w(gpui::relative(state_track))
         .flex_none(),
@@ -3786,9 +3792,8 @@ impl ConnectionFormView {
                             .when(
                                 protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Spice,
                                 |section| {
-                                    section
-                                        .child(self.form_hairline())
-                                        .child(self.render_connection_switch_row_with_help(
+                                    section.child(self.form_hairline()).child(
+                                        self.render_connection_switch_row_with_help(
                                             "spice-view-only",
                                             "spice-view-only-help",
                                             "modals.new_connection.spice_view_only",
@@ -3800,7 +3805,8 @@ impl ConnectionFormView {
                                                     !form.remote_desktop_read_only
                                             },
                                             cx,
-                                        ))
+                                        ),
+                                    )
                                 },
                             )
                             .child(
@@ -5366,11 +5372,8 @@ impl ConnectionFormView {
             false,
             cx,
         );
-        let group_field = self.render_connection_group_select(
-            self.i18n.t("ssh.form.group"),
-            &group,
-            cx,
-        );
+        let group_field =
+            self.render_connection_group_select(self.i18n.t("ssh.form.group"), &group, cx);
         // Name and group reuse the BLE profile row: one flex row with a
         // flex-1 name input and a fixed-width group select on wide layouts,
         // stacking cleanly on narrow panes.
@@ -5577,15 +5580,15 @@ impl ConnectionFormView {
                     13.0,
                     rgb(self.tokens.ui.text_muted),
                 ))
-                .child(self.render_connection_hint(
-                    self.i18n
-                        .t("modals.new_connection.container_details_loading"),
-                ))
+                .child(
+                    self.render_connection_hint(
+                        self.i18n
+                            .t("modals.new_connection.container_details_loading"),
+                    ),
+                )
                 .into_any_element()
         } else {
-            self.render_connection_hint(
-                self.i18n.t("modals.new_connection.container_details_none"),
-            )
+            self.render_connection_hint(self.i18n.t("modals.new_connection.container_details_none"))
         };
         div()
             .flex()
@@ -5827,7 +5830,8 @@ impl ConnectionFormView {
             .collect();
         // Kube listings carry a namespace per pod; also pin the namespace column
         // while a kube engine is active so the header never shifts on load.
-        let show_namespace = engine_is_kube || containers.iter().any(|entry| entry.namespace.is_some());
+        let show_namespace =
+            engine_is_kube || containers.iter().any(|entry| entry.namespace.is_some());
         let text_system = window.text_system();
         let ui_font_family = oxideterm_gpui_ui::tauri_ui_font_family(&self.environment.ui_font);
         let mono_font_family = SharedString::from(self.tokens.metrics.font_family);
