@@ -1,5 +1,6 @@
 use super::*;
 use std::sync::Weak;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(in crate::workspace) struct DiscoveryOpenKey {
@@ -12,6 +13,15 @@ pub(in crate::workspace) struct PendingDiscoveryOpen {
     target_generation: Weak<()>,
     owner: Weak<()>,
     node: Option<NodeId>,
+}
+
+pub(in crate::workspace) enum DiscoveryReconnect {
+    Ssh(
+        NodeId,
+        oxideterm_discovery::DiscoveryOrigin,
+        CancellationToken,
+    ),
+    Terminal(PaneId, TerminalSessionId),
 }
 
 enum OpenCandidate {
@@ -69,7 +79,7 @@ impl WorkspaceApp {
                 source,
                 previous.target_id.clone(),
                 request,
-                Some((node.clone(), previous, token)),
+                Some(DiscoveryReconnect::Ssh(node.clone(), previous, token)),
                 window,
                 cx,
             );

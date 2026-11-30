@@ -130,6 +130,9 @@ pub struct TerminalSessionStatus {
 
 pub trait TerminalSessionBackend: Send {
     fn kind(&self) -> TerminalSessionKind;
+    fn local_pty(&self) -> Option<&LocalPtySession> {
+        None
+    }
     /// Launch identity of a container-exec session, used by the workspace to
     /// focus an existing session instead of stacking duplicates. Other
     /// backends have no container identity.

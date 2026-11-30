@@ -18,21 +18,34 @@ impl WorkspaceApp {
         if !pane.read(cx).can_reconnect_ssh() {
             return;
         }
+        let Some(session_id) = self.session_id_for_pane(pane_id, cx) else {
+            return;
+        };
         if let Some((source, target)) = self
             .plugin_entity
             .read(cx)
             .discovery_terminal_target(&pane.read(cx).shared_session())
         {
-            self.reopen_discovery_target(&source, target, window, cx);
+            let Some(source) = self
+                .discovery
+                .source(&source)
+                .filter(|s| self.discovery.can_open(&s.id, &target))
+            else {
+                return self.report_discovery_open_failure(
+                    oxideterm_discovery::DiscoveryFailure::StaleTarget,
+                    cx,
+                );
+            };
+            self.open_process_discovery_target(
+                source,
+                target,
+                Arc::new(()),
+                Some(discovery::DiscoveryReconnect::Terminal(pane_id, session_id)),
+                window,
+                cx,
+            );
             return;
         }
-        let Some(session_id) = self
-            .tabs(cx)
-            .iter()
-            .find_map(|tab| tab.root_pane.as_ref()?.session_id_for_pane(pane_id))
-        else {
-            return;
-        };
         let Some(node_id) = self
             .workspace_runtime
             .read(cx)

@@ -3,6 +3,10 @@ impl TerminalSessionBackend for LocalPtySession {
         self.audit.clone()
     }
 
+    fn local_pty(&self) -> Option<&LocalPtySession> {
+        Some(self)
+    }
+
     fn kind(&self) -> TerminalSessionKind {
         TerminalSessionKind::LocalPty
     }

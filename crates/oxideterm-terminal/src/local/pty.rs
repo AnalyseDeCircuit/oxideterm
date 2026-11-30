@@ -99,12 +99,37 @@ impl LocalPtySession {
         scrollback_lines: usize,
         audit: Option<oxideterm_audit::AuditContext>,
     ) -> Result<Self> {
-        let size = TerminalSize {
-            cols: cols.max(2),
-            rows: rows.max(2),
-            cell_width: 0,
-            cell_height: 0,
-        };
+        Self::spawn_with_previous_pty(
+            cols,
+            rows,
+            local_config,
+            graphics_options,
+            encoding,
+            scrollback_lines,
+            audit,
+            None,
+        )
+    }
+
+    pub(crate) fn spawn_with_previous_pty(
+        cols: usize,
+        rows: usize,
+        local_config: LocalPtyConfig,
+        graphics_options: GraphicsOptions,
+        encoding: TerminalEncoding,
+        scrollback_lines: usize,
+        audit: Option<oxideterm_audit::AuditContext>,
+        previous: Option<&Self>,
+    ) -> Result<Self> {
+        let size = previous.map_or(
+            TerminalSize {
+                cols: cols.max(2),
+                rows: rows.max(2),
+                cell_width: 0,
+                cell_height: 0,
+            },
+            |pty| pty.size,
+        );
 
         let shell = local_config.shell.clone().unwrap_or_else(default_shell);
         let direct_command = local_config.command.is_some();
@@ -251,6 +276,12 @@ impl LocalPtySession {
         .context("failed to create terminal event loop")?;
         let pty_tx = event_loop.channel();
         let notifier = LocalGraphicsNotifier(pty_tx);
+        if let Some(previous) = previous {
+            // Carry only primary-screen history across the boundary, before the new process draws.
+            let mut next = term.lock();
+            *next.grid_mut() = previous.term.lock().primary_grid().clone();
+            next.reset_session_preserving_history();
+        }
         let io_thread = event_loop.spawn();
 
         Ok(Self {

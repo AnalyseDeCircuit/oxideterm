@@ -968,19 +968,28 @@ impl TerminalPane {
     }
 
     pub fn local_shared_session(
+        config: LocalPtyConfig,
+        preferences: &TerminalUiPreferences,
+    ) -> Result<SharedTerminalSession> {
+        Self::local_shared_session_with_previous(config, preferences, None)
+    }
+
+    fn local_shared_session_with_previous(
         mut config: LocalPtyConfig,
         preferences: &TerminalUiPreferences,
+        previous: Option<&TerminalSession>,
     ) -> Result<SharedTerminalSession> {
         config.current_directory_shell_integration =
             preferences.current_directory_awareness_enabled;
         Ok(Arc::new(Mutex::new(
-            TerminalSession::local_with_config_graphics_and_encoding(
+            TerminalSession::local_with_previous_pty(
                 DEFAULT_COLS,
                 DEFAULT_ROWS,
                 config,
                 graphics_options_from_preferences(preferences),
                 preferences.terminal_encoding,
                 preferences.scrollback_lines,
+                previous,
             )?,
         )))
     }
@@ -2599,6 +2608,34 @@ impl TerminalPane {
         }
         self.set_ssh_reconnect_pending(false, cx);
         true
+    }
+
+    pub fn reconnect_discovery_pty(
+        &mut self,
+        config: LocalPtyConfig,
+        cx: &mut Context<Self>,
+    ) -> Result<SharedTerminalSession> {
+        anyhow::ensure!(
+            self.discovery_reopen_label.is_some(),
+            "Expected a discovery terminal"
+        );
+        let next = Self::local_shared_session_with_previous(
+            config,
+            &self.preferences,
+            Some(&self.terminal.lock()),
+        )?;
+        {
+            let mut terminal = next.lock();
+            terminal.set_palette(self.preferences.theme.palette());
+            terminal.set_focused(self.focused)?;
+            self.kitty_file_transmission = terminal.kitty_file_transmission_control();
+        }
+        self.terminal = next.clone();
+        self.sync_terminal_output_events_enabled();
+        self.handle_terminal_event(TerminalEvent::SessionRestarted, cx);
+        let _ = self.scheduler_wake_sender.try_send(());
+        cx.notify();
+        Ok(next)
     }
 
     pub fn reconnect_ssh(
