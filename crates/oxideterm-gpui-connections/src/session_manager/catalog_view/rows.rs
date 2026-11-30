@@ -28,6 +28,11 @@ const MANAGER_ROW_ACTION_MENU_EDITABLE_PROFILE_HEIGHT: f32 = 120.0;
 const MANAGER_ROW_ACTION_MENU_SSH_CONFIG_HEIGHT: f32 = 76.0;
 const MANAGER_ROW_ACTION_MENU_GROUP_HEIGHT: f32 = 156.0;
 
+enum TreeGroupKind {
+    Saved,
+    Discovery,
+}
+
 impl CatalogView {
     fn catalog_name(&self, label: Div, item: &CatalogRow) -> Div {
         use oxideterm_gpui_ui::badge::{StatusPillOptions, StatusTone, status_pill};
@@ -1075,6 +1080,7 @@ impl CatalogView {
                 self.tree_folder_row(
                     format!("discovery-group-chevron-{key:?}"),
                     label.clone(),
+                    TreeGroupKind::Discovery,
                     key.len() - 1,
                     *expanded,
                     *count,
@@ -1117,6 +1123,7 @@ impl CatalogView {
                 self.tree_folder_row(
                     format!("discovery-source-chevron-{id}"),
                     group.name.clone(),
+                    TreeGroupKind::Discovery,
                     0,
                     *expanded,
                     *count,
@@ -1253,7 +1260,7 @@ impl CatalogView {
                             .child(row)
                             .into_any_element();
                     }
-                    if !sidebar {
+                    if !sidebar || item.discovery_source().is_some() {
                         return row.into_any_element();
                     }
                     // The sidebar drops the last-used column; surface the value
@@ -1297,6 +1304,7 @@ impl CatalogView {
         &self,
         chevron_id: String,
         label: String,
+        kind: TreeGroupKind,
         depth: usize,
         expanded: bool,
         count: usize,
@@ -1312,15 +1320,30 @@ impl CatalogView {
             if sidebar { 12.0 } else { 16.0 },
             rgb(theme.text_muted),
         );
-        let folder_icon = Self::render_lucide_icon(
-            if expanded {
-                LucideIcon::FolderOpen
-            } else {
-                LucideIcon::Folder
-            },
-            if sidebar { 14.0 } else { 16.0 },
-            rgb(theme.warning),
-        );
+        let size = if sidebar { 14.0 } else { 16.0 };
+        let icon = if expanded {
+            LucideIcon::FolderOpen
+        } else {
+            LucideIcon::Folder
+        };
+        let color = rgb(theme.warning);
+        let folder_icon = div()
+            .relative()
+            .flex_none()
+            .size(px(size))
+            .child(Self::render_lucide_icon(icon, size, color))
+            .when(matches!(kind, TreeGroupKind::Discovery), |folder| {
+                // Keep the arrows inside the front face of both folder outlines.
+                folder.child(
+                    gpui::svg()
+                        .absolute()
+                        .left(px(size * 0.36))
+                        .top(px(size * 0.43))
+                        .size(px(size * 0.40))
+                        .path(LucideIcon::RefreshCw.path())
+                        .text_color(color),
+                )
+            });
         let search_active = self.session_manager.read(cx).search_active();
         div()
             .w_full()
@@ -1428,6 +1451,7 @@ impl CatalogView {
         self.tree_folder_row(
             format!("session-group-chevron-{group}"),
             group_name,
+            TreeGroupKind::Saved,
             depth,
             expanded,
             group_count,
@@ -1530,7 +1554,6 @@ impl CatalogView {
         let theme = self.tokens.ui;
         let open_target = item.target.clone();
         let selection_target = item.selection_target();
-        let last_used = item.last_used();
         let subtitle = if matches!(&item.target, SessionManagerOpenTarget::SshConfig(_)) {
             format!(
                 "{} · {}",
@@ -1762,7 +1785,11 @@ impl CatalogView {
                         .flex_none()
                         .text_size(px(MANAGER_ROW_META_TEXT_SIZE))
                         .text_color(rgb(theme.text_muted))
-                        .child(format_last_used(last_used.as_deref(), &self.i18n)),
+                        .child(if item.discovery_source().is_some() {
+                            "—".to_owned()
+                        } else {
+                            format_last_used(item.last_used.as_deref(), &self.i18n)
+                        }),
                 )
                 .child(self.render_session_manager_display_item_actions(item, has_background, cx))
             });

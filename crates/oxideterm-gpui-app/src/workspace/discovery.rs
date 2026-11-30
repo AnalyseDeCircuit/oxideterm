@@ -1,5 +1,5 @@
 mod open;
-pub(super) use open::{DiscoveryOpenKey, PendingDiscoveryOpen};
+pub(super) use open::{DiscoveryOpenKey, DiscoveryReconnect, PendingDiscoveryOpen};
 
 use super::*;
 use oxideterm_discovery::{DiscoveryFailure, DiscoverySource, ProviderAvailability};
