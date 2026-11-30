@@ -825,6 +825,7 @@ fn remote_desktop_options(options: &PublicRemoteDesktopOptions) -> RemoteDesktop
             },
             ..Default::default()
         },
+        spice: Default::default(),
     }
 }
 

@@ -355,6 +355,16 @@ impl RemoteDesktopSessionEntity {
                             intents.push(RemoteDesktopDeliveryIntent::ClipboardTransferFailed);
                             changed = true;
                         }
+                        event @ (RemoteDesktopHelperEvent::SpiceIsoStateChanged { .. }
+                        | RemoteDesktopHelperEvent::SpiceUsbDevicesUpdated { .. }
+                        | RemoteDesktopHelperEvent::SpiceFileTransferProgress { .. }
+                        | RemoteDesktopHelperEvent::SpiceFileTransferCompleted { .. }
+                        | RemoteDesktopHelperEvent::SpiceFileTransferFailed { .. }) => {
+                            if let Some(intent) = self.handle_spice_event(event) {
+                                intents.push(intent);
+                            }
+                            changed = true;
+                        }
                         event @ (RemoteDesktopHelperEvent::VncRemoteFilesListed { .. }
                         | RemoteDesktopHelperEvent::VncRemoteFileListFailed { .. }
                         | RemoteDesktopHelperEvent::VncFileTransferProgress { .. }

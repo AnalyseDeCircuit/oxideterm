@@ -44,7 +44,10 @@ impl ConnectionFormView {
                 this.update_connection_form_state(cx, |state| {
                     if state.presence == presence
                         && let Some(form) = state.form.as_mut()
-                        && form.transport == NewConnectionTransport::Rdp
+                        && matches!(
+                            form.transport,
+                            NewConnectionTransport::Rdp | NewConnectionTransport::Spice
+                        )
                     {
                         form.rdp_shared_folder = paths.into_iter().next();
                     }
@@ -118,6 +121,141 @@ impl ConnectionFormView {
                             state.replace_with_new_form(draft);
                         }
                         _ => form.error = Some(invalid),
+                    }
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    pub(super) fn import_spice_vv_file(&mut self, cx: &mut Context<Self>) {
+        let presence = self.connection_form_state(cx).presence;
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(self.i18n.t("modals.new_connection.spice_import_vv").into()),
+        });
+        let Some(runtime) = self.runtime.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picker.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let result = runtime
+                .spawn_blocking(move || oxideterm_remote_desktop::SpiceVvFile::read(&path))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let invalid = this.i18n.t("modals.new_connection.spice_vv_file_error");
+                this.update_connection_form_state(cx, |state| {
+                    if state.presence != presence
+                        || state.mode() != crate::form_state::NewConnectionFormMode::NewConnection
+                    {
+                        return;
+                    }
+                    let Some(form) = state.form.as_mut().filter(|f| {
+                        f.transport == NewConnectionTransport::Spice
+                            && f.remote_desktop_profile_id.is_none()
+                    }) else {
+                        return;
+                    };
+                    match result {
+                        Ok(Ok(entry)) => {
+                            let mut draft = NewConnectionForm::default();
+                            draft.transport = NewConnectionTransport::Spice;
+                            draft.name = entry.title.clone();
+                            draft.host = entry.host.clone();
+                            draft.port = entry.primary_port().to_string();
+                            draft.spice_tls_port_text = entry
+                                .tls_port
+                                .map(|port| port.to_string())
+                                .unwrap_or_default();
+                            if let Some(secret) = entry.password.as_ref() {
+                                draft.password = secret.expose_secret().to_string();
+                                draft.save_password = false;
+                            }
+                            draft
+                                .remote_desktop_session_options
+                                .display
+                                .use_all_monitors = entry.fullscreen;
+                            let spice = &mut draft.remote_desktop_session_options.spice;
+                            spice.tls_port = entry.tls_port;
+                            spice.host_subject = entry.host_subject;
+                            spice.ca_cert_pem = entry.ca_cert_pem;
+                            spice.tls_ciphers = entry.tls_ciphers;
+                            spice.proxy = entry.proxy;
+                            spice.usb_redirection = entry.enable_usbredir;
+                            spice.smartcard = entry.enable_smartcard;
+                            draft.focused_field = NewConnectionField::Password;
+                            state.replace_with_new_form(draft);
+                        }
+                        _ => form.error = Some(invalid),
+                    }
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    pub(super) fn pick_spice_ca_cert(&mut self, cx: &mut Context<Self>) {
+        let presence = self.connection_form_state(cx).presence;
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(self.i18n.t("modals.new_connection.spice_load_ca").into()),
+        });
+        let Some(runtime) = self.runtime.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picker.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let result = runtime
+                .spawn_blocking(move || -> std::io::Result<String> {
+                    let meta = std::fs::metadata(&path)?;
+                    if !meta.is_file() || meta.len() > 64 * 1024 {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "CA certificate file exceeds size limit",
+                        ));
+                    }
+                    let text = std::fs::read_to_string(&path)?;
+                    if !text.contains("-----BEGIN ") {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "CA certificate file is not PEM encoded",
+                        ));
+                    }
+                    Ok(text)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let invalid = this.i18n.t("modals.new_connection.spice_ca_file_error");
+                this.update_connection_form_state(cx, |state| {
+                    if state.presence != presence {
+                        return;
+                    }
+                    if let Some(form) = state
+                        .form
+                        .as_mut()
+                        .filter(|f| f.transport == NewConnectionTransport::Spice)
+                    {
+                        match result {
+                            Ok(Ok(pem)) => {
+                                form.remote_desktop_session_options.spice.ca_cert_pem = pem;
+                                form.error = None;
+                            }
+                            _ => form.error = Some(invalid),
+                        }
                     }
                 });
                 cx.notify();

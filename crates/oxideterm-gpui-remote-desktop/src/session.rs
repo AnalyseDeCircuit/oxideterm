@@ -50,6 +50,7 @@ mod interaction;
 mod lifecycle;
 mod panel;
 mod public_mcp;
+mod spice;
 mod vendor_files;
 
 pub use certificate::{RemoteDesktopCertificateAcceptance, RemoteDesktopCertificateChallengeState};
@@ -59,6 +60,7 @@ pub use input::{DesktopShortcutMatcher, desktop_shortcut_matches};
 pub use interaction::remote_desktop_keyboard_capture;
 pub use panel::{DesktopWindowAction, RemoteDesktopPanelView};
 pub use public_mcp::RemoteDesktopPublicClipboardSnapshot;
+use spice::RemoteDesktopSpiceRuntimeState;
 use vendor_files::*;
 
 const REMOTE_DESKTOP_SCROLL_LINE: f32 = 38.0;
@@ -490,6 +492,7 @@ pub struct RemoteDesktopSessionEntity {
     wheel_pixel_remainder: RemoteDesktopWheelDelta,
     render_diagnostics: RemoteDesktopRenderDiagnostics,
     vnc_files: RemoteDesktopVncFileBrowserState,
+    spice: RemoteDesktopSpiceRuntimeState,
 }
 
 impl RemoteDesktopSessionEntity {
@@ -520,6 +523,8 @@ impl RemoteDesktopSessionEntity {
         frame_slot: RemoteDesktopFrameDeliverySlot,
         window_handle: AnyWindowHandle,
     ) -> Self {
+        let spice_compression = profile.session_options.spice.image_compression;
+        let spice_video_codec = profile.session_options.spice.video_codec;
         let audit_context = remote_desktop_audit_context(&profile);
         let (delivery_tx, delivery_rx) = mpsc::channel();
         let mut state = RemoteDesktopViewState::new(profile.label.clone(), profile.protocol)
@@ -580,6 +585,11 @@ impl RemoteDesktopSessionEntity {
             wheel_pixel_remainder: remote_desktop_empty_wheel_delta(),
             render_diagnostics: RemoteDesktopRenderDiagnostics::default(),
             vnc_files: RemoteDesktopVncFileBrowserState::default(),
+            spice: RemoteDesktopSpiceRuntimeState {
+                image_compression: spice_compression,
+                video_codec: spice_video_codec,
+                ..RemoteDesktopSpiceRuntimeState::default()
+            },
         }
     }
 
@@ -882,6 +892,7 @@ pub fn preview_remote_desktop_profile(
         endpoint: RemoteDesktopEndpoint::for_protocol("preview.local", protocol),
         transport_endpoint: None,
         shared_folder: None,
+        shared_folder_writable: false,
         socks_proxy: None,
         username: None,
         domain: None,

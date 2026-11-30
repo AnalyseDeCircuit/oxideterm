@@ -137,6 +137,14 @@ pub fn current_connection_field_mut(form: &mut NewConnectionForm) -> &mut String
             &mut form.remote_desktop_session_options.rdp.alternate_shell
         }
         NewConnectionField::RdpWorkDir => &mut form.remote_desktop_session_options.rdp.work_dir,
+        NewConnectionField::SpiceTlsPort => &mut form.spice_tls_port_text,
+        NewConnectionField::SpiceHostSubject => {
+            &mut form.remote_desktop_session_options.spice.host_subject
+        }
+        NewConnectionField::SpiceTlsCiphers => {
+            &mut form.remote_desktop_session_options.spice.tls_ciphers
+        }
+        NewConnectionField::SpiceProxy => &mut form.remote_desktop_session_options.spice.proxy,
         NewConnectionField::Password => password_draft_mut(form),
         NewConnectionField::KeyPath => &mut form.key_path,
         NewConnectionField::ManagedKeyId => &mut form.managed_key_id,
@@ -313,6 +321,14 @@ pub fn current_connection_field(form: &NewConnectionForm) -> &str {
             &form.remote_desktop_session_options.rdp.alternate_shell
         }
         NewConnectionField::RdpWorkDir => &form.remote_desktop_session_options.rdp.work_dir,
+        NewConnectionField::SpiceTlsPort => &form.spice_tls_port_text,
+        NewConnectionField::SpiceHostSubject => {
+            &form.remote_desktop_session_options.spice.host_subject
+        }
+        NewConnectionField::SpiceTlsCiphers => {
+            &form.remote_desktop_session_options.spice.tls_ciphers
+        }
+        NewConnectionField::SpiceProxy => &form.remote_desktop_session_options.spice.proxy,
         NewConnectionField::Password => &form.password,
         NewConnectionField::KeyPath => &form.key_path,
         NewConnectionField::ManagedKeyId => &form.managed_key_id,

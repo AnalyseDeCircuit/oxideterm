@@ -1514,7 +1514,19 @@
     "status_disconnected": "Bureau distant déconnecté",
     "status_default": "Bureau distant",
     "error_title": "Échec du bureau distant",
-    "error_default_desc": "L’assistant a signalé un échec de connexion."
+    "error_default_desc": "L’assistant a signalé un échec de connexion.",
+    "spice_mount_iso": "Monter une ISO",
+    "spice_eject_iso": "Éjecter l'ISO",
+    "spice_upload_files": "Envoyer des fichiers",
+    "spice_usb_devices": "Périphériques USB",
+    "spice_usb_empty": "Aucun périphérique USB redirigeable",
+    "spice_display_tuning": "Affichage",
+    "spice_image_compression": "Compression d'image",
+    "spice_video_codec": "Codec vidéo",
+    "capability_spice_webdav": "Dossier partagé WebDAV",
+    "capability_spice_usb_cdrom": "CD-ROM virtuel",
+    "capability_spice_usb_redirection": "Redirection USB",
+    "capability_spice_file_upload": "Envoi de fichiers"
   },
   "portable_bootstrap": {
     "title": "Mode portable",

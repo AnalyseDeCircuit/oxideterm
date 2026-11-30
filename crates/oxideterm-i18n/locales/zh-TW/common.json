@@ -1514,7 +1514,19 @@
     "status_disconnected": "遠端桌面已中斷連線",
     "status_default": "遠端桌面",
     "error_title": "遠端桌面連線失敗",
-    "error_default_desc": "輔助處理程序回報了連線失敗。"
+    "error_default_desc": "輔助處理程序回報了連線失敗。",
+    "spice_mount_iso": "掛載 ISO",
+    "spice_eject_iso": "退出 ISO",
+    "spice_upload_files": "傳送檔案",
+    "spice_usb_devices": "USB 裝置",
+    "spice_usb_empty": "目前沒有可重新導向的 USB 裝置",
+    "spice_display_tuning": "畫質與編碼",
+    "spice_image_compression": "影像壓縮",
+    "spice_video_codec": "視訊編解碼器",
+    "capability_spice_webdav": "WebDAV 共享資料夾",
+    "capability_spice_usb_cdrom": "虛擬光碟機",
+    "capability_spice_usb_redirection": "USB 重新導向",
+    "capability_spice_file_upload": "檔案上傳"
   },
   "portable_bootstrap": {
     "title": "可攜模式",

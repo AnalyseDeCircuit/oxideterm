@@ -54,6 +54,18 @@ pub struct RemoteDesktopProviderCapabilities {
     pub rdp_shared_folder: bool,
     #[serde(default)]
     pub vnc_route_options: bool,
+    #[serde(default)]
+    pub spice_tls: bool,
+    #[serde(default)]
+    pub spice_webdav: bool,
+    #[serde(default)]
+    pub spice_usb_cdrom: bool,
+    #[serde(default)]
+    pub spice_usb_redirection: bool,
+    #[serde(default)]
+    pub spice_file_upload: bool,
+    #[serde(default)]
+    pub spice_display_tuning: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -251,6 +263,12 @@ fn builtin_provider_capabilities(
         rdp_printer: protocol == RemoteDesktopProtocol::Rdp,
         rdp_shared_folder: protocol == RemoteDesktopProtocol::Rdp,
         vnc_route_options: protocol == RemoteDesktopProtocol::Vnc,
+        spice_tls: false,
+        spice_webdav: false,
+        spice_usb_cdrom: false,
+        spice_usb_redirection: false,
+        spice_file_upload: false,
+        spice_display_tuning: false,
     }
 }
 

@@ -1514,7 +1514,19 @@
     "status_disconnected": "Remote desktop disconnected",
     "status_default": "Remote desktop",
     "error_title": "Remote desktop failed",
-    "error_default_desc": "The helper reported a connection failure."
+    "error_default_desc": "The helper reported a connection failure.",
+    "spice_mount_iso": "Mount ISO",
+    "spice_eject_iso": "Eject ISO",
+    "spice_upload_files": "Send Files",
+    "spice_usb_devices": "USB Devices",
+    "spice_usb_empty": "No redirectable USB devices",
+    "spice_display_tuning": "Display",
+    "spice_image_compression": "Image Compression",
+    "spice_video_codec": "Video Codec",
+    "capability_spice_webdav": "WebDAV Shared Folder",
+    "capability_spice_usb_cdrom": "Virtual CD-ROM",
+    "capability_spice_usb_redirection": "USB Redirection",
+    "capability_spice_file_upload": "File Upload"
   },
   "portable_bootstrap": {
     "title": "Portable Mode",

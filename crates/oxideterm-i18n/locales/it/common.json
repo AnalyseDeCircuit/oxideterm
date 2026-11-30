@@ -1514,7 +1514,19 @@
     "status_disconnected": "Desktop remoto disconnesso",
     "status_default": "Desktop remoto",
     "error_title": "Errore del desktop remoto",
-    "error_default_desc": "L’helper ha segnalato un errore di connessione."
+    "error_default_desc": "L’helper ha segnalato un errore di connessione.",
+    "spice_mount_iso": "Monta ISO",
+    "spice_eject_iso": "Espelli ISO",
+    "spice_upload_files": "Invia file",
+    "spice_usb_devices": "Dispositivi USB",
+    "spice_usb_empty": "Nessun dispositivo USB reindirizzabile",
+    "spice_display_tuning": "Schermo",
+    "spice_image_compression": "Compressione immagine",
+    "spice_video_codec": "Codec video",
+    "capability_spice_webdav": "Cartella condivisa WebDAV",
+    "capability_spice_usb_cdrom": "CD-ROM virtuale",
+    "capability_spice_usb_redirection": "Reindirizzamento USB",
+    "capability_spice_file_upload": "Invio file"
   },
   "portable_bootstrap": {
     "title": "Modalità portatile",

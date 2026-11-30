@@ -632,6 +632,11 @@ impl RemoteDesktopViewState {
             | RemoteDesktopHelperEvent::VncFileTransferProgress { .. }
             | RemoteDesktopHelperEvent::VncFileTransferCompleted { .. }
             | RemoteDesktopHelperEvent::VncFileTransferFailed { .. }
+            | RemoteDesktopHelperEvent::SpiceIsoStateChanged { .. }
+            | RemoteDesktopHelperEvent::SpiceUsbDevicesUpdated { .. }
+            | RemoteDesktopHelperEvent::SpiceFileTransferProgress { .. }
+            | RemoteDesktopHelperEvent::SpiceFileTransferCompleted { .. }
+            | RemoteDesktopHelperEvent::SpiceFileTransferFailed { .. }
             | RemoteDesktopHelperEvent::ServerCertificate { .. } => {
                 // Clipboard changes are handled by the app surface that owns
                 // focus, clipboard, certificate prompts, and pointer capture.

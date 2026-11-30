@@ -1514,7 +1514,19 @@
     "status_disconnected": "Escritorio remoto desconectado",
     "status_default": "Escritorio remoto",
     "error_title": "Error de escritorio remoto",
-    "error_default_desc": "El proceso auxiliar informó de un fallo de conexión."
+    "error_default_desc": "El proceso auxiliar informó de un fallo de conexión.",
+    "spice_mount_iso": "Montar ISO",
+    "spice_eject_iso": "Expulsar ISO",
+    "spice_upload_files": "Enviar archivos",
+    "spice_usb_devices": "Dispositivos USB",
+    "spice_usb_empty": "No hay dispositivos USB redirigibles",
+    "spice_display_tuning": "Pantalla",
+    "spice_image_compression": "Compresión de imagen",
+    "spice_video_codec": "Códec de vídeo",
+    "capability_spice_webdav": "Carpeta compartida WebDAV",
+    "capability_spice_usb_cdrom": "CD-ROM virtual",
+    "capability_spice_usb_redirection": "Redirección USB",
+    "capability_spice_file_upload": "Envío de archivos"
   },
   "portable_bootstrap": {
     "title": "Modo portátil",

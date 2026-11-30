@@ -444,6 +444,7 @@
       "rdp_kerberos": "Négocier Kerberos (NLA)",
       "rdp_printer": "Partager l’imprimante par défaut",
       "rdp_share_folder": "Partager un dossier en lecture seule pour cette connexion",
+      "rdp_share_folder_writable": "Autoriser l'écriture (cette session uniquement)",
       "rdp_start_program": "Programme à lancer à distance",
       "rdp_work_dir": "Répertoire de travail distant",
       "rdp_import": "Importer un .rdp",
@@ -591,7 +592,23 @@
       "container_access_denied": "Accès refusé : votre utilisateur ne peut pas accéder au socket du moteur de conteneurs. Sous Linux, exécutez `sudo usermod -aG docker $USER` puis reconnectez-vous, ou utilisez un moteur rootless (Docker rootless ou socket utilisateur Podman).",
       "container_save_failed": "Échec de l'enregistrement du profil de conteneur",
       "container_profile_name": "Nom du profil",
-      "container_profile_name_placeholder": "Mon conteneur"
+      "container_profile_name_placeholder": "Mon conteneur",
+      "spice_import_vv": "Importer un fichier .vv",
+      "spice_vv_file_error": "Impossible de lire ou d'analyser le fichier SPICE .vv.",
+      "spice_tls_port": "Port TLS",
+      "spice_host_subject": "Sujet d'hôte TLS",
+      "spice_tls_ciphers": "Suites de chiffrement TLS",
+      "spice_proxy": "Proxy SPICE",
+      "spice_ca_loaded": "Certificat CA chargé depuis le fichier .vv.",
+      "spice_image_compression": "Compression d'image",
+      "spice_video_codec": "Codec vidéo",
+      "spice_usb_redirection": "Redirection USB",
+      "spice_smartcard": "Redirection de carte à puce",
+      "spice_disable_wallpaper": "Désactiver le fond d'écran invité",
+      "spice_disable_font_smooth": "Désactiver le lissage des polices",
+      "spice_disable_animation": "Désactiver les animations invité",
+      "spice_load_ca": "Charger le certificat CA",
+      "spice_ca_file_error": "Impossible de charger un certificat CA PEM depuis le fichier sélectionné."
     },
     "managed_key": {
       "selector": {

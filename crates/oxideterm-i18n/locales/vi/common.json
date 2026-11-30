@@ -1514,7 +1514,19 @@
     "status_disconnected": "Đã ngắt kết nối máy tính từ xa",
     "status_default": "Máy tính từ xa",
     "error_title": "Kết nối máy tính từ xa thất bại",
-    "error_default_desc": "Tiến trình hỗ trợ đã báo lỗi kết nối."
+    "error_default_desc": "Tiến trình hỗ trợ đã báo lỗi kết nối.",
+    "spice_mount_iso": "Gắn ISO",
+    "spice_eject_iso": "Đẩy ISO",
+    "spice_upload_files": "Gửi tệp",
+    "spice_usb_devices": "Thiết bị USB",
+    "spice_usb_empty": "Không có thiết bị USB có thể chuyển hướng",
+    "spice_display_tuning": "Hiển thị",
+    "spice_image_compression": "Nén hình ảnh",
+    "spice_video_codec": "Bộ giải mã video",
+    "capability_spice_webdav": "Thư mục chia sẻ WebDAV",
+    "capability_spice_usb_cdrom": "Ổ CD-ROM ảo",
+    "capability_spice_usb_redirection": "Chuyển hướng USB",
+    "capability_spice_file_upload": "Gửi tệp"
   },
   "portable_bootstrap": {
     "title": "Chế độ portable",

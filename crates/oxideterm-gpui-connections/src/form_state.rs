@@ -203,6 +203,10 @@ pub enum NewConnectionField {
     RdpWorkDir,
     VncRouteAddress,
     VncRepeaterId,
+    SpiceTlsPort,
+    SpiceHostSubject,
+    SpiceTlsCiphers,
+    SpiceProxy,
     Password,
     KeyPath,
     ManagedKeyId,
@@ -830,6 +834,8 @@ pub struct NewConnectionForm {
     pub remote_desktop_profile_id: Option<String>,
     pub rdp_domain: String,
     pub rdp_shared_folder: Option<std::path::PathBuf>,
+    pub rdp_shared_folder_writable: bool,
+    pub spice_tls_port_text: String,
     /// References saved SSH metadata only; credentials remain in the protected store.
     pub remote_desktop_ssh_gateway_connection_id: Option<String>,
     /// Identifies an existing Mosh asset without creating an SSH node edit owner.
@@ -1494,6 +1500,8 @@ impl Default for NewConnectionForm {
             remote_desktop_profile_id: None,
             rdp_domain: String::new(),
             rdp_shared_folder: None,
+            rdp_shared_folder_writable: false,
+            spice_tls_port_text: String::new(),
             remote_desktop_ssh_gateway_connection_id: None,
             mosh_profile_id: None,
             serial_profile_id: None,

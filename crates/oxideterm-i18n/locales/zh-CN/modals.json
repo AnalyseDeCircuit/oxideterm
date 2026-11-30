@@ -444,6 +444,7 @@
       "rdp_kerberos": "协商 Kerberos（NLA）",
       "rdp_printer": "共享本机默认打印机",
       "rdp_share_folder": "为本次连接共享只读文件夹",
+      "rdp_share_folder_writable": "允许写入（仅本次会话）",
       "rdp_start_program": "远程启动程序",
       "rdp_work_dir": "远程工作目录",
       "rdp_import": "导入 .rdp",
@@ -591,7 +592,23 @@
       "container_access_denied": "权限不足：当前用户无法访问容器引擎 socket。Linux 上执行 `sudo usermod -aG docker $USER` 并重新登录，或改用 rootless 引擎（rootless Docker / Podman 用户级 socket）。",
       "container_save_failed": "保存容器配置失败",
       "container_profile_name": "配置名称",
-      "container_profile_name_placeholder": "我的容器"
+      "container_profile_name_placeholder": "我的容器",
+      "spice_import_vv": "导入 .vv 文件",
+      "spice_vv_file_error": "无法读取或解析 SPICE .vv 文件。",
+      "spice_tls_port": "TLS 端口",
+      "spice_host_subject": "TLS 主机主题",
+      "spice_tls_ciphers": "TLS 密码套件",
+      "spice_proxy": "SPICE 代理",
+      "spice_ca_loaded": "已从 .vv 文件加载 CA 证书。",
+      "spice_image_compression": "图像压缩",
+      "spice_video_codec": "视频编码",
+      "spice_usb_redirection": "USB 重定向",
+      "spice_smartcard": "智能卡重定向",
+      "spice_disable_wallpaper": "禁用客户机壁纸",
+      "spice_disable_font_smooth": "禁用字体平滑",
+      "spice_disable_animation": "禁用客户机动画",
+      "spice_load_ca": "加载 CA 证书",
+      "spice_ca_file_error": "无法从所选文件加载 PEM 格式 CA 证书。"
     },
     "managed_key": {
       "selector": {

@@ -444,6 +444,7 @@
       "rdp_kerberos": "Negotiate Kerberos (NLA)",
       "rdp_printer": "Share the default printer",
       "rdp_share_folder": "Share a read-only folder for this connection",
+      "rdp_share_folder_writable": "Allow write access (this session only)",
       "rdp_start_program": "Start program on the remote computer",
       "rdp_work_dir": "Remote working directory",
       "rdp_import": "Import .rdp",
@@ -591,7 +592,23 @@
       "container_access_denied": "Permission denied: your user cannot access the container engine socket. On Linux run `sudo usermod -aG docker $USER`, log out and back in, or use a rootless engine (rootless Docker or Podman user socket).",
       "container_save_failed": "Failed to save container profile",
       "container_profile_name": "Profile name",
-      "container_profile_name_placeholder": "My container"
+      "container_profile_name_placeholder": "My container",
+      "spice_import_vv": "Import .vv File",
+      "spice_vv_file_error": "Could not read or parse the SPICE .vv file.",
+      "spice_tls_port": "TLS Port",
+      "spice_host_subject": "TLS Host Subject",
+      "spice_tls_ciphers": "TLS Ciphers",
+      "spice_proxy": "SPICE Proxy",
+      "spice_ca_loaded": "CA certificate loaded from .vv file.",
+      "spice_image_compression": "Image Compression",
+      "spice_video_codec": "Video Codec",
+      "spice_usb_redirection": "USB redirection",
+      "spice_smartcard": "Smartcard redirection",
+      "spice_disable_wallpaper": "Disable guest wallpaper",
+      "spice_disable_font_smooth": "Disable font smoothing",
+      "spice_disable_animation": "Disable guest animations",
+      "spice_load_ca": "Load CA Certificate",
+      "spice_ca_file_error": "Could not load a PEM CA certificate from the selected file."
     },
     "managed_key": {
       "selector": {

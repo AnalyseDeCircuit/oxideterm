@@ -444,6 +444,7 @@
       "rdp_kerberos": "Negozia Kerberos (NLA)",
       "rdp_printer": "Condividi la stampante predefinita",
       "rdp_share_folder": "Condividi una cartella in sola lettura per questa connessione",
+      "rdp_share_folder_writable": "Consenti scrittura (solo questa sessione)",
       "rdp_start_program": "Programma da avviare sul computer remoto",
       "rdp_work_dir": "Directory di lavoro remota",
       "rdp_import": "Importa .rdp",
@@ -591,7 +592,23 @@
       "container_access_denied": "Permesso negato: l'utente non può accedere al socket del motore di container. Su Linux esegui `sudo usermod -aG docker $USER` e riesegui l'accesso, oppure usa un motore rootless (Docker rootless o socket utente Podman).",
       "container_save_failed": "Salvataggio del profilo container fallito",
       "container_profile_name": "Nome del profilo",
-      "container_profile_name_placeholder": "Il mio container"
+      "container_profile_name_placeholder": "Il mio container",
+      "spice_import_vv": "Importa file .vv",
+      "spice_vv_file_error": "Impossibile leggere o analizzare il file SPICE .vv.",
+      "spice_tls_port": "Porta TLS",
+      "spice_host_subject": "Oggetto host TLS",
+      "spice_tls_ciphers": "Cifrari TLS",
+      "spice_proxy": "Proxy SPICE",
+      "spice_ca_loaded": "Certificato CA caricato dal file .vv.",
+      "spice_image_compression": "Compressione immagine",
+      "spice_video_codec": "Codec video",
+      "spice_usb_redirection": "Reindirizzamento USB",
+      "spice_smartcard": "Reindirizzamento smartcard",
+      "spice_disable_wallpaper": "Disattiva sfondo guest",
+      "spice_disable_font_smooth": "Disattiva arrotondamento font",
+      "spice_disable_animation": "Disattiva animazioni guest",
+      "spice_load_ca": "Carica certificato CA",
+      "spice_ca_file_error": "Impossibile caricare un certificato CA PEM dal file selezionato."
     },
     "managed_key": {
       "selector": {

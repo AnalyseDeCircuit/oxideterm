@@ -126,6 +126,10 @@ impl ConnectionFormState {
                 | NewConnectionField::RdpWorkDir
                 | NewConnectionField::VncRouteAddress
                 | NewConnectionField::VncRepeaterId
+                | NewConnectionField::SpiceTlsPort
+                | NewConnectionField::SpiceHostSubject
+                | NewConnectionField::SpiceTlsCiphers
+                | NewConnectionField::SpiceProxy
                 | NewConnectionField::Group
                 | NewConnectionField::Notes
                 | NewConnectionField::InitialRemotePath

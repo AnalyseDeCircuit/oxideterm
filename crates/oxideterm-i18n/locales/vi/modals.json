@@ -444,6 +444,7 @@
       "rdp_kerberos": "Thương lượng Kerberos (NLA)",
       "rdp_printer": "Chia sẻ máy in mặc định",
       "rdp_share_folder": "Chia sẻ thư mục chỉ đọc cho kết nối này",
+      "rdp_share_folder_writable": "Cho phép ghi (chỉ phiên này)",
       "rdp_start_program": "Chương trình khởi động trên máy từ xa",
       "rdp_work_dir": "Thư mục làm việc từ xa",
       "rdp_import": "Nhập .rdp",
@@ -591,7 +592,23 @@
       "container_access_denied": "Không có quyền: người dùng hiện tại không thể truy cập socket của container engine. Trên Linux hãy chạy `sudo usermod -aG docker $USER` rồi đăng nhập lại, hoặc dùng engine rootless (Docker rootless hoặc socket người dùng của Podman).",
       "container_save_failed": "Lưu hồ sơ container thất bại",
       "container_profile_name": "Tên hồ sơ",
-      "container_profile_name_placeholder": "Container của tôi"
+      "container_profile_name_placeholder": "Container của tôi",
+      "spice_import_vv": "Nhập tệp .vv",
+      "spice_vv_file_error": "Không thể đọc hoặc phân tích tệp SPICE .vv.",
+      "spice_tls_port": "Cổng TLS",
+      "spice_host_subject": "Chủ thể máy chủ TLS",
+      "spice_tls_ciphers": "Bộ mã hóa TLS",
+      "spice_proxy": "Proxy SPICE",
+      "spice_ca_loaded": "Đã tải chứng chỉ CA từ tệp .vv.",
+      "spice_image_compression": "Nén hình ảnh",
+      "spice_video_codec": "Bộ giải mã video",
+      "spice_usb_redirection": "Chuyển hướng USB",
+      "spice_smartcard": "Chuyển hướng thẻ thông minh",
+      "spice_disable_wallpaper": "Tắt hình nền máy khách",
+      "spice_disable_font_smooth": "Tắt làm mịn phông chữ",
+      "spice_disable_animation": "Tắt hiệu ứng động máy khách",
+      "spice_load_ca": "Tải chứng chỉ CA",
+      "spice_ca_file_error": "Không thể tải chứng chỉ CA định dạng PEM từ tệp đã chọn."
     },
     "managed_key": {
       "selector": {

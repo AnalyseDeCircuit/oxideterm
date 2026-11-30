@@ -1514,7 +1514,19 @@
     "status_disconnected": "远程桌面已断开连接",
     "status_default": "远程桌面",
     "error_title": "远程桌面连接失败",
-    "error_default_desc": "辅助进程报告了连接失败。"
+    "error_default_desc": "辅助进程报告了连接失败。",
+    "spice_mount_iso": "挂载 ISO",
+    "spice_eject_iso": "弹出 ISO",
+    "spice_upload_files": "发送文件",
+    "spice_usb_devices": "USB 设备",
+    "spice_usb_empty": "暂无可透传的 USB 设备",
+    "spice_display_tuning": "画质与编码",
+    "spice_image_compression": "图像压缩",
+    "spice_video_codec": "视频编码",
+    "capability_spice_webdav": "WebDAV 共享目录",
+    "capability_spice_usb_cdrom": "虚拟光驱",
+    "capability_spice_usb_redirection": "USB 重定向",
+    "capability_spice_file_upload": "文件上传"
   },
   "portable_bootstrap": {
     "title": "便携模式",

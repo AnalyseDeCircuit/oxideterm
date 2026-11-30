@@ -444,6 +444,7 @@
       "rdp_kerberos": "Kerberos をネゴシエート（NLA）",
       "rdp_printer": "既定のプリンターを共有",
       "rdp_share_folder": "この接続で読み取り専用フォルダーを共有",
+      "rdp_share_folder_writable": "書き込みを許可（このセッションのみ）",
       "rdp_start_program": "リモートで起動するプログラム",
       "rdp_work_dir": "リモート作業フォルダー",
       "rdp_import": ".rdp を読み込む",
@@ -591,7 +592,23 @@
       "container_access_denied": "権限がありません：現在のユーザーはコンテナエンジンの socket にアクセスできません。Linux では `sudo usermod -aG docker $USER` を実行して再ログインするか、rootless エンジン（rootless Docker / Podman のユーザー socket）を使用してください。",
       "container_save_failed": "コンテナプロファイルの保存に失敗しました",
       "container_profile_name": "プロファイル名",
-      "container_profile_name_placeholder": "マイコンテナ"
+      "container_profile_name_placeholder": "マイコンテナ",
+      "spice_import_vv": ".vv ファイルをインポート",
+      "spice_vv_file_error": "SPICE .vv ファイルを読み込めないか解析できませんでした。",
+      "spice_tls_port": "TLS ポート",
+      "spice_host_subject": "TLS ホストサブジェクト",
+      "spice_tls_ciphers": "TLS 暗号スイート",
+      "spice_proxy": "SPICE プロキシ",
+      "spice_ca_loaded": ".vv ファイルから CA 証明書を読み込みました。",
+      "spice_image_compression": "画像圧縮",
+      "spice_video_codec": "ビデオコーデック",
+      "spice_usb_redirection": "USB リダイレクト",
+      "spice_smartcard": "スマートカードリダイレクト",
+      "spice_disable_wallpaper": "ゲストの壁紙を無効化",
+      "spice_disable_font_smooth": "フォントスムージングを無効化",
+      "spice_disable_animation": "ゲストのアニメーションを無効化",
+      "spice_load_ca": "CA 証明書を読み込む",
+      "spice_ca_file_error": "選択したファイルから PEM 形式の CA 証明書を読み込めませんでした。"
     },
     "managed_key": {
       "selector": {

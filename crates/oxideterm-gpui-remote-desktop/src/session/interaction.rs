@@ -107,6 +107,10 @@ impl RemoteDesktopSessionEntity {
                 transfer_id,
                 local_paths: paths,
                 ..
+            }
+            | RemoteDesktopHelperRequest::SpiceUploadLocalFiles {
+                transfer_id,
+                local_paths: paths,
             } => Some((
                 transfer_id.clone(),
                 format!("local_to_remote files={}", paths.len()),
@@ -124,6 +128,7 @@ impl RemoteDesktopSessionEntity {
         let cancelling_transfer = matches!(
             &request,
             RemoteDesktopHelperRequest::CancelVncFileTransfer { .. }
+                | RemoteDesktopHelperRequest::SpiceCancelFileTransfer { .. }
         );
         let sent = if let Some(worker) = self.worker.as_ref() {
             worker.send(request)

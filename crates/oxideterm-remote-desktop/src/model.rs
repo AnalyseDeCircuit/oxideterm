@@ -147,6 +147,14 @@ pub struct NegotiatedCapabilities {
     #[serde(default)]
     pub extended_mouse_buttons: NegotiatedCapabilityStatus,
     #[serde(default)]
+    pub spice_webdav: NegotiatedCapabilityStatus,
+    #[serde(default)]
+    pub spice_usb_cdrom: NegotiatedCapabilityStatus,
+    #[serde(default)]
+    pub spice_usb_redirection: NegotiatedCapabilityStatus,
+    #[serde(default)]
+    pub spice_file_upload: NegotiatedCapabilityStatus,
+    #[serde(default)]
     pub lock_key_sync: NegotiatedCapabilityStatus,
 }
 
@@ -276,6 +284,80 @@ impl std::fmt::Debug for RemoteDesktopRdpOptions {
     }
 }
 
+/// Preferred SPICE image compression algorithm.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RemoteDesktopSpiceCompression {
+    #[default]
+    Auto,
+    Off,
+    Glz,
+    Lz,
+    Quic,
+    Lz4,
+}
+
+/// Preferred SPICE video streaming codec.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RemoteDesktopSpiceVideoCodec {
+    #[default]
+    Auto,
+    Mjpeg,
+    Vp8,
+    H264,
+    Vp9,
+}
+
+/// SPICE-specific connection and runtime preferences persisted with a profile.
+#[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteDesktopSpiceOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub host_subject: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ca_cert_pem: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tls_ciphers: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub proxy: String,
+    #[serde(default)]
+    pub image_compression: RemoteDesktopSpiceCompression,
+    #[serde(default)]
+    pub video_codec: RemoteDesktopSpiceVideoCodec,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disable_wallpaper: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disable_font_smooth: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disable_animation: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub usb_redirection: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smartcard: bool,
+}
+
+impl std::fmt::Debug for RemoteDesktopSpiceOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteDesktopSpiceOptions")
+            .field("tls_port", &self.tls_port)
+            .field("has_host_subject", &!self.host_subject.is_empty())
+            .field("has_ca_cert", &!self.ca_cert_pem.is_empty())
+            .field("has_tls_ciphers", &!self.tls_ciphers.is_empty())
+            .field("has_proxy", &!self.proxy.is_empty())
+            .field("image_compression", &self.image_compression)
+            .field("video_codec", &self.video_codec)
+            .field("disable_wallpaper", &self.disable_wallpaper)
+            .field("disable_font_smooth", &self.disable_font_smooth)
+            .field("disable_animation", &self.disable_animation)
+            .field("usb_redirection", &self.usb_redirection)
+            .field("smartcard", &self.smartcard)
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopSessionOptions {
@@ -289,6 +371,8 @@ pub struct RemoteDesktopSessionOptions {
     pub rdp: RemoteDesktopRdpOptions,
     #[serde(default)]
     pub vnc: RemoteDesktopVncOptions,
+    #[serde(default)]
+    pub spice: RemoteDesktopSpiceOptions,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -472,6 +556,9 @@ pub struct RemoteDesktopConnectionProfile {
     /// Local picker grant for this tab; a restored or imported profile must never grant access.
     #[serde(skip)]
     pub shared_folder: Option<std::path::PathBuf>,
+    /// Explicit per-session write grant for `shared_folder`; defaults to read-only.
+    #[serde(skip)]
+    pub shared_folder_writable: bool,
     pub username: Option<String>,
     pub domain: Option<String>,
     pub credential_ref: Option<String>,
@@ -508,6 +595,7 @@ impl RemoteDesktopConnectionProfile {
             transport_endpoint: None,
             socks_proxy: None,
             shared_folder: None,
+            shared_folder_writable: false,
             username: None,
             domain: None,
             credential_ref: None,

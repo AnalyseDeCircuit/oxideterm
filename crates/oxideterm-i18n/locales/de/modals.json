@@ -444,6 +444,7 @@
       "rdp_kerberos": "Kerberos aushandeln (NLA)",
       "rdp_printer": "Standarddrucker freigeben",
       "rdp_share_folder": "Ordner für diese Verbindung schreibgeschützt freigeben",
+      "rdp_share_folder_writable": "Schreibzugriff erlauben (nur diese Sitzung)",
       "rdp_start_program": "Remote-Startprogramm",
       "rdp_work_dir": "Remote-Arbeitsverzeichnis",
       "rdp_import": ".rdp importieren",
@@ -591,7 +592,23 @@
       "container_access_denied": "Zugriff verweigert: Ihr Benutzer kann nicht auf den Socket der Container-Engine zugreifen. Führen Sie unter Linux `sudo usermod -aG docker $USER` aus und melden Sie sich neu an, oder verwenden Sie eine rootless-Engine (rootless Docker oder Podman-Benutzer-Socket).",
       "container_save_failed": "Container-Profil speichern fehlgeschlagen",
       "container_profile_name": "Profilname",
-      "container_profile_name_placeholder": "Mein Container"
+      "container_profile_name_placeholder": "Mein Container",
+      "spice_import_vv": ".vv-Datei importieren",
+      "spice_vv_file_error": "Die SPICE-.vv-Datei konnte nicht gelesen oder analysiert werden.",
+      "spice_tls_port": "TLS-Port",
+      "spice_host_subject": "TLS-Host-Subject",
+      "spice_tls_ciphers": "TLS-Chiffren",
+      "spice_proxy": "SPICE-Proxy",
+      "spice_ca_loaded": "CA-Zertifikat aus .vv-Datei geladen.",
+      "spice_image_compression": "Bildkompression",
+      "spice_video_codec": "Video-Codec",
+      "spice_usb_redirection": "USB-Umleitung",
+      "spice_smartcard": "Smartcard-Umleitung",
+      "spice_disable_wallpaper": "Gast-Hintergrundbild deaktivieren",
+      "spice_disable_font_smooth": "Schriftglättung deaktivieren",
+      "spice_disable_animation": "Gast-Animationen deaktivieren",
+      "spice_load_ca": "CA-Zertifikat laden",
+      "spice_ca_file_error": "PEM-CA-Zertifikat konnte aus der ausgewählten Datei nicht geladen werden."
     },
     "managed_key": {
       "selector": {

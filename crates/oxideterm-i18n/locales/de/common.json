@@ -1514,7 +1514,19 @@
     "status_disconnected": "Remote-Desktop getrennt",
     "status_default": "Remote-Desktop",
     "error_title": "Remote-Desktop fehlgeschlagen",
-    "error_default_desc": "Der Helper hat einen Verbindungsfehler gemeldet."
+    "error_default_desc": "Der Helper hat einen Verbindungsfehler gemeldet.",
+    "spice_mount_iso": "ISO einbinden",
+    "spice_eject_iso": "ISO auswerfen",
+    "spice_upload_files": "Dateien senden",
+    "spice_usb_devices": "USB-Geräte",
+    "spice_usb_empty": "Keine umleitbaren USB-Geräte",
+    "spice_display_tuning": "Anzeige",
+    "spice_image_compression": "Bildkompression",
+    "spice_video_codec": "Video-Codec",
+    "capability_spice_webdav": "WebDAV-Ordnerfreigabe",
+    "capability_spice_usb_cdrom": "Virtuelles CD-ROM",
+    "capability_spice_usb_redirection": "USB-Umleitung",
+    "capability_spice_file_upload": "Datei-Upload"
   },
   "portable_bootstrap": {
     "title": "Portabler Modus",

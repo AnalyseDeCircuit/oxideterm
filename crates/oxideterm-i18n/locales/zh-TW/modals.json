@@ -444,6 +444,7 @@
       "rdp_kerberos": "協商 Kerberos（NLA）",
       "rdp_printer": "共享本機預設印表機",
       "rdp_share_folder": "為此次連線共享唯讀資料夾",
+      "rdp_share_folder_writable": "允許寫入（僅本次工作階段）",
       "rdp_start_program": "遠端啟動程式",
       "rdp_work_dir": "遠端工作目錄",
       "rdp_import": "匯入 .rdp",
@@ -591,7 +592,23 @@
       "container_access_denied": "權限不足：目前使用者無法存取容器引擎 socket。Linux 上執行 `sudo usermod -aG docker $USER` 並重新登入，或改用 rootless 引擎（rootless Docker / Podman 使用者級 socket）。",
       "container_save_failed": "儲存容器設定檔失敗",
       "container_profile_name": "設定檔名稱",
-      "container_profile_name_placeholder": "我的容器"
+      "container_profile_name_placeholder": "我的容器",
+      "spice_import_vv": "匯入 .vv 檔案",
+      "spice_vv_file_error": "無法讀取或解析 SPICE .vv 檔案。",
+      "spice_tls_port": "TLS 連接埠",
+      "spice_host_subject": "TLS 主機主旨",
+      "spice_tls_ciphers": "TLS 加密套件",
+      "spice_proxy": "SPICE 代理",
+      "spice_ca_loaded": "已從 .vv 檔案載入 CA 憑證。",
+      "spice_image_compression": "影像壓縮",
+      "spice_video_codec": "視訊編解碼器",
+      "spice_usb_redirection": "USB 重新導向",
+      "spice_smartcard": "智慧卡重新導向",
+      "spice_disable_wallpaper": "停用客體桌布",
+      "spice_disable_font_smooth": "停用字型平滑",
+      "spice_disable_animation": "停用客體動畫",
+      "spice_load_ca": "載入 CA 憑證",
+      "spice_ca_file_error": "無法從所選檔案載入 PEM 格式 CA 憑證。"
     },
     "managed_key": {
       "selector": {

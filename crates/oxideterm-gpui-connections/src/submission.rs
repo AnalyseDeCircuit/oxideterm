@@ -1893,6 +1893,22 @@ pub fn prepare_remote_desktop_form(
     } else {
         source_profile.is_some_and(|profile| profile.read_only)
     };
+    let mut session_options = form.remote_desktop_session_options.clone();
+    if protocol == RemoteDesktopProtocol::Spice {
+        let tls_text = form.spice_tls_port_text.trim();
+        session_options.spice.tls_port = if tls_text.is_empty() {
+            None
+        } else {
+            match tls_text.parse::<u16>().ok().filter(|port| *port > 0) {
+                Some(port) => Some(port),
+                None => {
+                    form.error = Some(i18n.t("modals.new_connection.remote_desktop_invalid_port"));
+                    form.focused_field = crate::NewConnectionField::SpiceTlsPort;
+                    return None;
+                }
+            }
+        };
+    }
     let save_request = should_save.then(|| SaveRemoteDesktopProfileRequest {
         id: editing_profile_id,
         name: label.clone(),
@@ -1912,7 +1928,7 @@ pub fn prepare_remote_desktop_form(
         credential: credential_to_save,
         clear_credential,
         read_only,
-        session_options: form.remote_desktop_session_options.clone(),
+        session_options: session_options.clone(),
         pre_connect_command: (!form.pre_connect_command.trim().is_empty())
             .then(|| form.pre_connect_command.trim().to_string()),
     });
@@ -1924,11 +1940,19 @@ pub fn prepare_remote_desktop_form(
         protocol,
         endpoint: RemoteDesktopEndpoint::new(host, port),
         transport_endpoint: None,
-        shared_folder: if protocol == RemoteDesktopProtocol::Rdp {
+        shared_folder: if matches!(
+            protocol,
+            RemoteDesktopProtocol::Rdp | RemoteDesktopProtocol::Spice
+        ) {
             form.rdp_shared_folder.clone()
         } else {
             None
         },
+        shared_folder_writable: matches!(
+            protocol,
+            RemoteDesktopProtocol::Rdp | RemoteDesktopProtocol::Spice
+        ) && form.rdp_shared_folder.is_some()
+            && form.rdp_shared_folder_writable,
         socks_proxy,
         username,
         domain,
@@ -1936,7 +1960,7 @@ pub fn prepare_remote_desktop_form(
         read_only,
         // A reconnect reuses the profile, so keep the user's per-session
         // redirection choices on the profile instead of rebuilding defaults.
-        session_options: form.remote_desktop_session_options.clone(),
+        session_options,
     };
     form.pending = true;
     form.error = None;
@@ -2346,6 +2370,7 @@ pub fn prepare_saved_desktop_open(
         endpoint: RemoteDesktopEndpoint::new(saved.host, saved.port),
         transport_endpoint: None,
         shared_folder: None,
+        shared_folder_writable: false,
         socks_proxy,
         username: saved.username,
         domain: saved.domain,

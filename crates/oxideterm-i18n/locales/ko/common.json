@@ -1514,7 +1514,19 @@
     "status_disconnected": "원격 데스크톱 연결 끊김",
     "status_default": "원격 데스크톱",
     "error_title": "원격 데스크톱 연결 실패",
-    "error_default_desc": "헬퍼가 연결 실패를 보고했습니다."
+    "error_default_desc": "헬퍼가 연결 실패를 보고했습니다.",
+    "spice_mount_iso": "ISO 마운트",
+    "spice_eject_iso": "ISO 꺼내기",
+    "spice_upload_files": "파일 보내기",
+    "spice_usb_devices": "USB 장치",
+    "spice_usb_empty": "리디렉션 가능한 USB 장치가 없습니다",
+    "spice_display_tuning": "디스플레이",
+    "spice_image_compression": "이미지 압축",
+    "spice_video_codec": "비디오 코덱",
+    "capability_spice_webdav": "WebDAV 공유 폴더",
+    "capability_spice_usb_cdrom": "가상 CD-ROM",
+    "capability_spice_usb_redirection": "USB 리디렉션",
+    "capability_spice_file_upload": "파일 업로드"
   },
   "portable_bootstrap": {
     "title": "포터블 모드",

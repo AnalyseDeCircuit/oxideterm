@@ -1514,7 +1514,19 @@
     "status_disconnected": "Área de trabalho remota desconectada",
     "status_default": "Área de trabalho remota",
     "error_title": "Falha na área de trabalho remota",
-    "error_default_desc": "O helper informou uma falha de conexão."
+    "error_default_desc": "O helper informou uma falha de conexão.",
+    "spice_mount_iso": "Montar ISO",
+    "spice_eject_iso": "Ejetar ISO",
+    "spice_upload_files": "Enviar arquivos",
+    "spice_usb_devices": "Dispositivos USB",
+    "spice_usb_empty": "Nenhum dispositivo USB redirecionável",
+    "spice_display_tuning": "Exibição",
+    "spice_image_compression": "Compressão de imagem",
+    "spice_video_codec": "Codec de vídeo",
+    "capability_spice_webdav": "Pasta compartilhada WebDAV",
+    "capability_spice_usb_cdrom": "CD-ROM virtual",
+    "capability_spice_usb_redirection": "Redirecionamento USB",
+    "capability_spice_file_upload": "Envio de arquivos"
   },
   "portable_bootstrap": {
     "title": "Modo portátil",

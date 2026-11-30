@@ -100,7 +100,16 @@ fn run_remote_desktop_worker_with_close_grace(
                 && (options.vnc.route != crate::VncRoute::Direct
                     || options.vnc.depth != crate::VncDepth::Full)
         }
-        _ => false,
+        crate::RemoteDesktopProtocol::Spice => {
+            (config.profile.shared_folder.is_some() && !config.provider.capabilities.spice_webdav)
+                || (options.spice.usb_redirection
+                    && !config.provider.capabilities.spice_usb_redirection)
+                || ((options.spice.tls_port.is_some()
+                    || !options.spice.ca_cert_pem.is_empty()
+                    || !options.spice.host_subject.is_empty()
+                    || !options.spice.tls_ciphers.is_empty())
+                    && !config.provider.capabilities.spice_tls)
+        }
     };
     if missing {
         send_delivery(&delivery_tx,RemoteDesktopWorkerDelivery::TransportFailed{worker_id:config.worker_id,message:"The installed remote desktop plugin does not support the requested connection options.".into()});
@@ -274,6 +283,7 @@ pub fn initial_connect_request(
             .as_ref()
             .map(|proxy| proxy.duplicate_for_connect()),
         shared_folder: profile.shared_folder.clone(),
+        shared_folder_writable: profile.shared_folder.is_some() && profile.shared_folder_writable,
         password_available,
         username_available: profile
             .username
@@ -309,6 +319,8 @@ pub fn effective_session_options(
         rdp: requested.rdp,
         // VNC connection preferences are policy inputs, not negotiated provider capabilities.
         vnc: requested.vnc,
+        // SPICE connection preferences are policy inputs; capability-gated features are checked before spawn.
+        spice: requested.spice,
     }
 }
 
@@ -472,6 +484,7 @@ mod tests {
             transport_endpoint: None,
             socks_proxy: None,
             shared_folder: None,
+            shared_folder_writable: false,
             username: None,
             domain: None,
             credential_ref: None,
@@ -567,6 +580,7 @@ mod tests {
                 ..Default::default()
             },
             vnc: crate::RemoteDesktopVncOptions::default(),
+            spice: crate::RemoteDesktopSpiceOptions::default(),
         };
 
         let effective = effective_session_options(requested, &provider);
