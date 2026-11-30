@@ -1432,6 +1432,7 @@
   "remote_desktop": {
     "rdp_preview_title": "Anteprima RDP",
     "vnc_preview_title": "Anteprima VNC",
+    "spice_preview_title": "Anteprima SPICE",
     "provider_missing": "Il provider desktop remoto non è disponibile.",
     "plugin_ready": "Il plugin per il desktop remoto è installato e attivo.",
     "plugin_required": "Installa o attiva il plugin per il desktop remoto prima di connetterti.",
@@ -1501,7 +1502,19 @@
     "file_download_failed_remote": "Il server VNC non ha potuto fornire il file richiesto",
     "file_download_failed_local": "Impossibile salvare localmente il file remoto",
     "file_download_failed_protocol": "La risposta di trasferimento file VNC non era valida",
-    "file_download_canceled": "Download dei file remoti annullato"
+    "file_download_canceled": "Download dei file remoti annullato",
+    "view_only_badge": "Solo visualizzazione",
+    "waiting_first_frame_title": "In attesa del primo fotogramma remoto",
+    "waiting_first_frame_desc": "L’helper è connesso, ma non è ancora arrivato alcun fotogramma del desktop.",
+    "frame_incomplete_title": "Il fotogramma remoto è incompleto",
+    "frame_incomplete_desc": "La cache del framebuffer non era disponibile.",
+    "status_idle": "Il desktop remoto è inattivo",
+    "status_connecting": "Apertura del desktop remoto",
+    "status_reconnecting": "Riconnessione al desktop remoto",
+    "status_disconnected": "Desktop remoto disconnesso",
+    "status_default": "Desktop remoto",
+    "error_title": "Errore del desktop remoto",
+    "error_default_desc": "L’helper ha segnalato un errore di connessione."
   },
   "portable_bootstrap": {
     "title": "Modalità portatile",

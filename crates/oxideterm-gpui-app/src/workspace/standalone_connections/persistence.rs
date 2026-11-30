@@ -348,7 +348,9 @@ impl LaunchSnapshot {
                     store.get_mosh_profile(&profile_id)?;
                     StandaloneConnectionLaunch::SavedMosh { profile_id }
                 }
-                StandaloneConnectionKind::Rdp | StandaloneConnectionKind::Vnc => {
+                StandaloneConnectionKind::Rdp
+                | StandaloneConnectionKind::Vnc
+                | StandaloneConnectionKind::Spice => {
                     store.get_remote_desktop_profile(&profile_id)?;
                     StandaloneConnectionLaunch::SavedRemoteDesktop { profile_id }
                 }
@@ -396,7 +398,9 @@ impl LaunchSnapshot {
             Self::RemoteDesktop { profile }
                 if matches!(
                     kind,
-                    StandaloneConnectionKind::Rdp | StandaloneConnectionKind::Vnc
+                    StandaloneConnectionKind::Rdp
+                        | StandaloneConnectionKind::Vnc
+                        | StandaloneConnectionKind::Spice
                 ) =>
             {
                 StandaloneConnectionLaunch::RestoredRemoteDesktop { profile }

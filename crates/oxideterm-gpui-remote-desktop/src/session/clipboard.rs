@@ -132,6 +132,7 @@ pub(super) fn remote_desktop_protocol_chip(
     let label = match protocol {
         RemoteDesktopProtocol::Rdp => "RDP",
         RemoteDesktopProtocol::Vnc => "VNC",
+        RemoteDesktopProtocol::Spice => "SPICE",
     };
 
     div()
@@ -145,6 +146,29 @@ pub(super) fn remote_desktop_protocol_chip(
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(rgb(tokens.ui.accent))
         .child(label)
+}
+
+pub(super) fn remote_desktop_view_only_chip(
+    tokens: &ThemeTokens,
+    label: impl Into<String>,
+    icon: gpui::AnyElement,
+) -> gpui::Div {
+    div()
+        .flex_none()
+        .h(px(20.0))
+        .px(px(tokens.spacing.one + 2.0))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .rounded(px(tokens.radii.sm))
+        .border_1()
+        .border_color(rgba((tokens.ui.warning << 8) | 0x4d))
+        .bg(rgba((tokens.ui.warning << 8) | 0x1a))
+        .text_size(px(tokens.metrics.ui_text_xs))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(rgb(tokens.ui.warning))
+        .child(icon)
+        .child(label.into())
 }
 
 pub(super) fn remote_desktop_footer_status_label(

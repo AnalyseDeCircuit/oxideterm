@@ -1432,6 +1432,7 @@
   "remote_desktop": {
     "rdp_preview_title": "RDP プレビュー",
     "vnc_preview_title": "VNC プレビュー",
+    "spice_preview_title": "SPICE プレビュー",
     "provider_missing": "リモートデスクトッププロバイダーを利用できません。",
     "plugin_ready": "リモートデスクトップのプラグインはインストール済みで有効です。",
     "plugin_required": "接続する前にリモートデスクトップのプラグインをインストールまたは有効にしてください。",
@@ -1501,7 +1502,19 @@
     "file_download_failed_remote": "VNC サーバーが要求されたファイルを提供できませんでした",
     "file_download_failed_local": "リモートファイルをローカルに保存できませんでした",
     "file_download_failed_protocol": "VNC ファイル転送の応答が無効でした",
-    "file_download_canceled": "リモートファイルのダウンロードをキャンセルしました"
+    "file_download_canceled": "リモートファイルのダウンロードをキャンセルしました",
+    "view_only_badge": "表示のみ",
+    "waiting_first_frame_title": "最初のリモートフレームを待機中",
+    "waiting_first_frame_desc": "ヘルパーは接続済みですが、デスクトップフレームがまだ届いていません。",
+    "frame_incomplete_title": "リモートフレームが不完全です",
+    "frame_incomplete_desc": "フレームバッファキャッシュを利用できませんでした。",
+    "status_idle": "リモートデスクトップは待機中です",
+    "status_connecting": "リモートデスクトップを開いています",
+    "status_reconnecting": "リモートデスクトップに再接続しています",
+    "status_disconnected": "リモートデスクトップが切断されました",
+    "status_default": "リモートデスクトップ",
+    "error_title": "リモートデスクトップに失敗しました",
+    "error_default_desc": "ヘルパーから接続失敗が報告されました。"
   },
   "portable_bootstrap": {
     "title": "ポータブルモード",

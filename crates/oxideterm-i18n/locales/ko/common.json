@@ -1432,6 +1432,7 @@
   "remote_desktop": {
     "rdp_preview_title": "RDP 미리보기",
     "vnc_preview_title": "VNC 미리보기",
+    "spice_preview_title": "SPICE 미리보기",
     "provider_missing": "원격 데스크톱 제공자를 사용할 수 없습니다.",
     "plugin_ready": "원격 데스크톱 플러그인이 설치되어 활성화되었습니다.",
     "plugin_required": "연결하기 전에 원격 데스크톱 플러그인을 설치하거나 활성화하세요.",
@@ -1501,7 +1502,19 @@
     "file_download_failed_remote": "VNC 서버가 요청한 파일을 제공하지 못했습니다",
     "file_download_failed_local": "원격 파일을 로컬에 저장하지 못했습니다",
     "file_download_failed_protocol": "VNC 파일 전송 응답이 올바르지 않습니다",
-    "file_download_canceled": "원격 파일 다운로드 취소됨"
+    "file_download_canceled": "원격 파일 다운로드 취소됨",
+    "view_only_badge": "보기 전용",
+    "waiting_first_frame_title": "첫 번째 원격 프레임 대기 중",
+    "waiting_first_frame_desc": "헬퍼가 연결되었지만 아직 데스크톱 프레임이 도착하지 않았습니다.",
+    "frame_incomplete_title": "원격 프레임이 불완전합니다",
+    "frame_incomplete_desc": "프레임버퍼 캐시를 사용할 수 없습니다.",
+    "status_idle": "원격 데스크톱 대기 중",
+    "status_connecting": "원격 데스크톱 여는 중",
+    "status_reconnecting": "원격 데스크톱 다시 연결 중",
+    "status_disconnected": "원격 데스크톱 연결 끊김",
+    "status_default": "원격 데스크톱",
+    "error_title": "원격 데스크톱 연결 실패",
+    "error_default_desc": "헬퍼가 연결 실패를 보고했습니다."
   },
   "portable_bootstrap": {
     "title": "포터블 모드",

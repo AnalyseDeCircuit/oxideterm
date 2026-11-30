@@ -1432,6 +1432,7 @@
   "remote_desktop": {
     "rdp_preview_title": "Aperçu RDP",
     "vnc_preview_title": "Aperçu VNC",
+    "spice_preview_title": "Aperçu SPICE",
     "provider_missing": "Le fournisseur de bureau distant est indisponible.",
     "plugin_ready": "Le module de bureau à distance est installé et activé.",
     "plugin_required": "Installez ou activez le module de bureau à distance avant la connexion.",
@@ -1501,7 +1502,19 @@
     "file_download_failed_remote": "Le serveur VNC n’a pas pu fournir le fichier demandé",
     "file_download_failed_local": "Le fichier distant n’a pas pu être enregistré localement",
     "file_download_failed_protocol": "La réponse de transfert de fichiers VNC était invalide",
-    "file_download_canceled": "Téléchargement des fichiers distants annulé"
+    "file_download_canceled": "Téléchargement des fichiers distants annulé",
+    "view_only_badge": "Affichage seul",
+    "waiting_first_frame_title": "En attente de la première image distante",
+    "waiting_first_frame_desc": "L’assistant est connecté, mais aucune image du bureau n’est encore arrivée.",
+    "frame_incomplete_title": "L’image distante est incomplète",
+    "frame_incomplete_desc": "Le cache du tampon d’image n’était pas disponible.",
+    "status_idle": "Le bureau distant est inactif",
+    "status_connecting": "Ouverture du bureau distant",
+    "status_reconnecting": "Reconnexion au bureau distant",
+    "status_disconnected": "Bureau distant déconnecté",
+    "status_default": "Bureau distant",
+    "error_title": "Échec du bureau distant",
+    "error_default_desc": "L’assistant a signalé un échec de connexion."
   },
   "portable_bootstrap": {
     "title": "Mode portable",

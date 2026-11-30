@@ -27,7 +27,7 @@ use oxideterm_gpui_ui::{
 use oxideterm_i18n::I18n;
 
 use super::*;
-use crate::remote_desktop_surface_with_geometry;
+use crate::remote_desktop_surface_with_geometry_and_i18n;
 
 #[derive(Clone)]
 pub enum DesktopWindowAction {
@@ -163,10 +163,11 @@ impl DesktopChrome<'_> {
                     session.sync_local_file_clipboard(cx);
                 }
             }))
-            .child(remote_desktop_surface_with_geometry(
+            .child(remote_desktop_surface_with_geometry_and_i18n(
                 self.tokens,
                 &session.state,
                 Some(session.geometry.clone()),
+                Some(self.i18n),
             ))
             .on_mouse_move(cx.listener(|session, event: &MouseMoveEvent, _window, cx| {
                 if session.handle_mouse_move(event.position) {
@@ -608,6 +609,13 @@ impl DesktopChrome<'_> {
             .border_t_1()
             .border_color(rgba((theme.border << 8) | 0x80))
             .child(remote_desktop_protocol_chip(self.tokens, snapshot.protocol))
+            .when(snapshot.read_only, |footer| {
+                footer.child(remote_desktop_view_only_chip(
+                    self.tokens,
+                    self.i18n.t("remote_desktop.view_only_badge"),
+                    Self::render_lucide_icon(LucideIcon::Eye, 11.0, rgb(theme.warning)),
+                ))
+            })
             .child(
                 div()
                     .size(px(7.0))
@@ -891,6 +899,7 @@ fn clamp_context_menu_position(
 pub(super) enum LucideIcon {
     Monitor,
     ChevronDown,
+    Eye,
     FolderOpen,
     RefreshCw,
     Power,
@@ -905,6 +914,7 @@ impl LucideIcon {
         match self {
             Self::Monitor => "lucide/monitor.svg",
             Self::ChevronDown => "lucide/chevron-down.svg",
+            Self::Eye => "lucide/eye.svg",
             Self::FolderOpen => "lucide/folder-open.svg",
             Self::RefreshCw => "lucide/refresh-cw.svg",
             Self::Power => "lucide/power.svg",

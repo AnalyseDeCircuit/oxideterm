@@ -2307,6 +2307,11 @@ mod tests {
                 "VNC",
                 "com.oxideterm.remote-desktop.vnc",
             ),
+            (
+                Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Spice),
+                "SPICE",
+                "com.oxideterm.remote-desktop.spice",
+            ),
             (None, "Mosh", "com.oxideterm.terminal.mosh"),
             (None, "Codex", "com.oxideterm.acp.codex"),
         ] {

@@ -109,6 +109,40 @@ fn connection_secret_drafts_are_zeroized() {
 }
 
 #[test]
+fn spice_form_reopens_saved_endpoint_in_view_only_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("connections.json");
+    let mut store = oxideterm_connections::ConnectionStore::load(&path).unwrap();
+    let mut form = NewConnectionForm::default();
+    form.transport = NewConnectionTransport::Spice;
+    form.host = "vm.test".into();
+    form.port = "5931".into();
+    form.remote_desktop_read_only = true;
+    let (_, save, _, _) = crate::submission::prepare_remote_desktop_form(
+        &mut form,
+        &store,
+        &Default::default(),
+        super::NewConnectionSubmitAction::Save,
+        &Default::default(),
+        None,
+    )
+    .unwrap();
+    let id = store
+        .upsert_remote_desktop_profile(save.unwrap())
+        .unwrap()
+        .id;
+    let reloaded = oxideterm_connections::ConnectionStore::load_read_only(&path).unwrap();
+    let saved = reloaded.get_remote_desktop_profile(&id).unwrap();
+    let form = form_from_remote_desktop_profile(saved, String::new());
+    assert_eq!(form.transport, NewConnectionTransport::Spice);
+    assert_eq!(
+        (form.host.as_str(), form.port.as_str()),
+        ("vm.test", "5931")
+    );
+    assert!(form.remote_desktop_read_only);
+}
+
+#[test]
 fn remote_desktop_edit_form_restores_options_without_loading_secret() {
     let session_options = RemoteDesktopSessionOptions {
         clipboard: RemoteDesktopClipboardOptions {

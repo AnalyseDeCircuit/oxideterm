@@ -8,11 +8,13 @@ use std::{
 
 use gpui::{
     AnyElement, Bounds, Corners, CursorStyle, DevicePixels, Div, ObjectFit, ParentElement, Pixels,
-    RenderImage, Styled, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba, size,
+    RenderImage, Styled, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba, size, svg,
 };
-use oxideterm_gpui_ui::{empty_state, error_state};
+use oxideterm_gpui_ui::{empty_state, error_state, icons::LucideIcon};
+use oxideterm_i18n::I18n;
 use oxideterm_remote_desktop::{
-    RemoteDesktopCursorShape, RemoteDesktopFrameFormat, RemoteDesktopSessionStatus,
+    RemoteDesktopCursorShape, RemoteDesktopFrameFormat, RemoteDesktopProtocol,
+    RemoteDesktopSessionStatus,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -26,6 +28,23 @@ const FRAME_BORDER_ALPHA: u32 = 0x80;
 const FRAME_BG_ALPHA: u32 = 0x66;
 const REMOTE_DESKTOP_DIAGNOSTICS_ENV: &str = "OXIDETERM_REMOTE_DESKTOP_DIAGNOSTICS";
 
+fn localized_text(i18n: Option<&I18n>, key: &str, fallback: &str) -> String {
+    i18n.map_or_else(|| fallback.to_string(), |translator| translator.t(key))
+}
+
+fn protocol_state_icon(tokens: &ThemeTokens, protocol: RemoteDesktopProtocol) -> AnyElement {
+    let icon = match protocol {
+        RemoteDesktopProtocol::Rdp => LucideIcon::Monitor,
+        RemoteDesktopProtocol::Vnc => LucideIcon::Layers,
+        RemoteDesktopProtocol::Spice => LucideIcon::Gpu,
+    };
+    svg()
+        .path(icon.path())
+        .size(px(20.0))
+        .text_color(rgb(tokens.ui.accent))
+        .into_any_element()
+}
+
 pub fn remote_desktop_surface(tokens: &ThemeTokens, state: &RemoteDesktopViewState) -> AnyElement {
     remote_desktop_surface_with_geometry(tokens, state, None)
 }
@@ -35,6 +54,15 @@ pub fn remote_desktop_surface_with_geometry(
     state: &RemoteDesktopViewState,
     geometry: Option<SharedRemoteDesktopGeometry>,
 ) -> AnyElement {
+    remote_desktop_surface_with_geometry_and_i18n(tokens, state, geometry, None)
+}
+
+pub fn remote_desktop_surface_with_geometry_and_i18n(
+    tokens: &ThemeTokens,
+    state: &RemoteDesktopViewState,
+    geometry: Option<SharedRemoteDesktopGeometry>,
+    i18n: Option<&I18n>,
+) -> AnyElement {
     let snapshot = state.snapshot();
     div()
         .size_full()
@@ -43,20 +71,27 @@ pub fn remote_desktop_surface_with_geometry(
         .bg(rgb(tokens.ui.bg_panel))
         .flex()
         .child(div().min_h(px(0.0)).flex_1().child(match snapshot.status {
-            RemoteDesktopSessionStatus::Failed => error_body(tokens, snapshot.message),
+            RemoteDesktopSessionStatus::Failed => error_body(tokens, snapshot.message, i18n),
             status if should_render_remote_frame(status, snapshot.has_frame) => {
                 // Keep the last framebuffer visible while an engine performs an
                 // internal resize reconnect. The footer already exposes the
                 // transient status without blanking the desktop surface.
-                frame_body(tokens, state, geometry)
+                frame_body(tokens, state, snapshot.protocol, geometry, i18n)
             }
             RemoteDesktopSessionStatus::Idle
             | RemoteDesktopSessionStatus::Connecting
             | RemoteDesktopSessionStatus::Reconnecting
-            | RemoteDesktopSessionStatus::Disconnected => {
-                placeholder_body(tokens, snapshot.status, snapshot.message, geometry)
+            | RemoteDesktopSessionStatus::Disconnected => placeholder_body(
+                tokens,
+                snapshot.protocol,
+                snapshot.status,
+                snapshot.message,
+                geometry,
+                i18n,
+            ),
+            RemoteDesktopSessionStatus::Connected => {
+                frame_body(tokens, state, snapshot.protocol, geometry, i18n)
             }
-            RemoteDesktopSessionStatus::Connected => frame_body(tokens, state, geometry),
         }))
         .into_any_element()
 }
@@ -69,14 +104,16 @@ fn should_render_remote_frame(status: RemoteDesktopSessionStatus, has_frame: boo
 fn frame_body(
     tokens: &ThemeTokens,
     state: &RemoteDesktopViewState,
+    protocol: RemoteDesktopProtocol,
     geometry: Option<SharedRemoteDesktopGeometry>,
+    i18n: Option<&I18n>,
 ) -> AnyElement {
     if state.frame_size().is_some() {
         let Some(surface) = state.frame_surface() else {
             if let Some(geometry) = geometry {
                 geometry.clear();
             }
-            return corrupted_frame_body(tokens, state).into_any_element();
+            return corrupted_frame_body(tokens, state, i18n).into_any_element();
         };
         let cursor = state.cursor().clone();
         let cursor_image = state.cursor_image();
@@ -101,9 +138,17 @@ fn frame_body(
         .relative()
         .child(empty_state(
             tokens,
-            "RD",
-            "Waiting for the first remote frame",
-            Some("The helper is connected, but no desktop frame has arrived yet.".to_string()),
+            protocol_state_icon(tokens, protocol),
+            localized_text(
+                i18n,
+                "remote_desktop.waiting_first_frame_title",
+                "Waiting for the first remote frame",
+            ),
+            Some(localized_text(
+                i18n,
+                "remote_desktop.waiting_first_frame_desc",
+                "The helper is connected, but no desktop frame has arrived yet.",
+            )),
             None,
         ))
         .when_some(geometry, |element, geometry| {
@@ -112,7 +157,11 @@ fn frame_body(
         .into_any_element()
 }
 
-fn corrupted_frame_body(tokens: &ThemeTokens, state: &RemoteDesktopViewState) -> Div {
+fn corrupted_frame_body(
+    tokens: &ThemeTokens,
+    state: &RemoteDesktopViewState,
+    i18n: Option<&I18n>,
+) -> Div {
     let details = state
         .corrupted_frame()
         .map(|frame| {
@@ -125,7 +174,13 @@ fn corrupted_frame_body(tokens: &ThemeTokens, state: &RemoteDesktopViewState) ->
                 frame.size.width, frame.size.height, frame.byte_len
             )
         })
-        .unwrap_or_else(|| "The framebuffer cache was not available.".to_string());
+        .unwrap_or_else(|| {
+            localized_text(
+                i18n,
+                "remote_desktop.frame_incomplete_desc",
+                "The framebuffer cache was not available.",
+            )
+        });
 
     div()
         .size_full()
@@ -146,7 +201,11 @@ fn corrupted_frame_body(tokens: &ThemeTokens, state: &RemoteDesktopViewState) ->
                 .text_size(px(tokens.metrics.ui_text_sm))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(tokens.ui.text_heading))
-                .child("Remote frame is incomplete"),
+                .child(localized_text(
+                    i18n,
+                    "remote_desktop.frame_incomplete_title",
+                    "Remote frame is incomplete",
+                )),
         )
         .child(
             div()
@@ -354,36 +413,66 @@ fn cursor_bounds(
 
 fn placeholder_body(
     tokens: &ThemeTokens,
+    protocol: RemoteDesktopProtocol,
     status: RemoteDesktopSessionStatus,
     message: Option<String>,
     geometry: Option<SharedRemoteDesktopGeometry>,
+    i18n: Option<&I18n>,
 ) -> AnyElement {
-    let title = match status {
-        RemoteDesktopSessionStatus::Idle => "Remote desktop is idle",
-        RemoteDesktopSessionStatus::Connecting => "Opening remote desktop",
-        RemoteDesktopSessionStatus::Reconnecting => "Reconnecting remote desktop",
-        RemoteDesktopSessionStatus::Disconnected => "Remote desktop disconnected",
+    let (key, fallback) = match status {
+        RemoteDesktopSessionStatus::Idle => (
+            "remote_desktop.status_idle",
+            "Remote desktop is idle",
+        ),
+        RemoteDesktopSessionStatus::Connecting => (
+            "remote_desktop.status_connecting",
+            "Opening remote desktop",
+        ),
+        RemoteDesktopSessionStatus::Reconnecting => (
+            "remote_desktop.status_reconnecting",
+            "Reconnecting remote desktop",
+        ),
+        RemoteDesktopSessionStatus::Disconnected => (
+            "remote_desktop.status_disconnected",
+            "Remote desktop disconnected",
+        ),
         RemoteDesktopSessionStatus::Connected | RemoteDesktopSessionStatus::Failed => {
-            "Remote desktop"
+            ("remote_desktop.status_default", "Remote desktop")
         }
     };
+    let title = localized_text(i18n, key, fallback);
 
     div()
         .size_full()
         .relative()
-        .child(empty_state(tokens, "RD", title, message, None))
+        .child(empty_state(
+            tokens,
+            protocol_state_icon(tokens, protocol),
+            title,
+            message,
+            None,
+        ))
         .when_some(geometry, |element, geometry| {
             element.child(remote_desktop_viewport_probe(geometry))
         })
         .into_any_element()
 }
 
-fn error_body(tokens: &ThemeTokens, message: Option<String>) -> AnyElement {
+fn error_body(tokens: &ThemeTokens, message: Option<String>, i18n: Option<&I18n>) -> AnyElement {
     error_state(
         tokens,
-        "!",
-        "Remote desktop failed",
-        message.or_else(|| Some("The helper reported a connection failure.".to_string())),
+        svg()
+            .path(LucideIcon::AlertCircle.path())
+            .size(px(20.0))
+            .text_color(rgb(tokens.ui.error)),
+        localized_text(i18n, "remote_desktop.error_title", "Remote desktop failed"),
+        message.or_else(|| {
+            Some(localized_text(
+                i18n,
+                "remote_desktop.error_default_desc",
+                "The helper reported a connection failure.",
+            ))
+        }),
         None,
     )
     .into_any_element()

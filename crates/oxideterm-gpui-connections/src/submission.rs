@@ -1213,9 +1213,9 @@ fn plan_form_submission(
             NewConnectionTransport::Container => Some(FormSubmission::Container),
             NewConnectionTransport::Ble => Some(FormSubmission::Ble),
             NewConnectionTransport::Mosh => Some(FormSubmission::Mosh),
-            NewConnectionTransport::Rdp | NewConnectionTransport::Vnc => {
-                Some(FormSubmission::RemoteDesktop)
-            }
+            NewConnectionTransport::Rdp
+            | NewConnectionTransport::Vnc
+            | NewConnectionTransport::Spice => Some(FormSubmission::RemoteDesktop),
             NewConnectionTransport::WslGraphics => Some(FormSubmission::WslGraphics),
             _ => None,
         };
@@ -1879,7 +1879,11 @@ pub fn prepare_remote_desktop_form(
 
     let source_profile = existing_profile.as_ref().or(reconnect_profile);
     let domain = source_profile.and_then(|profile| profile.domain.clone());
-    let read_only = source_profile.is_some_and(|profile| profile.read_only);
+    let read_only = if protocol == RemoteDesktopProtocol::Spice {
+        form.remote_desktop_read_only
+    } else {
+        source_profile.is_some_and(|profile| profile.read_only)
+    };
     let save_request = should_save.then(|| SaveRemoteDesktopProfileRequest {
         id: editing_profile_id,
         name: label.clone(),

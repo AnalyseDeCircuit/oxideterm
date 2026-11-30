@@ -601,6 +601,7 @@ mod clipboard_tests {
                         text: "remote paste".into(),
                     })
                 }
+                RemoteDesktopProtocol::Spice => unreachable!("test covers the bundled previews"),
                 RemoteDesktopProtocol::Vnc => {
                     expected.push(RemoteDesktopHelperRequest::ClipboardText {
                         text: "remote paste".into(),

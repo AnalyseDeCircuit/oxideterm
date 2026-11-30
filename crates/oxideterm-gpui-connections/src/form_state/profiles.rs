@@ -57,11 +57,13 @@ pub fn form_from_remote_desktop_profile(
     form.transport = match profile.protocol {
         oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp => NewConnectionTransport::Rdp,
         oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => NewConnectionTransport::Vnc,
+        oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => NewConnectionTransport::Spice,
     };
     form.name = profile.name.clone();
     form.host = profile.host.clone();
     form.port = profile.port.to_string();
     form.username = profile.username.clone().unwrap_or_default();
+    form.remote_desktop_read_only = profile.read_only;
     form.remote_desktop_session_options = profile.session_options;
     form.remote_desktop_profile_id = Some(profile.id.clone());
     form.remote_desktop_ssh_gateway_connection_id = profile.ssh_gateway_connection_id.clone();

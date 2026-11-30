@@ -1432,6 +1432,7 @@
   "remote_desktop": {
     "rdp_preview_title": "Xem trước RDP",
     "vnc_preview_title": "Xem trước VNC",
+    "spice_preview_title": "Xem trước SPICE",
     "provider_missing": "Trình cung cấp máy tính từ xa không khả dụng.",
     "plugin_ready": "Tiện ích máy tính từ xa đã được cài đặt và bật.",
     "plugin_required": "Cài đặt hoặc bật tiện ích máy tính từ xa trước khi kết nối.",
@@ -1501,7 +1502,19 @@
     "file_download_failed_remote": "Máy chủ VNC không thể cung cấp tệp được yêu cầu",
     "file_download_failed_local": "Không thể lưu tệp từ xa trên máy cục bộ",
     "file_download_failed_protocol": "Phản hồi truyền tệp VNC không hợp lệ",
-    "file_download_canceled": "Đã hủy tải tệp từ xa"
+    "file_download_canceled": "Đã hủy tải tệp từ xa",
+    "view_only_badge": "Chỉ xem",
+    "waiting_first_frame_title": "Đang chờ khung hình từ xa đầu tiên",
+    "waiting_first_frame_desc": "Tiến trình hỗ trợ đã kết nối, nhưng chưa nhận được khung hình màn hình nào.",
+    "frame_incomplete_title": "Khung hình từ xa chưa đầy đủ",
+    "frame_incomplete_desc": "Bộ nhớ đệm framebuffer không khả dụng.",
+    "status_idle": "Máy tính từ xa đang rảnh",
+    "status_connecting": "Đang mở máy tính từ xa",
+    "status_reconnecting": "Đang kết nối lại máy tính từ xa",
+    "status_disconnected": "Đã ngắt kết nối máy tính từ xa",
+    "status_default": "Máy tính từ xa",
+    "error_title": "Kết nối máy tính từ xa thất bại",
+    "error_default_desc": "Tiến trình hỗ trợ đã báo lỗi kết nối."
   },
   "portable_bootstrap": {
     "title": "Chế độ portable",

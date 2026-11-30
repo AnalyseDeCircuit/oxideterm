@@ -1432,6 +1432,7 @@
   "remote_desktop": {
     "rdp_preview_title": "RDP-Vorschau",
     "vnc_preview_title": "VNC-Vorschau",
+    "spice_preview_title": "SPICE-Vorschau",
     "provider_missing": "Remote-Desktop-Anbieter ist nicht verfügbar.",
     "plugin_ready": "Das Remotedesktop-Plugin ist installiert und aktiviert.",
     "plugin_required": "Installieren oder aktivieren Sie vor der Verbindung das Remotedesktop-Plugin.",
@@ -1501,7 +1502,19 @@
     "file_download_failed_remote": "Der VNC-Server konnte die angeforderte Datei nicht bereitstellen",
     "file_download_failed_local": "Die Remote-Datei konnte nicht lokal gespeichert werden",
     "file_download_failed_protocol": "Die VNC-Dateiübertragungsantwort war ungültig",
-    "file_download_canceled": "Remote-Dateidownload abgebrochen"
+    "file_download_canceled": "Remote-Dateidownload abgebrochen",
+    "view_only_badge": "Nur ansehen",
+    "waiting_first_frame_title": "Warten auf den ersten Remote-Frame",
+    "waiting_first_frame_desc": "Der Helper ist verbunden, es ist aber noch kein Desktop-Frame eingetroffen.",
+    "frame_incomplete_title": "Remote-Frame ist unvollständig",
+    "frame_incomplete_desc": "Der Framebuffer-Cache war nicht verfügbar.",
+    "status_idle": "Remote-Desktop ist im Leerlauf",
+    "status_connecting": "Remote-Desktop wird geöffnet",
+    "status_reconnecting": "Remote-Desktop wird erneut verbunden",
+    "status_disconnected": "Remote-Desktop getrennt",
+    "status_default": "Remote-Desktop",
+    "error_title": "Remote-Desktop fehlgeschlagen",
+    "error_default_desc": "Der Helper hat einen Verbindungsfehler gemeldet."
   },
   "portable_bootstrap": {
     "title": "Portabler Modus",

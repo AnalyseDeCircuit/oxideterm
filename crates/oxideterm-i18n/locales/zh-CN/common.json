@@ -1432,6 +1432,7 @@
   "remote_desktop": {
     "rdp_preview_title": "RDP 预览",
     "vnc_preview_title": "VNC 预览",
+    "spice_preview_title": "SPICE 预览",
     "provider_missing": "远程桌面提供器不可用。",
     "plugin_ready": "远程桌面插件已安装并启用。",
     "plugin_required": "连接前请安装或启用远程桌面插件。",
@@ -1501,7 +1502,19 @@
     "file_download_failed_remote": "VNC 服务器无法提供所请求的文件",
     "file_download_failed_local": "无法将远程文件保存到本地",
     "file_download_failed_protocol": "VNC 文件传输响应无效",
-    "file_download_canceled": "已取消远程文件下载"
+    "file_download_canceled": "已取消远程文件下载",
+    "view_only_badge": "仅查看",
+    "waiting_first_frame_title": "正在等待首帧远程画面",
+    "waiting_first_frame_desc": "辅助进程已连接，但尚未收到桌面画面帧。",
+    "frame_incomplete_title": "远程画面不完整",
+    "frame_incomplete_desc": "帧缓冲区缓存不可用。",
+    "status_idle": "远程桌面空闲",
+    "status_connecting": "正在打开远程桌面",
+    "status_reconnecting": "正在重新连接远程桌面",
+    "status_disconnected": "远程桌面已断开连接",
+    "status_default": "远程桌面",
+    "error_title": "远程桌面连接失败",
+    "error_default_desc": "辅助进程报告了连接失败。"
   },
   "portable_bootstrap": {
     "title": "便携模式",

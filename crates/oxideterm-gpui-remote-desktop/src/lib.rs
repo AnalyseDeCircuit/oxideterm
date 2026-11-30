@@ -29,4 +29,7 @@ pub use state::{
     RemoteDesktopCursorState, RemoteDesktopFrameApplyStats, RemoteDesktopFrameSnapshot,
     RemoteDesktopViewSnapshot, RemoteDesktopViewState,
 };
-pub use view::{remote_desktop_surface, remote_desktop_surface_with_geometry};
+pub use view::{
+    remote_desktop_surface, remote_desktop_surface_with_geometry,
+    remote_desktop_surface_with_geometry_and_i18n,
+};

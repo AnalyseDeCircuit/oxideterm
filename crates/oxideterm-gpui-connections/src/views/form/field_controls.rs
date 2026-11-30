@@ -135,9 +135,9 @@ fn default_icon_for_transport(transport: NewConnectionTransport) -> LucideIcon {
         NewConnectionTransport::Serial => LucideIcon::Radio,
         NewConnectionTransport::Container => LucideIcon::Package,
         NewConnectionTransport::Ble => LucideIcon::Bluetooth,
-        NewConnectionTransport::Rdp
-        | NewConnectionTransport::Vnc
-        | NewConnectionTransport::WslGraphics => LucideIcon::Monitor,
+        NewConnectionTransport::Rdp | NewConnectionTransport::WslGraphics => LucideIcon::Monitor,
+        NewConnectionTransport::Vnc => LucideIcon::Layers,
+        NewConnectionTransport::Spice => LucideIcon::Gpu,
     }
 }
 
@@ -831,7 +831,9 @@ impl ConnectionFormView {
                     && (form.auth_tab == SshAuthTab::Password
                         || matches!(
                             form.transport,
-                            NewConnectionTransport::Rdp | NewConnectionTransport::Vnc
+                            NewConnectionTransport::Rdp
+                                | NewConnectionTransport::Vnc
+                                | NewConnectionTransport::Spice
                         ))
             }
             NewConnectionField::StandaloneSftpSecondaryPassword => {
@@ -3419,6 +3421,7 @@ impl ConnectionFormView {
             upstream_proxy_policy,
             pre_connect_command,
             appearance_customized,
+            read_only,
             vnc_options,
             session_options,
         )) = self.connection_form_state(cx).form.as_ref().map(|form| {
@@ -3439,6 +3442,7 @@ impl ConnectionFormView {
                 !form.icon.trim().is_empty()
                     || !form.color.trim().is_empty()
                     || !form.icon_background_color.trim().is_empty(),
+                form.remote_desktop_read_only,
                 form.remote_desktop_session_options.vnc,
                 form.remote_desktop_session_options.clone(),
             )
@@ -3446,14 +3450,13 @@ impl ConnectionFormView {
         else {
             return div().into_any_element();
         };
-        let port_placeholder = match protocol {
-            oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp => RDP_DEFAULT_PORT_TEXT,
-            oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => VNC_DEFAULT_PORT_TEXT,
-        };
+        let port_placeholder = protocol.default_port();
         let port_invalid =
             !port.trim().is_empty() && !port.trim().parse::<u16>().is_ok_and(|port| port > 0);
-        let capabilities =
-            oxideterm_remote_desktop::builtin_provider_manifest(protocol).capabilities;
+        let capabilities = oxideterm_remote_desktop::builtin_provider_manifest(protocol)
+            .map(|p| p.capabilities)
+            .or_else(|| self.environment.spice_capabilities.clone())
+            .unwrap_or_default();
         let basic = div()
             .flex()
             .flex_col()
@@ -3520,7 +3523,10 @@ impl ConnectionFormView {
             NewConnectionField::Password,
             cx,
         );
-        let credentials_row = if layout.narrow_content {
+        let credentials_row = if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Spice
+        {
+            div().w_full().child(password_field)
+        } else if layout.narrow_content {
             div()
                 .w_full()
                 .flex()
@@ -3681,6 +3687,9 @@ impl ConnectionFormView {
                         oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => {
                             self.environment.vnc_available
                         }
+                        oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => {
+                            self.environment.spice_capabilities.is_some()
+                        }
                     };
                     div()
                         .flex()
@@ -3774,6 +3783,26 @@ impl ConnectionFormView {
                             .child(basic)
                             .child(self.form_hairline())
                             .child(authentication)
+                            .when(
+                                protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Spice,
+                                |section| {
+                                    section
+                                        .child(self.form_hairline())
+                                        .child(self.render_connection_switch_row_with_help(
+                                            "spice-view-only",
+                                            "spice-view-only-help",
+                                            "modals.new_connection.spice_view_only",
+                                            "modals.new_connection.spice_view_only_hint",
+                                            read_only,
+                                            false,
+                                            |form| {
+                                                form.remote_desktop_read_only =
+                                                    !form.remote_desktop_read_only
+                                            },
+                                            cx,
+                                        ))
+                                },
+                            )
                             .child(
                                 div()
                                     .w_full()

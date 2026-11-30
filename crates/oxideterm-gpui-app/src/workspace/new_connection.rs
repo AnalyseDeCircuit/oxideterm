@@ -503,6 +503,9 @@ impl WorkspaceApp {
             mosh_available: plugins.mosh_executable().is_some(),
             rdp_available: plugins.remote_desktop_plugin_enabled(RemoteDesktopProtocol::Rdp),
             vnc_available: plugins.remote_desktop_plugin_enabled(RemoteDesktopProtocol::Vnc),
+            spice_capabilities: plugins
+                .remote_desktop_plugin_capabilities(RemoteDesktopProtocol::Spice)
+                .cloned(),
             panel_glass: self.settings_background_active(),
             ..ConnectionFormEnvironment::from_store(&self.connection_store, settings)
         }

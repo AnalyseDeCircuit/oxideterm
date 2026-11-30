@@ -1432,6 +1432,7 @@
   "remote_desktop": {
     "rdp_preview_title": "RDP Preview",
     "vnc_preview_title": "VNC Preview",
+    "spice_preview_title": "SPICE Preview",
     "provider_missing": "Remote desktop provider is unavailable.",
     "plugin_ready": "The remote desktop plugin is installed and enabled.",
     "plugin_required": "Install or enable the remote desktop plugin before connecting.",
@@ -1501,7 +1502,19 @@
     "file_download_failed_remote": "The VNC server could not provide the requested file",
     "file_download_failed_local": "The remote file could not be saved locally",
     "file_download_failed_protocol": "The VNC file transfer response was invalid",
-    "file_download_canceled": "Remote file download canceled"
+    "file_download_canceled": "Remote file download canceled",
+    "view_only_badge": "View only",
+    "waiting_first_frame_title": "Waiting for the first remote frame",
+    "waiting_first_frame_desc": "The helper is connected, but no desktop frame has arrived yet.",
+    "frame_incomplete_title": "Remote frame is incomplete",
+    "frame_incomplete_desc": "The framebuffer cache was not available.",
+    "status_idle": "Remote desktop is idle",
+    "status_connecting": "Opening remote desktop",
+    "status_reconnecting": "Reconnecting remote desktop",
+    "status_disconnected": "Remote desktop disconnected",
+    "status_default": "Remote desktop",
+    "error_title": "Remote desktop failed",
+    "error_default_desc": "The helper reported a connection failure."
   },
   "portable_bootstrap": {
     "title": "Portable Mode",

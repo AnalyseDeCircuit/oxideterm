@@ -19,14 +19,25 @@ pub use crate::form_model::{
     TELNET_DEFAULT_PORT_TEXT, VNC_DEFAULT_PORT_TEXT,
 };
 
+pub fn remote_desktop_protocol_for_transport(
+    transport: NewConnectionTransport,
+) -> Option<RemoteDesktopProtocol> {
+    match transport {
+        NewConnectionTransport::Rdp => Some(RemoteDesktopProtocol::Rdp),
+        NewConnectionTransport::Vnc => Some(RemoteDesktopProtocol::Vnc),
+        NewConnectionTransport::Spice => Some(RemoteDesktopProtocol::Spice),
+        _ => None,
+    }
+}
+
 /// Shared geometry keeps textarea rendering and IME hit testing aligned.
 pub const CONNECTION_NOTES_LINE_HEIGHT: f32 = 20.0;
 pub const CONNECTION_NOTES_MIN_HEIGHT: f32 = 84.0;
 pub const CONNECTION_NOTES_VERTICAL_PADDING: f32 = 8.0;
 use oxideterm_remote_desktop::{
-    RemoteDesktopProviderCapabilities, RemoteDesktopSessionOptions, RemoteDesktopVncCompression,
-    RemoteDesktopVncImageQuality, RemoteDesktopVncOptions, RemoteDesktopVncSecurityPolicy,
-    RemoteDesktopVncSessionMode,
+    RemoteDesktopProtocol, RemoteDesktopProviderCapabilities, RemoteDesktopSessionOptions,
+    RemoteDesktopVncCompression, RemoteDesktopVncImageQuality, RemoteDesktopVncOptions,
+    RemoteDesktopVncSecurityPolicy, RemoteDesktopVncSessionMode,
 };
 use zeroize::Zeroize;
 #[cfg(not(target_family = "wasm"))]
@@ -802,6 +813,7 @@ pub struct NewConnectionForm {
     pub gssapi_credentials_check_pending: bool,
     pub password: FormSecret,
     pub empty_password: bool,
+    pub remote_desktop_read_only: bool,
     pub remote_desktop_session_options: RemoteDesktopSessionOptions,
     /// Identifies an existing RDP/VNC asset without overloading SSH edit state.
     pub remote_desktop_profile_id: Option<String>,
@@ -1464,6 +1476,7 @@ impl Default for NewConnectionForm {
             gssapi_credentials_check_pending: false,
             password: FormSecret::default(),
             empty_password: false,
+            remote_desktop_read_only: false,
             remote_desktop_session_options: RemoteDesktopSessionOptions::default(),
             remote_desktop_profile_id: None,
             remote_desktop_ssh_gateway_connection_id: None,

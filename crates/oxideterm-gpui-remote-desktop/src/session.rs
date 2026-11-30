@@ -871,6 +871,7 @@ pub fn preview_remote_desktop_profile(
     let label = match protocol {
         RemoteDesktopProtocol::Rdp => "RDP Preview",
         RemoteDesktopProtocol::Vnc => "VNC Preview",
+        RemoteDesktopProtocol::Spice => "SPICE Preview",
     };
 
     RemoteDesktopConnectionProfile {

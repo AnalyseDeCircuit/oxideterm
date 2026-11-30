@@ -168,8 +168,12 @@ impl ConnectionFormView {
                 self.i18n.t("modals.new_connection.transport_rdp"),
             ),
             NewConnectionTransport::Vnc => (
-                LucideIcon::Monitor,
+                LucideIcon::Layers,
                 self.i18n.t("modals.new_connection.transport_vnc"),
+            ),
+            NewConnectionTransport::Spice => (
+                LucideIcon::Gpu,
+                self.i18n.t("modals.new_connection.transport_spice"),
             ),
             NewConnectionTransport::WslGraphics => (
                 LucideIcon::AppWindow,
@@ -391,6 +395,7 @@ impl ConnectionFormView {
                 let mut remote_desktop = vec![
                     ProtocolEntry::BuiltIn(NewConnectionTransport::Rdp, NewConnectionField::Host),
                     ProtocolEntry::BuiltIn(NewConnectionTransport::Vnc, NewConnectionField::Host),
+                    ProtocolEntry::BuiltIn(NewConnectionTransport::Spice, NewConnectionField::Host),
                 ];
                 if cfg!(target_os = "windows") {
                     remote_desktop.push(ProtocolEntry::BuiltIn(

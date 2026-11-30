@@ -511,15 +511,23 @@ impl PluginWorkspaceEntity {
         &self,
         protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
     ) -> bool {
-        !self.compatibility_refresh_pending
-            && !self.release_shutdown_started
-            && self
-                .registry
-                .enabled_remote_desktop_plugin_ids(protocol)
-                .any(|id| {
-                    !self.remote_desktop_install_pending.contains(id)
-                        && !self.remote_desktop_removals.contains(id)
-                })
+        self.remote_desktop_plugin_capabilities(protocol).is_some()
+    }
+
+    pub(in crate::workspace) fn remote_desktop_plugin_capabilities(
+        &self,
+        protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
+    ) -> Option<&oxideterm_remote_desktop::RemoteDesktopProviderCapabilities> {
+        if self.compatibility_refresh_pending || self.release_shutdown_started {
+            return None;
+        }
+        self.registry
+            .enabled_remote_desktop_plugins(protocol)
+            .find_map(|(id, capabilities)| {
+                (!self.remote_desktop_install_pending.contains(id)
+                    && !self.remote_desktop_removals.contains(id))
+                .then_some(capabilities)
+            })
     }
 
     pub(in crate::workspace) fn replace_registry(

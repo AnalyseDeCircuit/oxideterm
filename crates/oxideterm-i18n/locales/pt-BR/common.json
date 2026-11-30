@@ -1432,6 +1432,7 @@
   "remote_desktop": {
     "rdp_preview_title": "Prévia RDP",
     "vnc_preview_title": "Prévia VNC",
+    "spice_preview_title": "Prévia SPICE",
     "provider_missing": "O provedor de área de trabalho remota está indisponível.",
     "plugin_ready": "O plugin de área de trabalho remota está instalado e ativado.",
     "plugin_required": "Instale ou ative o plugin de área de trabalho remota antes de conectar.",
@@ -1501,7 +1502,19 @@
     "file_download_failed_remote": "O servidor VNC não conseguiu fornecer o arquivo solicitado",
     "file_download_failed_local": "Não foi possível salvar localmente o arquivo remoto",
     "file_download_failed_protocol": "A resposta de transferência de arquivos VNC era inválida",
-    "file_download_canceled": "Download de arquivos remotos cancelado"
+    "file_download_canceled": "Download de arquivos remotos cancelado",
+    "view_only_badge": "Somente visualização",
+    "waiting_first_frame_title": "Aguardando o primeiro quadro remoto",
+    "waiting_first_frame_desc": "O helper está conectado, mas nenhum quadro da área de trabalho chegou ainda.",
+    "frame_incomplete_title": "O quadro remoto está incompleto",
+    "frame_incomplete_desc": "O cache do framebuffer não estava disponível.",
+    "status_idle": "A área de trabalho remota está ociosa",
+    "status_connecting": "Abrindo área de trabalho remota",
+    "status_reconnecting": "Reconectando área de trabalho remota",
+    "status_disconnected": "Área de trabalho remota desconectada",
+    "status_default": "Área de trabalho remota",
+    "error_title": "Falha na área de trabalho remota",
+    "error_default_desc": "O helper informou uma falha de conexão."
   },
   "portable_bootstrap": {
     "title": "Modo portátil",

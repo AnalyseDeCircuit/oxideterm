@@ -1183,7 +1183,7 @@ fn remote_desktop_plugin_removal_stops_only_its_sessions_and_blocks_missing_laun
         .enumerate()
     {
         let tab_id = TabId(index as u64 + 100);
-        let mut provider = oxideterm_remote_desktop::builtin_provider_manifest(protocol);
+        let mut provider = oxideterm_remote_desktop::builtin_provider_manifest(protocol).unwrap();
         provider.id = format!("com.oxideterm.remote-desktop.{}", protocol.provider_id());
         let (request_tx, request_rx) = mpsc::channel();
         let (completed_tx, completed_rx) = mpsc::channel();
