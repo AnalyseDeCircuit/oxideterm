@@ -169,6 +169,7 @@ fn remote_desktop_edit_form_restores_options_without_loading_secret() {
             compression: RemoteDesktopVncCompression::High,
             ..Default::default()
         },
+        spice: Default::default(),
     };
     let now = Utc::now();
     let profile = RemoteDesktopProfile {
