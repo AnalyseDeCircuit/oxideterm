@@ -4444,6 +4444,7 @@ mod tests {
                 compression: oxideterm_remote_desktop::RemoteDesktopVncCompression::High,
                 ..Default::default()
             },
+            spice: Default::default(),
         };
         let created = store
             .upsert_remote_desktop_profile(SaveRemoteDesktopProfileRequest {
