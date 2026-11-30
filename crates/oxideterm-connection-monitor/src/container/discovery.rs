@@ -159,7 +159,14 @@ fn posix_discovery_with_deadline(deadline_seconds: u32) -> String {
          oxide_ok=0; oxide_probe nerdctl ps -q >/dev/null 2>&1 && oxide_ok=1; \
          if [ \"$oxide_ok\" -eq 1 ]; then \
          oxide_v=$(oxide_probe nerdctl version --format '{{.Client.Version}}' 2>/dev/null | head -n 1); \
-         printf 'INST\\tNERDCTL\\tCLI\\t\\t%s\\t0\\n' \"$oxide_v\"; \
+         oxide_has() { oxide_help=$(oxide_probe nerdctl \"$@\" --help 2>/dev/null) && \
+         printf '%s\\n' \"$oxide_help\" | grep -Eq \"^Usage: nerdctl $*([[:space:]]|$)\"; }; \
+         oxide_caps=''; \
+         oxide_has manifest inspect && oxide_caps=\"$oxide_caps manifest-inspect\"; \
+         oxide_has system df && oxide_caps=\"$oxide_caps system-df\"; \
+         oxide_has import && oxide_caps=\"$oxide_caps import\"; \
+         oxide_has export && oxide_caps=\"$oxide_caps export\"; \
+         printf 'INST\\tNERDCTL\\tCLI\\t\\t%s\\t0\\t%s\\n' \"$oxide_v\" \"$oxide_caps\"; \
          else \
          oxide_detail=$(oxide_probe nerdctl info 2>&1 >/dev/null | head -n 1 | tr '\\t' ' '); \
          printf 'UNAVAILABLE\\tNERDCTL\\t%s\\n' \"${oxide_detail:-nerdctl could not reach containerd}\"; \
@@ -221,7 +228,26 @@ pub fn parse_discovery(output: &str) -> ContainerDiscovery {
                 let Some(transport) = ContainerTransport::parse(kind.id(), endpoint, tls) else {
                     continue;
                 };
-                instances.push(ContainerInstance::new(engine, transport, Some(version)));
+                if engine == ContainerEngine::Nerdctl && transport.tls() {
+                    unavailable.push(ContainerUnavailable {
+                        engine,
+                        detail: Some(super::transport::NERDCTL_TLS_ERROR.into()),
+                    });
+                    continue;
+                }
+                let mut instance = ContainerInstance::new(engine, transport, Some(version));
+                if engine == ContainerEngine::Nerdctl {
+                    for command in columns.next().unwrap_or_default().split_ascii_whitespace() {
+                        match command {
+                            "manifest-inspect" => instance.nerdctl_commands.manifest_inspect = true,
+                            "system-df" => instance.nerdctl_commands.system_df = true,
+                            "import" => instance.nerdctl_commands.import = true,
+                            "export" => instance.nerdctl_commands.export = true,
+                            _ => {}
+                        }
+                    }
+                }
+                instances.push(instance);
             }
             Some(ROW_UNAVAILABLE) => {
                 // The Windows bridge prints `UNAVAILABLE<TAB><reason>` in place
@@ -385,6 +411,73 @@ mod tests {
         assert_eq!(
             discovery.instances[0].server_version.as_deref(),
             Some("2.1.3")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nerdctl_discovery_enables_only_recognized_subcommands() {
+        use crate::container::{
+            ContainerCapture, ContainerTerminalOp, capture_command, terminal_command,
+        };
+
+        // Some CLI builds print parent help successfully for an unknown child.
+        let fixture = r#"
+            command() { [ "$1" = -v ] && [ "$2" = nerdctl ]; }
+            timeout() { [ "$1" = --version ] && return 0; shift; "$@"; }
+            nerdctl() {
+                case "$*" in
+                    'ps -q') return 0 ;;
+                    version*) echo '2.x' ;;
+                    'manifest inspect --help') echo 'Usage: nerdctl manifest inspect MANIFEST' ;;
+                    'system df --help') echo 'Usage: nerdctl system [command]' ;;
+                    'export --help') echo 'Usage: nerdctl export CONTAINER' ;;
+                    *) return 1 ;;
+                esac
+            }
+        "#;
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("{fixture}\n{}", posix_discovery()))
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let discovery = parse_discovery(std::str::from_utf8(&output.stdout).unwrap());
+        let instance = &discovery.instances[0];
+        assert!(
+            capture_command(
+                "Linux",
+                instance,
+                &ContainerCapture::ManifestInspect {
+                    reference: "nginx".into()
+                }
+            )
+            .unwrap()
+            .contains("nerdctl manifest inspect")
+        );
+        assert!(capture_command("Linux", instance, &ContainerCapture::SystemDf).is_err());
+        assert!(
+            terminal_command(
+                "Linux",
+                instance,
+                ContainerTerminalOp::Export {
+                    container_id: "a1b2c3d4e5f6".into(),
+                    path: "rootfs.tar".into()
+                }
+            )
+            .unwrap()
+            .contains("nerdctl export")
+        );
+        assert!(
+            terminal_command(
+                "Linux",
+                instance,
+                ContainerTerminalOp::Import {
+                    path: "rootfs.tar".into(),
+                    reference: "local:test".into()
+                }
+            )
+            .is_err()
         );
     }
 

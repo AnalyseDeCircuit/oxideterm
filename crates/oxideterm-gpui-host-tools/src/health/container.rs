@@ -1123,7 +1123,7 @@ impl HostToolsEntity {
                 if panel
                     .instance
                     .as_ref()
-                    .is_some_and(|instance| instance.engine.supports_system_df())
+                    .is_some_and(|instance| instance.supports_system_df())
                 {
                     actions.push((
                         "lucide/circle.svg",
@@ -1163,12 +1163,20 @@ impl HostToolsEntity {
                         "host-container-load",
                         ContainerCountAction::Input(HostContainerInputKind::Load),
                     ),
-                    (
+                ]);
+                if panel
+                    .instance
+                    .as_ref()
+                    .is_some_and(|instance| instance.supports_import())
+                {
+                    actions.push((
                         "lucide/file-plus.svg",
                         "sidebar.host_container.actions.import",
                         "host-container-import",
                         ContainerCountAction::Input(HostContainerInputKind::Import),
-                    ),
+                    ));
+                }
+                actions.extend([
                     (
                         "lucide/wrench.svg",
                         "sidebar.host_container.actions.build",
@@ -1795,7 +1803,7 @@ impl HostToolsEntity {
                         );
                     }
                 }
-                {
+                if instance.supports_export() {
                     let id = container.id.clone();
                     self.render_row_action(
                         &mut actions,
@@ -2208,7 +2216,7 @@ impl HostToolsEntity {
                         },
                     );
                 }
-                if instance.engine.supports_manifest_inspect() && image.repository != "<none>" {
+                if instance.supports_manifest_inspect() && image.repository != "<none>" {
                     let manifest_reference = reference.clone();
                     let title = format!(
                         "{} · {reference}",
@@ -3062,7 +3070,19 @@ impl HostToolsEntity {
                 .unwrap_or_else(|| "Container snapshot failed.".to_string()),
         };
         let command =
-            oxideterm_connection_monitor::container::snapshot_command(&os_type, &instance);
+            match oxideterm_connection_monitor::container::snapshot_command(&os_type, &instance) {
+                Ok(command) => command,
+                Err(message) => {
+                    self.host_container.snapshot =
+                        Some(oxideterm_connection_monitor::container::ContainerSnapshot {
+                            status: ContainerStatus::Error { message },
+                            ..Default::default()
+                        });
+                    self.host_container.snapshot_running = false;
+                    cx.notify();
+                    return;
+                }
+            };
         if self.spawn_container_capture(
             command,
             request,
@@ -3769,7 +3789,16 @@ impl HostToolsEntity {
                 .map(|messages| messages.container_capture_failed.clone())
                 .unwrap_or_else(|| "Container stats failed.".to_string()),
         };
-        let command = oxideterm_connection_monitor::container::stats_command(&os_type, &instance);
+        let command =
+            match oxideterm_connection_monitor::container::stats_command(&os_type, &instance) {
+                Ok(command) => command,
+                Err(message) => {
+                    self.host_container.stats_error = Some(message);
+                    self.host_container.stats_running = false;
+                    cx.notify();
+                    return;
+                }
+            };
         if self.spawn_container_capture(
             command,
             request,

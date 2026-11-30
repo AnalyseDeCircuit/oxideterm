@@ -252,7 +252,7 @@ pub fn container_prune_command(
 ) -> Result<String, String> {
     Ok(wrapped_command(
         os_type,
-        format!("{} container prune -f", instance.cli_prefix_for(os_type)),
+        format!("{} container prune -f", instance.cli_prefix_for(os_type)?),
     ))
 }
 
@@ -411,7 +411,7 @@ pub fn container_action_command(
         os_type,
         format!(
             "{} {operation} {container_id}",
-            instance.cli_prefix_for(os_type)
+            instance.cli_prefix_for(os_type)?
         ),
     ))
 }
@@ -442,7 +442,7 @@ pub fn image_action_command(
     action: ImageAction,
     image_id: Option<&str>,
 ) -> Result<String, String> {
-    let prefix = instance.cli_prefix_for(os_type);
+    let prefix = instance.cli_prefix_for(os_type)?;
     let command = match action {
         ImageAction::Remove => {
             let reference = validated_resource_name(image_id.unwrap_or_default())?;
@@ -478,7 +478,7 @@ pub fn volume_action_command(
     action: VolumeAction,
     name: Option<&str>,
 ) -> Result<String, String> {
-    let prefix = instance.cli_prefix_for(os_type);
+    let prefix = instance.cli_prefix_for(os_type)?;
     let command = match action {
         VolumeAction::Remove => {
             let name = validated_resource_name(name.unwrap_or_default())?;
@@ -514,7 +514,7 @@ pub fn network_action_command(
     action: NetworkAction,
     name: Option<&str>,
 ) -> Result<String, String> {
-    let prefix = instance.cli_prefix_for(os_type);
+    let prefix = instance.cli_prefix_for(os_type)?;
     let command = match action {
         NetworkAction::Remove => {
             let name = validated_resource_name(name.unwrap_or_default())?;
@@ -581,7 +581,7 @@ pub fn pod_action_command(
         os_type,
         format!(
             "{} pod {operation} {pod_id}",
-            instance.cli_prefix_for(os_type)
+            instance.cli_prefix_for(os_type)?
         ),
     ))
 }
@@ -632,7 +632,7 @@ pub fn capture_command(
     instance: &ContainerInstance,
     capture: &ContainerCapture,
 ) -> Result<String, String> {
-    let prefix = instance.cli_prefix_for(os_type);
+    let prefix = instance.cli_prefix_for(os_type)?;
     let command = match capture {
         ContainerCapture::ContainerInspect { container_id } => {
             let id = validated_container_id(container_id)?;
@@ -647,13 +647,13 @@ pub fn capture_command(
             format!("{prefix} image inspect {id}")
         }
         ContainerCapture::SystemDf => {
-            if !instance.engine.supports_system_df() {
+            if !instance.supports_system_df() {
                 return Err("This engine does not support system df.".to_string());
             }
             format!("{prefix} system df")
         }
         ContainerCapture::ManifestInspect { reference } => {
-            if !instance.engine.supports_manifest_inspect() {
+            if !instance.supports_manifest_inspect() {
                 return Err("This engine does not support manifest inspection.".to_string());
             }
             let reference = validated_resource_name(reference)?;
@@ -746,7 +746,7 @@ pub fn exec_shell_command(
     let container_id = validated_container_id(container_id)?;
     Ok(format!(
         "{} exec -it {container_id} sh -lc 'if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi'",
-        instance.cli_prefix_for(os_type)
+        instance.cli_prefix_for(os_type)?
     ))
 }
 
@@ -759,7 +759,7 @@ pub fn follow_logs_command(
     let container_id = validated_container_id(container_id)?;
     Ok(format!(
         "{} logs -f --tail 200 --timestamps {container_id}",
-        instance.cli_prefix_for(os_type)
+        instance.cli_prefix_for(os_type)?
     ))
 }
 
@@ -953,7 +953,7 @@ pub fn create_volume_command(
         os_type,
         format!(
             "{} volume create {}",
-            instance.cli_prefix_for(os_type),
+            instance.cli_prefix_for(os_type)?,
             shell_quote_single(name)
         ),
     ))
@@ -977,7 +977,7 @@ pub fn create_network_command(
         os_type,
         format!(
             "{} network create{driver} {}",
-            instance.cli_prefix_for(os_type),
+            instance.cli_prefix_for(os_type)?,
             shell_quote_single(name)
         ),
     ))
@@ -996,7 +996,7 @@ pub fn create_pod_command(
         os_type,
         format!(
             "{} pod create --name {}",
-            instance.cli_prefix_for(os_type),
+            instance.cli_prefix_for(os_type)?,
             shell_quote_single(name)
         ),
     ))
@@ -1017,7 +1017,7 @@ pub fn rename_container_command(
         os_type,
         format!(
             "{} rename {container_id} {}",
-            instance.cli_prefix_for(os_type),
+            instance.cli_prefix_for(os_type)?,
             shell_quote_single(new_name)
         ),
     ))
@@ -1035,7 +1035,7 @@ pub fn tag_image_command(
         os_type,
         format!(
             "{} tag {image_id} {}",
-            instance.cli_prefix_for(os_type),
+            instance.cli_prefix_for(os_type)?,
             shell_quote_single(reference)
         ),
     ))
@@ -1054,7 +1054,7 @@ pub fn healthcheck_command(
         os_type,
         format!(
             "{} healthcheck run {container_id}",
-            instance.cli_prefix_for(os_type)
+            instance.cli_prefix_for(os_type)?
         ),
     ))
 }
@@ -1070,7 +1070,7 @@ pub fn prune_images_command(
         os_type,
         format!(
             "{} image prune{suffix} -f",
-            instance.cli_prefix_for(os_type)
+            instance.cli_prefix_for(os_type)?
         ),
     ))
 }
@@ -1085,7 +1085,7 @@ pub fn logout_command(
         os_type,
         format!(
             "{} logout {}",
-            instance.cli_prefix_for(os_type),
+            instance.cli_prefix_for(os_type)?,
             shell_quote_single(registry)
         ),
     ))

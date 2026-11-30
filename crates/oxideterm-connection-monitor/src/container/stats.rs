@@ -33,9 +33,9 @@ pub struct ContainerStat {
     pub mem_usage_bytes: u64,
 }
 
-pub fn stats_command(os_type: &str, instance: &ContainerInstance) -> String {
+pub fn stats_command(os_type: &str, instance: &ContainerInstance) -> Result<String, String> {
     let program = instance.engine.program();
-    let prefix = instance.cli_prefix();
+    let prefix = instance.cli_prefix()?;
     let no_stream = if instance.engine.supports_stats_no_stream() {
         "--no-stream "
     } else {
@@ -43,16 +43,12 @@ pub fn stats_command(os_type: &str, instance: &ContainerInstance) -> String {
     };
     // Docker's `stats` context has no JSON projection before CLI 23.0 (the
     // `json` keyword does not exist and `{{json .}}` yields `{}`), so Docker
-    // prints explicit fields. `nerdctl` formats the same eight columns but calls
-    // the id `.ID`, and it has no `json` keyword at all. Podman and wslc keep
-    // their JSON shapes.
+    // prints explicit fields. nerdctl projects its formatted stats record as JSON.
     let format = match instance.engine {
         ContainerEngine::Docker => {
             "--format '{{.Container}}\\t{{.Name}}\\t{{.CPUPerc}}\\t{{.MemUsage}}\\t{{.MemPerc}}\\t{{.NetIO}}\\t{{.BlockIO}}\\t{{.PIDs}}'"
         }
-        ContainerEngine::Nerdctl => {
-            "--format '{{.ID}}\\t{{.Name}}\\t{{.CPUPerc}}\\t{{.MemUsage}}\\t{{.MemPerc}}\\t{{.NetIO}}\\t{{.BlockIO}}\\t{{.PIDs}}'"
-        }
+        ContainerEngine::Nerdctl => "--format '{{json .}}'",
         _ => "--format json",
     };
     let posix = format!(
@@ -65,14 +61,14 @@ pub fn stats_command(os_type: &str, instance: &ContainerInstance) -> String {
          else printf 'ERR\\t%s\\n' '{program} CLI not found'; fi; \
          echo '===CONTAINER_STATS_END==='"
     );
-    match os_type {
+    Ok(match os_type {
         "Windows" | "windows" => crate::container::windows::posix_via_bash(
             &posix,
             "CONTAINER_STATS",
             "Git Bash (bash.exe) not found",
         ),
         _ => crate::shell::posix_shell_command(&posix),
-    }
+    })
 }
 
 pub fn parse_stats(output: &str) -> Result<Vec<ContainerStat>, String> {
@@ -389,7 +385,7 @@ mod tests {
     #[test]
     fn docker_stats_requests_explicit_fields_for_old_cli() {
         let docker = ContainerInstance::new(ContainerEngine::Docker, ContainerTransport::Cli, None);
-        let command = stats_command("Linux", &docker);
+        let command = stats_command("Linux", &docker).unwrap();
         assert!(command.contains("{{.CPUPerc}}"));
         assert!(!command.contains("--format json"));
         assert!(command.contains("ERR\\t%s"));
@@ -398,22 +394,33 @@ mod tests {
     #[test]
     fn stats_command_omits_no_stream_for_wslc() {
         let wslc = ContainerInstance::new(ContainerEngine::Wslc, ContainerTransport::Cli, None);
-        let windows = stats_command("Windows", &wslc);
+        let windows = stats_command("Windows", &wslc).unwrap();
         assert!(windows.contains("FromBase64String("));
-        assert!(!stats_command("Windows", &wslc).contains("--no-stream"));
+        assert!(
+            !stats_command("Windows", &wslc)
+                .unwrap()
+                .contains("--no-stream")
+        );
         let podman = ContainerInstance::new(ContainerEngine::Podman, ContainerTransport::Cli, None);
-        assert!(stats_command("Linux", &podman).contains("stats --no-stream --format json"));
+        assert!(
+            stats_command("Linux", &podman)
+                .unwrap()
+                .contains("stats --no-stream --format json")
+        );
     }
 
     #[test]
     fn nerdctl_stats_requests_the_id_field_and_a_single_sample() {
         let nerdctl =
             ContainerInstance::new(ContainerEngine::Nerdctl, ContainerTransport::Cli, None);
-        let command = crate::shell::decoded_posix_script(&stats_command("Linux", &nerdctl));
-        // nerdctl's formatted stats entry names the id `.ID`: the docker
-        // template would fail to execute and leave every stat row empty.
-        assert!(command.contains("stats --no-stream --format '{{.ID}}"));
-        assert!(!command.contains("{{.Container}}"));
+        let command =
+            crate::shell::decoded_posix_script(&stats_command("Linux", &nerdctl).unwrap());
+        assert!(command.contains("stats --no-stream --format '{{json .}}'"));
+        let stats = parse_stats("===CONTAINER_STATS===\nSTAT\t{\"ID\":\"a123\",\"Name\":\"web\",\"CPUPerc\":\"2.5%\",\"MemUsage\":\"4MiB / 2GiB\",\"PIDs\":\"7\"}\n===CONTAINER_STATS_END===").unwrap();
+        assert_eq!(stats[0].id, "a123");
+        assert_eq!(stats[0].cpu_percent_value, 2.5);
+        assert_eq!(stats[0].mem_usage_bytes, 4 * 1024 * 1024);
+        assert_eq!(stats[0].pids, "7");
     }
 
     #[test]

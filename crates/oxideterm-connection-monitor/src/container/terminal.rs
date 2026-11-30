@@ -60,7 +60,7 @@ pub fn terminal_command(
     instance: &ContainerInstance,
     op: ContainerTerminalOp,
 ) -> Result<String, String> {
-    let prefix = instance.cli_prefix_for(os_type);
+    let prefix = instance.cli_prefix_for(os_type)?;
     // Every operation is wrapped in PowerShell on Windows so the line is parsed
     // in one dialect. Build and run arguments are already individually quoted.
     let wrap_for_windows = is_windows(os_type);
@@ -103,11 +103,17 @@ pub fn terminal_command(
             format!("{prefix} load -i {}", quote(path))
         }
         ContainerTerminalOp::Import { path, reference } => {
+            if !instance.supports_import() {
+                return Err("This engine does not support import.".into());
+            }
             let path = validated_path(&path)?;
             let reference = validated_resource_name(&reference)?;
             format!("{prefix} import {} {}", quote(path), quote(reference))
         }
         ContainerTerminalOp::Export { container_id, path } => {
+            if !instance.supports_export() {
+                return Err("This engine does not support export.".into());
+            }
             let container_id = validated_container_id(&container_id)?;
             let path = validated_path(&path)?;
             format!("{prefix} export -o {} {container_id}", quote(path))

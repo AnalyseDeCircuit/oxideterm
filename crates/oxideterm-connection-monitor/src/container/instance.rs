@@ -18,13 +18,38 @@ use crate::container::transport::ContainerTransport;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerInstance {
+    #[serde(default)]
+    pub(super) nerdctl_commands: NerdctlCommands,
     pub engine: ContainerEngine,
     pub transport: ContainerTransport,
     #[serde(default)]
     pub server_version: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct NerdctlCommands {
+    pub manifest_inspect: bool,
+    pub system_df: bool,
+    pub import: bool,
+    pub export: bool,
+}
+
 impl ContainerInstance {
+    pub fn supports_manifest_inspect(&self) -> bool {
+        self.engine.supports_manifest_inspect()
+            || (self.engine == ContainerEngine::Nerdctl && self.nerdctl_commands.manifest_inspect)
+    }
+    pub fn supports_system_df(&self) -> bool {
+        self.engine.supports_system_df()
+            || (self.engine == ContainerEngine::Nerdctl && self.nerdctl_commands.system_df)
+    }
+    pub fn supports_import(&self) -> bool {
+        self.engine != ContainerEngine::Nerdctl || self.nerdctl_commands.import
+    }
+    pub fn supports_export(&self) -> bool {
+        self.engine != ContainerEngine::Nerdctl || self.nerdctl_commands.export
+    }
     pub fn new(
         engine: ContainerEngine,
         transport: ContainerTransport,
@@ -33,6 +58,7 @@ impl ContainerInstance {
         Self {
             engine,
             transport,
+            nerdctl_commands: NerdctlCommands::default(),
             server_version: server_version.and_then(sanitized_version),
         }
     }
@@ -47,18 +73,20 @@ impl ContainerInstance {
     ///
     /// Snapshot and stats scripts run under the Git Bash bridge on Windows
     /// too, so they always need this dialect rather than PowerShell.
-    pub fn cli_prefix(&self) -> String {
+    pub fn cli_prefix(&self) -> Result<String, String> {
         self.cli_prefix_for("Linux")
     }
 
     /// CLI text for the shell that runs `os_type` (`Linux` → sh, `Windows` →
     /// PowerShell). Terminal and capture lines use this so the transport
     /// endpoint is quoted in the dialect that will parse it.
-    pub fn cli_prefix_for(&self, os_type: &str) -> String {
-        match self.transport.connection_flag_for(self.engine, os_type) {
-            Some(flag) => format!("{} {}", self.engine.program(), flag),
-            None => self.engine.program().to_string(),
-        }
+    pub fn cli_prefix_for(&self, os_type: &str) -> Result<String, String> {
+        Ok(
+            match self.transport.connection_flag_for(self.engine, os_type)? {
+                Some(flag) => format!("{} {}", self.engine.program(), flag),
+                None => self.engine.program().to_string(),
+            },
+        )
     }
 }
 
@@ -152,7 +180,7 @@ mod tests {
         assert_eq!(older.id(), newer.id());
         assert_eq!(newer.server_version.as_deref(), Some("28.0.1"));
         assert_eq!(
-            newer.cli_prefix(),
+            newer.cli_prefix().unwrap(),
             "docker -H 'unix:///var/run/docker.sock'"
         );
     }

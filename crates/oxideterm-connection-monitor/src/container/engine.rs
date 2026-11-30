@@ -98,7 +98,7 @@ impl ContainerEngine {
 
     /// Manifest inspection is missing from the WSL container CLI.
     pub fn supports_manifest_inspect(self) -> bool {
-        !matches!(self, Self::Wslc)
+        matches!(self, Self::Docker | Self::Podman)
     }
 
     /// Docker, Podman and `nerdctl` keep authenticated registries in an `auths`
@@ -110,7 +110,7 @@ impl ContainerEngine {
 
     /// `system df` is missing from the WSL container CLI's documented surface.
     pub fn supports_system_df(self) -> bool {
-        !matches!(self, Self::Wslc)
+        matches!(self, Self::Docker | Self::Podman)
     }
 
     /// `docker stats`/`podman stats` stream unless told otherwise; `wslc stats`
@@ -157,8 +157,8 @@ mod tests {
         assert!(nerdctl.supports_remoting());
         assert!(nerdctl.supports_image_history());
         assert!(nerdctl.supports_container_inspection());
-        assert!(nerdctl.supports_manifest_inspect());
-        assert!(nerdctl.supports_system_df());
+        assert!(!nerdctl.supports_manifest_inspect());
+        assert!(!nerdctl.supports_system_df());
         assert!(nerdctl.supports_stats_no_stream());
         // nerdctl reads the same `auths` map as docker through DOCKER_CONFIG.
         assert!(nerdctl.supports_registry_auth());
