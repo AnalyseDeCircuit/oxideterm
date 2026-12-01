@@ -2092,6 +2092,9 @@ impl X11ClientState {
     }
 
     fn get_cursor_icon(&mut self, style: CursorStyle) -> Option<xproto::Cursor> {
+        if style == CursorStyle::None {
+            return self.get_or_create_invisible_cursor();
+        }
         if let Some(cursor) = self.cursor_cache.get(&style) {
             return *cursor;
         }
@@ -2603,6 +2606,19 @@ fn create_invisible_cursor(
     let empty_pixmap = connection.generate_id()?;
     let root = connection.setup().roots[0].root;
     connection.create_pixmap(1, empty_pixmap, root, 1, 1)?;
+
+    // X11 leaves new pixmaps uninitialized; the mask bit must be zero.
+    let gc = xproto::GcontextWrapper::create_gc(
+        connection,
+        empty_pixmap,
+        &xproto::CreateGCAux::new().foreground(0),
+    )?;
+    connection.poly_point(
+        xproto::CoordMode::ORIGIN,
+        empty_pixmap,
+        gc.gcontext(),
+        &[xproto::Point { x: 0, y: 0 }],
+    )?;
 
     let cursor = connection.generate_id()?;
     connection.create_cursor(cursor, empty_pixmap, empty_pixmap, 0, 0, 0, 0, 0, 0, 0, 0)?;

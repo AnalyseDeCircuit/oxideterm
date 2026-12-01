@@ -694,15 +694,17 @@ remote cursor. Preserve `CursorStyle::None` across the full platform split:
   test-support feature so product interaction tests observe the painted result;
 - `crates/gpui-pre/gpui_linux/src/linux/wayland.rs` and
   `crates/gpui-pre/gpui_linux/src/linux/wayland/client.rs` preserve explicit hiding
-  across Wayland pointer events;
+  across Wayland pointer events: apply a null cursor surface with the latest
+  pointer-enter serial on style changes, entry, and restoration after a temporary hide;
 - `crates/gpui-pre/gpui_linux/src/linux/x11/client.rs` uses the cached transparent X11
-  cursor;
+  cursor with an explicitly cleared one-bit mask for both explicit and temporary hiding;
 - `crates/gpui-pre/gpui_linux/src/linux/platform.rs` rejects accidental generic mapping
   after the Linux clients have handled the variant;
-- `crates/gpui-pre/gpui_macos/src/window.rs` hides the AppKit cursor and avoids restoring
-  a visible cursor region;
+- `crates/gpui-pre/gpui_macos/src/window.rs` registers a cached transparent
+  `NSCursor` in the view's cursor rect so mouse motion does not reveal an arrow;
 - `crates/gpui-pre/gpui_windows/src/util.rs` maps the variant to a null Win32 cursor
-  handle.
+  handle; `gpui_windows/src/events.rs` applies that handle and returns TRUE
+  for a handled `WM_SETCURSOR`, leaving native resize borders to Windows.
 
 ### Virtual GPU metadata
 
@@ -768,8 +770,8 @@ moved into the vendored GPUI crates:
 - `crates/oxideterm-gpui-remote-desktop/src/view.rs`
   - reads `Window::renderer_resource_generation`, drains uploads during paint,
     updates dirty regions, and paints one dynamic texture;
-  - applies `CursorStyle::None` when the remote cursor should replace the local
-    pointer;
+  - registers `CursorStyle::None` on the framebuffer hitbox when the remote
+    cursor replaces the local pointer, leaving letterbox margins unchanged;
 - `crates/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs`
   - drops retired or session-owned dynamic textures during reconnect,
     replacement, failure, disconnect, and close paths.

@@ -40,8 +40,8 @@ use objc2::{
 use objc2_app_kit::NSFilenamesPboardType;
 use objc2_app_kit::{
     NSAlert, NSAlertStyle, NSAppearance, NSAutoresizingMaskOptions, NSBackingStoreType, NSBeep,
-    NSButton, NSColor, NSDragOperation, NSDraggingContext, NSDraggingImageComponent,
-    NSDraggingImageComponentIconKey, NSDraggingItem, NSEventModifierFlags, NSEventType,
+    NSButton, NSColor, NSCursor, NSDragOperation, NSDraggingContext, NSDraggingImageComponent,
+    NSDraggingImageComponentIconKey, NSDraggingItem, NSEventModifierFlags, NSEventType, NSImage,
     NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
     NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy, NSVisualEffectBlendingMode,
     NSVisualEffectMaterial, NSVisualEffectState, NSWindow, NSWindowAnimationBehavior,
@@ -395,9 +395,6 @@ pub(crate) unsafe fn set_active_window_cursor_style(style: CursorStyle) {
     // SAFETY: The caller guarantees AppKit main-thread access. `is_gpui_window` ensures the
     // window has our WINDOW_STATE_IVAR before reading it.
     unsafe {
-        if style == CursorStyle::None {
-            let _: () = msg_send![class!(NSCursor), setHiddenUntilMouseMoves: Bool::YES];
-        }
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         let key_window: *mut AnyObject = msg_send![app, keyWindow];
         let main_window: *mut AnyObject = msg_send![app, mainWindow];
@@ -417,10 +414,10 @@ pub(crate) unsafe fn set_active_window_cursor_style(style: CursorStyle) {
         let mut window_state = window_state.lock();
         if window_state.cursor_style != style {
             window_state.cursor_style = style;
-            let _: () = msg_send![
-                window_state.native_window,
-                invalidateCursorRectsForView: window_state.native_view.as_ptr()
-            ];
+            let view = window_state.native_view.as_ptr();
+            // AppKit can call resetCursorRects synchronously on the key window.
+            drop(window_state);
+            let _: () = msg_send![active_window, invalidateCursorRectsForView: view];
         }
     }
 }
@@ -2636,6 +2633,16 @@ fn add_mouse_tracking_area(native_view: &NSView) {
 }
 
 extern "C" fn reset_cursor_rects(this: &AnyObject, _: Sel) {
+    thread_local! {
+        static TRANSPARENT_CURSOR: Retained<NSCursor> = {
+            let image = NSImage::imageWithSize_flipped_drawingHandler(
+                NSSize::new(1.0, 1.0),
+                false,
+                &RcBlock::new(|_: NSRect| Bool::YES),
+            );
+            NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, NSPoint::ZERO)
+        };
+    }
     // SAFETY: AppKit invokes cursor-rect updates on the main thread for GPUIView instances,
     // whose WINDOW_STATE_IVAR is initialized when the view is created. The cursor registered
     // below is a valid NSCursor.
@@ -2645,7 +2652,7 @@ extern "C" fn reset_cursor_rects(this: &AnyObject, _: Sel) {
         let window_state = get_window_state(this);
         let cursor_style = window_state.lock().cursor_style;
 
-        let cursor: *mut AnyObject = match cursor_style {
+        let cursor: *const NSCursor = match cursor_style {
             CursorStyle::Arrow => msg_send![class!(NSCursor), arrowCursor],
             CursorStyle::IBeam => msg_send![class!(NSCursor), IBeamCursor],
             CursorStyle::Crosshair => msg_send![class!(NSCursor), crosshairCursor],
@@ -2679,10 +2686,7 @@ extern "C" fn reset_cursor_rects(this: &AnyObject, _: Sel) {
             CursorStyle::DragLink => msg_send![class!(NSCursor), dragLinkCursor],
             CursorStyle::DragCopy => msg_send![class!(NSCursor), dragCopyCursor],
             CursorStyle::ContextualMenu => msg_send![class!(NSCursor), contextualMenuCursor],
-            CursorStyle::None => {
-                let _: () = msg_send![class!(NSCursor), setHiddenUntilMouseMoves: Bool::YES];
-                return;
-            }
+            CursorStyle::None => TRANSPARENT_CURSOR.with(Retained::as_ptr),
         };
 
         let bounds: NSRect = msg_send![this, bounds];

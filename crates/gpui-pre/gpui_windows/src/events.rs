@@ -1350,7 +1350,7 @@ impl WindowsWindowInner {
         unsafe {
             SetCursor(cursor);
         };
-        Some(0)
+        Some(1)
     }
 
     fn handle_system_settings_changed(

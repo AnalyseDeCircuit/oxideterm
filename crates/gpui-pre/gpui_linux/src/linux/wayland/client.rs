@@ -847,38 +847,32 @@ impl WaylandClientState {
     }
 
     fn restore_cursor_after_hide(&mut self) {
-        if self.cursor_hidden_window.take().is_none() {
-            return;
+        if self.cursor_hidden_window.take().is_some() {
+            self.apply_cursor_style();
         }
-        let Some(style) = self.cursor_style else {
+    }
+
+    fn apply_cursor_style(&mut self) {
+        let (Some(style), Some(window), Some(pointer)) = (
+            self.cursor_style,
+            &self.mouse_focused_window,
+            &self.wl_pointer,
+        ) else {
             return;
         };
-        let serial = self.serial_tracker.get(SerialKind::MouseEnter);
-        if let Some(cursor_shape_device) = &self.cursor_shape_device {
-            cursor_shape_device.set_shape(serial.as_raw(), to_shape(style));
-            return;
+        let serial = self.serial_tracker.get(SerialKind::MouseEnter).as_raw();
+        if style == CursorStyle::None {
+            pointer.set_cursor(serial, None, 0, 0);
+        } else if let Some(device) = &self.cursor_shape_device {
+            device.set_shape(serial, to_shape(style));
+        } else {
+            self.cursor.set_icon(
+                pointer,
+                serial,
+                cursor_style_to_icon_names(style),
+                window.primary_output_scale(),
+            );
         }
-        let Some(focused_window) = self.mouse_focused_window.clone() else {
-            log::warn!(
-                "wayland: no focused surface to restore cursor style {:?} after hide; cursor may stay invisible",
-                style
-            );
-            return;
-        };
-        let Some(wl_pointer) = self.wl_pointer.clone() else {
-            log::warn!(
-                "wayland: no wl_pointer to restore cursor style {:?} after hide; cursor may stay invisible",
-                style
-            );
-            return;
-        };
-        let scale = focused_window.primary_output_scale();
-        self.cursor.set_icon(
-            &wl_pointer,
-            serial.as_raw(),
-            cursor_style_to_icon_names(style),
-            scale,
-        );
     }
 }
 
@@ -1392,23 +1386,7 @@ impl WaylandConnection {
             return;
         }
 
-        let serial = state.serial_tracker.get(SerialKind::MouseEnter);
-        if let Some(cursor_shape_device) = &state.cursor_shape_device {
-            cursor_shape_device.set_shape(serial.as_raw(), to_shape(style));
-        } else if let Some(focused_window) = &state.mouse_focused_window {
-            // cursor-shape-v1 isn't supported, set the cursor using a surface.
-            let wl_pointer = state
-                .wl_pointer
-                .clone()
-                .expect("window is focused by pointer");
-            let scale = focused_window.primary_output_scale();
-            state.cursor.set_icon(
-                &wl_pointer,
-                serial.as_raw(),
-                cursor_style_to_icon_names(style),
-                scale,
-            );
-        }
+        state.apply_cursor_style();
     }
 
     pub(crate) fn hide_cursor_until_mouse_moves(&self) {
@@ -2428,7 +2406,7 @@ fn linux_button_to_gpui(button: u32) -> Option<MouseButton> {
 impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
     fn event(
         this: &mut Self,
-        wl_pointer: &wl_pointer::WlPointer,
+        _: &wl_pointer::WlPointer,
         event: wl_pointer::Event,
         _: &(),
         _: &Connection,
@@ -2456,20 +2434,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     if state.enter_token.is_some() {
                         state.enter_token = None;
                     }
-                    state.restore_cursor_after_hide();
-                    if let Some(style) = state.cursor_style {
-                        if let Some(cursor_shape_device) = &state.cursor_shape_device {
-                            cursor_shape_device.set_shape(serial, to_shape(style));
-                        } else {
-                            let scale = window.primary_output_scale();
-                            state.cursor.set_icon(
-                                wl_pointer,
-                                serial,
-                                cursor_style_to_icon_names(style),
-                                scale,
-                            );
-                        }
-                    }
+                    state.cursor_hidden_window = None;
+                    state.apply_cursor_style();
                     let modifiers = state.modifiers;
                     drop(state);
                     window.set_hovered(true);
@@ -2512,30 +2478,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 let kinetic_input = state.kinetic_scroll.cancel();
 
                 if let Some(window) = state.mouse_focused_window.clone() {
-                    if window.is_blocked() {
-                        let default_style = CursorStyle::Arrow;
-                        if state.cursor_style != Some(default_style) {
-                            let serial = state.serial_tracker.get(SerialKind::MouseEnter);
-                            state.cursor_style = Some(default_style);
-
-                            if let Some(cursor_shape_device) = &state.cursor_shape_device {
-                                cursor_shape_device
-                                    .set_shape(serial.as_raw(), to_shape(default_style));
-                            } else {
-                                // cursor-shape-v1 isn't supported, set the cursor using a surface.
-                                let wl_pointer = state
-                                    .wl_pointer
-                                    .clone()
-                                    .expect("window is focused by pointer");
-                                let scale = window.primary_output_scale();
-                                state.cursor.set_icon(
-                                    &wl_pointer,
-                                    serial.as_raw(),
-                                    cursor_style_to_icon_names(default_style),
-                                    scale,
-                                );
-                            }
-                        }
+                    if window.is_blocked() && state.cursor_style != Some(CursorStyle::Arrow) {
+                        state.cursor_style = Some(CursorStyle::Arrow);
+                        state.apply_cursor_style();
                     }
                     if state
                         .keyboard_focused_window
