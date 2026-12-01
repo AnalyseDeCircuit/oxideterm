@@ -18,10 +18,10 @@ use crate::{
         CONNECTION_NOTES_VERTICAL_PADDING, ConnectionRouteTarget, ContainerFormLaunchMode,
         NewConnectionField, NewConnectionForm, NewConnectionFormMode, NewConnectionProxyHop,
         NewConnectionSelect, NewConnectionSubmitAction, NewConnectionTransport,
-        NewConnectionUpstreamProxyAuth, NewConnectionUpstreamProxyPolicy, RDP_DEFAULT_PORT_TEXT,
+        NewConnectionUpstreamProxyAuth, NewConnectionUpstreamProxyPolicy,
         RemoteDesktopSessionFeature, RemoteDesktopVncPreference, SSH_DEFAULT_PORT_TEXT,
         SavedConnectionPromptAction, SshAuthFamily, SshAuthTab, SshKeyAuthSource,
-        TELNET_DEFAULT_PORT_TEXT, VNC_DEFAULT_PORT_TEXT, apply_remote_desktop_vnc_preference,
+        TELNET_DEFAULT_PORT_TEXT, apply_remote_desktop_vnc_preference,
         apply_transport_default_port, apply_transport_default_username, auth_family_from_tab,
         auth_tab_from_key_source, backspace_current_connection_field, clear_connection_selection,
         clear_current_connection_field, connection_field_is_selected,
@@ -190,6 +190,7 @@ impl BrowserConnectionCapabilities {
 
 #[derive(Clone, Default)]
 pub struct ConnectionFormEnvironment {
+    pub global_upstream_proxy_configured: bool,
     pub browser: Option<BrowserConnectionCapabilities>,
     pub connections: Vec<ConnectionInfo>,
     pub groups: Vec<String>,
@@ -206,6 +207,7 @@ pub struct ConnectionFormEnvironment {
     pub mosh_available: bool,
     pub rdp_available: bool,
     pub vnc_available: bool,
+    pub spice_capabilities: Option<oxideterm_remote_desktop::RemoteDesktopProviderCapabilities>,
     pub panel_glass: bool,
 }
 
@@ -217,6 +219,7 @@ impl ConnectionFormEnvironment {
     ) -> Self {
         Self {
             connections: store.connection_infos(),
+            global_upstream_proxy_configured: settings.network.upstream_proxy.is_some(),
             groups: store.groups().to_vec(),
             totp: store
                 .totp_credentials()

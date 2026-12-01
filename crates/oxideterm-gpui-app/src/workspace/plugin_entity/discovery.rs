@@ -214,8 +214,11 @@ impl PluginWorkspaceEntity {
                 .as_ref()
                 .is_some_and(|t| Arc::ptr_eq(t, terminal))
         }) {
-            entry.cancel.cancel();
-            entry.cleanup.take();
+            // A queued exit delivery can reach the pane after it has acquired a new PTY.
+            if !terminal.lock().lifecycle().is_running() {
+                entry.cancel.cancel();
+                entry.cleanup.take();
+            }
             return true;
         }
         false

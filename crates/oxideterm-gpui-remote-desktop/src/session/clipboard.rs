@@ -4,23 +4,59 @@
 use super::*;
 use gpui::Image;
 
+pub(super) const CLIPBOARD_KIND_FILES: u8 = 1;
+pub(super) const CLIPBOARD_KIND_IMAGE: u8 = 2;
+pub(super) const CLIPBOARD_KIND_TEXT: u8 = 3;
+
 impl RemoteDesktopSessionEntity {
-    pub(super) fn bind_file_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.profile.protocol != RemoteDesktopProtocol::Rdp
-            || !self.profile.session_options.clipboard.files
-            || !self.provider.capabilities.clipboard_files
-            || self.clipboard_activation.is_some()
-        {
+    fn local_file_clipboard_sync_enabled(&self) -> bool {
+        // Only RDP supports passive file clipboard advertisement without starting a transfer.
+        self.profile.protocol == RemoteDesktopProtocol::Rdp
+            && self.profile.session_options.clipboard.files
+            && self.provider.capabilities.clipboard_files
+    }
+
+    fn local_image_clipboard_sync_enabled(&self) -> bool {
+        self.profile.session_options.clipboard.images
+            && self.provider.capabilities.clipboard_data
+            && (self.profile.protocol != RemoteDesktopProtocol::Vnc
+                || self
+                    .state
+                    .snapshot()
+                    .negotiated_capabilities
+                    .as_ref()
+                    .is_some_and(|capabilities| {
+                        capabilities.extended_clipboard == NegotiatedCapabilityStatus::Supported
+                            && capabilities
+                                .extended_clipboard_formats
+                                .iter()
+                                .any(|format| format == "dib-v5")
+                    }))
+    }
+
+    fn local_text_clipboard_sync_enabled(&self) -> bool {
+        self.profile.session_options.clipboard.text && self.provider.capabilities.clipboard_text
+    }
+
+    fn local_clipboard_sync_enabled(&self) -> bool {
+        !self.profile.read_only
+            && (self.local_file_clipboard_sync_enabled()
+                || self.local_image_clipboard_sync_enabled()
+                || self.local_text_clipboard_sync_enabled())
+    }
+
+    pub(super) fn bind_local_clipboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.local_clipboard_sync_enabled() || self.clipboard_activation.is_some() {
             return;
         }
         self.clipboard_activation =
             Some(cx.observe_window_activation(window, |session, window, cx| {
                 if window.is_window_active() {
-                    session.sync_local_file_clipboard(cx);
+                    session.sync_local_clipboard(cx);
                 }
             }));
         if window.is_window_active() {
-            self.sync_local_file_clipboard(cx);
+            self.sync_local_clipboard(cx);
         }
     }
 
@@ -30,10 +66,8 @@ impl RemoteDesktopSessionEntity {
         self.local_pointer_position = None;
     }
 
-    pub(super) fn sync_local_file_clipboard(&mut self, cx: &App) {
-        if self.profile.protocol != RemoteDesktopProtocol::Rdp
-            || !self.profile.session_options.clipboard.files
-            || !self.provider.capabilities.clipboard_files
+    pub(super) fn sync_local_clipboard(&mut self, cx: &App) {
+        if !self.local_clipboard_sync_enabled()
             || !self.ui_frame_visible
             || self.worker.is_none()
             || self.state.snapshot().status != RemoteDesktopSessionStatus::Connected
@@ -42,23 +76,58 @@ impl RemoteDesktopSessionEntity {
         }
         let revision = cx.clipboard_sequence_number();
         let Some(item) = cx.read_from_clipboard() else {
+            self.last_synced_clipboard = None;
             return;
         };
-        let Some(paths) = remote_desktop_clipboard_paths_from_item(&item) else {
-            self.last_clipboard_files = None;
-            return;
-        };
-        let fingerprint = (gpui::hash(&paths), revision);
-        if self.last_clipboard_files == Some(fingerprint) {
+
+        if let Some(paths) = remote_desktop_clipboard_paths_from_item(&item) {
+            if self.local_file_clipboard_sync_enabled() {
+                let fingerprint = (CLIPBOARD_KIND_FILES, gpui::hash(&paths), revision);
+                if self.last_synced_clipboard == Some(fingerprint) {
+                    return;
+                }
+                // Advertise files before the remote context menu opens, without injecting a paste key.
+                // Recopying a path is a new offer; revisiting the same clipboard revision is not.
+                self.last_synced_clipboard = Some(fingerprint);
+                self.send_request(RemoteDesktopHelperRequest::ClipboardFiles {
+                    transfer_id: uuid::Uuid::new_v4().to_string(),
+                    paths,
+                });
+            }
+            // External paths must not fall through to text synchronization.
             return;
         }
-        // Advertise files before the remote context menu opens, without injecting a paste key.
-        // Recopying a path is a new offer; revisiting the same clipboard revision is not.
-        self.last_clipboard_files = Some(fingerprint);
-        self.send_request(RemoteDesktopHelperRequest::ClipboardFiles {
-            transfer_id: uuid::Uuid::new_v4().to_string(),
-            paths,
-        });
+
+        if let Some(data) = remote_desktop_clipboard_data_from_item(&item) {
+            if self.local_image_clipboard_sync_enabled() {
+                let fingerprint = (
+                    CLIPBOARD_KIND_IMAGE,
+                    gpui::hash(&(data.format, &data.bytes)),
+                    revision,
+                );
+                if self.last_synced_clipboard == Some(fingerprint) {
+                    return;
+                }
+                self.last_synced_clipboard = Some(fingerprint);
+                self.send_request(RemoteDesktopHelperRequest::ClipboardData { data });
+            }
+            return;
+        }
+
+        if self.local_text_clipboard_sync_enabled()
+            && let Some(text) = item.text()
+            && !text.is_empty()
+        {
+            let fingerprint = (CLIPBOARD_KIND_TEXT, gpui::hash(&text), revision);
+            if self.last_synced_clipboard == Some(fingerprint) {
+                return;
+            }
+            self.last_synced_clipboard = Some(fingerprint);
+            self.send_request(RemoteDesktopHelperRequest::ClipboardText { text });
+            return;
+        }
+
+        self.last_synced_clipboard = None;
     }
 }
 
@@ -152,6 +221,29 @@ pub(super) fn remote_desktop_protocol_chip(
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(rgb(tokens.ui.accent))
         .child(label)
+}
+
+pub(super) fn remote_desktop_view_only_chip(
+    tokens: &ThemeTokens,
+    label: impl Into<String>,
+    icon: gpui::AnyElement,
+) -> gpui::Div {
+    div()
+        .flex_none()
+        .h(px(20.0))
+        .px(px(tokens.spacing.one + 2.0))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .rounded(px(tokens.radii.sm))
+        .border_1()
+        .border_color(rgba((tokens.ui.warning << 8) | 0x4d))
+        .bg(rgba((tokens.ui.warning << 8) | 0x1a))
+        .text_size(px(tokens.metrics.ui_text_xs))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(rgb(tokens.ui.warning))
+        .child(icon)
+        .child(label.into())
 }
 
 pub(super) fn remote_desktop_footer_status_label(

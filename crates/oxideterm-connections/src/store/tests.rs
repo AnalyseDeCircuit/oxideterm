@@ -68,10 +68,18 @@ mod tests {
 
         let mut stale = request("target", SavedAuth::Agent);
         stale.host = "stale.example".into();
-        assert!(editor.upsert_confirmed_profile_edit(stale, Some(original)).is_err());
-        assert!(editor.with_confirmed_ssh_identity::<()>("target", original, |_| {
-            panic!("stale SSH identity reached the credential writer");
-        }).is_err());
+        assert!(
+            editor
+                .upsert_confirmed_profile_edit(stale, Some(original))
+                .is_err()
+        );
+        assert!(
+            editor
+                .with_confirmed_ssh_identity::<()>("target", original, |_| {
+                    panic!("stale SSH identity reached the credential writer");
+                })
+                .is_err()
+        );
         let persisted = ConnectionStore::load_read_only(&path).unwrap();
         let actual = persisted.get("target").unwrap();
         assert_eq!(actual.host, "192.168.1.2");
@@ -212,10 +220,7 @@ mod tests {
         }
     }
 
-    fn standalone_sftp_request(
-        id: &str,
-        auth: SavedAuth,
-    ) -> SaveStandaloneSftpProfileRequest {
+    fn standalone_sftp_request(id: &str, auth: SavedAuth) -> SaveStandaloneSftpProfileRequest {
         SaveStandaloneSftpProfileRequest {
             pre_connect_command: None,
             id: Some(id.to_string()),
@@ -676,7 +681,12 @@ mod tests {
         );
         snapshot.records[0].notes = Some("Synced metadata".to_string());
         snapshot.records[0].updated_at += Duration::seconds(1);
-        assert_eq!(store.apply_standalone_sftp_profiles_snapshot(snapshot).unwrap(), 1);
+        assert_eq!(
+            store
+                .apply_standalone_sftp_profiles_snapshot(snapshot)
+                .unwrap(),
+            1
+        );
         let loaded_after_sync = store
             .load_standalone_sftp_profile_runtime_secrets("sftp-1")
             .unwrap();
@@ -685,7 +695,10 @@ mod tests {
             store.standalone_sftp_profiles()[0].auth.gssapi_options(),
             Some((Some("host/sftp.example.test"), true))
         );
-        assert_eq!(loaded_after_sync.proxy_chain[0].as_ref().unwrap(), HOP_SECRET);
+        assert_eq!(
+            loaded_after_sync.proxy_chain[0].as_ref().unwrap(),
+            HOP_SECRET
+        );
         assert_eq!(
             loaded_after_sync.upstream_proxy.as_ref().unwrap(),
             PROXY_SECRET
@@ -711,7 +724,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("connect_timeout_seconds");
-        legacy_value.as_object_mut().unwrap().remove("transfer_mode");
+        legacy_value
+            .as_object_mut()
+            .unwrap()
+            .remove("transfer_mode");
         legacy_value
             .as_object_mut()
             .unwrap()
@@ -851,24 +867,25 @@ mod tests {
 
         assert!(
             store
-                .set_terminal_highlight_rule_set(
-                    "conn-1",
-                    Some(" network-devices ".to_string())
-                )
+                .set_terminal_highlight_rule_set("conn-1", Some(" network-devices ".to_string()))
                 .unwrap()
         );
         assert_eq!(
-            store
-                .get("conn-1")
-                .and_then(|connection| connection.options.terminal.highlight_rule_set.as_deref()),
+            store.get("conn-1").and_then(|connection| connection
+                .options
+                .terminal
+                .highlight_rule_set
+                .as_deref()),
             Some("network-devices")
         );
 
         let reloaded = ConnectionStore::load(&path).unwrap();
         assert_eq!(
-            reloaded
-                .get("conn-1")
-                .and_then(|connection| connection.options.terminal.highlight_rule_set.as_deref()),
+            reloaded.get("conn-1").and_then(|connection| connection
+                .options
+                .terminal
+                .highlight_rule_set
+                .as_deref()),
             Some("network-devices")
         );
         let _ = fs::remove_file(path);
@@ -888,7 +905,10 @@ mod tests {
         let serialized = serde_json::to_value(&options).unwrap();
         assert_eq!(serialized["x11_forwarding"]["enabled"], true);
         assert_eq!(serialized["x11_forwarding"]["mode"], "trusted");
-        assert_eq!(serialized["x11_forwarding"]["untrusted_timeout_seconds"], 900);
+        assert_eq!(
+            serialized["x11_forwarding"]["untrusted_timeout_seconds"],
+            900
+        );
         let text = serialized.to_string();
         assert!(!text.contains("DISPLAY"));
         assert!(!text.contains("MIT-MAGIC-COOKIE-1"));
@@ -939,8 +959,7 @@ mod tests {
         let telnet_id = telnet.id.clone();
         store.data.telnet_profiles.push(telnet);
 
-        let mut standalone_sftp =
-            standalone_sftp_request("sftp-in-subtree", SavedAuth::Agent);
+        let mut standalone_sftp = standalone_sftp_request("sftp-in-subtree", SavedAuth::Agent);
         standalone_sftp.group = Some("Production/Core/SFTP".to_string());
         let standalone_sftp_id = store
             .upsert_standalone_sftp_profile(standalone_sftp)
@@ -973,7 +992,10 @@ mod tests {
                 .all(|group| !group_path_is_within(group, "Production"))
         );
         assert!(store.groups().contains(&"Live/Core".to_string()));
-        assert_eq!(store.get("ssh-in-subtree").unwrap().group.as_deref(), Some("Live/Core"));
+        assert_eq!(
+            store.get("ssh-in-subtree").unwrap().group.as_deref(),
+            Some("Live/Core")
+        );
         assert_eq!(
             store
                 .serial_profiles()
@@ -1021,11 +1043,7 @@ mod tests {
         assert!(reloaded.standalone_sftp_profiles()[0].group.is_none());
         assert!(reloaded.remote_desktop_profiles()[0].group.is_none());
         assert!(reloaded.groups().contains(&"Unrelated".to_string()));
-        assert!(
-            reloaded
-                .groups()
-                .contains(&"Production-Backup".to_string())
-        );
+        assert!(reloaded.groups().contains(&"Production-Backup".to_string()));
         let _ = fs::remove_file(store_path);
     }
 
@@ -1205,7 +1223,10 @@ mod tests {
                 assert!(store.get_connection_password("conn-1").is_err());
                 continue;
             };
-            let keychain_id = keychain_id.as_ref().expect("protected password reference").clone();
+            let keychain_id = keychain_id
+                .as_ref()
+                .expect("protected password reference")
+                .clone();
             assert_eq!(
                 store.get_connection_password("conn-1").unwrap(),
                 expected_password,
@@ -1257,7 +1278,12 @@ mod tests {
                     .unwrap()
             );
             assert!(store.get_connection_password("conn-1").is_err());
-            assert_eq!(store.get_saved_auth_password_optional(&retained_auth).unwrap(), None);
+            assert_eq!(
+                store
+                    .get_saved_auth_password_optional(&retained_auth)
+                    .unwrap(),
+                None
+            );
         }
     }
 
@@ -1348,14 +1374,10 @@ mod tests {
         let mut save_request = request("conn-1", SavedAuth::Agent);
         save_request.proxy_command = Some(SavedProxyCommand {
             keychain_id: None,
-            plaintext_command: Some(SecretString::from(
-                "helper --token proxy-command-secret",
-            )),
+            plaintext_command: Some(SecretString::from("helper --token proxy-command-secret")),
         });
 
-        let (_, runtime_secrets) = store
-            .upsert_with_runtime_secrets(save_request)
-            .unwrap();
+        let (_, runtime_secrets) = store.upsert_with_runtime_secrets(save_request).unwrap();
         let connection = store.get("conn-1").unwrap();
         let saved_command = connection.proxy_command.as_ref().unwrap();
         let keychain_id = saved_command.keychain_id.clone().unwrap();
@@ -1372,10 +1394,9 @@ mod tests {
         assert!(persisted.contains(&keychain_id));
         assert!(!persisted.contains("proxy-command-secret"));
         assert!(!format!("{saved_command:?}").contains("proxy-command-secret"));
-        let decoded: SavedProxyCommand = serde_json::from_str(
-            r#"{"keychain_id":"reference","command":"proxy-command-secret"}"#,
-        )
-        .unwrap();
+        let decoded: SavedProxyCommand =
+            serde_json::from_str(r#"{"keychain_id":"reference","command":"proxy-command-secret"}"#)
+                .unwrap();
         assert!(decoded.plaintext_command.is_none());
 
         store.delete("conn-1").unwrap();
@@ -1550,7 +1571,6 @@ mod tests {
         assert_eq!(store.get_connection_passphrase("conn-1").unwrap(), None);
         assert!(store.keychain.get(&previous_keychain_id).is_err());
     }
-
 
     #[test]
     fn unchanged_certificate_paths_preserve_passphrase_keychain_entry() {
@@ -1895,7 +1915,10 @@ mod tests {
 
         let message = format!("{error:#}");
         assert!(message.contains(&expected_path), "{message}");
-        assert!(!message.contains("test keychain delete failure"), "{message}");
+        assert!(
+            !message.contains("test keychain delete failure"),
+            "{message}"
+        );
         assert!(
             message.find(&expected_path).unwrap()
                 < message
@@ -1968,12 +1991,7 @@ mod tests {
             .upsert_imported_connections_transaction(vec![imported])
             .unwrap();
 
-        assert!(
-            store
-                .privilege_keychain
-                .get(&original_keychain_id)
-                .is_err()
-        );
+        assert!(store.privilege_keychain.get(&original_keychain_id).is_err());
         assert_eq!(
             store
                 .get_privilege_credential_secret("conn-1", "cred-1")
@@ -2022,36 +2040,53 @@ mod tests {
             ("excluded", "prod-*", "prod-secret"),
             ("included", "192.168.1.2", "dev-secret"),
         ] {
-            let saved = store.save_privilege_credential(SavePrivilegeCredentialRequest {
-                connection_id: SSH_COMMON_PRIVILEGE_SCOPE_ID.into(),
-                credential_id: Some(id.into()),
-                label: id.into(),
-                prompt_type: PrivilegePromptType::Sudo,
-                response_mode: PrivilegeResponseMode::PasswordOnly,
-                username_hint: None,
-                prompt_patterns: Vec::new(),
-                host_patterns: vec![host.into()],
-                second_factor_patterns: Vec::new(),
-                second_factor_user_hint: None,
-                totp_credential_id: None,
-                secret: Some(SecretString::from(secret)),
-                enabled: true,
-                require_click_to_send: true,
-            }).unwrap();
+            let saved = store
+                .save_privilege_credential(SavePrivilegeCredentialRequest {
+                    connection_id: SSH_COMMON_PRIVILEGE_SCOPE_ID.into(),
+                    credential_id: Some(id.into()),
+                    label: id.into(),
+                    prompt_type: PrivilegePromptType::Sudo,
+                    response_mode: PrivilegeResponseMode::PasswordOnly,
+                    username_hint: None,
+                    prompt_patterns: Vec::new(),
+                    host_patterns: vec![host.into()],
+                    second_factor_patterns: Vec::new(),
+                    second_factor_user_hint: None,
+                    totp_credential_id: None,
+                    secret: Some(SecretString::from(secret)),
+                    enabled: true,
+                    require_click_to_send: true,
+                })
+                .unwrap();
             references.push(saved.keychain_id.unwrap());
         }
         store.privilege_keychain.delete(&references[0]).unwrap();
-        let export = |store: &ConnectionStore| export_connections_to_oxide(
-            store, &["conn-1".into()], "archive-password",
-            OxideExportOptions { include_passwords: true, ..Default::default() },
-        );
+        let export = |store: &ConnectionStore| {
+            export_connections_to_oxide(
+                store,
+                &["conn-1".into()],
+                "archive-password",
+                OxideExportOptions {
+                    include_passwords: true,
+                    ..Default::default()
+                },
+            )
+        };
         let bytes = export(&store).expect("an excluded credential must never block this archive");
         let file = OxideFile::from_bytes(&bytes).unwrap();
         let payload = decrypt_oxide_file(&file, "archive-password").unwrap();
         let credentials = &payload.connections[0].privilege_credentials;
-        assert_eq!(credentials.iter().map(|credential| credential.id.as_str()).collect::<Vec<_>>(),
-            ["ssh-common:included"]);
-        assert_eq!(credentials[0].secret.as_deref().map(String::as_str), Some("dev-secret"));
+        assert_eq!(
+            credentials
+                .iter()
+                .map(|credential| credential.id.as_str())
+                .collect::<Vec<_>>(),
+            ["ssh-common:included"]
+        );
+        assert_eq!(
+            credentials[0].secret.as_deref().map(String::as_str),
+            Some("dev-secret")
+        );
         // A missing included secret must still fail rather than silently disappear.
         store.privilege_keychain.delete(&references[1]).unwrap();
         assert!(export(&store).is_err());
@@ -2096,10 +2131,7 @@ mod tests {
             }))
             .unwrap();
             assert_eq!(credential.prompt_type, expected_prompt_type, "{kind}");
-            assert_eq!(
-                credential.response_mode, expected_response_mode,
-                "{kind}"
-            );
+            assert_eq!(credential.response_mode, expected_response_mode, "{kind}");
             assert_eq!(credential.host_patterns, vec!["*".to_string()], "{kind}");
         }
     }
@@ -2116,10 +2148,12 @@ mod tests {
         }))
         .unwrap();
 
-        assert_eq!(credential.response_mode, PrivilegeResponseMode::PasswordOnly);
+        assert_eq!(
+            credential.response_mode,
+            PrivilegeResponseMode::PasswordOnly
+        );
         assert!(credential.host_patterns.is_empty());
     }
-
 
     #[test]
     fn two_stage_privilege_requires_totp_and_keeps_second_stage_patterns() {
@@ -2541,7 +2575,10 @@ mod tests {
             .privilege_keychain
             .store(&reference, &SecretString::from("retired-fixture"))
             .unwrap();
-        store.data.pending_privilege_keychain_cleanup.push(reference);
+        store
+            .data
+            .pending_privilege_keychain_cleanup
+            .push(reference);
         store.save().unwrap();
         let mut imported = store.get("conn-1").unwrap().clone();
         imported.privilege_credentials[0].plaintext_secret =
@@ -3031,12 +3068,18 @@ mod tests {
         let mut store = ConnectionStore::load(&path).unwrap();
         store.upsert(request("conn-1", SavedAuth::Agent)).unwrap();
         let now = Utc::now();
-        store.data.groups.push("checkpoint-group-marker".to_string());
+        store
+            .data
+            .groups
+            .push("checkpoint-group-marker".to_string());
         store.data.recent.push("conn-1".to_string());
-        store.data.connection_tombstones.push(DeletedConnectionTombstone {
-            id: "deleted-connection-marker".to_string(),
-            deleted_at: now,
-        });
+        store
+            .data
+            .connection_tombstones
+            .push(DeletedConnectionTombstone {
+                id: "deleted-connection-marker".to_string(),
+                deleted_at: now,
+            });
         store.data.managed_ssh_keys.push(ManagedSshKey {
             certificate: None,
             id: "managed-key-marker".to_string(),
@@ -3096,11 +3139,19 @@ mod tests {
 
         store.data.groups.push("prepared".to_string());
         store.save().unwrap();
-        assert!(!fs::read_to_string(&path).unwrap().contains("futureCompatibleMarker"));
+        assert!(
+            !fs::read_to_string(&path)
+                .unwrap()
+                .contains("futureCompatibleMarker")
+        );
 
         store.restore_checkpoint(&checkpoint).unwrap();
         assert_eq!(fs::read(&path).unwrap(), original_file);
-        assert!(fs::read_to_string(&path).unwrap().contains("must-survive-rollback"));
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("must-survive-rollback")
+        );
         let _ = fs::remove_file(path);
     }
 
@@ -3164,7 +3215,9 @@ mod tests {
             "deferred-secret"
         );
 
-        target.upsert(request("conn-live", SavedAuth::Agent)).unwrap();
+        target
+            .upsert(request("conn-live", SavedAuth::Agent))
+            .unwrap();
         let live_scopes = [
             "conn-live",
             LOCAL_SHELL_PRIVILEGE_CONNECTION_ID,
@@ -3258,7 +3311,12 @@ mod tests {
         drop(prepared);
 
         assert!(target.get("conn-1").is_none());
-        assert!(ConnectionStore::load(&path).unwrap().get("conn-1").is_none());
+        assert!(
+            ConnectionStore::load(&path)
+                .unwrap()
+                .get("conn-1")
+                .is_none()
+        );
         assert_eq!(
             target.keychain.get(&keychain_id).unwrap(),
             "prepared-drop-secret"
@@ -3631,10 +3689,7 @@ mod tests {
         );
         assert_eq!(value["telnet_profiles"][0]["icon"], "network");
         assert_eq!(value["telnet_profiles"][0]["color"], "#86efac");
-        assert_eq!(
-            value["telnet_profiles"][0]["terminal"]["encoding"],
-            "big5"
-        );
+        assert_eq!(value["telnet_profiles"][0]["terminal"]["encoding"], "big5");
         assert_eq!(
             value["telnet_profiles"][0]["icon_background_color"],
             "#052e16"
@@ -3706,11 +3761,17 @@ mod tests {
 
         let mut reloaded = ConnectionStore::load(path).unwrap();
         let mut snapshot = reloaded.export_saved_connections_snapshot().unwrap();
-        let record = snapshot.records.iter_mut().find(|r| r.id == "pre-connect-ssh").unwrap();
+        let record = snapshot
+            .records
+            .iter_mut()
+            .find(|r| r.id == "pre-connect-ssh")
+            .unwrap();
         let options = record.options.as_mut().unwrap();
         assert_eq!(options.pre_connect_command, None);
         options.pre_connect_command = Some("remote-supplied text".to_owned());
-        reloaded.apply_saved_connections_snapshot(snapshot, SavedConnectionsConflictStrategy::Replace).unwrap();
+        reloaded
+            .apply_saved_connections_snapshot(snapshot, SavedConnectionsConflictStrategy::Replace)
+            .unwrap();
         assert_eq!(
             reloaded
                 .get("pre-connect-ssh")
@@ -3733,25 +3794,20 @@ mod tests {
 
         assert!(
             store
-                .set_serial_profile_line_endings(
-                    &profile.id,
-                    Some(SerialLineEnding::CrLf),
-                    None,
-                )
+                .set_serial_profile_line_endings(&profile.id, Some(SerialLineEnding::CrLf), None,)
                 .unwrap()
         );
         assert!(
             store
-                .set_serial_profile_line_endings(
-                    &profile.id,
-                    None,
-                    Some(SerialLineEnding::Lf),
-                )
+                .set_serial_profile_line_endings(&profile.id, None, Some(SerialLineEnding::Lf),)
                 .unwrap()
         );
 
         let snapshot = store.export_serial_profiles_snapshot().unwrap();
-        assert_eq!(snapshot.records[0].input_line_ending, SerialLineEnding::CrLf);
+        assert_eq!(
+            snapshot.records[0].input_line_ending,
+            SerialLineEnding::CrLf
+        );
         assert_eq!(snapshot.records[0].output_line_ending, SerialLineEnding::Lf);
 
         let reloaded = ConnectionStore::load(store.path()).unwrap();
@@ -4156,7 +4212,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn managed_key_create_falls_back_to_secret_file_for_large_rsa_keychain_failure() {
         let _config_key = with_config_encryption_key_for_tests([43u8; CONFIG_ENCRYPTION_KEY_LEN]);
@@ -4263,7 +4318,6 @@ mod tests {
         assert_eq!(store.managed_ssh_keys().len(), 1);
     }
 
-
     #[test]
     fn managed_key_connection_info_exposes_reference_only() {
         let conn = SavedConnection {
@@ -4340,17 +4394,16 @@ mod tests {
         assert!(store.delete_remote_desktop_profile(&profile.id).unwrap());
         assert!(store.keychain.get_optional(&reference).unwrap().is_none());
 
-        let invalid_result =
-            store.upsert_remote_desktop_profile(SaveRemoteDesktopProfileRequest {
-                pre_connect_command: None,
-                id: Some("remote-invalid".to_string()),
-                name: String::new(),
-                protocol: RemoteDesktopProtocol::Vnc,
-                host: "vnc.example.com".to_string(),
-                port: 5900,
-                credential: Some(SecretString::from("rejected-secret")),
-                ..SaveRemoteDesktopProfileRequest::default()
-            });
+        let invalid_result = store.upsert_remote_desktop_profile(SaveRemoteDesktopProfileRequest {
+            pre_connect_command: None,
+            id: Some("remote-invalid".to_string()),
+            name: String::new(),
+            protocol: RemoteDesktopProtocol::Vnc,
+            host: "vnc.example.com".to_string(),
+            port: 5900,
+            credential: Some(SecretString::from("rejected-secret")),
+            ..SaveRemoteDesktopProfileRequest::default()
+        });
         assert!(invalid_result.is_err());
         assert!(
             store
@@ -4381,16 +4434,17 @@ mod tests {
                 network_profile:
                     oxideterm_remote_desktop::RemoteDesktopRdpNetworkProfile::Broadband,
                 disable_graphics_pipeline: true,
+                ..Default::default()
             },
             vnc: oxideterm_remote_desktop::RemoteDesktopVncOptions {
                 security_policy:
                     oxideterm_remote_desktop::RemoteDesktopVncSecurityPolicy::AllowLegacy,
                 session_mode: oxideterm_remote_desktop::RemoteDesktopVncSessionMode::Exclusive,
-                image_quality:
-                    oxideterm_remote_desktop::RemoteDesktopVncImageQuality::BestQuality,
+                image_quality: oxideterm_remote_desktop::RemoteDesktopVncImageQuality::BestQuality,
                 compression: oxideterm_remote_desktop::RemoteDesktopVncCompression::High,
+                ..Default::default()
             },
-            spice: oxideterm_remote_desktop::RemoteDesktopSpiceOptions::default(),
+            spice: Default::default(),
         };
         let created = store
             .upsert_remote_desktop_profile(SaveRemoteDesktopProfileRequest {
@@ -4474,9 +4528,7 @@ mod tests {
                 .is_none()
         );
 
-        store
-            .upsert(request("ssh-move", SavedAuth::Agent))
-            .unwrap();
+        store.upsert(request("ssh-move", SavedAuth::Agent)).unwrap();
         assert_eq!(
             store
                 .move_session_assets_to_group(
@@ -4496,7 +4548,9 @@ mod tests {
             2
         );
         assert_eq!(
-            store.get("ssh-move").and_then(|connection| connection.group.as_deref()),
+            store
+                .get("ssh-move")
+                .and_then(|connection| connection.group.as_deref()),
             Some("Moved")
         );
         assert_eq!(
@@ -4510,14 +4564,16 @@ mod tests {
     #[test]
     fn move_session_assets_to_group_includes_every_saved_profile_type() {
         let mut store = load_empty_store("move-all-session-assets");
-        store
-            .upsert(request("ssh-move", SavedAuth::Agent))
+        store.upsert(request("ssh-move", SavedAuth::Agent)).unwrap();
+        let local = store
+            .upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
+                pre_connect_command: None,
+                id: Some("local-move".into()),
+                name: "Local project".into(),
+                cwd: Some("~/project".into()),
+                ..Default::default()
+            })
             .unwrap();
-        let local = store.upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
-            pre_connect_command: None,
-            id: Some("local-move".into()), name: "Local project".into(),
-            cwd: Some("~/project".into()), ..Default::default()
-        }).unwrap();
         let serial = store
             .upsert_serial_profile(SaveSerialProfileRequest {
                 pre_connect_command: None,
@@ -4586,7 +4642,9 @@ mod tests {
             8
         );
         assert_eq!(
-            store.get("ssh-move").and_then(|connection| connection.group.as_deref()),
+            store
+                .get("ssh-move")
+                .and_then(|connection| connection.group.as_deref()),
             Some("Moved")
         );
         assert_eq!(
@@ -4633,10 +4691,14 @@ mod tests {
                 .and_then(|profile| profile.group.as_deref()),
             Some("Moved")
         );
-        assert_eq!(store.local_terminal_profiles()[0].group.as_deref(), Some("Moved"));
+        assert_eq!(
+            store.local_terminal_profiles()[0].group.as_deref(),
+            Some("Moved")
+        );
         let last_updated = store.get("ssh-move").unwrap().updated_at;
         assert_eq!(
-            store.move_to_group(&["ssh-move".to_string()], Some("Moved"))
+            store
+                .move_to_group(&["ssh-move".to_string()], Some("Moved"))
                 .unwrap(),
             0
         );
@@ -4746,7 +4808,9 @@ mod tests {
             .unwrap();
         store_b.apply_serial_profiles_snapshot(export).unwrap();
         assert!(!store_b.serial_profiles().iter().any(|p| p.id == profile.id));
-        store_a.apply_serial_profiles_snapshot(stale_upload).unwrap();
+        store_a
+            .apply_serial_profiles_snapshot(stale_upload)
+            .unwrap();
         assert!(!store_a.serial_profiles().iter().any(|p| p.id == profile.id));
 
         let mut reborn = profile.clone();
@@ -4890,7 +4954,10 @@ mod tests {
         assert_eq!(rows[0].id, saved.id);
         assert_eq!(rows[0].engine, engine);
         assert_eq!(rows[0].container_name, "buildkit-renamed");
-        assert_eq!(rows[0].launch, oxideterm_docker::ContainerLaunchMode::Attach);
+        assert_eq!(
+            rows[0].launch,
+            oxideterm_docker::ContainerLaunchMode::Attach
+        );
     }
 
     #[test]
@@ -4948,7 +5015,12 @@ mod tests {
         store_a
             .apply_container_profiles_snapshot(seed(vec![profile.clone()]))
             .unwrap();
-        assert!(store_a.container_profiles().iter().any(|p| p.id == profile.id));
+        assert!(
+            store_a
+                .container_profiles()
+                .iter()
+                .any(|p| p.id == profile.id)
+        );
 
         assert!(store_a.delete_container_profile(&profile.id).unwrap());
         let export = store_a.export_container_profiles_snapshot().unwrap();
@@ -4968,11 +5040,21 @@ mod tests {
             .apply_container_profiles_snapshot(stale_upload.clone())
             .unwrap();
         store_b.apply_container_profiles_snapshot(export).unwrap();
-        assert!(!store_b.container_profiles().iter().any(|p| p.id == profile.id));
+        assert!(
+            !store_b
+                .container_profiles()
+                .iter()
+                .any(|p| p.id == profile.id)
+        );
         store_a
             .apply_container_profiles_snapshot(stale_upload)
             .unwrap();
-        assert!(!store_a.container_profiles().iter().any(|p| p.id == profile.id));
+        assert!(
+            !store_a
+                .container_profiles()
+                .iter()
+                .any(|p| p.id == profile.id)
+        );
 
         let mut reborn = profile;
         reborn.updated_at = Utc::now() + Duration::seconds(5);
@@ -4991,7 +5073,12 @@ mod tests {
         store_b
             .apply_container_profiles_snapshot(seed(vec![reborn.clone()]))
             .unwrap();
-        assert!(store_b.container_profiles().iter().any(|p| p.id == reborn.id));
+        assert!(
+            store_b
+                .container_profiles()
+                .iter()
+                .any(|p| p.id == reborn.id)
+        );
     }
 
     #[test]
@@ -5052,7 +5139,11 @@ mod tests {
             .unwrap();
         let export = store.export_container_profiles_snapshot().unwrap();
         assert_eq!(
-            export.records.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            export
+                .records
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
             [kept.id.as_str()]
         );
         assert!(export.tombstones.iter().any(|t| t.id == removed.id));
@@ -5144,54 +5235,127 @@ mod tests {
     fn local_profiles_persist_sync_and_delete_without_syncing_usage() {
         let mut source = load_empty_store("local-profile-source");
         let mut target = load_empty_store("local-profile-target");
-        let profile = source.upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
-            pre_connect_command: None,
-            id: Some("project".into()), name: "Project".into(), group: Some("Work/Code".into()),
-            shell_id: Some("zsh".into()), cwd: Some("~/work/project".into()),
-            icon: Some("debian".into()), ..Default::default()
-        }).unwrap();
+        let profile = source
+            .upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
+                pre_connect_command: None,
+                id: Some("project".into()),
+                name: "Project".into(),
+                group: Some("Work/Code".into()),
+                shell_id: Some("zsh".into()),
+                cwd: Some("~/work/project".into()),
+                icon: Some("debian".into()),
+                ..Default::default()
+            })
+            .unwrap();
         let snapshot = source.export_saved_connections_snapshot().unwrap();
         source.mark_local_terminal_profile_used("project").unwrap();
-        assert_eq!(source.export_saved_connections_snapshot().unwrap().revision, snapshot.revision);
+        assert_eq!(
+            source.export_saved_connections_snapshot().unwrap().revision,
+            snapshot.revision
+        );
         assert_eq!(snapshot.local_terminal_profiles, vec![profile.clone()]);
-        target.apply_saved_connections_snapshot(snapshot.clone(), SavedConnectionsConflictStrategy::Merge).unwrap();
-        assert_eq!(target.local_terminal_profiles(), std::slice::from_ref(&profile));
+        target
+            .apply_saved_connections_snapshot(
+                snapshot.clone(),
+                SavedConnectionsConflictStrategy::Merge,
+            )
+            .unwrap();
+        assert_eq!(
+            target.local_terminal_profiles(),
+            std::slice::from_ref(&profile)
+        );
         let reloaded = ConnectionStore::load(target.path.clone()).unwrap();
-        assert_eq!(reloaded.local_terminal_profiles()[0].cwd.as_deref(), Some("~/work/project"));
-        assert_eq!(reloaded.local_terminal_profiles()[0].icon.as_deref(), Some("debian"));
+        assert_eq!(
+            reloaded.local_terminal_profiles()[0].cwd.as_deref(),
+            Some("~/work/project")
+        );
+        assert_eq!(
+            reloaded.local_terminal_profiles()[0].icon.as_deref(),
+            Some("debian")
+        );
         source.delete_local_terminal_profile("project").unwrap();
-        target.apply_saved_connections_snapshot(source.export_saved_connections_snapshot().unwrap(), SavedConnectionsConflictStrategy::Merge).unwrap();
+        target
+            .apply_saved_connections_snapshot(
+                source.export_saved_connections_snapshot().unwrap(),
+                SavedConnectionsConflictStrategy::Merge,
+            )
+            .unwrap();
         assert!(target.local_terminal_profiles().is_empty());
-        target.apply_saved_connections_snapshot(snapshot, SavedConnectionsConflictStrategy::Replace).unwrap();
-        assert!(target.local_terminal_profiles().is_empty(), "stale devices must not resurrect deleted profiles");
-        assert_eq!(target.export_saved_connections_snapshot().unwrap().local_terminal_tombstones[0].id, "project");
+        target
+            .apply_saved_connections_snapshot(snapshot, SavedConnectionsConflictStrategy::Replace)
+            .unwrap();
+        assert!(
+            target.local_terminal_profiles().is_empty(),
+            "stale devices must not resurrect deleted profiles"
+        );
+        assert_eq!(
+            target
+                .export_saved_connections_snapshot()
+                .unwrap()
+                .local_terminal_tombstones[0]
+                .id,
+            "project"
+        );
     }
 
     #[test]
     fn local_profile_sync_keeps_newer_edits_and_rolls_back_invalid_batches() {
         let mut store = load_empty_store("local-profile-conflict");
-        store.upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
-            pre_connect_command: None,
-            id: Some("project".into()), name: "Project".into(), cwd: Some("~/old".into()), ..Default::default()
-        }).unwrap();
+        store
+            .upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
+                pre_connect_command: None,
+                id: Some("project".into()),
+                name: "Project".into(),
+                cwd: Some("~/old".into()),
+                ..Default::default()
+            })
+            .unwrap();
         let stale = store.export_saved_connections_snapshot().unwrap();
-        store.upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
-            pre_connect_command: None,
-            id: Some("project".into()), name: "Project".into(), cwd: Some("~/new".into()), ..Default::default()
-        }).unwrap();
-        store.apply_saved_connections_snapshot(stale.clone(), SavedConnectionsConflictStrategy::Merge).unwrap();
-        assert_eq!(store.local_terminal_profiles()[0].cwd.as_deref(), Some("~/new"));
+        store
+            .upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
+                pre_connect_command: None,
+                id: Some("project".into()),
+                name: "Project".into(),
+                cwd: Some("~/new".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        store
+            .apply_saved_connections_snapshot(
+                stale.clone(),
+                SavedConnectionsConflictStrategy::Merge,
+            )
+            .unwrap();
+        assert_eq!(
+            store.local_terminal_profiles()[0].cwd.as_deref(),
+            Some("~/new")
+        );
         let before = fs::read(store.path()).unwrap();
         let mut invalid = stale;
         let mut bad = invalid.local_terminal_profiles[0].clone();
-        bad.id = "invalid".into(); bad.name.clear();
+        bad.id = "invalid".into();
+        bad.name.clear();
         invalid.local_terminal_profiles.push(bad);
-        assert!(store.apply_saved_connections_snapshot(invalid, SavedConnectionsConflictStrategy::Replace).is_err());
-        assert_eq!(store.local_terminal_profiles()[0].cwd.as_deref(), Some("~/new"));
+        assert!(
+            store
+                .apply_saved_connections_snapshot(
+                    invalid,
+                    SavedConnectionsConflictStrategy::Replace
+                )
+                .is_err()
+        );
+        assert_eq!(
+            store.local_terminal_profiles()[0].cwd.as_deref(),
+            Some("~/new")
+        );
         assert_eq!(fs::read(store.path()).unwrap(), before);
-        let legacy: SavedConnectionsSyncSnapshot = serde_json::from_str(r#"{"revision":"old","exportedAt":"2026-01-01T00:00:00Z","records":[]}"#).unwrap();
-        store.apply_saved_connections_snapshot(legacy, SavedConnectionsConflictStrategy::Replace).unwrap();
+        let legacy: SavedConnectionsSyncSnapshot = serde_json::from_str(
+            r#"{"revision":"old","exportedAt":"2026-01-01T00:00:00Z","records":[]}"#,
+        )
+        .unwrap();
+        store
+            .apply_saved_connections_snapshot(legacy, SavedConnectionsConflictStrategy::Replace)
+            .unwrap();
         assert_eq!(store.local_terminal_profiles()[0].id, "project");
     }
-
 }

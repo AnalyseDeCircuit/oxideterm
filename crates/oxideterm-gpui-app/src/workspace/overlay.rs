@@ -2307,6 +2307,11 @@ mod tests {
                 "VNC",
                 "com.oxideterm.remote-desktop.vnc",
             ),
+            (
+                Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Spice),
+                "SPICE",
+                "com.oxideterm.remote-desktop.spice",
+            ),
             (None, "Mosh", "com.oxideterm.terminal.mosh"),
             (None, "Codex", "com.oxideterm.acp.codex"),
         ] {
@@ -2325,6 +2330,8 @@ mod tests {
                             protocol,
                             endpoint: oxideterm_remote_desktop::RemoteDesktopEndpoint::for_protocol("fixture.invalid", protocol),
                             transport_endpoint: None,
+                            shared_folder: None,
+                            shared_folder_writable: false,
                             socks_proxy: None,
                             username: None,
                             domain: None,
@@ -2551,16 +2558,20 @@ mod tests {
                 ]
             );
         });
-        let error_background: gpui::Hsla = workspace.read_with(cx, |workspace, _| {
-            rgba((workspace.tokens.ui.error << 8) | 0x1a).into()
+        let error_border: gpui::Hsla = workspace.read_with(cx, |workspace, _| {
+            rgba((workspace.tokens.ui.error << 8) | 0x80).into()
         });
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
+            let quads = window.painted_quads();
             assert!(
-                window
-                    .painted_quads()
-                    .iter()
-                    .any(|quad| { quad.background.as_solid() == Some(error_background) }),
+                quads.iter().any(|border_quad| {
+                    border_quad.border_color == error_border.into()
+                        && quads.iter().any(|bg_quad| {
+                            bg_quad.bounds == border_quad.bounds
+                                && bg_quad.background.as_solid().is_some_and(|bg| bg.a >= 0.85)
+                        })
+                }),
                 "the error toast must be painted in the current window"
             );
         });

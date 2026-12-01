@@ -355,6 +355,19 @@ impl NativePluginRegistry {
         &self,
         protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
     ) -> impl Iterator<Item = &str> {
+        self.enabled_remote_desktop_plugins(protocol)
+            .map(|(id, _)| id)
+    }
+
+    pub fn enabled_remote_desktop_plugins(
+        &self,
+        protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
+    ) -> impl Iterator<
+        Item = (
+            &str,
+            &oxideterm_remote_desktop::RemoteDesktopProviderCapabilities,
+        ),
+    > {
         self.plugins.iter().filter_map(move |plugin| {
             if !native_plugin_state_is_active_like(plugin.state)
                 || native_plugin_requires_permission_review(
@@ -376,7 +389,8 @@ impl NativePluginRegistry {
                 .as_ref()?
                 .remote_desktop
                 .as_ref()?;
-            (definition.protocol == protocol).then_some(plugin.manifest.id.as_str())
+            (definition.protocol == protocol)
+                .then_some((plugin.manifest.id.as_str(), &definition.capabilities))
         })
     }
 

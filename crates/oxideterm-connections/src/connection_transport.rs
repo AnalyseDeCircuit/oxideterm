@@ -8,6 +8,7 @@ pub const MOSH_DEFAULT_PORT_TEXT: &str = "22";
 pub const TELNET_DEFAULT_PORT_TEXT: &str = "23";
 pub const RDP_DEFAULT_PORT_TEXT: &str = "3389";
 pub const VNC_DEFAULT_PORT_TEXT: &str = "5900";
+pub const SPICE_DEFAULT_PORT_TEXT: &str = "5900";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectionTransport {
@@ -41,7 +42,8 @@ pub fn transport_default_port(transport: ConnectionTransport) -> Option<&'static
         ConnectionTransport::Mosh => Some(MOSH_DEFAULT_PORT_TEXT),
         ConnectionTransport::Telnet => Some(TELNET_DEFAULT_PORT_TEXT),
         ConnectionTransport::Rdp => Some(RDP_DEFAULT_PORT_TEXT),
-        ConnectionTransport::Vnc | ConnectionTransport::Spice => Some(VNC_DEFAULT_PORT_TEXT),
+        ConnectionTransport::Vnc => Some(VNC_DEFAULT_PORT_TEXT),
+        ConnectionTransport::Spice => Some(SPICE_DEFAULT_PORT_TEXT),
         ConnectionTransport::Serial
         | ConnectionTransport::Ble
         | ConnectionTransport::WslGraphics
@@ -80,7 +82,7 @@ pub fn transport_username_transition(
         {
             Some(TransportUsernameTransition::Set("Administrator"))
         }
-        ConnectionTransport::Vnc
+        ConnectionTransport::Vnc | ConnectionTransport::Spice
             if matches!(
                 previous_transport,
                 ConnectionTransport::Ssh
@@ -101,7 +103,10 @@ pub fn transport_username_transition(
         ConnectionTransport::Ssh
         | ConnectionTransport::StandaloneSftp
         | ConnectionTransport::Mosh
-            if previous_transport == ConnectionTransport::Vnc && username.is_empty() =>
+            if matches!(
+                previous_transport,
+                ConnectionTransport::Vnc | ConnectionTransport::Spice
+            ) && username.is_empty() =>
         {
             Some(TransportUsernameTransition::Set("root"))
         }

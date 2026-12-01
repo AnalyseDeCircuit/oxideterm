@@ -133,6 +133,35 @@ impl TerminalSession {
         encoding: TerminalEncoding,
         scrollback_lines: usize,
     ) -> Result<Self> {
+        Self::local_with_previous_pty(
+            cols,
+            rows,
+            config,
+            graphics_options,
+            encoding,
+            scrollback_lines,
+            None,
+        )
+    }
+
+    pub fn local_with_previous_pty(
+        cols: usize,
+        rows: usize,
+        config: LocalPtyConfig,
+        graphics_options: GraphicsOptions,
+        encoding: TerminalEncoding,
+        scrollback_lines: usize,
+        previous: Option<&Self>,
+    ) -> Result<Self> {
+        let previous = previous
+            .map(|session| {
+                session
+                    .backend
+                    .local_pty()
+                    .filter(|pty| !pty.lifecycle().is_running())
+                    .context("Only an exited local PTY can be reopened")
+            })
+            .transpose()?;
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
         let audit = terminal_audit_context("local", "localhost");
         let operation = oxideterm_audit::AuditOperation::in_context(
@@ -153,7 +182,7 @@ impl TerminalSession {
                     .unwrap_or_default()
             )),
         );
-        let backend = LocalPtySession::spawn_with_config_graphics_encoding_and_audit(
+        let backend = LocalPtySession::spawn_with_previous_pty(
             cols,
             rows,
             config,
@@ -161,6 +190,7 @@ impl TerminalSession {
             encoding,
             scrollback_lines,
             audit.clone(),
+            previous,
         );
         operation.result(&backend);
         let backend = backend?;

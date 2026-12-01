@@ -424,6 +424,7 @@ impl WorkspaceApp {
         let protocol = match launch.protocol {
             RemoteDesktopLaunchProtocol::Rdp => RemoteDesktopProtocol::Rdp,
             RemoteDesktopLaunchProtocol::Vnc => RemoteDesktopProtocol::Vnc,
+            RemoteDesktopLaunchProtocol::Spice => RemoteDesktopProtocol::Spice,
         };
         let endpoint = RemoteDesktopEndpoint::new(launch.host, launch.port);
         let profile = RemoteDesktopConnectionProfile {
@@ -437,6 +438,8 @@ impl WorkspaceApp {
             protocol,
             endpoint,
             transport_endpoint: None,
+            shared_folder: None,
+            shared_folder_writable: false,
             socks_proxy: None,
             username: launch.username,
             domain: launch.domain,

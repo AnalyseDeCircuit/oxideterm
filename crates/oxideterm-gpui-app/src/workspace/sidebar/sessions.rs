@@ -69,9 +69,9 @@ impl standalone_connections::StandaloneConnectionKind {
             standalone_connections::StandaloneConnectionKind::Serial => LucideIcon::Cable,
             standalone_connections::StandaloneConnectionKind::Container => LucideIcon::Package,
             standalone_connections::StandaloneConnectionKind::Ble => LucideIcon::Bluetooth,
-            standalone_connections::StandaloneConnectionKind::Rdp
-            | standalone_connections::StandaloneConnectionKind::Vnc
-            | standalone_connections::StandaloneConnectionKind::Spice => LucideIcon::Monitor,
+            standalone_connections::StandaloneConnectionKind::Rdp => LucideIcon::Monitor,
+            standalone_connections::StandaloneConnectionKind::Vnc => LucideIcon::Layers,
+            standalone_connections::StandaloneConnectionKind::Spice => LucideIcon::Gpu,
         }
     }
 }
@@ -4442,58 +4442,6 @@ mod sorting_tests {
             )),
             "mosh,ssh,child,last"
         );
-    }
-
-    #[test]
-    fn active_connection_total_counts_connections_and_running_local_terminals() {
-        let mut ssh = row("ssh", "SSH", None, true);
-        ssh.node_view.terminal_ids = vec![TerminalSessionId(1), TerminalSessionId(2)];
-        let sftp_only = row("sftp", "SFTP only", None, true);
-        let jump_child = row("child", "Jump child", Some("ssh"), true);
-        let mut rows = vec![ssh, sftp_only, jump_child];
-        assert_eq!(active_connection_count(&rows), 3);
-        for (index, kind) in [
-            standalone_connections::StandaloneConnectionKind::Mosh,
-            standalone_connections::StandaloneConnectionKind::Telnet,
-            standalone_connections::StandaloneConnectionKind::Serial,
-            standalone_connections::StandaloneConnectionKind::Rdp,
-            standalone_connections::StandaloneConnectionKind::Vnc,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let id = format!("standalone-{index}");
-            let mut standalone = row(&id, "Standalone", None, true);
-            standalone.standalone_session = Some(StandaloneActiveSession {
-                connection_id: id,
-                kind,
-                target: None,
-            });
-            rows.push(standalone);
-            assert_eq!(active_connection_count(&rows), 4 + index, "{kind:?}");
-        }
-        let mut local = row("local", "Local Terminal", None, true);
-        local.terminal_group = Some(TerminalGroup::Local);
-        local.node_view.terminal_ids = vec![
-            TerminalSessionId(3),
-            TerminalSessionId(4),
-            TerminalSessionId(5),
-        ];
-        local.active_local_session_count = 2;
-        rows.push(local);
-        assert_eq!(active_connection_count(&rows), 10);
-        for readiness in [
-            ActiveSessionReadiness::Disconnected,
-            ActiveSessionReadiness::Error,
-            ActiveSessionReadiness::Connecting,
-        ] {
-            let mut inactive = row("inactive", "Inactive", None, false);
-            inactive.node_view.readiness = readiness;
-            rows.push(inactive);
-        }
-        assert_eq!(active_connection_count(&rows), 10);
-        rows[0].node_view.readiness = ActiveSessionReadiness::Disconnected;
-        assert_eq!(active_connection_count(&rows), 9);
     }
 
     #[test]

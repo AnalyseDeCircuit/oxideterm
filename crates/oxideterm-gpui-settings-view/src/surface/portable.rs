@@ -164,7 +164,6 @@ fn supported(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | AiGeneralSettings
                 | AiGeneralPrivacy
                 | AiProvidersSettings
-                | AiContextControls
                 | AiContextSystemPrompt
                 | AiContextMemory
                 | AiContextModelWindows
@@ -824,8 +823,7 @@ impl PageState {
                         self.ai_tool_policy_expanded.hash(&mut h);
                     }
                     Some(
-                        SettingsSectionId::AiContextControls
-                        | SettingsSectionId::AiContextSystemPrompt
+                        SettingsSectionId::AiContextSystemPrompt
                         | SettingsSectionId::AiContextMemory
                         | SettingsSectionId::AiContextModelWindows
                         | SettingsSectionId::AiToolsWebSearch

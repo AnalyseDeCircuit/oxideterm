@@ -483,11 +483,10 @@ impl PortableConnectionDraft {
                     (
                         f.remote_desktop_profile_id.clone(),
                         PortableProtocolDraft::RemoteDesktop {
-                            protocol: match f.transport {
-                                Rdp => oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp,
-                                Vnc => oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc,
-                                _ => oxideterm_remote_desktop::RemoteDesktopProtocol::Spice,
-                            },
+                            protocol: crate::form_state::remote_desktop_protocol_for_transport(
+                                f.transport,
+                            )
+                            .ok_or("ssh.form.validation_required")?,
                             host: required(&f.host)?,
                             port: port(&f.port)?,
                             username: f.username.clone(),

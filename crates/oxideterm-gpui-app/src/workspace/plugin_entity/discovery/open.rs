@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace::discovery::DiscoveryReconnect;
 use oxideterm_connections::ConnectionStore;
 use oxideterm_gpui_connections::SshAuthTab;
 use oxideterm_settings::{DiscoverySshAuth, DiscoverySshPreferences};
@@ -63,11 +64,7 @@ impl WorkspaceApp {
         mut source: DiscoverySource,
         target_id: String,
         open_request: Arc<()>,
-        reconnect: Option<(
-            NodeId,
-            oxideterm_discovery::DiscoveryOrigin,
-            CancellationToken,
-        )>,
+        reconnect: Option<DiscoveryReconnect>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -101,10 +98,28 @@ impl WorkspaceApp {
         };
         let instance_id = selected_origin.instance_id.clone();
         let lifetime = Arc::new(());
-        let validity = reconnect
-            .as_ref()
-            .map(|(_, _, token)| token.child_token())
-            .unwrap_or_default();
+        let validity = match &reconnect {
+            Some(DiscoveryReconnect::Ssh(_, _, token)) => token.child_token(),
+            _ => CancellationToken::new(),
+        };
+        let waiting_pane = if let Some(DiscoveryReconnect::Terminal(pane_id, session)) = &reconnect
+        {
+            let Some(pane) = self
+                .tab_host
+                .read(cx)
+                .terminal_pane_for_target(*pane_id, *session)
+            else {
+                return;
+            };
+            let cancel = validity.clone();
+            let subscription = pane.update(cx, |pane, cx| {
+                pane.set_ssh_reconnect_pending(true, cx);
+                cx.on_release(move |_, _| cancel.cancel())
+            });
+            Some((pane.downgrade(), subscription))
+        } else {
+            None
+        };
         self.plugin_entity.update(cx, |entity, _| {
             let entries = &mut entity.discovery_instances.entries;
             entries.retain(|_, e| e.owner.strong_count() != 0 || e.terminal.is_some());
@@ -139,7 +154,7 @@ impl WorkspaceApp {
         let operation = op_token.clone().drop_guard();
         let mut seen = HashSet::new();
         let mut selection = None::<(String, String)>;
-        cx.spawn_in(window, async move |workspace, cx| {
+        let open = cx.spawn_in(window, async move |workspace, cx| {
             let _operation = operation;
             let current = || {
                 !validity.is_cancelled()
@@ -238,7 +253,10 @@ impl WorkspaceApp {
                             break DiscoveryFailure::StaleTarget;
                         }
                         let mut reconnect_from = None;
-                        if let Some((node, previous, _)) = &reconnect {
+                        if matches!((&reconnect, &launch), (Some(DiscoveryReconnect::Terminal(..)), DiscoveryLaunch::Ssh { .. })) {
+                            break DiscoveryFailure::InvalidResponse;
+                        }
+                        if let Some(DiscoveryReconnect::Ssh(node, previous, _)) = &reconnect {
                             let comparison = match &launch {
                                 DiscoveryLaunch::Ssh { session_identity, .. } =>
                                     previous.same_access_identity(&selected_origin.clone().with_session_identity(session_identity.clone())),
@@ -301,14 +319,32 @@ impl WorkspaceApp {
                                         load_profile: false,
                                         ..Default::default()
                                     };
-                                    let Ok((session_id, terminal)) = this
-                                        .create_discovery_terminal_tab(
-                                            config, &source, target.label.clone(), window, cx,
-                                        )
-                                    else {
-                                        return this
-                                            .report_discovery_open_failure(DiscoveryFailure::Unavailable, cx);
+                                    let opened = if let Some(DiscoveryReconnect::Terminal(pane, session)) = reconnect {
+                                        this.reconnect_discovery_terminal(pane, session, config, cx)
+                                            .map(|terminal| (session, terminal))
+                                    } else {
+                                        this.create_discovery_terminal_tab(config, &source, target.label.clone(), window, cx)
+                                            .map_err(|_| DiscoveryFailure::Unavailable)
                                     };
+                                    let (session_id, terminal) = match opened {
+                                        Ok(opened) => opened,
+                                        Err(reason) => return this.report_discovery_open_failure(reason, cx),
+                                    };
+                                    let registered = this.plugin_entity.update(cx, |entity, _| {
+                                        if let Some(entry) =
+                                            entity.discovery_instances.entries.get_mut(&instance_id)
+                                        {
+                                            entry.terminal = Some(terminal);
+                                            entry.cleanup = Some((cleanup, lease));
+                                            true
+                                        } else {
+                                            terminal.lock().shutdown();
+                                            false
+                                        }
+                                    });
+                                    if !registered {
+                                        return;
+                                    }
                                     if let Some(location) =
                                         this.tab_host.read(cx).terminal_location(session_id)
                                         && let Some(pane) = this
@@ -322,17 +358,8 @@ impl WorkspaceApp {
                                                 cx,
                                             )
                                         });
+                                        this.refresh_terminal_trigger_pane(location.pane_id, cx);
                                     }
-                                    this.plugin_entity.update(cx, |entity, _| {
-                                        if let Some(entry) =
-                                            entity.discovery_instances.entries.get_mut(&instance_id)
-                                        {
-                                            entry.terminal = Some(terminal);
-                                            entry.cleanup = Some((cleanup, lease));
-                                        } else {
-                                            terminal.lock().shutdown();
-                                        }
-                                    });
                                 });
                             }
                             DiscoveryLaunch::Ssh {
@@ -422,7 +449,39 @@ impl WorkspaceApp {
                 }
             };
             let _ = workspace.update_in(cx, |this, _, cx| this.report_discovery_open_failure(failure, cx));
-        }).detach();
+        });
+        if let Some((pane, release)) = waiting_pane {
+            cx.spawn(async move |_, cx| {
+                let _release = release;
+                open.await;
+                let _ = pane.update(cx, |pane, cx| pane.clear_ssh_reconnect_waiting(cx));
+            })
+            .detach();
+        } else {
+            open.detach();
+        }
+    }
+
+    pub(super) fn reconnect_discovery_terminal(
+        &mut self,
+        pane_id: PaneId,
+        session: TerminalSessionId,
+        config: LocalPtyConfig,
+        cx: &mut Context<Self>,
+    ) -> Result<SharedTerminalSession, DiscoveryFailure> {
+        let pane = self
+            .tab_host
+            .read(cx)
+            .terminal_pane_for_target(pane_id, session)
+            .ok_or(DiscoveryFailure::StaleTarget)?;
+        let old = pane.read(cx).shared_session();
+        let next = pane
+            .update(cx, |pane, cx| pane.reconnect_discovery_pty(config, cx))
+            .map_err(|_| DiscoveryFailure::Unavailable)?;
+        self.plugin_entity
+            .update(cx, |plugins, _| plugins.release_discovery_terminal(&old));
+        self.refresh_native_plugin_terminal_hooks(cx);
+        Ok(next)
     }
 }
 

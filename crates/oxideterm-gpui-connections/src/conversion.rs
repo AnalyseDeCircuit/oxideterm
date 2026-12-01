@@ -80,9 +80,9 @@ use zeroize::Zeroize;
 use crate::{
     configuration::{RuntimeSecretHandoff, upstream_proxy_config_from_form},
     form_state::{
-        NewConnectionForm, NewConnectionProxyHop, NewConnectionTransport,
-        NewConnectionUpstreamProxyAuth, NewConnectionUpstreamProxyPolicy, SshAuthTab,
-        identity_agent_from_form, identity_agent_selector,
+        NewConnectionForm, NewConnectionProxyHop, NewConnectionUpstreamProxyAuth,
+        NewConnectionUpstreamProxyPolicy, SshAuthTab, identity_agent_from_form,
+        identity_agent_selector,
     },
 };
 
@@ -1036,16 +1036,7 @@ pub fn telnet_profile_name_or_endpoint(name: &str, host: &str, port: u16) -> Str
     }
 }
 
-pub fn remote_desktop_protocol_for_transport(
-    transport: NewConnectionTransport,
-) -> Option<RemoteDesktopProtocol> {
-    match transport {
-        NewConnectionTransport::Rdp => Some(RemoteDesktopProtocol::Rdp),
-        NewConnectionTransport::Vnc => Some(RemoteDesktopProtocol::Vnc),
-        NewConnectionTransport::Spice => Some(RemoteDesktopProtocol::Spice),
-        _ => None,
-    }
-}
+pub use crate::form_state::remote_desktop_protocol_for_transport;
 
 pub fn remote_desktop_profile_label(
     name: &str,

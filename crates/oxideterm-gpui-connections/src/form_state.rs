@@ -19,14 +19,25 @@ pub use crate::form_model::{
     TELNET_DEFAULT_PORT_TEXT, VNC_DEFAULT_PORT_TEXT,
 };
 
+pub fn remote_desktop_protocol_for_transport(
+    transport: NewConnectionTransport,
+) -> Option<RemoteDesktopProtocol> {
+    match transport {
+        NewConnectionTransport::Rdp => Some(RemoteDesktopProtocol::Rdp),
+        NewConnectionTransport::Vnc => Some(RemoteDesktopProtocol::Vnc),
+        NewConnectionTransport::Spice => Some(RemoteDesktopProtocol::Spice),
+        _ => None,
+    }
+}
+
 /// Shared geometry keeps textarea rendering and IME hit testing aligned.
 pub const CONNECTION_NOTES_LINE_HEIGHT: f32 = 20.0;
 pub const CONNECTION_NOTES_MIN_HEIGHT: f32 = 84.0;
 pub const CONNECTION_NOTES_VERTICAL_PADDING: f32 = 8.0;
 use oxideterm_remote_desktop::{
-    RemoteDesktopProviderCapabilities, RemoteDesktopSessionOptions, RemoteDesktopVncCompression,
-    RemoteDesktopVncImageQuality, RemoteDesktopVncOptions, RemoteDesktopVncSecurityPolicy,
-    RemoteDesktopVncSessionMode,
+    RemoteDesktopProtocol, RemoteDesktopProviderCapabilities, RemoteDesktopSessionOptions,
+    RemoteDesktopVncCompression, RemoteDesktopVncImageQuality, RemoteDesktopVncOptions,
+    RemoteDesktopVncSecurityPolicy, RemoteDesktopVncSessionMode,
 };
 use zeroize::Zeroize;
 #[cfg(not(target_family = "wasm"))]
@@ -187,6 +198,15 @@ pub enum NewConnectionField {
     Host,
     Port,
     Username,
+    RdpDomain,
+    RdpAlternateShell,
+    RdpWorkDir,
+    VncRouteAddress,
+    VncRepeaterId,
+    SpiceTlsPort,
+    SpiceHostSubject,
+    SpiceTlsCiphers,
+    SpiceProxy,
     Password,
     KeyPath,
     ManagedKeyId,
@@ -267,6 +287,8 @@ pub enum RemoteDesktopSessionFeature {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RemoteDesktopVncPreference {
+    Route(oxideterm_remote_desktop::VncRoute),
+    Depth(oxideterm_remote_desktop::VncDepth),
     Security(RemoteDesktopVncSecurityPolicy),
     SessionMode(RemoteDesktopVncSessionMode),
     ImageQuality(RemoteDesktopVncImageQuality),
@@ -279,6 +301,8 @@ pub fn remote_desktop_vnc_preference_selected(
     preference: RemoteDesktopVncPreference,
 ) -> bool {
     match preference {
+        RemoteDesktopVncPreference::Route(v) => options.route == v,
+        RemoteDesktopVncPreference::Depth(v) => options.depth == v,
         RemoteDesktopVncPreference::Security(value) => options.security_policy == value,
         RemoteDesktopVncPreference::SessionMode(value) => options.session_mode == value,
         RemoteDesktopVncPreference::ImageQuality(value) => options.image_quality == value,
@@ -292,6 +316,8 @@ pub fn apply_remote_desktop_vnc_preference(
     preference: RemoteDesktopVncPreference,
 ) {
     match preference {
+        RemoteDesktopVncPreference::Route(v) => options.route = v,
+        RemoteDesktopVncPreference::Depth(v) => options.depth = v,
         RemoteDesktopVncPreference::Security(value) => options.security_policy = value,
         RemoteDesktopVncPreference::SessionMode(value) => options.session_mode = value,
         RemoteDesktopVncPreference::ImageQuality(value) => options.image_quality = value,
@@ -802,9 +828,14 @@ pub struct NewConnectionForm {
     pub gssapi_credentials_check_pending: bool,
     pub password: FormSecret,
     pub empty_password: bool,
+    pub remote_desktop_read_only: bool,
     pub remote_desktop_session_options: RemoteDesktopSessionOptions,
     /// Identifies an existing RDP/VNC asset without overloading SSH edit state.
     pub remote_desktop_profile_id: Option<String>,
+    pub rdp_domain: String,
+    pub rdp_shared_folder: Option<std::path::PathBuf>,
+    pub rdp_shared_folder_writable: bool,
+    pub spice_tls_port_text: String,
     /// References saved SSH metadata only; credentials remain in the protected store.
     pub remote_desktop_ssh_gateway_connection_id: Option<String>,
     /// Identifies an existing Mosh asset without creating an SSH node edit owner.
@@ -1464,8 +1495,13 @@ impl Default for NewConnectionForm {
             gssapi_credentials_check_pending: false,
             password: FormSecret::default(),
             empty_password: false,
+            remote_desktop_read_only: false,
             remote_desktop_session_options: RemoteDesktopSessionOptions::default(),
             remote_desktop_profile_id: None,
+            rdp_domain: String::new(),
+            rdp_shared_folder: None,
+            rdp_shared_folder_writable: false,
+            spice_tls_port_text: String::new(),
             remote_desktop_ssh_gateway_connection_id: None,
             mosh_profile_id: None,
             serial_profile_id: None,

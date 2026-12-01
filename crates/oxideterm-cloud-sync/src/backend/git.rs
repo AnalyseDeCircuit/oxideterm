@@ -237,6 +237,9 @@ struct GitContentFile {
 fn git_headers(secrets: &CloudSyncSecrets, accept: &str) -> Result<HeaderMap> {
     let mut headers = HeaderMap::new();
     insert_header(&mut headers, ACCEPT.as_str(), accept)?;
+    // GitHub's REST API rejects requests without a User-Agent with 403 before
+    // authentication is considered; the shared application client adds none.
+    headers.insert(USER_AGENT, HeaderValue::from_static("OxideTerm"));
     if let Some(token) = secrets
         .git_token
         .as_ref()

@@ -235,11 +235,45 @@ impl SpiceRemoteDesktopAdapter {
             RemoteDesktopHelperRequest::ClipboardFiles { transfer_id, paths } => {
                 self.start_uploads(transfer_id, paths)
             }
+            RemoteDesktopHelperRequest::SpiceUploadLocalFiles {
+                transfer_id,
+                local_paths,
+            } => self.start_uploads(transfer_id, local_paths),
+            RemoteDesktopHelperRequest::SpiceCancelFileTransfer { transfer_id } => {
+                // The helper streams each upload under a numeric id; cancel by
+                // dropping every upload that carries the neutral transfer id.
+                let helper_ids: Vec<u64> = self
+                    .uploads
+                    .iter()
+                    .filter(|(_, upload)| upload.transfer_id == transfer_id)
+                    .map(|(helper_id, _)| *helper_id)
+                    .collect();
+                let mut requests = Vec::new();
+                for helper_id in helper_ids {
+                    requests.push(HelperRequest::FileTransferCancel {
+                        transfer_id: helper_id,
+                    });
+                    self.fail_upload(helper_id, RemoteDesktopFileTransferFailureKind::Canceled);
+                }
+                requests
+            }
 
+            // The engine has no USB redirection, ISO mounting, or display-tuning
+            // path yet, so the neutral requests the host may send for those
+            // features are acknowledged by being ignored instead of failing the
+            // session. Local file uploads still travel as clipboard files.
             RemoteDesktopHelperRequest::VncListRemoteFiles { .. }
+            | RemoteDesktopHelperRequest::VncUploadLocalFiles { .. }
             | RemoteDesktopHelperRequest::VncDownloadRemoteFiles { .. }
             | RemoteDesktopHelperRequest::CancelVncFileTransfer { .. }
             | RemoteDesktopHelperRequest::CancelClipboardTransfer { .. }
+            | RemoteDesktopHelperRequest::SpiceMountIso { .. }
+            | RemoteDesktopHelperRequest::SpiceEjectIso
+            | RemoteDesktopHelperRequest::SpiceSetUsbDeviceRedirected { .. }
+            | RemoteDesktopHelperRequest::SpiceUploadLocalFiles { .. }
+            | RemoteDesktopHelperRequest::SpiceCancelFileTransfer { .. }
+            | RemoteDesktopHelperRequest::SpiceSetDisplayTuning { .. }
+            | RemoteDesktopHelperRequest::AudioRoutingReady { .. }
             | RemoteDesktopHelperRequest::StartConnect { .. }
             | RemoteDesktopHelperRequest::Connect { .. }
             | RemoteDesktopHelperRequest::Authenticate { .. }

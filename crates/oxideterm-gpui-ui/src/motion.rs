@@ -217,6 +217,28 @@ pub fn lerp(from: f32, to: f32, progress: f32) -> f32 {
     from + (to - from) * progress.clamp(0.0, 1.0)
 }
 
+/// Maps `value` onto `[0.0, 1.0]` across `[start, end]` with zero-slope endpoints.
+fn hermite_window(value: f32, start: f32, end: f32) -> f32 {
+    if end <= start {
+        return if value >= end { 1.0 } else { 0.0 };
+    }
+    let unit = ((value - start) / (end - start)).clamp(0.0, 1.0);
+    unit * unit * (3.0 - 2.0 * unit)
+}
+
+/// Splits a clipped reveal scalar into `(extent_factor, content_opacity)` so the
+/// clipping container never teleports on mid-flight reversal while child glyphs
+/// fade in only after enough space is open and fade out before heavy clipping.
+pub fn staggered_reveal_factors(progress: f32, expanding: bool) -> (f32, f32) {
+    let extent = progress.clamp(0.0, 1.0);
+    let opacity = if expanding {
+        hermite_window(extent, 0.48, 1.0)
+    } else {
+        hermite_window(extent, 0.56, 1.0)
+    };
+    (extent, opacity)
+}
+
 pub fn fade_in<E>(
     tokens: &ThemeTokens,
     id: impl Into<ElementId>,
@@ -632,6 +654,11 @@ pub fn horizontal_reveal(
 ) -> AnyElement {
     let spatial = tokens.motion.spatial_enabled;
     let target = if expanded { 1.0 } else { 0.0 };
+    let phase = if expanded {
+        MotionPhase::Enter
+    } else {
+        MotionPhase::Exit
+    };
     // Keep the child at natural width while the viewport clips its reveal.
     gpui::div()
         .h_full()
@@ -640,10 +667,11 @@ pub fn horizontal_reveal(
         .child(element.w(gpui::px(expanded_width)).flex_none())
         .with_spring(
             id,
-            spring(tokens, MotionDuration::Control, target),
+            phase_spring(tokens, MotionDuration::Control, phase, target),
             move |element, progress| {
-                element.opacity(progress.clamp(0.0, 1.0)).w(gpui::px(
-                    expanded_width * if spatial { progress.max(0.0) } else { target },
+                let (extent, opacity) = staggered_reveal_factors(progress, expanded);
+                element.opacity(opacity).w(gpui::px(
+                    expanded_width * if spatial { extent } else { target },
                 ))
             },
         )
@@ -659,14 +687,20 @@ pub fn vertical_reveal(
 ) -> AnyElement {
     let spatial = tokens.motion.spatial_enabled;
     let target = if expanded { 1.0 } else { 0.0 };
+    let phase = if expanded {
+        MotionPhase::Enter
+    } else {
+        MotionPhase::Exit
+    };
     element
         .overflow_hidden()
         .with_spring(
             id,
-            spring(tokens, MotionDuration::Micro, target),
+            phase_spring(tokens, MotionDuration::Micro, phase, target),
             move |element, progress| {
-                element.opacity(progress.clamp(0.0, 1.0)).h(gpui::px(
-                    expanded_height * if spatial { progress.max(0.0) } else { target },
+                let (extent, opacity) = staggered_reveal_factors(progress, expanded);
+                element.opacity(opacity).h(gpui::px(
+                    expanded_height * if spatial { extent } else { target },
                 ))
             },
         )
@@ -1107,5 +1141,27 @@ mod tests {
             (window.scale_factor(), quad.bounds.size.width.0)
         });
         assert!((painted_width / scale - 95.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn staggered_reveal_delays_content_entry_and_clears_before_collapse() {
+        assert_eq!(staggered_reveal_factors(0.0, true), (0.0, 0.0));
+        assert_eq!(staggered_reveal_factors(1.0, true), (1.0, 1.0));
+        assert_eq!(staggered_reveal_factors(0.0, false), (0.0, 0.0));
+        assert_eq!(staggered_reveal_factors(1.0, false), (1.0, 1.0));
+
+        // Expanding hides text while the clipped box is narrow, then fades in smoothly.
+        let (enter_extent, enter_opacity) = staggered_reveal_factors(0.35, true);
+        assert_eq!(enter_extent, 0.35);
+        assert_eq!(enter_opacity, 0.0);
+        let (_, mid_enter_opacity) = staggered_reveal_factors(0.75, true);
+        assert!(mid_enter_opacity > 0.0 && mid_enter_opacity < 1.0);
+
+        // Collapsing clears content opacity while the container still holds half its size.
+        let (exit_extent, exit_opacity) = staggered_reveal_factors(0.5, false);
+        assert_eq!(exit_extent, 0.5);
+        assert_eq!(exit_opacity, 0.0);
+        let (_, early_exit_opacity) = staggered_reveal_factors(0.78, false);
+        assert!(early_exit_opacity > 0.0 && early_exit_opacity < 1.0);
     }
 }

@@ -398,7 +398,9 @@ impl LaunchSnapshot {
             Self::RemoteDesktop { profile }
                 if matches!(
                     kind,
-                    StandaloneConnectionKind::Rdp | StandaloneConnectionKind::Vnc
+                    StandaloneConnectionKind::Rdp
+                        | StandaloneConnectionKind::Vnc
+                        | StandaloneConnectionKind::Spice
                 ) =>
             {
                 StandaloneConnectionLaunch::RestoredRemoteDesktop { profile }

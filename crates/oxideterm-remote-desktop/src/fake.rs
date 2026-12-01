@@ -50,6 +50,8 @@ impl RemoteDesktopFakeBackend {
                 endpoint,
                 transport_endpoint: _,
                 socks_proxy: _,
+                shared_folder: _,
+                shared_folder_writable: _,
                 size,
                 scale_factor: _,
                 read_only,
@@ -58,6 +60,7 @@ impl RemoteDesktopFakeBackend {
                 password_available: _,
                 username_available: _,
                 password: _,
+                host_audio_routing: _,
             } => self.connect(protocol, endpoint, size, read_only),
             RemoteDesktopHelperRequest::Connect {
                 protocol,
@@ -126,12 +129,20 @@ impl RemoteDesktopFakeBackend {
             | RemoteDesktopHelperRequest::ClipboardData { .. }
             | RemoteDesktopHelperRequest::ClipboardFiles { .. }
             | RemoteDesktopHelperRequest::VncListRemoteFiles { .. }
+            | RemoteDesktopHelperRequest::VncUploadLocalFiles { .. }
             | RemoteDesktopHelperRequest::VncDownloadRemoteFiles { .. }
             | RemoteDesktopHelperRequest::CancelVncFileTransfer { .. }
             | RemoteDesktopHelperRequest::CancelClipboardTransfer { .. }
+            | RemoteDesktopHelperRequest::SpiceMountIso { .. }
+            | RemoteDesktopHelperRequest::SpiceEjectIso
+            | RemoteDesktopHelperRequest::SpiceSetUsbDeviceRedirected { .. }
+            | RemoteDesktopHelperRequest::SpiceUploadLocalFiles { .. }
+            | RemoteDesktopHelperRequest::SpiceCancelFileTransfer { .. }
+            | RemoteDesktopHelperRequest::SpiceSetDisplayTuning { .. }
             | RemoteDesktopHelperRequest::UpdateDisplayLayout { .. }
             | RemoteDesktopHelperRequest::Authenticate { .. }
             | RemoteDesktopHelperRequest::SynchronizeLockKeys { .. }
+            | RemoteDesktopHelperRequest::AudioRoutingReady { .. }
             | RemoteDesktopHelperRequest::ReleaseAllInputs => Vec::new(),
         }
     }
@@ -166,7 +177,7 @@ impl RemoteDesktopFakeBackend {
         let protocol_bias = match self.protocol {
             RemoteDesktopProtocol::Rdp => 0x30,
             RemoteDesktopProtocol::Vnc => 0x80,
-            RemoteDesktopProtocol::Spice => 0xc0,
+            RemoteDesktopProtocol::Spice => 0x40,
         };
 
         // The fake frame is deterministic so tests can validate lifecycle code
@@ -287,7 +298,8 @@ mod tests {
 
     #[test]
     fn stdio_runner_handles_json_line_requests_until_close() {
-        let mut input = Vec::new();
+        let mut input = br#"{"type":"startConnect","protocol":"spice","endpoint":{"host":"vm.test","port":5900},"size":{"width":320,"height":240},"readOnly":false}
+"#.to_vec();
         input
             .write_all(
                 encode_request_line(&RemoteDesktopHelperRequest::Resize {
@@ -319,7 +331,11 @@ mod tests {
             decoded.push(event);
         }
 
-        assert_eq!(handled, 2);
+        assert_eq!(handled, 3);
+        assert!(
+            matches!(decoded.get(2), Some(RemoteDesktopHelperEvent::Frame { frame })
+            if frame.is_complete() && frame.bytes.starts_with(&[0x40, 0, 255, 255]))
+        );
         assert!(matches!(
             decoded.last(),
             Some(RemoteDesktopHelperEvent::Disconnected { .. })

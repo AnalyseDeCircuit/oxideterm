@@ -1391,21 +1391,24 @@ pub(crate) fn paint_scrollbar(
     origin: gpui::Point<Pixels>,
     viewport_width: Pixels,
     foreground: u32,
-    active: bool,
+    opacity: f32,
+    emphasis: f32,
     window: &mut Window,
 ) {
-    let width = if active {
-        SCROLLBAR_ACTIVE_WIDTH
-    } else {
-        SCROLLBAR_WIDTH
-    };
+    let emphasis = emphasis.clamp(0.0, 1.0);
+    let opacity = opacity.clamp(0.0, 1.0);
+    let width = SCROLLBAR_WIDTH + (SCROLLBAR_ACTIVE_WIDTH - SCROLLBAR_WIDTH) * emphasis;
     // Grow inward so the overlay stays anchored to the same viewport edge.
     let x = terminal_scrollbar_x_for_viewport(viewport_width) - px(width - SCROLLBAR_WIDTH);
     let thumb = Bounds::new(
         origin + point(x, px(scrollbar.top)),
         size(px(width), px(scrollbar.height)),
     );
-    let alpha = if active { 0x99 } else { 0x66 };
+    let base_alpha = 0x66 as f32 + (0x99 - 0x66) as f32 * emphasis;
+    let alpha = (base_alpha * opacity).round().clamp(0.0, 255.0) as u32;
+    if alpha == 0 {
+        return;
+    }
     window.paint_quad(fill(thumb, rgba((foreground << 8) | alpha)).corner_radii(px(width / 2.0)));
 }
 

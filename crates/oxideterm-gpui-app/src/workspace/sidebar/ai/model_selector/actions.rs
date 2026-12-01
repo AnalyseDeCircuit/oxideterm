@@ -44,7 +44,13 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn ai_picker_plugin_available(&self, id: &str, cx: &App) -> bool {
-        self.plugin_entity.read(cx).acp_agents().iter().any(|plugin| plugin.plugin_id == id)
+        !self.ai.acp.read(cx).plugin_is_updating(id)
+            && self
+                .plugin_entity
+                .read(cx)
+                .acp_agents()
+                .iter()
+                .any(|plugin| plugin.plugin_id == id)
     }
 
     pub(in crate::workspace) fn select_ai_acp_config_from_selector(

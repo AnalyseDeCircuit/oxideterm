@@ -257,7 +257,6 @@ impl WorkspaceApp {
             filler: Some(self.render_window_drag_region("workspace-tabbar-drag-region", cx)),
             quick_actions,
             quick_actions_width: self.zen_exit_tabbar_width(),
-            new_tab_label: (!locked).then(|| self.i18n.t("menu.new_terminal")),
         }
     }
     fn workspace_tab_background(&self, active: bool) -> Rgba {
@@ -1261,9 +1260,9 @@ impl WorkspaceApp {
             WelcomeRecentKind::Serial => LucideIcon::Radio,
             WelcomeRecentKind::Telnet => LucideIcon::Terminal,
             WelcomeRecentKind::Mosh => LucideIcon::Wifi,
-            WelcomeRecentKind::Rdp | WelcomeRecentKind::Vnc | WelcomeRecentKind::Spice => {
-                LucideIcon::Monitor
-            }
+            WelcomeRecentKind::Rdp => LucideIcon::Monitor,
+            WelcomeRecentKind::Vnc => LucideIcon::Layers,
+            WelcomeRecentKind::Spice => LucideIcon::Gpu,
         }
     }
 

@@ -1882,15 +1882,19 @@ impl WorkspaceApp {
             }
             return false;
         };
-        let text_len = text.encode_utf16().count();
+        let rendered_text = self.ime_rendered_geometry_text(target, cx);
+        let boundary_text = rendered_text
+            .as_deref()
+            .map_or(text.as_str(), String::as_str);
+        let text_len = boundary_text.encode_utf16().count();
         let range = if event.click_count >= 3 {
             if ime_target_accepts_newline(target) {
-                line_range_for_utf16_offset(&text, index)
+                line_range_for_utf16_offset(boundary_text, index)
             } else {
                 0..text_len
             }
         } else {
-            word_range_for_utf16_offset(&text, index)
+            word_range_for_utf16_offset(boundary_text, index)
         };
         self.selected_ime_target = None;
         self.selected_ime_range = Some(WorkspaceImeSelection {
@@ -2118,6 +2122,11 @@ impl WorkspaceApp {
                 target, &text, bounds, position, relative_x, window, cx,
             ));
         }
+        if let Some(draft) = self.ime_rendered_geometry_text(target, cx) {
+            let shaped = self.shape_ime_text(target, draft.as_str(), window);
+            let byte_index = shaped.closest_index_for_x(relative_x.clamp(px(0.0), shaped.width));
+            return Some(utf16_offset_for_byte_index(draft.as_str(), byte_index));
+        }
         Some(self.ime_index_for_relative_x(target, &text, relative_x, window))
     }
 
@@ -2292,22 +2301,80 @@ impl WorkspaceApp {
         position_x - centered_text_left
     }
 
+    /// Returns a short-lived zeroizing copy of the plaintext value for a secret
+    /// target only when the user has explicitly revealed it in the UI.
+    fn revealed_secret_text_for_ime_target(
+        &self,
+        target: WorkspaceImeTarget,
+        cx: &App,
+    ) -> Option<Zeroizing<String>> {
+        match target {
+            WorkspaceImeTarget::NewConnection(field) => {
+                let flow = self.connections.flow.read(cx);
+                if !flow.form_secret_field_visible(field) {
+                    return None;
+                }
+                flow.form_input_value(field)
+                    .map(|value| Zeroizing::new(value.to_owned()))
+            }
+            WorkspaceImeTarget::Settings(SettingsInput::AiMcpAuthToken) => {
+                let settings = self.settings_workspace.read(cx);
+                if !settings
+                    .ai_mcp
+                    .draft()
+                    .is_some_and(|draft| draft.show_auth_token)
+                {
+                    return None;
+                }
+                settings
+                    .settings_entity_input_value(SettingsInput::AiMcpAuthToken)
+                    .map(|value| Zeroizing::new(value.to_owned()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns the text eligible for clipboard copy/cut on the given target.
+    /// Masked secret inputs return `None` so neither plaintext nor mask bullets
+    /// are written to the system clipboard.
+    fn clipboard_text_for_ime_target(
+        &self,
+        target: WorkspaceImeTarget,
+        cx: &App,
+    ) -> Option<Zeroizing<String>> {
+        if !ime_target_is_secret(target) {
+            return self.text_for_ime_target(target, cx).map(Zeroizing::new);
+        }
+        if let Some(input) = host_tools_dialog_input(target) {
+            return self
+                .host_tools
+                .read(cx)
+                .ui
+                .input_value(input)
+                .map(|value| Zeroizing::new(value.to_owned()));
+        }
+        self.revealed_secret_text_for_ime_target(target, cx)
+    }
+
     /// The bytes the target's input painted into its viewport, in the same
-    /// UTF-16 coordinates the platform uses. A dialog input borrows its draft
-    /// from its zeroizing owner only to measure caret and candidate geometry:
-    /// nothing here is handed to the platform, whose frame keeps receiving the
-    /// projected mask.
+    /// UTF-16 coordinates the platform uses. Plaintext-rendered dialog drafts
+    /// and explicitly revealed secret fields borrow their plaintext only to
+    /// measure local caret, selection, and candidate geometry: nothing here is
+    /// handed to the platform IME frame, which keeps receiving the mask.
     fn ime_rendered_geometry_text(
         &self,
         target: WorkspaceImeTarget,
         cx: &App,
     ) -> Option<Zeroizing<String>> {
-        let input = host_tools_dialog_input(target)?;
-        let value = {
-            let host_tools = self.host_tools.read(cx);
-            host_tools.ui.input_value(input)?.to_owned()
+        let mut text = if let Some(input) = host_tools_dialog_input(target) {
+            let value = {
+                let host_tools = self.host_tools.read(cx);
+                host_tools.ui.input_value(input)?.to_owned()
+            };
+            Zeroizing::new(value)
+        } else {
+            self.revealed_secret_text_for_ime_target(target, cx)?
         };
-        let mut text = Zeroizing::new(value);
         if let Some(marked) = self.marked_text_state_for_target(target, cx) {
             replace_utf16(
                 &mut text,
@@ -3190,13 +3257,18 @@ impl WorkspaceApp {
         let Some(target) = self.active_ime_target(cx) else {
             return false;
         };
-        let Some(text) = self.text_for_ime_target(target, cx) else {
+        if self.text_for_ime_target(target, cx).is_none() {
             return false;
-        };
+        }
         let selection = self.ime_selected_range_for_target(target, cx);
         match copy_shortcut_owner_for_target(target, selection.as_ref()) {
             CopyShortcutOwner::SelectedRange(range) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(utf16_slice(&text, range)));
+                // Masked secret inputs decline clipboard export without leaking
+                // plaintext or writing mask bullets.
+                if let Some(text) = self.clipboard_text_for_ime_target(target, cx) {
+                    let selected = Zeroizing::new(utf16_slice(text.as_str(), range));
+                    cx.write_to_clipboard(ClipboardItem::new_string(selected.as_str().to_owned()));
+                }
                 true
             }
             CopyShortcutOwner::FocusedEditableInput => true,
@@ -3208,17 +3280,23 @@ impl WorkspaceApp {
         let Some(target) = self.active_ime_target(cx) else {
             return false;
         };
-        let Some(text) = self.text_for_ime_target(target, cx) else {
+        if self.text_for_ime_target(target, cx).is_none() {
             return false;
-        };
+        }
         let Some(range) = self
             .ime_selected_range_for_target(target, cx)
             .filter(|range| range.start < range.end)
         else {
             return true;
         };
+        // Masked secret inputs decline clipboard export and preserve the draft
+        // rather than deleting text that could not be copied.
+        let Some(text) = self.clipboard_text_for_ime_target(target, cx) else {
+            return true;
+        };
         let caret = range.start;
-        cx.write_to_clipboard(ClipboardItem::new_string(utf16_slice(&text, range.clone())));
+        let selected = Zeroizing::new(utf16_slice(text.as_str(), range.clone()));
+        cx.write_to_clipboard(ClipboardItem::new_string(selected.as_str().to_owned()));
         self.replace_ime_target_text(target, Some(range), "", Some(caret), cx);
         self.clear_ime_selection();
         self.set_ime_selection_from_anchor(target, caret, caret);
@@ -4141,6 +4219,9 @@ fn ime_target_is_secret(target: WorkspaceImeTarget) -> bool {
                 | NewConnectionField::UpstreamProxyPassword
                 | NewConnectionField::JumpPassword
                 | NewConnectionField::JumpPassphrase
+                | NewConnectionField::StandaloneSftpSecondaryPassword
+                | NewConnectionField::StandaloneSftpSecondaryPassphrase
+                | NewConnectionField::StandaloneSftpSecondaryUpstreamProxyPassword,
         ) | WorkspaceImeTarget::KeyboardInteractive(_)
             | WorkspaceImeTarget::HostTmuxDialogInput
             | WorkspaceImeTarget::HostMuxDialog
@@ -4772,6 +4853,13 @@ mod tests {
             WorkspaceImeTarget::Settings(SettingsInput::AiProviderApiKey(0)),
             WorkspaceImeTarget::NewConnection(NewConnectionField::Password),
             WorkspaceImeTarget::NewConnection(NewConnectionField::UpstreamProxyPassword),
+            WorkspaceImeTarget::NewConnection(NewConnectionField::StandaloneSftpSecondaryPassword),
+            WorkspaceImeTarget::NewConnection(
+                NewConnectionField::StandaloneSftpSecondaryPassphrase,
+            ),
+            WorkspaceImeTarget::NewConnection(
+                NewConnectionField::StandaloneSftpSecondaryUpstreamProxyPassword,
+            ),
             WorkspaceImeTarget::KeyboardInteractive(0),
             WorkspaceImeTarget::HostTmuxDialogInput,
             WorkspaceImeTarget::HostRedisPassword,
@@ -5021,5 +5109,155 @@ mod tests {
             copy_shortcut_owner_for_target(WorkspaceImeTarget::ReadOnlyText(1), Some(&(4..4))),
             CopyShortcutOwner::NextOwner
         );
+    }
+
+    #[gpui::test]
+    fn revealed_secret_inputs_copy_and_cut_plaintext_while_masked_inputs_block_clipboard(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::AppContext as _;
+
+        cx.executor().allow_parking();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| super::WorkspaceApp::new(window, cx, None, None).unwrap());
+            crate::workspace::window_shell::WorkspaceWindowShell::new(workspace, window, cx)
+        });
+        let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
+
+        let password = "p@ss-密😄123";
+        let target = WorkspaceImeTarget::NewConnection(NewConnectionField::Password);
+
+        // Set up an active connection form with a saved password loaded into the draft.
+        cx.update(|window, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("sentinel".to_string()));
+            workspace.update(cx, |workspace, cx| {
+                workspace.connections.flow.update(cx, |flow, cx| {
+                    let mut form = oxideterm_gpui_connections::NewConnectionForm::default();
+                    form.focused_field = NewConnectionField::Password;
+                    form.field_focused = true;
+                    form.password_loaded = true;
+                    form.password_from_store = true;
+                    form.password_visible = false;
+                    flow.form.replace_with_new_form(form);
+                    assert!(flow.replace_form_input(
+                        NewConnectionField::Password,
+                        None,
+                        password,
+                        cx,
+                    ));
+                });
+                assert_eq!(workspace.active_ime_target(cx), Some(target));
+                assert!(workspace.select_all_active_text_input(cx));
+
+                // Masked password must neither leak plaintext nor overwrite clipboard with bullets.
+                assert!(workspace.copy_active_text_input(cx));
+                assert_eq!(
+                    cx.read_from_clipboard().and_then(|item| item.text()),
+                    Some("sentinel".to_string())
+                );
+                assert!(workspace.cut_active_text_input(cx));
+                assert_eq!(
+                    cx.read_from_clipboard().and_then(|item| item.text()),
+                    Some("sentinel".to_string())
+                );
+                assert_eq!(
+                    workspace
+                        .connections
+                        .flow
+                        .read(cx)
+                        .form_input_value(NewConnectionField::Password),
+                    Some(password)
+                );
+                assert!(workspace.ime_rendered_geometry_text(target, cx).is_none());
+
+                // Clicking the eye icon reveals the password in the UI while platform IME stays masked.
+                workspace.connections.flow.update(cx, |flow, cx| {
+                    let form = flow.form.form.as_mut().unwrap();
+                    form.password_visible = true;
+                    cx.notify();
+                });
+                let ime_projection = workspace.text_for_ime_target(target, cx).unwrap();
+                assert!(!ime_projection.contains("p@ss"));
+                assert_eq!(
+                    ime_projection.encode_utf16().count(),
+                    password.encode_utf16().count()
+                );
+                assert_eq!(
+                    workspace
+                        .ime_rendered_geometry_text(target, cx)
+                        .as_deref()
+                        .map(String::as_str),
+                    Some(password)
+                );
+
+                // Copying a revealed password writes the exact plaintext, including CJK and astral chars.
+                assert!(workspace.select_all_active_text_input(cx));
+                assert!(workspace.copy_active_text_input(cx));
+                assert_eq!(
+                    cx.read_from_clipboard().and_then(|item| item.text()),
+                    Some(password.to_string())
+                );
+
+                // Partial UTF-16 range cut exports the selected slice and removes only that slice.
+                // "p@ss-" is 5 UTF-16 units; "密😄" is 1 + 2 = 3 UTF-16 units (range 5..8).
+                workspace.set_ime_selection_from_anchor(target, 5, 8);
+                assert!(workspace.cut_active_text_input(cx));
+                assert_eq!(
+                    cx.read_from_clipboard().and_then(|item| item.text()),
+                    Some("密😄".to_string())
+                );
+                assert_eq!(
+                    workspace
+                        .connections
+                        .flow
+                        .read(cx)
+                        .form_input_value(NewConnectionField::Password),
+                    Some("p@ss-123")
+                );
+
+                // Close the connection form and verify SettingsInput::AiMcpAuthToken follows the same rule.
+                workspace.connections.flow.update(cx, |flow, cx| {
+                    flow.form.clear();
+                    cx.notify();
+                });
+                workspace.open_settings_tab(window, cx);
+                let mcp_target = WorkspaceImeTarget::Settings(SettingsInput::AiMcpAuthToken);
+                let token = "mcp-secret-token";
+                workspace.settings_workspace.update(cx, |settings, cx| {
+                    settings.open_ai_mcp(cx);
+                    settings.update_ai_mcp(
+                        |draft| {
+                            draft.auth_token = token.to_string();
+                            draft.show_auth_token = false;
+                        },
+                        cx,
+                    );
+                    settings.focus_settings_entity_input(SettingsInput::AiMcpAuthToken, cx);
+                });
+                assert_eq!(workspace.active_ime_target(cx), Some(mcp_target));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("sentinel-mcp".to_string()));
+                assert!(workspace.select_all_active_text_input(cx));
+                assert!(workspace.copy_active_text_input(cx));
+                assert_eq!(
+                    cx.read_from_clipboard().and_then(|item| item.text()),
+                    Some("sentinel-mcp".to_string())
+                );
+
+                workspace.settings_workspace.update(cx, |settings, cx| {
+                    settings.update_ai_mcp(|draft| draft.show_auth_token = true, cx);
+                });
+                assert!(
+                    !workspace
+                        .text_for_ime_target(mcp_target, cx)
+                        .unwrap()
+                        .contains(token)
+                );
+                assert!(workspace.copy_active_text_input(cx));
+                assert_eq!(
+                    cx.read_from_clipboard().and_then(|item| item.text()),
+                    Some(token.to_string())
+                );
+            });
+        });
     }
 }

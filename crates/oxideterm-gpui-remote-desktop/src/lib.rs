@@ -30,4 +30,7 @@ pub use state::{
     RemoteDesktopFrameSnapshot, RemoteDesktopViewSnapshot, RemoteDesktopViewState,
     fallback_cursor_image,
 };
-pub use view::{remote_desktop_surface, remote_desktop_surface_with_geometry};
+pub use view::{
+    remote_desktop_surface, remote_desktop_surface_with_geometry,
+    remote_desktop_surface_with_geometry_and_i18n,
+};

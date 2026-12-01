@@ -48,7 +48,7 @@ APP_PACKAGE = "oxideterm-gpui-app"
 APP_BIN = "oxideterm-native"
 CLI_PACKAGE = "oxideterm-cli"
 CLI_BIN = "oxideterm"
-CONNECTION_URI_SCHEMES = ("ssh", "telnet", "mosh", "rdp", "vnc")
+CONNECTION_URI_SCHEMES = ("ssh", "telnet", "mosh", "rdp", "vnc", "spice")
 UPDATE_HELPER_PACKAGE = "oxideterm-update"
 UPDATE_HELPER_BIN = "oxideterm-update-helper"
 AGENT_RESOURCE_DIR = "agents"
@@ -426,12 +426,41 @@ def copy_agent_resources(dst: Path, *, encode_binaries: bool) -> None:
             shutil.copy2(source, dst / source.name)
 
 
+def copy_icon_resources(dst: Path, target: str) -> None:
+    """Copy only desktop-runtime icons needed for the target platform.
+
+    Mobile icon sets (`android/`, `ios/`), UWP Store tile PNGs, `.DS_Store`,
+    duplicated `icon.icns`, and Windows-only `.ico` files on non-Windows targets
+    remain in the repository without bloating desktop release packages.
+    """
+    src_root = RESOURCE_DIR / "icons"
+    if not src_root.exists():
+        raise FileNotFoundError(f"required resource directory not found: {src_root}")
+    is_windows = "windows" in target
+
+    variants_src = src_root / "variants"
+    if variants_src.is_dir():
+        variants_dst = dst / "variants"
+        variants_dst.mkdir(parents=True, exist_ok=True)
+        for item in sorted(variants_src.iterdir()):
+            if not item.is_file():
+                continue
+            if item.suffix == ".png" or (is_windows and item.suffix == ".ico"):
+                shutil.copy2(item, variants_dst / item.name)
+
+    if is_windows:
+        win_ico = src_root / "icon.ico"
+        if win_ico.is_file():
+            dst.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(win_ico, dst / win_ico.name)
+
+
 def copy_runtime_resources(dst: Path, target: str, *, encode_agent_binaries: bool = False) -> None:
     dst.mkdir(parents=True, exist_ok=True)
     # Agents and the target-specific CLI retain their resource layout.
     # Remote desktop executables are distributed through the plugin catalog.
     copy_agent_resources(dst / AGENT_RESOURCE_DIR, encode_binaries=encode_agent_binaries)
-    copy_tree(RESOURCE_DIR / "icons", dst / "icons")
+    copy_icon_resources(dst / "icons", target)
 
     # Do not copy stale CLI binaries for other platforms. The app resolves the
     # host-specific subdirectory first and only falls back to scanning when it is

@@ -63,7 +63,15 @@ pub fn form_from_remote_desktop_profile(
     form.host = profile.host.clone();
     form.port = profile.port.to_string();
     form.username = profile.username.clone().unwrap_or_default();
+    form.rdp_domain = profile.domain.clone().unwrap_or_default();
+    form.remote_desktop_read_only = profile.read_only;
     form.remote_desktop_session_options = profile.session_options.clone();
+    form.spice_tls_port_text = profile
+        .session_options
+        .spice
+        .tls_port
+        .map(|port| port.to_string())
+        .unwrap_or_default();
     form.remote_desktop_profile_id = Some(profile.id.clone());
     form.remote_desktop_ssh_gateway_connection_id = profile.ssh_gateway_connection_id.clone();
     apply_saved_upstream_proxy_to_form(&mut form, &profile.upstream_proxy);

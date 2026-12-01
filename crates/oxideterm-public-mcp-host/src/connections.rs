@@ -24,9 +24,8 @@ use oxideterm_public_mcp::{
 use oxideterm_remote_desktop::{
     RemoteDesktopAudioOptions, RemoteDesktopClipboardOptions, RemoteDesktopDisplayOptions,
     RemoteDesktopProtocol, RemoteDesktopRdpNetworkProfile, RemoteDesktopRdpOptions,
-    RemoteDesktopSessionOptions, RemoteDesktopSpiceOptions, RemoteDesktopVncCompression,
-    RemoteDesktopVncImageQuality, RemoteDesktopVncOptions, RemoteDesktopVncSecurityPolicy,
-    RemoteDesktopVncSessionMode,
+    RemoteDesktopSessionOptions, RemoteDesktopVncCompression, RemoteDesktopVncImageQuality,
+    RemoteDesktopVncOptions, RemoteDesktopVncSecurityPolicy, RemoteDesktopVncSessionMode,
 };
 use serde_json::{Value, json};
 
@@ -798,6 +797,7 @@ fn remote_desktop_options(options: &PublicRemoteDesktopOptions) -> RemoteDesktop
                 }
             },
             disable_graphics_pipeline: options.disable_rdp_graphics_pipeline,
+            ..Default::default()
         },
         vnc: RemoteDesktopVncOptions {
             security_policy: match options.vnc_security_policy {
@@ -823,10 +823,9 @@ fn remote_desktop_options(options: &PublicRemoteDesktopOptions) -> RemoteDesktop
                 PublicVncCompression::Balanced => RemoteDesktopVncCompression::Balanced,
                 PublicVncCompression::High => RemoteDesktopVncCompression::High,
             },
+            ..Default::default()
         },
-        // SPICE negotiation settings stay out of the public MCP schema until the
-        // adapter is wired end to end, so profiles created here use the defaults.
-        spice: RemoteDesktopSpiceOptions::default(),
+        spice: Default::default(),
     }
 }
 

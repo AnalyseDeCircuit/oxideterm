@@ -110,7 +110,16 @@ impl RemoteDesktopSessionEntity {
             _ => None,
         };
         let file_transfer = match &request {
-            RemoteDesktopHelperRequest::ClipboardFiles { transfer_id, paths } => Some((
+            RemoteDesktopHelperRequest::ClipboardFiles { transfer_id, paths }
+            | RemoteDesktopHelperRequest::VncUploadLocalFiles {
+                transfer_id,
+                local_paths: paths,
+                ..
+            }
+            | RemoteDesktopHelperRequest::SpiceUploadLocalFiles {
+                transfer_id,
+                local_paths: paths,
+            } => Some((
                 transfer_id.clone(),
                 format!("local_to_remote files={}", paths.len()),
             )),
@@ -127,6 +136,7 @@ impl RemoteDesktopSessionEntity {
         let cancelling_transfer = matches!(
             &request,
             RemoteDesktopHelperRequest::CancelVncFileTransfer { .. }
+                | RemoteDesktopHelperRequest::SpiceCancelFileTransfer { .. }
         );
         let sent = if let Some(worker) = self.worker.as_ref() {
             worker.send(request)
@@ -575,11 +585,23 @@ impl RemoteDesktopSessionEntity {
                             capabilities.vendor_file_upload == NegotiatedCapabilityStatus::Supported
                         }));
             if files_enabled {
-                self.last_clipboard_files = Some((gpui::hash(&paths), revision));
-                self.send_request(RemoteDesktopHelperRequest::ClipboardFiles {
-                    transfer_id: uuid::Uuid::new_v4().to_string(),
-                    paths,
-                });
+                if self.profile.protocol == RemoteDesktopProtocol::Rdp {
+                    let fingerprint = (CLIPBOARD_KIND_FILES, gpui::hash(&paths), revision);
+                    if self.last_synced_clipboard != Some(fingerprint) {
+                        self.last_synced_clipboard = Some(fingerprint);
+                        self.send_request(RemoteDesktopHelperRequest::ClipboardFiles {
+                            transfer_id: uuid::Uuid::new_v4().to_string(),
+                            paths,
+                        });
+                    }
+                    self.send_control_shortcut("v");
+                } else {
+                    // VNC file paste is an explicit upload; never suppress retries by clipboard fingerprint.
+                    self.send_request(RemoteDesktopHelperRequest::ClipboardFiles {
+                        transfer_id: uuid::Uuid::new_v4().to_string(),
+                        paths,
+                    });
+                }
             }
             // External paths cannot fall through to text injection because
             // that would bypass the file-redirection consent boundary.
@@ -604,7 +626,16 @@ impl RemoteDesktopSessionEntity {
         if binary_clipboard_enabled
             && let Some(data) = remote_desktop_clipboard_data_from_item(&item)
         {
-            self.send_request(RemoteDesktopHelperRequest::ClipboardData { data });
+            let fingerprint = (
+                CLIPBOARD_KIND_IMAGE,
+                gpui::hash(&(data.format, &data.bytes)),
+                revision,
+            );
+            if self.last_synced_clipboard != Some(fingerprint) {
+                self.last_synced_clipboard = Some(fingerprint);
+                self.send_request(RemoteDesktopHelperRequest::ClipboardData { data });
+            }
+            self.send_control_shortcut("v");
             return;
         }
 
@@ -620,7 +651,15 @@ impl RemoteDesktopSessionEntity {
             return;
         }
         if self.profile.protocol == RemoteDesktopProtocol::Rdp {
+            self.last_synced_clipboard = Some((CLIPBOARD_KIND_TEXT, gpui::hash(&text), revision));
             self.send_request(RemoteDesktopHelperRequest::PasteText { text: text.into() });
+        } else if self.profile.protocol == RemoteDesktopProtocol::Spice {
+            let fingerprint = (CLIPBOARD_KIND_TEXT, gpui::hash(&text), revision);
+            if self.last_synced_clipboard != Some(fingerprint) {
+                self.last_synced_clipboard = Some(fingerprint);
+                self.send_request(RemoteDesktopHelperRequest::ClipboardText { text });
+            }
+            self.send_control_shortcut("v");
         } else {
             self.send_request(RemoteDesktopHelperRequest::ClipboardText { text: text.clone() });
             self.send_request(RemoteDesktopHelperRequest::Text { text });
@@ -793,9 +832,8 @@ mod clipboard_tests {
                         text: "remote paste".into(),
                     })
                 }
-                // SPICE exposes a clipboard channel like VNC, so paste travels as
-                // clipboard data plus the text fallback instead of a paste command.
-                RemoteDesktopProtocol::Vnc | RemoteDesktopProtocol::Spice => {
+                RemoteDesktopProtocol::Spice => unreachable!("test covers the bundled previews"),
+                RemoteDesktopProtocol::Vnc => {
                     expected.push(RemoteDesktopHelperRequest::ClipboardText {
                         text: "remote paste".into(),
                     });

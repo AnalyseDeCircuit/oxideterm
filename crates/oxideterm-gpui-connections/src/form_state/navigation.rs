@@ -113,7 +113,7 @@ pub fn next_connection_field(
     }
     if matches!(
         transport,
-        NewConnectionTransport::Rdp | NewConnectionTransport::Vnc
+        NewConnectionTransport::Rdp | NewConnectionTransport::Vnc | NewConnectionTransport::Spice
     ) {
         let mut fields = vec![
             NewConnectionField::Name,
@@ -121,10 +121,15 @@ pub fn next_connection_field(
             NewConnectionField::Host,
             NewConnectionField::Port,
             NewConnectionField::Notes,
-            NewConnectionField::Username,
         ];
+        if transport != NewConnectionTransport::Spice {
+            fields.push(NewConnectionField::Username);
+        }
         if !empty_password {
             fields.push(NewConnectionField::Password);
+        }
+        if transport == NewConnectionTransport::Rdp {
+            fields.push(NewConnectionField::RdpDomain);
         }
         let index = fields
             .iter()

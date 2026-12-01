@@ -731,18 +731,6 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         ),
         ai_search_entry(
             AiSettingsPage::Context,
-            SettingsSectionId::AiContextControls,
-            "settings_view.ai.context_controls",
-            &[
-                "settings_view.ai.max_context",
-                "settings_view.ai.context_sources",
-                "settings_view.ai.context_source_ide",
-                "settings_view.ai.context_source_sftp",
-                "settings_view.ai.context_automatic_hint",
-            ],
-        ),
-        ai_search_entry(
-            AiSettingsPage::Context,
             SettingsSectionId::AiContextSystemPrompt,
             "settings_view.ai.system_prompt_title",
             &["settings_view.ai.system_prompt_hint"],

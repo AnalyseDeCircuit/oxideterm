@@ -47,6 +47,26 @@ pub struct RemoteDesktopProviderCapabilities {
     pub cursor: bool,
     #[serde(default)]
     pub binary_frames: bool,
+    #[serde(default)]
+    pub rdp_launch_options: bool,
+    #[serde(default)]
+    pub rdp_printer: bool,
+    #[serde(default)]
+    pub rdp_shared_folder: bool,
+    #[serde(default)]
+    pub vnc_route_options: bool,
+    #[serde(default)]
+    pub spice_tls: bool,
+    #[serde(default)]
+    pub spice_webdav: bool,
+    #[serde(default)]
+    pub spice_usb_cdrom: bool,
+    #[serde(default)]
+    pub spice_usb_redirection: bool,
+    #[serde(default)]
+    pub spice_file_upload: bool,
+    #[serde(default)]
+    pub spice_display_tuning: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -171,20 +191,22 @@ pub fn read_manifest(
     Ok(manifest)
 }
 
-pub fn builtin_provider_manifest(protocol: RemoteDesktopProtocol) -> RemoteDesktopProviderManifest {
+pub fn builtin_provider_manifest(
+    protocol: RemoteDesktopProtocol,
+) -> Option<RemoteDesktopProviderManifest> {
     builtin_provider_manifest_with_mode(protocol, false)
 }
 
 pub fn builtin_preview_provider_manifest(
     protocol: RemoteDesktopProtocol,
-) -> RemoteDesktopProviderManifest {
+) -> Option<RemoteDesktopProviderManifest> {
     builtin_provider_manifest_with_mode(protocol, true)
 }
 
 fn builtin_provider_manifest_with_mode(
     protocol: RemoteDesktopProtocol,
     fake_preview: bool,
-) -> RemoteDesktopProviderManifest {
+) -> Option<RemoteDesktopProviderManifest> {
     let (id, name, command) = match protocol {
         RemoteDesktopProtocol::Rdp => (
             BUILTIN_RDP_PROVIDER_ID,
@@ -196,18 +218,14 @@ fn builtin_provider_manifest_with_mode(
             "Built-in VNC Helper",
             "oxideterm-vnc-helper",
         ),
-        RemoteDesktopProtocol::Spice => (
-            BUILTIN_SPICE_PROVIDER_ID,
-            "Built-in SPICE Helper",
-            "oxideterm-spice-helper",
-        ),
+        RemoteDesktopProtocol::Spice => return None,
     };
     let mut args = vec!["--stdio".to_string()];
     if fake_preview {
         args.push("--fake".to_string());
     }
 
-    RemoteDesktopProviderManifest {
+    Some(RemoteDesktopProviderManifest {
         id: id.to_string(),
         name: name.to_string(),
         description: "Bundled OxideTerm remote desktop helper.".to_string(),
@@ -222,7 +240,7 @@ fn builtin_provider_manifest_with_mode(
         ui: Some(RemoteDesktopProviderUi {
             default_port: Some(protocol.default_port()),
         }),
-    }
+    })
 }
 
 fn builtin_provider_capabilities(
@@ -243,24 +261,35 @@ fn builtin_provider_capabilities(
         resize: true,
         cursor: true,
         binary_frames: true,
+        rdp_launch_options: protocol == RemoteDesktopProtocol::Rdp,
+        rdp_printer: protocol == RemoteDesktopProtocol::Rdp,
+        rdp_shared_folder: protocol == RemoteDesktopProtocol::Rdp,
+        vnc_route_options: protocol == RemoteDesktopProtocol::Vnc,
+        spice_tls: false,
+        spice_webdav: false,
+        spice_usb_cdrom: false,
+        spice_usb_redirection: false,
+        spice_file_upload: false,
+        spice_display_tuning: false,
     }
 }
 
 pub fn builtin_provider_registry()
 -> Result<RemoteDesktopProviderRegistry, RemoteDesktopProviderError> {
-    RemoteDesktopProviderRegistry::from_manifests([
-        builtin_provider_manifest(RemoteDesktopProtocol::Rdp),
-        builtin_provider_manifest(RemoteDesktopProtocol::Vnc),
-        builtin_provider_manifest(RemoteDesktopProtocol::Spice),
-    ])
+    RemoteDesktopProviderRegistry::from_manifests(
+        [RemoteDesktopProtocol::Rdp, RemoteDesktopProtocol::Vnc]
+            .into_iter()
+            .filter_map(builtin_provider_manifest),
+    )
 }
 
 pub fn builtin_preview_provider_registry()
 -> Result<RemoteDesktopProviderRegistry, RemoteDesktopProviderError> {
-    RemoteDesktopProviderRegistry::from_manifests([
-        builtin_preview_provider_manifest(RemoteDesktopProtocol::Rdp),
-        builtin_preview_provider_manifest(RemoteDesktopProtocol::Vnc),
-    ])
+    RemoteDesktopProviderRegistry::from_manifests(
+        [RemoteDesktopProtocol::Rdp, RemoteDesktopProtocol::Vnc]
+            .into_iter()
+            .filter_map(builtin_preview_provider_manifest),
+    )
 }
 
 fn validate_provider_id(value: &str) -> Result<(), RemoteDesktopProviderError> {

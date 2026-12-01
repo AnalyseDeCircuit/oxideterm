@@ -806,6 +806,33 @@ mod tests {
     }
 
     #[test]
+    fn nerdctl_rows_derive_state_and_ports_without_a_state_field() {
+        // `nerdctl ps` projects no `State`/`RunningFor`; the row carries the
+        // status line only, so the state that gates every action must be
+        // derived from it instead of falling back to an empty value.
+        let output = concat!(
+            "===CONTAINER===\n",
+            "CTR\t{\"Command\":\"/docker-entrypoint.sh nginx\",",
+            "\"CreatedAt\":\"2026-01-02T03:04:05.123456789Z\",\"ID\":\"a1b2c3d4e5f6\",",
+            "\"Image\":\"docker.io/library/nginx:alpine\",\"Names\":\"web\",",
+            "\"Ports\":\"0.0.0.0:8080->80/tcp\",\"Status\":\"Up\"}\n",
+            "CTR\t{\"Command\":\"sleep 300\",\"CreatedAt\":\"2026-01-02T03:04:05Z\",",
+            "\"ID\":\"0f0e0d0c0b0a\",\"Image\":\"docker.io/library/alpine:latest\",",
+            "\"Names\":\"frozen\",\"Ports\":\"\",\"Status\":\"Paused\"}\n",
+            "===CONTAINER_END===",
+        );
+        let snapshot = parse_snapshot(output);
+        assert_eq!(snapshot.containers.len(), 2);
+        assert_eq!(snapshot.containers[0].name, "web");
+        assert_eq!(snapshot.containers[0].state, "running");
+        assert_eq!(
+            snapshot.containers[0].ports.as_deref(),
+            Some("0.0.0.0:8080->80/tcp")
+        );
+        assert_eq!(snapshot.containers[1].state, "paused");
+    }
+
+    #[test]
     fn podman_lines_take_appended_status_ports_and_pod_created() {
         let output = concat!(
             "===CONTAINER===\n",

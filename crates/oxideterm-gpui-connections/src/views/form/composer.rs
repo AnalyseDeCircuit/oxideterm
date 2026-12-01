@@ -168,11 +168,11 @@ impl ConnectionFormView {
                 self.i18n.t("modals.new_connection.transport_rdp"),
             ),
             NewConnectionTransport::Vnc => (
-                LucideIcon::Monitor,
+                LucideIcon::Layers,
                 self.i18n.t("modals.new_connection.transport_vnc"),
             ),
             NewConnectionTransport::Spice => (
-                LucideIcon::Monitor,
+                LucideIcon::Gpu,
                 self.i18n.t("modals.new_connection.transport_spice"),
             ),
             NewConnectionTransport::WslGraphics => (

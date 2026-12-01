@@ -14,6 +14,7 @@ SSH · Mosh · Telnet · 串口 · RDP/VNC · SFTP · 端口转发 · 代码编�
 [![下载量](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![平台](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0-blue)](../../LICENSE)
+[![LINUX DO 社区](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
 [![Stars](https://img.shields.io/github/stars/AnalyseDeCircuit/oxideterm?style=social)](https://github.com/AnalyseDeCircuit/oxideterm/stargazers)
 
 [**下载**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
@@ -21,7 +22,7 @@ SSH · Mosh · Telnet · 串口 · RDP/VNC · SFTP · 端口转发 · 代码编�
 [**更新日志**](../../.github/release-notes/stable-changelog.md) ·
 [**报告问题**](https://github.com/AnalyseDeCircuit/oxideterm/issues) ·
 [**微信交流群**](https://github.com/AnalyseDeCircuit/oxideterm/issues/752) ·
-[**LINUX DO 社区**](https://linux.do/)
+[**OxideTerm 移动版**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
 

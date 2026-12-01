@@ -753,11 +753,12 @@ impl ThemeTokens {
     }
 
     /// Override the base panel/surface opacity used over background media while
-    /// preserving a proportional elevation step for cards and floating panels.
+    /// preserving a proportional elevation step for cards and nested panels
+    /// that tapers cleanly to 0 at full transparency.
     pub fn apply_surface_opacity(&mut self, opacity: f32) {
         let base = opacity.clamp(0.0, 1.0);
         self.metrics.sidebar_vibrancy_alpha = base;
-        self.metrics.panel_vibrancy_alpha = (base + (1.0 - base) * 0.42).clamp(0.0, 1.0);
+        self.metrics.panel_vibrancy_alpha = (base + base * (1.0 - base) * 0.525).clamp(0.0, 1.0);
     }
 
     pub fn apply_density(&mut self, density: UiDensityProfile) {

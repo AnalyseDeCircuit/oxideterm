@@ -120,6 +120,8 @@ pub struct TerminalElement<H> {
     scrollbar_display_offset: f32,
     scrollbar_visible: bool,
     scrollbar_active: bool,
+    scrollbar_opacity: f32,
+    scrollbar_emphasis: f32,
     scroll_y_offset: Pixels,
     scroll_x_offset: Pixels,
     command_mark_gutter_width: f32,
@@ -802,6 +804,8 @@ impl<H: 'static> TerminalElement<H> {
             scrollbar_display_offset,
             scrollbar_visible: false,
             scrollbar_active: false,
+            scrollbar_opacity: 1.0,
+            scrollbar_emphasis: 0.0,
             scroll_y_offset: px(0.0),
             scroll_x_offset: px(0.0),
             command_mark_gutter_width: 0.0,
@@ -939,11 +943,22 @@ impl<H: 'static> TerminalElement<H> {
 
     pub fn scrollbar_active(mut self, active: bool) -> Self {
         self.scrollbar_active = active;
+        self.scrollbar_emphasis = if active { 1.0 } else { 0.0 };
         self
     }
 
     pub fn scrollbar_visible(mut self, visible: bool) -> Self {
         self.scrollbar_visible = visible;
+        self
+    }
+
+    pub fn scrollbar_opacity(mut self, opacity: f32) -> Self {
+        self.scrollbar_opacity = opacity.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn scrollbar_emphasis(mut self, emphasis: f32) -> Self {
+        self.scrollbar_emphasis = emphasis.clamp(0.0, 1.0);
         self
     }
 
@@ -1338,7 +1353,8 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 },
             );
         }
-        if self.scrollbar_visible
+        if (self.scrollbar_visible || self.scrollbar_opacity > 0.001)
+            && self.scrollbar_opacity > 0.001
             && let Some(scrollbar) = layout.scrollbar
         {
             paint_scrollbar(
@@ -1346,7 +1362,8 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 viewport_origin,
                 grid_viewport_width,
                 self.theme.foreground,
-                self.scrollbar_active,
+                self.scrollbar_opacity,
+                self.scrollbar_emphasis,
                 window,
             );
         }

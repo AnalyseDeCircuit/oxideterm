@@ -7,7 +7,9 @@
 //! transport that answers. Docker and Podman are probed socket → TCP → CLI, so
 //! a host where Podman listens on its socket *and* has a working CLI yields a
 //! single socket-backed Podman instance. `wslc` has no remoting and is always a
-//! CLI instance.
+//! CLI instance. `nerdctl` is CLI-only too: it resolves containerd itself
+//! (through `CONTAINERD_ADDRESS` or rootless detection), so there is no socket
+//! to probe, and reachability is proven with a real listing.
 
 use crate::container::engine::ContainerEngine;
 use crate::container::instance::{ContainerInstance, dedupe_instances};
@@ -148,6 +150,30 @@ fn posix_discovery_with_deadline(deadline_seconds: u32) -> String {
          else printf 'UNAVAILABLE\\tPODMAN\\t%s\\n' 'podman CLI not found'; fi; ",
     );
 
+    // nerdctl speaks to containerd directly, so a reachable daemon is proven by
+    // a real listing instead of a version call: `nerdctl version` prints the
+    // client block even when containerd is down. The reported version is
+    // therefore nerdctl's own client version, which is what the panel labels.
+    script.push_str(
+        "if command -v nerdctl >/dev/null 2>&1; then \
+         oxide_ok=0; oxide_probe nerdctl ps -q >/dev/null 2>&1 && oxide_ok=1; \
+         if [ \"$oxide_ok\" -eq 1 ]; then \
+         oxide_v=$(oxide_probe nerdctl version --format '{{.Client.Version}}' 2>/dev/null | head -n 1); \
+         oxide_has() { oxide_help=$(oxide_probe nerdctl \"$@\" --help 2>/dev/null) && \
+         printf '%s\\n' \"$oxide_help\" | grep -Eq \"^Usage: nerdctl $*([[:space:]]|$)\"; }; \
+         oxide_caps=''; \
+         oxide_has manifest inspect && oxide_caps=\"$oxide_caps manifest-inspect\"; \
+         oxide_has system df && oxide_caps=\"$oxide_caps system-df\"; \
+         oxide_has import && oxide_caps=\"$oxide_caps import\"; \
+         oxide_has export && oxide_caps=\"$oxide_caps export\"; \
+         printf 'INST\\tNERDCTL\\tCLI\\t\\t%s\\t0\\t%s\\n' \"$oxide_v\" \"$oxide_caps\"; \
+         else \
+         oxide_detail=$(oxide_probe nerdctl info 2>&1 >/dev/null | head -n 1 | tr '\\t' ' '); \
+         printf 'UNAVAILABLE\\tNERDCTL\\t%s\\n' \"${oxide_detail:-nerdctl could not reach containerd}\"; \
+         fi; \
+         else printf 'UNAVAILABLE\\tNERDCTL\\t%s\\n' 'nerdctl CLI not found'; fi; ",
+    );
+
     // `wslc` is a snapshot CLI with no remoting and no `--format json` for
     // `info`, so both probes share the same bounded runner as the others.
     script.push_str(
@@ -202,7 +228,26 @@ pub fn parse_discovery(output: &str) -> ContainerDiscovery {
                 let Some(transport) = ContainerTransport::parse(kind.id(), endpoint, tls) else {
                     continue;
                 };
-                instances.push(ContainerInstance::new(engine, transport, Some(version)));
+                if engine == ContainerEngine::Nerdctl && transport.tls() {
+                    unavailable.push(ContainerUnavailable {
+                        engine,
+                        detail: Some(super::transport::NERDCTL_TLS_ERROR.into()),
+                    });
+                    continue;
+                }
+                let mut instance = ContainerInstance::new(engine, transport, Some(version));
+                if engine == ContainerEngine::Nerdctl {
+                    for command in columns.next().unwrap_or_default().split_ascii_whitespace() {
+                        match command {
+                            "manifest-inspect" => instance.nerdctl_commands.manifest_inspect = true,
+                            "system-df" => instance.nerdctl_commands.system_df = true,
+                            "import" => instance.nerdctl_commands.import = true,
+                            "export" => instance.nerdctl_commands.export = true,
+                            _ => {}
+                        }
+                    }
+                }
+                instances.push(instance);
             }
             Some(ROW_UNAVAILABLE) => {
                 // The Windows bridge prints `UNAVAILABLE<TAB><reason>` in place
@@ -353,6 +398,90 @@ mod tests {
     }
 
     #[test]
+    fn nerdctl_is_discovered_as_a_cli_instance_with_its_client_version() {
+        let output = concat!(
+            "===CONTAINER_DISCOVER===\n",
+            "INST\tNERDCTL\tCLI\t\t2.1.3\t0\n",
+            "===CONTAINER_DISCOVER_END===",
+        );
+        let discovery = parse_discovery(output);
+        assert_eq!(discovery.instances.len(), 1);
+        assert_eq!(discovery.instances[0].engine, ContainerEngine::Nerdctl);
+        assert_eq!(discovery.instances[0].transport, ContainerTransport::Cli);
+        assert_eq!(
+            discovery.instances[0].server_version.as_deref(),
+            Some("2.1.3")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nerdctl_discovery_enables_only_recognized_subcommands() {
+        use crate::container::{
+            ContainerCapture, ContainerTerminalOp, capture_command, terminal_command,
+        };
+
+        // Some CLI builds print parent help successfully for an unknown child.
+        let fixture = r#"
+            command() { [ "$1" = -v ] && [ "$2" = nerdctl ]; }
+            timeout() { [ "$1" = --version ] && return 0; shift; "$@"; }
+            nerdctl() {
+                case "$*" in
+                    'ps -q') return 0 ;;
+                    version*) echo '2.x' ;;
+                    'manifest inspect --help') echo 'Usage: nerdctl manifest inspect MANIFEST' ;;
+                    'system df --help') echo 'Usage: nerdctl system [command]' ;;
+                    'export --help') echo 'Usage: nerdctl export CONTAINER' ;;
+                    *) return 1 ;;
+                esac
+            }
+        "#;
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("{fixture}\n{}", posix_discovery()))
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let discovery = parse_discovery(std::str::from_utf8(&output.stdout).unwrap());
+        let instance = &discovery.instances[0];
+        assert!(
+            capture_command(
+                "Linux",
+                instance,
+                &ContainerCapture::ManifestInspect {
+                    reference: "nginx".into()
+                }
+            )
+            .unwrap()
+            .contains("nerdctl manifest inspect")
+        );
+        assert!(capture_command("Linux", instance, &ContainerCapture::SystemDf).is_err());
+        assert!(
+            terminal_command(
+                "Linux",
+                instance,
+                ContainerTerminalOp::Export {
+                    container_id: "a1b2c3d4e5f6".into(),
+                    path: "rootfs.tar".into()
+                }
+            )
+            .unwrap()
+            .contains("nerdctl export")
+        );
+        assert!(
+            terminal_command(
+                "Linux",
+                instance,
+                ContainerTerminalOp::Import {
+                    path: "rootfs.tar".into(),
+                    reference: "local:test".into()
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn discovery_without_section_is_empty() {
         let discovery = parse_discovery("docker: command not found\n");
         assert!(discovery.instances.is_empty());
@@ -388,10 +517,13 @@ mod tests {
     fn every_probe_runs_through_the_bounded_runner() {
         let script = posix_discovery();
         assert!(script.contains("oxide_deadline=4"));
-        // No probe may bypass the runner, `wslc` included.
+        // No probe may bypass the runner, `wslc` and `nerdctl` included.
         for probe in [
             "oxide_probe docker -H",
             "oxide_probe podman --url",
+            "oxide_probe nerdctl ps -q",
+            "oxide_probe nerdctl version",
+            "oxide_probe nerdctl info",
             "oxide_probe wslc version",
             "oxide_probe wslc info",
             "oxide_probe docker version",

@@ -113,8 +113,8 @@ mod tests {
         assert!(discovery.len() < 8191, "discovery: {}", discovery.len());
         for instance in instances {
             for (label, command) in [
-                ("snapshot", snapshot_command("Windows", &instance)),
-                ("stats", stats_command("Windows", &instance)),
+                ("snapshot", snapshot_command("Windows", &instance).unwrap()),
+                ("stats", stats_command("Windows", &instance).unwrap()),
                 ("registries", registries_command("Windows", &instance)),
             ] {
                 assert!(

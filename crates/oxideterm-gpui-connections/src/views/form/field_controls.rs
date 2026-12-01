@@ -135,10 +135,9 @@ fn default_icon_for_transport(transport: NewConnectionTransport) -> LucideIcon {
         NewConnectionTransport::Serial => LucideIcon::Radio,
         NewConnectionTransport::Container => LucideIcon::Package,
         NewConnectionTransport::Ble => LucideIcon::Bluetooth,
-        NewConnectionTransport::Rdp
-        | NewConnectionTransport::Vnc
-        | NewConnectionTransport::Spice
-        | NewConnectionTransport::WslGraphics => LucideIcon::Monitor,
+        NewConnectionTransport::Rdp | NewConnectionTransport::WslGraphics => LucideIcon::Monitor,
+        NewConnectionTransport::Vnc => LucideIcon::Layers,
+        NewConnectionTransport::Spice => LucideIcon::Gpu,
     }
 }
 
@@ -203,48 +202,74 @@ pub(in crate::views) fn container_table_cell(
     })
 }
 
-/// Relative column tracks of the inline container table. The row layout and
-/// the overflow measurements both derive from these, so a track can never drift
-/// between the two surfaces.
-const CONTAINER_NAME_TRACK_DOCKER: f32 = 0.42;
+/// Relative column tracks of the inline container table. The header, rows and
+/// overflow measurements all derive from these so tracks stay aligned.
+const CONTAINER_NAME_TRACK_DOCKER: f32 = 0.40;
 const CONTAINER_NAME_TRACK_KUBE: f32 = 0.30;
 const CONTAINER_NAMESPACE_TRACK: f32 = 0.16;
 const CONTAINER_STATE_TRACK_DOCKER: f32 = 0.18;
 const CONTAINER_STATE_TRACK_KUBE: f32 = 0.16;
+const CONTAINER_CHECK_SLOT_WIDTH: f32 = 18.0;
+const CONTAINER_STATE_DOT_SIZE: f32 = 6.0;
 
-/// One table row of the inline container table: name, image, state, and (for
-/// kube pods) the namespace side by side. Full width plus fixed relative
-/// column tracks keep the columns aligned across rows; the right padding
-/// keeps the trailing check slot clear.
+pub(in crate::views) fn container_state_dot_overhead(tokens: &ThemeTokens) -> f32 {
+    CONTAINER_STATE_DOT_SIZE + tokens.spacing.one + 1.0
+}
+
+fn container_state_cell(
+    tokens: &ThemeTokens,
+    id: &'static str,
+    state: &str,
+    state_color: u32,
+    fits: bool,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(tokens.spacing.one + 1.0))
+        .child(
+            div()
+                .flex_none()
+                .size(px(CONTAINER_STATE_DOT_SIZE))
+                .rounded_full()
+                .bg(rgb(state_color)),
+        )
+        .child(
+            container_table_cell(*tokens, id, state, state_color, true, fits)
+                .min_w_0()
+                .flex_1(),
+        )
+}
+
+/// One table row of the inline container table: name, image, state, (for
+/// kube pods) namespace, and trailing selection checkmark matching `tauri_table_row`.
+#[allow(clippy::too_many_arguments)]
 fn container_table_row(
     tokens: &ThemeTokens,
+    colors: oxideterm_gpui_ui::TauriTableColors,
+    table_metrics: oxideterm_gpui_ui::TauriTableMetrics,
     entry: &oxideterm_docker::ContainerEntry,
+    selected: bool,
     running: bool,
     show_namespace: bool,
     metrics: &ContainerCellMetrics,
-    fits: &impl Fn(&str, f32, Option<f32>) -> bool,
-) -> AnyElement {
+    fits: &impl Fn(&str, f32, bool, bool, Option<f32>) -> bool,
+) -> Div {
     let state_color = if running {
         tokens.ui.success
     } else {
         tokens.ui.text_muted
     };
-    // Namespace squeezes the other tracks so five columns still align; the
-    // name keeps the widest share because it feeds the saved profile. The
-    // tracks come from the shared module constants, which
-    // `render_container_list_field` also measures against.
     let (name_track, state_track) = if show_namespace {
         (CONTAINER_NAME_TRACK_KUBE, CONTAINER_STATE_TRACK_KUBE)
     } else {
         (CONTAINER_NAME_TRACK_DOCKER, CONTAINER_STATE_TRACK_DOCKER)
     };
-    let mut row = div()
-        .flex()
-        .flex_row()
+    let mut row = oxideterm_gpui_ui::tauri_table_row(colors, table_metrics, selected)
         .w_full()
-        .items_center()
+        .min_h(px(tokens.metrics.ui_control_height))
         .gap(px(tokens.spacing.two))
-        .pr(px(tokens.metrics.ui_menu_inset_padding_left))
+        .cursor_pointer()
         .child(
             container_table_cell(
                 *tokens,
@@ -252,10 +277,12 @@ fn container_table_row(
                 &entry.name,
                 tokens.ui.text,
                 false,
-                fits(&entry.name, metrics.base_size, metrics.name),
+                fits(&entry.name, metrics.base_size, true, false, metrics.name),
             )
             .w(gpui::relative(name_track))
-            .flex_none(),
+            .flex_none()
+            .text_size(px(metrics.base_size))
+            .font_weight(gpui::FontWeight::MEDIUM),
         )
         .child(
             container_table_cell(
@@ -264,8 +291,9 @@ fn container_table_row(
                 &entry.image,
                 tokens.ui.text_muted,
                 true,
-                fits(&entry.image, metrics.small_size, metrics.image),
+                fits(&entry.image, metrics.small_size, false, true, metrics.image),
             )
+            .font_family(SharedString::from(tokens.metrics.font_family))
             .min_w_0()
             .flex_1(),
         );
@@ -278,25 +306,50 @@ fn container_table_row(
                 namespace,
                 tokens.ui.text_muted,
                 true,
-                fits(namespace, metrics.small_size, metrics.namespace),
+                fits(
+                    namespace,
+                    metrics.small_size,
+                    false,
+                    false,
+                    metrics.namespace,
+                ),
             )
             .w(gpui::relative(CONTAINER_NAMESPACE_TRACK))
             .flex_none(),
         );
     }
     row.child(
-        container_table_cell(
-            *tokens,
+        container_state_cell(
+            tokens,
             "container-state",
             &entry.state,
             state_color,
-            true,
-            fits(&entry.state, metrics.small_size, metrics.state),
+            fits(
+                &entry.state,
+                metrics.small_size,
+                false,
+                false,
+                metrics.state,
+            ),
         )
         .w(gpui::relative(state_track))
         .flex_none(),
     )
-    .into_any_element()
+    .child(
+        div()
+            .w(px(CONTAINER_CHECK_SLOT_WIDTH))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(selected, |slot| {
+                slot.child(ConnectionFormView::render_lucide_icon(
+                    LucideIcon::Check,
+                    12.0,
+                    rgb(tokens.ui.accent),
+                ))
+            }),
+    )
 }
 
 /// One row of the pod-container picker popup: the docker table layout (name,
@@ -347,12 +400,11 @@ pub(in crate::views) fn pod_container_table_row(
             .flex_1(),
         )
         .child(
-            container_table_cell(
-                *tokens,
+            container_state_cell(
+                tokens,
                 "pod-container-state",
                 &container.state,
                 state_color,
-                true,
                 fits(&container.state, metrics.small_size, metrics.state),
             )
             .w(gpui::relative(0.18))
@@ -785,7 +837,9 @@ impl ConnectionFormView {
                     && (form.auth_tab == SshAuthTab::Password
                         || matches!(
                             form.transport,
-                            NewConnectionTransport::Rdp | NewConnectionTransport::Vnc
+                            NewConnectionTransport::Rdp
+                                | NewConnectionTransport::Vnc
+                                | NewConnectionTransport::Spice
                         ))
             }
             NewConnectionField::StandaloneSftpSecondaryPassword => {
@@ -3364,6 +3418,7 @@ impl ConnectionFormView {
             host,
             port,
             username,
+            rdp_domain,
             keeps_saved_password,
             save_password,
             empty_password,
@@ -3373,6 +3428,7 @@ impl ConnectionFormView {
             upstream_proxy_policy,
             pre_connect_command,
             appearance_customized,
+            read_only,
             vnc_options,
             session_options,
         )) = self.connection_form_state(cx).form.as_ref().map(|form| {
@@ -3381,6 +3437,7 @@ impl ConnectionFormView {
                 form.host.clone(),
                 form.port.clone(),
                 form.username.clone(),
+                form.rdp_domain.clone(),
                 form.remote_desktop_profile_id.is_some()
                     && form.saved_password_keychain_id.is_some(),
                 form.save_password,
@@ -3393,22 +3450,21 @@ impl ConnectionFormView {
                 !form.icon.trim().is_empty()
                     || !form.color.trim().is_empty()
                     || !form.icon_background_color.trim().is_empty(),
-                form.remote_desktop_session_options.vnc,
+                form.remote_desktop_read_only,
+                form.remote_desktop_session_options.vnc.clone(),
                 form.remote_desktop_session_options.clone(),
             )
         })
         else {
             return div().into_any_element();
         };
-        let port_placeholder = match protocol {
-            oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp => RDP_DEFAULT_PORT_TEXT,
-            oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc
-            | oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => VNC_DEFAULT_PORT_TEXT,
-        };
+        let port_placeholder = protocol.default_port();
         let port_invalid =
             !port.trim().is_empty() && !port.trim().parse::<u16>().is_ok_and(|port| port > 0);
-        let capabilities =
-            oxideterm_remote_desktop::builtin_provider_manifest(protocol).capabilities;
+        let capabilities = oxideterm_remote_desktop::builtin_provider_manifest(protocol)
+            .map(|p| p.capabilities)
+            .or_else(|| self.environment.spice_capabilities.clone())
+            .unwrap_or_default();
         let basic = div()
             .flex()
             .flex_col()
@@ -3445,6 +3501,72 @@ impl ConnectionFormView {
                 )
             })
             .into_any_element();
+        #[cfg(not(target_family = "wasm"))]
+        let basic = if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp {
+            let allow_import = self.connection_form_state(cx).mode()
+                == crate::form_state::NewConnectionFormMode::NewConnection
+                && self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .is_some_and(|f| f.remote_desktop_profile_id.is_none());
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(basic)
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .when(allow_import, |row| {
+                            row.child(self.workspace_toolbar_action_button(
+                                self.i18n.t("modals.new_connection.rdp_import"),
+                                None,
+                                ToolbarButtonOptions::default(),
+                                cx.listener(|this, _, _, cx| this.import_rdp_file(cx)),
+                            ))
+                        })
+                        .child(self.workspace_toolbar_action_button(
+                            self.i18n.t("modals.new_connection.rdp_export"),
+                            None,
+                            ToolbarButtonOptions::default(),
+                            cx.listener(|this, _, _, cx| this.export_rdp_file(cx)),
+                        )),
+                )
+                .into_any_element()
+        } else if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Spice {
+            let allow_import = self.connection_form_state(cx).mode()
+                == crate::form_state::NewConnectionFormMode::NewConnection
+                && self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .is_some_and(|f| f.remote_desktop_profile_id.is_none());
+            if allow_import {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(basic)
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(self.workspace_toolbar_action_button(
+                                self.i18n.t("modals.new_connection.spice_import_vv"),
+                                None,
+                                ToolbarButtonOptions::default(),
+                                cx.listener(|this, _, _, cx| this.import_spice_vv_file(cx)),
+                            )),
+                    )
+                    .into_any_element()
+            } else {
+                basic
+            }
+        } else {
+            basic
+        };
         let username_placeholder =
             if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp {
                 "Administrator".to_string()
@@ -3475,7 +3597,10 @@ impl ConnectionFormView {
             NewConnectionField::Password,
             cx,
         );
-        let credentials_row = if layout.narrow_content {
+        let credentials_row = if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Spice
+        {
+            div().w_full().child(password_field)
+        } else if layout.narrow_content {
             div()
                 .w_full()
                 .flex()
@@ -3551,6 +3676,19 @@ impl ConnectionFormView {
             .flex_col()
             .gap(px(10.0))
             .child(credentials_row)
+            .when(
+                protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp,
+                |col| {
+                    col.child(self.render_connection_field(
+                        self.i18n.t("modals.new_connection.rdp_domain"),
+                        &rdp_domain,
+                        String::new(),
+                        NewConnectionField::RdpDomain,
+                        false,
+                        cx,
+                    ))
+                },
+            )
             .child(password_switches)
             .into_any_element();
 
@@ -3561,15 +3699,20 @@ impl ConnectionFormView {
                 .find(|connection| connection.id == id)
                 .map(|connection| connection.name.clone())
         });
+        let supports_proxy = matches!(
+            protocol,
+            oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp
+                | oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc
+        );
         let route_highlighted = ssh_gateway_connection_id.is_some()
-            || (protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp
+            || (supports_proxy
                 && upstream_proxy_policy != NewConnectionUpstreamProxyPolicy::Direct);
         let route_summary = if let Some(name) = gateway_name {
             name
         } else if ssh_gateway_connection_id.is_some() {
             self.i18n
                 .t("modals.new_connection.remote_desktop_ssh_gateway_missing")
-        } else if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp
+        } else if supports_proxy
             && upstream_proxy_policy != NewConnectionUpstreamProxyPolicy::Direct
         {
             match upstream_proxy_policy {
@@ -3636,9 +3779,9 @@ impl ConnectionFormView {
                         oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => {
                             self.environment.vnc_available
                         }
-                        // SPICE ships as a builtin provider, so the form never waits
-                        // for a plugin install; a missing helper surfaces on connect.
-                        oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => true,
+                        oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => {
+                            self.environment.spice_capabilities.is_some()
+                        }
                     };
                     div()
                         .flex()
@@ -3692,7 +3835,7 @@ impl ConnectionFormView {
                                 cx,
                             ),
                         );
-                        if protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp {
+                        if supports_proxy {
                             gateway = gateway.child(
                                 self.render_connection_hint(
                                     self.i18n
@@ -3732,6 +3875,26 @@ impl ConnectionFormView {
                             .child(basic)
                             .child(self.form_hairline())
                             .child(authentication)
+                            .when(
+                                protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Spice,
+                                |section| {
+                                    section.child(self.form_hairline()).child(
+                                        self.render_connection_switch_row_with_help(
+                                            "spice-view-only",
+                                            "spice-view-only-help",
+                                            "modals.new_connection.spice_view_only",
+                                            "modals.new_connection.spice_view_only_hint",
+                                            read_only,
+                                            false,
+                                            |form| {
+                                                form.remote_desktop_read_only =
+                                                    !form.remote_desktop_read_only
+                                            },
+                                            cx,
+                                        ),
+                                    )
+                                },
+                            )
                             .child(
                                 div()
                                     .w_full()
@@ -3811,6 +3974,14 @@ impl ConnectionFormView {
     }
 
     fn render_vnc_connection_preferences(&self, cx: &mut Context<Self>) -> AnyElement {
+        use RemoteDesktopVncPreference::{Depth, Route};
+        use oxideterm_remote_desktop::{VncDepth, VncRoute};
+        let vnc = self
+            .connection_form_state(cx)
+            .form
+            .as_ref()
+            .map(|f| f.remote_desktop_session_options.vnc.clone())
+            .unwrap_or_default();
         div()
             .flex()
             .flex_col()
@@ -3842,6 +4013,71 @@ impl ConnectionFormView {
                 VNC_COMPRESSION_PREFERENCES,
                 cx,
             ))
+            .child(self.form_hairline())
+            .child(self.render_vnc_preference_group(
+                "modals.new_connection.vnc_depth",
+                "",
+                &[
+                    (
+                        Depth(VncDepth::Full),
+                        "modals.new_connection.vnc_depth_full",
+                    ),
+                    (
+                        Depth(VncDepth::Rgb565),
+                        "modals.new_connection.vnc_depth_16",
+                    ),
+                    (Depth(VncDepth::Rgb332), "modals.new_connection.vnc_depth_8"),
+                ],
+                cx,
+            ))
+            .child(self.form_hairline())
+            .child(self.render_vnc_preference_group(
+                "modals.new_connection.vnc_route",
+                "",
+                &[
+                    (Route(VncRoute::Direct), "modals.upstream_proxy.direct"),
+                    (
+                        Route(VncRoute::Repeater),
+                        "modals.new_connection.vnc_repeater",
+                    ),
+                    (
+                        Route(VncRoute::Reverse),
+                        "modals.new_connection.vnc_reverse",
+                    ),
+                ],
+                cx,
+            ))
+            .when(vnc.route != VncRoute::Direct, |col| {
+                col.child(
+                    self.render_connection_field(
+                        if vnc.route == VncRoute::Reverse {
+                            self.i18n.t("modals.new_connection.vnc_listener")
+                        } else {
+                            self.i18n.t("modals.new_connection.vnc_repeater")
+                        },
+                        &vnc.route_address,
+                        if vnc.route == VncRoute::Reverse {
+                            "127.0.0.1:5500"
+                        } else {
+                            "repeater:5900"
+                        }
+                        .into(),
+                        NewConnectionField::VncRouteAddress,
+                        false,
+                        cx,
+                    ),
+                )
+                .when(vnc.route == VncRoute::Repeater, |col| {
+                    col.child(self.render_connection_field(
+                        self.i18n.t("modals.new_connection.vnc_repeater_id"),
+                        &vnc.repeater_id,
+                        String::new(),
+                        NewConnectionField::VncRepeaterId,
+                        false,
+                        cx,
+                    ))
+                })
+            })
             .into_any_element()
     }
 
@@ -3856,7 +4092,7 @@ impl ConnectionFormView {
             .connection_form_state(cx)
             .form
             .as_ref()
-            .map(|form| form.remote_desktop_session_options.vnc)
+            .map(|form| form.remote_desktop_session_options.vnc.clone())
             .unwrap_or_default();
         let options = preferences
             .iter()
@@ -3895,7 +4131,9 @@ impl ConnectionFormView {
                 self.i18n.t(title_key),
                 self.render_sunken_segmented_track().children(options),
             ))
-            .child(self.render_connection_hint(self.i18n.t(hint_key)))
+            .when(!hint_key.is_empty(), |col| {
+                col.child(self.render_connection_hint(self.i18n.t(hint_key)))
+            })
             .into_any_element()
     }
 
@@ -3905,6 +4143,67 @@ impl ConnectionFormView {
         capabilities: &oxideterm_remote_desktop::RemoteDesktopProviderCapabilities,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        #[cfg(not(target_family = "wasm"))]
+        let folder_control = ((protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp
+            && capabilities.rdp_shared_folder)
+            || (protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Spice
+                && capabilities.spice_webdav))
+            .then(|| {
+                let (selected, writable) = self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .map(|f| (f.rdp_shared_folder.clone(), f.rdp_shared_folder_writable))
+                    .unwrap_or((None, false));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(self.workspace_toolbar_action_button(
+                        self.i18n.t("modals.new_connection.rdp_share_folder"),
+                        None,
+                        ToolbarButtonOptions::default(),
+                        cx.listener(|this, _, _, cx| this.pick_rdp_shared_folder(cx)),
+                    ))
+                    .when_some(selected, |col, path| {
+                        col.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(self.render_connection_hint(path.display().to_string()))
+                                .child(self.workspace_toolbar_action_button(
+                                    self.i18n.t("common.actions.cancel"),
+                                    None,
+                                    ToolbarButtonOptions::default(),
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_connection_form_state(cx, |state| {
+                                            if let Some(f) = state.form.as_mut() {
+                                                f.rdp_shared_folder = None;
+                                                f.rdp_shared_folder_writable = false;
+                                            }
+                                        });
+                                        cx.notify();
+                                    }),
+                                )),
+                        )
+                        .child(
+                            self.render_connection_checkbox(
+                                "rdp-shared-folder-writable",
+                                self.i18n
+                                    .t("modals.new_connection.rdp_share_folder_writable"),
+                                writable,
+                                |form| {
+                                    form.rdp_shared_folder_writable =
+                                        !form.rdp_shared_folder_writable
+                                },
+                                cx,
+                            ),
+                        )
+                    })
+            });
+        #[cfg(target_family = "wasm")]
+        let folder_control: Option<gpui::Div> = None;
         div()
             .flex()
             .flex_col()
@@ -3929,6 +4228,7 @@ impl ConnectionFormView {
                 capabilities,
                 cx,
             ))
+            .children(folder_control)
             .when(
                 protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp,
                 |features| {
@@ -3936,12 +4236,344 @@ impl ConnectionFormView {
                         .child(self.form_hairline())
                         .child(self.render_rdp_network_profile(cx))
                         .child(self.form_hairline())
+                        .child({
+                            let opt = self
+                                .connection_form_state(cx)
+                                .form
+                                .as_ref()
+                                .map(|f| f.remote_desktop_session_options.rdp.clone())
+                                .unwrap_or_default();
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(self.render_connection_switch_row(
+                                    "rdp-negotiate-kerberos",
+                                    self.i18n.t("modals.new_connection.rdp_kerberos"),
+                                    opt.negotiate_kerberos,
+                                    false,
+                                    |f| {
+                                        f.remote_desktop_session_options.rdp.negotiate_kerberos ^=
+                                            true
+                                    },
+                                    cx,
+                                ))
+                                .child(self.render_connection_field(
+                                    self.i18n.t("modals.new_connection.rdp_start_program"),
+                                    &opt.alternate_shell,
+                                    String::new(),
+                                    NewConnectionField::RdpAlternateShell,
+                                    false,
+                                    cx,
+                                ))
+                                .child(self.render_connection_field(
+                                    self.i18n.t("modals.new_connection.rdp_work_dir"),
+                                    &opt.work_dir,
+                                    String::new(),
+                                    NewConnectionField::RdpWorkDir,
+                                    false,
+                                    cx,
+                                ))
+                                .when(capabilities.rdp_printer || opt.redirect_printer, |col| {
+                                    col.child(self.render_connection_switch_row(
+                                        "rdp-local-printer",
+                                        self.i18n.t("modals.new_connection.rdp_printer"),
+                                        opt.redirect_printer,
+                                        false,
+                                        |f| {
+                                            f.remote_desktop_session_options.rdp.redirect_printer ^=
+                                                true
+                                        },
+                                        cx,
+                                    ))
+                                })
+                        })
+                        .child(self.form_hairline())
                         .child(self.render_remote_desktop_feature_group(
                             "modals.new_connection.remote_desktop_compatibility_group",
                             RDP_COMPATIBILITY_FEATURES,
                             capabilities,
                             cx,
                         ))
+                },
+            )
+            .when(
+                protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Spice,
+                |features| {
+                    let (spice, tls_port_text) = self
+                        .connection_form_state(cx)
+                        .form
+                        .as_ref()
+                        .map(|f| {
+                            (
+                                f.remote_desktop_session_options.spice.clone(),
+                                f.spice_tls_port_text.clone(),
+                            )
+                        })
+                        .unwrap_or_default();
+                    let compressions = [
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceCompression::Auto,
+                            "Auto",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceCompression::Off,
+                            "Off",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceCompression::Glz,
+                            "GLZ",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceCompression::Lz,
+                            "LZ",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceCompression::Quic,
+                            "QUIC",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceCompression::Lz4,
+                            "LZ4",
+                        ),
+                    ];
+                    let codecs = [
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceVideoCodec::Auto,
+                            "Auto",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceVideoCodec::Mjpeg,
+                            "MJPEG",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceVideoCodec::Vp8,
+                            "VP8",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceVideoCodec::H264,
+                            "H.264",
+                        ),
+                        (
+                            oxideterm_remote_desktop::RemoteDesktopSpiceVideoCodec::Vp9,
+                            "VP9",
+                        ),
+                    ];
+                    features
+                        .child(self.form_hairline())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(self.render_connection_field(
+                                    self.i18n.t("modals.new_connection.spice_tls_port"),
+                                    &tls_port_text,
+                                    "5901".to_string(),
+                                    NewConnectionField::SpiceTlsPort,
+                                    false,
+                                    cx,
+                                ))
+                                .child(self.render_connection_field(
+                                    self.i18n.t("modals.new_connection.spice_host_subject"),
+                                    &spice.host_subject,
+                                    String::new(),
+                                    NewConnectionField::SpiceHostSubject,
+                                    false,
+                                    cx,
+                                ))
+                                .child(self.render_connection_field(
+                                    self.i18n.t("modals.new_connection.spice_tls_ciphers"),
+                                    &spice.tls_ciphers,
+                                    String::new(),
+                                    NewConnectionField::SpiceTlsCiphers,
+                                    false,
+                                    cx,
+                                ))
+                                .child(self.render_connection_field(
+                                    self.i18n.t("modals.new_connection.spice_proxy"),
+                                    &spice.proxy,
+                                    "http://proxy:3128".to_string(),
+                                    NewConnectionField::SpiceProxy,
+                                    false,
+                                    cx,
+                                ))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(self.workspace_toolbar_action_button(
+                                            self.i18n.t("modals.new_connection.spice_load_ca"),
+                                            None,
+                                            ToolbarButtonOptions::default(),
+                                            cx.listener(|this, _, _, cx| {
+                                                this.pick_spice_ca_cert(cx)
+                                            }),
+                                        ))
+                                        .when(!spice.ca_cert_pem.is_empty(), |row| {
+                                            row.child(
+                                                self.render_connection_hint(
+                                                    self.i18n
+                                                        .t("modals.new_connection.spice_ca_loaded"),
+                                                ),
+                                            )
+                                            .child(
+                                                self.workspace_toolbar_action_button(
+                                                    self.i18n.t("common.actions.cancel"),
+                                                    None,
+                                                    ToolbarButtonOptions::default(),
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.update_connection_form_state(
+                                                            cx,
+                                                            |state| {
+                                                                if let Some(f) = state.form.as_mut()
+                                                                {
+                                                                    f.remote_desktop_session_options
+                                                                .spice
+                                                                .ca_cert_pem
+                                                                .clear();
+                                                                }
+                                                            },
+                                                        );
+                                                        cx.notify();
+                                                    }),
+                                                ),
+                                            )
+                                        }),
+                                ),
+                        )
+                        .child(self.form_hairline())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(form_field(
+                                    &self.tokens,
+                                    self.i18n.t("modals.new_connection.spice_image_compression"),
+                                    div().flex().flex_wrap().gap_1().children(
+                                        compressions.into_iter().enumerate().map(
+                                            |(idx, (choice, label))| {
+                                                self.render_sunken_segmented_tab(
+                                                    SharedString::from(format!(
+                                                        "spice-compression-{idx}"
+                                                    )),
+                                                    label.to_string(),
+                                                    spice.image_compression == choice,
+                                                )
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        this.update_connection_form_state(
+                                                            cx,
+                                                            |state| {
+                                                                if let Some(f) = state.form.as_mut()
+                                                                {
+                                                                    f.remote_desktop_session_options
+                                                                        .spice
+                                                                        .image_compression = choice;
+                                                                }
+                                                            },
+                                                        );
+                                                        cx.notify();
+                                                    }),
+                                                )
+                                            },
+                                        ),
+                                    ),
+                                ))
+                                .child(form_field(
+                                    &self.tokens,
+                                    self.i18n.t("modals.new_connection.spice_video_codec"),
+                                    div().flex().flex_wrap().gap_1().children(
+                                        codecs.into_iter().enumerate().map(
+                                            |(idx, (choice, label))| {
+                                                self.render_sunken_segmented_tab(
+                                                    SharedString::from(format!(
+                                                        "spice-video-codec-{idx}"
+                                                    )),
+                                                    label.to_string(),
+                                                    spice.video_codec == choice,
+                                                )
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        this.update_connection_form_state(
+                                                            cx,
+                                                            |state| {
+                                                                if let Some(f) = state.form.as_mut()
+                                                                {
+                                                                    f.remote_desktop_session_options
+                                                                        .spice
+                                                                        .video_codec = choice;
+                                                                }
+                                                            },
+                                                        );
+                                                        cx.notify();
+                                                    }),
+                                                )
+                                            },
+                                        ),
+                                    ),
+                                ))
+                                .child(self.render_connection_switch_row(
+                                    "spice-usb-redirection",
+                                    self.i18n.t("modals.new_connection.spice_usb_redirection"),
+                                    spice.usb_redirection,
+                                    false,
+                                    |f| {
+                                        f.remote_desktop_session_options.spice.usb_redirection ^=
+                                            true
+                                    },
+                                    cx,
+                                ))
+                                .child(self.render_connection_switch_row(
+                                    "spice-smartcard",
+                                    self.i18n.t("modals.new_connection.spice_smartcard"),
+                                    spice.smartcard,
+                                    false,
+                                    |f| f.remote_desktop_session_options.spice.smartcard ^= true,
+                                    cx,
+                                ))
+                                .child(self.render_connection_switch_row(
+                                    "spice-disable-wallpaper",
+                                    self.i18n.t("modals.new_connection.spice_disable_wallpaper"),
+                                    spice.disable_wallpaper,
+                                    false,
+                                    |f| {
+                                        f.remote_desktop_session_options.spice.disable_wallpaper ^=
+                                            true
+                                    },
+                                    cx,
+                                ))
+                                .child(
+                                    self.render_connection_switch_row(
+                                        "spice-disable-font-smooth",
+                                        self.i18n
+                                            .t("modals.new_connection.spice_disable_font_smooth"),
+                                        spice.disable_font_smooth,
+                                        false,
+                                        |f| {
+                                            f.remote_desktop_session_options
+                                                .spice
+                                                .disable_font_smooth ^= true
+                                        },
+                                        cx,
+                                    ),
+                                )
+                                .child(self.render_connection_switch_row(
+                                    "spice-disable-animation",
+                                    self.i18n.t("modals.new_connection.spice_disable_animation"),
+                                    spice.disable_animation,
+                                    false,
+                                    |f| {
+                                        f.remote_desktop_session_options.spice.disable_animation ^=
+                                            true
+                                    },
+                                    cx,
+                                )),
+                        )
                 },
             )
             .into_any_element()
@@ -5286,39 +5918,35 @@ impl ConnectionFormView {
                 ))
             })
             .into_any_element();
+        let name_field = self.render_connection_field(
+            self.i18n.t("modals.new_connection.container_profile_name"),
+            &profile_name,
+            self.i18n
+                .t("modals.new_connection.container_profile_name_placeholder"),
+            NewConnectionField::SerialProfileName,
+            false,
+            cx,
+        );
+        let group_field =
+            self.render_connection_group_select(self.i18n.t("ssh.form.group"), &group, cx);
         // Name and group reuse the BLE profile row: one flex row with a
-        // flex-1 name input and a fixed-width group select, so every
-        // profile-backed transport presents identity metadata identically.
-        let basic = div()
-            .flex()
-            .flex_col()
-            .gap(px(self.tokens.metrics.modal_section_gap))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(12.0))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            self.render_connection_field(
-                                self.i18n.t("modals.new_connection.container_profile_name"),
-                                &profile_name,
-                                self.i18n
-                                    .t("modals.new_connection.container_profile_name_placeholder"),
-                                NewConnectionField::SerialProfileName,
-                                false,
-                                cx,
-                            ),
-                        ),
-                    )
-                    .child(div().w(px(196.0)).flex_none().child(
-                        self.render_connection_group_select(
-                            self.i18n.t("ssh.form.group"),
-                            &group,
-                            cx,
-                        ),
-                    )),
-            );
+        // flex-1 name input and a fixed-width group select on wide layouts,
+        // stacking cleanly on narrow panes.
+        let basic = if layout.narrow_content {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(name_field)
+                .child(group_field)
+        } else {
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(12.0))
+                .child(div().flex_1().min_w_0().child(name_field))
+                .child(div().w(px(196.0)).flex_none().child(group_field))
+        };
         use crate::form_state::ConnectionFormDrawer;
         match active_drawer {
             Some(ConnectionFormDrawer::Terminal) => div()
@@ -5333,7 +5961,7 @@ impl ConnectionFormView {
                 .flex_col()
                 .gap(px(self.tokens.metrics.modal_section_gap))
                 .child(self.render_connection_appearance_options(cx))
-                .child(div().h(px(1.0)).bg(rgb(self.tokens.ui.border)))
+                .child(self.form_hairline())
                 .child(self.render_connection_notes_fields(&notes, cx))
                 .into_any_element(),
             _ => div()
@@ -5341,7 +5969,7 @@ impl ConnectionFormView {
                 .flex_col()
                 .gap(px(self.tokens.metrics.modal_section_gap))
                 .child(basic)
-                .child(div().h(px(1.0)).bg(rgb(self.tokens.ui.border)))
+                .child(self.form_hairline())
                 .child(parameters)
                 .into_any_element(),
         }
@@ -5466,6 +6094,57 @@ impl ConnectionFormView {
                 ));
             }
         }
+        let details_content: AnyElement = if !rows.is_empty() {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(self.tokens.spacing.one + 1.0))
+                .children(rows.into_iter().map(|(label, value)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(self.tokens.spacing.two))
+                        .child(
+                            div()
+                                .w(px(88.0))
+                                .flex_none()
+                                .truncate()
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_color(rgb(self.tokens.ui.text_muted))
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .font_family(SharedString::from(self.tokens.metrics.font_family))
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_color(rgb(self.tokens.ui.text))
+                                .child(value),
+                        )
+                }))
+                .into_any_element()
+        } else if loading {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(self.tokens.spacing.two))
+                .child(self.render_loading_icon(
+                    "container-details-loading",
+                    13.0,
+                    rgb(self.tokens.ui.text_muted),
+                ))
+                .child(
+                    self.render_connection_hint(
+                        self.i18n
+                            .t("modals.new_connection.container_details_loading"),
+                    ),
+                )
+                .into_any_element()
+        } else {
+            self.render_connection_hint(self.i18n.t("modals.new_connection.container_details_none"))
+        };
         div()
             .flex()
             .flex_col()
@@ -5477,47 +6156,19 @@ impl ConnectionFormView {
                     .text_color(rgb(self.tokens.ui.text))
                     .child(self.i18n.t("modals.new_connection.container_details_title")),
             )
-            // Existing rows stay visible during a refresh; the loading hint
-            // only fills the section while there is nothing to keep stable.
-            .child(if !rows.is_empty() {
+            // Existing rows stay visible during a refresh; the subtle surface
+            // frames technical inspection metadata consistently across states.
+            .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(self.tokens.spacing.one))
-                    .children(rows.into_iter().map(|(label, value)| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(self.tokens.spacing.two))
-                            .text_size(px(self.tokens.metrics.ui_text_sm))
-                            .child(
-                                div()
-                                    .w(px(72.0))
-                                    .flex_none()
-                                    .truncate()
-                                    .text_color(rgb(self.tokens.ui.text_muted))
-                                    .child(label),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .truncate()
-                                    .text_color(rgb(self.tokens.ui.text))
-                                    .child(value),
-                            )
-                    }))
-                    .into_any_element()
-            } else if loading {
-                self.render_connection_hint(
-                    self.i18n
-                        .t("modals.new_connection.container_details_loading"),
-                )
-            } else {
-                self.render_connection_hint(
-                    self.i18n.t("modals.new_connection.container_details_none"),
-                )
-            })
+                    .w_full()
+                    .rounded(px(self.tokens.radii.md))
+                    .border_1()
+                    .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
+                    .bg(rgb(self.tokens.ui.bg_sunken))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .child(details_content),
+            )
             .into_any_element()
     }
 
@@ -5732,79 +6383,138 @@ impl ConnectionFormView {
             // selected-row highlight address the full list.
             .filter(|(_, entry)| !running_only || entry.state.eq_ignore_ascii_case("running"))
             .collect();
-        // Kube listings carry a namespace per pod; docker entries never do.
-        // The flag is per table so docker and kube columns stay aligned.
-        let show_namespace = containers.iter().any(|entry| entry.namespace.is_some());
-        // The window text system measures shaped text so the cell tooltips
-        // only attach to values wider than their real column widths below.
+        // Kube listings carry a namespace per pod; also pin the namespace column
+        // while a kube engine is active so the header never shifts on load.
+        let show_namespace =
+            engine_is_kube || containers.iter().any(|entry| entry.namespace.is_some());
         let text_system = window.text_system();
-        // Cells are plain divs without weight or family overrides, so the
-        // painted glyphs come from the app UI font at regular weight; the
-        // measurement must match that instead of the ambient style stack.
-        let base_font = gpui::Font {
-            weight: gpui::FontWeight::NORMAL,
-            ..gpui::font(oxideterm_gpui_ui::tauri_ui_font_family(
-                &self.environment.ui_font,
-            ))
-        };
-        let fits = |text: &str, size: f32, available: Option<f32>| {
+        let ui_font_family = oxideterm_gpui_ui::tauri_ui_font_family(&self.environment.ui_font);
+        let mono_font_family = SharedString::from(self.tokens.metrics.font_family);
+        let fits = |text: &str, size: f32, bold: bool, mono: bool, available: Option<f32>| {
             available.is_none_or(|available| {
-                oxideterm_gpui_ui::shaped_text_width(text, base_font.clone(), size, text_system)
-                    <= available
+                let font = gpui::Font {
+                    weight: if bold {
+                        gpui::FontWeight::MEDIUM
+                    } else {
+                        gpui::FontWeight::NORMAL
+                    },
+                    ..gpui::font(if mono {
+                        mono_font_family.clone()
+                    } else {
+                        ui_font_family.clone()
+                    })
+                };
+                oxideterm_gpui_ui::shaped_text_width(text, font, size, text_system) <= available
             })
         };
-        // Derive each column's content width from the probe-reported
-        // border-box table width: 1px border per side, then the select option
-        // chrome's horizontal padding (padding-x left + inset right), then the
-        // inner row's own right inset padding. Only what remains is the box
-        // the relative tracks resolve against, and the flex image column
-        // absorbs the rest after the gaps. The tracks come from the shared
-        // module constants and the paddings must match the
-        // `select_option_element` chrome.
+        let colors = oxideterm_gpui_ui::TauriTableColors {
+            header_border: rgb(self.tokens.ui.border),
+            header_bg: rgb(self.tokens.ui.bg_sunken),
+            row_border: rgb(self.tokens.ui.border),
+            row_hover_bg: rgb(self.tokens.ui.bg_hover),
+            row_selected_bg: rgb(self.tokens.ui.bg_active),
+        };
+        let table_metrics = oxideterm_gpui_ui::TauriTableMetrics::from_tokens(&self.tokens);
         let (name_track, namespace_track, state_track, gaps) = if show_namespace {
             (
                 CONTAINER_NAME_TRACK_KUBE,
                 CONTAINER_NAMESPACE_TRACK,
                 CONTAINER_STATE_TRACK_KUBE,
-                3.0,
+                4.0,
             )
         } else {
             (
                 CONTAINER_NAME_TRACK_DOCKER,
                 0.0,
                 CONTAINER_STATE_TRACK_DOCKER,
-                2.0,
+                3.0,
             )
         };
+        // Both header and rows share `tauri_table_header`/`tauri_table_row`
+        // padding (`padding_x`) inside the 1px-bordered frame; `relative(...)`
+        // tracks resolve against that inner row width.
         let row_content = self
             .connection_form_state(cx)
             .container_table_width
-            .map(|width| {
-                width
-                    - 2.0
-                    - self.tokens.metrics.ui_menu_item_padding_x
-                    - 2.0 * self.tokens.metrics.ui_menu_inset_padding_left
-            });
+            .map(|width| (width - 2.0 - 2.0 * table_metrics.padding_x).max(0.0));
         let metrics = ContainerCellMetrics {
             name: row_content.map(|content| content * name_track),
             image: row_content.map(|content| {
-                content * (1.0 - name_track - namespace_track - state_track)
-                    - gaps * self.tokens.spacing.two
+                (content * (1.0 - name_track - namespace_track - state_track)
+                    - CONTAINER_CHECK_SLOT_WIDTH
+                    - gaps * self.tokens.spacing.two)
+                    .max(0.0)
             }),
             namespace: row_content.map(|content| content * namespace_track),
-            state: row_content.map(|content| content * state_track),
-            // The select option chrome sets ui_text_sm for every row, so the
-            // name cell paints at that size, not the window base size.
+            state: row_content.map(|content| {
+                (content * state_track - container_state_dot_overhead(&self.tokens)).max(0.0)
+            }),
             base_size: self.tokens.metrics.ui_text_sm,
             small_size: self.tokens.metrics.ui_text_xs,
         };
+        let mut header = oxideterm_gpui_ui::tauri_table_header(&self.tokens, colors, table_metrics)
+            .gap(px(self.tokens.spacing.two))
+            .child(
+                div()
+                    .w(gpui::relative(name_track))
+                    .flex_none()
+                    .truncate()
+                    .child(self.i18n.t("modals.new_connection.container_column_name")),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .child(self.i18n.t("modals.new_connection.container_column_image")),
+            );
+        if show_namespace {
+            header = header.child(
+                div()
+                    .w(gpui::relative(CONTAINER_NAMESPACE_TRACK))
+                    .flex_none()
+                    .truncate()
+                    .child(
+                        self.i18n
+                            .t("modals.new_connection.container_column_namespace"),
+                    ),
+            );
+        }
+        let header = header
+            .child(
+                div()
+                    .w(gpui::relative(state_track))
+                    .flex_none()
+                    .truncate()
+                    .child(self.i18n.t("modals.new_connection.container_column_state")),
+            )
+            .child(oxideterm_gpui_ui::tauri_table_spacer_cell(
+                CONTAINER_CHECK_SLOT_WIDTH,
+            ));
+        // Keep the five-row body height fixed across loading, empty, and
+        // populated states so toggles and engine switches never jump the form.
+        let table_body_height = self.tokens.metrics.ui_control_height * 5.0;
         let body: AnyElement = if visible.is_empty() {
-            self.render_connection_hint(if loading {
+            let empty_icon = if loading || discovery_pending {
+                self.render_loading_icon(
+                    "container-table-loading",
+                    14.0,
+                    rgb(self.tokens.ui.text_muted),
+                )
+            } else {
+                Self::render_lucide_icon(
+                    if running_only {
+                        LucideIcon::ListFilter
+                    } else {
+                        LucideIcon::Package
+                    },
+                    16.0,
+                    rgb(self.tokens.ui.text_muted),
+                )
+            };
+            let empty_label = if loading {
                 self.i18n.t("modals.new_connection.container_loading_list")
             } else if discovery_pending {
-                // No engine has been found yet, so the empty list says
-                // nothing about the environment; mirror the engine field
-                // instead of claiming there are no containers.
                 self.i18n
                     .t("modals.new_connection.container_loading_engines")
             } else if running_only {
@@ -5812,78 +6522,96 @@ impl ConnectionFormView {
                     .t("modals.new_connection.container_no_running_containers")
             } else {
                 self.i18n.t("modals.new_connection.container_no_containers")
-            })
+            };
+            div()
+                .w_full()
+                .h(px(table_body_height))
+                .bg(rgb(self.tokens.ui.bg_panel))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(self.tokens.spacing.two))
+                .px(px(self.tokens.spacing.three))
+                .child(empty_icon)
+                .child(self.render_connection_hint(empty_label))
+                .into_any_element()
         } else {
-            // The probe reports the frame's laid-out width every frame so the
-            // overflow predicates above stay exact after resizes, at the cost
-            // of a one-frame delay.
-            let workspace = cx.entity();
-            oxideterm_gpui_ui::BoundsProbe::new(
-                div()
-                    .id("container-select-table")
-                    .rounded(px(self.tokens.radii.md))
-                    .border_1()
-                    .border_color(rgb(self.tokens.ui.border))
-                    .overflow_hidden()
-                    .overflow_y_scroll()
-                    // Keep wheel input local to the table; without this the
-                    // scrollable form canvas behind it scrolls in lockstep.
-                    .on_scroll(|_, _, cx| cx.stop_propagation())
-                    // Five visible rows keep the table height stable while the
-                    // scrollbar absorbs longer lists.
-                    .max_h(px(self.tokens.metrics.ui_control_height * 5.0))
-                    .children(visible.into_iter().map(|(index, entry)| {
-                        let selected = Some(index) == selected_index;
-                        let running = entry.state.eq_ignore_ascii_case("running");
-                        // The row id scopes the per-cell ids below so the
-                        // stateful cells stay unique across sibling rows.
-                        select_option_element(
-                            &self.tokens,
-                            container_table_row(
-                                &self.tokens,
-                                entry,
-                                running,
-                                show_namespace,
-                                &metrics,
-                                &fits,
-                            ),
-                            selected,
-                        )
-                        .id(("container-row", index))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _event, _window, cx| {
-                                this.set_new_connection_container(index, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                    })),
-                move |bounds, _window, cx| {
-                    let width = f32::from(bounds.size.width);
-                    // The probe fires every frame; only real geometry changes
-                    // may notify, or rendering would loop.
-                    let _ = workspace.update(cx, |this, cx| {
-                        let changed = {
-                            let FormOwner::Desktop(flow) = &this.flow else {
-                                return;
-                            };
-                            flow.update(cx, |flow, _flow_cx| {
-                                if flow.form.container_table_width != Some(width) {
-                                    flow.form.container_table_width = Some(width);
-                                    true
-                                } else {
-                                    false
-                                }
-                            })
-                        };
-                        if changed {
-                            cx.notify();
-                        }
-                    });
-                },
-            )
-            .into_any_element()
+            div()
+                .id("container-select-table")
+                .w_full()
+                .h(px(table_body_height))
+                .bg(rgb(self.tokens.ui.bg_panel))
+                .overflow_y_scroll()
+                // Keep wheel input local to the table; without this the
+                // scrollable form canvas behind it scrolls in lockstep.
+                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .children(visible.into_iter().map(|(index, entry)| {
+                    let selected = Some(index) == selected_index;
+                    let running = entry.state.eq_ignore_ascii_case("running");
+                    container_table_row(
+                        &self.tokens,
+                        colors,
+                        table_metrics,
+                        entry,
+                        selected,
+                        running,
+                        show_namespace,
+                        &metrics,
+                        &fits,
+                    )
+                    .id(("container-row", index))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.set_new_connection_container(index, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                }))
+                .into_any_element()
         };
+        // Wrap the persistent table card in BoundsProbe across every state so
+        // `container_table_width` stays warm across loading/filter transitions.
+        let workspace = cx.entity();
+        let table = oxideterm_gpui_ui::BoundsProbe::new(
+            div()
+                .id("container-select-table-frame")
+                .w_full()
+                .flex()
+                .flex_col()
+                .rounded(px(self.tokens.radii.md))
+                .border_1()
+                .border_color(rgb(self.tokens.ui.border))
+                .bg(rgb(self.tokens.ui.bg_sunken))
+                .overflow_hidden()
+                .child(header)
+                .child(body),
+            move |bounds, _window, cx| {
+                let width = f32::from(bounds.size.width);
+                // The probe fires every frame; only real geometry changes
+                // may notify, or rendering would loop.
+                let _ = workspace.update(cx, |this, cx| {
+                    let changed = {
+                        let FormOwner::Desktop(flow) = &this.flow else {
+                            return;
+                        };
+                        flow.update(cx, |flow, _flow_cx| {
+                            if flow.form.container_table_width != Some(width) {
+                                flow.form.container_table_width = Some(width);
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                    };
+                    if changed {
+                        cx.notify();
+                    }
+                });
+            },
+        )
+        .into_any_element();
         div()
             .flex()
             .flex_col()
@@ -5936,7 +6664,7 @@ impl ConnectionFormView {
                             )),
                     ),
             )
-            .child(body)
+            .child(table)
             .into_any_element()
     }
 

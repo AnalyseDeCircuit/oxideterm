@@ -12,30 +12,32 @@
 use crate::container::engine::ContainerEngine;
 use crate::container::instance::ContainerInstance;
 
-pub fn snapshot_command(os_type: &str, instance: &ContainerInstance) -> String {
-    match os_type {
+pub fn snapshot_command(os_type: &str, instance: &ContainerInstance) -> Result<String, String> {
+    let prefix = instance.cli_prefix()?;
+    let posix = posix_snapshot(instance, &prefix);
+    Ok(match os_type {
         "Windows" | "windows" => crate::container::windows::posix_via_bash(
-            &posix_snapshot(instance),
+            &posix,
             "CONTAINER",
             "Git Bash (bash.exe) not found",
         ),
-        _ => crate::shell::posix_shell_command(&posix_snapshot(instance)),
-    }
+        _ => crate::shell::posix_shell_command(&posix),
+    })
 }
 
-/// Records stay one-per-line on every engine: Docker/`wslc` use `--format
-/// json`, Podman uses a compact Go template. Arrays are also accepted by the
+/// Records stay one-per-line on every engine: Docker and `nerdctl` project
+/// `{{json .}}`, Podman appends explicit columns to the same projection, and
+/// `wslc` accepts only the `json` keyword. Arrays are also accepted by the
 /// reader, but they are never the projection here because their pretty-printed
 /// lines cannot be capped without cutting a record.
-fn posix_snapshot(instance: &ContainerInstance) -> String {
+fn posix_snapshot(instance: &ContainerInstance, prefix: &str) -> String {
     let program = instance.engine.program();
-    let prefix = instance.cli_prefix();
     let pods = instance.engine.supports_pods();
     let mut script = String::new();
     script.push_str("echo '===CONTAINER==='; ");
-    // Podman's template form prints one compact object per line (status, ports
-    // and age projected alongside), so line caps keep whole records. Docker and
-    // `wslc` do the same through `--format json`.
+    // One compact object per line keeps the 500-row cap from cutting a record;
+    // Podman adds status, ports and the running age because its `{{json .}}`
+    // leaves them empty.
     script.push_str(&format!(
         "if command -v {program} >/dev/null 2>&1; then \
          oxide_ctr=$({prefix} ps -a --no-trunc {} 2>/dev/null); oxide_ctr_rc=$?; \
@@ -47,12 +49,12 @@ fn posix_snapshot(instance: &ContainerInstance) -> String {
         // Docker's `ps` context has no host PID; one batched `inspect` maps the
         // listed ids. It is best effort: a CLI without `inspect --format`
         // leaves the rows without a PID instead of failing the whole snapshot.
-        script.push_str(&pid_section(&prefix));
+        script.push_str(&pid_section(prefix));
     }
     // Every list reports its own exit code, so a failed inventory is surfaced
     // as an error instead of being piped through `awk` as an empty one.
     script.push_str(&list_section(
-        &prefix,
+        prefix,
         "images",
         list_projection(instance),
         300,
@@ -60,7 +62,7 @@ fn posix_snapshot(instance: &ContainerInstance) -> String {
         "images",
     ));
     script.push_str(&list_section(
-        &prefix,
+        prefix,
         "volume ls",
         list_projection(instance),
         300,
@@ -68,7 +70,7 @@ fn posix_snapshot(instance: &ContainerInstance) -> String {
         "volumes",
     ));
     script.push_str(&list_section(
-        &prefix,
+        prefix,
         "network ls",
         list_projection(instance),
         300,
@@ -77,7 +79,7 @@ fn posix_snapshot(instance: &ContainerInstance) -> String {
     ));
     if pods {
         script.push_str(&list_section(
-            &prefix,
+            prefix,
             "pod ps",
             pod_format(),
             200,
@@ -117,15 +119,17 @@ fn list_section(
 }
 
 /// Podman projects empty `Status`/`Ports` through `{{json .}}`, so the extra
-/// columns supply them. Docker keeps the explicit template because the `json`
-/// format keyword only exists in CLI 23.0+, while `{{json .}}` works back to
-/// 19.03; `wslc` is the opposite and rejects a template.
+/// columns supply them. Docker and `nerdctl` keep the explicit template because
+/// the `json` format keyword only exists in CLI 23.0+, while `{{json .}}` works
+/// back to 19.03; `wslc` is the opposite and rejects a template. `nerdctl`'s
+/// `ps` context has no `State`/`RunningFor`, so its state is derived from the
+/// status line and the creation column stays unused.
 fn row_format(instance: &ContainerInstance) -> &'static str {
     match instance.engine {
         ContainerEngine::Podman => {
             "--format '{{json .}}\\t{{.Status}}\\t{{.Ports}}\\t{{.RunningFor}}\\t{{.Pid}}'"
         }
-        ContainerEngine::Docker => "--format '{{json .}}'",
+        ContainerEngine::Docker | ContainerEngine::Nerdctl => "--format '{{json .}}'",
         ContainerEngine::Wslc => "--format json",
     }
 }
@@ -134,7 +138,9 @@ fn row_format(instance: &ContainerInstance) -> &'static str {
 /// back to Docker 19.03, while `wslc` is the opposite and rejects a template.
 fn list_projection(instance: &ContainerInstance) -> &'static str {
     match instance.engine {
-        ContainerEngine::Podman | ContainerEngine::Docker => "--format '{{json .}}'",
+        ContainerEngine::Podman | ContainerEngine::Docker | ContainerEngine::Nerdctl => {
+            "--format '{{json .}}'"
+        }
         ContainerEngine::Wslc => "--format json",
     }
 }
@@ -165,22 +171,28 @@ mod tests {
 
     #[test]
     fn docker_snapshots_carry_a_batched_host_pid_map() {
-        let script = crate::shell::decoded_posix_script(&snapshot_command(
-            "Linux",
-            &instance(ContainerEngine::Docker, ContainerTransport::Cli),
-        ));
+        let script = crate::shell::decoded_posix_script(
+            &snapshot_command(
+                "Linux",
+                &instance(ContainerEngine::Docker, ContainerTransport::Cli),
+            )
+            .unwrap(),
+        );
         assert!(script.contains("inspect --format '{{.Id}} {{.State.Pid}}'"));
         assert!(script.contains("PID\\t"));
         // Podman reads the pid from the ps template instead of inspecting.
-        let podman = crate::shell::decoded_posix_script(&snapshot_command(
-            "Linux",
-            &instance(
-                ContainerEngine::Podman,
-                ContainerTransport::Socket {
-                    endpoint: "unix:///run/user/1000/podman/podman.sock".into(),
-                },
-            ),
-        ));
+        let podman = crate::shell::decoded_posix_script(
+            &snapshot_command(
+                "Linux",
+                &instance(
+                    ContainerEngine::Podman,
+                    ContainerTransport::Socket {
+                        endpoint: "unix:///run/user/1000/podman/podman.sock".into(),
+                    },
+                ),
+            )
+            .unwrap(),
+        );
         assert!(podman.contains("\\t{{.Pid}}'"));
         assert!(!podman.contains("inspect --format"));
     }
@@ -190,7 +202,8 @@ mod tests {
         let script = snapshot_command(
             "Linux",
             &instance(ContainerEngine::Docker, ContainerTransport::Cli),
-        );
+        )
+        .unwrap();
         for name in ["images", "volumes", "networks"] {
             assert!(
                 script.contains(&format!("SECERR\\t{name}\\t%s")),
@@ -213,22 +226,26 @@ mod tests {
         let script = snapshot_command(
             "Linux",
             &instance(ContainerEngine::Podman, ContainerTransport::Cli),
-        );
+        )
+        .unwrap();
         assert!(script.contains("SECERR\\tpods\\t%s"));
         assert!(script.contains("oxide_pod_rc=$?"));
     }
 
     #[test]
     fn docker_snapshot_uses_the_json_projection_and_socket_endpoint() {
-        let script = crate::shell::decoded_posix_script(&snapshot_command(
-            "Linux",
-            &instance(
-                ContainerEngine::Docker,
-                ContainerTransport::Socket {
-                    endpoint: "unix:///var/run/docker.sock".into(),
-                },
-            ),
-        ));
+        let script = crate::shell::decoded_posix_script(
+            &snapshot_command(
+                "Linux",
+                &instance(
+                    ContainerEngine::Docker,
+                    ContainerTransport::Socket {
+                        endpoint: "unix:///var/run/docker.sock".into(),
+                    },
+                ),
+            )
+            .unwrap(),
+        );
         // Docker keeps the explicit template: the `json` keyword needs CLI 23.0.
         assert!(script.contains(
             "docker -H 'unix:///var/run/docker.sock' ps -a --no-trunc --format '{{json .}}'"
@@ -243,15 +260,18 @@ mod tests {
 
     #[test]
     fn podman_snapshot_uses_compact_rows_and_pods() {
-        let script = crate::shell::decoded_posix_script(&snapshot_command(
-            "Linux",
-            &instance(
-                ContainerEngine::Podman,
-                ContainerTransport::Socket {
-                    endpoint: "unix:///run/user/1000/podman/podman.sock".into(),
-                },
-            ),
-        ));
+        let script = crate::shell::decoded_posix_script(
+            &snapshot_command(
+                "Linux",
+                &instance(
+                    ContainerEngine::Podman,
+                    ContainerTransport::Socket {
+                        endpoint: "unix:///run/user/1000/podman/podman.sock".into(),
+                    },
+                ),
+            )
+            .unwrap(),
+        );
         assert!(script.contains(
             "podman --url 'unix:///run/user/1000/podman/podman.sock' ps -a --no-trunc --format '{{json .}}\\t{{.Status}}\\t{{.Ports}}\\t{{.RunningFor}}\\t{{.Pid}}'"
         ));
@@ -259,11 +279,31 @@ mod tests {
     }
 
     #[test]
+    fn nerdctl_snapshot_reuses_docker_projections_without_pods() {
+        let script = crate::shell::decoded_posix_script(
+            &snapshot_command(
+                "Linux",
+                &instance(ContainerEngine::Nerdctl, ContainerTransport::Cli),
+            )
+            .unwrap(),
+        );
+        assert!(script.contains("nerdctl ps -a --no-trunc --format '{{json .}}'"));
+        assert!(script.contains("nerdctl images --format '{{json .}}'"));
+        assert!(script.contains("nerdctl volume ls --format '{{json .}}'"));
+        assert!(script.contains("nerdctl network ls --format '{{json .}}'"));
+        // containerd has no pod inventory, and its `ps` context carries no host
+        // PID, so the docker-style batched inspect has to fill that column.
+        assert!(!script.contains("pod ps"));
+        assert!(script.contains("nerdctl inspect --format '{{.Id}} {{.State.Pid}}'"));
+    }
+
+    #[test]
     fn cli_transport_has_no_connection_flag() {
         let script = snapshot_command(
             "Linux",
             &instance(ContainerEngine::Podman, ContainerTransport::Cli),
-        );
+        )
+        .unwrap();
         assert!(script.contains("oxide_ctr=$(podman ps -a"));
         assert!(!script.contains("--url"));
     }
@@ -278,7 +318,8 @@ mod tests {
                     endpoint: "npipe:////./pipe/docker_engine".into(),
                 },
             ),
-        );
+        )
+        .unwrap();
         assert!(script.contains("FromBase64String("));
         assert!(script.contains("& $oxideBash $oxidePath.Replace"));
         assert!(script.contains("Git Bash"));
@@ -286,7 +327,8 @@ mod tests {
         let wslc = snapshot_command(
             "Windows",
             &instance(ContainerEngine::Wslc, ContainerTransport::Cli),
-        );
+        )
+        .unwrap();
         assert!(wslc.contains("FromBase64String("));
     }
 }

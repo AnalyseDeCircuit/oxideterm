@@ -305,18 +305,7 @@ impl ConnectionFormView {
         }
         let remote_desktop_protocol =
             if !prompt_mode && !duplicate_mode && !edit_properties_mode && !drill_down_mode {
-                match form.transport {
-                    NewConnectionTransport::Rdp => {
-                        Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp)
-                    }
-                    NewConnectionTransport::Vnc => {
-                        Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc)
-                    }
-                    NewConnectionTransport::Spice => {
-                        Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Spice)
-                    }
-                    _ => None,
-                }
+                crate::form_state::remote_desktop_protocol_for_transport(form.transport)
             } else {
                 None
             };
@@ -415,6 +404,10 @@ impl ConnectionFormView {
             == Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc)
         {
             self.i18n.t("modals.new_connection.vnc_description")
+        } else if remote_desktop_protocol
+            == Some(oxideterm_remote_desktop::RemoteDesktopProtocol::Spice)
+        {
+            self.i18n.t("modals.new_connection.spice_description")
         } else if wsl_graphics_mode {
             self.i18n
                 .t("modals.new_connection.wsl_graphics_description")

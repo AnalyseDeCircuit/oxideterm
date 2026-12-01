@@ -1,11 +1,11 @@
 use super::geometry::*;
 use gpui::{
-    AnyElement, App, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    Point, Rgba, ScrollEvent, Window, div, prelude::*, px, rgb, rgba, svg,
+    AnimationExt, AnyElement, App, Context, CursorStyle, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, Rgba, ScrollEvent, Window, div, prelude::*, px, rgb, rgba, svg,
 };
 use oxideterm_gpui_ui::{
-    button::{IconButtonOptions, icon_button},
     icons::LucideIcon,
+    motion::{MotionDuration, MotionPhase, lerp, phase_spring},
 };
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::TabId;
@@ -17,7 +17,6 @@ pub enum ShellTabRequest {
     Reorder(TabId, usize),
     NewTab,
     ContextMenu(TabId, Point<Pixels>),
-    DoubleClick(TabId),
     Detach(TabDragState),
     ShowTitle(TabId, String, Point<Pixels>),
     HideTitle(TabId),
@@ -64,7 +63,6 @@ pub struct TabStripFrame {
     pub filler: Option<AnyElement>,
     pub quick_actions: Option<AnyElement>,
     pub quick_actions_width: f32,
-    pub new_tab_label: Option<String>,
 }
 type FrameSource = dyn Fn(&TabStripState, &Window, &mut App) -> Option<TabStripFrame>;
 type Dispatch = dyn Fn(ShellTabRequest, &mut Window, &mut App);
@@ -278,13 +276,19 @@ impl MeasuredTabStrip {
             return div().into_any_element();
         };
         let scrollbar_dragging = self.scrollbar_grab.is_some();
-        let thumb_color = if scrollbar_dragging {
+        let emphasized = scrollbar_dragging || self.scrollbar_hovered;
+        let idle_color = rgba((tokens.ui.text_muted << 8) | TABBAR_SCROLLBAR_ALPHA);
+        let active_color = if scrollbar_dragging {
             rgb(tokens.ui.accent)
-        } else if self.scrollbar_hovered {
-            rgba((tokens.ui.accent << 8) | TABBAR_SCROLLBAR_HOVER_ALPHA)
         } else {
-            rgba((tokens.ui.text_muted << 8) | TABBAR_SCROLLBAR_ALPHA)
+            rgba((tokens.ui.accent << 8) | TABBAR_SCROLLBAR_HOVER_ALPHA)
         };
+        let phase = if emphasized {
+            MotionPhase::Enter
+        } else {
+            MotionPhase::Exit
+        };
+        let target = if emphasized { 1.0 } else { 0.0 };
 
         // The visible thumb stays subtle, while the transparent hit target remains easy to drag.
         div()
@@ -331,13 +335,37 @@ impl MeasuredTabStrip {
                     .w(px(geometry.thumb_width))
                     .h(px(TABBAR_SCROLLBAR_HEIGHT))
                     .rounded(px(TABBAR_SCROLLBAR_RADIUS))
-                    .bg(thumb_color),
+                    .with_spring(
+                        "workspace-tabbar-scrollbar-emphasis",
+                        phase_spring(tokens, MotionDuration::Micro, phase, target),
+                        move |thumb, progress| {
+                            let mix = progress.clamp(0.0, 1.0);
+                            thumb.bg(Rgba {
+                                r: lerp(idle_color.r, active_color.r, mix),
+                                g: lerp(idle_color.g, active_color.g, mix),
+                                b: lerp(idle_color.b, active_color.b, mix),
+                                a: lerp(idle_color.a, active_color.a, mix),
+                            })
+                        },
+                    ),
             )
             .into_any_element()
     }
 
     pub fn begin_exit(&mut self, mut visual: ExitingTabVisual, cx: &mut Context<Self>) {
         let id = visual.tab_id;
+        if self.state.pending_close_anchor_tab.take() == Some(id)
+            && let Some(layout) = &self.painted_layout
+        {
+            let successor = layout
+                .items
+                .iter()
+                .skip_while(|item| !(item.kind == TabStripItemKind::Live && item.tab_id == id))
+                .skip(1)
+                .find(|item| item.kind == TabStripItemKind::Live)
+                .map(|item| item.tab_id);
+            self.state.close_button_width_anchor = successor.map(|next_id| (next_id, visual.width));
+        }
         let timer = cx.background_executor().timer(visual.duration);
         visual.started_at = cx.background_executor().now();
         self.state.exiting_tabs.push(visual);
@@ -409,6 +437,16 @@ impl Render for MeasuredTabStrip {
             .pl(px(tokens.metrics.tabbar_leading_offset))
             .overflow_hidden()
             .track_scroll(&self.state.scroll_handle)
+            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                if !*hovered
+                    && (this.state.close_button_width_anchor.is_some()
+                        || this.state.pending_close_anchor_tab.is_some())
+                {
+                    this.state.close_button_width_anchor = None;
+                    this.state.pending_close_anchor_tab = None;
+                    cx.notify();
+                }
+            }))
             .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| {
                 let max = (this.content_width
                     - f32::from(this.state.scroll_handle.bounds().size.width))
@@ -496,6 +534,7 @@ impl Render for MeasuredTabStrip {
             let title_leave = self.dispatch.clone();
             let close_button = self.dispatch.clone();
             let strip = cx.weak_entity();
+            let select_strip = strip.clone();
             let drag_layout = layout.clone();
             let tooltip = tab_text.clone();
             let detachable = frame.supports_detach && visual.detachable;
@@ -532,8 +571,9 @@ impl Render for MeasuredTabStrip {
                     1.0
                 })
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    if visual.draggable && event.click_count == 1 {
-                        let _ = strip.update(cx, |strip, cx| {
+                    let _ = select_strip.update(cx, |strip, cx| {
+                        strip.state.pending_close_anchor_tab = None;
+                        if visual.draggable && event.click_count == 1 {
                             cx.notify();
                             strip.state.start_drag(
                                 tab_id,
@@ -543,12 +583,9 @@ impl Render for MeasuredTabStrip {
                                 &drag_layout,
                                 detachable,
                             )
-                        });
-                    }
+                        }
+                    });
                     select(ShellTabRequest::Select(tab_id), window, cx);
-                    if event.click_count == 2 {
-                        select(ShellTabRequest::DoubleClick(tab_id), window, cx)
-                    }
                     cx.stop_propagation()
                 })
                 .on_mouse_down(MouseButton::Right, move |event, window, cx| {
@@ -648,16 +685,22 @@ impl Render for MeasuredTabStrip {
                                 tokens.metrics.tab_close_icon_size,
                                 rgb(theme.text_muted),
                             ))
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                close_button(
-                                    ShellTabRequest::CloseTab {
-                                        tab: tab_id,
-                                        select_first: true,
-                                    },
-                                    window,
-                                    cx,
-                                );
-                                cx.stop_propagation()
+                            .on_mouse_down(MouseButton::Left, {
+                                let strip = strip.clone();
+                                move |_, window, cx| {
+                                    let _ = strip.update(cx, |strip, _| {
+                                        strip.state.pending_close_anchor_tab = Some(tab_id);
+                                    });
+                                    close_button(
+                                        ShellTabRequest::CloseTab {
+                                            tab: tab_id,
+                                            select_first: true,
+                                        },
+                                        window,
+                                        cx,
+                                    );
+                                    cx.stop_propagation()
+                                }
                             }),
                     )
                 });
@@ -674,42 +717,11 @@ impl Render for MeasuredTabStrip {
             ));
         }
 
-        let trailing = frame.quick_actions_width
-            + if frame.new_tab_label.is_some() {
-                tokens.metrics.tabbar_height
-            } else {
-                0.
-            };
-        let new_tab = self.dispatch.clone();
-        let accessible_new_tab = new_tab.clone();
+        let trailing = frame.quick_actions_width;
         let bar = bar
             .child(self.pointer_capture(layout, tokens.metrics.tabbar_height, cx))
             .child(scroll_viewport.children(frame.filler))
             .child(self.scrollbar(&tokens, trailing, cx))
-            .when_some(frame.new_tab_label, |bar, label| {
-                bar.child(
-                    icon_button(
-                        &tokens,
-                        icon(
-                            LucideIcon::Plus,
-                            tokens.metrics.sidebar_action_icon_size,
-                            rgb(theme.text_muted),
-                        ),
-                        IconButtonOptions::compact(tokens.metrics.tabbar_height),
-                    )
-                    .id("workspace-new-tab")
-                    .flex_none()
-                    .role(gpui::Role::Button)
-                    .aria_label(label.clone())
-                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
-                        accessible_new_tab(ShellTabRequest::NewTab, window, cx)
-                    })
-                    .tooltip(move |_, cx| {
-                        oxideterm_gpui_ui::tooltip::tooltip_view(tokens, label.clone(), None, cx)
-                    })
-                    .on_click(move |_, window, cx| new_tab(ShellTabRequest::NewTab, window, cx)),
-                )
-            })
             .children(frame.quick_actions)
             .into_any_element();
         if frame.translucent {

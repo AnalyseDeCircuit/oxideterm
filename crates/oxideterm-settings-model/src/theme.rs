@@ -1214,6 +1214,17 @@ mod tests {
             overridden.metrics.panel_vibrancy_alpha > overridden.metrics.sidebar_vibrancy_alpha
         );
         assert!((overridden.metrics.panel_vibrancy_alpha - 0.884).abs() < 0.001);
+
+        settings.terminal.background_surface_opacity = Some(0.0);
+        let transparent = theme_tokens_from_settings(&settings);
+        assert_eq!(transparent.metrics.sidebar_vibrancy_alpha, 0.0);
+        assert_eq!(transparent.metrics.panel_vibrancy_alpha, 0.0);
+
+        settings.terminal.background_surface_opacity = Some(0.10);
+        let low_opacity = theme_tokens_from_settings(&settings);
+        assert!((low_opacity.metrics.sidebar_vibrancy_alpha - 0.10).abs() < 0.001);
+        assert!(low_opacity.metrics.panel_vibrancy_alpha > 0.10);
+        assert!(low_opacity.metrics.panel_vibrancy_alpha < 0.16);
     }
 
     #[test]

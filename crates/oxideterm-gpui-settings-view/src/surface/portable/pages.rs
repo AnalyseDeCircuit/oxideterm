@@ -92,31 +92,6 @@ pub(super) fn render_section(
         AiGeneralSettings | AiGeneralPrivacy | AiToolsWebSearch => {
             crate::ai::basic::basic_section(&c, section, true, cx)
         }
-        AiContextControls => {
-            let enabled = state.settings.ai.enabled;
-            let card = c.settings_card(
-                "settings_view.ai.context_controls",
-                "settings_view.ai.context_automatic_hint",
-                vec![
-                    c.bool_row(
-                        "settings_view.ai.context_source_ide",
-                        "settings_view.ai.context_source_ide_hint",
-                        state.settings.ai.context_sources.ide,
-                        crate::options::set_ai_context_source_ide,
-                        cx,
-                    ),
-                    c.card_separator(),
-                    c.bool_row(
-                        "settings_view.ai.context_source_sftp",
-                        "settings_view.ai.context_source_sftp_hint",
-                        state.settings.ai.context_sources.sftp,
-                        crate::options::set_ai_context_source_sftp,
-                        cx,
-                    ),
-                ],
-            );
-            crate::ai::available(card, enabled)
-        }
         AiContextSystemPrompt => {
             let enabled = state.settings.ai.enabled;
             let has_custom = !state.settings.ai.custom_system_prompt.trim().is_empty();

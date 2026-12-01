@@ -20,25 +20,69 @@ import verify_background_package
 
 
 class RuntimeResourceTests(unittest.TestCase):
-    def test_remote_desktop_helpers_are_not_bundled_even_when_stale_resources_exist(self):
+    def test_remote_desktop_helpers_and_non_target_icons_are_not_bundled(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             resources = root / "resources"
-            target = "aarch64-apple-darwin"
+            mac_target = "aarch64-apple-darwin"
+            win_target = "x86_64-pc-windows-msvc"
             for relative in [
-                "agents/oxideterm-agent-linux", "icons/app.png",
-                f"cli-bin/{target}/oxideterm", f"helpers/{target}/oxideterm-vnc-helper",
-                f"helpers/{target}/oxideterm-rdp-helper",
+                "agents/oxideterm-agent-linux",
+                "icons/variants/default.png",
+                "icons/variants/default.ico",
+                "icons/icon.ico",
+                "icons/icon.icns",
+                "icons/Square150x150Logo.png",
+                "icons/.DS_Store",
+                "icons/android/mipmap-hdpi/ic_launcher.png",
+                "icons/ios/AppIcon.png",
+                f"cli-bin/{mac_target}/oxideterm",
+                f"cli-bin/{win_target}/oxideterm.exe",
+                f"helpers/{mac_target}/oxideterm-vnc-helper",
+                f"helpers/{mac_target}/oxideterm-rdp-helper",
             ]:
                 file = resources / relative
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_bytes(relative.encode())
-            destination = root / "bundle"
+
+            mac_destination = root / "bundle-macos"
             with patch.object(package_native, "RESOURCE_DIR", resources):
-                package_native.copy_runtime_resources(destination, target)
-            self.assertFalse((destination / "helpers").exists())
-            for relative in ["agents/oxideterm-agent-linux", "icons/app.png", f"cli-bin/{target}/oxideterm"]:
-                self.assertEqual((destination / relative).read_bytes(), relative.encode())
+                package_native.copy_runtime_resources(mac_destination, mac_target)
+            self.assertFalse((mac_destination / "helpers").exists())
+            for relative in [
+                "agents/oxideterm-agent-linux",
+                "icons/variants/default.png",
+                f"cli-bin/{mac_target}/oxideterm",
+            ]:
+                self.assertEqual((mac_destination / relative).read_bytes(), relative.encode())
+            for excluded in [
+                "icons/android",
+                "icons/ios",
+                "icons/icon.icns",
+                "icons/icon.ico",
+                "icons/variants/default.ico",
+                "icons/Square150x150Logo.png",
+                "icons/.DS_Store",
+            ]:
+                self.assertFalse((mac_destination / excluded).exists(), f"unexpected {excluded}")
+
+            win_destination = root / "bundle-windows"
+            with patch.object(package_native, "RESOURCE_DIR", resources):
+                package_native.copy_runtime_resources(win_destination, win_target)
+            for relative in [
+                "icons/icon.ico",
+                "icons/variants/default.png",
+                "icons/variants/default.ico",
+            ]:
+                self.assertEqual((win_destination / relative).read_bytes(), relative.encode())
+            for excluded in [
+                "icons/android",
+                "icons/ios",
+                "icons/icon.icns",
+                "icons/Square150x150Logo.png",
+                "icons/.DS_Store",
+            ]:
+                self.assertFalse((win_destination / excluded).exists(), f"unexpected {excluded}")
 
 
 class WindowsInstallerScriptTests(unittest.TestCase):

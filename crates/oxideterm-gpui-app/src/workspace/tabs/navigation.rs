@@ -1556,11 +1556,6 @@ impl WorkspaceApp {
                 self.split_drop_target = None;
                 self.set_active_tab(id, window, cx)
             }
-            ShellTabRequest::DoubleClick(id) => {
-                if !self.onboarding_disclaimer_locked() {
-                    self.begin_tab_rename(id, window, cx);
-                }
-            }
             ShellTabRequest::ContextMenu(id, position) => {
                 self.open_tab_context_menu(id, position, window, cx)
             }

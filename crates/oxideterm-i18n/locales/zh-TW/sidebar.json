@@ -282,6 +282,7 @@
     "host_container": {
       "engines": {
         "docker": "Docker",
+        "nerdctl": "nerdctl",
         "podman": "Podman",
         "wslc": "wslc"
       },

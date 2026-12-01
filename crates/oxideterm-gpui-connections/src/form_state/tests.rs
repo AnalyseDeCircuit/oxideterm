@@ -7,7 +7,6 @@ use oxideterm_connections::{
 use oxideterm_remote_desktop::{
     RemoteDesktopAudioOptions, RemoteDesktopClipboardOptions, RemoteDesktopDisplayOptions,
     RemoteDesktopProtocol, RemoteDesktopRdpNetworkProfile, RemoteDesktopRdpOptions,
-    RemoteDesktopSpiceOptions,
 };
 
 use super::{
@@ -110,6 +109,40 @@ fn connection_secret_drafts_are_zeroized() {
 }
 
 #[test]
+fn spice_form_reopens_saved_endpoint_in_view_only_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("connections.json");
+    let mut store = oxideterm_connections::ConnectionStore::load(&path).unwrap();
+    let mut form = NewConnectionForm::default();
+    form.transport = NewConnectionTransport::Spice;
+    form.host = "vm.test".into();
+    form.port = "5931".into();
+    form.remote_desktop_read_only = true;
+    let (_, save, _, _) = crate::submission::prepare_remote_desktop_form(
+        &mut form,
+        &store,
+        &Default::default(),
+        super::NewConnectionSubmitAction::Save,
+        &Default::default(),
+        None,
+    )
+    .unwrap();
+    let id = store
+        .upsert_remote_desktop_profile(save.unwrap())
+        .unwrap()
+        .id;
+    let reloaded = oxideterm_connections::ConnectionStore::load_read_only(&path).unwrap();
+    let saved = reloaded.get_remote_desktop_profile(&id).unwrap();
+    let form = form_from_remote_desktop_profile(saved, String::new());
+    assert_eq!(form.transport, NewConnectionTransport::Spice);
+    assert_eq!(
+        (form.host.as_str(), form.port.as_str()),
+        ("vm.test", "5931")
+    );
+    assert!(form.remote_desktop_read_only);
+}
+
+#[test]
 fn remote_desktop_edit_form_restores_options_without_loading_secret() {
     let session_options = RemoteDesktopSessionOptions {
         clipboard: RemoteDesktopClipboardOptions {
@@ -127,14 +160,16 @@ fn remote_desktop_edit_form_restores_options_without_loading_secret() {
         rdp: RemoteDesktopRdpOptions {
             network_profile: RemoteDesktopRdpNetworkProfile::Broadband,
             disable_graphics_pipeline: true,
+            ..Default::default()
         },
         vnc: RemoteDesktopVncOptions {
             security_policy: RemoteDesktopVncSecurityPolicy::AllowLegacy,
             session_mode: RemoteDesktopVncSessionMode::Exclusive,
             image_quality: RemoteDesktopVncImageQuality::BestQuality,
             compression: RemoteDesktopVncCompression::High,
+            ..Default::default()
         },
-        spice: RemoteDesktopSpiceOptions::default(),
+        spice: Default::default(),
     };
     let now = Utc::now();
     let profile = RemoteDesktopProfile {
@@ -178,6 +213,7 @@ fn remote_desktop_edit_form_restores_options_without_loading_secret() {
     let form = form_from_remote_desktop_profile(&profile, "Ungrouped".to_string());
 
     assert_eq!(form.remote_desktop_profile_id.as_deref(), Some("remote-1"));
+    assert_eq!(form.rdp_domain, "EXAMPLE");
     assert_eq!(form.transport, NewConnectionTransport::Rdp);
     assert_eq!(form.name, "Lab desktop");
     assert_eq!(form.host, "rdp.example.com");

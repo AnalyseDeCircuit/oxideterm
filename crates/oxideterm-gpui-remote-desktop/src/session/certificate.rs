@@ -23,6 +23,32 @@ pub enum RemoteDesktopCertificateAcceptance {
 }
 
 impl RemoteDesktopSessionEntity {
+    pub(super) fn handle_credentials_required(&mut self, generation: u64, challenge_id: String) {
+        if self.worker_generation != generation
+            || self.profile.protocol != RemoteDesktopProtocol::Spice
+        {
+            return;
+        }
+        let Some(sender) = self
+            .worker
+            .as_ref()
+            .and_then(RemoteDesktopWorkerOwner::request_sender_cloned)
+        else {
+            return;
+        };
+        let password = self
+            .password
+            .as_ref()
+            .map(RemoteDesktopSecret::duplicate_for_reauthentication);
+        let _ = sender.send(RemoteDesktopHelperRequest::Authenticate {
+            challenge_id,
+            sha256_fingerprint: String::new(),
+            username: self.profile.username.clone(),
+            password,
+            domain: self.profile.domain.clone(),
+        });
+    }
+
     pub(super) fn handle_certificate(
         &mut self,
         generation: u64,
@@ -49,16 +75,18 @@ impl RemoteDesktopSessionEntity {
             }
             return;
         }
-        if certificate.identity_kind != RemoteDesktopServerIdentityKind::X509Certificate {
+        if !certificate.identity_kind.can_pin() {
             let policy = self.profile.session_options.vnc.security_policy;
             let explicitly_allowed = match certificate.identity_kind {
                 RemoteDesktopServerIdentityKind::AnonymousTls => {
                     policy != RemoteDesktopVncSecurityPolicy::RequireVerifiedEncryption
                 }
-                RemoteDesktopServerIdentityKind::InsecureLegacy => {
+                RemoteDesktopServerIdentityKind::InsecureLegacy
+                | RemoteDesktopServerIdentityKind::RsaAuthenticationOnly => {
                     policy == RemoteDesktopVncSecurityPolicy::AllowLegacy
                 }
-                RemoteDesktopServerIdentityKind::X509Certificate => true,
+                RemoteDesktopServerIdentityKind::X509Certificate
+                | RemoteDesktopServerIdentityKind::RsaPublicKey => true,
             };
             if explicitly_allowed {
                 // Weak transport modes still require a per-session acknowledgement.
@@ -120,8 +148,7 @@ impl RemoteDesktopSessionEntity {
             return RemoteDesktopCertificateAcceptance::Ignored;
         }
 
-        let persistent_identity =
-            challenge.certificate.identity_kind == RemoteDesktopServerIdentityKind::X509Certificate;
+        let persistent_identity = challenge.certificate.identity_kind.can_pin();
         if persistent_identity
             && challenge.remember
             && RemoteDesktopCertificateStore::load(self.certificate_store_path.clone())

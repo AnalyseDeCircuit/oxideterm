@@ -139,7 +139,7 @@ vte = { path = "crates/vte" }
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
-version = "2.4.2"
+version = "2.4.3"
 
 [workspace.dependencies]
 accesskit = { version = "0.24.0", features = ["enumn"] }
@@ -391,6 +391,50 @@ strip = true
 panic = "unwind"
 opt-level = 3
 
+# Optimize non-hot-path Wasmtime/Cranelift codegen and Tree-sitter grammar crates for binary size.
+# Cranelift dominates binary size via codegen tables and compiler passes, while Tree-sitter grammar
+# crates forward OPT_LEVEL="s" (-Os) to their bundled C parsers/scanners; keeping hot rendering and
+# terminal crates at opt-level = 3 preserves runtime responsiveness.
+[profile.release.package]
+cranelift-assembler-x64 = { opt-level = "s" }
+cranelift-bforest = { opt-level = "s" }
+cranelift-bitset = { opt-level = "s" }
+cranelift-codegen = { opt-level = "s" }
+cranelift-codegen-shared = { opt-level = "s" }
+cranelift-control = { opt-level = "s" }
+cranelift-entity = { opt-level = "s" }
+cranelift-frontend = { opt-level = "s" }
+cranelift-native = { opt-level = "s" }
+regalloc2 = { opt-level = "s" }
+wasmparser = { opt-level = "s" }
+wasmtime = { opt-level = "s" }
+wasmtime-c-api-impl = { opt-level = "s" }
+wasmtime-environ = { opt-level = "s" }
+wasmtime-internal-component-util = { opt-level = "s" }
+wasmtime-internal-core = { opt-level = "s" }
+wasmtime-internal-cranelift = { opt-level = "s" }
+wasmtime-internal-fiber = { opt-level = "s" }
+wasmtime-internal-jit-debug = { opt-level = "s" }
+wasmtime-internal-unwinder = { opt-level = "s" }
+wasmtime-wasi = { opt-level = "s" }
+wasmtime-wasi-io = { opt-level = "s" }
+tree-sitter = { opt-level = "s" }
+tree-sitter-bash = { opt-level = "s" }
+tree-sitter-cmake = { opt-level = "s" }
+tree-sitter-containerfile = { opt-level = "s" }
+tree-sitter-diff = { opt-level = "s" }
+tree-sitter-fish = { opt-level = "s" }
+tree-sitter-json = { opt-level = "s" }
+tree-sitter-lua = { opt-level = "s" }
+tree-sitter-make = { opt-level = "s" }
+tree-sitter-md = { opt-level = "s" }
+tree-sitter-powershell = { opt-level = "s" }
+tree-sitter-python = { opt-level = "s" }
+tree-sitter-sequel = { opt-level = "s" }
+tree-sitter-toml-ng = { opt-level = "s" }
+tree-sitter-yaml = { opt-level = "s" }
+tree-sitter-zsh = { opt-level = "s" }
+
 [profile.dev]
 opt-level = 0
 # Omit dev/test DWARF debug info to cut incremental artifact size and SSD write amplification.
@@ -419,6 +463,13 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.oxideterm-image-decoder]
+opt-level = 2
+
+# Remote desktop decodes, normalizes, and uploads multi-megabyte framebuffers continuously in dev builds.
+[profile.dev.package.oxideterm-remote-desktop]
+opt-level = 2
+
+[profile.dev.package.oxideterm-gpui-remote-desktop]
 opt-level = 2
 
 # GIF playback now decodes frames as they are presented, not only during initial loading.

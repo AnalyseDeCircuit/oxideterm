@@ -315,19 +315,9 @@ impl SettingsComponents<'_> {
         );
         // Settings cards sit flat in the Z=0 ground plane with a crisp border
         // and translucent glass fallback when custom background media is active.
-        let card = card
-            .rounded(px(chrome.radius.max(10.0)))
+        card.rounded(px(chrome.radius.max(10.0)))
             .border_color(chrome.border)
-            .bg(chrome.background);
-        card.child(oxideterm_gpui_ui::surface::panel_edge_highlight(
-            &self.tokens,
-            if self.has_background {
-                oxideterm_gpui_ui::theme_glass_card_background_alpha(&self.tokens) as f32 / 255.0
-            } else {
-                1.0
-            },
-            chrome.radius.max(10.0),
-        ))
+            .bg(chrome.background)
     }
 
     pub fn text_badge(&self, label: String, color: u32) -> AnyElement {

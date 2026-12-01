@@ -275,6 +275,8 @@ pub struct TabStripState {
     pub drag: Option<TabDragState>,
     pub exiting_tabs: Vec<ExitingTabVisual>,
     pub scroll_handle: ScrollHandle,
+    pub(super) pending_close_anchor_tab: Option<TabId>,
+    pub(super) close_button_width_anchor: Option<(TabId, f32)>,
     text_widths: RefCell<HashMap<(String, u32, String), f32>>,
 }
 
@@ -284,6 +286,8 @@ impl Default for TabStripState {
             drag: None,
             exiting_tabs: Vec::new(),
             scroll_handle: ScrollHandle::new(),
+            pending_close_anchor_tab: None,
+            close_button_width_anchor: None,
             text_widths: RefCell::default(),
         }
     }
@@ -299,10 +303,16 @@ impl TabStripState {
     ) -> TabStripLayout {
         let mut layout = TabStripLayout {
             items: live
-                .map(|(tab_id, width)| TabStripItem {
-                    tab_id,
-                    width,
-                    kind: TabStripItemKind::Live,
+                .map(|(tab_id, width)| {
+                    let width = match self.close_button_width_anchor {
+                        Some((anchor_id, floor)) if anchor_id == tab_id => width.max(floor),
+                        _ => width,
+                    };
+                    TabStripItem {
+                        tab_id,
+                        width,
+                        kind: TabStripItemKind::Live,
+                    }
                 })
                 .collect(),
             leading: tokens.metrics.tabbar_leading_offset,
@@ -450,6 +460,8 @@ impl TabStripState {
         layout: &TabStripLayout,
         detachable: bool,
     ) {
+        self.pending_close_anchor_tab = None;
+        self.close_button_width_anchor = None;
         let start_x = f32::from(position.x);
         let start_y = f32::from(position.y);
         let drop_target_index = layout.insertion_at_pointer(start_x, &self.scroll_handle);
@@ -601,6 +613,40 @@ mod tests {
                 Some(TabId(4)),
                 None
             ]
+        );
+    }
+
+    #[test]
+    fn close_button_width_anchor_preserves_successor_hit_position_until_cleared() {
+        let mut state = super::TabStripState::default();
+        state.close_button_width_anchor = Some((TabId(2), 140.0));
+        let tokens = oxideterm_theme::default_tokens();
+        let now = super::Instant::now();
+        let layout = state.layout(
+            [(TabId(2), 92.0), (TabId(3), 110.0)].into_iter(),
+            None,
+            &tokens,
+            now,
+        );
+        assert_eq!(
+            layout.bounds(TabId(2)).unwrap().end - layout.bounds(TabId(2)).unwrap().start,
+            140.0
+        );
+        assert_eq!(
+            layout.bounds(TabId(3)).unwrap().end - layout.bounds(TabId(3)).unwrap().start,
+            110.0
+        );
+
+        state.close_button_width_anchor = None;
+        let released = state.layout(
+            [(TabId(2), 92.0), (TabId(3), 110.0)].into_iter(),
+            None,
+            &tokens,
+            now,
+        );
+        assert_eq!(
+            released.bounds(TabId(2)).unwrap().end - released.bounds(TabId(2)).unwrap().start,
+            92.0
         );
     }
 }

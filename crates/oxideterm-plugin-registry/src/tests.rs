@@ -1919,6 +1919,32 @@ fn remote_desktop_plugins_resolve_only_enabled_compatible_trusted_executables() 
         }]
     );
     assert!(registry.process_activation_plans().is_empty());
+    // A SPICE declaration must not match VNC even though both use port 5900.
+    let mut spice = definition.clone();
+    spice.protocol = oxideterm_remote_desktop::RemoteDesktopProtocol::Spice;
+    manifest.contributes.as_mut().unwrap().remote_desktop = Some(spice);
+    write_manifest(&directory, &manifest);
+    let spice_registry = NativePluginRegistry::discover(&settings);
+    assert_eq!(
+        spice_registry
+            .enabled_remote_desktop_plugin_ids(
+                oxideterm_remote_desktop::RemoteDesktopProtocol::Spice
+            )
+            .collect::<Vec<_>>(),
+        [manifest.id.as_str()]
+    );
+    assert!(
+        spice_registry
+            .enabled_remote_desktop_plugin_ids(Vnc)
+            .next()
+            .is_none()
+    );
+    assert_eq!(
+        spice_registry.remote_desktop_providers()[0].protocol,
+        oxideterm_remote_desktop::RemoteDesktopProtocol::Spice
+    );
+    manifest.contributes.as_mut().unwrap().remote_desktop = Some(definition.clone());
+    write_manifest(&directory, &manifest);
     // UI reflects the installed configuration; launch still rejects a missing executable.
     fs::remove_file(directory.join("bin/helper")).unwrap();
     assert_eq!(
