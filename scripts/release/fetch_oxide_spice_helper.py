@@ -50,6 +50,18 @@ def parse_checksum(contents: str) -> tuple[str, str]:
     return fields[0].lower(), fields[1].lstrip("*")
 
 
+def parse_checksum_manifest(contents: str, archive_name: str) -> str:
+    # Releases from v0.1.6 publish one SHA256SUMS list instead of per-archive files,
+    # so the signed document carries several entries and the matching one is selected.
+    for line in contents.splitlines():
+        if not line.strip():
+            continue
+        signed_sha256, signed_name = parse_checksum(line)
+        if signed_name == archive_name:
+            return signed_sha256
+    raise HelperArtifactError(f"OxideSpice checksum list lacks {archive_name}")
+
+
 def download(url: str, destination: Path) -> None:
     request = urllib.request.Request(
         url,
@@ -194,7 +206,7 @@ def fetch_target(manifest: dict, target: str, output: Path) -> Path:
         raise HelperArtifactError(f"unsupported OxideSpice helper target: {target}") from error
 
     archive_name = target_pin["archive"]
-    checksum_name = f"{archive_name}.sha256"
+    checksum_name = "SHA256SUMS"
     signature_name = f"{checksum_name}.minisig"
     with tempfile.TemporaryDirectory(prefix="oxideterm-spice-helper-") as temporary:
         temporary_dir = Path(temporary)
@@ -216,11 +228,10 @@ def fetch_target(manifest: dict, target: str, output: Path) -> Path:
             signature_path,
             manifest["minisignPublicKey"],
         )
-        signed_sha256, signed_archive_name = parse_checksum(
-            checksum_path.read_text(encoding="utf-8")
+        signed_sha256 = parse_checksum_manifest(
+            checksum_path.read_text(encoding="utf-8"),
+            archive_name,
         )
-        if signed_archive_name != archive_name:
-            raise HelperArtifactError("signed checksum names a different helper archive")
         if signed_sha256 != target_pin["sha256"]:
             raise HelperArtifactError("signed checksum differs from the OxideTerm release pin")
         if file_sha256(archive_path) != signed_sha256:

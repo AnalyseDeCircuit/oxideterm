@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "repository": "AnalyseDeCircuit/OxideSpice",
-  "version": "0.1.5",
-  "tag": "v0.1.5",
+  "version": "0.1.6",
+  "tag": "v0.1.6",
   "ipcProtocolVersion": 1,
   "minisignPublicKey": "RWSTFhGkwjRnYCd3GfHgJ5mVE5pDnwvwlZJdrtUfbkOf8Gfogj0u4+T1",
   "requiredCapabilities": [
@@ -32,27 +32,27 @@
   "targets": {
     "aarch64-apple-darwin": {
       "archive": "oxide-spice-helper-aarch64-apple-darwin.tar.gz",
-      "sha256": "ebf13f67524db94bb21f6d036ba36b765b5102517a31ffcbe688a3f15a9fec59"
+      "sha256": "052c9076f6c362a4d17c689e5f30c02c4f80924c8e5f7bd4debf53c5ff655ed4"
     },
     "x86_64-apple-darwin": {
       "archive": "oxide-spice-helper-x86_64-apple-darwin.tar.gz",
-      "sha256": "ab5ef092bd8f4ffbe7926e486ae6b868e5b53fd7762e28757299db4d9d6676ec"
+      "sha256": "43af4f7b06403f1541431bbf98180ef1711b8f5c29a86bd5593605399b08116c"
     },
     "aarch64-unknown-linux-gnu": {
       "archive": "oxide-spice-helper-aarch64-unknown-linux-gnu.tar.gz",
-      "sha256": "ba9caf4fe1bbee6acbd0fd6ed325d2038a3ba83f920cb2d9ff4c7153b9de306f"
+      "sha256": "6175ccea5bfba2ca47a49e9df08f6cbd8ec1f52b260328e7a215201813a1f0c9"
     },
     "x86_64-unknown-linux-gnu": {
       "archive": "oxide-spice-helper-x86_64-unknown-linux-gnu.tar.gz",
-      "sha256": "cbdcd38ba3abe36f1b69129be5d8281e91bd2f136a380e344eb8d47a04799f40"
+      "sha256": "ea67ecaf238f4918c01d48b1e9a10bcb8dd40be83973e9ffd6afaa5a9d4bf7df"
     },
     "aarch64-pc-windows-msvc": {
       "archive": "oxide-spice-helper-aarch64-pc-windows-msvc.zip",
-      "sha256": "f8e9c9c9d6ebc8f8fbfafbdd554dd9217781936afae7b4d87e534d223a883f09"
+      "sha256": "bc466710f57093ef7c7c4957ab07926e35f577e6aaa364d94b4f582a684282ed"
     },
     "x86_64-pc-windows-msvc": {
       "archive": "oxide-spice-helper-x86_64-pc-windows-msvc.zip",
-      "sha256": "022daa14ce0bdfd9ef9e2dd750b8f775349346743b0be0b394488f655adfdb4a"
+      "sha256": "c7423ff7459fcaf73d7aa4d8df181ad218a3e3cf88c86096e452b8123abbb5cf"
     }
   }
 }

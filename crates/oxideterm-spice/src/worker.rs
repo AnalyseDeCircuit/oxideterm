@@ -173,18 +173,24 @@ fn run_worker(
     // The helper only links the optional channels the host claims to consume, so the
     // subscription set must mirror the capabilities requested in the hello above.
     //
-    // Playback stays unsubscribed by default until the released helper tolerates a
-    // playback channel that closes on its own: the current release ends the whole
-    // session when that channel's task finishes, which would make every SPICE
-    // connection fail wherever the guest advertises audio. Opting in through the
-    // environment keeps the receive path testable in the meantime.
-    let playback_requested =
-        config.audio_playback && std::env::var_os("OXIDETERM_SPICE_AUDIO_PLAYBACK").is_some();
-    let subscriptions = SpiceChannelSubscriptions {
-        playback: playback_requested,
-        record: config.audio_capture,
-        usbredir: false,
-        smartcard: false,
+    // Playback stays unsubscribed until the helper can carry a playback packet the
+    // server encodes with a short data-mode body (see OxideSpice issue #3): the current
+    // release fails the whole session on that packet, so subscribing by default would
+    // break every SPICE connection whose guest advertises audio. OXIDETERM_SPICE_SUBSCRIBE
+    // exists so the receive path can still be exercised once a helper build is fixed.
+    let subscriptions = match std::env::var("OXIDETERM_SPICE_SUBSCRIBE") {
+        Ok(requested) => SpiceChannelSubscriptions {
+            playback: requested.contains("playback"),
+            record: requested.contains("record"),
+            usbredir: requested.contains("usbredir"),
+            smartcard: requested.contains("smartcard"),
+        },
+        Err(_) => SpiceChannelSubscriptions {
+            playback: false,
+            record: config.audio_capture,
+            usbredir: false,
+            smartcard: false,
+        },
     };
     let (write_tx, write_rx) = crossbeam_channel::bounded::<HelperRequest>(256);
     let (write_result_tx, write_result_rx) = crossbeam_channel::bounded(1);
