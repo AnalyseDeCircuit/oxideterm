@@ -12,6 +12,15 @@ use std::{
 use cpal::{FromSample, Sample};
 
 const PCM_BYTES_PER_SAMPLE: usize = size_of::<i16>();
+// Ignore +/-3 LSB idle dither (~-78 dBFS) so silent remote desktops do not claim AirPods.
+const AUDIBLE_PCM_THRESHOLD: u16 = 4;
+
+/// Returns whether little-endian 16-bit PCM bytes contain non-silent audio.
+pub(crate) fn pcm_has_audible_signal(bytes: &[u8]) -> bool {
+    bytes.chunks_exact(PCM_BYTES_PER_SAMPLE).any(|chunk| {
+        i16::from_le_bytes([chunk[0], chunk[1]]).unsigned_abs() >= AUDIBLE_PCM_THRESHOLD
+    })
+}
 
 /// Buffers complete PCM frames without waiting in producers or callbacks.
 #[derive(Debug)]
@@ -120,6 +129,15 @@ impl BoundedPcmQueue {
             Err(error) => error.into_inner().clear(),
         }
         self.reset_pending.store(true, Ordering::Release);
+    }
+
+    /// Returns whether no queued samples remain to be drained.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn is_empty(&self) -> bool {
+        match self.samples.lock() {
+            Ok(samples) => samples.is_empty(),
+            Err(error) => error.into_inner().is_empty(),
+        }
     }
 }
 

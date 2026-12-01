@@ -9,3 +9,10 @@ version.workspace = true
 
 [dependencies]
 cpal = "0.16"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioRoutingArbiter"] }
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError"] }

@@ -6619,6 +6619,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
 dependencies = [
+ "block2 0.6.2",
  "objc2 0.6.4",
  "objc2-foundation 0.3.2",
 ]
@@ -8483,7 +8484,12 @@ dependencies = [
 name = "oxideterm-pcm-audio"
 version = "2.4.3"
 dependencies = [
+ "block2 0.6.2",
  "cpal",
+ "objc2 0.6.4",
+ "objc2-avf-audio",
+ "objc2-core-audio",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]
