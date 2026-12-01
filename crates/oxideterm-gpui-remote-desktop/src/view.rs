@@ -20,8 +20,8 @@ use oxideterm_remote_desktop::{
 use oxideterm_theme::ThemeTokens;
 
 use crate::{
-    RemoteDesktopCursorState, RemoteDesktopViewState, SharedRemoteDesktopGeometry,
-    state::RemoteDesktopFrameSurface,
+    FALLBACK_POINTER_SIZE, RemoteDesktopCursorState, RemoteDesktopViewState,
+    SharedRemoteDesktopGeometry, fallback_cursor_image, state::RemoteDesktopFrameSurface,
 };
 
 const VIEW_PADDING: f32 = 14.0;
@@ -146,6 +146,10 @@ fn frame_body(
         };
         let cursor = state.cursor().clone();
         let cursor_image = state.cursor_image();
+        // A captured pointer cannot use the hardware cursor, so the session
+        // falls back to the guest or fallback cursor image in that case.
+        let pointer_captured = state.pointer_captured();
+        let local_cursor = state.local_cursor && !pointer_captured;
 
         return div()
             .size_full()
@@ -167,7 +171,8 @@ fn frame_body(
                 } else {
                     ObjectFit::Contain
                 },
-                state.local_cursor,
+                local_cursor,
+                pointer_captured,
                 has_background,
             ))
             .into_any_element();
@@ -261,10 +266,11 @@ fn remote_desktop_frame_canvas(
     geometry: Option<SharedRemoteDesktopGeometry>,
     fit: ObjectFit,
     local_cursor: bool,
+    pointer_captured: bool,
     has_background: bool,
 ) -> impl IntoElement {
-    let hide_system_cursor =
-        !local_cursor && should_hide_system_cursor(&cursor, cursor_image.is_some());
+    let hide_system_cursor = !local_cursor
+        && (pointer_captured || should_hide_system_cursor(&cursor, cursor_image.is_some()));
     let width = surface.size.width;
     let height = surface.size.height;
     canvas(
@@ -281,6 +287,7 @@ fn remote_desktop_frame_canvas(
                         f32::from(bounds.size.width).round() as u32,
                         f32::from(bounds.size.height).round() as u32,
                     )),
+                    window.scale_factor(),
                 );
             }
             // The letterbox margins do not accept remote pointer input.
@@ -296,8 +303,11 @@ fn remote_desktop_frame_canvas(
                 window.paint_quad(fill(bounds, rgb(0x000000)));
             }
             paint_remote_desktop_surface(window, image_bounds, &surface);
-            if !local_cursor
-                && cursor.visible
+            if local_cursor {
+                return;
+            }
+            let mut painted_cursor = false;
+            if cursor.visible
                 && let (Some(shape), Some(cursor_image)) = (cursor.shape.as_ref(), cursor_image)
                 && let Some(cursor_bounds) =
                     cursor_bounds(image_bounds, width, height, &cursor, shape)
@@ -307,6 +317,23 @@ fn remote_desktop_frame_canvas(
                     cursor_bounds,
                     Corners::all(px(0.0)),
                     cursor_image,
+                    0,
+                    false,
+                );
+                painted_cursor = true;
+            }
+            // A captured pointer steals the hardware cursor, so draw a local
+            // fallback arrow whenever the guest publishes no cursor shape.
+            if !painted_cursor
+                && pointer_captured
+                && let Some(cursor_bounds) =
+                    fallback_cursor_bounds(image_bounds, width, height, &cursor)
+            {
+                let _ = window.paint_image(
+                    cursor_bounds,
+                    cursor_bounds,
+                    Corners::all(px(0.0)),
+                    fallback_cursor_image(),
                     0,
                     false,
                 );
@@ -409,7 +436,7 @@ fn should_hide_system_cursor(
 
 fn remote_desktop_viewport_probe(geometry: SharedRemoteDesktopGeometry) -> impl IntoElement {
     canvas(
-        move |bounds, _window: &mut Window, _cx| {
+        move |bounds, window: &mut Window, _cx| {
             // The placeholder has no remote framebuffer yet, but the app can
             // still use this measured viewport to request the initial desktop
             // size before starting the helper.
@@ -420,6 +447,7 @@ fn remote_desktop_viewport_probe(geometry: SharedRemoteDesktopGeometry) -> impl 
                     f32::from(bounds.size.width).round() as u32,
                     f32::from(bounds.size.height).round() as u32,
                 )),
+                window.scale_factor(),
             );
             bounds
         },
@@ -427,6 +455,29 @@ fn remote_desktop_viewport_probe(geometry: SharedRemoteDesktopGeometry) -> impl 
     )
     .absolute()
     .inset_0()
+}
+
+fn fallback_cursor_bounds(
+    image_bounds: Bounds<Pixels>,
+    frame_width: u32,
+    frame_height: u32,
+    cursor: &RemoteDesktopCursorState,
+) -> Option<Bounds<Pixels>> {
+    if frame_width == 0 || frame_height == 0 {
+        return None;
+    }
+    let scale_x = f32::from(image_bounds.size.width) / frame_width as f32;
+    let scale_y = f32::from(image_bounds.size.height) / frame_height as f32;
+    Some(Bounds::new(
+        point(
+            image_bounds.origin.x + px(cursor.x as f32 * scale_x),
+            image_bounds.origin.y + px(cursor.y as f32 * scale_y),
+        ),
+        size(
+            px(FALLBACK_POINTER_SIZE.width as f32 * scale_x),
+            px(FALLBACK_POINTER_SIZE.height as f32 * scale_y),
+        ),
+    ))
 }
 
 fn cursor_bounds(

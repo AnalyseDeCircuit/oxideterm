@@ -54,6 +54,7 @@ async fn desktop_gesture_returns_current_pixels_and_yields_drag_to_local_input(
             )),
             session.state.frame_size(),
             None,
+            1.0,
         );
         session
     });
@@ -135,7 +136,7 @@ async fn desktop_gesture_returns_current_pixels_and_yields_drag_to_local_input(
             ..
         }
     ));
-    assert!(session.update(cx, |s, _| s.handle_mouse_move(point(px(1.), px(0.)))));
+    assert!(session.update(cx, |s, _| s.handle_mouse_move(point(px(1.), px(0.)), None)));
     cx.executor().advance_clock(Duration::from_millis(16));
     assert_eq!(drag.await.unwrap_err(), "Desktop gesture interrupted");
     assert!(matches!(

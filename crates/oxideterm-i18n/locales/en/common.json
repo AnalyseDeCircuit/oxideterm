@@ -1445,6 +1445,7 @@
     "follow_window_size": "Follow window size",
     "stretch_to_fill": "Stretch to fill window",
     "local_cursor": "Use local pointer",
+    "pointer_captured_release": "Press Esc to release the pointer",
     "current_remote_size": "Current remote size",
     "common_resolutions": "Common resolutions",
     "size_unavailable": "Size unavailable",

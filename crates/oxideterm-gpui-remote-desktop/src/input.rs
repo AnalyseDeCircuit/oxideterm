@@ -17,11 +17,23 @@ pub struct RemoteDesktopMappedPoint {
 #[derive(Clone, Default)]
 pub struct SharedRemoteDesktopGeometry(Rc<RefCell<RemoteDesktopGeometry>>);
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct RemoteDesktopGeometry {
     image_bounds: Option<Bounds<Pixels>>,
     frame_size: Option<RemoteDesktopSize>,
     viewport_size: Option<RemoteDesktopSize>,
+    scale_factor: f32,
+}
+
+impl Default for RemoteDesktopGeometry {
+    fn default() -> Self {
+        Self {
+            image_bounds: None,
+            frame_size: None,
+            viewport_size: None,
+            scale_factor: 1.0,
+        }
+    }
 }
 
 impl SharedRemoteDesktopGeometry {
@@ -34,11 +46,18 @@ impl SharedRemoteDesktopGeometry {
         image_bounds: Option<Bounds<Pixels>>,
         frame_size: Option<RemoteDesktopSize>,
         viewport_size: Option<RemoteDesktopSize>,
+        scale_factor: f32,
     ) {
+        let scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
+        };
         *self.0.borrow_mut() = RemoteDesktopGeometry {
             image_bounds,
             frame_size,
             viewport_size,
+            scale_factor,
         };
     }
 
@@ -59,6 +78,22 @@ impl SharedRemoteDesktopGeometry {
         }
         RemoteDesktopViewportMapper::new(remote_size, viewport_width, viewport_height)
             .map(|mapper| mapper.map_point(local_x, local_y))
+    }
+
+    /// Scales a window-space motion delta into remote framebuffer pixels.
+    ///
+    /// Relative-pointer servers only consume deltas, so this must not clamp
+    /// against the framebuffer edges the way absolute mapping does.
+    pub fn map_window_delta(&self, delta: Point<Pixels>) -> Option<(f32, f32)> {
+        let geometry = self.0.borrow();
+        let bounds = geometry.image_bounds?;
+        let remote_size = geometry.frame_size?;
+        let viewport_width = (f32::from(bounds.size.width) * geometry.scale_factor).max(1.0);
+        let viewport_height = (f32::from(bounds.size.height) * geometry.scale_factor).max(1.0);
+        Some((
+            f32::from(delta.x) * remote_size.width as f32 / viewport_width,
+            f32::from(delta.y) * remote_size.height as f32 / viewport_height,
+        ))
     }
 }
 
@@ -202,6 +237,7 @@ mod tests {
                 width: 400,
                 height: 200,
             }),
+            1.0,
         );
 
         assert_eq!(
@@ -211,5 +247,28 @@ mod tests {
         assert_eq!(geometry.map_window_point(point(px(9.0), px(120.0))), None);
         geometry.clear();
         assert_eq!(geometry.map_window_point(point(px(210.0), px(120.0))), None);
+    }
+
+    #[test]
+    fn relative_deltas_are_converted_from_device_pixels_to_remote_pixels() {
+        let geometry = SharedRemoteDesktopGeometry::default();
+        geometry.update(
+            Some(bounds(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)))),
+            Some(RemoteDesktopSize {
+                width: 1200,
+                height: 900,
+            }),
+            Some(RemoteDesktopSize {
+                width: 800,
+                height: 600,
+            }),
+            1.5,
+        );
+
+        let (dx, dy) = geometry
+            .map_window_delta(point(px(10.0), px(-20.0)))
+            .expect("geometry is complete");
+        assert!((dx - 10.0).abs() < 0.001, "dx was {dx}");
+        assert!((dy + 20.0).abs() < 0.001, "dy was {dy}");
     }
 }

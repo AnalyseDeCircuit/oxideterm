@@ -537,6 +537,7 @@ impl RemoteDesktopSessionEntity {
                                     None,
                                 );
                             }
+                            self.release_pointer();
                             self.state
                                 .apply_event(RemoteDesktopHelperEvent::Terminated { exit_code });
                             let retired_images = self.state.take_retired_images();
@@ -566,6 +567,7 @@ impl RemoteDesktopSessionEntity {
                                     }
                             );
                             if disconnected {
+                                self.release_pointer();
                                 self.audio_routing_lease.release();
                                 self.finish_connection_audit(oxideterm_audit::AuditOutcome::Failed);
                                 if self.state.snapshot().status
@@ -579,6 +581,17 @@ impl RemoteDesktopSessionEntity {
                                         None,
                                     );
                                 }
+                            }
+                            if matches!(
+                                &event,
+                                RemoteDesktopHelperEvent::PointerMode {
+                                    mode: RemoteDesktopPointerMode::Absolute
+                                }
+                            ) {
+                                self.release_pointer();
+                            }
+                            if matches!(&event, RemoteDesktopHelperEvent::Cursor { .. }) {
+                                self.relative_cursor_estimate = None;
                             }
                             self.state.apply_event(event);
                             if connection_established {

@@ -1445,6 +1445,7 @@
     "follow_window_size": "Fenstergröße folgen",
     "stretch_to_fill": "Auf Fenster strecken",
     "local_cursor": "Lokalen Zeiger verwenden",
+    "pointer_captured_release": "Esc drücken, um den Zeiger freizugeben",
     "current_remote_size": "Aktuelle Remote-Größe",
     "common_resolutions": "Gängige Auflösungen",
     "size_unavailable": "Größe nicht verfügbar",

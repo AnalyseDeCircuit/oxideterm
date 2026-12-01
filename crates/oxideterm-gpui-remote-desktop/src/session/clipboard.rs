@@ -60,6 +60,12 @@ impl RemoteDesktopSessionEntity {
         }
     }
 
+    /// Forgets the position the local pointer was last seen at so re-entering
+    /// the surface does not produce a jump-sized delta.
+    pub(super) fn reset_local_pointer(&mut self) {
+        self.local_pointer_position = None;
+    }
+
     pub(super) fn sync_local_clipboard(&mut self, cx: &App) {
         if !self.local_clipboard_sync_enabled()
             || !self.ui_frame_visible

@@ -4,7 +4,7 @@
 use std::{
     collections::HashSet,
     fmt,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use gpui::{DevicePixels, DynamicTexture, RenderImage, size};
@@ -12,8 +12,8 @@ use image::{Frame as ImageFrame, RgbaImage};
 use oxideterm_remote_desktop::{
     NegotiatedCapabilities, RemoteDesktopCursorShape, RemoteDesktopErrorCategory,
     RemoteDesktopFrame, RemoteDesktopFrameCompression, RemoteDesktopFrameFormat,
-    RemoteDesktopFrameUpdate, RemoteDesktopHelperEvent, RemoteDesktopProtocol, RemoteDesktopRect,
-    RemoteDesktopSessionStatus, RemoteDesktopSize,
+    RemoteDesktopFrameUpdate, RemoteDesktopHelperEvent, RemoteDesktopPointerMode,
+    RemoteDesktopProtocol, RemoteDesktopRect, RemoteDesktopSessionStatus, RemoteDesktopSize,
 };
 
 const REMOTE_DESKTOP_MAX_TEXTURE_UPLOAD_RECTS: usize = 16;
@@ -88,6 +88,8 @@ pub struct RemoteDesktopViewState {
     read_only: bool,
     pending_resize: Option<RemoteDesktopSize>,
     negotiated_capabilities: Option<NegotiatedCapabilities>,
+    pointer_mode: RemoteDesktopPointerMode,
+    pointer_captured: bool,
 }
 
 impl PartialEq for RemoteDesktopViewState {
@@ -113,6 +115,8 @@ impl PartialEq for RemoteDesktopViewState {
             && self.read_only == other.read_only
             && self.pending_resize == other.pending_resize
             && self.negotiated_capabilities == other.negotiated_capabilities
+            && self.pointer_mode == other.pointer_mode
+            && self.pointer_captured == other.pointer_captured
     }
 }
 
@@ -538,6 +542,8 @@ impl RemoteDesktopViewState {
             read_only: false,
             pending_resize: None,
             negotiated_capabilities: None,
+            pointer_mode: RemoteDesktopPointerMode::Absolute,
+            pointer_captured: false,
         }
     }
 
@@ -548,6 +554,8 @@ impl RemoteDesktopViewState {
 
     pub fn apply_event(&mut self, event: RemoteDesktopHelperEvent) {
         match event {
+            // Playback status is owned by the audio sink; the surface has nothing to render.
+            RemoteDesktopHelperEvent::AudioStatus { .. } => {}
             RemoteDesktopHelperEvent::Status { status, message } => {
                 if matches!(
                     status,
@@ -681,6 +689,9 @@ impl RemoteDesktopViewState {
             }
             RemoteDesktopHelperEvent::CursorHidden => {
                 self.cursor.visible = false;
+            }
+            RemoteDesktopHelperEvent::PointerMode { mode } => {
+                self.pointer_mode = mode;
             }
             RemoteDesktopHelperEvent::ClipboardText { .. }
             | RemoteDesktopHelperEvent::ClipboardData { .. }
@@ -964,6 +975,23 @@ impl RemoteDesktopViewState {
         self.frame_image.as_ref().map(|frame| frame.size)
     }
 
+    /// Whether the server owns the pointer position (relative) or consumes
+    /// absolute coordinates mapped from the viewport (absolute).
+    pub fn pointer_mode(&self) -> RemoteDesktopPointerMode {
+        self.pointer_mode
+    }
+
+    /// Whether the platform is currently holding the pointer for a relative
+    /// server. While captured the hardware pointer cannot be used, so the
+    /// session draws its own cursor even if `local_cursor` is enabled.
+    pub fn pointer_captured(&self) -> bool {
+        self.pointer_captured
+    }
+
+    pub fn set_pointer_captured(&mut self, captured: bool) {
+        self.pointer_captured = captured;
+    }
+
     pub fn corrupted_frame(&self) -> Option<CorruptedRemoteDesktopFrame> {
         self.corrupted_frame
     }
@@ -1032,6 +1060,59 @@ impl RemoteDesktopViewState {
         self.frame_generation = self.frame_generation.saturating_add(1);
         self.frame_generation
     }
+}
+
+/// Cursor arrow painted when the guest exposes no cursor shape of its own.
+const FALLBACK_POINTER_ROWS: [&str; 19] = [
+    "X           ",
+    "XX          ",
+    "X#X         ",
+    "X##X        ",
+    "X###X       ",
+    "X####X      ",
+    "X#####X     ",
+    "X######X    ",
+    "X#######X   ",
+    "X########X  ",
+    "X#####XXXXX ",
+    "X##X##X     ",
+    "X#X X##X    ",
+    "XX  X##X    ",
+    "X    X##X   ",
+    "     X##X   ",
+    "      X##X  ",
+    "      X##X  ",
+    "       XX   ",
+];
+
+/// Size and hotspot of [`fallback_cursor_image`], the arrow drawn for guests
+/// that publish no cursor of their own.
+pub const FALLBACK_POINTER_SIZE: RemoteDesktopSize = RemoteDesktopSize {
+    width: 12,
+    height: 19,
+};
+
+/// Builds the fallback arrow once; every session shares the same image.
+pub fn fallback_cursor_image() -> Arc<RenderImage> {
+    static IMAGE: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    Arc::clone(IMAGE.get_or_init(|| {
+        let width = FALLBACK_POINTER_SIZE.width;
+        let height = FALLBACK_POINTER_SIZE.height;
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for row in FALLBACK_POINTER_ROWS {
+            for column in row.chars() {
+                let (r, g, b, a) = match column {
+                    '#' => (0xff, 0xff, 0xff, 0xff),
+                    'X' => (0x00, 0x00, 0x00, 0xff),
+                    _ => (0x00, 0x00, 0x00, 0x00),
+                };
+                pixels.extend_from_slice(&[b, g, r, a]);
+            }
+        }
+        let buffer = RgbaImage::from_raw(width, height, pixels)
+            .expect("fallback cursor grid must match its declared size");
+        Arc::new(RenderImage::new(vec![ImageFrame::new(buffer)]))
+    }))
 }
 
 fn render_image_for_cursor_shape(shape: &RemoteDesktopCursorShape) -> Option<Arc<RenderImage>> {

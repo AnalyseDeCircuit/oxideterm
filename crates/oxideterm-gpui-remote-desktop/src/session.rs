@@ -23,9 +23,10 @@ use oxideterm_remote_desktop::{
     RemoteDesktopFileTransferFailureKind, RemoteDesktopFrameDeliverySlot, RemoteDesktopHelperEvent,
     RemoteDesktopHelperRequest, RemoteDesktopKey, RemoteDesktopKeyState, RemoteDesktopLockKeys,
     RemoteDesktopMonitor, RemoteDesktopMonitorLayout, RemoteDesktopMonitorOrientation,
-    RemoteDesktopMouseButton, RemoteDesktopMouseButtonState, RemoteDesktopProtocol,
-    RemoteDesktopProviderManifest, RemoteDesktopRemoteFileEntry, RemoteDesktopRemoteFileKind,
-    RemoteDesktopSecret, RemoteDesktopSessionStatus, RemoteDesktopSize, RemoteDesktopWheelDelta,
+    RemoteDesktopMouseButton, RemoteDesktopMouseButtonState, RemoteDesktopPointerMode,
+    RemoteDesktopProtocol, RemoteDesktopProviderManifest, RemoteDesktopRemoteFileEntry,
+    RemoteDesktopRemoteFileKind, RemoteDesktopSecret, RemoteDesktopSessionStatus,
+    RemoteDesktopSize, RemoteDesktopWheelDelta,
 };
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::{TabId, delivery};
@@ -500,6 +501,16 @@ pub struct RemoteDesktopSessionEntity {
     last_lock_keys: Option<RemoteDesktopLockKeys>,
     pressed_mouse_buttons: HashSet<RemoteDesktopMouseButton>,
     wheel_pixel_remainder: RemoteDesktopWheelDelta,
+    /// Holds the platform guard only while a relative-pointer server is
+    /// captured; dropping it restores the OS cursor and rejects raw input.
+    pointer_capture: Option<Box<dyn gpui::PlatformMouseCapture>>,
+    pointer_activation: Option<Subscription>,
+    /// Fractional position of the locally echoed cursor while a relative
+    /// server owns the real position.
+    relative_cursor_estimate: Option<(f32, f32)>,
+    /// Last window position seen while the local pointer drives a relative
+    /// server.
+    local_pointer_position: Option<Point<Pixels>>,
     render_diagnostics: RemoteDesktopRenderDiagnostics,
     audio_routing_lease: oxideterm_pcm_audio::HostAudioRoutingLease,
     vnc_files: RemoteDesktopVncFileBrowserState,
@@ -594,6 +605,10 @@ impl RemoteDesktopSessionEntity {
             last_lock_keys: None,
             pressed_mouse_buttons: HashSet::new(),
             wheel_pixel_remainder: remote_desktop_empty_wheel_delta(),
+            pointer_capture: None,
+            pointer_activation: None,
+            relative_cursor_estimate: None,
+            local_pointer_position: None,
             render_diagnostics: RemoteDesktopRenderDiagnostics::default(),
             audio_routing_lease: oxideterm_pcm_audio::HostAudioRoutingArbiter::shared().lease(),
             vnc_files: RemoteDesktopVncFileBrowserState::default(),
@@ -1008,6 +1023,220 @@ mod tests {
             RemoteDesktopHelperRequest::Close
         ));
         assert!(request_rx.try_recv().is_err());
+    }
+
+    #[gpui::test]
+    fn relative_pointer_mode_forwards_device_deltas_only_while_captured(cx: &mut TestAppContext) {
+        struct TestPointerCapture;
+
+        impl gpui::PlatformMouseCapture for TestPointerCapture {
+            fn is_active(&self) -> bool {
+                true
+            }
+        }
+
+        let window = cx.add_window(|_window, _cx| RemoteDesktopTestRoot);
+        let protocol = RemoteDesktopProtocol::Rdp;
+        let profile = preview_remote_desktop_profile(protocol);
+        let provider = builtin_preview_provider_registry()
+            .unwrap()
+            .get_for_protocol(protocol)
+            .cloned()
+            .unwrap();
+        let (request_tx, request_rx) = mpsc::channel();
+        let session = cx.new(|_cx| {
+            let mut session = RemoteDesktopSessionEntity::new(
+                TabId(11),
+                profile,
+                provider,
+                None,
+                std::env::temp_dir().join("oxideterm-pointer-test-certificates.json"),
+                RemoteDesktopFrameDeliverySlot::new(),
+                window.into(),
+            );
+            session.worker = Some(RemoteDesktopWorkerOwner::new(
+                request_tx,
+                thread::spawn(|| {}),
+            ));
+            session
+                .state
+                .apply_event(RemoteDesktopHelperEvent::PointerMode {
+                    mode: RemoteDesktopPointerMode::Relative,
+                });
+            session.geometry.update(
+                Some(gpui::Bounds {
+                    origin: gpui::point(px(0.0), px(0.0)),
+                    size: gpui::size(px(800.0), px(600.0)),
+                }),
+                Some(RemoteDesktopSize::clamped(1600, 1200)),
+                Some(RemoteDesktopSize::clamped(800, 600)),
+                1.0,
+            );
+            session
+        });
+
+        session.update(cx, |session, _cx| {
+            assert!(!session.handle_mouse_move(
+                gpui::point(px(10.0), px(10.0)),
+                Some(gpui::point(px(4.0), px(4.0))),
+            ));
+            session.pointer_capture = Some(Box::new(TestPointerCapture));
+            assert!(session.handle_mouse_move(
+                gpui::point(px(10.0), px(10.0)),
+                Some(gpui::point(px(4.0), px(4.0))),
+            ));
+        });
+
+        assert!(matches!(
+            request_rx.recv().unwrap(),
+            RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy }
+                if (dx - 4.0).abs() < f32::EPSILON && (dy - 4.0).abs() < f32::EPSILON
+        ));
+        assert!(request_rx.try_recv().is_err());
+
+        session.update(cx, |session, _cx| {
+            let cursor = session.state.cursor();
+            assert_eq!((cursor.x, cursor.y), (4, 4));
+        });
+    }
+
+    #[gpui::test]
+    fn relative_pointer_echo_keeps_subpixel_motion(cx: &mut TestAppContext) {
+        struct TestPointerCapture;
+
+        impl gpui::PlatformMouseCapture for TestPointerCapture {
+            fn is_active(&self) -> bool {
+                true
+            }
+        }
+
+        let window = cx.add_window(|_window, _cx| RemoteDesktopTestRoot);
+        let protocol = RemoteDesktopProtocol::Rdp;
+        let profile = preview_remote_desktop_profile(protocol);
+        let provider = builtin_preview_provider_registry()
+            .unwrap()
+            .get_for_protocol(protocol)
+            .cloned()
+            .unwrap();
+        let (request_tx, request_rx) = mpsc::channel();
+        let session = cx.new(|_cx| {
+            let mut session = RemoteDesktopSessionEntity::new(
+                TabId(12),
+                profile,
+                provider,
+                None,
+                std::env::temp_dir().join("oxideterm-pointer-echo-test-certificates.json"),
+                RemoteDesktopFrameDeliverySlot::new(),
+                window.into(),
+            );
+            session.worker = Some(RemoteDesktopWorkerOwner::new(
+                request_tx,
+                thread::spawn(|| {}),
+            ));
+            session
+                .state
+                .apply_event(RemoteDesktopHelperEvent::PointerMode {
+                    mode: RemoteDesktopPointerMode::Relative,
+                });
+            session.pointer_capture = Some(Box::new(TestPointerCapture));
+            session
+        });
+
+        for _ in 0..4 {
+            session.update(cx, |session, _cx| {
+                assert!(session.handle_mouse_move(
+                    gpui::point(px(0.0), px(0.0)),
+                    Some(gpui::point(px(0.4), px(0.4))),
+                ));
+            });
+        }
+
+        session.update(cx, |session, _cx| {
+            let cursor = session.state.cursor();
+            assert_eq!((cursor.x, cursor.y), (2, 2));
+        });
+        for _ in 0..4 {
+            assert!(request_rx.recv().is_ok());
+        }
+    }
+
+    #[gpui::test]
+    fn relative_pointer_motion_is_trimmed_at_the_screen_edge(cx: &mut TestAppContext) {
+        struct TestPointerCapture;
+
+        impl gpui::PlatformMouseCapture for TestPointerCapture {
+            fn is_active(&self) -> bool {
+                true
+            }
+        }
+
+        let window = cx.add_window(|_window, _cx| RemoteDesktopTestRoot);
+        let protocol = RemoteDesktopProtocol::Rdp;
+        let profile = preview_remote_desktop_profile(protocol);
+        let provider = builtin_preview_provider_registry()
+            .unwrap()
+            .get_for_protocol(protocol)
+            .cloned()
+            .unwrap();
+        let (request_tx, request_rx) = mpsc::channel();
+        let session = cx.new(|_cx| {
+            let mut session = RemoteDesktopSessionEntity::new(
+                TabId(13),
+                profile,
+                provider,
+                None,
+                std::env::temp_dir().join("oxideterm-pointer-edge-test-certificates.json"),
+                RemoteDesktopFrameDeliverySlot::new(),
+                window.into(),
+            );
+            session.worker = Some(RemoteDesktopWorkerOwner::new(
+                request_tx,
+                thread::spawn(|| {}),
+            ));
+            session
+                .state
+                .apply_event(RemoteDesktopHelperEvent::PointerMode {
+                    mode: RemoteDesktopPointerMode::Relative,
+                });
+            session.pointer_capture = Some(Box::new(TestPointerCapture));
+            session.state.apply_event(RemoteDesktopHelperEvent::Cursor {
+                x: 1023,
+                y: 767,
+                width: 0,
+                height: 0,
+            });
+            session.relative_cursor_estimate = Some((1023.0, 767.0));
+            session.geometry.update(
+                Some(gpui::Bounds {
+                    origin: gpui::point(px(0.0), px(0.0)),
+                    size: gpui::size(px(1024.0), px(768.0)),
+                }),
+                Some(RemoteDesktopSize::clamped(1024, 768)),
+                Some(RemoteDesktopSize::clamped(1024, 768)),
+                1.0,
+            );
+            session
+        });
+
+        session.update(cx, |session, _cx| {
+            assert!(!session.handle_mouse_move(
+                gpui::point(px(0.0), px(0.0)),
+                Some(gpui::point(px(10.0), px(10.0))),
+            ));
+        });
+        assert!(request_rx.try_recv().is_err());
+
+        session.update(cx, |session, _cx| {
+            assert!(session.handle_mouse_move(
+                gpui::point(px(0.0), px(0.0)),
+                Some(gpui::point(px(-10.0), px(-10.0))),
+            ));
+        });
+        assert!(matches!(
+            request_rx.recv().unwrap(),
+            RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy }
+                if (dx + 10.0).abs() < f32::EPSILON && (dy + 10.0).abs() < f32::EPSILON
+        ));
     }
 
     #[gpui::test]

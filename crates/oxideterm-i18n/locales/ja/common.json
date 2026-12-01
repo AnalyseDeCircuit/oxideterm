@@ -1445,6 +1445,7 @@
     "follow_window_size": "ウィンドウサイズに追従",
     "stretch_to_fill": "ウィンドウに合わせて引き伸ばす",
     "local_cursor": "ローカルポインターを使う",
+    "pointer_captured_release": "Esc キーでポインターを解放",
     "current_remote_size": "現在のリモートサイズ",
     "common_resolutions": "一般的な解像度",
     "size_unavailable": "サイズを取得できません",

@@ -41,9 +41,16 @@ impl RemoteDesktopSessionEntity {
         event: &KeyDownEvent,
         overrides: &serde_json::Map<String, serde_json::Value>,
         matcher: DesktopShortcutMatcher,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) {
         self.interrupt_gesture();
+        if self.pointer_is_captured() && event.keystroke.key == "escape" {
+            // The grab locks the local pointer, so Escape is reserved to release it.
+            if self.release_pointer() {
+                cx.notify();
+            }
+            return;
+        }
         if desktop_shortcut_matches(&event.keystroke, "remoteDesktop.paste", overrides, matcher) {
             self.release_shortcut_modifiers(&event.keystroke);
             self.paste_from_system_clipboard(cx);
@@ -204,7 +211,53 @@ impl RemoteDesktopSessionEntity {
         Some(point)
     }
 
-    pub(super) fn handle_mouse_move(&mut self, position: Point<Pixels>) -> bool {
+    pub(super) fn handle_mouse_move(
+        &mut self,
+        position: Point<Pixels>,
+        relative_delta: Option<Point<Pixels>>,
+    ) -> bool {
+        if self.state.pointer_mode() == RemoteDesktopPointerMode::Relative {
+            if !self.pointer_is_captured() {
+                if !self.state.local_cursor {
+                    // A relative server keeps owning the position; an uncaptured
+                    // pointer must not send motion or the remote cursor drifts.
+                    return false;
+                }
+                let previous = self.local_pointer_position.replace(position);
+                let Some(previous) = previous else {
+                    return false;
+                };
+                let window_delta = position - previous;
+                if window_delta.x == Pixels::ZERO && window_delta.y == Pixels::ZERO {
+                    return false;
+                }
+                let Some((dx, dy)) = self.geometry.map_window_delta(window_delta) else {
+                    return false;
+                };
+                let (dx, dy) = self.clamp_relative_delta(dx, dy);
+                if dx == 0.0 && dy == 0.0 {
+                    return false;
+                }
+                self.send_request(RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy });
+                self.echo_relative_cursor(dx, dy);
+                return true;
+            }
+            let Some(delta) = relative_delta else {
+                return false;
+            };
+            let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+            if dx == 0.0 && dy == 0.0 {
+                return false;
+            }
+            let (dx, dy) = self.clamp_relative_delta(dx, dy);
+            if dx == 0.0 && dy == 0.0 {
+                self.echo_relative_cursor(delta.x.into(), delta.y.into());
+                return false;
+            }
+            self.send_request(RemoteDesktopHelperRequest::RelativeMouseMove { dx, dy });
+            self.echo_relative_cursor(dx, dy);
+            return true;
+        }
         let Some(point) = self.map_pointer_position(position) else {
             return false;
         };
@@ -215,12 +268,121 @@ impl RemoteDesktopSessionEntity {
         true
     }
 
+    fn clamp_relative_delta(&self, dx: f32, dy: f32) -> (f32, f32) {
+        let (Some((x, y)), Some(size)) = (
+            self.relative_cursor_estimate,
+            self.state
+                .frame_size()
+                .or_else(|| self.geometry.viewport_size()),
+        ) else {
+            return (dx, dy);
+        };
+        let max_x = size.width.saturating_sub(1) as f32;
+        let max_y = size.height.saturating_sub(1) as f32;
+        (dx.clamp(-x, max_x - x), dy.clamp(-y, max_y - y))
+    }
+
+    fn echo_relative_cursor(&mut self, dx: f32, dy: f32) {
+        let cursor = self.state.cursor();
+        let (base_x, base_y) = self
+            .relative_cursor_estimate
+            .unwrap_or((cursor.x as f32, cursor.y as f32));
+        let bounds = self
+            .state
+            .frame_size()
+            .or_else(|| self.geometry.viewport_size());
+        let (next_x, next_y) = match bounds {
+            Some(size) => {
+                let max_x = size.width.saturating_sub(1) as f32;
+                let max_y = size.height.saturating_sub(1) as f32;
+                (
+                    (base_x + dx).clamp(0.0, max_x),
+                    (base_y + dy).clamp(0.0, max_y),
+                )
+            }
+            None => ((base_x + dx).max(0.0), (base_y + dy).max(0.0)),
+        };
+        self.relative_cursor_estimate = Some((next_x, next_y));
+        self.state.apply_event(RemoteDesktopHelperEvent::Cursor {
+            x: next_x.round() as u32,
+            y: next_y.round() as u32,
+            width: 0,
+            height: 0,
+        });
+    }
+
+    pub(super) fn pointer_is_captured(&self) -> bool {
+        self.pointer_capture.is_some()
+    }
+
+    /// Captures the local pointer for a relative-pointer server. The guard owns
+    /// the platform grab and is dropped by [`Self::release_pointer`].
+    pub(super) fn capture_pointer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.pointer_capture.is_some() {
+            return true;
+        }
+        if self.state.pointer_mode() != RemoteDesktopPointerMode::Relative {
+            return false;
+        }
+        if self.state.local_cursor {
+            // The local pointer stays visible and drives the server via position deltas.
+            return false;
+        }
+        let Ok(capture) = window.capture_relative_mouse() else {
+            return false;
+        };
+        self.pointer_capture = Some(capture);
+        self.state.set_pointer_captured(true);
+        let cursor = self.state.cursor();
+        self.relative_cursor_estimate = Some((cursor.x as f32, cursor.y as f32));
+        self.pointer_activation =
+            Some(cx.observe_window_activation(window, |session, window, cx| {
+                if !window.is_window_active() && session.release_pointer() {
+                    cx.notify();
+                }
+            }));
+        true
+    }
+
+    pub(super) fn release_pointer(&mut self) -> bool {
+        self.pointer_activation = None;
+        self.relative_cursor_estimate = None;
+        self.local_pointer_position = None;
+        if self.pointer_capture.take().is_none() {
+            return false;
+        }
+        self.state.set_pointer_captured(false);
+        let pressed = std::mem::take(&mut self.pressed_mouse_buttons);
+        for button in pressed {
+            self.send_request(RemoteDesktopHelperRequest::MouseButton {
+                button,
+                state: RemoteDesktopMouseButtonState::Released,
+            });
+        }
+        true
+    }
+
     pub(super) fn handle_mouse_button(
         &mut self,
         position: Point<Pixels>,
         button: RemoteDesktopMouseButton,
         state: RemoteDesktopMouseButtonState,
     ) -> bool {
+        if self.state.pointer_mode() == RemoteDesktopPointerMode::Relative {
+            if !self.pointer_is_captured() {
+                return false;
+            }
+            match state {
+                RemoteDesktopMouseButtonState::Pressed => {
+                    self.pressed_mouse_buttons.insert(button);
+                }
+                RemoteDesktopMouseButtonState::Released => {
+                    self.pressed_mouse_buttons.remove(&button);
+                }
+            }
+            self.send_request(RemoteDesktopHelperRequest::MouseButton { button, state });
+            return true;
+        }
         let Some(point) = self.map_pointer_position(position) else {
             return false;
         };
@@ -258,6 +420,17 @@ impl RemoteDesktopSessionEntity {
         position: Point<Pixels>,
         delta: &gpui::ScrollDelta,
     ) -> bool {
+        if self.state.pointer_mode() == RemoteDesktopPointerMode::Relative {
+            if !self.pointer_is_captured() {
+                return false;
+            }
+            let wheel_delta =
+                remote_desktop_wheel_delta_from_scroll(delta, &mut self.wheel_pixel_remainder);
+            if let Some(delta) = wheel_delta {
+                self.send_request(RemoteDesktopHelperRequest::Wheel { delta });
+            }
+            return true;
+        }
         let Some(point) = self.map_pointer_position(position) else {
             return false;
         };
@@ -324,6 +497,7 @@ impl RemoteDesktopSessionEntity {
 
     pub fn release_inputs(&mut self) {
         self.active_gesture = None;
+        self.release_pointer();
         self.last_input_modifiers = RemoteDesktopModifierState::default();
         self.last_lock_keys = None;
         self.pressed_mouse_buttons.clear();

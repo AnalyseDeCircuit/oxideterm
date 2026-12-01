@@ -174,6 +174,8 @@ impl DesktopChrome<'_> {
             .on_hover(cx.listener(|session, hovered: &bool, window, cx| {
                 if *hovered && window.is_window_active() {
                     session.sync_local_clipboard(cx);
+                } else if !*hovered {
+                    session.reset_local_pointer();
                 }
             }))
             .child(remote_desktop_surface_with_appearance(
@@ -184,7 +186,7 @@ impl DesktopChrome<'_> {
                 self.has_background,
             ))
             .on_mouse_move(cx.listener(|session, event: &MouseMoveEvent, _window, cx| {
-                if session.handle_mouse_move(event.position) {
+                if session.handle_mouse_move(event.position, event.relative_delta) {
                     cx.notify();
                 }
                 cx.stop_propagation();
@@ -212,11 +214,13 @@ impl DesktopChrome<'_> {
                     if owner
                         .update(cx, |session, cx| {
                             session.sync_local_clipboard(cx);
+                            let captured = session.capture_pointer(window, cx);
                             if session.handle_mouse_button(
                                 event.position,
                                 remote_button,
                                 RemoteDesktopMouseButtonState::Pressed,
-                            ) {
+                            ) || captured
+                            {
                                 cx.notify();
                             }
                         })
@@ -558,6 +562,9 @@ impl DesktopChrome<'_> {
             Default::default(),
             cx.listener(|this, _event, _window, cx| {
                 this.state.local_cursor = !this.state.local_cursor;
+                if this.state.local_cursor {
+                    this.release_pointer();
+                }
                 cx.notify();
             }),
         ))
@@ -713,6 +720,29 @@ impl DesktopChrome<'_> {
                     .bg(rgb(status_color))
                     .flex_none(),
             )
+            // Relative-pointer servers lock the local cursor, so advertise the Esc release hatch.
+            .when(session.pointer_is_captured(), |footer| {
+                footer.child(
+                    div()
+                        .id("remote-desktop-pointer-release")
+                        .h(px(20.0))
+                        .px(px(self.tokens.spacing.two))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .rounded(px(self.tokens.radii.sm))
+                        .bg(rgba((theme.accent << 8) | 0x1a))
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(theme.accent))
+                        .cursor_pointer()
+                        .child(self.i18n.t("remote_desktop.pointer_captured_release"))
+                        .on_click(cx.listener(|session, _event, _window, cx| {
+                            if session.release_pointer() {
+                                cx.notify();
+                            }
+                        })),
+                )
+            })
             .child(
                 div()
                     .min_w(px(0.0))
