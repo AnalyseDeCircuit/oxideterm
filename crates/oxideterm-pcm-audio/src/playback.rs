@@ -1,16 +1,20 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-#[cfg(any(target_os = "macos", test))]
-use std::sync::{Mutex, atomic::AtomicU64};
+#[cfg(target_os = "macos")]
+use std::sync::mpsc::RecvTimeoutError;
 use std::{
     fmt,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, RecvTimeoutError, SyncSender},
+        mpsc::{self, SyncSender},
     },
     thread::{self, JoinHandle},
+};
+#[cfg(any(target_os = "macos", test))]
+use std::{
+    sync::{Mutex, atomic::AtomicU64},
     time::{Duration, Instant},
 };
 
@@ -357,7 +361,7 @@ fn run_pcm_output(
     while !shutdown_requested.load(Ordering::Acquire) {
         match event_rx.recv() {
             Ok(WorkerEvent::Shutdown) | Err(_) => break,
-            Ok(WorkerEvent::AudioActive) => {}
+            Ok(_) => {}
         }
     }
     drop(stream);

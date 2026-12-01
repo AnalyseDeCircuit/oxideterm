@@ -1,12 +1,16 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 #[cfg(feature = "playback")]
 use std::{ffi::c_void, ptr::NonNull, sync::mpsc::SyncSender};
 
 use block2::RcBlock;
-use objc2::{rc::autoreleasepool, runtime::Bool};
+use objc2::{
+    msg_send,
+    rc::autoreleasepool,
+    runtime::{AnyClass, AnyObject, Bool},
+};
 use objc2_avf_audio::{AVAudioRoutingArbiter, AVAudioRoutingArbitrationCategory};
 #[cfg(feature = "playback")]
 use objc2_core_audio::{
@@ -15,7 +19,19 @@ use objc2_core_audio::{
     kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyElementMain,
     kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
 };
-use objc2_foundation::NSError;
+use objc2_foundation::{NSDictionary, NSError, NSNumber, NSObject, NSString};
+
+#[link(name = "MediaPlayer", kind = "framework")]
+unsafe extern "C" {
+    static MPMediaItemPropertyTitle: &'static NSString;
+    static MPNowPlayingInfoPropertyPlaybackRate: &'static NSString;
+    static MPNowPlayingInfoPropertyIsLiveStream: &'static NSString;
+}
+
+const MP_NOW_PLAYING_PLAYBACK_STATE_PLAYING: usize = 1;
+const MP_NOW_PLAYING_PLAYBACK_STATE_STOPPED: usize = 3;
+const MP_REMOTE_COMMAND_HANDLER_STATUS_SUCCESS: isize = 0;
+const NOW_PLAYING_TITLE: &str = "OxideTerm Remote Desktop";
 
 #[cfg(feature = "playback")]
 use crate::playback::WorkerEvent;
@@ -102,9 +118,106 @@ impl Drop for DefaultOutputDeviceListener {
     }
 }
 
-/// Participates in macOS AirPods automatic switching via `AVAudioRoutingArbiter`
-/// on behalf of the GUI host process.
+/// Updates macOS `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter` so
+/// `audiomxd` promotes remote desktop playback from low-priority Ambient (201)
+/// to Media Playback (301), enabling AirPods Smart Routing to switch away from
+/// an actively playing iPhone/iPad and yield back immediately when playback stops.
+fn set_now_playing_active(active: bool) {
+    static NOW_PLAYING_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    static REMOTE_COMMANDS_INSTALLED: OnceLock<()> = OnceLock::new();
+
+    let _guard = NOW_PLAYING_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    autoreleasepool(|_| {
+        let Some(command_center_cls) = AnyClass::get(c"MPRemoteCommandCenter") else {
+            return;
+        };
+        let Some(info_center_cls) = AnyClass::get(c"MPNowPlayingInfoCenter") else {
+            return;
+        };
+
+        // SAFETY: `MPRemoteCommandCenter` and `MPNowPlayingInfoCenter` are
+        // process-wide MediaPlayer singletons available on macOS 10.12.2+.
+        unsafe {
+            let command_center: *mut AnyObject = msg_send![command_center_cls, sharedCommandCenter];
+            let info_center: *mut AnyObject = msg_send![info_center_cls, defaultCenter];
+            if command_center.is_null() || info_center.is_null() {
+                return;
+            }
+
+            let play_cmd: *mut AnyObject = msg_send![command_center, playCommand];
+            let pause_cmd: *mut AnyObject = msg_send![command_center, pauseCommand];
+
+            if active {
+                REMOTE_COMMANDS_INSTALLED.get_or_init(|| {
+                    if !play_cmd.is_null() {
+                        let play_handler = RcBlock::new(|_event: *mut AnyObject| -> isize {
+                            MP_REMOTE_COMMAND_HANDLER_STATUS_SUCCESS
+                        });
+                        let _: *mut AnyObject =
+                            msg_send![play_cmd, addTargetWithHandler: &*play_handler];
+                    }
+                    if !pause_cmd.is_null() {
+                        // When another Apple device reclaims AirPods, `BTSmartRoutingDaemon`
+                        // sends a remote Pause command to the Mac's Now Playing client.
+                        // Clearing Now Playing lets the other device take AirPods cleanly.
+                        let pause_handler = RcBlock::new(|_event: *mut AnyObject| -> isize {
+                            set_now_playing_active(false);
+                            leave_playback_arbitration();
+                            MP_REMOTE_COMMAND_HANDLER_STATUS_SUCCESS
+                        });
+                        let _: *mut AnyObject =
+                            msg_send![pause_cmd, addTargetWithHandler: &*pause_handler];
+                    }
+                });
+
+                if !play_cmd.is_null() {
+                    let _: () = msg_send![play_cmd, setEnabled: Bool::YES];
+                }
+                if !pause_cmd.is_null() {
+                    let _: () = msg_send![pause_cmd, setEnabled: Bool::YES];
+                }
+
+                let title = NSString::from_str(NOW_PLAYING_TITLE);
+                let rate = NSNumber::new_f64(1.0);
+                let live = NSNumber::new_bool(true);
+                let keys: [&NSString; 3] = [
+                    MPMediaItemPropertyTitle,
+                    MPNowPlayingInfoPropertyPlaybackRate,
+                    MPNowPlayingInfoPropertyIsLiveStream,
+                ];
+                let values: [&NSObject; 3] = [&*title, &*rate, &*live];
+                let info = NSDictionary::from_slices(&keys, &values);
+
+                let _: () = msg_send![info_center, setNowPlayingInfo: &*info];
+                let _: () =
+                    msg_send![info_center, setPlaybackState: MP_NOW_PLAYING_PLAYBACK_STATE_PLAYING];
+            } else {
+                let _: () =
+                    msg_send![info_center, setPlaybackState: MP_NOW_PLAYING_PLAYBACK_STATE_STOPPED];
+                let null_info: *const AnyObject = std::ptr::null();
+                let _: () = msg_send![info_center, setNowPlayingInfo: null_info];
+                if !play_cmd.is_null() {
+                    let _: () = msg_send![play_cmd, setEnabled: Bool::NO];
+                }
+                if !pause_cmd.is_null() {
+                    let _: () = msg_send![pause_cmd, setEnabled: Bool::NO];
+                }
+            }
+        }
+    });
+}
+
+/// Participates in macOS AirPods automatic switching via `MPNowPlayingInfoCenter`
+/// and `AVAudioRoutingArbiter` on behalf of the GUI host process.
 pub(crate) fn begin_host_playback_arbitration(on_complete: impl FnOnce() + Send + 'static) {
+    // Publish Now Playing first so `audiomxd` raises Mac's routing score to 301
+    // (Media Playback) before the helper opens its CoreAudio output stream.
+    set_now_playing_active(true);
+
     let on_complete = Mutex::new(Some(on_complete));
     autoreleasepool(|_| {
         let handler = RcBlock::new(move |_default_device_changed: Bool, error: *mut NSError| {
@@ -133,6 +246,13 @@ pub(crate) fn begin_host_playback_arbitration(on_complete: impl FnOnce() + Send 
             );
         }
     });
+}
+
+/// Releases host Now Playing state and routing arbitration so nearby Apple
+/// devices can reclaim AirPods immediately.
+pub(crate) fn leave_host_playback_arbitration() {
+    set_now_playing_active(false);
+    leave_playback_arbitration();
 }
 
 /// Participates in macOS AirPods automatic switching via `AVAudioRoutingArbiter`.

@@ -76,7 +76,7 @@ impl HostAudioRoutingArbiter {
 
         if decision == ReleaseDecision::LeaveArbitration {
             #[cfg(target_os = "macos")]
-            crate::macos::leave_playback_arbitration();
+            crate::macos::leave_host_playback_arbitration();
         }
     }
 
@@ -99,7 +99,7 @@ impl HostAudioRoutingArbiter {
                 // Re-assert leave if an earlier beginArbitration finished after
                 // the final lease was already released.
                 #[cfg(target_os = "macos")]
-                crate::macos::leave_playback_arbitration();
+                crate::macos::leave_host_playback_arbitration();
             }
             CompleteDecision::Ignore => {}
         }
