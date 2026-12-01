@@ -1,6 +1,37 @@
-# Native editor memory: findings and measurements
+# Native editor memory: owners, probes, and measurements
 
-Date: 2026-10-27. Baseline: main at 38fa618ba; subsequent changes are recorded by batch below.
+[简体中文](zh-Hans/native-editor-memory.md)
+
+Start by distinguishing memory retained by an open document, capacity retained when a view is hidden, and transient allocations during an operation. A retained syntax tree, pending save payload, or render cache has a different owner and a different release condition.
+
+## Find the allocation owner
+
+| What grows | Where to look | Behavior to preserve |
+| --- | --- | --- |
+| Text contents, snapshots, edits, or undo history | [TextBuffer](../../crates/oxideterm-editor-core/src/buffer.rs) and its [piece table](../../crates/oxideterm-editor-core/src/piece_table.rs) | Shared text and snapshot descriptors avoid flattening at boundaries that accept pieces. Snapshots remain immutable across later edits; undo and redo restore exact ranges and saved-revision state. A contiguous `text_snapshot` can still materialize the whole document. |
+| Open, save, or workspace synchronization | [IDE editor actions](../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs), [workspace model](../../crates/oxideterm-ide-core/src/model.rs), and [filesystem text conversion](../../crates/oxideterm-ide-fs/src/text.rs) | Current text, saved text and an in-flight save may legitimately differ. Share immutable pieces; keep save preconditions, encoding/line endings, dirty-close behavior and file limits. An in-memory editor probe does not measure file-open, conversion or write peaks. |
+| Syntax after an edit, grammar change, or tab switch | [Syntax task](../../crates/oxideterm-gpui-editor/src/surface/syntax_task.rs), [parser input](../../crates/oxideterm-editor-syntax/src/source.rs), and [syntax session](../../crates/oxideterm-editor-syntax/src/session.rs) | Native parsing reads shared pieces. Incremental work reuses its previous tree; a full reset releases the obsolete runtime before the rebuild. Discard work with a stale generation or buffer version and preserve multiline/injected language behavior. |
+| Search, line layout or platform input | [Editor search](../../crates/oxideterm-gpui-editor/src/surface/search.rs), [compact matches](../../crates/oxideterm-editor-core/src/find_matches.rs), [wrap/folds](../../crates/oxideterm-gpui-editor/src/surface/wrap.rs), and [horizontal layout](../../crates/oxideterm-gpui-editor/src/surface/segments.rs) | Search results and editable state are not viewport caches. Preserve overlapping matches, selection and undo. Keep a correct full-line shaping path when per-segment geometry differs, and preserve UTF-16/IME behavior in [platform input](../../crates/oxideterm-gpui-editor/src/surface/input.rs). |
+| Hidden editor or Markdown preview | [IDE preview lifecycle](../../crates/oxideterm-gpui-ide/src/surface/markdown_preview.rs) and [Markdown layout](../../crates/oxideterm-gpui-markdown/src/layout.rs) | Release editor and parsed preview caches without discarding drafts, history, or valid scroll/disclosure state. Count detached visible surfaces as active and prevent stale parse results from restoring hidden caches. |
+
+The browser shares editing behavior but not the native grammar backend. The [Wasm syntax adapter](../../crates/oxideterm-editor-syntax/src/wasm_stub.rs) reports unavailable native parsing while language detection and bracket matching remain available. Do not use the native syntax measurements to estimate browser memory.
+
+## Choose a comparable probe
+
+Run only the probe for the changed owner. [Editor probes](../../crates/oxideterm-gpui-editor/src/surface/performance.rs) cover search, editing, layout, scrolling, paired syntax reset, and fragmented snapshots. The probes beside [IDE save synchronization](../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs), [file conversion](../../crates/oxideterm-ide-fs/src/text.rs), and [Markdown rendering](../../crates/oxideterm-gpui-markdown/src/render.rs) isolate work outside the buffer. Exact commands and fixture parameters are recorded with the measurements below.
+
+Use the same revision inputs, host, development profile, window metrics, and fixture for before and after. Record which owners are already initialized at the baseline, whether the result is retained live heap or a sampled peak, and whether a timing ends at dispatch, worker completion, or paint. In a hide/return probe, record both retained heap after hiding and restoration time; one can improve while the other worsens. Use native acceptance for scrolling responsiveness, font shaping, IME and GPU work; the headless frame probe does not exercise those costs. See [performance and benchmarking](performance-and-benchmarking.md) for comparison and reporting conventions.
+
+## Historical measurements
+
+The first baseline was `38fa618ba` (2026-10-27). Batches below preserve their own comparators, fixture definitions, and test results. They are evidence about those revisions, not fresh measurements of the current checkout. Later batches supersede earlier descriptions of the live implementation.
+
+| Question | Historical result to use |
+| --- | --- |
+| Does windowing avoid retaining a full document layout? | [Batch 15](#fifteenth-batch-shared-markdown-trees-and-indexed-block-heights-2026-10-30): additional layout heap for 10,000 blocks fell from 6,566,928 to 328,000 bytes. |
+| Does syncing an edited tab duplicate the file? | [Batch 14](#fourteenth-batch-shared-save-contents-sparse-folds-and-snapshot-metadata-2026-10-30): synchronizing and capturing a 64 MiB edit fell from 67,126,528 to 1,616 retained bytes above baseline. File encoding was measured separately. |
+| Is a syntax rebuild the same as the retained syntax cost? | [Batches 12](#twelfth-batch-release-obsolete-state-before-a-full-syntax-rebuild-2026-10-30) and [13](#thirteenth-batch-syntax-reads-shared-text-pieces-directly-2026-10-30) reduced rebuild peaks; the older [owner-release probe](#the-27-mib-syntax-allocation-is-mostly-the-tree) measured the tree separately. |
+| What is the trade-off when an editor is hidden? | [Batch 4](#fourth-batch-inactive-ide-tabs-and-markdown-previews): much lower retained heap for hidden source and preview tabs, with extra work when returning. |
 
 ## Fifteenth batch: shared Markdown trees and indexed block heights (2026-10-30)
 
@@ -487,7 +518,7 @@ improvements remove copying and queue delays rather than restoring full-frame re
   measurement was performed for this batch.
 
 ```sh
-cargo test --locked -p oxideterm-gpui-app --bin oxideterm-native knowledge_statistics_redraw_cost -- --ignored --nocapture --test-threads=1
+cargo test --locked -p oxideterm-gpui-ai --lib knowledge_statistics_redraw_cost -- --ignored --nocapture --test-threads=1
 cargo test --locked -p gpui-pre --lib long_animation_memory -- --ignored --nocapture --test-threads=1
 ```
 
@@ -1062,7 +1093,7 @@ Raw allocation values for reproduction:
 The first workload initializes shared runtime state. Subsequent closed-window allocations stay
 near that initialized baseline, and the benchmark verifies that the editor entity is released.
 
-## Changes implemented
+### Changes in the second batch
 
 - **Literal search:** [search.rs](../../crates/oxideterm-editor-core/src/search.rs)
   reads piece-table chunks through a 64 KiB window with query-length overlap and Unicode
@@ -1088,34 +1119,11 @@ near that initialized baseline, and the benchmark verifies that the editor entit
 - **Earlier batch retained:** the 1 MiB estimated layout/highlight cache budget pins currently
   rendered rows; search uses sorted results without a separate index for every document line.
 
-## Remaining large allocations, in priority order
+### What the second batch left to later batches
 
-### 1. Explicit snapshots still duplicate edited text
+Save and workspace synchronization still built contiguous snapshots at this point. The syntax worker shared piece sources but temporarily flattened them; search results and cross-piece undo still retained larger representations. [Batches 10](#tenth-batch-editor-search-and-shared-edit-text-2026-10-29) and [11](#eleventh-batch-single-pass-transactions-and-cross-piece-undo-2026-10-30) changed match and undo storage. Batches 13 and 14 changed syntax input and the save/workspace path. Use the corresponding results instead of treating those older allocation paths as current.
 
-`TextBuffer::text_snapshot` calls `with_text`, which materializes the current piece table
-as an `Arc<str>`. The original text and added text remain separately owned by storage.
-Save, workspace synchronization and Markdown preview consume this contiguous snapshot.
-[syntax_task.rs](../../crates/oxideterm-gpui-editor/src/surface/syntax_task.rs) now captures a
-shared piece snapshot and flattens it only temporarily inside the worker.
-
-The workspace's current and saved versions share allocations when equal, but an edited
-version and its saved predecessor can both remain alive for valid dirty-state, save and
-conflict handling. See [editor_actions.rs](../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs)
-and [model.rs](../../crates/oxideterm-ide-core/src/model.rs).
-
-**Next structural change:** extend the shared snapshot through syntax query collectors and
-workspace consumers, followed by chunk-fed syntax input. The current added-text buffer uses
-copy-on-write while a snapshot is alive; independently frozen append blocks would avoid copying
-a large added-text buffer on its next edit. Serialize contiguous text only at boundaries
-that require it. Preserve saved-version identity, in-flight save contents, cancellation and
-old snapshot independence. Merely dropping saved text would break existing behavior.
-
-Other `with_text` users, including Markdown prefix commands and language detection, can still
-materialize a full buffer. The single-line fast path in `with_line_text` also retains one.
-
-### 2. Syntax state dominates source-code files
-
-Releasing owners separately in the 1 MiB Rust workload measured:
+The second batch's 1 MiB Rust workload attributed retained memory to separate owners:
 
 | Owner | Live bytes released |
 | --- | ---: |
@@ -1124,81 +1132,7 @@ Releasing owners separately in the 1 MiB Rust workload measured:
 | Bracket index | 966656 |
 | Unwrapped display widths after this batch | 163888 |
 
-The third-batch ownership probe above separates the parser/store from the rest of this aggregate.
-[session.rs](../../crates/oxideterm-editor-syntax/src/session.rs) retains a parser and tree;
-[plugin.rs](../../crates/oxideterm-editor-syntax/src/plugin.rs) shares immutable language/query
-data but gives each document parser an execution store. Injected languages own additional
-sessions.
-
-Tree-sitter 0.27.0 already calls `ts_parser_reset` after a successful parse and releases its
-old-tree reference there. Adding another reset is not a demonstrated memory fix.
-
-**Next structural decision:** change tree retention only where inactive-view lifecycle permits
-it; separately profile injected-language sessions. Retain full syntax semantics: parsing only visible lines can lose
-multiline comments, nested scopes, folding and ancestor-dependent query results.
-
-The highlight cache already uses relative 32-bit offsets. It still retains all highlights
-and per-root blocks. The bracket index retains machine-word endpoints and a close-order index.
-Both can be compacted further, but that alone cannot remove the much larger syntax-session cost.
-
-### 3. Initial and context-dependent long-line layout still need full measurement
-
-[segments.rs](../../crates/oxideterm-gpui-editor/src/surface/segments.rs) now bounds retained
-horizontal layout when segment shaping agrees with full-line geometry. Its initial validation
-still shapes the whole line, and contextual/reordered text can stay on the original path.
-That path may retain full text, highlight chunks and glyph positions while only a small portion
-is visible. The 1 MiB cache intentionally cannot evict the current frame's working set.
-
-**Next rendering change:** a context-aware shaping interface that avoids initial full glyph
-storage and supports more contextual sequences. Character-count clipping
-alone would break combining characters, joined emoji, fallback fonts and bidirectional shaping.
-Native rendering validation is needed for this change.
-
-Ordinary wrapping now has a sparse per-line wrap index and incremental measured advances.
-Folded layout still uses explicit records. Width changes still scan compact measurements to
-recompute break positions, but reuse cached native advances; uncached variable-width lines
-are measured again within the bounded cache policy.
-
-### 4. Dense matches and replace-all scale with match count
-
-Each `FindMatch` stores two machine-word byte positions, or 16 bytes on this host, before
-vector spare capacity. A million matches therefore require at least about 15.3 MiB.
-Replace-all additionally builds one owned replacement string per edit and inverse text for
-undo. This batch deliberately preserves the complete result set and transaction behavior.
-
-**Next change:** compact match storage and shared replacement payloads, preserving navigation,
-counts, overlapping-match behavior and one-step undo. Silently capping results is not equivalent.
-
-### 5. Undo retains independently allocated text
-
-[buffer.rs](../../crates/oxideterm-editor-core/src/buffer.rs) stores a vector of inverse
-`TextEdit` values per transaction; each replacement owns a `String`. Small edits have
-allocation/metadata overhead, and large deletions can retain text also present in a shared
-saved snapshot. The piece table already reclaims unused added text and sufficiently dead
-unshared original text; that does not eliminate independently owned history payloads.
-
-**Next change:** share immutable text ranges for history and group storage allocations while
-preserving the existing transaction boundaries, saved revision, redo invalidation and exact
-restoration. Do not save memory by discarding supported undo history.
-
-### 6. File opening and saving have separate transient peaks
-
-[local.rs](../../crates/oxideterm-ide-fs/src/local.rs) reads file bytes before decoding.
-[text.rs](../../crates/oxideterm-ide-fs/src/text.rs) holds decoded text while constructing the
-line-ending-normalized output. Encoding restores line endings, encodes, and copies into the
-output byte vector. These stages can overlap several document-sized allocations.
-
-**Next change:** transfer owned buffers on unchanged UTF-8/LF paths and stream conversion where
-appropriate, retaining explicit encoding/BOM behavior, size limits, zeroization and atomic-save
-semantics. The editor benchmark above starts with an in-memory string and does not measure
-these file-I/O peaks.
-
-### 7. Coordinate conversion now saves memory but still scans prefixes
-
-UTF-16 conversion over pieces avoids allocation, but remains linear in the examined prefix.
-Many edits also make the flat piece vector more expensive to traverse. Cached summaries per
-text block could provide line/UTF-16 lookup without full-prefix scans. This is a reason to
-consider an indexed piece tree, not to add another whole-document cache.
+The third batch split the syntax-session allocation into parser/store and tree owners. More compact highlight or bracket indexes would not account for the larger tree cost in this fixture.
 
 ## Lessons from mature implementations
 
@@ -1216,7 +1150,7 @@ consider an indexed piece tree, not to add another whole-document cache.
 These references inform the ownership and representation decisions. The changes here are
 implemented against OxideTerm's existing piece table and editor contracts.
 
-## Verification
+### Second-batch verification
 
 - Editor core: 26 ordinary tests passed; existing manual memory benchmarks remain ignored by default.
 - Syntax: 25 ordinary tests passed, including cancellation and injected-language behavior.

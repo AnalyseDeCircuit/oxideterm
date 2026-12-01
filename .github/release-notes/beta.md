@@ -46,5 +46,6 @@ sudo dpkg -i OxideTerm_*_linux_*.deb && sudo apt-get install -f
 ## 相关链接 / Links
 
 - [文档 / Documentation](https://oxideterm.app)
+- [移动端 / OxideTerm Mobile](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 - [问题反馈 / GitHub Issues](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 - [更新日志 / Changelog](https://github.com/AnalyseDeCircuit/oxideterm/tree/main/docs/changelog)

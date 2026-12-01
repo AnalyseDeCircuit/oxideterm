@@ -1,60 +1,66 @@
 # Cloud Sync v3
 
-The desktop, CLI, and MCP use the same prepare/apply/publish coordinator. Domain stores remain the owners of application data; Automerge records causal changes and conflict candidates. User workflows are in [Cloud Sync and Backups](../user-guide/en/cloud-sync-and-backups.md).
+[简体中文](zh-Hans/cloud-sync-v3.md)
 
-## Data and Merge Ownership
+The domain stores own the configuration in use; the sync replica records what changed and which versions disagree. Start in [the shared coordinator](../../crates/oxideterm-cloud-sync/src/operation/synchronize.rs) when merge, recovery, or publication is wrong. Start in the caller when the wrong scope, direction, or approval reached it. See [Cloud Sync and Backups](../user-guide/en/cloud-sync-and-backups.md) for the user workflow.
 
-Persist the encrypted local replica together with the effective baseline last applied to domain stores. Capture local changes against that baseline. Independent edits merge automatically; concurrent candidates remain available and the current local value stays in use until explicit resolution. Excluding a resource from sync does not delete its remote record.
+## Owners and entry points
 
-Mappings cover saved connections, local terminals, serial, Telnet, Mosh, standalone SFTP/FTP, remote desktops, forwarding rules, Quick Commands and collections, TOTP metadata, application settings, and plugin settings. Display metadata is independent of connection configuration; settings merge by leaf. Device credential references and usage timestamps stay local. Environment variables and credentials have separate opt-in scopes, including on receipt from another device.
+| Boundary | Code to read |
+| --- | --- |
+| Desktop preview, conflict selection, and operation lifecycle | [Panel](../../crates/oxideterm-gpui-cloud-sync/src/panel/causal.rs) and [causal runtime](../../crates/oxideterm-gpui-cloud-sync/src/runtime/causal.rs); the app [mounts the feature](../../crates/oxideterm-gpui-app/src/workspace/cloud_sync/surface.rs) and supplies the live stores. |
+| CLI command and configuration ownership | [cloud_sync_write.rs](../../crates/oxideterm-cli/src/cloud_sync_write.rs) takes the desktop channel locks and, in portable mode, the bundle lock for the operation. [Cached preview and diff](../../crates/oxideterm-cli/src/cloud_sync_preview.rs) answer a different question from a fresh remote prepare. |
+| Public MCP | [sync_protocol.rs](../../crates/oxideterm-public-mcp-host/src/sync_protocol.rs) prepares plans and applies them on the desktop owner. [Plan and undo handles](../../crates/oxideterm-public-mcp-host/src/sync_handles.rs) are bounded and expire. Apply checks the current settings and configuration; undo is available only where the checkpoint covers the affected scope. |
+| Shared mapping, merge, and state | [ConfigurationView](../../crates/oxideterm-cloud-sync/src/sync_v3/mapping.rs), [SyncReplica](../../crates/oxideterm-cloud-sync/src/sync_v3/replica.rs), and [ReplicaStore](../../crates/oxideterm-cloud-sync/src/sync_v3/storage.rs). |
 
-Credentials use encrypted objects and causal version references, never plaintext values in the CRDT. Owner adapters handle managed SSH keys, passphrases, primary and hop passwords, proxy and privilege credentials, AI keys, and plugin keys. Plugin secret accounts become discoverable through their owner's read/check/write/delete operations; native storage is not an inventory of arbitrary historical plugin accounts.
+The CLI's `cloud-sync sync`, `push`, `pull`, and remote `apply --strategy merge` all call causal **merge**. Without `--yes` they prepare a remote preview without committing domain data or publishing. Replace, rename, and skip are archive strategies, not alternatives to v3 merge. `resolve --strategy local-wins` selects local candidates; use the desktop preview to select individual remote candidates.
 
-For a new mapping, update capture, application, recovery, and scope handling together using [Settings, Data, and Migrations](settings-data-and-migrations.md#include-business-data-in-cloud-sync).
+Desktop **Download** applies remote values in scope without a remote write and refuses to apply unresolved download conflicts. **Merge** combines causal changes. **Upload** publishes selected local values as the chosen state after comparing with remote history. These are different plans, not different provider protocols.
 
-## Immutable Publication
+## What merges
 
-Snapshots use `sync-v3/<device>/<sequence>-<digest>.oxide`. Reserve the sequence and persist the encrypted upload bytes before writing to the network. Retrying uses the same path and ciphertext, including when the original response was lost. Verify the remote bytes with a read before acknowledging publication.
+The encrypted local replica persists the effective baseline last applied to the domain stores. Capture local edits against that baseline, not whichever candidate Automerge happens to display first. Independent edits merge; on conflict, the existing local value remains in use until explicit resolution. A new, conflicted record stays unmaterialized if there is no complete local record. Excluding a resource does not write a deletion.
 
-Discover each writer's latest snapshot instead of overwriting a shared pointer. Validate writer, sequence, digest, and encrypted content before merging. Observed versions avoid repeated downloads; unchanged documents avoid uploads. Cleanup affects only the current writer, retaining its newest five snapshots and everything acknowledged within 24 hours. A full snapshot retains causal history even when older remote objects are removed.
+Mappings cover saved SSH connections, local terminals, serial, Telnet, Mosh, BLE, plugin connections, containers, standalone SFTP and FTP, remote desktops, forwarding rules, Quick Commands and collections, TOTP metadata, application settings, and plugin settings. Display metadata merges independently from connection configuration; application settings merge by leaf. Native credential references and device-local usage metadata do not travel. Credential values and local-terminal environment variables have separate opt-ins, including for application on the receiving device.
 
-WebDAV, S3, Dropbox, OneDrive, Google Drive, Gist, Git, and HTTP JSON use this contract. Flat providers encode the namespace in object names. First-time Gist creation requires confirmation and persists the private destination ID before upload; retries reuse that identity and pending publication.
+Automerge stores references to value objects. Authorized credential values can be present in those objects and are encrypted with the replica and published snapshot; they are not safe to log or put in preview labels. The [profile](../../crates/oxideterm-cloud-sync/src/credentials.rs) and [auxiliary](../../crates/oxideterm-cloud-sync/src/sync_v3/auxiliary_secrets.rs) adapters handle managed SSH keys, primary and hop passwords, passphrases, proxy and privilege credentials, AI keys, and plugin keys. Plugin secret accounts become discoverable through the plugin owner's read/check/write/delete path; native storage is not an inventory of arbitrary historical accounts. For a new resource, follow [the mapping workflow](settings-data-and-migrations.md#include-business-data-in-cloud-sync).
 
-## Coordinated Apply and Recovery
+## Apply, recover, and publish
 
-1. Prepare the remote merge without mutating domain stores.
-2. Re-read live local values so edits made during download remain concurrent.
-3. Write an encrypted recovery journal before coordinated domain mutations.
-4. Apply through the owning stores and commit domain data, effective baseline, and replica.
-5. Publish the reserved immutable snapshot and verify it.
+1. **Prepare.** Read the local stores, enumerate each writer's latest publication, and build a preview without applying domain writes or publishing. Keep the plan and its operation permit together.
+2. **Apply.** Re-read the live stores after the network phase to keep intervening edits concurrent. Validate the desired state, including referenced owners, then write an encrypted [recovery journal](../../crates/oxideterm-cloud-sync/src/sync_v3/recovery.rs) before changing multiple stores. Record new protected slots before creating them; defer deletion of obsolete slots until commit. Commit domain data, the effective baseline, and the replica on the configuration owner.
+3. **Publish.** Reserve the sequence and persist the exact encrypted bytes before the network write. A lost response retries the same path and ciphertext. [Provider publication](../../crates/oxideterm-cloud-sync/src/backend/publications.rs) reads the bytes back before acknowledging the write. Edits made during upload remain dirty because the baseline is captured at application.
 
-Record new protected credential slots before creating them; delete obsolete slots only after commit. Rollback restores values and protected-account inventories, including explicit deletion. Startup and CLI entry points recover unfinished journals before constructing consumers. Recovery during a running desktop operation uses the live forwarding registry and refreshes runtime consumers.
+Objects use `sync-v3/<writer>/<sequence>-<digest>.oxide`. Verify path identity and encrypted content before merging. Observed publications avoid repeated downloads; unchanged documents avoid uploads. Cleanup affects the current writer's objects only and retains its newest five and those acknowledged within the last 24 hours. Each full snapshot keeps its causal history after earlier objects are removed.
 
-The baseline is captured at local application, so edits made during upload remain dirty. MCP previews are bounded, expiring plans: apply checks current settings and configuration rather than trusting an old preview. Undo is available only where the checkpoint can restore the affected scope.
+An unfinished journal restores the prior domain state and protected-account inventory, including removal of slots created by the failed operation. A committed journal resumes cleanup rather than undoing the applied changes. Desktop [startup](../../crates/oxideterm-gpui-app/src/workspace/root/init.rs) recovers before mounting consumers; running desktop sync recovers on the live owner, using its forwarding registry and refreshing consumers. Pending recovery blocks other CLI configuration writes through the [write guard](../../crates/oxideterm-cli/src/write_guard.rs); read-only and portable-unlock operations stay available. Reopen the desktop or use a confirmed CLI sync with the desktop closed; keep the journal and the protected store intact.
 
-## Entry Points
+## Providers and HTTP JSON
 
-CLI `cloud-sync sync`, `push`, `pull`, and remote `apply --strategy merge` use the coordinator. Without `--yes`, synchronization prepares a remote preview without applying domain data or publishing. Legacy replace/rename/skip strategies are rejected. `resolve --strategy local-wins` selects local candidates; choose individual remote candidates in the desktop. Separate preview/diff commands inspect cached state.
-
-The CLI holds the desktop-instance locks through recovery and synchronization. Pending recovery blocks other configuration writes; read-only and portable-unlock operations remain available. MCP uses the desktop owner and does not expose secret values.
-
-## HTTP JSON Object Contract
+WebDAV, S3, Dropbox, OneDrive, Google Drive, Gist, Git, and HTTP JSON implement the same publication lifecycle. Flat providers encode the namespace in object names. First-time Gist creation requires confirmation; the private Gist ID is persisted before upload so retries reuse the destination.
 
 - `GET /v1/namespaces/{namespace}/objects?prefix=sync-v3/&cursor={cursor}` returns `{"objects":[{"path":"sync-v3/<writer>/<sequence>-<digest>.oxide"}],"nextCursor":null}`. Omit `cursor` initially and follow every nonempty `nextCursor`.
 - A new namespace returns an empty `objects` array. A 404, 405, or 501 on listing means the server needs the listing API; it does not mean an empty sync space.
 - `GET /v1/namespaces/{namespace}/objects/{path}` returns exact bytes or 404. `PUT` stores the object; the client reads it back before acknowledging publication.
 - `DELETE` at the same path removes a superseded object. Successful responses and 404 are idempotent success.
 
-Listings must cover all matching objects. Cursors are opaque and must advance. Malformed identities and repeated cursors are errors, not partial success. Deploy a compatible `oxideterm.cloud-sync-server` with listing and deletion support before using v3; individual-object read/write endpoints alone are insufficient.
+Listings must cover all matching objects. Cursors are opaque and must advance. Malformed identities and repeated cursors are errors. If the client reports `sync_protocol_upgrade_required`, inspect the [listing and deletion adapter](../../crates/oxideterm-cloud-sync/src/backend/http_json/publications.rs) and deploy a server with both endpoints; successful individual object reads and writes do not establish v3 support.
 
-## Archives, Upgrade, and Password Changes
+## Archives, upgrade, and password changes
 
-The `.oxide` version 2 container authenticates its header, purpose, salt, and nonce, and encrypts metadata with the payload. Released version 1 archives remain readable. Archive restore creates local changes; it never restores replica identity or publication history. Legacy cloud objects can be converted into causal snapshots without deleting the old objects, while only selected resources are applied locally.
+The [version 2 container](../../crates/oxideterm-connections/src/oxide_file/container.rs) authenticates the header, salt and nonce and encrypts the document purpose and metadata with the payload. Archives and sync publications use password-derived keys; local replicas and recovery journals use a separate protected local key. Released version 1 archives remain readable. An archive restore creates local changes; it does not restore replica identity or publication history. Legacy cloud objects can be converted to causal snapshots without deleting the old objects; only selected resources are applied locally.
 
 Embedded SSH certificate/private-key pairs are restored through managed authentication and staged secret recovery. Reuse requires both matching fingerprint and certificate; passphrases are preserved. An incomplete pair is rejected before application.
 
-Changing an established cloud password creates a fresh namespace, publishes and verifies its snapshot, then activates the new configuration. Failed upload or activation leaves the previous destination usable. Old snapshots and credentials remain available; other devices join the new namespace with the new password. CLI `cloud-sync change-password --yes` reads the new password from stdin. Local-file archives keep their own archive password.
+The [password change operation](../../crates/oxideterm-cloud-sync/src/operation/synchronize/password_change.rs) creates a fresh namespace, publishes and verifies its snapshot, then activates the new configuration. Failed upload or activation leaves the previous destination usable; rotation retains the old snapshots and password. Other devices join the new namespace with the new password. CLI `cloud-sync change-password --yes` reads the new password from stdin. Local-file archives have their own password.
 
-## Verification Boundaries
+## Diagnose and verify the affected boundary
 
-Extend existing format, coordinator, provider-request, and recovery tests for the changed contract. Important cases include independent edits, concurrent delete/edit, excluded resources, interrupted application, identical publication retries, readback corruption, and failed password activation. Use explicit expected records and encrypted temporary stores; provider fixtures must exercise pagination and authorization errors. Native keychain and live-provider behavior require their corresponding environment and must be reported separately from fixture results.
+| Symptom | Check first | Regression evidence |
+| --- | --- | --- |
+| A field is missing or picked the wrong value | The selected resource set, effective baseline, and leaf or group mapped by `ConfigurationView`. | Independent edits, concurrent edit/delete, and excluded resources in [replica and mapping tests](../../crates/oxideterm-cloud-sync/src/sync_v3/tests.rs). |
+| Local data applied but upload remains pending | The staged path and bytes, provider readback, and `publication_pending` / `cleanup_pending` in the result. | Retry after a lost response uses identical bytes; readback corruption does not acknowledge publication. See [coordinator tests](../../crates/oxideterm-cloud-sync/src/operation/synchronize.rs) and [provider fixtures](../../crates/oxideterm-cloud-sync/src/backend.rs). |
+| Stores disagree after an interruption | Whether the journal was committed and whether the same owner and protected-store profile are open. | Inject a failure between real store mutations and check recovery of both data and protected slots. |
+| Rotation failed | Whether the new snapshot was verified and which configuration was activated. | The old namespace remains usable when upload or activation fails. |
+
+Use synthetic records, temporary encrypted stores, and the affected single-crate check in [Verification](verification.md). Report native keychain or live-provider checks separately from fixture results.

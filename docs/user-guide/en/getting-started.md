@@ -31,10 +31,10 @@ After the first local terminal and first SSH connection work, check the app surf
 - Sessions: saved connections and active SSH nodes.
 - Connection monitor and Host Tools: connection health, stale nodes, reconnect state, host resources, and action results.
 - File Manager: browse local folders. Open SFTP on a connected node to browse remote files and transfer them.
-- Terminal helpers: context menu actions, command bar actions, background image settings, and X/Y/ZMODEM transfer prompts.
-- Remote desktop: install and enable the RDP or VNC plugin, then open a profile from New Connection or Session Manager. Windows WSL Graphics is a separate built-in feature.
-- IDE workspace: remote project folders and editor tabs.
-- AI sidebar: current workspace context and tool approvals.
+- [Terminal tools](workspace.md#working-in-a-terminal): open links, compose multiline commands, and upload clipboard images.
+- [Remote desktop](desktop.md#remote-desktop): install and enable the RDP, VNC, or SPICE plugin, then use **New Connection** or **Session Manager**. Windows WSL Graphics has its own built-in viewer.
+- [IDE workspace](workspace.md#work-with-project-files-in-the-ide): open a remote folder or convert a terminal that's already in the right environment.
+- [OxideSens and MCP](ai-and-mcp.md): configure a model, then open OxideSens on the right and attach terminal output or a file. Set up [Public MCP](ai-and-mcp.md#public-mcp) separately if an external editor needs access to OxideTerm tools.
 - Plugins: installed plugins and plugin settings.
 - Cloud sync: sync status and backup state.
 

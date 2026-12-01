@@ -1,83 +1,56 @@
 # SSH Terminal Background Parsing
 
-Status: implemented. Production SSH terminals use a dedicated parser thread; the UI drains events and takes coherent snapshots. `SshPtyCore` remains available internally for parser tests and the synchronous benchmark comparison.
+[简体中文](zh-Hans/ssh-terminal-parsing.md)
 
-## Scope and ownership
+Desktop SSH terminals run stream processing on one dedicated parser thread per terminal. GPUI submits controls, drains events and reads coherent snapshots; it does not parse SSH output. The browser's portable terminal has its own emulator and transport delivery and does not use this desktop worker.
 
-Previously, the UI drove SSH decoding, protocol processing and VT parsing in 4 KiB slices under a 2 ms drain budget. Moving only VT parsing would have split stream state and left protocol work on the UI thread. The worker now owns the entire ingress pipeline.
+## Trace a byte and a control
 
-| Owner | State |
+| Boundary | Owner |
 | --- | --- |
-| Registry / NodeRouter | Physical SSH connection, consumer registrations, node routes and jump-host ancestry |
-| `WorkspaceRuntimeEntity` | Active probes, reconnect scheduling, cancellation and consumer restoration |
-| `SshPtySession` facade | Control submission, cancellation signal and UI activity receiver |
-| Worker and its `SshPtyCore` | Startup task, terminal consumer lease, ordered output receiver, retained chunks/permits, lifecycle and runtime reference |
-| `SshParser` inside the core | VT processor, encoding state, modem/trzsz consumers, shell integration, prompts, triggers, graphics and tmux controller |
-| Shared core lock | Grid, selection, graphics and mode needed for a coherent snapshot |
-| UI | Immutable snapshot, menus, transfer prompts, recording destination and user interaction |
-| Process completion-task owner | Retained join tasks and runtime references until parser threads finish |
+| Physical transport and terminal lease | [SSH connection registry and routing](runtime-ownership.md); the [SSH transport](../../crates/oxideterm-ssh/src/transport.rs) publishes ordered raw chunks. |
+| Startup, controls and cancellation | [`SshPtySession` worker](../../crates/oxideterm-terminal/src/session/ssh_worker.rs) owns the sequencing loop; [`SshPtyCore`](../../crates/oxideterm-terminal/src/session/ssh_pty.rs) retains startup, the consumer, the receiver and partially consumed output. |
+| Stream protocols and display | [`SshParser`](../../crates/oxideterm-terminal/src/session/ssh_parser.rs) drives decoding, modem/trzsz, the VT processor, private OSC filtering, graphics, triggers, prompts and tmux. |
+| Recording delivery | The [recording output path](../../crates/oxideterm-terminal/src/recording_output.rs) handles recording pressure separately from painting. |
+| Snapshot and presentation | [Worker snapshot access](../../crates/oxideterm-terminal/src/session/ssh_worker.rs) captures grid, graphics, mode and selection together; the [terminal frontend](../../crates/oxideterm-gpui-terminal/src/app.rs) owns interaction, prompts and painting decisions. |
 
-Application terminals receive an `Arc<Runtime>` from the existing application runtime owner. Standalone callers use a process-owned runtime so closing a terminal cannot shut down another registry consumer. The worker never owns the physical connection exclusively and does not disconnect it during terminal cleanup.
+Transport batching preserves raw bytes. Modem and trzsz see them before text transforms; only the text path buffers incomplete UTF-8. A transfer CRC ending in a UTF-8-looking suffix must reach the transfer consumer without waiting for another packet. Recording filters private OSC content and publishes output events only when requested by its consumer.
 
-## Stream and control ordering
+Parser-affecting controls such as resize, encoding, recording and clearing capture the output publication sequence when accepted. The worker consumes that finite prefix before applying the change, including every slice of a partially read chunk. A continuous stream cannot move a captured boundary. Pre-startup controls apply before parsing startup output. Deferred shell start and post-connect input retain their layout and shell-start prerequisites.
 
-The worker is the sole sequencer for parser-affecting controls, including resize, encoding, output transforms, trigger rules, recording, clearing and tmux operations. The facade captures the transport publication sequence when accepting a control. The worker drains that finite prefix, then applies the control before parsing later chunks. Continuous output cannot extend an already-captured boundary indefinitely.
+Resize orders local grid changes and remote PTY resize submission; SSH provides no byte marker showing when the remote process adopted the new size. An encoding change completes pending decoding with the old decoder first. User input, terminal replies and transfer/tmux writes share an ordered writer; retain a pending write until the writer can accept it. When a tmux mouse action needs asynchronous pane selection, replay held mouse events in order only after selection completes.
 
-Transport chunks retain their byte permits until fully parsed or discarded. The consumed sequence advances only after the entire chunk, including all 4 KiB slices, has been consumed. Controls accepted before startup are applied before processing startup output. Deferred PTY startup and post-connect input retain their layout and shell-start prerequisites.
+## Distinguish ingress pressure from a stalled view
 
-Resize updates the local grid and submits the remote PTY resize at the boundary. SSH has no byte-to-resize marker: output already in flight may still reflect the old remote size. Encoding changes finish the old decoder before switching. Terminal replies, user input and transfer/tmux writes share the ordered transport writer; a full writer retains pending commands and stops further ingress until it becomes writable.
+| Pressure point | What to check |
+| --- | --- |
+| SSH output | The 1 MiB queue budget charges each chunk until its 4 KiB parse slices are fully consumed or the chunk is discarded. Queue receipt alone does not release the permit. |
+| Control submission | The queue accepts at most 256 controls and 1 MiB of ordinary payload. One oversized input can be accepted when no payload is queued; further input has an explicit queue-full error. |
+| Events or recording | Ordered UI events have a 1 MiB high-water mark; one bounded parse turn can cross it. When events or recording stall, eligible immediate input can still execute against the displayed state so Ctrl-C is not stranded behind parser controls. |
+| Trzsz and transport writer | The transfer high-water mark is twice `MAX_TRANSFER_CHUNK_SIZE` (2 MiB), with up to one parse slice of overhang. Reading or cancelling wakes the parser. A retained writable-notification task wakes a blocked transport writer. |
+| Final visible frame | UI drains do no parsing. Snapshot tries the shared core lock while deferral is allowed and switches to a fair lock after bounded deferral. Keep the final activity wake sufficient to paint the last screen even when no more packets follow. Tmux uses its multi-grid compositor. |
 
-Transport batching now preserves raw bytes without holding UTF-8-looking tails. Modem and trzsz consumers see those bytes before any display transform. Only the subsequent text path retains incomplete UTF-8. This prevents a binary CRC ending in bytes such as `e4 bd` from being held while the sender waits for an acknowledgment. Private OSC content is still removed from recording, and terminal output events are generated only when requested by the recording consumer.
+The worker sleeps until activity or a pending protocol deadline; it does not periodically poll idle sessions. A session whose last frame never paints has a different failure boundary from one that never consumes the final packet.
 
-Manual modem startup completes asynchronously through the existing transfer prompt event. Tmux pane selection also reports completion; the UI replays the pending mouse down, moves and release in order against the selected pane. It does not optimistically send the first click to the old pane.
+## Retire the worker without retiring the node
 
-## Backpressure, wakeups and snapshots
+Close has its own atomic signal and wake path. Receiver cancellation unblocks both byte-capacity and message-slot waiters, even for a partly parsed chunk. Cleanup clears retained output and events, interrupts transfers and recording, and retires the writer. It releases the render lock before cancelling/awaiting startup and sending channel close with a five-second deadline. The terminal lease survives through cleanup; other registry consumers are left attached.
 
-- Transport output keeps its existing 1 MiB byte budget. Receiving a chunk does not release that budget.
-- Controls allow 256 queued requests and 1 MiB of ordinary payload. A single oversized input is accepted when no payload is queued, preserving large-paste behavior; further input receives an explicit queue-full error.
-- Ordered UI events use a 1 MiB high-water mark, including owned payload capacity. Parsing stops before another turn when full; one bounded parse turn can cross the mark. Only adjacent redundant wakeups are coalesced.
-- Trzsz input pauses SSH consumption at twice `MAX_TRANSFER_CHUNK_SIZE` (currently 2 MiB), with at most a parse slice of overhang. Reading or cancelling the transfer wakes the worker. Closed transfers reject and zeroize later writer output.
+Application terminals borrow a retained runtime; standalone users share a process-owned runtime. A completion task waits for the parser completion signal before scheduling the thread join. GPUI does not join a parser thread or block on runtime shutdown. Failure emits a localized processing error without resuming parsing on the UI thread. Replacement sessions retain distinct identities so an old worker cannot publish into or release a successor.
 
-CPU work runs on one dedicated OS thread per terminal. The existing activity channel wakes it for output, controls, transfer progress and cancellation. The thread enters Tokio only while idle; pending protocol deadlines use timed waits, and a retained writable-notification task wakes a blocked writer. There is no periodic idle polling.
+## Pick a regression that crosses the relevant boundary
 
-UI drains use separate status/event/report locks and perform no parsing. Snapshot acquisition tries the core lock while deferral is allowed, then uses the fair lock after the existing bounded deferral interval. Grid, mode, selection and graphics are captured together. Tmux retains its multi-grid compositor path. A final output wake remains sufficient to render the last screen after a deferred snapshot.
-
-## Cancellation and failure
-
-Close has an independent atomic signal and wake path. Receiver cancellation wakes both byte-capacity and message-slot waiters, including when a partially parsed chunk still owns its permit. Dropping the receiver also closes it.
-
-Cleanup closes the output receiver, stops transfers, clears owned queues and retires the parser writer. It releases the core lock before aborting/awaiting startup or submitting the channel close. Late startup results are discarded. The terminal lease remains held through this cleanup; a channel-close send has a five-second deadline and logs a timeout. Other registry consumers remain attached.
-
-The UI never joins an OS thread. A retained completion task waits for the parser completion signal before scheduling the join, avoiding a second idle OS thread for each parser. Finished tasks are reaped without a UI-thread runtime shutdown wait. A parser failure produces one localized processing-failure event; it does not fall back to foreground parsing. Session replacement keeps the existing distinct session identities. Owned queued input and protocol-write buffers use the existing zeroization rules.
-
-## Validation
-
-The regression suites cover:
-
-- Real loopback SSH parsing and protocol replies without UI drains; deferred startup, post-connect input, startup cancellation and replacement isolation.
-- API-time control boundaries, continuous-output progress, oversized input delivery, byte/message/event backpressure and cancellation while producers or transfer readers are blocked.
-- Packet-split transcripts with explicit expected text, Unicode/combining characters, alternate screen, modes, selection, Kitty placement/pixels, private-OSC recording filtering and terminal replies.
-- Existing trzsz and ZMODEM/XMODEM/YMODEM protocol suites, plus worker transfer handoffs, writer wakeups and binary tails without a subsequent packet.
-- A surviving real port-forward consumer after terminal close, with both injected and standalone runtimes.
-- GPUI integration from real SSH through layout and headless painting, final-frame recovery, and exact tmux selection/click/release output.
-
-On 2026-09-11, the application all-target check passed; the terminal, SSH, modem, triggers and trzsz library suites passed 424 tests; GPUI terminal passed 199 tests. The manual performance test is intentionally excluded from normal test runs and was executed separately. Locale key/file/placeholder checks passed for all 11 languages; the audit also reports pre-existing untranslated-copy warnings.
-
-These are macOS loopback and headless GPUI checks. They do not establish Windows hardware behavior, real WAN performance, or physical display latency.
+[Loopback SSH worker fixtures](../../crates/oxideterm-terminal/src/session/ssh_worker_tests.rs) cover parsing/replies without UI drains, packet-split grid and graphics state, backpressure and cancellation, transfer writer wakeups, final snapshot readiness, and a live forward surviving parser closure. Use the exact fixture that exercises the ownership or ordering at risk. For a graphics symptom, isolate the parser/placement behavior from visual paint geometry using the [Sixel guide](sixel-graphics-compatibility.md). See [verification](verification.md) for package-scoped checks.
 
 ## Performance comparison
 
-The manual release benchmark uses the same parser core in synchronous and background modes, through a real local russh server/client. It uses an 80×24 terminal, 1,000 scrollback lines, default graphics, trzsz detection and approximately 16 MiB per workload, exceeding queue capacity. Each workload has one warm-up followed by three measured runs.
+The [September 2026 benchmark](benchmarks/ssh-background-2026-09-11.md) compares the worker with the synchronous parser core using the same real loopback SSH transport, terminal configuration and workloads. Its measurements are historical, not a result for the current checkout. The benchmark keeps actual adaptive synchronous drain budgets and targets 120 Hz snapshot requests separately. A fixed 120 Hz foreground drain would exaggerate the comparison.
 
-The synchronous baseline uses adaptive normal/interactive/throughput budgets, a 2 ms parse deadline and the existing 1 ms boosted drain cadence when exhausted. Otherwise drains are activity-driven. Snapshot requests target 120 Hz independently of drain cadence. A fixed 120 Hz drain baseline would exaggerate the gain and is not used.
-
-Producer completion, parser completion and final snapshot readiness are recorded separately. Producer completion means data has been submitted to the russh server API, not consumed by the client. UI callback P95 includes event draining, input probes and any snapshot taken during that callback; it is not the whole application's frame time. Input probes are timestamped when the server receives them. CPU and peak RSS cover the entire benchmark process, including its server and fixture buffers; RSS is a process high-water mark, not per-terminal allocation.
-
-Run the current benchmark sequentially with the repository-pinned toolchain and no other builds running. The linked September report records its original toolchain and measurements; newer runs should record their own commit and environment:
+Run the two manual modes sequentially when changing parser/queue performance:
 
 ```sh
-OXIDETERM_SSH_BENCH_MODE=sync cargo test --release -p oxideterm-terminal ssh_background_performance --lib -- --ignored --nocapture
-OXIDETERM_SSH_BENCH_MODE=worker cargo test --release -p oxideterm-terminal ssh_background_performance --lib -- --ignored --nocapture
+OXIDETERM_SSH_BENCH_MODE=sync cargo test --release -p oxideterm-terminal --lib ssh_background_performance -- --ignored --nocapture
+OXIDETERM_SSH_BENCH_MODE=worker cargo test --release -p oxideterm-terminal --lib ssh_background_performance -- --ignored --nocapture
 ```
 
-Results and raw samples are recorded in [the benchmark report](benchmarks/ssh-background-2026-09-11.md).
+Record producer completion (submission to the russh server API), parser completion and final snapshot readiness separately. UI callback P95 covers the drain, input probe and any snapshot in the callback; it is not end-to-end frame time. Probe latency ends when the server receives input. CPU and RSS are whole-process measurements, including the server and fixture buffers; the loopback results do not measure WAN or physical display latency.

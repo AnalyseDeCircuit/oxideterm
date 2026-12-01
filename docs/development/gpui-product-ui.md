@@ -1,69 +1,66 @@
 # Building Product Pages With GPUI
 
-Use this guide when adding a control or page to the desktop application. Start with the feature's existing implementation and its runtime owner. Framework maintenance has a separate [GPUI maintenance guide](gpui-pre.md).
+[简体中文](zh-Hans/gpui-product-ui.md)
 
-## Find A Complete Example
+Put state, rendering, and interaction in the crate that owns the feature. The desktop app mounts that feature and connects it to the window and shared runtimes. Read the nearest complete interaction before extending it; use the [GPUI maintenance guide](gpui-pre.md) for changes to the framework itself.
 
-Read the rendering, state, input, and action paths of the closest existing interaction before copying its layout.
+## Choose the Owner Before Writing the View
 
-| Need | Source to follow |
+| Concern | Owner | Example |
+| --- | --- | --- |
+| Protocols, storage, validation, or headless workers | A domain crate named `oxideterm-*`, without a GPUI dependency | [IDE file-system contracts](../../crates/oxideterm-ide-core/src/filesystem.rs), [IDE backends](../../crates/oxideterm-ide-fs/src/lib.rs) |
+| A feature panel, settings section, editor, or dialog | An `oxideterm-gpui-*` feature crate: state entity, drafts, `impl Render`, retained tasks, list state and caches | [Settings entity](../../crates/oxideterm-gpui-settings-view/src/entity.rs), [settings view](../../crates/oxideterm-gpui-settings-view/src/surface.rs), [IDE rendering](../../crates/oxideterm-gpui-ide/src/surface/render_root.rs) |
+| Common visual and input primitives | [`oxideterm-gpui-ui`](../../crates/oxideterm-gpui-ui/src/lib.rs) and existing theme tokens | [Buttons](../../crates/oxideterm-gpui-ui/src/button.rs), [form fields](../../crates/oxideterm-gpui-ui/src/form_field.rs), [checkboxes](../../crates/oxideterm-gpui-ui/src/checkbox.rs), [surfaces](../../crates/oxideterm-gpui-ui/src/surface.rs) |
+| Window chrome, tab/pane mounts, global IME and shortcuts, live node/session registries, and native integration | `oxideterm-gpui-app`, through narrow host bindings or `*WindowRequest` handlers | [Settings host binding](../../crates/oxideterm-gpui-app/src/workspace/settings/surface_mount.rs), [file manager mount and bindings](../../crates/oxideterm-gpui-app/src/workspace/file_manager.rs) |
+
+The dependency runs from the app to the feature and from the feature to its domain. A feature crate must not depend on the app. Pass a read-only frame/environment into a view and dispatch typed requests for effects such as opening a native window, writing settings, or launching a runtime. Bundle related dialog/view entities in a feature handle instead of adding a `WorkspaceApp` field per dialog.
+
+Retain state and subscriptions with the smallest view that can render the change, then call `cx.notify()` there. Do not add a root `cx.observe(..., |_, _, cx| cx.notify())` to repaint the window for local events, terminal updates, or streaming results. Retain and cancel tasks with their owner; carry the originating input/session/generation through delivery so a replaced view cannot consume late results. Follow the [delivery budget patterns](../../crates/oxideterm-gpui-app/src/workspace/delivery.rs) for work repeated on the UI thread.
+
+## Follow an Existing Interaction End to End
+
+| Change | Read these paths together |
 | --- | --- |
-| Settings cards, toggle rows, and select triggers | [settings/cards.rs](../../crates/oxideterm-gpui-app/src/workspace/settings/cards.rs) |
-| A general settings page with actions and asynchronous status | [settings/general_terminal_pages.rs](../../crates/oxideterm-gpui-app/src/workspace/settings/general_terminal_pages.rs) and [settings/entity.rs](../../crates/oxideterm-gpui-app/src/workspace/settings/entity.rs) |
-| A settings text field | [settings/terminal_controls.rs](../../crates/oxideterm-gpui-app/src/workspace/settings/terminal_controls.rs), [SettingsInput types](../../crates/oxideterm-gpui-settings-view/src/types.rs), and [workspace/ime.rs](../../crates/oxideterm-gpui-app/src/workspace/ime.rs) |
-| A form with editable drafts and validation | [settings/totp_credentials_page.rs](../../crates/oxideterm-gpui-app/src/workspace/settings/totp_credentials_page.rs) |
-| A multiline editor in a dialog | [terminal paste editor](../../crates/oxideterm-gpui-terminal/src/app/paste.rs) |
-| A select inside a scrolling settings page | [settings/controls.rs](../../crates/oxideterm-gpui-app/src/workspace/settings/controls.rs) |
-| A feature page with virtualized sections and its own events | [cloud_sync/surface.rs](../../crates/oxideterm-gpui-app/src/workspace/cloud_sync/surface.rs) |
+| Settings toggle or field | [Page routing](../../crates/oxideterm-gpui-settings-view/src/surface/pages.rs), [settings controls and requests](../../crates/oxideterm-gpui-settings-view/src/components/controls.rs), [host binding](../../crates/oxideterm-gpui-app/src/workspace/settings/surface_mount.rs) |
+| Draft and validation | [Field draft state](../../crates/oxideterm-gpui-settings-view/src/input/draft.rs) and [TOTP editor](../../crates/oxideterm-gpui-settings-view/src/credentials_page/totp.rs) |
+| Select in a scrolling settings page | [Select trigger and anchor dispatch](../../crates/oxideterm-gpui-settings-view/src/components/controls.rs), [select menu rendering](../../crates/oxideterm-gpui-settings-view/src/select_menu/desktop.rs), [workspace settings controls](../../crates/oxideterm-gpui-app/src/workspace/settings/controls.rs) |
+| Multiline modal | [Terminal paste editor](../../crates/oxideterm-gpui-terminal/src/app/paste.rs), [window modal owner](../../crates/oxideterm-gpui-app/src/workspace/root/modal_owner.rs) |
+| Long list | [Virtual list helpers](../../crates/oxideterm-gpui-app/src/workspace/virtual_list.rs), [shared scroll primitives](../../crates/oxideterm-gpui-ui/src/scroll.rs) |
 
-`WorkspaceApp` composes feature entities and routes their events. Keep drafts, loading state, subscriptions, and retained tasks with the entity that owns the interaction. Background results should identify the originating request or generation so a closed or replaced editor cannot receive a late update. Use the existing [delivery budgets](../../crates/oxideterm-gpui-app/src/workspace/delivery.rs) when delivering repeated results to the UI thread.
+For a persisted setting, use the owning model's default and normalization, then follow the existing edit/persistence path and the consumer that applies the new value. A changed checkbox does not by itself reconfigure a service. Keep uncommitted text and validation with the view. Check the result after reopening the page, and after restart when changing persistence. See [settings and migrations](settings-data-and-migrations.md).
 
-## Add A Setting Through Its Existing Path
+Use `ThemeTokens` for semantic color, spacing, radii, and typography; keep focus, error, hover, selection, and disabled states consistent with neighboring controls. Use the [motion helpers](../../crates/oxideterm-gpui-ui/src/motion.rs): Reduced keeps fades without spatial motion, and Off applies the final state without retaining a frame loop. An interrupted transition continues from the current value.
 
-For a terminal toggle, follow `terminal_input_settings_card` in `settings/cards.rs`: it reads the persisted value, uses `checkbox_row` with localized label and hint keys, and supplies the corresponding setter.
+## Keep Input and Overlay Ownership Together
 
-1. Add the value and its default or normalization to the owning settings model, following [settings and migrations](settings-data-and-migrations.md).
-2. Extend the owning page's card or row collection. Reuse `settings_card`, `plain_settings_card`, `checkbox_row`, or the existing select/text-field wrapper.
-3. Route the change through the existing settings action and persistence path. Trace how that path refreshes terminal preferences or the affected service; updating a displayed boolean alone does not apply a runtime setting.
-4. Keep temporary validation errors and unfinished text in the page's draft state. Commit at the same point as neighboring controls.
-5. Add the label, hint, validation, and accessibility text through the locale catalogs, then verify the behavior after reopening the page and restarting when relevant.
+The [shared text-input functions](../../crates/oxideterm-gpui-ui/src/text_input.rs) paint text, selection, and caret geometry. They do not replace the owning field's editing model. Preserve committed and marked text, UTF-16 selection ranges, mouse selection, paste, undo/redo, and focus through the [workspace input handler](../../crates/oxideterm-gpui-app/src/workspace/ime.rs). Use the same horizontal viewport offset for paint, hit testing, and IME candidate coordinates. For masked fields map coordinates between the raw and painted text. Keep undo history with the field identity; terminal `Ctrl+Z` must still reach the shell when a field is not focused.
 
-For controls outside Settings, use the shared [button](../../crates/oxideterm-gpui-ui/src/button.rs), [form field](../../crates/oxideterm-gpui-ui/src/form_field.rs), [checkbox](../../crates/oxideterm-gpui-ui/src/checkbox.rs), and [surface](../../crates/oxideterm-gpui-ui/src/surface.rs) primitives. A page-specific composition normally belongs beside that page.
+Use the existing [modal](../../crates/oxideterm-gpui-ui/src/modal.rs), [select](../../crates/oxideterm-gpui-ui/src/select.rs), and [context menu](../../crates/oxideterm-gpui-ui/src/context_menu.rs) with the feature's overlay owner. Keep the trigger in the scrolling row; render the popup in the overlay using the trigger's anchor and window identity. Preserve Escape, outside click, keyboard navigation, and scroll-close behavior. Scroll inside the popup must not scroll the page or terminal below it. When a modal takes focus, cancel deferred focus to the terminal and restore focus on close. Input consumed by the modal must stay there.
 
-## Text, Focus, And Input Methods
+## Mount by Page and Window Identity
 
-The shared [text_input](../../crates/oxideterm-gpui-ui/src/text_input.rs) functions draw text, selection, caret, and input geometry. They need the owning page's editing and focus handling. For settings fields, follow `settings_text_input_control` through the input identity, value replacement, selection, and `WorkspaceInputHandler` in `workspace/ime.rs`.
+The same view can be standalone, embedded in a mixed pane tree, or detached. Resolve the action's page and window from the bindings, then use the shared mount/close path described in [runtime ownership](runtime-ownership.md). Tab scopes are window-local; derive membership from page bindings and the union of mixed-pane memberships. Rendering, keyboard navigation, bulk close, reorder, and scrolling must agree on the visible tabs. Explicit navigation can reveal a page's scope; background completion must not switch it.
 
-Preserve the full path for committed text, marked text, UTF-16 selection ranges, paste, deletion, caret positioning, and focus changes. Typing from the platform text payload must work independently of shortcut key names. Password masking changes display coordinates as well as appearance, so retain the shared raw-to-visible range handling.
+## IDE File Workflows
 
-Single-line inputs share a horizontal viewport: text painting, caret, mouse selection, and IME candidate coordinates must use the same offset. Keep undo/redo history isolated by input identity; a field's undo shortcut must not intercept terminal `Ctrl+Z`. IDE and SFTP editing reuse the editor search bar and search model, including multiline queries and replacement. Terminal search stays single-line by default.
+- **Project and backend.** [`IdeSurface`](../../crates/oxideterm-gpui-ide/src/surface.rs) owns the file tree, editor tabs, project actions and progress. [IDE core](../../crates/oxideterm-ide-core/src/workspace.rs) owns the project model; [desktop workspace glue](../../crates/oxideterm-gpui-app/src/workspace/ide.rs) registers surfaces by node/tab and restores mounts. A remote project explicitly picks SFTP or SSH file access (commands or agent). It uses the node directly without first opening an interactive terminal. [Node SFTP](../../crates/oxideterm-ide-fs/src/node_sftp.rs) and the [SSH/scoped shell binding](../../crates/oxideterm-ide-fs/src/agent/binding.rs) implement access; keep backend selection explicit on error or reconnect.
+- **Terminal to IDE.** The [shell conversion adapter](../../crates/oxideterm-gpui-app/src/workspace/ide/shell_ide.rs) lends the current terminal shell to the IDE in the same pane. Commands or the agent run in that user's current directory and environment, including a container. A shell-bound file owner must not fall back to node SFTP or another exec channel. On return, handle unsaved buffers and outstanding file work before returning the channel. On disconnect, do not treat an old shell binding as a newly established node.
+- **Transfer.** The [IDE tree transfer](../../crates/oxideterm-gpui-ide/src/surface/transfer.rs) drives one-file uploads/downloads through the [selected backend](../../crates/oxideterm-ide-fs/src/agent/transfer.rs). It confirms replacement, shows progress in the status bar, supports cancellation, and checks the project generation before applying completion. Downloads stage the file next to the destination before publishing it. The [remote agent transfer handler](../../agent/src/transfer.rs) serves agent-mode requests; if the agent lacks `single-file-transfer`, the app requests an update. A completed upload may refresh an open clean buffer; a dirty or subsequently edited buffer must not be replaced.
+- **Find and edit.** [Quick Open](../../crates/oxideterm-gpui-ide/src/surface/quick_open.rs) shows open files for an empty query and searches names or project-relative paths for a typed query; it is distinct from project content search. The [shared editor](../../crates/oxideterm-gpui-editor/src/surface.rs) owns text selection, multicursor edits and search/replace. IDE, local File Manager and SFTP reuse it for text editing while retaining their own file location, preview/save lifecycle and transport. Editor search supports multiline queries; terminal search stays single-line by default. See the [local file manager](../../crates/oxideterm-gpui-file-manager/src/view.rs) and [SFTP preview adapter](../../crates/oxideterm-gpui-app/src/workspace/sftp/actions/preview_editor.rs) for their integration points.
 
-Use `TextEditorView` for an existing multiline editing use case such as the paste dialog. Let the entity retain its buffer, undo history, focus handle, and observation. Submission and cancellation release the temporary editor.
+## Plugin Discovery and Installed Lifecycle
 
-Before adding a dialog, trace [modal ownership](../../crates/oxideterm-gpui-app/src/workspace/root/modal_owner.rs) and [root rendering](../../crates/oxideterm-gpui-app/src/workspace/root/render.rs). The active window's modal owns keyboard input. Consumed shortcuts, paste, and IME input must not reach the terminal behind it. Cancel deferred terminal focus when opening the modal, and restore focus after closing it.
+Start with the [plugin manifest](../../crates/oxideterm-plugin-manifest/src/lib.rs), [installed discovery](../../crates/oxideterm-plugin-registry/src/discovery.rs), [compatibility checks](../../crates/oxideterm-plugin-registry/src/compatibility.rs), and [runtime owner](../../crates/oxideterm-gpui-app/src/workspace/plugin_entity.rs). A package on disk, a catalog candidate, and an activatable instance are distinct. Startup rechecks installed versions against the running host and cached compatibility corrections. An incompatible install retains files, settings and the user's enable preference but does not activate. Marketplace updates choose the highest compatible release without silently downgrading. Retire live runtime instances before replacing or removing their packages; ACP, Mosh and [remote desktop helpers](remote-desktop.md) use module-specific lifetimes outside the ordinary plugin supervisor.
 
-## Popups And Scrolling
+The [catalog reader](../../crates/oxideterm-plugin-registry/src/catalog.rs) handles v2 summaries and their checksum-bound histories. History loads apply to a specific catalog snapshot and marketplace page. Keep the last valid cache on failed network refresh; the frozen v1 catalog is for older hosts, not a live fallback for v2. If a contribution is missing, check whether the package is installed, then compatibility, enablement and permission review before investigating the contribution's runtime.
 
-Use the shared [modal](../../crates/oxideterm-gpui-ui/src/modal.rs), [select](../../crates/oxideterm-gpui-ui/src/select.rs), and [context-menu](../../crates/oxideterm-gpui-ui/src/context_menu.rs) primitives together with the feature's overlay owner.
+There are two dynamic lookup paths that should not be replaced with hard-coded lists:
 
-The settings select implementation stores its anchor with the window identity and renders the popup in the overlay layer. Keep the trigger in the normal row; route the popup through that overlay so later cards and scrolling containers cannot clip it. Preserve Escape, outside-click, selection, navigation, and scroll-close behavior. Popup scroll events must stop before reaching the underlying page or terminal.
+- **Connection discovery.** The [provider registry](../../crates/oxideterm-plugin-registry/src/discovery_providers.rs) parses independently versioned `contributes.discoveryProviders`. It requires a process runtime, a host version range, and `ui.write`; only activatable installed providers are exposed. The [workspace catalog](../../crates/oxideterm-gpui-app/src/workspace/discovery.rs) integrates provider targets with session navigation. The [provider instance owner](../../crates/oxideterm-gpui-app/src/workspace/plugin_entity/discovery.rs) validates runtime generation, source, provider, and instance IDs before applying events. Provider retirement tears down its pending opens and terminals; an established host-owned SSH connection can survive a provider failure.
+- **Editor languages.** The [grammar loader](../../crates/oxideterm-editor-syntax/src/plugin.rs) and [language resolver](../../crates/oxideterm-gpui-editor/src/languages.rs) use installed language manifests ahead of compatible catalog hints. Resolve declared extensions and literal filenames dynamically; keep legacy associations for published packages. Refresh detection for affected open documents rather than requiring a restart or adding new IDs to a fixed enum.
 
-Use [ScrollableElement and scrollbar helpers](../../crates/oxideterm-gpui-ui/src/scroll.rs) for the existing scrolling style. For long lists, follow [workspace virtual lists](../../crates/oxideterm-gpui-app/src/workspace/virtual_list.rs) and retain the list state in the owner. Stable row identities, bounded row work, and the existing scroll callbacks matter when rows are reused.
+Use the [plugin compatibility checklist](../../.agents/skills/oxideterm-plugin-compatibility/SKILL.md) when changing discovery, permissions, loading, or package history. [Release Process](release-process.md) describes the app/marketplace release boundary.
 
-## Theme, Language, And Page Identity
+## Verify the Changed Interaction
 
-Use `ThemeTokens` for semantic colors, radii, spacing, and typography. Reuse a neighboring component's token choices so focus, disabled, hover, selected, and error states stay consistent. Add user-facing strings in all 11 catalogs using the [internationalization workflow](i18n-and-product-copy.md).
-
-A page may be standalone, embedded in a mixed layout, or displayed in another window. Resolve the page and window that own the action instead of assuming the active top-level tab owns every control. See [page and pane lifetime](runtime-ownership.md#pages-panes-and-window-mounts) before adding singleton navigation, close behavior, or window-specific state.
-
-Tab scopes are window-local presentation state. Derive membership from page bindings and the union of mixed-pane memberships, not labels or host addresses. Rendering, keyboard navigation, bulk closing, reordering, and scroll positioning must use the same visible list and tab widths. Explicit navigation may reveal a page's scope; background completion must not change it. See [workspace behavior](../user-guide/en/workspace.md).
-
-## Motion
-
-Reuse the shared motion primitives and retained animation state. Normal and Fast use their configured timing; Reduced retains fades without spatial movement or rotation; Off applies the final state immediately and stops requesting animation frames. Interrupted or reversed transitions continue from the current state rather than restarting from an endpoint. Keep animation ownership with the control or surface so hiding a sidebar or closing a popup does not leave an unrelated frame loop running.
-
-## Verify The Interaction
-
-Finish the implementation, callers, and necessary tests before running the affected checks together. Choose the relevant crate check or Clippy run and locale audit; a successful Clippy run does not need another compile-only check under the same configuration. Use the closest existing GPUI tests for stable state transitions and follow the [verification matrix](verification.md). Do not repeatedly launch the application after small edits.
-
-Exercise the actual field or popup with typing, selection, paste, IME composition, Escape, Enter, Tab, and Shift+Tab. Test scrolling with the popup open, a narrow mixed pane, and a detached window. Confirm that the background terminal receives no modal input. Native window and input behavior still needs a check on the affected operating system.
+Run the [checks appropriate to the owning crate](verification.md), and use the [locale audit](i18n-and-product-copy.md) if the change adds or alters localized text. For an input or overlay, exercise typing, marked text, selection, paste, Escape, Enter, Tab and Shift+Tab on the affected platform. Scroll with the popup open, check a narrow mixed pane and a detached window, and confirm the terminal behind a modal receives no input. For asynchronous views, switch targets or close and reopen while work is in flight; verify that stale results neither repaint the new owner nor change the active window or scope.

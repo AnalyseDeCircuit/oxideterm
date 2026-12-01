@@ -1,94 +1,95 @@
 # Crate Map
 
-The workspace is intentionally split by responsibility. Start from the user-visible behavior, then follow dependencies inward; do not begin in a renderer or a transport crate unless the observed failure is already below the application boundary.
+[简体中文](zh-Hans/crate-map.md)
 
-| Area | First entry points | Supporting crates | Ownership boundary |
-| --- | --- | --- | --- |
-| Workspace chrome and host actions | `crates/oxideterm-gpui-shell` | `oxideterm-gpui-app`, `oxideterm-gpui-web` | Shared frame, rails, tab strip, pane tree, palette and overlay primitives; each host supplies pages, routes actions and owns sessions |
-| Terminal UI and interaction | `crates/oxideterm-gpui-terminal-view` | `oxideterm-gpui-terminal`, `oxideterm-gpui-web` | Shared canvas, input and selection; the desktop pane adapts native sessions, while the browser subscribes to `TerminalViewEvent` |
-| Terminal emulation | `crates/oxideterm-terminal-emulator` | `oxideterm-terminal-model`, `oxideterm-terminal-graphics`, `alacritty-terminal`, `vte` | Grid, parser and snapshot generation without PTY or SSH ownership; `oxideterm-terminal` owns native terminal sessions |
-| SSH nodes and authentication | `crates/oxideterm-ssh` | `oxideterm-ssh-launch`, `oxideterm-connections`, `oxideterm-topology`, `oxideterm-network-proxy`, `russh` | `SshConnectionRegistry` and `NodeRouter` own shared transport lifetime |
-| SFTP and local files | `crates/oxideterm-sftp`, `crates/oxideterm-local-files`, `crates/oxideterm-gpui-app/src/workspace/sftp.rs` | `russh-sftp`, `oxideterm-preview` | SFTP is a node consumer, not a terminal-pane side effect |
-| Project state and file access | `oxideterm-gpui-ide`, `oxideterm-ide-core`, `oxideterm-ide-fs` | App `workspace/ide.rs`, `NodeRouter` | `IdeSurface` owns the project and async coordination; transport-free `IdeWorkspace` tracks versions and dirty-close decisions; the scoped backend owns file access |
-| Text editing, syntax and search | `oxideterm-gpui-editor`, `oxideterm-editor-core`, `oxideterm-editor-syntax` | Language plugins, shared UI inputs, `oxideterm-gpui-markdown` | Text/undo state, background syntax metadata and GPUI presentation have separate owners; IDE and SFTP reuse the editor/search path |
-| Port forwarding | `crates/oxideterm-forwarding`, `crates/oxideterm-gpui-app/src/workspace/forwards/runtime_service.rs` | `oxideterm-ssh`, `oxideterm-connections` | `ForwardingRuntimeService` retains managers, listeners and SSH consumer bindings independently of page mounts |
-| Settings, secrets, and data | `crates/oxideterm-settings`, `crates/oxideterm-settings-model` | `oxideterm-secret-store`, `oxideterm-atomic-file`, `oxideterm-portable-runtime`, `oxideterm-cloud-sync` | Settings contain safe data; secret storage owns credentials |
-| Internationalization and theme | `crates/oxideterm-i18n/locales`, `crates/oxideterm-theme` | `oxideterm-gpui-ui` | Every user-visible UI key must exist in every locale catalog |
-| Remote desktop and media | `crates/oxideterm-remote-desktop`, `crates/oxideterm-gpui-remote-desktop` | Marketplace `plugins/rdp` and `plugins/vnc` in `oxideterm-plugins`; host audio in `oxideterm-pcm-audio` | Protocol helpers are installed plugins; the host owns profiles and viewer sessions separately from terminal and SSH-node consumers |
-| Plugins, CLI, and automation | `crates/oxideterm-plugin-*`, `crates/oxideterm-cli`, `crates/oxideterm-public-mcp` | `scripts/`, `agent/` | Capability APIs must not bypass the application runtime or secret boundary |
-| Framework and native platform code | `crates/gpui-pre/gpui` | `gpui-pre-apple`, `gpui-pre-windows`, `gpui-pre-macos`, `gpui-pre-linux`, `gpui-pre-wgpu`, `gpui-pre-web`, `gpui-pre-platform` | Seven locally patched packages with registry helpers; see [GPUI maintenance](gpui-pre.md) |
+Use the [workspace manifest](../../Cargo.toml) to confirm the package name, membership and dependency source. The default member is `oxideterm-gpui-app`; it is not the default home for new code.
 
-## Desktop and browser entry points
+## Put new behavior with its owner
 
-Desktop starts in [oxideterm-gpui-app](../../crates/oxideterm-gpui-app/src/main.rs). Its [window shell](../../crates/oxideterm-gpui-app/src/workspace/window_shell.rs) mounts the shared frame; the app retains native windows, node consumers and shutdown handlers. The browser starts in [boot.rs](../../crates/oxideterm-gpui-web/src/boot.rs). It selects the single-threaded web backend through [gpui-platform](../../crates/oxideterm-gpui-platform/src/lib.rs) and mounts a browser-owned workspace in the same frame.
-
-| Feature | Shared boundary | What the browser host supplies |
-| --- | --- | --- |
-| Settings and connections | `PortableSettingsSurface`, `PortableCatalogView` and the portable connection form | [Workspace setup](../../crates/oxideterm-gpui-web/src/host.rs) and [connection actions](../../crates/oxideterm-gpui-web/src/connections.rs); these views do not open native SSH connections |
-| Files and IDE | [FileSystemBridge](../../crates/oxideterm-gpui-file-manager/src/filesystem.rs), [SftpLocalHost](../../crates/oxideterm-gpui-sftp/src/local_host.rs), [PortableIdeHost](../../crates/oxideterm-gpui-ide/src/portable.rs) | Demo file pages share in-memory files. Desktop disk access, SSH channels and native editor syntax backends stay outside the portable views |
-| Host Tools | [HostToolsBridge](../../crates/oxideterm-gpui-host-tools/src/bridge.rs) | [Sample host and captures](../../crates/oxideterm-gpui-web/src/tools/monitor.rs), rather than desktop command execution |
-| AI | [AiHostBridge](../../crates/oxideterm-gpui-ai/src/bridge.rs) | The demo assistant can [call a configured provider via browser fetch](../../crates/oxideterm-gpui-web/src/ai.rs); [browser services](../../crates/oxideterm-gpui-web/src/ai/services.rs) do not acquire desktop keychain or agent processes |
-
-For the terminal, follow [terminal.rs](../../crates/oxideterm-gpui-web/src/terminal.rs): output goes to the view for that session, and input travels back through the selected transport. No gateway parameter selects the in-memory demo. A supplied gateway selects the [WSS client](../../crates/oxideterm-gpui-web/src/transport.rs), not a browser SSH stack. [Web Bluetooth](../../crates/oxideterm-gpui-web/src/ble.rs) uses browser device permission rather than the gateway. See [local development](local-development.md#browser-wasm) to run the browser host.
-
-## Desktop runtime path
-
-Most product operations follow the same shape:
-
-```text
-GPUI event
-  -> WorkspaceApp action or feature entity
-  -> domain service or runtime owner
-  -> protocol/session task
-  -> typed event or snapshot
-  -> WorkspaceApp / terminal render projection
-```
-
-Keep these stages separate. Render code should project existing state rather than create a network task; a protocol task should report state through its owner rather than mutate a view directly. This is especially important for terminal output, SFTP listings, connection status, and remote-desktop frames.
-
-## State And Delivery Entry Points
-
-| Question | Start here |
+| Change | Owner |
 | --- | --- |
-| Who retains panes, window mounts and session locations? | [Tab host](../../crates/oxideterm-gpui-app/src/workspace/tabs/entity.rs) |
-| Who owns probes, reconnect jobs and cancellation? | [Workspace runtime](../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs) |
-| Why did an IDE save leave newer edits dirty? | [Save completion](../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs) |
-| Why did an old syntax result not apply? | [Syntax scheduling](../../crates/oxideterm-gpui-editor/src/surface/syntax_task.rs) |
-| Where are remote desktop frame lineage and queue limits checked? | [Frame queue](../../crates/oxideterm-remote-desktop/src/frame_queue.rs) |
-| Where are local sync apply and remote publication separated? | [Sync coordinator](../../crates/oxideterm-cloud-sync/src/operation/synchronize.rs) and [live-owner integration](../../crates/oxideterm-gpui-app/src/workspace/cloud_sync/causal.rs) |
-| Who budgets UI result delivery? | [Delivery primitives](../../crates/oxideterm-gpui-app/src/workspace/delivery.rs); identity checks remain in each domain consumer |
+| Validation, storage, protocol handling, or a service that can run without a window | A domain crate, `oxideterm-*` without GPUI dependencies. Keep the state transitions and workers with the data they operate on. |
+| An independent page, panel, editor, or dialog | An existing or new `oxideterm-gpui-*` feature crate. It owns its entity, drafts, list/cache state, `impl Render`, and local `cx.notify()`. Group related view handles rather than adding a field to `WorkspaceApp` for every dialog. |
+| A reusable control or a workspace interaction shared by hosts | [GPUI UI primitives](../../crates/oxideterm-gpui-ui/src) for controls; [GPUI shell](../../crates/oxideterm-gpui-shell/src) for chrome, tabs, split interactions, shortcuts and shared workspace UI. |
+| A native window action, new mount, focus/IME route, global shortcut, or runtime binding | [Desktop workspace](../../crates/oxideterm-gpui-app/src/workspace). Keep window and tab/pane orchestration, active node/session registries and narrow `HostBridge` or window-request adapters here. |
 
-The [architecture guide](../user-guide/en/architecture.md) maps these owners and their failure/recovery paths. Use the entry points here to inspect the current implementation.
+Feature crates do not depend on `oxideterm-gpui-app`. Mount their entities as views and pass host services or typed requests across the boundary. Do not turn feature updates into full-window invalidation with `cx.observe(..., |_, _, cx| cx.notify())` in [root initialization](../../crates/oxideterm-gpui-app/src/workspace/root/init.rs). Start from the full implementation of a similar interaction; see [GPUI product UI](gpui-product-ui.md) and the [crate responsibility guide](../../.agents/skills/split-crate-by-responsibility/SKILL.md).
 
-## Common Traces
+Some desktop integrations still live in the app, including [plugin management](../../crates/oxideterm-gpui-app/src/workspace/plugin_manager.rs) and parts of [settings](../../crates/oxideterm-gpui-app/src/workspace/settings). These are source entry points, not templates for adding new feature state to the root.
 
-- A terminal display or input problem: start in `oxideterm-gpui-terminal-view` for shared layout and input, `oxideterm-terminal-emulator` for an incorrect grid snapshot, or the affected host for session delivery.
-- An SSH, reconnect, jump-host, SFTP, or forwarding problem: start in the relevant `workspace` module and trace the registered `ConnectionConsumer` through `NodeRouter` and `SshConnectionRegistry`.
-- A settings page or text-field problem: start in `oxideterm-gpui-app/src/workspace/settings/`, then `oxideterm-settings`, `oxideterm-i18n`, and shared UI primitives as needed.
-- A platform-only window, cursor, text, or renderer problem: reproduce it on that platform before considering `crates/gpui-pre/`.
+## Host entry points
 
-Use `cargo tree -p <crate>` when a dependency boundary is unclear. A crate name is not proof of ownership: follow the runtime owner and the persisted-data owner before adding state or a background task.
+- **Desktop:** [app startup](../../crates/oxideterm-gpui-app/src/main.rs) mounts the [native workspace window](../../crates/oxideterm-gpui-app/src/workspace/window_shell.rs). [Tab state](../../crates/oxideterm-gpui-app/src/workspace/tabs/entity.rs) tracks pages, panes and window mounts. The [workspace model](../../crates/oxideterm-workspace/src/lib.rs) defines `TabKind` and `PaneNode`; the [shared shell](../../crates/oxideterm-gpui-shell/src/panes.rs) renders the split tree.
+- **Browser:** [boot](../../crates/oxideterm-gpui-web/src/boot.rs) mounts the browser [workspace host](../../crates/oxideterm-gpui-web/src/host.rs) using [platform selection](../../crates/oxideterm-gpui-platform/src/lib.rs). Without a gateway URL it starts Demo; with a gateway it uses the [WSS message adapter](../../crates/oxideterm-gpui-web/src/transport.rs). Browser-granted local directories and [BLE](../../crates/oxideterm-gpui-web/src/ble.rs) are independent of that socket. Shared views do not imply shared service availability.
+- **Framework:** [GPUI vendor maintenance](gpui-pre.md) explains the locally patched core, platform/render packages and Linux XIM crates. Start in the owning product layer for product behavior. The `russh` patch is an external Git revision in the workspace manifest; [`russh-sftp`](../../crates/russh-sftp) and [`vte`](../../crates/vte) are local workspace packages.
 
-## Where To Add Code
+## Follow a feature from the view to its service
 
-| Need | Preferred location | Do not place it in |
+| Area | Feature or host entry | Domain owner and boundary |
 | --- | --- | --- |
-| A page-specific action or rendering decision | The owning `oxideterm-gpui-*` feature crate; use a host adapter for window or runtime services | `WorkspaceApp` or the shared frame |
-| A reusable visual primitive | `oxideterm-gpui-ui` | A feature module copied into multiple views |
-| Persisted product setting | `oxideterm-settings` plus its model and localized settings view | An ad-hoc static or view-local field |
-| A new text label | `oxideterm-i18n/locales/` and the owning view | A hard-coded string in render code |
-| A transport capability | The protocol/domain crate plus its application adapter | A terminal pane or modal callback |
-| A platform event, renderer, or native-window correction | The matching patched GPUI platform crate after reproduction | Product UI code that guesses native state |
+| Terminal input, selection and paint | [Shared terminal canvas](../../crates/oxideterm-gpui-terminal-view/src), [desktop canvas adapter](../../crates/oxideterm-gpui-terminal/src/terminal_view.rs), [Web session dispatch](../../crates/oxideterm-gpui-web/src/terminal.rs) | [Native terminal sessions](../../crates/oxideterm-terminal/src) own PTY and session delivery. [Emulator](../../crates/oxideterm-terminal-emulator/src), [terminal model](../../crates/oxideterm-terminal-model/src), [grid](../../crates/alacritty-terminal/src) and [graphics](../../crates/oxideterm-terminal-graphics/src) own parser state, snapshots and image protocol state without owning panes. |
+| SSH, jump hosts and reconnect | [Runtime entity](../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [terminal creation](../../crates/oxideterm-gpui-app/src/workspace/tabs/create.rs) | [SSH](../../crates/oxideterm-ssh/src) owns node routing, session registry, authenticated connections and channels. [SSH launch](../../crates/oxideterm-ssh-launch/src), [connections](../../crates/oxideterm-connections/src), and [network proxy](../../crates/oxideterm-network-proxy/src) own their launch, catalog and routing contracts. |
+| SFTP, file manager and forwarding | [SFTP views](../../crates/oxideterm-gpui-sftp/src), [file manager](../../crates/oxideterm-gpui-file-manager/src), [forwards UI](../../crates/oxideterm-gpui-forwards/src) | [SFTP](../../crates/oxideterm-sftp/src), [local files](../../crates/oxideterm-local-files/src), [FTP](../../crates/oxideterm-ftp/src), and [forwarding](../../crates/oxideterm-forwarding/src) own file and transport behavior. [ForwardingRuntimeService](../../crates/oxideterm-gpui-app/src/workspace/forwards/runtime_service.rs) retains listeners and SSH consumer bindings independently of page mounts. |
+| IDE and shared editor | [IDE surface](../../crates/oxideterm-gpui-ide/src/surface.rs), [desktop IDE adapter](../../crates/oxideterm-gpui-app/src/workspace/ide.rs), [shared editor](../../crates/oxideterm-gpui-editor/src) | [IDE core](../../crates/oxideterm-ide-core/src) owns project state and the filesystem contract; [IDE filesystem](../../crates/oxideterm-ide-fs/src) binds local and remote backends. [Editor core](../../crates/oxideterm-editor-core/src) owns text and cursors; [editor syntax](../../crates/oxideterm-editor-syntax/src) owns syntax processing. |
+| Remote desktop | [Desktop workspace adapter](../../crates/oxideterm-gpui-app/src/workspace/remote_desktop.rs), [viewer/session entity](../../crates/oxideterm-gpui-remote-desktop/src/session.rs) | [Remote desktop](../../crates/oxideterm-remote-desktop/src) owns profiles, provider/helper contract and frame admission; [PCM audio](../../crates/oxideterm-pcm-audio/src) owns native audio I/O. Protocol implementations ship out of tree as RDP, VNC and SPICE plugins. |
+| Host tools | [Host tools entity](../../crates/oxideterm-gpui-host-tools/src/entity.rs), [host capture/command boundary](../../crates/oxideterm-gpui-host-tools/src/bridge.rs) | [Connection monitor](../../crates/oxideterm-connection-monitor/src) owns commands, discovery and parsing for Docker, Podman, nerdctl, WSL container CLI (`wslc`) and Redis. [`oxideterm-docker`](../../crates/oxideterm-docker/src) instead supports the separate [standalone container connection path](../../crates/oxideterm-gpui-app/src/workspace/standalone_connections.rs). |
+| Plugin installation and discovery | [Desktop plugin lifecycle](../../crates/oxideterm-gpui-app/src/workspace/plugin_lifecycle), [discovery workspace adapter](../../crates/oxideterm-gpui-app/src/workspace/discovery.rs) | [Manifest](../../crates/oxideterm-plugin-manifest/src), [registry](../../crates/oxideterm-plugin-registry/src), [host API](../../crates/oxideterm-plugin-host-api/src), [process protocol](../../crates/oxideterm-plugin-protocol/src) and [WASM runtime](../../crates/oxideterm-plugin-wasm-runtime/src) have distinct roles. [Discovery](../../crates/oxideterm-discovery/src) owns the discovered catalog and origin model; discovery results are not automatically saved profiles. |
+| AI, ACP and Public MCP | [AI feature UI](../../crates/oxideterm-gpui-ai/src), [Public MCP workspace dispatch](../../crates/oxideterm-gpui-app/src/workspace/public_mcp.rs) | [AI](../../crates/oxideterm-ai/src) and [AI tasks](../../crates/oxideterm-ai-tasks/src) own model and run coordination; [ACP host tools](../../crates/oxideterm-acp-host-tools/src) and [Public MCP host](../../crates/oxideterm-public-mcp-host/src) are separate adapters. [Public MCP](../../crates/oxideterm-public-mcp/src) owns the public service, authorization, broker and opaque handles. |
+| Settings, storage and sync | [Settings views](../../crates/oxideterm-gpui-settings-view/src), [cloud-sync surface](../../crates/oxideterm-gpui-cloud-sync/src), [live-owner delivery](../../crates/oxideterm-gpui-app/src/workspace/cloud_sync/delivery.rs) | [Settings](../../crates/oxideterm-settings/src) owns persisted values and [settings model](../../crates/oxideterm-settings-model/src) supplies view-facing settings models. [Secret store](../../crates/oxideterm-secret-store/src) owns credentials; [cloud sync](../../crates/oxideterm-cloud-sync/src) owns synchronization and publication. |
+| Localization, design and audit | [Locale catalogs](../../crates/oxideterm-i18n/locales), [theme tokens](../../crates/oxideterm-theme/src), [audit views](../../crates/oxideterm-gpui-audit/src) | [I18n](../../crates/oxideterm-i18n/src) handles lookup and interpolation; [audit](../../crates/oxideterm-audit/src) and [terminal recording](../../crates/oxideterm-terminal-recording/src) are separate storage contracts. |
 
-## Useful Entry Files
+## Find the supporting crate
 
-- `crates/oxideterm-gpui-app/src/workspace/root/` assembles the root view, modal order, workspace initialization, and window state.
-- `crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs` coordinates node readiness, connection runtime events, reconnection, and registry interactions.
-- `crates/oxideterm-gpui-app/src/workspace/tabs/create.rs` creates terminal consumers and is the normal route for opening terminal tabs.
-- `crates/oxideterm-gpui-shell/src/panes.rs` defines the shared split tree. `crates/oxideterm-gpui-app/src/workspace/tabs/` owns desktop tab membership, session association and detached window mounts.
-- `crates/oxideterm-gpui-editor/src/surface/search_bar.rs` owns the shared editor search interaction; do not create a separate SFTP search implementation.
-- `crates/oxideterm-gpui-app/src/workspace/sftp/` and `workspace/forwards/` own SFTP and forwarding UI/runtime adaptation.
-- `crates/oxideterm-gpui-terminal/src/terminal_view.rs` implements `TerminalCanvasHost` for the desktop pane. Shared viewport layout and paint live in `crates/oxideterm-gpui-terminal-view/src/element/`.
-- `crates/oxideterm-ssh` owns SSH transport, authentication, channel, registry, and topology behavior.
+### Connection setup and transports
 
-When a file has become large, split by responsibility inside its current module before creating a new cross-cutting crate. New crates need a real, stable ownership boundary rather than a convenient place to move lines.
+| Crate | Responsibility |
+| --- | --- |
+| [`oxideterm-session-adapter`](../../crates/oxideterm-session-adapter/src/lib.rs) | Converts saved connection records and settings into runtime configuration, including SSH authentication, SSH/RDP proxy settings, and SFTP session settings. Loads saved secrets when the runtime needs them. |
+| [`oxideterm-local-command`](../../crates/oxideterm-local-command/src/lib.rs) | Runs user-authored local pre-connect commands with timeout and cancellation. |
+| [`oxideterm-backend-classification`](../../crates/oxideterm-backend-classification/src/lib.rs) | Maps I/O kinds and backend error messages to shared error categories for SSH-adjacent features. |
+| [`oxideterm-security-key`](../../crates/oxideterm-security-key/src/lib.rs) | Owns the bounded private signing protocol and client between SSH authentication and the FIDO provider. |
+| [`oxideterm-mosh`](../../crates/oxideterm-mosh/src/lib.rs) | Bootstraps Mosh over dedicated SSH, then owns the plugin process for the UDP session. |
+| [`oxideterm-ble`](../../crates/oxideterm-ble/src/lib.rs) | Enumerates native Bluetooth LE adapters, discovers and resolves devices, and inspects GATT services. The [terminal runtime](../../crates/oxideterm-terminal/src/session/ble.rs) owns the terminal session. |
+| [`oxideterm-x11-forwarding`](../../crates/oxideterm-x11-forwarding/src/lib.rs) | Resolves X11 displays and authority, handles setup authentication, and bridges streams to local X servers. [SSH transport](../../crates/oxideterm-ssh/src/transport/x11.rs) owns channel wiring. |
+| [`oxideterm-wsl-graphics`](../../crates/oxideterm-wsl-graphics/src/lib.rs) | Handles `wsl.exe` commands and WSLg detection, and manages backend processes for WSL app and desktop sessions. |
+
+### Terminal text and stream protocols
+
+| Crate | Responsibility |
+| --- | --- |
+| [`oxideterm-terminal-encoding`](../../crates/oxideterm-terminal-encoding/src/lib.rs) | Decodes terminal output incrementally, encodes input, and detects likely encoding mismatches. |
+| [`oxideterm-terminal-unicode`](../../crates/oxideterm-terminal-unicode/src/lib.rs) | Groups terminal cells into grapheme clusters and maps logical columns to and from bidirectional display order. |
+| [`oxideterm-terminal-semantic`](../../crates/oxideterm-terminal-semantic/src/lib.rs) | Validates and compiles semantic schemes and classifies terminal text into byte spans and roles. The renderer chooses the colors. |
+| [`oxideterm-terminal-triggers`](../../crates/oxideterm-terminal-triggers/src/lib.rs) | Stores versioned trigger rules, scans decoded output with bounded buffering, and expands matched action templates. The runtime dispatches actions. |
+| [`oxideterm-environment`](../../crates/oxideterm-environment/src/lib.rs) | Supplies working-directory inference and local/SSH probe logic for Git, project metadata, and archive tools. Callers own command execution. |
+| [`oxideterm-tmux`](../../crates/oxideterm-tmux/src/lib.rs) | Parses tmux control-mode events, output, and layouts; the existing PTY or SSH channel retains transport ownership. |
+| [`oxideterm-modem-transfer`](../../crates/oxideterm-modem-transfer/src/lib.rs) | Detects and processes X/Y/ZMODEM transfers on raw terminal bytes without direct filesystem I/O. |
+| [`oxideterm-trzsz`](../../crates/oxideterm-trzsz/src/lib.rs) | Handles trzsz protocol transfers, guarded local file I/O, and cleanup of owner-scoped transfer handles. |
+
+### Desktop features and rendering
+
+| Crate | Responsibility |
+| --- | --- |
+| [`oxideterm-desktop-presence`](../../crates/oxideterm-desktop-presence/src/lib.rs) | Owns the Windows notification-area icon and macOS menu-bar status item. The app routes window and menu actions. |
+| [`oxideterm-gpui-background`](../../crates/oxideterm-gpui-background/src/lib.rs) | Owns GPUI background layout, the static image cache, previews, and native-window playback. |
+| [`oxideterm-gpui-onboarding`](../../crates/oxideterm-gpui-onboarding/src/lib.rs) | Owns the first-run view, step layout and transitions, and localized refreshes. |
+| [`oxideterm-gpui-quick-commands`](../../crates/oxideterm-gpui-quick-commands/src/lib.rs) | Owns the quick-command dock, manager, and editor. The host handles terminal execution and native input. |
+| [`oxideterm-render-policy`](../../crates/oxideterm-render-policy/src/lib.rs) | Resolves a render profile against detected graphics capabilities to set effects, image budgets, and terminal drain limits. |
+| [`oxideterm-notification-center`](../../crates/oxideterm-notification-center/src/lib.rs) | Owns bounded in-memory notification and runtime event-log state, including filtering and read status. |
+
+### Storage and content services
+
+| Crate | Responsibility |
+| --- | --- |
+| [`oxideterm-app-lock`](../../crates/oxideterm-app-lock/src/lib.rs) | Persists and checks the workspace lock password verifier and exposes platform biometric authentication. |
+| [`oxideterm-atomic-file`](../../crates/oxideterm-atomic-file/src/lib.rs) | Provides durable atomic file writes and replacement, plus durable removal and directory sync. Callers own data formats. |
+| [`oxideterm-preview`](../../crates/oxideterm-preview/src/lib.rs) | Owns file preview classification, asset lifetimes, and media backend state shared by SFTP and the local file manager. |
+| [`oxideterm-skills`](../../crates/oxideterm-skills/src/lib.rs) | Parses Agent Skills and owns native skill discovery, cataloging, and bounded content loading. |
+
+## Trace the boundary that failed
+
+1. Find the identity that scopes the operation: pane, node, file endpoint, project, desktop session, or Public MCP handle. A tab title and the currently focused pane are not substitutes.
+2. Follow the callback to the feature entity or host adapter, then to the service that owns the operation. Find the cancellation path and the identity/version check on result delivery before editing either end.
+3. Locate the smallest check that exercises that contract. For instance, a stale IDE save belongs near [save completion](../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs); a stale frame belongs near the [frame queue](../../crates/oxideterm-remote-desktop/src/frame_queue.rs). A slow terminal draw starts at the [shared paint path](../../crates/oxideterm-gpui-terminal-view/src/element/paint.rs), not at SSH authentication.
+
+Use `cargo tree -p <package>` when dependency direction is unclear. For long-running work, see [runtime ownership](runtime-ownership.md); for choosing a check, see [verification](verification.md).

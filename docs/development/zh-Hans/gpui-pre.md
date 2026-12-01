@@ -1,0 +1,32 @@
+# GPUI 维护边界
+
+[English](../gpui-pre.md)
+
+产品行为应由对应的功能 crate 实现。OxideTerm 的共享组件放在 [`oxideterm-gpui-ui`](../../../crates/oxideterm-gpui-ui/)，桌面端和平台集成放在应用外壳或 [`oxideterm-gpui-platform`](../../../crates/oxideterm-gpui-platform/)。只有当最小复现表明问题出在这些层无法负责的框架或后端契约时，才修改 GPUI。[产品界面开发指南](gpui-product-ui.md)说明了功能状态和渲染应放在哪里。
+
+## 平台归属一览
+
+| 故障边界 | 排查入口 | 需要收集的证据 |
+| --- | --- | --- |
+| 布局、输入分派、窗口契约 | [`gpui-pre` 核心](../../../crates/gpui-pre/gpui/src/) | 出现故障的共享抽象及其调用方或后端。 |
+| Windows 窗口、输入和光标、DirectWrite、Direct3D 11 | [`gpui-pre-windows`](../../../crates/gpui-pre/gpui_windows/src/) | Windows 消息顺序、焦点和捕获状态，或 D3D 渲染证据。 |
+| macOS 应用和窗口集成、文本和 Metal | [`gpui-pre-macos`](../../../crates/gpui-pre/gpui_macos/src/) 与 [`gpui-pre-apple`](../../../crates/gpui-pre/gpui_apple/src/) | 受影响的 macOS 版本、窗口模式和缩放比例下的 AppKit 或 Metal 表现。 |
+| Linux 窗口系统、键盘或输入法 | [`gpui-pre-linux`](../../../crates/gpui-pre/gpui_linux/src/linux/)；XIM 另有独立补丁 [`zed-xim`](../../../crates/gpui-pre/zed-xim/) 和 [`xim-ctext`](../../../crates/gpui-pre/xim-ctext/) | 明确标注 Wayland 或 X11；用实际受影响的输入法复现 IME 问题，不要换后端。 |
+| WGPU 着色器、GPU 上传或资源恢复 | [`gpui-pre-wgpu`](../../../crates/gpui-pre/gpui_wgpu/src/) | 区分合成器或窗口的异常表现与渲染器输入、上传及呈现环节的问题。 |
+| 浏览器后端或 Web API 行为 | [`gpui-pre-web`](../../../crates/gpui-pre/gpui_web/src/) | 在浏览器中复现，并通过实际浏览器宿主执行 `wasm32-unknown-unknown` 编译。 |
+
+相对指针出现问题时，从 [GPUI 平台契约](../../../crates/gpui-pre/gpui/src/platform.rs)追到对应的操作系统后端，再回到消费方。平台负责获取和释放捕获守卫，远程桌面会话负责守卫的生命周期。仅有 `MouseMoveEvent::relative_delta` 不能证明捕获已生效，因为 macOS 未捕获指针时也会上报位移。在受影响的宿主上检查守卫析构和焦点丢失。帧缓冲区或纹理出现问题时，先查产品层的[帧状态](../../../crates/oxideterm-gpui-remote-desktop/src/state.rs)、[查看器上传](../../../crates/oxideterm-gpui-remote-desktop/src/view.rs)和[会话生命周期](../../../crates/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs)。应用的[远程桌面集成层](../../../crates/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs)将会话绑定到窗口并提供产品服务，帧缓冲区策略不归它管理。
+
+## 维护已记录的上游差异
+
+[基线记录](../../../crates/gpui-pre/gpui/UPSTREAM_BASELINE.toml)固定了 GPUI Kit v0.9.1 所用的 Longbridge `gpui-pre` 0.3.12、对应的 Zed 修订版本，以及七个本地修改的 `gpui-pre*` 包。将这七个本地路径与[根清单中的补丁](../../../Cargo.toml)逐一对应，其余 `gpui-pre*` 包从注册表解析。XIM 补丁位于同一目录，但不属于这七个 gpui-pre 包的发布记录。
+
+替换现有框架改动前，先阅读[补丁清单](../../../crates/gpui-pre/gpui/OXIDETERM_PATCHES.md)。保留已经验证的 OxideTerm 和社区 GPUI-CE 行为及其来源：滤镜、扩展颜色、窗口能力和特定后端的契约都以当前实现为准，不以旧版 Blade 渲染器为准。有意修改本地实现时，在受影响的源码附近加上英文修改说明，并在补丁清单中记录行为变化。
+
+更新 vendored 代码时，从注册表中七个未经修改的归档包开始，核对记录中的校验和、包元数据和许可证。逐一与上游实现核对已记录的补丁，分别检查 Direct3D、Metal、WGPU 和原生窗口路径。不要重新导入旧版 GPUI-CE 的完整目录结构，也不要移植无关的 Zed 应用源码。
+
+## 验证实际使用的后端
+
+在对应宿主上对受影响的后端做定向检查，例如在 Windows 上运行 `cargo check --locked -p gpui-pre-windows`，或在 macOS 上运行 `cargo check --locked -p gpui-pre-macos`。浏览器端使用 `cargo check -p oxideterm-gpui-web --target wasm32-unknown-unknown`。产品集成发生变化时才检查 `oxideterm-gpui-app`，底层修改不必一律检查主应用。[验证矩阵](verification.md#ci-对应关系)列出了 CI 覆盖范围；原生焦点、输入法、指针捕获和画面呈现仍须在对应宿主上实际验证。
+
+改动基线、补丁清单或许可证时，运行 [`python3 scripts/quality/verify_gpui_vendor.py`](../../../scripts/quality/verify_gpui_vendor.py)。`--registry-archives /path/to/pristine-archives` 还会核验未经修改的 `<package-name>.crate` 文件。用 `--gpui-ce-checkout` 指定历史检出目录，核验沿用的许可证来源。

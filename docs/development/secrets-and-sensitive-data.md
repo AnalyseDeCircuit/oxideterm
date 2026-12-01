@@ -1,50 +1,42 @@
-# Secrets And Sensitive Data
+# Secrets and sensitive data
 
-Treat passwords, passphrases, private-key bytes, MFA responses, SSH-agent data, API keys, proxy credentials, cookies, authorization headers, cloud-sync credentials, and secret-bearing terminal content as sensitive data.
+[简体中文](zh-Hans/secrets-and-sensitive-data.md)
 
-## Ownership Model
+Follow the value, not the field name. Passwords, private keys, passphrases, MFA responses, tokens, cookies, and authentication headers are secret. A URI, command, environment variable, clipboard payload, terminal excerpt, or settings fragment can carry the same value.
 
-Every secret needs three answers before it is moved across code:
+## Follow the secret through its owner
 
-1. Which object owns the value now?
-2. Which supported boundary is allowed to consume it?
-3. When is every temporary owned copy cleared?
+For each path, identify who owns the value now, which consumer is allowed to use it, and when that owner clears its last copy. Use `Zeroizing<T>`, `Zeroize`, or an equivalent drop guard for owned buffers. Expose borrowed data only at the consumer boundary. If a downstream API needs a copy, bound and zeroize that copy too. Provide a redacted `Debug` implementation rather than deriving it for a type that can expose the value.
 
-| Boundary | Required behavior |
-| --- | --- |
-| UI field | Keep the draft only while the field or prompt owns it; clear it on success, cancellation, replacement, or teardown |
-| Async handoff | Move the smallest owned value into the task and keep its lifetime tied to a runtime owner |
-| Protocol/authentication | Use zeroizing owned containers for temporary password, token, ticket, and keyboard-interactive data |
-| Persistence | Store credentials only through the designated encrypted or operating-system-protected secret store; persist references and safe metadata elsewhere |
-| Logging and diagnostics | Log structural status, never the value, derived command text, raw header, or raw terminal text that may contain it |
-| CLI and processes | Prefer stdin or an approved environment boundary; never place secrets in shell arguments, task names, or process diagnostics |
+| Boundary | Where to start | Preserve |
+| --- | --- | --- |
+| Form or interactive prompt | [`SecretString`](../../crates/oxideterm-connections/src/secret.rs) and [SSH transport authentication](../../crates/oxideterm-ssh/src/transport/auth.rs) | Convert UI-owned input at handoff. Clear the old draft after successful handoff, cancellation, replacement, or teardown. Keyboard-interactive answers and MFA fallbacks have the same lifetime rules as passwords. |
+| Launch or spawned task | [Shared launch parser](../../crates/oxideterm-ssh-launch/src/lib.rs) and [CLI URI adapter](../../crates/oxideterm-cli/src/uri.rs) | Honor explicitly supplied credentials in supported URIs for that connection. The CLI keeps the URI in a zeroizing buffer and redacts its debug output. Do not echo a URI with credentials or retain it in app history. Move only the needed secret into async work and tie the task to the runtime owner. |
+| CLI credential setter | [`secrets` arguments](../../crates/oxideterm-cli/src/args/secrets.rs) and [cloud sync secret entry](../../crates/oxideterm-cli/src/cloud_sync_secrets.rs) | For dedicated setters, pass the value through stdin or an explicitly supported environment variable; use its variable name, not its value, in argv. Keep argv boundaries when launching subprocesses and never fall back to executing interpolated text via a shell. |
+| Stored credential | [NativeSecretStore](../../crates/oxideterm-secret-store/src/lib.rs) or [portable keystore](../../crates/oxideterm-portable-runtime/src/keystore.rs) via the domain owner | Leave protected values in the designated store. Persist stable account references and safe configuration in ordinary JSON; stage new references before retiring the old secrets. Distinguish an absent slot from an unavailable or locked store. |
+| Workspace lock | [`AppLockStore`](../../crates/oxideterm-app-lock/src/lib.rs) | Store the Argon2id verifier in the native secret store or portable keystore. Check configuration via metadata so opening settings does not prompt for store access. |
+| SSH security-key signing | [FIDO provider client and protocol](../../crates/oxideterm-security-key/src/lib.rs) | Keep PINs and key handles in zeroizing buffers on the private signing path and out of diagnostics. |
+| Export or synchronization | [Archive transfer](../../crates/oxideterm-connections/src/oxide_file/transfer) and [Cloud Sync v3](cloud-sync-v3.md#what-merges) | Cross the encrypted boundary only for the material selected. Managed keys, passphrases, and portable credentials have explicit inclusion rules. Archive, cloud, and portable-keystore passwords have separate owners. |
 
-## Implementation Rules
+On macOS, only owners with a need to preserve legacy text or multiline values should choose the corresponding native read API. Follow the owner's authentication and migration path rather than retrying a denied read via another backend.
 
-- Prefer `Zeroizing<T>`, `Zeroize`, or `ZeroizeOnDrop` for owned temporary values.
-- Do not clone a secret for convenience. Every unavoidable copy needs the same bounded lifetime and zeroization treatment.
-- Do not derive `Debug` for a type that owns secrets. Implement a redacted formatter when debugging structure is necessary.
-- Keep safe display metadata separate from secret-bearing runtime types.
-- Do not construct error messages, notifications, telemetry, AI context, or support bundles from a secret-bearing object unless its redaction boundary has been reviewed.
+## Redact at each output boundary
 
-Keyboard-interactive authentication is sensitive even when the prompt text looks harmless. A one-time code, challenge response, or password-to-MFA fallback must use the same ownership and redaction rules as a stored password.
+Log the operation, safe identity, and outcome. Never log the token, secret-bearing URI, derived command, header, prompt answer, or raw terminal text. Redact before constructing the outgoing payload: an AI tool result, exported audit record, support bundle, and tracing event each has its own output boundary. Use the safe summaries in the CLI [report collector](../../crates/oxideterm-cli/src/report.rs) and the protected recording policy in [Audit integration](audit-integration.md) as starting points; avoid formatting whole request objects or treating an encrypted recording as free of secrets.
 
-## Persistence And Export
+## Public MCP credentials
 
-Ordinary settings, connection labels, group names, and notes must not become alternate credential storage. A saved connection can retain a safe credential reference, while the secret itself remains in the secret store.
+There are two separate credential classes:
 
-Portable `.oxide` export and cloud sync have explicit credential inclusion choices. Do not silently expand an export, backup, or background sync to include managed keys, passphrases, or portable secrets. See the [user-facing portable bundle contract](../user-guide/en/portable-oxide.md) before changing those paths.
+| Class | Owner | Public result |
+| --- | --- | --- |
+| MCP client bearer token | [Client registry](../../crates/oxideterm-public-mcp/src/auth.rs) | Cleartext returned on creation or rotation; registry stores the digest and access configuration. |
+| Saved connection credential | [Connection adapter](../../crates/oxideterm-public-mcp-host/src/connections.rs) and the owning domain store | Authorized requests can check slot status, set a value, or forget it. Tool responses report metadata and operation result, not the credential. |
 
-## Review Checklist
+Treat grant changes, audit projections, and frame or clipboard results as distinct controls. A grant that permits a tool to use or set a credential does not authorize disclosing it in an ordinary tool envelope.
 
-Search the changed code for terms such as `password`, `passphrase`, `private_key`, `token`, `secret`, `credential`, `authorization`, and keyboard-interactive answers. Trace each value through UI input, async capture, protocol use, persistence, logs, errors, diagnostics, and drop.
+## Verify the actual boundary
 
-Verify all of the following:
+Use a distinctive synthetic value in the actual credential input. Check the changed output or serialized record for the expected safe metadata and absence of that value. For authentication lifetime changes, exercise the failure, cancellation, or timeout that releases the owner rather than assuming the happy-path cleanup covers them. For a storage change, distinguish a blocked native read from a missing secret and verify pre-commit and post-commit behavior where the change can leave an orphan or stale reference.
 
-- representative secret text is absent from `Debug`, errors, notifications, and serialized safe metadata;
-- cancellation and timeout drop temporary authentication answers;
-- support reports contain status and hints, not credentials;
-- CLI examples and subprocess invocation keep secrets out of arguments and shell history;
-- any added task has a bounded owner and does not retain a secret after the operation completes.
-
-Use a focused redaction or lifecycle test when the behavior has a stable local contract. Never paste real credentials into a test, issue, screen recording, commit, or AI prompt.
+Use the [secret-handling review guidance](../../.agents/skills/oxideterm-secret-zeroize/SKILL.md) for code changes and the [portable bundle guide](../user-guide/en/portable-oxide.md) for the user-facing inclusion contract.

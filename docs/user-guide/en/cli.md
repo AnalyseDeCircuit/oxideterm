@@ -1,8 +1,12 @@
 # CLI Companion
 
-The `oxideterm` CLI is for headless inspection, automation, CI checks, migration, and recovery. It should not print secret values. Commands that expose credentials should report hints or status only.
+Use `oxideterm` to inspect settings, automate migrations, or open a terminal or connection in the desktop app.
 
-## Global Options
+## Install the CLI
+
+Open **Settings → General → CLI Companion** and click **Install**. If the app shows **Reinstall required** after an update, click **Reinstall** to use the bundled version. If your shell cannot find the command, add the directory shown on that card to your `PATH`, then run `oxideterm --help`. The current command name is `oxideterm`; update scripts that still call `oxt`.
+
+## Configuration and output
 
 ```sh
 oxideterm --config-dir <path> <command>
@@ -10,7 +14,7 @@ oxideterm --profile <name> <command>
 OXIDETERM_CONFIG_DIR=<path> oxideterm <command>
 ```
 
-For scripts, use the JSON output flag shown by the subcommand’s `--help`. Use `doctor --strict` when warnings should fail CI.
+`--profile` uses the `profiles/<name>` subdirectory of the selected configuration directory. Check the resolved files with `oxideterm paths --json` using the same options as your script.
 
 Most write commands share the same safety flags:
 
@@ -30,6 +34,21 @@ Most write commands share the same safety flags:
 
 Use `oxideterm <command> --help` for subcommands and `oxideterm <command> <subcommand> --help` for its flags. Not every write takes `--yes`: `oxide export` writes the specified output file, and `secrets set` changes protected storage directly. For a rehearsal, point `--config-dir` at an empty directory, use fictitious records and leave the system credential store alone.
 
+## Open a terminal or connection
+
+```sh
+oxideterm terminal --cwd ~/project
+oxideterm terminal --cwd ~/project -- python3 -i
+oxideterm ssh alice@example.com -p 2222
+oxideterm open 'rdp://alice@desktop.example.com'
+oxideterm open 'vnc://desktop.example.com:5901'
+oxideterm open 'spice://vm.example.com:5900'
+```
+
+Without `--cwd`, a local terminal starts in the calling shell’s working directory. To run a program in the new tab, put it and its arguments after `--`. To use shell syntax such as a pipeline, invoke a shell explicitly, for example `-- /bin/sh -lc 'git log --oneline | head'`.
+
+`open` accepts `ssh://`, `telnet://`, `mosh://`, `rdp://`, `vnc://`, and `spice://` and opens a temporary connection in the desktop app. Install and enable the matching remote desktop provider before using a desktop URI. For SSH with a password, use `ssh --password-stdin` to avoid putting it in the URI. `terminal` and `connections open` use the app’s active data directory; omit configuration overrides for those commands.
+
 ## Diagnostics
 
 ```sh
@@ -39,7 +58,7 @@ oxideterm doctor --strict
 oxideterm report --json
 ```
 
-Use `report --bundle <path>` when preparing a support bundle. Review the bundle before sharing it.
+Use `doctor --strict` when warnings should fail CI. Use `report --bundle <path>` to save a support bundle for review and sharing.
 
 ## Settings
 
@@ -70,7 +89,7 @@ oxideterm connections validate --strict
 oxideterm connections export --format raw-safe --json
 ```
 
-`connections open` resolves an exact saved SSH connection name or id, then opens it through the native application's normal saved-connection flow. The GUI remains responsible for loading credentials, proxy settings, and other connection options.
+`connections open` takes a saved SSH connection’s full name (case-insensitive) or exact ID. Use the ID when several connections share a name. The desktop app opens the profile with its saved credentials and connection options.
 
 `connections create` and `connections edit` accept `--totp-credential` with an existing credential's name or ID. Names are matched without case sensitivity; use an ID if several credentials share a name. JSON specs use `totpCredential`, including within `proxyChain` entries, or `clearTotpCredential: true` to remove the target connection's binding. Credential seeds stay in protected storage.
 
@@ -122,33 +141,17 @@ The current causal sync merges independent changes. The retained `push`, `pull` 
 
 Local application and remote publication have separate outcomes. If publication fails after local changes were applied, retain the configuration and retry sync. See [conflicts and interrupted sync](cloud-sync-and-backups.md#conflicts-and-interrupted-sync) for recovery.
 
-Secret commands must only print hints or status. Use stdin or environment variables for secret writes.
+## Connect a stdio MCP client
 
-## External MCP stdio bridge
+`oxideterm mcp bridge` connects a stdio client to the running desktop app. Follow [Public MCP](ai-and-mcp.md#public-mcp) to create a client, grant tool groups, and get its JSON configuration. Have the MCP client launch the bridge and send requests to its standard input.
 
-When an external client supports stdio MCP only, first create a client under **Settings → Network & Proxy → External MCP Control** and copy its one-time credential. Configure the client command as:
+- Endpoint discovery reads the active configuration directory. If the desktop app uses a custom data directory or named profile, pass the matching `--config-dir PATH` or `--profile NAME` in the client’s CLI arguments. Run `oxideterm paths --json` with the same options to check the directory.
+- If discovery is unavailable, use `--endpoint` or `OXIDETERM_MCP_ENDPOINT` with the local HTTP endpoint copied from Settings, for example `http://127.0.0.1:31415/mcp`.
+- The bridge reads the client credential from `OXIDETERM_MCP_TOKEN` by default. `--token-env NAME` changes the variable name; supply the value through the client’s secret environment settings.
 
-```sh
-OXIDETERM_MCP_TOKEN='<client credential>' oxideterm mcp bridge
-```
+Run `oxideterm mcp bridge --help` for the options. If the client cannot connect, see [Public MCP troubleshooting](troubleshooting.md#oxidesens-acp-and-public-mcp).
 
-CC Switch and similar clients that accept one MCP server object can use:
-
-```json
-{
-  "command": "oxideterm",
-  "args": ["mcp", "bridge"],
-  "env": {
-    "OXIDETERM_MCP_TOKEN": "<client credential>"
-  }
-}
-```
-
-For clients that require a top-level `mcpServers` object, place this object under `mcpServers.oxideterm`.
-
-The bridge discovers the running loopback endpoint from the active configuration directory. Add the same `--profile` or `--config-dir` used by the app when applicable. Set `OXIDETERM_MCP_ENDPOINT` or `--endpoint` only when automatic discovery is unavailable; the override must still be an HTTP `/mcp` URL on `localhost`, `127.0.0.1`, or `::1`. Store the credential in the external client's secret environment settings, never in command arguments, logs, or project files.
-
-## Batch Plans
+## Apply a batch plan
 
 Batch plans combine several changes into one reviewed operation:
 
@@ -159,7 +162,7 @@ oxideterm batch apply ./plan.json --yes --json
 
 Use batch mode for scripted setup where settings, connection snapshots, and cloud-sync configuration should be reviewed together.
 
-## Completion
+## Install shell completions
 
 ```sh
 oxideterm completion zsh > ~/.zfunc/_oxideterm

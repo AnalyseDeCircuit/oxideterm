@@ -19,7 +19,7 @@ Use the activity bars and connection entries to reach app surfaces:
 - Sessions: create, open, group, and monitor SSH work.
 - File manager and SFTP: browse files and manage transfers.
 - Connection pool, monitor, and Host Tools: inspect connection runtime state, resource snapshots, processes, containers, services, tmux, logs, ports, and metrics.
-- Remote desktop: install and enable the RDP or VNC plugin, then open a profile from New Connection or Session Manager. For WSL Graphics on Windows, use New Connection → WSL Graphics.
+- [Remote desktop](#remote-desktop): open an RDP, VNC, or SPICE session. For WSL Graphics on Windows, use **New Connection → WSL Graphics**.
 - Plugins: manage installed plugins and plugin settings.
 - Cloud sync: inspect sync status and run sync actions.
 - Notifications & Audit: review notifications, recorded operations, session history, and terminal-output recordings.
@@ -52,7 +52,9 @@ Common pane patterns:
 - Keep one monitoring pane open for logs while another pane performs edits or deploy steps.
 - Close only the pane or tab you no longer need; keep the saved connection profile intact.
 
-Use the terminal context menu and command bar for explicit pane actions such as copy, paste, search, command selection, and terminal-native file transfers. Background images and terminal image placements are visual/rendering state; if a full-screen TUI leaves stale image content behind, clear or reopen the pane rather than editing saved connection data.
+Use the [terminal tools](workspace.md#working-in-a-terminal) to work with the clipboard, links, and the command bar. If a full-screen program leaves stale images behind, clear or reopen the pane.
+
+Scrollback keeps 10,000 lines by default. Change the limit in Terminal settings.
 
 ### Tile existing terminals
 
@@ -97,25 +99,73 @@ area. Inserting or deleting characters moves the affected image strips with the
 text. Images retain their native size inside tmux panes and stay clipped to the
 pane boundary.
 
-### Command Folding and Shell Integration
+### Shell Integration and Semantic Prompts
 
-Open **Settings → Terminal → Display** and enable **Command folding**. Click the button beside a completed command in the left gutter to collapse or expand its output. The command's context menu also offers **Collapse output** or **Expand output**; enable **Hover Actions** if you want those controls beside a selected command.
+Shell integration marks where a prompt begins, where you enter a command, and where its output begins and ends. Use those boundaries to jump between commands or collapse the output of a completed command.
 
-The gutter uses one character column and works with zero terminal padding. Folding changes the view, not the terminal output or recording. Resizing the window retains the folded command selection while the terminal recalculates line positions. **Command Marks** controls range highlighting separately from the folding switch.
+#### Enable Shell Integration
 
-Folding requires reliable command-start, output-start, and completion information from Shell integration. Running commands, incomplete boundaries, and output no longer retained in scrollback are not foldable. Enabling the display switch alone cannot reconstruct missing boundaries from old output.
+In **Settings → Terminal → Shell Integration & Triggers**, turn on **Working Directory Awareness**. OxideTerm prepares hooks for supported local shells when you open a new terminal. If your shell already emits supported markers, OxideTerm can read them without another set of hooks.
 
 #### Install or Update SSH Shell Integration
 
 1. Open the target SSH terminal.
-2. Go to **Settings → Terminal → Awareness & Integration**, then check the remote Shell integration status.
+2. Go to **Settings → Terminal → Shell Integration & Triggers → Remote Shell Integration**, then click **Check status**.
 3. Install, update, or repair the integration as indicated. The deployment policy can ask when needed, install automatically, or leave installation to you.
 4. **Open a new SSH terminal afterward.** Existing shells keep their current hooks; updating files does not reload them.
 5. Run a command that produces several lines and finishes, then try its folding control.
 
 An outdated remote integration can trigger an update reminder when a new SSH terminal opens. Choosing **Later** leaves it unchanged; you can update manually from the same settings page.
 
-The remote integration installs readable hooks for Bash, Zsh, Fish, Nushell, and PowerShell. If folding remains unavailable after updating and opening a new terminal, check the actual shell and whether its startup files load the integration. Prompt themes and terminal multiplexers may also affect whether complete command boundaries reach OxideTerm.
+The remote integration installs readable hooks for Bash, Zsh, Fish, Nushell, and PowerShell. If command boundaries are still missing after updating and opening a new terminal, check which shell is running and whether its startup files load the integration. Prompt themes and terminal multiplexers can affect which markers reach OxideTerm.
+
+#### Supported Markers
+
+| Marker | What OxideTerm reads |
+| --- | --- |
+| `OSC 133;A` | Start of the primary prompt. A continuation prompt marked with `k=s` does not start a new command block. |
+| `OSC 133;B` | End of the prompt and start of command input. |
+| `OSC 133;C` | The command starts running and its output begins. OxideTerm also reads command text when a shell such as Fish supplies it in `cmdline_url`. |
+| `OSC 133;D` | The command ends. OxideTerm reads the exit code if the shell includes it, as in `OSC 133;D;1`. |
+
+OxideTerm also accepts `OSC 633` markers `A`–`D` for the same boundaries. Its `E` marker supplies command text, not a start signal. A new prompt on its own does not tell OxideTerm whether the preceding command succeeded.
+
+#### Navigate, Copy, and Fold Command Output
+
+- In **Settings → Terminal → Display**, turn on **Command Marks** to highlight a command block on hover or selection. In the terminal context menu, use **Previous command** or **Next command** to scroll to a marked command's prompt or input in the current pane. From within a command's output, **Previous command** can take you back to that command's own input. Use **Select command** to highlight the current block, or **Copy command** when the command text is available. If right-click pastes, use **Shift+right-click** to open the menu.
+- Turn on **Hover Actions** to show **Copy** for the selected command's output and, where available, a fold control beside it.
+- Turn on **Command folding** separately. Click the button in the left gutter or choose **Collapse output** or **Expand output** in the context menu. A collapsed summary shows the number of hidden lines and, if the shell reported a nonzero exit code, the code in the error color. Zero or unknown codes have no exit-code label.
+
+Folding needs reliable command-start, output-start, and completion boundaries and output still retained in scrollback. It cannot fold a running command or recover missing boundaries from old output. It changes the view without removing output from the terminal or its recording. The gutter uses one character column even with zero terminal padding, and commands stay folded when you resize the window.
+
+### Terminal Triggers
+
+Use a trigger to react to new terminal output or make matching text interactive. Open **Settings → Terminal → Shell Integration & Triggers → Terminal Triggers → Add rule**.
+
+#### Create a Rule
+
+1. Enter a **Name** and **Pattern**. Choose **Plain text** for an exact text fragment or **Regular expression** for a pattern. Use **Case sensitive** and **Whole word** as needed. Rules match within a logical line, even if it wraps on screen, and regular expressions cannot match an empty string.
+2. Choose an action from the table below. For automatic actions, select **Immediately** or **After the next line break**. You can add a **Delay (ms)** after that point and set a **Minimum interval (ms)** to limit repeated matches in the same session. If a prompt does not end with a newline, choose **Immediately** to react while it waits for input.
+3. Set **Scope** to **All terminals**, **Local terminals**, or **Selected saved connections**. For the last option, choose the saved profiles in the picker and click **Done**. It supports saved SSH, Mosh, Telnet, serial, and Bluetooth LE profiles. Click **Save** and make sure the rule is **Enabled** in the global list.
+
+| Action | What happens |
+| --- | --- |
+| **Send text** | Writes text to the terminal that matched. Turn on **Append Enter** if the text should be submitted as well. |
+| **Run quick command** | Runs a saved quick command in the terminal that matched. Give any required parameters default values. OxideTerm asks for confirmation when the quick command or the confirmation setting requires it, including commands flagged as risky. |
+| **Launch local process** | Runs an executable on this computer, even when a remote terminal matched. Use **Direct program** with an executable, one argument per line, and an optional working directory. **Explicit shell** requires enabling and confirming **Allow explicit shell actions** on the triggers page. |
+| **Custom link** | Clicking the match sends text, runs a quick command, launches a local process, or opens an `http`, `https`, or `mailto` address. |
+| **Custom menu** | Clicking the match opens a menu; name each item and assign one of the same actions offered by custom links. |
+| **Hover hint** | Shows your hint when you point at matching text. |
+
+Use `${match}` for the entire match or `${name}` for a named regular-expression capture in fields such as sent text, process arguments, addresses, menu labels, and hints. A process's executable and working directory are fixed. Keep credentials out of trigger rules. Prefer **Direct program**, which passes each argument separately; use an explicit shell only with trusted rules and output.
+
+#### Try a Rule and Control It per Session
+
+For a first rule, choose **Local terminals** and **Hover hint**, use the regular expression `BUILD FAILED: (?P<job>[A-Za-z0-9_-]+)`, and set the hint to `Check the build log for ${job}.` In a local shell, run `printf 'BUILD FAILED: demo\n'` and hover over the resulting output line. Custom links and menus use the same click setting as [ordinary terminal links](workspace.md#open-a-link-from-terminal-output).
+
+To pause an applicable rule in just one pane, open **Manage triggers for this session…** from its context menu or command bar. Turn the rule off there and turn it back on when needed. This does not change the global rule, apply to other sessions, or override a globally disabled rule.
+
+Trigger-generated input stays in the matching pane, even when broadcast sync is on. In [Dynamic discovery](connections-and-forwards.md#dynamic-discovery), terminals launched directly by plugins do not run triggers. Eligible discovered SSH sessions can use **All terminals** rules once connected; they are not saved profiles that you can select for a rule.
 
 ### Free Type Mode
 
@@ -160,7 +210,7 @@ For Emacs, add this to the init file:
     (oxideterm-free-type-mode 1)))
 ```
 
-Local terminal sessions provide these adapter paths automatically. For SSH sessions, first install or repair Remote Shell Integration under Settings → Terminal → Awareness & Integration; it installs the readable adapter files under `~/.oxideterm/shell-integration`. Their paths are exported only when the SSH server accepts OxideTerm's per-channel capability marker. Restrictive servers still retain standard OSC 7 directory awareness but disable the private editor enhancement. Loaded adapters suppress private messages inside tmux, GNU screen, and Zellij because a shared pane cannot isolate them by attached client. An active adapter reports only editor identity, mode, selection shape, capabilities, and a user-requested copied/cut selection. Clipboard responses are bounded and ignored unless they match a recent user shortcut.
+Local terminal sessions provide these adapter paths automatically. For SSH sessions, first [install or repair Remote Shell Integration](#install-or-update-ssh-shell-integration); it installs the readable adapter files under `~/.oxideterm/shell-integration`. Their paths are exported only when the SSH server accepts OxideTerm's per-channel capability marker. Restrictive servers still retain standard OSC 7 directory awareness but disable the private editor enhancement. Loaded adapters suppress private messages inside tmux, GNU screen, and Zellij because a shared pane cannot isolate them by attached client. An active adapter reports only editor identity, mode, selection shape, capabilities, and a user-requested copied/cut selection. Clipboard responses are bounded and ignored unless they match a recent user shortcut.
 
 ### Backspace and Delete compatibility
 
@@ -175,7 +225,7 @@ In terminal settings, **Right-Click Action** can open the menu, paste in the she
 3. If you copied a Markdown code block, choose **Remove code block markers** to remove its surrounding fence. This is an explicit action; ordinary paste keeps the text as copied.
 4. Click **Paste** to send the text, or press **Esc** to discard the draft. If you made no changes, OxideTerm passes the original text to the terminal's normal paste handling.
 
-Newlines are sent with the pasted text and may cause the receiving shell to execute commands. The dialog keeps edits locally until you choose Paste.
+In the paste editor, enable line-by-line sending to space lines about 100 ms apart. If the last line has no terminator, OxideTerm does not add Enter. Choose **Stop sending**, press **Esc**, or type in the terminal to stop the remaining lines.
 
 ## Saved Connections
 
@@ -196,9 +246,67 @@ Runtime state answers different questions than saved profiles:
 - Terminal session: which visible shell is attached to the runtime?
 - SFTP session: is file browsing using a live transport?
 - Host Tools snapshot: what did the last resource sampler observe?
-- Graphics/VNC session: is the viewer connected to its saved profile/helper or live node-owned session?
+- Remote desktop session: is the viewer connected? For a saved RDP, VNC, or SPICE profile, use the viewer's status bar and **Reconnect**.
 
 Use Host Tools for read-oriented host inspection. Keep destructive host actions explicit and review app confirmation output before running them.
+
+## Remote Desktop
+
+1. In **Plugin Manager → Plugin Marketplace → Remote connections**, install and enable the plugin for **RDP**, **VNC**, or **SPICE**. Install it on each device where you use the connection, even if the profile is synced.
+2. In **New Connection**, select the protocol and enter the server address and port. Enter the credentials required by the server. If it expects an empty password, select **Use an empty password**; when editing a saved profile, leaving the password field blank can keep the stored value.
+3. Click **Save & Connect** to keep the profile in **Session Manager**, or use the arrow beside it and pick **Connect** for a one-off session. Reopen a saved profile from **Session Manager**. If the form reports a missing or disabled plugin, use **Manage plugin**.
+
+For RDP, VNC, or SPICE behind a bastion, open **SSH gateway** and select a saved SSH connection that can reach the desktop server. The gateway uses its own proxy settings. Without a gateway, the same panel offers global and custom SOCKS5 options for RDP and VNC. For a SPICE console proxy, use **SPICE Proxy** under **Session features** instead.
+
+On Windows, use **New Connection → WSL Graphics** for the separate built-in viewer.
+
+### Viewer size, pointer, and audio
+
+- **Size:** In the viewer footer, the monitor button **Fit current window** asks the remote system to change its resolution. Use the arrow beside it for **Follow window size**, resolution presets, or **Stretch to fill window**. Stretch fills the viewer even when the server has a fixed resolution. It scales the image without changing the remote resolution and may change the image's proportions.
+- **Pointer:** In the same menu, turn on **Use local pointer** to show the system pointer instead of the guest cursor. When the session negotiates relative-pointer mode, click the remote image with **Use local pointer** off to capture the pointer. To release it, press **Esc**, click the footer's **Press Esc to release the pointer** control, or switch to another window, tab, or pane. Click the image again to capture it. Turning on **Use local pointer** releases capture.
+- **Audio:** Under **Session features → Audio** in the connection form, keep **Play remote audio** on to hear the remote system through the local output device. When the protocol and plugin expose **Use microphone**, enable it before connecting and grant local microphone permission if prompted. Playback is on by default; microphone access is off by default. On macOS, active remote playback participates in system audio routing, including AirPods automatic switching. OxideTerm releases the route after playback stops in the last playing session or that session disconnects. If sound plays through the wrong device, check the output selected in macOS.
+
+If the viewer disconnects, use **Reconnect** in its footer.
+
+### RDP: displays, shared folders, and .rdp files
+
+- **Displays:** Under **Session features → Displays**, turn on **Use all local displays** before connecting to send your physical display layout to the remote system. In this mode, changing window size scales the local image rather than replacing the remote monitor layout. For a single remote display, use the viewer's size menu to follow the window or choose a preset.
+- **Shared folder:** Before connecting, open **Session features → Share a read-only folder for this connection** and pick a local folder. In the remote session, go to **This PC** in Windows File Explorer and open the redirected drive. If you need to edit files from Windows or save them back to the local folder, turn on **Allow write access (this session only)** after selecting the folder. Choose the folder again when starting a new session; the path is not saved in the profile.
+- **Remote startup:** In **Session features**, enter the program in **Start program on the remote computer** and its directory in **Remote working directory**. Use paths on the remote computer. Use **Negotiate Kerberos (NLA)** if the host is set up for Kerberos authentication.
+- **Exchange settings:** In **New Connection → RDP**, choose **Import .rdp** to fill in the address, port, user, domain, multi-monitor setting, and remote startup options. Enter the password separately. **Export .rdp** writes these direct-connection settings without credentials. Import supports direct desktop files; for connections using RD Gateway or RemoteApp, use the client that supports those settings.
+
+### VNC: connection modes and color depth
+
+In **New Connection → VNC**, fill in the server host and port. Under **VNC connection preferences**, choose a **Connection mode**:
+
+| Mode | What to enter |
+| --- | --- |
+| **Direct** | The VNC server's host and port on the main form. |
+| **Repeater** | The repeater's address and port (for example, `repeater:5900`) and the **Repeater ID** supplied by the administrator. |
+| **Reverse connection** | A **Listen address** on the OxideTerm device. Open the viewer first, then tell the VNC server to initiate a connection to that address and port. Use a local address the server can reach; `127.0.0.1:5500` listens on this machine only. |
+
+In the same panel, keep **Color depth → RGB888** for full color, or choose **RGB565** (16-bit) or **RGB332** (8-bit) to trade color detail for lower bandwidth. Use **Image quality** and **Compression** for further tuning. **Verified encryption** is the default **Security policy**. Use **Shared** under **Server session** to keep other viewers connected; **Exclusive** asks the server to disconnect them.
+
+For a TightVNC server that supports file transfer, enable **Session features → Clipboard → Files** before connecting. In the footer, choose **Remote files**. Select remote files and click **Download** to choose a local folder, or open a remote directory and choose **Upload** when the server supports uploads.
+
+### SPICE: connect to a virtual machine
+
+1. For a Proxmox console, download a fresh SPICE console file for the VM. Choose **New Connection → SPICE → Import .vv File**, review the imported host and ports, and use the arrow beside **Save & Connect** to choose **Connect**. Import fills in the ticket, proxy, and TLS fields from the file if present. The ticket is not marked for saving; if it expires, download and import a fresh file.
+2. For a manual connection, enter the host, port, and password or ticket. Under **Session features**, set **TLS Port** if the server provides one. Use **Load CA Certificate** to add the administrator's PEM CA, and fill **TLS Host Subject** and **TLS Ciphers** when provided. For a proxy-based console, set **SPICE Proxy** to the supplied URL, for example `http://proxy.example:3128`. This is the SPICE console proxy, not the RDP/VNC SOCKS5 setting.
+3. To observe the VM without sending keys or clicks, turn on **View only** on the main connection form. For sound or voice input, use **Session features → Audio → Play remote audio** and **Use microphone** before connecting. In the guest, play sound or select the redirected microphone in the app that needs it.
+
+#### Share a folder, send files, or mount an ISO
+
+Choose the action that matches what the guest needs:
+
+| Task | Where to do it |
+| --- | --- |
+| Use a local folder from the guest | With a WebDAV-capable SPICE plugin, choose **Session features → Share a read-only folder for this connection** before connecting. Pick the folder, and turn on **Allow write access (this session only)** if the guest needs to change it. The VM must expose the SPICE WebDAV channel and run `spice-webdavd`. Open the share from the guest file manager, for example under Network in GNOME Files. See [SPICE guest folder setup](https://spice.pages.freedesktop.org/spice-space/spice-user-manual.html#_folder_sharing). |
+| Send one or more files to the guest | With the guest SPICE agent running and **View only** off, click **Send Files** in the connected viewer's footer, then select the local files. The guest agent handles the files on arrival. |
+| Attach local installation media | When the session offers **Mount ISO**, click it in the footer and select a local ISO. Open the virtual USB CD-ROM inside the guest. When finished, select **Eject ISO** in the same place. |
+| Attach a local USB device | Enable **USB redirection** in **Session features**, then open **USB Devices** in the viewer footer and choose a listed device. Use the same menu to release it. |
+
+For a slow connection, use **Display** in the footer, when available, to adjust **Image Compression** or **Video Codec** while connected. Hover over the SPICE status in the footer to see which capabilities the session has detected. If a file or device control is missing, check that the installed plugin supports it and the VM exposes the corresponding channel or device.
 
 ## File Manager and SFTP
 
@@ -208,7 +316,7 @@ For remote browsing, uploads, downloads, and previews, open SFTP for the intende
 
 When a connection is unstable, pause large transfers and reconnect before retrying. Saved connection state and transfer state are separate; a failed transfer should not require deleting the connection.
 
-To jump to your terminal's working directory, use **Go to terminal directory** beside the remote SFTP refresh button. The default shortcut is **Command+Shift+G** on macOS or **Ctrl+Shift+G** on Windows and Linux; you can change it in **Settings → Keybindings**. The action uses the active terminal on the same server, or that server's most recently used terminal when the SFTP page is active. It is also available in detached SFTP windows. The button is disabled until a terminal directory is known, and navigating in the terminal does not automatically move the file browser.
+To jump to your terminal's working directory, use **Go to terminal directory** beside the remote SFTP refresh button. The default shortcut is **Command+Shift+G** on macOS or **Ctrl+Shift+G** on Windows and Linux; you can change it in **Settings → Keybindings**. The action uses the active terminal on the same server, or that server's most recently used terminal when the SFTP page is active. It is also available in detached SFTP windows. The button is disabled until a terminal directory is known. Changing directories in the terminal does not change the folder shown in SFTP.
 
 ### Transfer files through a terminal
 
@@ -267,13 +375,9 @@ Use **Export summaries as JSON** or **Export summaries as CSV** for the selected
 
 ## IDE Workspace
 
-Open IDE from a connected node and choose a remote folder. Select SFTP, Pure Shell commands or Agent file access. From an idle terminal, **Convert to IDE** instead uses the current Shell's user, container and directory; choose Commands or Agent for that environment. See [IDE access and language support](app.md#ide-workspace).
+Open IDE from a connected node and choose a remote folder, or use **Convert to IDE** from an idle terminal to work in that shell's directory. See [IDE workflows](workspace.md#work-with-project-files-in-the-ide) for choosing an access mode, transferring a single file, editing, and returning to the terminal.
 
-Directory watching requires a supported Agent backend and is unavailable in a terminal-converted IDE. Language highlighting runs on this device and can require a language plugin; installing the remote Agent does not install those grammars.
-
-Save reports conflicts or write errors while retaining your edits. If you keep typing during a save, the later edits remain unsaved. When autosave is enabled, switching away from a dirty editor tab triggers a save; check the result before closing the project.
-
-Node IDE recovery can restore the project, open files and unsaved text, but does not write those edits to remote files. A terminal-converted IDE follows its source Shell's lifetime and is excluded from node IDE recovery. Before returning to the terminal or leaving a project, handle the save, discard or cancel decision.
+If a save fails or detects a conflict, your edits stay in the editor for you to resolve. With autosave enabled, switching away from a modified editor tab triggers a save; edits made during that save are still unsaved. On reconnect, a node IDE can restore the project, open files, and unsaved edits to the editor. To write those edits to the remote files, save them. An IDE opened by converting a terminal stays with the source shell and does not use node IDE recovery.
 
 ## AI Sidebar
 
@@ -286,6 +390,23 @@ For command execution, prefer asking the AI to target a specific saved connectio
 Settings are grouped by feature area. Use the desktop UI for interactive changes such as appearance, terminal behavior, AI provider setup, cloud sync, portable runtime, and help/about.
 
 For scripted or repeatable changes, use the CLI with `--dry-run` first. The CLI and desktop app read the same configuration files.
+
+### App Lock
+
+Lock OxideTerm before stepping away if you want to hide your workspace without disconnecting your sessions.
+
+#### Set a Password and Lock
+
+1. Open **Settings → General → Application Lock → Set Password**. Enter and confirm a password of at least six characters.
+2. Click the lock at the bottom of the right sidebar to **Lock OxideTerm**. If you click the lock before setting a password, it opens setup and locks the workspace as soon as you save. Setting a password from Settings leaves the workspace unlocked.
+
+The lock is manual; there is no inactivity timeout that locks the app. If you quit while locked, it is still locked at the next launch. **Show application lock icon in the sidebar** hides or shows the shortcut without changing the password. To change the password or remove the lock, use **Change Password** or **Remove Lock** on the same Settings page and enter the current password.
+
+#### Unlock and Know What Stays Running
+
+Enter your app-lock password in the main window and click **Unlock** or press **Enter**. Detached windows unlock with it. If available, you can use macOS biometrics or **Windows Hello** instead. If system verification is unavailable or fails, use the app-lock password. Wrong passwords cause a one-second wait; from the fifth failed attempt onward, wait 30 seconds before trying another password.
+
+Locking hides the workspace in all its windows, blocks workspace input, and suspends external MCP access. Active SSH, SFTP, forwarding, and other background sessions keep running. The lock protects access through the app; it does not encrypt the workspace or replace the operating system's screen lock. OxideTerm saves a password verifier, not the password itself, in the system credential store or, in portable mode, the portable encrypted credential store.
 
 ### Light, Dark, and Motion
 

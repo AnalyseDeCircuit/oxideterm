@@ -434,7 +434,7 @@ crates/
 └── gpui-pre/                   # Patched copy of GPUI
 ```
 
-继续阅读：[开发指南](../../docs/development/README.md)、[crate 地图](../../docs/development/crate-map.md)和[架构概览](../../docs/user-guide/zh-Hans/architecture.md)。
+继续阅读：[开发指南](../../docs/development/zh-Hans/README.md)、[crate 地图](../../docs/development/zh-Hans/crate-map.md)和[架构概览](../../docs/user-guide/zh-Hans/architecture.md)。
 
 ---
 

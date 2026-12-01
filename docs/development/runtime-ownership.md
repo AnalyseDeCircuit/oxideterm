@@ -1,119 +1,63 @@
 # Runtime Ownership
 
-Remote connection lifetime is independent from any one tab or pane. This rule prevents closing a terminal from silently disconnecting SFTP, a port forward, or another terminal that shares the same SSH node.
+[简体中文](zh-Hans/runtime-ownership.md)
 
-```text
-Workspace runtime
-  ├─ SshConnectionRegistry / NodeRouter
-  │    └─ physical SSH node connection
-  │         ├─ terminal consumers
-  │         ├─ SFTP consumers
-  │         └─ port-forward consumers
-  └─ health and reconnect jobs
-```
+Start with the identity whose lifetime you intend to change. A saved profile describes how to connect; a `NodeId` identifies a logical route; a connection ID identifies a physical SSH transport; a terminal session identifies one channel consumer. A pane or window is where a session is shown. Closing or moving a pane must not disconnect a node still in use by SFTP, forwarding, an IDE, or a jump-host child.
 
-## Owners And Consumers
+## Follow a connection to its runtime owner
 
-| Resource | Owner | Consumer rule |
+| Resource | Owner and entry point | Release or replacement |
 | --- | --- | --- |
-| Authenticated SSH transport | `SshConnectionRegistry` and `NodeRouter` | Consumers acquire a registered identity; they do not create unmanaged duplicate transports |
-| Terminal pane | `WorkspaceTabHostEntity` retains the pane; its terminal session owns the channel | Closing it releases only its terminal consumer |
-| SFTP surface or transfer | SFTP runtime and `SftpTransferManager` | It acquires a node-backed SFTP consumer and may remain usable without a terminal pane |
-| Port forward | `ForwardingRuntimeService` and its forwarding managers | It retains listener, bridge-task, and cancellation ownership until the rule or owning node stops |
-| Health check and reconnect | Registry health work and `WorkspaceRuntimeEntity` probes/reconnect jobs | UI observes emitted node state; it does not infer liveness from terminal existence |
-| Jump-host child node | Child node runtime plus recorded parent dependency | The parent transport remains retained while the child needs it |
-| Standalone SSH tunnel | Tunnel/forwarding runtime | Retains its own connection consumer without a terminal; explicit stop or app shutdown ends it |
-| Node IDE | `IdeWorkspaceEntity` registers `IdeSurface`; the surface holds a scoped file backend | Retains an independent IDE consumer; hiding it stops sampling/watch work while keeping buffers and the node lease |
-| Terminal-converted IDE | `IdeSurface` with a bound `ShellChannel` | Retains the selected user/container/directory; does not substitute node SFTP and is excluded from node IDE reconnect snapshots |
-| Host Tools | `HostToolsEntity` | Sampling follows page visibility; reliable action results use a separate delivery path |
-| RDP/VNC session | Remote-desktop session owner | Owns its plugin helper and optional gateway consumer; viewer fitting does not own remote display topology |
+| Authenticated transport and registered consumers | [`SshConnectionRegistry`](../../crates/oxideterm-ssh/src/connection_registry.rs) stores the physical connection and consumer leases. [`NodeRouter`](../../crates/oxideterm-ssh/src/router/node_router.rs) resolves a logical route against the current transport; [router events](../../crates/oxideterm-ssh/src/router/events.rs) publish node state. | Release the specific consumer. Explicit disconnect ends the route; keep-alive and idle cleanup are registry policy. |
+| Node setup, probes and reconnect | The shared registry/router are assembled in [`workspace.rs`](../../crates/oxideterm-gpui-app/src/workspace.rs). [`WorkspaceRuntimeEntity`](../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs) owns active probes, retries, grace work and reconnect restoration. | Cancel work on the affected node or subtree. Compare the job identity before applying a completion; stale work must not bind a replacement. |
+| Terminal channel | [Tab creation](../../crates/oxideterm-gpui-app/src/workspace/tabs/create.rs) works with the mapped node; the [SSH PTY worker](ssh-terminal-parsing.md) retains its channel and lease. | Pane closure retires its terminal session and lease. A policy requesting isolation can use a dedicated connection rather than a shared route. |
+| SFTP browsing and transfers | [Workspace SFTP bridge](../../crates/oxideterm-gpui-app/src/workspace/sftp.rs) and [SFTP browser](../../crates/oxideterm-gpui-sftp/src/browser.rs) use node-backed SFTP. `NodeRouter::acquire_sftp` returns a routed session with its own lease; transfer sessions have a separate acquisition path. | Shared channel readiness has its own generation and events. Explicit node disconnect revokes SFTP before publishing disconnected; link loss can retain logical state for reconnect. |
+| Port forwards and standalone SSH tunnels | [Forwarding runtime service](../../crates/oxideterm-gpui-app/src/workspace/forwards/runtime_service.rs) and [forwarding managers](../../crates/oxideterm-forwarding/src/manager.rs) own listeners and channel bridges. [Standalone tunnel entry](../../crates/oxideterm-gpui-app/src/workspace/ssh_tunnels.rs) acquires a tunnel consumer without a terminal. | Stop the relevant rule or tunnel, or tear down the owning node/application. Main-window tab state does not define forwarding lifetime. |
+| Jump-host child | The registry records a parent connection ID; the router tracks the logical topology. | The child retains its parent dependency while its route uses the transport. Reconnect and disconnect cascades follow recorded identities, not host names. |
+| Remote desktop | [Remote desktop session and worker](remote-desktop.md) own the helper and, when configured, the SSH gateway lease. | Close or reconnect the viewer without disconnecting unrelated SSH consumers. A detached-window move changes where the session is mounted, not who owns it. |
+| Mosh | [`MoshPluginSessions`](../../crates/oxideterm-mosh/src/session.rs) registers the session before SSH bootstrap; the bootstrap consumer is released before the UDP engine starts. | On plugin retirement, block new sessions, cancel startup and active engines, and wait for their leases to be released before replacing the package. |
+| WSL graphics | [`WslGraphicsState`](../../crates/oxideterm-wsl-graphics/src/session.rs) owns the VNC and desktop/app processes; the viewer connects to VNC. | Reconnect uses the existing session; stop or application shutdown tears down the backend processes. |
+| Host Tools | [`HostToolsEntity`](../../crates/oxideterm-gpui-host-tools/src/entity.rs) owns the selected connection and view state. The [lifecycle](../../crates/oxideterm-gpui-host-tools/src/lifecycle.rs) manages sampling with page visibility; [delivery](../../crates/oxideterm-gpui-host-tools/src/delivery.rs) separates snapshots from reliable results. | Hiding a surface can stop sampling; it must not discard a submitted action's result. The [window bridge](../../crates/oxideterm-gpui-app/src/workspace/root/host_tools.rs) handles intents that need tabs or windows. |
 
-## Lifecycle Walkthroughs
+When a feature needs SSH, resolve the node through the router and acquire the specific `ConnectionConsumer` or lease. Looking up the first terminal on a node confuses presentation with authority and fails when no terminal is open. Do not open an unmanaged SSH transport to bypass an acquisition failure. Pass terminal, SFTP and forwarding data through their owning paths.
 
-### Open A Saved SSH Connection
+### Close a consumer, lose the link, or disconnect the node
 
-The saved connection describes intent; it is not the running transport. The workspace resolves it into a node identity, registers a `NodeRouter` consumer, and obtains the physical connection through `SshConnectionRegistry`. Connection Monitor and tabs then observe typed runtime events rather than polling a terminal pane.
+These are distinct transitions:
 
-### Open Another Terminal
+1. **Consumer close:** cancel its work, close its channel or listener and release its lease. Leave unrelated consumers attached.
+2. **Transport loss:** feed the registry/router event into the runtime. The runtime owns probes, retry and consumer restoration; a page renders the typed state and does not launch a competing retry loop.
+3. **Explicit disconnect or shutdown:** stop affected jobs and dependent child routes. Invalidate old results before they can update the route. For partial startup failure, release any new consumer, task and pending UI state that did not become active. Authentication rejection, host-key rejection and cancellation are not reasons to schedule a new global reconnect.
 
-A terminal tab registers its own terminal consumer against the node. By default it opens another SSH channel over the existing physical transport. A connection policy that explicitly requests isolation may use a separate registry key and physical transport. Closing either terminal releases only its consumer registration.
+For a task that outlives the current call, put its handle on the object whose lifetime should end it. Retain a cancellation path and account for late delivery; terminating a dialog or dropping a one-shot runtime is not cleanup. See [backend session invariants](../SYSTEM_INVARIANTS.md#backend-sessions).
 
-### Open SFTP Or A Forward
+## Keep the IDE's file authority with its surface
 
-SFTP registers an SFTP consumer and opens a node-backed SFTP session. A forward registers its forwarding consumer and retains the listener plus bridge tasks under its forwarding owner. Neither operation should discover a connection by searching visible terminal tabs, and neither should end when an unrelated terminal closes.
+The [workspace IDE registry](../../crates/oxideterm-gpui-app/src/workspace/ide.rs) maps content tabs to `IdeSurface` entities. The [surface lifecycle](../../crates/oxideterm-gpui-ide/src/surface/lifecycle.rs) owns project state and worker lifetimes; [IDE FS](../../crates/oxideterm-ide-fs/src/lib.rs) provides the file backends. Local files, node-backed files and a terminal converted to IDE share the editor/file workflow, but not the same file authority:
 
-### Reconnect Or Disconnect
+- A local surface uses [local file access](../../crates/oxideterm-ide-fs/src/local.rs). A node surface has an independent IDE consumer with [node-backed SFTP](../../crates/oxideterm-ide-fs/src/node_sftp.rs) or the selected file-agent backend. Hiding the surface stops visibility-bound watch/sampling work while retaining buffers and the lease.
+- A [terminal-converted surface](../../crates/oxideterm-gpui-app/src/workspace/ide/shell_ide.rs) retains its selected shell binding, including user, container and directory. Do not replace that binding with node SFTP or include it in the node IDE's reconnect snapshot. It has its own return-to-terminal flow.
+- [Save completion](../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs) acknowledges the submitted text/revision and expected file version. More recent edits stay dirty; failure leaves a pending close unresolved. A reconnect snapshot restores project and in-memory editor state, not remote writes; newer local dirty text wins over snapshot text.
 
-Health checks and reconnect jobs belong to the node/runtime owner. A reconnect replaces or reattaches the node transport while preserving valid consumer identities where the runtime contract allows it. Explicit node disconnect is different: it is the cascade boundary that stops dependent consumers, child topology, and owned background work.
+## Pages, panes, and window mounts
 
-### IDE Saves And Recovery
+The [workspace model](../../crates/oxideterm-workspace/src/lib.rs) distinguishes a `PaneNode::Leaf` for a `TerminalSessionId`, a `PaneNode::Page` for a content `TabId`, and a group with child size shares. [`WorkspaceTabHostEntity`](../../crates/oxideterm-gpui-app/src/workspace/tabs/entity.rs) owns the correspondence:
 
-`TextEditorView` owns interactive text and undo history. `IdeSurface` synchronizes text into `IdeWorkspace` before saves, close decisions and snapshots. The surface captures the submitted text and revision; the file backend receives the text, format and expected remote version. Save completion acknowledges that revision; later edits must remain dirty, and a failed save cannot silently complete a pending close.
-
-Reconnect snapshots restore node IDE access and in-memory project state. They do not persist unsaved changes to the remote file. A clean buffer may receive snapshot dirty text; newer local dirty text takes precedence. A terminal-converted IDE retains its Shell binding and follows a separate return-to-terminal path.
-
-See [IDE lifecycle](../../crates/oxideterm-gpui-ide/src/surface/lifecycle.rs), [save completion](../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs), and the [architecture diagrams](../user-guide/en/architecture.md#ide-architecture).
-
-### Jump Hosts
-
-Child-node topology must use recorded parent-child identities. A child that still needs a jump transport retains the parent dependency even when no terminal pane is visible. Matching host strings is not a valid substitute because multiple saved profiles can address the same host differently.
-
-## Pages, Panes, And Window Mounts
-
-The layout model is in [oxideterm-workspace](../../crates/oxideterm-workspace/src/lib.rs). A `PaneNode::Leaf` refers to a `TerminalSessionId`; a `PaneNode::Page` refers to a content `TabId`; a `Group` keeps child nodes and their size shares together. A content page retains its identity when placed in a combined workspace tab.
-
-| Identity | Use it for |
+| Identity | Resolve this when the operation needs… |
 | --- | --- |
-| Content `TabId` | The page descriptor and feature state, including an embedded singleton page |
-| Container `TabId` | The top-level layout and tab-strip selection |
-| `PaneId` | Focused position, split geometry, and the terminal view mounted there |
-| `TerminalSessionId` | The running terminal session and its consumer registration |
-| `TabMountId` and window identity | The current detached-window mount and its callbacks |
+| Content `TabId` | A page descriptor and its feature state, even inside a combined workspace tab |
+| Container `TabId` | A top-level layout or tab-strip selection |
+| `PaneId` | Split geometry, focus or the view mounted there |
+| `TerminalSessionId` | An active terminal channel and its consumer |
+| `TabMountId` and window identity | The currently valid detached-window mount and callbacks |
 
-[WorkspaceTabHostEntity](../../crates/oxideterm-gpui-app/src/workspace/tabs/entity.rs) owns these mappings. Use `container_tab_id`, `focused_page_id`, and `focus_content_page` where the operation needs them. A Settings or SFTP page can be focused inside a container whose top-level kind is `Workspace`; searching only the visible tab strip loses that page's identity.
+- Resolve embedded pages through `container_tab_id`, `focused_page_id` and `focus_content_page` as appropriate. Reopening a singleton focuses that content, even in a detached window. Root dialogs also resolve the focused content page; see [product UI](gpui-product-ui.md).
+- Split, combination and tiling enforce `MAX_PANES_PER_TAB` (16) before modifying trees or session locations. [Split-drop handling](../../crates/oxideterm-gpui-app/src/workspace/tabs/split_drop.rs) chooses the actual destination. When a group shrinks to one page, derive the visible title from that page.
+- [Detach](../../crates/oxideterm-gpui-app/src/workspace/tabs/detach.rs) reserves a mount, creates the window, then commits or rolls back the reservation. Release callbacks must match the current mount so an old window cannot close a newer one.
+- [Tab scope](../../crates/oxideterm-gpui-app/src/workspace/tabs/scope.rs) filters the visible list without moving or closing resources. Window scope, page affinity, and the connection selected in a tool are different inputs. Navigation and bulk tab operations use the same visible list.
 
-### Move, Close, And Reopen
+## Diagnose at the boundary that changed
 
-The shared layout limit is `MAX_PANES_PER_TAB` (16). Split, combination and tiling validate this limit before changing source/destination trees or session locations. Layout moves reuse existing panes and sessions; rejected operations leave both layouts intact.
+For “closing one terminal breaks SFTP or a forward,” check consumer acquisition and release against the same connection ID. Hold SFTP or a forward open while closing the last unrelated terminal; verify it still transfers data. Then disconnect the owning node and verify it stops. For a jump chain, verify the recorded parent dependency and cascade order. For a detached drop, separately verify that both panes keep their identities and that a stale window callback cannot release the new mount.
 
-Tab filtering does not move or close resources. Resolve membership from the actual page/connection binding, including plugin pages and mixed layouts. Each window owns its current scope and last-selected tab per scope. Use the same visible list for navigation and bulk operations; only explicit user navigation may reveal another scope. Host actions still resolve the active pane or selected tool connection, never the scope label.
-
-- Combining pages changes layout ownership while keeping their descriptors and feature state. Use the tab host's combination and unembedding methods, with [split-drop handling](../../crates/oxideterm-gpui-app/src/workspace/tabs/split_drop.rs) for the actual drop target.
-- Reopening a singleton page focuses its existing content pane, including when it belongs to a detached window. Do not create a second feature runtime merely because the page is embedded.
-- Detaching reserves a mount, creates the native window, then commits or rolls back that reservation. Follow [tabs/detach.rs](../../crates/oxideterm-gpui-app/src/workspace/tabs/detach.rs). Release callbacks must match the current mount so an old window cannot close a newer one.
-- Closing a pane, closing a content page, returning a detached tab, and disconnecting a node are different transitions. Route close confirmation through the existing tab/feature owner, then release only the affected consumers. A layout move does not justify disconnecting a transport.
-- When a group shrinks to one page, keep the remaining page's identity and derive the visible title from it. Avoid storing another independent title or focus state in the container.
-
-Dialogs and menus also need the current window identity. [Root modal rendering](../../crates/oxideterm-gpui-app/src/workspace/root/render.rs) resolves the focused embedded page before rendering its dialogs. See [product UI](gpui-product-ui.md) for focus and overlay integration.
-
-For changes to this path, reuse the tab-host tests for mixed-page identity, group shrinkage, detached drops, stale release callbacks, and consumer retention. Manually combine a terminal with a utility page, move the group to a window, reopen the singleton page, separate it, and close back to one page. An SFTP operation or forward that survives a layout move is a separate runtime check from the layout assertions.
-
-## Required Design Checks
-
-- Give every long-lived task an explicit owner, cancellation path, and cleanup point.
-- Register the correct `ConnectionConsumer`; never resolve a node by finding the first matching terminal pane.
-- Preserve unrelated consumers when a pane, SFTP request, or single channel closes.
-- Route connection state through registry or router events instead of terminal-derived state.
-- Treat explicit node disconnect and application shutdown as cascade boundaries; remove dependent consumers and tasks there.
-
-## Failure And Cleanup Rules
-
-Connection setup can fail before a consumer is fully active. Roll back any consumer registration, saved-session projection, task handle, or dialog state created by the failed path. Do not leave an invisible consumer that prevents cleanup or makes the registry appear busy.
-
-Do not turn authentication failures, host-key rejection, user cancellation, or a closed single channel into a global reconnect loop. The runtime owner decides whether an error is retryable using node state and error class; UI surfaces report that state without creating their own retry task.
-
-Long-lived Tokio tasks, child processes, listeners, and helper bridges must have a retained owner and bounded shutdown path. A callback, temporary modal, or one-shot command future is never a sufficient owner.
-
-## Review Questions
-
-Before merging a change in this area, answer these questions in the review description or code comments at the transfer point:
-
-1. Which object owns the physical transport or background task?
-2. Which consumer identities are acquired, released, or replaced?
-3. What survives terminal-pane closure, and why?
-4. What cancels the work on explicit node disconnect and application shutdown?
-5. Which runtime event updates the UI after the state change?
-
-The workspace owns the primary registry and router in [`workspace.rs`](../../crates/oxideterm-gpui-app/src/workspace.rs). Node creation and terminal consumer registration begin in [`tabs/create.rs`](../../crates/oxideterm-gpui-app/src/workspace/tabs/create.rs); SFTP and forwarding have their own consumer paths in `workspace/sftp.rs` and `workspace/forwards.rs`.
-
-Read [System Invariants](../SYSTEM_INVARIANTS.md#backend-sessions) before changing session behavior. Any change in this area must use the SSH/SFTP/forwarding row of the [verification matrix](verification.md).
+Use [router lifecycle cases](../../crates/oxideterm-ssh/src/router/tests.rs), the [real loopback forwarding fixture](../../crates/oxideterm-forwarding/tests/ssh_forwarding_e2e.rs) or the [verification matrix](verification.md) for the affected behavior. A layout assertion alone cannot establish that the backend stayed usable.

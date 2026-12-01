@@ -9,7 +9,7 @@ Choose the operation by what you want to recover:
 | Keep two devices up to date | Synchronize with the same backend, namespace and sync password | Preview conflicting edits, then apply locally and publish the merged result. |
 | Send selected connections to another machine once | Export an [encrypted bundle](portable-oxide.md) | The recipient previews and imports it; subsequent edits do not propagate. |
 | Undo a configuration change | Inspect a rollback backup or CLI backup | Restore locally. Synchronize separately if other devices should receive the restored state. |
-| Keep local history, recordings and databases | Quit the app and copy the [data directory](portable-oxide.md#data-directory-backups) | Preserve the protected credential store separately as appropriate to the installation. |
+| Keep local history, recordings and databases | Quit the app and copy the [data directory](portable-oxide.md#back-up-the-data-directory) | Preserve the protected credential store separately as appropriate to the installation. |
 
 ## Cloud Sync Status
 
@@ -56,13 +56,15 @@ Enter passwords and tokens in the dedicated credential fields. With sensitive sy
 5. Choose versions for any conflicts and click Apply and synchronize. Check the imported connections and settings, then try one connection.
 6. If credentials were excluded, supply them on the second device. A key-file path from the first device may also need to be changed to a path available here.
 
-You can enable auto upload after a successful manual sync. Independent edits merge; conflicting edits remain available for review. Turning off a category excludes it from this device's sync selection and does not delete its remote data.
+You can enable auto upload after a successful manual sync. Auto upload waits for local changes and pauses on unresolved conflicts. Independent edits merge; conflicting edits stay available for review. Turning off a category excludes it from this device's sync selection and does not delete its remote data.
 
-Standalone SSH tunnels, plugin connection profiles, and quick-command group appearance are included in their supported configuration scopes. Install connection plugins separately on each device; sync does not install packages or restore running instances. Local shell executable overrides and window-local tab scopes do not travel between devices.
+The scope selector covers SSH and standalone tunnels, file-transfer profiles, local terminals, Serial, Telnet, Mosh, BLE, container profiles, RDP/VNC/SPICE profiles, plugin connections, and other supported data such as quick commands. Sync restores profiles. Open sessions and containers and install any required plugins on the destination device. Web Bluetooth permissions for the separate Web/WASM target are granted in the web runtime and stay on that device, as do local shell executable overrides and the selected tab scope.
 
 ## Conflicts and interrupted sync
 
 The preview lists changed fields and competing versions. Choose the version you want for each conflict; **Current device** identifies the current local candidate. Values such as credentials appear as **Protected value**. Unselected conflicts keep the current local value and remain unresolved. Apply and synchronize saves the selected result and publishes it to the shared location; synchronize the other devices to receive it.
+
+For remote desktop changes, check the protocol, host and port, gateway or proxy, and session options. For containers, check the runtime, target, and launch mode; Kubernetes targets can also show namespace, pod, and container.
 
 If local settings changed while the remote preview was loading, the apply step includes those edits in the merge. Review any conflicts that remain after applying.
 
@@ -119,7 +121,7 @@ After reviewing the dry-run, apply that settings-only restore:
 oxideterm backup restore ./oxideterm-backup.json --section settings --yes --json
 ```
 
-Reopen the affected settings and verify the result. For a complete copy of local history and recordings, see [data-directory backups](portable-oxide.md#data-directory-backups).
+For a complete copy of local history and recordings, see [data-directory backups](portable-oxide.md#back-up-the-data-directory).
 
 ## Support Bundles
 

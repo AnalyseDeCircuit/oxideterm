@@ -12,11 +12,64 @@ Each jump host has its own authentication settings. Expand the hop's verificatio
 
 Saved SSH profiles hold the host, account, port, authentication method, and your choice of name, group, tags, and color.
 
-To prepare the local machine first, for example by starting a VPN, use **Run before connect (this device only)**. OxideTerm waits for the local command to finish before starting the connection. A nonzero exit or a 60-second timeout stops the attempt. Cloud Sync and encrypted `.oxide` exports omit this command; configure it separately on each device. Use the **Run after connect** for a command that should run in the remote terminal after login instead.
+To prepare the local machine first, for example by starting a VPN, use **Run before connect (this device only)**. OxideTerm waits for the local command to finish before starting the connection. A nonzero exit or a 60-second timeout stops the attempt. Cloud Sync and encrypted `.oxide` exports omit this command; configure it separately on each device. Use **Run after connect** for a command that should run in the remote terminal after login instead.
 
-Create and edit saved connections from the connection manager or Sessions view. For a new host, fill in the profile, choose an authentication mode, save it, then open the connection from Sessions. If the connection fails, edit the same saved profile instead of creating duplicate entries with similar labels.
+Create and edit saved connections from **Session Manager** or the **Sessions** sidebar. For a new host, fill in the profile, choose an authentication method, then save and open the connection.
 
 Use groups, colors, and tags for navigation. Do not put passwords, tokens, or environment secrets in names, groups, tags, notes, or post-connect labels.
+
+## Dynamic discovery
+
+Use a discovery plugin when a service already maintains your host list. Set up one source per account, site, or inventory you want to browse.
+
+### Add and refresh a source
+
+1. Install and enable the discovery provider in [Plugin Manager](plugins-and-secrets.md).
+2. Open **Settings → Dynamic discovery → Add source**, then choose the provider. Give the source a recognizable name, such as `Production`, and fill in the fields supplied by the plugin. For a provider that opens SSH connections, you can also configure the source's SSH authentication and select a **TOTP credential**. Leave **Confirm connection form before connecting** enabled to review the SSH form each time; turn it off to connect directly when the provider supplies a username.
+3. Click **Save**, turn on the source if it is disabled, then click **Refresh list**. The source shows the last refresh time and number of targets. Enable **Scheduled refresh** and set **Refresh interval (minutes)** if you want to keep the list up to date automatically.
+
+From the **Sessions** tree, right-click a source group and choose **Refresh** (or **Retry** if a refresh failed) or **Edit source**. Expanding the group also loads its list if needed.
+
+### Find and open a target
+
+- In the **Sessions** sidebar or the **Session Manager** tree, expand the source and double-click a target. Each source has its own top-level group, separate from saved connection groups. The provider can put a target in several subgroups; those entries open the same target.
+- In the **Command Palette** (search icon on the top bar), type the target name, source name, or a provider group name. Select the entry under **Dynamic discovery**. The source and group details help distinguish targets with the same name.
+
+If the provider asks you to choose an account or access option, make that selection first. Depending on the provider, OxideTerm opens an SSH connection or a terminal supplied by the plugin. Discovered targets stay in the source group as temporary connections rather than being added to your saved profiles.
+
+### Reconnect a discovered session
+
+When the SSH connection drops, click **Reconnect** in the lower-right corner of the terminal. OxideTerm asks the provider for fresh connection details; when it confirms the same access identity, the existing session reconnects in place. If prompted to **Open a new session**, choose it to start a separate session instead. For a terminal launched directly by the plugin, click **Reopen target** in the same corner to restart it in that pane.
+
+If the target has changed, use **Refresh list** and open it from the updated results. To remove a source, close its sessions in all windows and disconnect any idle nodes under **Active Sessions**, then click **Delete** beside the source in Settings.
+
+## FIDO2 Security Keys
+
+Use a hardware security key for SSH public-key authentication. OxideTerm supports OpenSSH `ed25519-sk` and `ecdsa-sk` keys.
+
+### Prepare the Plugin and Key
+
+1. In the desktop [Plugin Manager](plugins-and-secrets.md#plugin-manager), install **FIDO Security Key** and make sure it is enabled under **Installed**. This plugin is needed when OxideTerm talks to the device directly.
+2. Have the OpenSSH private-key file for the device, such as `id_ed25519_sk`. If you do not have the file yet, use OpenSSH and the device to generate a key pair outside OxideTerm. Authorize the corresponding public key for your SSH account on the server, typically in `~/.ssh/authorized_keys`. Select or import the file **without** the `.pub` suffix on the client. It contains the credential handle; signing still requires the device.
+
+### Choose the Key in the Connection
+
+In **New Connection** or the saved SSH connection editor, choose **Key** in the authentication section, then set **Key source**:
+
+- **Key file:** browse to the OpenSSH private-key file. If the file is encrypted, supply its passphrase in **Passphrase (optional)**. The passphrase opens the file; your device PIN goes in a separate prompt during sign-in.
+- **Managed key:** first open **Settings → Connections → SSH Keys → Managed keys**. Choose **Import key file** or **Paste private key**, give the entry a recognizable name, and supply the file passphrase if needed. Then return to the connection and select that entry. Import copies the OpenSSH key file contents into OxideTerm's encrypted credential storage; the connection refers to the managed entry and you still need the hardware.
+- **Default key:** where this choice is available, OxideTerm selects a suitable key from the default SSH directory. Use **Key file** to select one specific security key.
+- **Certificate:** if your administrator issued an OpenSSH user certificate for the security key, select both the private-key file and the certificate.
+
+If your system SSH agent already handles the device, choose **Agent** instead of **Key** and load the key in that agent. The agent handles signing and any device prompts; this route does not use the FIDO Security Key plugin.
+
+### Connect, Enter the PIN, and Confirm on the Device
+
+1. Connect the matching device to the computer, then open the SSH connection. Configure a jump host's key separately if that hop also needs one.
+2. If **Security-key PIN** appears, enter the device PIN in the masked field and submit. If the prompt asks you to retry, check the PIN before entering it again. OxideTerm does not save it.
+3. If **Security key** asks you to touch or verify, complete the action on the device. OxideTerm waits for the device; there is no on-screen confirmation button to press instead. Prompts appear as needed, so a key may ask for touch without a PIN.
+
+If no device is found or the credential is missing, reconnect the device or check that it matches the selected file. If the PIN is blocked, follow the device vendor's recovery instructions. Cancelling the prompt or letting signing time out ends that authentication attempt; start a new connection attempt when ready.
 
 ## Kerberos authentication
 
@@ -44,7 +97,7 @@ When editing a credential, leave the secret empty to keep its saved value. Remov
 
 ## Mosh connections
 
-Mosh is useful for a terminal that must continue across brief network changes. First install and enable **Mosh** in **Plugin Manager → Marketplace** on this device. The plugin supplies the local transport; the remote host still needs `mosh-server` installed and a reachable UDP port.
+Mosh is useful for a terminal that must continue across brief network changes. First install and enable **Mosh** in **Plugin Manager → Plugin Marketplace** on this device. The plugin supplies the local transport; the remote host still needs `mosh-server` installed and a reachable UDP port.
 
 1. Open New Connection and choose **Mosh**. Enter the host, username, SSH port, and authentication used to start the remote session.
 2. In **Mosh Settings**, leave **mosh-server executable** as `mosh-server`, or set its remote path if it is not on the server's command search path.
@@ -60,6 +113,10 @@ SSH and any jump hosts are used to start the remote session. The subsequent UDP 
 
 **Settings → Connections → Import from SSH Config** shows the configuration file being scanned. Host discovery, alias lookup, and automatic synchronization use this same path. In portable mode, `<data directory>/.ssh/config` takes priority when it exists; otherwise OxideTerm reads the current user's `~/.ssh/config`. An empty portable config keeps the host list empty. Portable private-key discovery, imported keys, and `known_hosts` continue to use the portable data directory.
 
+### Export to OpenSSH
+
+Use **Settings → Connections → Export SSH Config** to save a separate config for OpenSSH, then try it with `ssh -F ./oxideterm_ssh_config <alias>`. The export leaves the existing default configuration alone and excludes passwords, passphrases, managed private keys, and custom ProxyCommand text. Review the export summary and supply any needed credentials or omitted proxy configuration in OpenSSH.
+
 ### Other clients
 
 Open Settings, go to Connections, and use **Import from Other Clients**. Select a source, choose its file or folder, review the preview, then import the selected connections. Existing names can be skipped or renamed, and an optional target group can override source groups.
@@ -71,13 +128,13 @@ Supported sources and inputs:
 | SecureCRT | Session `.ini` files, a Sessions folder, or a SecureCRT `.xml` export |
 | Xshell | `.xsh` files, a Sessions folder, or an `.xts` archive |
 | Termius | Exported JSON |
-| MobaXterm | `.mxtsessions` export |
+| MobaXterm | `.mxtsessions`, `.mobaconf`, or `MobaXterm.ini` |
 | WindTerm | `user.sessions` JSON |
 | Electerm | Bookmarks JSON containing `bookmarkGroups` and `bookmarks`, or a legacy bookmark array |
 | FinalShell | The `conn` folder, or the FinalShell data folder that contains `conn` |
 | XTerminal | Text exported from the SSH list, with optional original private-key files |
 
-Apart from XTerminal, third-party imports bring in connection metadata such as names, groups, hosts, ports, usernames, and supported key-file paths, but no credentials. Review any preview warnings about proxies, jump hosts, and forwarding after importing.
+Imports carry connection metadata. MobaXterm and XTerminal can also import saved credentials into protected storage. For a MobaXterm export whose saved passwords are protected by a master password, enter it before previewing. Review warnings about credentials or unsupported proxy, jump-host, and forwarding settings before importing.
 
 In the XTerminal **SSH** list, select the connections, use **Copy to Clipboard**, and save the result as a text file. Select **XTerminal (SSH)** in OxideTerm and choose that file. Passwords and key passphrases supplied in the export go to protected credential storage and are never displayed in the preview.
 
@@ -94,6 +151,7 @@ The template holds at most one `Host` block, whose `HostName` is `{host}` or omi
 Data lines look like `[user[:auth]@]host[:port][?name="…"&group=…&profile=…&tags=a,b]`, one connection per line, and `#` starts a comment. Every row needs a username, from the row or the template. A credential after the colon is classified by shape: a value containing `/` or `\`, or starting with `~`, is a private key path (`ops:~/.ssh/id_ed25519@db1`); anything else is a password (`ops:example-pw`). Use `pass=` to force a password that happens to look like a path, and `key=` to force a key path that does not. The row credential overrides the template's `IdentityFile`, which overrides the dialog-level default; the preview shows the resulting method per row. An empty slot (`user:@host`) is an error.
 
 Two rows describe the same connection only when the account and the credential match (`user@host:port` plus the same key or password); such a repeated row is always skipped, while the same host reached with a different key is a separate connection. A display name that already exists for the same `user@host:port` is compared with the stored connection: under the default skip policy identical rows are reported as already existing and write nothing, while a row that differs (a new `group=` or `tags=`, another key) updates that connection in place instead of creating a renamed copy; with rename chosen, an identical row is suffixed and added like any other name conflict. The same name on a different target follows the duplicate policy: skipped by default, or suffixed after choosing rename — Passwords and `ProxyCommand` text live in the keychain, so the comparison cannot verify their values: a row with the same shape counts as identical, and rotating one of those secrets means editing the connection directly. Applying is one transaction, so a failed row leaves the catalog and the protected store untouched, and the Add button stays disabled while any issue is listed. Connection secrets go to the system keychain rather than the settings file.
+
 ## Connection Runtime
 
 Saved profiles and live runtime nodes are different things:
@@ -103,9 +161,9 @@ Saved profiles and live runtime nodes are different things:
 - Terminal session: a visible shell attached to an SSH node.
 - SFTP session: a file browsing or transfer surface attached to an SSH node.
 - Host Tools snapshot: a resource view sampled through the owning SSH node.
-- Graphics/VNC session: a viewer backed by a saved RDP/VNC profile or a node-owned graphics runtime.
+- Remote desktop session: a viewer for an RDP, VNC, or SPICE connection.
 
-Use Connection Pool and Connection Monitor when a terminal looks stuck, SFTP cannot read a directory, Host Tools look stale, a graphics/VNC viewer disconnects, or reconnect behavior is unclear. Reconnect the runtime from the app state; do not delete and recreate the saved profile just to reconnect.
+Use **Connection Pool** and **Connection Monitor** to check the SSH node when the terminal or a tool using the same node stops responding.
 
 ## Connecting
 
@@ -115,27 +173,19 @@ Typical flow:
 2. Select a saved connection or create one.
 3. Open the connection.
 4. Wait for the SSH node and terminal tab to become live.
-5. If needed, open SFTP, IDE, Host Tools, or forwarding from the same connected node, or open a saved RDP/VNC profile.
+5. If needed, open SFTP, IDE, Host Tools, or forwarding from the same connected node.
 
 For unstable hosts, keep Connection Monitor open while testing. It shows whether a node is connected, connecting, stale, or unavailable.
 
 ## Host Tools
 
-Host Tools are node-level views for inspecting the remote environment. Use them for processes, Docker, services, tmux, packages, logs, ports, filesystems, scheduled tasks, and metrics.
+Open a tool from the right-side activity bar and choose its host in the panel. Alongside processes, services, terminal multiplexers, packages, logs, ports, filesystems, scheduled tasks, and metrics, Host Tools include [Containers](workspace.md#manage-containers) and [Redis](workspace.md#browse-and-edit-redis-keys). If the results are out of date, refresh the tool; if the host is disconnected, reconnect it first.
 
-Resource snapshots can become stale independently of the terminal tab. Refresh the Host Tools page or reconnect the owning node before retrying actions. Host Tools actions should remain explicit and reviewable; do not use them as hidden background cleanup.
+## Remote Desktop
 
-## Graphics And VNC
+In **Plugin Manager → Plugin Marketplace**, install and enable the **RDP**, **VNC**, or **SPICE** plugin. Open **New Connection** and choose that protocol to set up a connection. Use **Session Manager** to open a saved profile. Install the corresponding plugin on each device where you use that profile, including profiles received through cloud sync.
 
-For RDP display-layout support, use host 2.2.5 or later with RDP plugin 0.2.0 or later. Single-monitor mode can follow the viewer size or use a fixed resolution. All-monitor mode follows the active physical displays; resizing the window changes local fitting rather than overwriting the remote topology. Display changes and reconnect refresh the layout.
-
-For RDP or VNC, open **Plugin Manager → Marketplace**, install and enable the corresponding **RDP** or **VNC** plugin, then choose that protocol in **New Connection**. Saved profiles remain in Session Manager; each device needs its own plugin installation, including when the profile arrives through cloud sync. Missing or disabled plugins are shown in the connection form.
-
-Graphics/VNC sessions are visual app surfaces backed either by a saved RDP/VNC profile or by a connected node's graphics runtime. They are useful when a remote workflow needs a desktop or graphical application rather than terminal output.
-
-The viewer state is separate from terminal scrollback. If a profile-backed viewer disconnects, reconnect its provider/helper; if a node-launched viewer disconnects, reconnect or restart it from the node context. Do not duplicate a saved SSH profile just to repair a viewer.
-
-For an RDP or VNC server that deliberately accepts an empty password, choose **Use empty password**. An empty input field while editing can mean “keep the saved password”; it is not the same choice. RDP clipboard file support also depends on the provider and session options.
+See [Remote Desktop](desktop.md#remote-desktop) for protocol setup, `.rdp` and `.vv` import, file and device sharing, audio, and viewer controls. Windows WSL Graphics uses a separate built-in viewer.
 
 ## Telnet Line Endings
 
@@ -145,9 +195,9 @@ Telnet does not encrypt traffic. Use it only on an appropriate trusted network o
 
 ## Serial Terminals
 
-Serial terminals are local device transports, not SSH subfeatures. Use them for USB-UART adapters, development boards, router consoles, switch consoles, or other local serial devices.
+Use a serial terminal for a USB-UART adapter, development board, router console, switch console, or other local serial device.
 
-Open a serial terminal from the New Connection dialog by selecting the `Serial` branch. Fill in `Serial port`, `Baud rate`, `Data bits`, `Stop bits`, `Parity`, and `Flow control`, then choose `Open Serial`. The command palette also exposes `Open Serial Terminal`.
+Choose **New Connection → Serial**, or run **Open Serial Terminal** from the Command Palette. Fill in **Serial port**, **Baud rate**, **Data bits**, **Stop bits**, **Parity**, and **Flow control**, then choose **Open Serial**.
 
 Common port names:
 
@@ -157,9 +207,7 @@ Common port names:
 | Linux | `/dev/ttyUSB0`, `/dev/ttyACM0` |
 | Windows | `COM3`, `COM10` |
 
-Use `Save serial profile` and `Profile name` when the same device settings should be reused. Saved serial profiles are separate from saved SSH connections.
-
-Serial terminals do not provide SFTP, port forwarding, ProxyJump, SSH host-key verification, SSH Agent, remote IDE, or SSH connection-pool behavior. Serial split panes are disabled because a serial device is normally an exclusive writer.
+Use **Save serial profile** and **Profile name** to reuse the device settings from Session Manager. Serial devices open in a single terminal pane.
 
 ## Privilege Credentials
 
@@ -197,7 +245,7 @@ Use a standalone tunnel when you need a forwarded port without opening a termina
 4. Choose **Save** for later use, or **Save and Start** to connect now.
 5. Enable **Connect on application startup** only if this tunnel should connect whenever OxideTerm starts. Authentication may still require your input.
 
-To start several tunnels, select their rows in **Session Manager** and click **Start selected tunnels**. You stay on the same tab. Tunnels using the same saved SSH host share one connection and start in sequence; a failure notice names the affected tunnel. **Port Forwarding** lists saved tunnel names alongside their addresses.
+To start a single saved tunnel, click its ▶ button in **Session Manager**. To start several, select their rows and click **Start selected tunnels**. You stay on the same tab. Tunnels using the same saved SSH host share one connection and start in sequence; a failure notice names the affected tunnel. **Port Forwarding** lists saved tunnel names alongside their addresses and status.
 
 A tunnel retains its own SSH connection usage, so closing an unrelated terminal does not stop it. Stop the tunnel explicitly when it is no longer needed. Exiting OxideTerm stops its tunnels; they do not run as an independent background service.
 

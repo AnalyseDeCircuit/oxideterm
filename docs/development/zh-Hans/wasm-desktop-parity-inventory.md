@@ -1,10 +1,12 @@
 # WASM 对齐审计附录：页面、设置和快捷键
 
-与[主审计](wasm-desktop-parity.zh-Hans.md)使用同一提交 `4b7ada080`。这里回答“有没有入口、点进去是什么、设置背后有没有执行者”。Demo 与 WSS 分列：前者能打开页面不等于后者连得上真实服务。
+[English](../wasm-desktop-parity-inventory.md)
+
+这是[主审计](wasm-desktop-parity.md)的路由速查表。本文保留 `4b7ada080` 的审计背景，以 `4130c6e88` 的入口和共享组件校订。排查时按宿主分别回答：能否从菜单到达、界面是否有数据源、实际操作由谁执行。
 
 ## 工作区全部标签类型
 
-依据：[标签类型](../../crates/oxideterm-workspace/src/lib.rs)、[桌面标签内容分派](../../crates/oxideterm-gpui-app/src/workspace/tabs/detach.rs)、[Web 的 action、page 与窗格挂载](../../crates/oxideterm-gpui-web/src/host.rs)、[Web 终端创建](../../crates/oxideterm-gpui-web/src/terminal.rs)、[文件页分派](../../crates/oxideterm-gpui-web/src/files.rs)。表中的“无入口”指通常的页面动作；例外单列。欢迎空态、右栏、弹窗不是新的标签类型。
+依据：[标签类型](../../../crates/oxideterm-workspace/src/lib.rs)、[桌面标签内容分派](../../../crates/oxideterm-gpui-app/src/workspace/tabs/detach.rs)、[Web 的 action、page 与窗格挂载](../../../crates/oxideterm-gpui-web/src/host.rs)、[Web 终端创建](../../../crates/oxideterm-gpui-web/src/terminal.rs)、[文件页分派](../../../crates/oxideterm-gpui-web/src/files.rs)。表中的“无入口”指通常的页面动作；例外单列。欢迎空态、右栏、弹窗不是新的标签类型。
 
 | TabKind | 桌面用途 | 浏览器 Demo | 浏览器 WSS |
 |---|---|---|---|
@@ -19,20 +21,20 @@
 | `Topology` | 独立拓扑标签 | 独立标签与 Runtime 矩阵共用视图，显示当前 Demo 节点与文件端点 | 无网关拓扑服务，不显示入口 |
 | `NotificationCenter` | 通知、事件日志与关联动作 | 连接与传输通知可回到原窗格或文件页；不显示无数据源的事件日志 | 可查看通知并返回出错的终端，无网关审计日志 |
 | `Sftp` | 节点侧栏及独立单／双端 SFTP | 侧栏跟随或固定节点；独立标签保留双端点。单节点标签可选授权本机目录，在两栏间传输、编辑、比较文件并检查版本冲突 | 无远端文件页；Copy 消息不提供目录读写 |
-| `Ide` | 项目、文件、编辑器与对应运行时 | 节点目录和浏览器授权的本机项目分别打开；共用桌面编解码器、搜索和保存冲突处理 | 可编辑本机授权项目；无远端 IDE 文件桥 |
+| `Ide` | 项目、文件、编辑器、快开和当前后端的文件操作 | 节点目录和浏览器授权的本机项目分别打开；共用编解码器、快开、搜索和保存冲突处理 | 支持目录选择时可编辑本机授权项目；无远端 IDE 文件桥 |
 | `Forwards` | 创建规则、启动监听、停止转发 | 节点各自拥有草稿页，可增删改，不开端口 | 无转发服务，不显示执行入口 |
 | `SessionManager` | 多协议持久连接库 | 示例 SSH、独立 SFTP 和 BLE 配置保存在本站 IndexedDB，支持增删改、分组和连接 | 单独保留此模式下保存的 BLE 配置；命令面板可打开设备，不跳入 Demo 目录 |
 | `PluginManager` | 插件市场、安装、审批与启停 | 官方 v2 市场可浏览、搜索、筛选；不伪造安装及运行状态 | 同 Demo，目录不依赖网关 |
 | `Plugin` | 由插件 ID 和 tab ID 标识的贡献页 | 无插件页面渲染 | 无插件页面渲染 |
 | `CloudSync` | 同步、版本、备份与冲突处理 | 配置预览，不执行同步、生成备份或宣称保存成功；历史为空 | 正常动作被挡 |
 | `Knowledge` | 持久知识库、索引与检索 | 内存集合和关键词查询 | 正常动作被挡 |
-| `RemoteDesktop` | RDP/VNC session、帧与输入 | 有连接草稿，无桌面视图 | 无页面和帧/输入协议 |
+| `RemoteDesktop` | 已安装的 RDP/VNC/SPICE helper 与本地查看器 | 不挂载查看器，不启动 helper | 无页面和帧、输入、音频协议 |
 | `Settings` | 完整宿主设置 | portable 过滤，见下表 | 同一 portable 设置，不等于修改网关配置 |
 | `Onboarding` | 初次引导与完成状态 | 首次显示；接受声明并完成后，刷新不重开，保留示例终端 | 共享引导与完成状态，不为引导创建网关终端 |
 
 ## 设置：14 个标签下的全部分区
 
-来源：[分区枚举与动态路由](../../crates/oxideterm-settings-model/src/navigation.rs)、[Web 白名单与导航](../../crates/oxideterm-gpui-settings-view/src/surface/portable.rs)、[各卡片实际实现](../../crates/oxideterm-gpui-settings-view/src/surface/portable/pages.rs)。**列入**指在浏览器工作区有实际入口；终端、AI 的子页和快捷键范围还要匹配当前路由。**未列**指该分区没有常规页面/搜索入口，不代表相应操作在浏览器不可实现。
+来源：[分区枚举与动态路由](../../../crates/oxideterm-settings-model/src/navigation.rs)、[Web 白名单与导航](../../../crates/oxideterm-gpui-settings-view/src/surface/portable.rs)、[各卡片实际实现](../../../crates/oxideterm-gpui-settings-view/src/surface/portable/pages.rs)。**列入**指在浏览器工作区有实际入口；终端、AI 的子页和快捷键范围还要匹配当前路由。**未列**指该分区没有常规页面/搜索入口，不代表相应操作在浏览器不可实现。
 
 | 分区 ID | Web 页面 | 实际行为或缺口 |
 |---|---|---|
@@ -51,7 +53,7 @@
 | `AppearanceAppIcon` | 列入 | 应用图标：改变 favicon，不改变访问者的系统应用图标。 |
 | `TerminalPageSwitcher` | 列入 | 终端子页切换器：已共享；下面的卡片按当前子页列出。 |
 | `TerminalDisplayFont` | 列入 | 预览与终端使用相同的字体栈、CJK 回退、字重、连字和度量；字体偏好刷新后保留。 |
-| `TerminalDisplayBehavior` | 列入 | 显示行为：有共享卡片；宿主更新画布的主要路径只下发主题与度量。 |
+| `TerminalDisplayBehavior` | 列入 | 显示行为：有共享卡片；宿主向终端画布下发主题、度量、横纵内边距和双向文字等首选项。 |
 | `TerminalDisplayCursor` | 列入 | 形状和闪烁作用于已打开的终端；终端应用隐藏光标时仍不显示。 |
 | `TerminalDisplayCommandMarks` | 列入 | 命令标记：有卡片，Web 未装配完整桌面命令区。 |
 | `TerminalDisplayBuffer` | 列入 | 历史行数控制实际滚动缓冲，缩小上限会裁去最早的历史行。 |
@@ -80,13 +82,13 @@
 | `ConnectionsSshKeys` | 未列 | SSH 密钥：没有桌面钥匙串/密钥文件管理；网关授权身份可另接。 |
 | `ConnectionsKnownHosts` | 未列 | 需标明归属网关并接入其信任记录。 |
 | `ConnectionsSshConfigImport` | 设置未列 | Demo 欢迎页和会话目录可选取单个 OpenSSH 文件，预览、勾选并导入主机；不扫描主目录。 |
-| `DiscoverySources` | 未列 | 动态发现：桌面 #872 可配，portable 显式排除整个 Discovery 标签。 |
+| `DiscoverySources` | 未列 | 桌面可配置由插件提供的发现源；portable 显式排除整个 Discovery 标签。 |
 | `ConnectionsImporters` | 未列 | 导入器：未挂；用户选文件、解析和预览不必隐藏。 |
 | `PrivilegeCredentials` | 未列 | 系统提权凭据由桌面服务管理。 |
 | `PrivilegeTotp` | 未列 | TOTP：未挂载桌面凭据区；不要用浏览器普通偏好保存种子。 |
 | `NetworkSharedProxy` | 未列 | 浏览器请求不消费桌面代理配置；未接网关探测。 |
 | `NetworkRouting` | 未列 | 当前 WebSocket 与 fetch 使用浏览器网络栈。 |
-| `NetworkPublicMcp` | 未列 | 对外 MCP 服务：网页不监听本机端口；连接远端 MCP 是不同能力。 |
+| `NetworkPublicMcp` | 未列 | [Public MCP](ai-agents.md) 是桌面提供的对外服务；Web 没有本机监听和批准流程。 |
 | `SftpOpening` | 列入 | Demo 支持每次询问、侧栏和标签；已有同节点标签时复用。选择保存在当前站点。WSS 缺文件服务。 |
 | `SftpPerformance` | 列入 | 传输性能：有设置卡；示例内存复制不能体现实际并发、限速或吞吐。 |
 | `SftpConflict` | 列入 | Demo 双栏传输、浏览器选择器与拖入文件共用重名策略，可逐项选择或应用到其余冲突。站点保存默认策略；网关传输尚未接入。 |
@@ -112,7 +114,7 @@
 | `KnowledgeEmbeddingConfig` | 列入 | Demo 显示关键词索引状态，仅支持关键词搜索；没有嵌入任务入口。 |
 | `KnowledgeDocuments` | 未列 | 文档：设置路由固定未选集合；知识库主页面仍可编辑示例文档。 |
 | `KeybindingsToolbar` | 列入 | 改键或解绑在刷新后保留；录制组合键时不触发工作台动作。各范围的执行情况见下节。 |
-| `KeybindingsScope(usize)` | 列入 | 仅展示有处理程序的动作与范围；无文件服务的网关不列出 SFTP、文件管理和预览。 |
+| `KeybindingsScope(usize)` | 列入 | 仅展示有处理程序的动作与范围；网关不列出远端 SFTP；浏览器支持授权目录选择时，仍列出本机文件管理和预览。 |
 | `HelpVersion` | 列入 | 显示当前 Web 构建版本，不提供桌面更新通道。 |
 | `HelpDiagnostics` | 列入 | 导出工作区模式、连接状态、会话数量、视口与渲染信息。报告不读取终端文字、路径、连接地址或凭据。 |
 | `HelpTechStack` | 列入 | 只列出网页实际使用的 Rust、GPUI、WebAssembly、wgpu 和 alacritty_terminal。 |
@@ -122,7 +124,7 @@
 
 ## 快捷键：共享动作目录与 Web 实际入口
 
-来源：[共享目录](../../crates/oxideterm-gpui-shell/src/shortcuts/definitions.rs)、[Web 根键盘处理](../../crates/oxideterm-gpui-web/src/host.rs)、[Web 命令面板](../../crates/oxideterm-gpui-web/src/palette.rs)。目录包括按平台或终端状态生效的动作。以下对照的是 **Web 工作台根处理器**，不是浏览器默认键或控件内部的事件；例如终端能够粘贴、IDE 能编辑，不能因为根处理器没消费对应 ID 就判定功能不存在。
+来源：[共享目录](../../../crates/oxideterm-gpui-shell/src/shortcuts/definitions.rs)、[Web 根键盘处理](../../../crates/oxideterm-gpui-web/src/host.rs)、[Web 命令面板](../../../crates/oxideterm-gpui-web/src/palette.rs)。目录包括按平台或终端状态生效的动作。以下对照的是 **Web 工作台根处理器**，不是浏览器默认键或控件内部的事件；例如终端能够粘贴、IDE 能编辑，不能因为根处理器没消费对应 ID 就判定功能不存在。
 
 **已由 Web 工作台派发：** 新建终端/连接、关闭当前或其他标签、上/下一标签及 `app.goToTab1…9`、设置、命令面板、左栏、禅模式、全屏、后退/前进、水平/垂直分屏、切换与关闭窗格、终端搜索、字号增减与重置、快捷键设置、AI 侧栏。文件页与预览另按当前控件解析改键，包括打开、预览、翻页、缩放和旋转。命令面板和快捷键执行同一动作；连接、分屏及助手取决于宿主和当前会话。
 

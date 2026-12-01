@@ -1,8 +1,8 @@
 # Native Plugin Development
 
-This guide describes the OxideTerm Native plugin model. It is intentionally different from the Tauri/Web plugin model: native plugins do not run React components, do not inject CSS, and do not execute `main.js` through a WebView. A native plugin is discovered through `plugin.json`, then either contributes manifest-only metadata or runs through a host-owned process/WASM runtime bridge.
+This guide covers plugins for the native desktop app. The former Tauri app ran JavaScript plugins in its WebView; the native desktop uses `plugin.json` and its own runtime and UI contracts. These desktop plugin runtimes are separate from the `oxideterm-gpui-web` frontend build target.
 
-Specialized packages also use `language`, `acp`, `remote-desktop`, `terminal-transport`, and `helper` runtimes. RDP and VNC engines are marketplace plugins; the host retains saved profiles and the viewer. Process connection providers can supply independent connection instances and live workbenches.
+Specialized packages also use `language`, `acp`, `remote-desktop`, `terminal-transport`, and `helper` runtimes. RDP, VNC, and SPICE engines are marketplace plugins; the host retains saved profiles and the viewer. Process connection providers can supply independent connection instances and live workbenches.
 
 ## Contents
 
@@ -278,11 +278,16 @@ The process runtime has one line-oriented conversation.
 sequenceDiagram
     participant Host as OxideTerm Host
     participant Plugin as Plugin Process
-    Host->>Plugin: activate request on stdin
-    Plugin-->>Host: registerContribution sidebar-panel on stdout
-    Plugin-->>Host: runtimeReady on stdout
-    Plugin-->>Host: activate ok response on stdout
-    Host->>Plugin: sendEvent / dispatchCommand / health on stdin
+    Host->>Plugin: activate request with effective permissions on stdin
+    opt Optional host call during activation
+        Plugin->>Host: callHostApi on stdout with its own requestId
+        Host-->>Plugin: Allowed host call result on stdin with that requestId
+    end
+    opt Optional activation events
+        Plugin-->>Host: registerContribution or runtimeReady on stdout
+    end
+    Plugin-->>Host: activate response with the activation requestId on stdout
+    Host->>Plugin: Later sendEvent, dispatchCommand or health request on stdin
     Plugin-->>Host: response with the same requestId on stdout
 ```
 
@@ -604,22 +609,46 @@ If a Host API call fails:
 
 ```mermaid
 flowchart TB
-    Manifest["plugin.json"] --> Discovery["Native Plugin Discovery"]
-    Discovery --> Registry["Plugin Registry"]
-    Registry --> Contributions["Manifest Contributions"]
-    Registry --> RuntimePlan["Runtime Plan"]
+    Manifest["plugin.json"]
+    Registry["oxideterm-plugin-registry<br/>validate manifest, compatibility and permissions"]
+    Contributions["Eligible manifest contributions"]
+    RuntimePlan["Runtime plan"]
+    ManifestOnly["manifest-only<br/>no executable runtime"]
+    Process["process"]
+    Wasm["wasm<br/>when supported by the desktop build"]
+    Language["language<br/>grammar and queries consumed by the editor"]
+    Helper["Specialized helper<br/>ACP, remote desktop, terminal transport or helper"]
+    Feature["Feature owner launches the helper"]
+    Legacy["legacy-js<br/>listed for migration, not executed"]
+    Stdio["Process stdin and stdout<br/>JSON Lines envelopes"]
+    Abi["Wasmtime guest ABI<br/>JSON in Wasm memory"]
+    Protocol["oxideterm-plugin-protocol<br/>shared request, response and contribution types"]
+    HostApi["Capability-scoped host API"]
+    RuntimeRegs["Validated runtime registrations"]
+    Discovery["Declared process discovery provider<br/>device-local sources and targets"]
+    UI["Native GPUI surfaces"]
+    Domains["Application domains<br/>SSH, SFTP, terminal, IDE, AI, sync and settings"]
 
-    RuntimePlan --> ManifestOnly["manifest-only"]
-    RuntimePlan --> Process["process runtime"]
-    RuntimePlan --> Wasm["wasm runtime"]
-    RuntimePlan --> Legacy["legacy-js visible but not executable"]
-
-    Process --> Protocol["JSON Lines Protocol"]
-    Wasm --> Protocol
-    Protocol --> HostApi["Host API Resolver"]
-    Protocol --> RuntimeRegs["Runtime Registrations"]
-    RuntimeRegs --> UI["Native GPUI Surfaces"]
-    HostApi --> Domains["SSH · SFTP · Terminal · IDE · AI · Sync · Settings"]
+    Manifest --> Registry
+    Registry --> Contributions
+    Registry --> RuntimePlan
+    Contributions --> UI
+    RuntimePlan --> ManifestOnly
+    RuntimePlan --> Process
+    RuntimePlan --> Wasm
+    RuntimePlan --> Language
+    RuntimePlan --> Helper
+    RuntimePlan --> Legacy
+    Helper --> Feature
+    Process --> Stdio
+    Wasm --> Abi
+    Stdio --> Protocol
+    Abi --> Protocol
+    Process -->|"declared provider"| Discovery
+    Protocol --> HostApi
+    Protocol --> RuntimeRegs
+    RuntimeRegs --> UI
+    HostApi --> Domains
 ```
 
 The host owns every durable and security-sensitive boundary:
@@ -635,7 +664,7 @@ The host API does not expose raw GPUI elements, DOM nodes, React instances, or S
 
 ## Native Versus Tauri Plugins
 
-| Area | Tauri/Web Plugin | Native Plugin |
+| Area | Legacy Tauri WebView Plugin | Native Plugin |
 |---|---|---|
 | Runtime | ESM `main.js` loaded through dynamic import | General extensions use `process`, `wasm`, or `manifest-only`; specialized runtimes are listed above |
 | UI | React components and CSS | Declarative native UI schema rendered by GPUI |
@@ -643,7 +672,7 @@ The host API does not expose raw GPUI elements, DOM nodes, React instances, or S
 | Styling | CSS and theme variables | Host-owned native controls only |
 | Host API | Frozen `PluginContext` object | JSON protocol calls with namespace/method/args |
 | Legacy JS | Executable in Tauri | Shown as `legacy-js`, not executed |
-| Security boundary | Browser membrane plus Tauri commands | Runtime bridge, permission gates, scoped storage/secrets |
+| Security boundary | Tauri WebView and its command bridge | Runtime bridge, permission gates, scoped storage/secrets |
 
 If a plugin has `main` but no native `runtime` block, Native classifies it as legacy JS. It can appear in Plugin Manager for migration, but it is not executed.
 
@@ -1174,7 +1203,7 @@ cannot change the captured input. `@` menu labels use the target tab's translati
 ### File preview providers
 
 Process plugins can provide paginated document previews through the existing
-file-browser preview window. They do not need a tab or sidebar contribution:
+file preview window. They do not need a tab or sidebar contribution:
 
 ```json
 {
@@ -2174,6 +2203,6 @@ Do not port Tauri plugins by copying `main.js` unchanged.
 | `window.__OXIDE__` | Host API calls and protocol frames |
 | Direct JS event bus | `event-subscription` registration and `sendEvent` requests |
 | Tauri command imports | Manifest-declared host API calls |
-| Browser asset URL | Future host-owned asset handle |
+| Tauri WebView asset URL | Future host-owned asset handle |
 
-Keep the public plugin intent, manifest ids, settings ids, and tool metadata where possible. Replace browser implementation details with native process/WASM protocol behavior.
+Keep the public plugin intent, manifest ids, settings ids, and tool metadata where possible. Replace the legacy WebView implementation with calls over the native process/WASM protocol.

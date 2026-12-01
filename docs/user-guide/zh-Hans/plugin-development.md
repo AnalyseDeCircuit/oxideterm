@@ -1,8 +1,8 @@
 # Native 插件开发
 
-本文档介绍 OxideTerm Native 插件模型。它和 Tauri/Web 插件模型不同：Native 插件不运行 React 组件，不注入 CSS，也不会通过 WebView 执行 `main.js`。Native 插件通过 `plugin.json` 被发现，然后要么只提供清单声明的元数据，要么通过宿主拥有的进程/WASM 运行时桥接运行。
+本文介绍原生桌面端插件。早期 Tauri 版本在 WebView 中运行 JavaScript 插件；原生桌面端通过 `plugin.json` 发现插件，并使用自己的运行时与界面协议。桌面插件的运行时与 `oxideterm-gpui-web` 前端构建目标相互独立。
 
-专用包还支持 `language`、`acp`、`remote-desktop`、`terminal-transport` 和 `helper` 运行时。RDP、VNC 引擎由插件市场分发，保存配置和查看器由宿主管理。进程连接插件可提供独立连接实例和持续更新的工作台。
+专用包还支持 `language`、`acp`、`remote-desktop`、`terminal-transport` 和 `helper` 运行时。RDP、VNC、SPICE 引擎由插件市场分发，保存配置和查看器由宿主管理。进程连接插件可提供独立连接实例和持续更新的工作台。
 
 ## 目录
 
@@ -278,11 +278,16 @@ readline.createInterface({
 sequenceDiagram
     participant Host as OxideTerm 宿主
     participant Plugin as 插件进程
-    Host->>Plugin: stdin 写入 activate 请求
-    Plugin-->>Host: stdout 写出 registerContribution sidebar-panel
-    Plugin-->>Host: stdout 写出 runtimeReady
-    Plugin-->>Host: stdout 写出 activate ok 响应
-    Host->>Plugin: stdin 写入 sendEvent / dispatchCommand / health
+    Host->>Plugin: 通过 stdin 发送 activate 请求及已授予权限
+    opt 激活时可调用宿主 API
+        Plugin->>Host: 通过 stdout 发送带独立 requestId 的 callHostApi
+        Host-->>Plugin: 通过 stdin 返回获准的调用结果并沿用该 requestId
+    end
+    opt 激活时可发送事件
+        Plugin-->>Host: 通过 stdout 发送 registerContribution 或 runtimeReady
+    end
+    Plugin-->>Host: 通过 stdout 返回 activate 响应并沿用激活请求的 requestId
+    Host->>Plugin: 后续通过 stdin 发送 sendEvent、dispatchCommand 或 health
     Plugin-->>Host: stdout 写出相同 requestId 的响应
 ```
 
@@ -604,22 +609,46 @@ sequenceDiagram
 
 ```mermaid
 flowchart TB
-    Manifest["plugin.json"] --> Discovery["Native 插件发现"]
-    Discovery --> Registry["插件注册表"]
-    Registry --> Contributions["清单贡献"]
-    Registry --> RuntimePlan["运行计划"]
+    Manifest["plugin.json"]
+    Registry["oxideterm-plugin-registry<br/>验证清单、兼容性与权限"]
+    Contributions["符合条件的清单贡献"]
+    RuntimePlan["运行计划"]
+    ManifestOnly["manifest-only<br/>不运行插件代码"]
+    Process["process"]
+    Wasm["wasm<br/>由支持它的桌面构建运行"]
+    Language["language<br/>由编辑器加载语法和查询"]
+    Helper["专用辅助程序<br/>ACP、远程桌面、终端传输或 helper"]
+    Feature["对应功能模块启动辅助程序"]
+    Legacy["legacy-js<br/>仅列出供迁移，不运行"]
+    Stdio["进程标准输入输出<br/>逐行传输 JSON 消息"]
+    Abi["Wasmtime 模块接口<br/>在 Wasm 内存中交换 JSON"]
+    Protocol["oxideterm-plugin-protocol<br/>共用请求、响应和贡献类型"]
+    HostApi["按权限开放的宿主 API"]
+    RuntimeRegs["已验证的运行时注册"]
+    Discovery["清单声明的进程式动态发现提供方<br/>本机发现来源与目标"]
+    UI["原生 GPUI 界面"]
+    Domains["应用功能<br/>SSH、SFTP、终端、IDE、AI、同步与设置"]
 
-    RuntimePlan --> ManifestOnly["manifest-only"]
-    RuntimePlan --> Process["process 运行时"]
-    RuntimePlan --> Wasm["wasm 运行时"]
-    RuntimePlan --> Legacy["legacy-js 可见但不执行"]
-
-    Process --> Protocol["JSON Lines 协议"]
-    Wasm --> Protocol
-    Protocol --> HostApi["宿主 API 解析器"]
-    Protocol --> RuntimeRegs["运行时注册"]
-    RuntimeRegs --> UI["Native GPUI 页面"]
-    HostApi --> Domains["SSH · SFTP · 终端 · IDE · AI · 同步 · 设置"]
+    Manifest --> Registry
+    Registry --> Contributions
+    Registry --> RuntimePlan
+    Contributions --> UI
+    RuntimePlan --> ManifestOnly
+    RuntimePlan --> Process
+    RuntimePlan --> Wasm
+    RuntimePlan --> Language
+    RuntimePlan --> Helper
+    RuntimePlan --> Legacy
+    Helper --> Feature
+    Process --> Stdio
+    Wasm --> Abi
+    Stdio --> Protocol
+    Abi --> Protocol
+    Process -->|"声明了提供方"| Discovery
+    Protocol --> HostApi
+    Protocol --> RuntimeRegs
+    RuntimeRegs --> UI
+    HostApi --> Domains
 ```
 
 宿主持有所有持久化和安全敏感边界：
@@ -635,7 +664,7 @@ flowchart TB
 
 ## Native 插件与 Tauri 插件的区别
 
-| 区域 | Tauri/Web 插件 | Native 插件 |
+| 区域 | 早期 Tauri WebView 插件 | Native 插件 |
 |---|---|---|
 | 运行时 | 通过动态导入加载 ESM `main.js` | 通用扩展使用 `process`、`wasm`、`manifest-only`，专用运行时见上文 |
 | 界面 | React 组件和 CSS | GPUI 渲染的声明式 Native UI 结构 |
@@ -643,7 +672,7 @@ flowchart TB
 | 样式 | CSS 和主题变量 | 只使用宿主拥有的 Native 控件 |
 | 宿主 API | 冻结的 `PluginContext` 对象 | 带命名空间、方法和参数的 JSON 协议调用 |
 | 旧 JS 插件 | 在 Tauri 中可执行 | 显示为 `legacy-js`，不执行 |
-| 安全边界 | 浏览器膜层加 Tauri 命令 | 运行时桥、权限门、作用域存储和凭据 |
+| 安全边界 | Tauri WebView 及其命令桥 | 运行时桥、权限门、作用域存储和凭据 |
 
 如果插件只有 `main` 而没有 Native `runtime` 块，Native 会把它归类为旧 JS 插件。它可以出现在插件管理器中用于迁移，但不会被执行。
 
@@ -2113,6 +2142,6 @@ SCP 是面向 POSIX 主机的兼容传输，不是浏览接口。SFTP 可用时�
 | `window.__OXIDE__` | 宿主 API 调用和协议帧 |
 | 直接 JS 事件总线 | `event-subscription` 注册和 `sendEvent` 请求 |
 | Tauri 命令导入 | 清单声明的宿主 API 调用 |
-| 浏览器 asset URL | 未来宿主持有的资源句柄 |
+| Tauri WebView 资源 URL | 未来宿主持有的资源句柄 |
 
-尽量保留公共插件意图、清单 id、设置 id 和工具元数据。把浏览器实现细节替换为 Native 进程/WASM 协议行为。
+尽量保留插件用途、清单 ID、设置 ID 和工具元数据，通过 Native 进程/WASM 协议迁移原先在 Tauri WebView 中实现的功能。

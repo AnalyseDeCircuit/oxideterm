@@ -1,84 +1,55 @@
-# Settings, Data, And Migrations
+# Settings, data, and migrations
 
-Persisted data is an interface with users, backups, cloud sync, CLI tooling, and older released builds. Treat a format change as a product change, not as a private refactor.
+[简体中文](zh-Hans/settings-data-and-migrations.md)
 
-## Data Boundaries
+Before adding a settings field, decide whether it belongs to one window, one device, or another device running a released build. These lifetimes determine the writer and the compatibility obligations.
 
-| Data | Owning layer | Rules |
+## Find the owning store
+
+| Data | Owner | Boundary |
 | --- | --- | --- |
-| Settings and safe profile metadata | `oxideterm-settings` and `oxideterm-settings-model` | Validate, normalize, and write atomically through the owning store |
-| Connection records and topology | `oxideterm-connections`, `oxideterm-topology` | Keep stable identifiers and safe connection metadata separate from live transport state |
-| Credentials and managed keys | Secret store and portable runtime | Do not place raw values in ordinary settings JSON |
-| Cloud-sync payloads and backups | `oxideterm-cloud-sync`, portable/export paths | Preview and conflict handling are part of the contract |
-| Runtime-only state | Workspace entities and registries | Do not persist it merely to simplify a view restore |
+| Desktop preferences | [SettingsStore](../../crates/oxideterm-settings/src/store.rs), [persisted model](../../crates/oxideterm-settings/src/model.rs), and shared [settings types](../../crates/oxideterm-settings-model/src/lib.rs) | Normalize and write through the store. The [Settings workspace and view](../../crates/oxideterm-gpui-settings-view/src/entity.rs) own UI state; the [app bridge](../../crates/oxideterm-gpui-app/src/workspace/settings/surface_mount.rs) supplies host operations. |
+| Saved profiles, topology, forwards, and Quick Commands | [Connection store](../../crates/oxideterm-connections/src/store.rs), [topology](../../crates/oxideterm-topology), [forwarding](../../crates/oxideterm-forwarding), and [Quick Commands store](../../crates/oxideterm-quick-commands/src/store.rs) | Keep stable IDs and configuration independent of live transport and pane IDs. Write through the domain that owns the record. |
+| Credentials and keys | [Native secret store](../../crates/oxideterm-secret-store/src/lib.rs) or [portable keystore](../../crates/oxideterm-portable-runtime/src/keystore.rs), through the domain adapter | Keep safe references in profile metadata; [secret values take a separate path](secrets-and-sensitive-data.md). |
+| Browser display preferences and catalog | [Browser preferences](../../crates/oxideterm-gpui-web/src/preferences.rs) and [IndexedDB catalog adapter](../../crates/oxideterm-gpui-web/src/connections/storage.rs) | Origin-scoped storage; the catalog uses separate Demo and browser keys. Persist safe metadata, not live sessions, credentials, or device grants. |
+| Window and session state | The owning feature or runtime entity | The [tab host](../../crates/oxideterm-gpui-shell/src/tabs/model.rs) owns current scope and the last active tab per scope. [Remote-desktop viewer state](../../crates/oxideterm-gpui-remote-desktop/src/state.rs) owns stretch-to-fill, local cursor, and negotiated pointer state; they are not saved profile fields. |
 
-The active data directory is shown in Settings. Its exact location may differ for normal, custom, and portable runtime modes, so application code should use the settings/path APIs rather than assembling an operating-system path by hand.
+Use `default_settings_path` and `data_directory_info` in the settings store to locate the active desktop directory. Portable mode, a custom path from `bootstrap.json`, and the platform default have different ownership and restart behavior. Setting a custom directory validates it and writes the bootstrap selection; it does not copy the contents of the old profile. Portable mode controls its own path.
 
-Distinguish current product state explicitly:
+## Change or diagnose desktop persistence
 
-- Tab scope and each scope's last active tab belong to the current window lifetime, not settings or sync.
-- Quick-command group selection is persisted independently of management filtering. Group icons and colors belong to portable group data.
-- Local shell executable overrides belong to this device and are excluded from cross-device export and sync.
-- Light and dark appearance schemes each retain application and terminal theme choices. Fixed light, fixed dark, and system appearance use those same schemes.
+The store accepts a supported legacy flat shape and the current versioned envelope. It [normalizes](../../crates/oxideterm-settings/src/normalize.rs) a valid input before writing the current envelope. Loading an unreadable or future envelope returns defaults with a warning and preserves the file; the instance blocks later saves. Use the CLI's [read-only settings loader](../../crates/oxideterm-cli/src/settings.rs) for inspection that must not rewrite or initialize a profile.
 
-## Changing A Persisted Field
+The settings store serializes updates and replaces files atomically. A general preferences write preserves discovery sources from the current file. Change a source through the targeted discovery update; [the discovery secret transaction](../../crates/oxideterm-settings/src/store/discovery_secrets.rs) stages the new protected value, commits the reference, then retires the old value. Saving an earlier UI snapshot must not restore a deleted source or point to a missing secret.
 
-1. Identify whether the field exists in a released settings file, export, cloud-sync snapshot, CLI JSON response, or plugin-facing payload.
-2. Define the new invariant and the behavior for missing, malformed, or older values.
-3. Update the owning model, normalization or migration path, writer, UI, and all affected import/export paths together.
-4. Preserve secrets as references or encrypted-store values; do not add a plaintext compatibility field.
-5. Add focused coverage for the migration or normalization boundary, then validate the relevant CLI or app surface.
+When changing a field:
 
-Unreleased development fields are not compatibility contracts. Adjust or remove them directly instead of accumulating migration branches. Released fields and documented external formats require an explicit migration or compatibility decision.
+1. Identify the released files and supported external formats that carry it: settings envelope, section snapshot, archive, cloud replica, CLI JSON, or plugin payload. Change an unreleased representation directly.
+2. Define the owner and semantics for missing, malformed, and older values. Update the model, normalization, owning store and affected consumers together. For appearance settings, fixed light, fixed dark, and system mode use the same per-scheme set of application and terminal theme choices.
+3. Decide explicitly whether it belongs in [portable settings sections](../../crates/oxideterm-settings/src/oxide_snapshot.rs). For example, a shell ID can travel but its executable override belongs to this device. Quick Command collection icons and colors belong to the portable collection. The command bar's selected collection is stored as [`quick_bar_category`](../../crates/oxideterm-settings/src/model/terminal.rs), separately from filtering in the Quick Commands management view.
+4. Use a synthetic temporary profile. Check the current format, any released input shape being migrated, and the relevant invalid input. Reload through the owning store and assert the effective value or the original bytes preserved after refusal. Exercise CLI or GPUI assembly when the change alters what those consumers do.
 
-## Cloud Sync, Backups, And `.oxide`
+If a change seems to disappear, establish the active directory and profile first, then check write refusal and section membership. A browser preference, a desktop default, and a value omitted from portable sections have different fixes.
 
-Cloud sync and backup recovery can apply data created on another machine or another product version. Before changing these paths, identify:
+## Distinguish snapshots, archives, backups, and sync
 
-- what is included by default and what needs an explicit opt-in;
-- whether a conflict is previewed before applying;
-- which strategy is used for skip, rename, replace, or merge;
-- whether an operation can overwrite local data and therefore needs a backup or confirmation;
-- whether managed keys or portable secrets cross an encrypted boundary.
+| Format | What to preserve |
+| --- | --- |
+| Settings section JSON | Section selection, merge into current preferences, and redaction of device credential references. See [snapshot import/export](../../crates/oxideterm-settings/src/oxide_snapshot.rs). |
+| Encrypted `.oxide` archive | [Transfer](../../crates/oxideterm-connections/src/oxide_file/transfer) owns archive selection, preview, inclusion of managed keys or other credentials, and skip/rename/replace behavior. An import changes local domain records and does not adopt a remote writer identity. |
+| CLI backup | [CLI backup](../../crates/oxideterm-cli/src/backup.rs) owns its format and restore path; [the write guard](../../crates/oxideterm-cli/src/write_guard.rs) handles confirmation and pre-write backup for invasive commands. |
+| Cloud Sync v3 | [Causal merge](cloud-sync-v3.md) applies through domain stores and tracks an encrypted baseline and replica. It uses stable record identities, not timestamps or runtime pane presence. |
 
-Do not use cloud-sync timestamps or a visible terminal as a substitute for a durable record identity. Review the corresponding [cloud sync and backup guide](../user-guide/en/cloud-sync-and-backups.md) and [portable bundle guide](../user-guide/en/portable-oxide.md) when the change is user-visible.
+When changing a user workflow, also verify the affected [cloud sync and backups](../user-guide/en/cloud-sync-and-backups.md) or [portable bundle](../user-guide/en/portable-oxide.md) behavior.
 
-## Migration Validation
+## Include business data in Cloud Sync
 
-Use temporary settings paths and synthetic fixture data. Test at least the current format, an older valid shape when supported, and malformed input that must fail safely. Then run the relevant settings or cloud-sync checks and inspect the persisted result without exposing secret material.
+[ConfigurationView](../../crates/oxideterm-cloud-sync/src/sync_v3/mapping.rs) captures and reconstructs portable fields. Only `values` participate in sync; `originals` hold local reconstruction data. Extend an existing resource for fields that share its identity and lifecycle.
 
-Avoid destructive local experiments against a real profile. A migration test must prove its result through the owning store, not by mutating a user's settings file in place.
+1. Define the stable ID and merge unit. Connection display metadata and configuration already have separate groups; app settings merge by leaf. Strip device-local credential references, usage timestamps, and runtime IDs at the projection boundary.
+2. Update collection, reconstruction, [`SyncScope` and item filters](../../crates/oxideterm-cloud-sync/src/lib.rs), and `ConfigurationView::selected` together. Carry real dependencies such as a referenced Quick Command collection. An excluded record must not become a deletion.
+3. Keep credentials and terminal environment variables behind their existing, separate opt-ins. Update the owning secret adapter for new credential kinds, never a plain settings field or conflict label.
+4. Apply via the owning store and shared [coordinator](../../crates/oxideterm-cloud-sync/src/operation/synchronize.rs). If adding another write boundary, extend the [recovery journal](../../crates/oxideterm-cloud-sync/src/sync_v3/recovery.rs) with the corresponding checkpoint and rollback. Keep desktop, CLI, and Public MCP on the same coordinator.
+5. Change the scope controls, preview labels, and [all 11 locale catalogs](i18n-and-product-copy.md) for any new visible category.
 
-## Include Business Data In Cloud Sync
-
-The v3 coordinator uses domain stores as the owners of effective local values. [ConfigurationView](../../crates/oxideterm-cloud-sync/src/sync_v3/mapping.rs) converts portable records into fields; [SyncReplica](../../crates/oxideterm-cloud-sync/src/sync_v3/replica.rs) tracks concurrent changes. See [cloud-sync-v3.md](cloud-sync-v3.md) for publication, application, and recovery contracts.
-
-For a new field on an existing record, first inspect how that record is already mapped. Add a resource kind only when the data has its own stable identity and lifecycle.
-
-1. Define a stable resource ID and the fields that should merge together. Display metadata and connection configuration already have separate groups; application settings merge by leaf. Keep local credential references, usage timestamps, and runtime identities out of portable values.
-2. Extend collection and reconstruction in `ConfigurationView`. Its `originals` retain local-only reconstruction fields; only `values` enter synchronization. A reconstructed record must pass through its domain store's validation and write API.
-3. Define selection in `SyncScope`, `ConfigurationView::selected`, and the applicable item filter. Include real dependencies, such as a referenced credential or command category, within the user's selected scope. Excluding a resource must not manufacture a remote deletion.
-4. Keep sensitive material behind the existing sensitive-sync selection and secret-provider paths. Local terminal environment variables have their own opt-in. Extend the corresponding credential mapping when needed; a raw value must not become ordinary settings metadata or a conflict label.
-5. Add reconstruction/application through the shared [synchronization coordinator](../../crates/oxideterm-cloud-sync/src/operation/synchronize.rs), and add the owning store's checkpoint and recovery behavior to [RecoveryJournal](../../crates/oxideterm-cloud-sync/src/sync_v3/recovery.rs) if this introduces another write boundary.
-6. Update the existing scope controls, preview labels, and all locale catalogs for any new visible category. Desktop, CLI, and MCP should continue to invoke the same coordinator rather than maintaining separate merge implementations.
-
-### Preserve Prepare, Apply, And Publish
-
-`prepare_sync` collects local data and discovers remote publications. `PreparedSync::apply` re-reads live stores after network work so intervening local edits remain concurrent with downloaded changes. It calculates desired values using the effective local baseline, retaining unresolved local conflicts. Applying a preview must not blindly overwrite stores from the earlier preparation snapshot.
-
-Before the first cross-store mutation, the coordinator writes an encrypted recovery journal. New credential slots are recorded before creation; old slots are cleaned up after commit. The journal covers the domain data and local replica so an interrupted apply can be recovered before those stores accept further changes.
-
-`AppliedSync::publish` publishes immutable encrypted snapshots. [ReplicaStore](../../crates/oxideterm-cloud-sync/src/sync_v3/storage.rs) retains pending publication bytes and sequence identity for retries. Adding a business field normally uses this existing publication path; it does not require a new per-backend write protocol.
-
-### Verify A New Mapping
-
-Extend the existing [mapping and replica tests](../../crates/oxideterm-cloud-sync/src/sync_v3/tests.rs) and the coordinator tests alongside `operation/synchronize.rs`. Verify explicit expected values for:
-
-- independent changes on two replicas and competing changes to the same field;
-- retained local values for unresolved conflicts and the chosen value after resolution;
-- edits made while remote preparation is in progress;
-- excluded categories and local-only fields remaining unchanged;
-- an interrupted domain write recovering its prior or committed state;
-- credential inclusion and clearing, when the new mapping handles secrets.
-
-Run the owning domain tests and `cargo test -p oxideterm-cloud-sync`; check the app and CLI when their integration changes. Archive import/export remains a separate contract: `.oxide` archive strategies such as skip or rename must not be applied as alternative algorithms for v3 cloud synchronization.
+Extend the [mapping and replica tests](../../crates/oxideterm-cloud-sync/src/sync_v3/tests.rs) for the changed behavior. Assert expected values for independent edits and competing changes, including the local value before resolution and the chosen value after. Where selection, live apply, or recovery changes, exercise one excluded record, an edit while preparing, or an interrupted store write as appropriate. Use the [focused verification route](verification.md) for the affected owner.

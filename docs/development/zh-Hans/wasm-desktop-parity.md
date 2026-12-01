@@ -1,22 +1,29 @@
 # WASM 工作台与桌面端逐项差异审计
 
-**2026-11-27 · 基准：[main@4b7ada080](https://github.com/AnalyseDeCircuit/oxideterm/tree/4b7ada080fd8ba54ee00e8b549a70514e35eb240)。** 按源码对照桌面 GPUI、浏览器 Demo、浏览器 WSS 网关三条路径，包括已合并的动态发现 #872。本文是差异清单，不是已经修复的功能清单。外观结论指代码明确规定的布局、字体、内容、状态和绘制分支，不把没有截图测量的像素偏差写成事实。
+[English](../wasm-desktop-parity.md)
 
-**已完成的改动以 ☑ 标记。** BLE 输入不再改投网关，SFTP 按端点建页；云同步预览和知识库索引不再显示虚假的成功结果。
+原审计基准：[main@4b7ada080，2026-11-27](https://github.com/AnalyseDeCircuit/oxideterm/tree/4b7ada080fd8ba54ee00e8b549a70514e35eb240)。当前入口按 `4130c6e88` 的源码校订；文中明确标记的 Chrome 实测保留原观察，未重新测量布局或浏览器行为。
 
-### 怎么读
+## 先确认宿主能力
 
-☑ 已按该条的处理范围修复；☐ 待处理或仅完成一部分。勾选 Web Demo 的行为不代表网关已有对应服务。
+| 要排查的动作 | 从哪里开始 |
+| --- | --- |
+| 标签、菜单、分屏、重命名 | [共享标签栏](../../../crates/oxideterm-gpui-shell/src/tabs/strip.rs) → [Web 工作区分派](../../../crates/oxideterm-gpui-web/src/host.rs) → [当前标签菜单](../../../crates/oxideterm-gpui-web/src/host/tab_menu.rs)。当前重命名入口是标签菜单。 |
+| Demo 终端、WSS 或 BLE 的输入去向 | [Web 终端会话](../../../crates/oxideterm-gpui-web/src/terminal.rs)；WSS 的请求与事件以[网关消息枚举](../../../crates/oxideterm-gpui-web/src/transport.rs)为准。 |
+| SFTP、文件管理和 IDE 是否真的能读写 | [Web 文件入口](../../../crates/oxideterm-gpui-web/src/files.rs)与 [IDE 项目路由](../../../crates/oxideterm-gpui-web/src/files/projects.rs)。Demo 有模拟节点；支持目录选择的浏览器可在两种模式访问授权目录；WSS 没有远端文件读写服务。 |
+| 桌面宿主才有的能力 | [远程桌面](remote-desktop.md)、[主机工具](host-tools.md)和 [AI / Public MCP](ai-agents.md)分别说明帧、主机命令、插件进程和授权服务的实际所有者。 |
+
+以下保留差异编号方便引用。☑ 已按该条的处理范围修复；☐ 待处理或仅完成一部分。Demo 的勾选不代表 WSS 提供同一服务。
 
 - **对齐**：浏览器具备实现条件，应与桌面使用同一视图或同一交互合同。
 - **接服务**：界面可以共享，数据、授权或副作用需要网关、浏览器 API 或持久化适配。没有相应能力时不展示执行入口。
 - **演示**：只改变本页示例数据。允许在明确标记的 Demo 中展示；不能报成真实远端成功。
 - **原生隐藏**：只有桌面宿主才能兑现的原操作。仅隐藏该操作，不连带隐藏整页。详见末节。
-- 页级入口见[工作区标签枚举](../../crates/oxideterm-workspace/src/lib.rs)、[桌面内容路由](../../crates/oxideterm-gpui-app/src/workspace/tabs/detach.rs)、[Web 工作台](../../crates/oxideterm-gpui-web/src/host.rs)。[附录](wasm-desktop-parity-inventory.zh-Hans.md)按源码枚举列出标签、设置分区和快捷键入口，防止只审到默认首屏。
+- 页级入口见[工作区标签枚举](../../../crates/oxideterm-workspace/src/lib.rs)、[桌面内容路由](../../../crates/oxideterm-gpui-app/src/workspace/tabs/detach.rs)、[Web 工作台](../../../crates/oxideterm-gpui-web/src/host.rs)。[附录](wasm-desktop-parity-inventory.md)按源码枚举列出标签、设置分区和快捷键入口，防止只审到默认首屏。
 
 ## 1. 工作台、欢迎页与窗口外观
 
-对照：[桌面标题栏](../../crates/oxideterm-gpui-app/src/workspace/sidebar/titlebar.rs)、[桌面欢迎页](../../crates/oxideterm-gpui-app/src/workspace/tabs/render.rs)、[桌面最近连接](../../crates/oxideterm-gpui-app/src/workspace/tabs/helpers.rs)、[Web 外壳与欢迎页](../../crates/oxideterm-gpui-web/src/host/chrome.rs)、[Web 启动](../../crates/oxideterm-gpui-web/src/boot.rs)。
+对照：[桌面标题栏](../../../crates/oxideterm-gpui-app/src/workspace/sidebar/titlebar.rs)、[桌面欢迎页](../../../crates/oxideterm-gpui-app/src/workspace/tabs/render.rs)、[桌面最近连接](../../../crates/oxideterm-gpui-app/src/workspace/tabs/helpers.rs)、[Web 外壳与欢迎页](../../../crates/oxideterm-gpui-web/src/host/chrome.rs)、[Web 启动](../../../crates/oxideterm-gpui-web/src/boot.rs)。
 
 | 编号 | 用户可见的差异 | 处理 |
 |---|---|---|
@@ -28,7 +35,7 @@
 | ☑ W05b | 「外观 → 背景」可批量添加 PNG、JPEG、GIF 和 WebP。图库按站点保存；两个同名文件可以分别选用和移除，刷新后恢复所选素材。 | Chrome 实测 GIF 和动态 WebP 均会换帧；取消选择或一批中包含坏图时，原图库和选择不变。移除当前图恢复纯色，清空只移除自选素材。 |
 | ☐ W05c | 视频、动态特效，以及图片填充方式、对齐、模糊、视差和播放上限尚未接入。 | 浏览器现在居中裁切图片。GIF 和动态 WebP 导入需要浏览器可读取帧数；超出大小限制时提示，不导入。 |
 | ☑ W06 | 工作台和多个面板固定使用 IBM Plex Sans；终端忽略字体栈、CJK 回退、字重和连字。 | 工作台、标签、文件页、工具和助手现在读取 UI 字体；浏览器终端与预览复用桌面字体解析及度量。浏览器未加载的字体回退到随应用提供的字体。 |
-| ☑ W07a | 标题栏复用桌面的标签范围选择器。可按全局页面、本地终端（Demo）或连接筛选；空范围有「显示全部」，不关闭或隐藏左栏里的会话。 | Chrome 实测从 0/1 的空范围新建终端，打开设置后自动切到全局范围；搜索节点并打开它的 IDE 后显示 2/4。 |
+| ☑ W07a | 标题栏复用桌面的标签范围选择器。可按全局页面、本地终端（Demo）、连接或独立文件传输端点筛选；双端标签属于两个端点；空范围有「显示全部」，不关闭或隐藏左栏里的会话。 | Chrome 实测从 0/1 的空范围新建终端，打开设置后自动切到全局范围；搜索节点并打开它的 IDE 后显示 2/4。 |
 | ☐ W07b | 网关标题栏保留主机／连接状态，尚无后台任务入口。 | 桌面汇总传输管理器中待处理、进行中和暂停的传输，以及正在重连的节点。Web SFTP 队列目前由各文件页持有；网关也未提供逐节点重连事件。 |
 | ☑ W08 | 刷新曾以浏览器语言和默认设置重建工作台。 | 现在从当前站点恢复语言、应用/终端主题及自定义配色、图标、密度、字体、禅模式和侧栏尺寸。存储不可用时仍可使用本页；不保存 AI 配置、凭据、会话内容或背景文件路径。 |
 | ☑ W09 | 应用图标在浏览器中的对应物是标签图标。 | 切换图标后同步 favicon，刷新时从站点偏好恢复；不更改 Dock 或系统图标。 |
@@ -41,12 +48,12 @@
 
 ## 2. 标签、分屏、面板和键盘
 
-对照：[共享标签事件](../../crates/oxideterm-gpui-shell/src/tabs/strip.rs)、[共享标签菜单](../../crates/oxideterm-gpui-shell/src/tabs/menu.rs)、[共享窗格事件](../../crates/oxideterm-gpui-shell/src/panes.rs)、[桌面导航](../../crates/oxideterm-gpui-app/src/workspace/tabs/navigation.rs)、[Web 的 tab_request、pane_request、key](../../crates/oxideterm-gpui-web/src/host.rs)、[两侧栏](../../crates/oxideterm-gpui-web/src/host/sidebar.rs)。
+对照：[共享标签事件](../../../crates/oxideterm-gpui-shell/src/tabs/strip.rs)、[共享标签菜单](../../../crates/oxideterm-gpui-shell/src/tabs/menu.rs)、[共享窗格事件](../../../crates/oxideterm-gpui-shell/src/panes.rs)、[桌面导航](../../../crates/oxideterm-gpui-app/src/workspace/tabs/navigation.rs)、[Web 的 tab_request、pane_request、key](../../../crates/oxideterm-gpui-web/src/host.rs)、[两侧栏](../../../crates/oxideterm-gpui-web/src/host/sidebar.rs)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
-| ☑ T01 | 双击终端标签曾只切换焦点。 | 现在进入重命名，初始选中原名；Enter 提交、Esc 取消，关闭后焦点回到活动窗格。改名不重建终端。 |
-| ☑ T02 | 桌面与网页使用[同一个标签右键菜单](../../crates/oxideterm-gpui-shell/src/tabs/menu.rs)：共用菜单顺序、合并目标子菜单、方向键、Enter 和 Esc。宿主只提供可用动作与执行方式。 | 桌面交互测试和 Chrome 均通过右键重命名合并后的工作区；单个窗格保留原名。「拆成独立桌面窗口」仅桌面提供。 |
+| ☑ T01 | 基准曾记录双击终端标签可重命名。 | 共享标签栏和 Web 分派已移除双击动作。目前从标签菜单重命名：初始选中原名，Enter 提交、Esc 取消；改名不重建终端。 |
+| ☑ T02 | 桌面与网页使用[同一个标签右键菜单](../../../crates/oxideterm-gpui-shell/src/tabs/menu.rs)：共用菜单顺序、合并目标子菜单、方向键、Enter 和 Esc。宿主只提供可用动作与执行方式。 | 桌面交互测试和 Chrome 均通过右键重命名合并后的工作区；单个窗格保留原名。「拆成独立桌面窗口」仅桌面提供。 |
 | ☑ T03 | 关闭按钮过去忽略 select_first；批量关闭也直接移除标签。 | 关闭按钮、快捷键和命令面板现在保留原目标，遵从 SSH 关闭确认设置，取消不关闭；知识库编辑器复用桌面的未保存内容保护。关窗格只释放该会话。 |
 | ☐ T04 | ☑ 未接受声明时，引导标签不可关闭，其他标签不能切换；引导不能拖入窗格。铃声、未读和关闭动画使用真实标签身份。 | 网关未提供节点重连进度，标签不画虚构的重连状态。 |
 | ☑ T05 | 原先只能在标签栏内重排。 | 拖过目标标签可切换到该页，拖入目标窗格边缘时预览分屏；松手按实际落点合并。拖出为系统窗口仍隐藏。 |
@@ -66,7 +73,7 @@
 
 ## 3. 网关、连接库、会话树与协议
 
-对照：[协议消息](../../crates/oxideterm-gpui-web/src/transport.rs)、[Web 表单提交](../../crates/oxideterm-gpui-web/src/connections.rs)、[可移植连接草稿](../../crates/oxideterm-gpui-connections/src/views/portable_form/draft.rs)、[目录事件](../../crates/oxideterm-gpui-connections/src/session_manager/portable_catalog.rs)、[桌面会话树](../../crates/oxideterm-gpui-app/src/workspace/sidebar/sessions.rs)、[Web Bluetooth](../../crates/oxideterm-gpui-web/src/ble.rs)、[BLE 会话登记、断开与输入分派](../../crates/oxideterm-gpui-web/src/terminal.rs)。
+对照：[协议消息](../../../crates/oxideterm-gpui-web/src/transport.rs)、[Web 表单提交](../../../crates/oxideterm-gpui-web/src/connections.rs)、[可移植连接草稿](../../../crates/oxideterm-gpui-connections/src/views/portable_form/draft.rs)、[目录事件](../../../crates/oxideterm-gpui-connections/src/session_manager/portable_catalog.rs)、[桌面会话树](../../../crates/oxideterm-gpui-app/src/workspace/sidebar/sessions.rs)、[Web Bluetooth](../../../crates/oxideterm-gpui-web/src/ble.rs)、[BLE 会话登记、断开与输入分派](../../../crates/oxideterm-gpui-web/src/terminal.rs)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
@@ -74,20 +81,20 @@
 | ☐ C02 | ☑ 打开终端时，套接字连通不再点亮目标节点。首次收到该会话的输出后才显示已连接；拒绝打开会在原窗格提示，并停止向它发送输入或尺寸变化。 | 无输出的终端仍可先输入。Open 只有请求、节点和会话标识，完整配置、认证挑战和静默会话的就绪回执仍需网关。 |
 | ☑ C03 | Demo SSH 与独立 SFTP 在编辑和保存时保留所支持的配置；复制 SSH 配置也保留这些字段：端点、分组、标签、备注、图标和配色。SSH 的「连接时打开 SFTP」会创建终端，并按 SFTP 打开偏好展示该节点的侧栏、标签或选择框。 | 表单说明使用模拟主机，不索要凭据；不提供无法执行的跳板、代理、算法及启动命令。真实 SSH 认证仍需网关（C02）。 |
 | ☑ C04 | 基准版提交独立 SFTP 时只取主端点。 | 第二批已改：在 Demo 保存、编辑和连接时保留两端的主机、端口、用户与初始路径；双远端左边是主端，右边是第二端。 |
-| ☑ C05 | 连接表单只列出当前宿主能打开的协议。Demo 有模拟 SSH、独立 SFTP；浏览器提供 Web Bluetooth 时可选 BLE。WSS 不提供 SSH 配置表单。 | 协议切换、直接打开及提交使用同一能力判断。FTP、Telnet、RDP/VNC 等仍需网关服务。 |
+| ☑ C05 | 连接表单只列出当前宿主能打开的协议。Demo 有模拟 SSH、独立 SFTP；浏览器提供 Web Bluetooth 时可选 BLE。WSS 不提供 SSH 配置表单。 | 协议切换、直接打开及提交使用同一能力判断。FTP、Telnet、RDP/VNC/SPICE 等没有对应的 Web 连接服务。 |
 | ☑ C06 | 浏览器连接表单不再显示测试连接、本机路径选择、协议插件或钥匙串密码读取按钮。 | 保留手动输入；浏览器不派发不可用的表单动作。桌面和受管宿主继续沿用自己的控件。 |
 | ☑ C07 | 在支持 Web Bluetooth 的安全页面上，点击扫描打开设备选择器。选中支持通知或写入的服务后才能新建配置，已保存的设备可不扫描就编辑配置。重新连接时须选回原设备。 | Chrome 用模拟 GATT 设备验证了从扫描到保存，以及刷新后保留服务、换行、回显与 MTU，未自动配对。取消、权限、服务读取失败和并发释放另有测试；未做实体设备联调。 |
 | ☐ C08 | ☑ Demo 目录可复制 SSH 配置、移动记录、重命名分组树；删除分组保留连接。☑ 欢迎页和目录都可从所选 OpenSSH 文件预览并导入主机，允许逐项或批量选择，不覆盖同名记录。 | 只读取单文件中的连接元数据，不读取密钥、展开 Include 或执行命令。多客户端格式与按模板批量添加待接入。无探测服务不显示测试连接。 |
 | ☑ C09 | 基准版从会话树或连接目录打开 SFTP 时丢失目标节点。 | 第二批已改：这些入口传入所点节点的 ID，不跟随当前终端焦点。 |
 | ☐ C10 | #872 已把动态发现接入桌面设置、树和命令面板。Web 的 portable 设置显式排除 Discovery；目录事件虽有刷新/编辑发现源，Web handler 未接。 | 可通过网关只读列举或授权打开；不在网页启动桌面的 Process 插件。 |
 | ☐ C11 | Web 终端结束时发送 Unsubscribe；关闭消费会话不同于断开共享节点。 | 「关闭终端」现在按目标节点确认并仅关闭该节点的会话，包括混合窗格。真实节点断开、重连、跳板父连接和独立 SFTP 的生命周期仍需网关支持。 |
-| ☐ C12 | ☑ 保存的 SSH、独立 SFTP、BLE 配置和空分组在刷新后保留。Demo 和网关模式的目录分开；保存 BLE 设备标识不会恢复蓝牙授权或自动连接。目录不存密码、私钥或终端内容。 | Chrome 实测刷新后双端 SFTP 仍按各自的用户、端口和初始路径打开；删除的示例连接不会重新出现。两页可分别修改不同连接；同一连接发生冲突时提示并保留先保存的版本。桌面还会[恢复断开的节点树](../../crates/oxideterm-gpui-app/src/workspace/root/helpers.rs)，清除旧运行时标识；Web 尚无这份记录。 |
+| ☐ C12 | ☑ 保存的 SSH、独立 SFTP、BLE 配置和空分组在刷新后保留。Demo 和网关模式的目录分开；保存 BLE 设备标识不会恢复蓝牙授权或自动连接。目录不存密码、私钥或终端内容。 | Chrome 实测刷新后双端 SFTP 仍按各自的用户、端口和初始路径打开；删除的示例连接不会重新出现。两页可分别修改不同连接；同一连接发生冲突时提示并保留先保存的版本。桌面还会[恢复断开的节点树](../../../crates/oxideterm-gpui-app/src/workspace/root/helpers.rs)，清除旧运行时标识；Web 尚无这份记录。 |
 | ☑ C13 | 基准版按当前有无 GATT 链路决定输入目标，BLE 配对中或设备断开后可能把按键发到已连接的 WSS。 | 第一批已改：输入按会话的传输类型分派。没有设备链路时不发送；网关输出也不会写入 BLE 窗格。 |
 | ☑ C14 | 基准版从 BLE 窗格分屏会进入通用 Open 路径；网关模式保存 BLE 配置又会打开被常规入口禁用的会话管理器。 | 第一批已改：BLE 不提供分屏；网关模式单独保存设备后留在当前页，Demo 保留返回目录。 |
 
 ## 4. 终端、命令发送、任务反馈
 
-对照：[Web 终端](../../crates/oxideterm-gpui-web/src/terminal.rs)、[Demo shell](../../crates/oxideterm-gpui-web/src/demo.rs)、[Web 工具动作](../../crates/oxideterm-gpui-web/src/tools.rs)、[桌面终端窗格](../../crates/oxideterm-gpui-terminal/src/app.rs)、[共享命令发送器](../../crates/oxideterm-gpui-command-sender/src/lib.rs)。
+对照：[Web 终端](../../../crates/oxideterm-gpui-web/src/terminal.rs)、[Demo shell](../../../crates/oxideterm-gpui-web/src/demo.rs)、[Web 工具动作](../../../crates/oxideterm-gpui-web/src/tools.rs)、[桌面终端窗格](../../../crates/oxideterm-gpui-terminal/src/app.rs)、[共享命令发送器](../../../crates/oxideterm-gpui-command-sender/src/lib.rs)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
@@ -104,7 +111,7 @@
 
 ## 5. 文件管理、SFTP、IDE
 
-对照：[页面构造](../../crates/oxideterm-gpui-web/src/files.rs)、[示例文件桥](../../crates/oxideterm-gpui-web/src/files/memory.rs)、[授权本机目录](../../crates/oxideterm-gpui-web/src/files/device.rs)、[SFTP 宿主](../../crates/oxideterm-gpui-web/src/files/sftp.rs)、[IDE 文件桥](../../crates/oxideterm-gpui-web/src/files/ide.rs)、[桌面 SFTP](../../crates/oxideterm-gpui-app/src/workspace/sftp)、[桌面 IDE](../../crates/oxideterm-gpui-app/src/workspace/ide.rs)。
+对照：[页面构造](../../../crates/oxideterm-gpui-web/src/files.rs)、[示例文件桥](../../../crates/oxideterm-gpui-web/src/files/memory.rs)、[授权本机目录](../../../crates/oxideterm-gpui-web/src/files/device.rs)、[SFTP 宿主](../../../crates/oxideterm-gpui-web/src/files/sftp.rs)、[IDE 文件桥](../../../crates/oxideterm-gpui-web/src/files/ide.rs)、[桌面 SFTP](../../../crates/oxideterm-gpui-app/src/workspace/sftp)、[桌面 IDE](../../../crates/oxideterm-gpui-app/src/workspace/ide.rs)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
@@ -124,9 +131,11 @@
 | ☑ F14 | 基准版项目搜索忽略文件过滤器、拒绝正则请求；点击结果也会跳到文档第一次匹配。 | 两端的项目搜索框都提交字面量，文档查找另有正则开关。内存文件桥现支持正则、大小写、包含和排除规则，跳过隐藏／二进制文件；打开结果按实际行与 UTF-8 字节列选中对应匹配。 |
 | ☑ F15 | 基准版按标签种类复用 SFTP 页面。 | 第二批已改：同目标再次打开会选中原标签，不同目标各自保留路径、选择和传输记录。IDE 的项目路由另见 F12。 |
 
+有项目内容的 IDE 复用[按文件名快速打开](../../../crates/oxideterm-gpui-ide/src/surface/quick_open.rs)（默认 Ctrl/Cmd+P）；Demo 节点目录和浏览器授权本机目录分别走自己的文件接口。桌面远端项目的[单文件上传和下载](../../../crates/oxideterm-gpui-ide/src/surface/transfer.rs)使用原生选择器和当前远端后端，不等于浏览器已拥有这条传输路径。
+
 ## 6. 运行时、转发、主机工具、图形桌面
 
-对照：[Web 运行时](../../crates/oxideterm-gpui-web/src/pages.rs)、[Web 转发](../../crates/oxideterm-gpui-web/src/tools.rs)、[监控数据源](../../crates/oxideterm-gpui-web/src/tools/monitor.rs)、[桌面节点拓扑](../../crates/oxideterm-gpui-app/src/workspace/connection_monitor/topology.rs)、[远程桌面交互](../../crates/oxideterm-gpui-remote-desktop/src/session)。
+对照：[Web 运行时](../../../crates/oxideterm-gpui-web/src/pages.rs)、[Web 转发](../../../crates/oxideterm-gpui-web/src/tools.rs)、[监控数据源](../../../crates/oxideterm-gpui-web/src/tools/monitor.rs)、[桌面节点拓扑](../../../crates/oxideterm-gpui-app/src/workspace/connection_monitor/topology.rs)、[远程桌面交互](../../../crates/oxideterm-gpui-remote-desktop/src/session)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
@@ -137,12 +146,12 @@
 | ☑ R05 | Web 新建和编辑转发规则的地址、端口使用真正的单行输入框，支持光标定位、选中替换及输入法组合。Enter 提交本规则，Escape 取消，不经工作台拼接字符。 | 窗口交互测试在编辑框内仅替换所选两位端口数，并检查实际提交的值。 |
 | ☐ R06 | 右栏有监控、进程、GPU、Docker、容器、服务、日志、端口、tmux、文件系统、计划任务、软件包和 Redis 的工具入口；数据来自 Demo provider 的捕获输出/指标。 | 按工具分别声明 read/control 权限；不要把示例列表当实时系统状态。 |
 | ☑ R07 | 右侧栏按服务显示：Demo 有助手和示例主机工具；WSS 只显示浏览器助手，不显示监控按钮、溢出菜单或示例指标。两种模式都能从右栏或命令面板打开助手。 | Chrome 在网关断开时配置本机模拟模型服务，服务收到完整的中文多行消息，回复显示在原会话。远端主机工具仍需网关提供数据（R06）。 |
-| ☐ R08 | 桌面 RemoteDesktop 有会话状态、帧、输入、剪贴板、证书和重连；Web 没有对应的页面和帧/输入消息。 | 浏览器可显示远端桌面流；接服务之前隐藏“连接”。不尝试在浏览器直接启动桌面 helper。 |
+| ☐ R08 | 桌面通过已安装的 RDP/VNC/SPICE helper 提供会话和画面；输入、剪贴板、证书、音频等按协议及会话能力开放。 | Web 没有远程桌面内容路由，也没有帧、输入或音频消息；不在浏览器启动原生 helper。 |
 | ☐ R09 | Graphics 是桌面内容路由，不在 Web 页路由中。 | 可展示的图形资源另接内容提供方；不把图形标签缺失误判为整个 Web 终端画布缺失。 |
 
 ## 7. 插件、云同步、通知与引导
 
-对照：[Web 页面及 PagesState](../../crates/oxideterm-gpui-web/src/pages.rs)、[桌面插件管理](../../crates/oxideterm-gpui-app/src/workspace/plugin_manager.rs)、[桌面云同步](../../crates/oxideterm-gpui-app/src/workspace/cloud_sync/surface.rs)、[通知中心](../../crates/oxideterm-gpui-app/src/workspace/notification_center.rs)、[Web 引导](../../crates/oxideterm-gpui-web/src/tools.rs)。
+对照：[Web 页面及 PagesState](../../../crates/oxideterm-gpui-web/src/pages.rs)、[桌面插件管理](../../../crates/oxideterm-gpui-app/src/workspace/plugin_manager.rs)、[桌面云同步](../../../crates/oxideterm-gpui-app/src/workspace/cloud_sync/surface.rs)、[通知中心](../../../crates/oxideterm-gpui-app/src/workspace/notification_center.rs)、[Web 引导](../../../crates/oxideterm-gpui-web/src/tools.rs)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
@@ -158,7 +167,7 @@
 
 ## 8. AI 与知识库
 
-对照：[Web AI 视图与请求](../../crates/oxideterm-gpui-web/src/ai.rs)、[Web 历史](../../crates/oxideterm-gpui-web/src/ai/history.rs)、[Web 可选服务](../../crates/oxideterm-gpui-web/src/ai/services.rs)、[Web 知识库](../../crates/oxideterm-gpui-web/src/knowledge.rs)、[桌面 AI 工作区](../../crates/oxideterm-gpui-app/src/workspace/sidebar/ai)、[桌面知识库宿主](../../crates/oxideterm-gpui-app/src/workspace/knowledge.rs)。
+对照：[Web AI 视图与请求](../../../crates/oxideterm-gpui-web/src/ai.rs)、[Web 历史](../../../crates/oxideterm-gpui-web/src/ai/history.rs)、[Web 可选服务](../../../crates/oxideterm-gpui-web/src/ai/services.rs)、[Web 知识库](../../../crates/oxideterm-gpui-web/src/knowledge.rs)、[桌面 AI 工作区](../../../crates/oxideterm-gpui-app/src/workspace/sidebar/ai)、[桌面知识库宿主](../../../crates/oxideterm-gpui-app/src/workspace/knowledge.rs)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
@@ -175,7 +184,7 @@
 
 ## 9. 设置：能看到的卡片，和真正生效的设置
 
-对照：[桌面设置](../../crates/oxideterm-gpui-app/src/workspace/settings)、[共用导航](../../crates/oxideterm-settings-model/src/navigation.rs)、[Web 分区筛选](../../crates/oxideterm-gpui-settings-view/src/surface/portable.rs)、[卡片及操作](../../crates/oxideterm-gpui-settings-view/src/surface/portable/pages.rs)、[宿主回调](../../crates/oxideterm-gpui-settings-view/src/surface/portable/host.rs)。[附录](wasm-desktop-parity-inventory.zh-Hans.md)分别列出每个分区，不把“能导航到”当作“已生效”。
+对照：[桌面设置](../../../crates/oxideterm-gpui-app/src/workspace/settings)、[共用导航](../../../crates/oxideterm-settings-model/src/navigation.rs)、[Web 分区筛选](../../../crates/oxideterm-gpui-settings-view/src/surface/portable.rs)、[卡片及操作](../../../crates/oxideterm-gpui-settings-view/src/surface/portable/pages.rs)、[宿主回调](../../../crates/oxideterm-gpui-settings-view/src/surface/portable/host.rs)。[附录](wasm-desktop-parity-inventory.md)分别列出每个分区，不把“能导航到”当作“已生效”。
 
 | 编号 | 用户可见的差异 | 处理 |
 |---|---|---|
@@ -183,14 +192,14 @@
 | ☑ S02 | 浏览器曾显示便携安装状态、提权凭据、本地 shell 目录和 profile。 | 浏览器设置不再提供这些本机操作；同样隐藏系统 URI 处理和驻留托盘。桌面设置保留。 |
 | ☐ S03 | ☑ 浏览器不再显示无数据源的已知主机列表，或让用户编辑不会被 WebSocket/fetch 使用的代理。 | 网关若开放远端信任记录、代理策略和探测，需要标明网关身份并接入服务。 |
 | ☐ S04 | ☑ 浏览器保留在线模型供应商配置，隐藏没有执行器的本机代理、技能、工具和 MCP 服务管理项。 | 已授权远端工具的接入仍需独立服务。 |
-| ☑ S05 | 快捷键设置只列出当前宿主能执行的动作；终端和编辑器使用实际绑定，录制、解绑与重置仍可用。未实现的带内传输、XMODEM 和会话日志设置不再显示。 | Chrome 验证：编辑器「全选」改为 F8 后，能在发送草稿中选中并替换全文。Demo 保留文件快捷键，网关不显示没有处理程序的文件和远程桌面快捷键。 |
+| ☑ S05 | 快捷键设置只列出当前宿主能执行的动作；终端和编辑器使用实际绑定，录制、解绑与重置仍可用。未实现的带内传输、XMODEM 和会话日志设置不再显示。 | Chrome 验证：编辑器「全选」改为 F8 后，能在发送草稿中选中并替换全文。Demo 保留文件快捷键，网关不显示远端 SFTP 与远程桌面快捷键；支持授权目录时仍保留本机文件管理和预览。 |
 | ☑ S06 | 帮助页显示 OxideTerm Web 的版本和技术栈，保留资源链接与许可文档。「导出报告」下载当前浏览器工作区的 JSON，不显示桌面更新通道、日志目录或无效的调试开关。 | Chrome 实测：Demo 报告记录 1 个已连接终端；断开的网关报告为 0，且不含网关地址。 |
 
 ## 10. 先改什么，怎样算对齐
 
 1. **先拦错目标和假成功。** BLE 和 SFTP 见 C04、C09、C13–C14、F07、F15。云同步在真实服务就绪前只提供配置预览（P04–P05），知识库的嵌入状态按实际数据呈现（A09）。
 2. **先对齐每天用的壳，再接新服务。** 按 W02、T01–T09、T15–T16 把最近连接、标签重命名/右键/关闭、两个方向的分屏、键盘和输入法对齐。验收用同一组保存连接、同一套标签和同一焦点状态，分别从鼠标、快捷键、命令面板进入；结果应是同一对象和同一操作。欢迎页再按相同的侧栏、主题和背景状态对齐颜色及折行。
-3. **后续按工作流接网关。** 先做到“选连接 → 打开终端 → 打开该节点 SFTP → 编辑、保存 → 关终端后 SFTP 仍可用”，再补 RDP/VNC、监控、同步等独立服务。只有收到相应服务的成功结果，才更新远端状态；Demo 的内存操作仍可作为演示。
+3. **验证服务时走完整工作流。** 以远端文件为例，验收顺序是“选连接 → 打开终端 → 打开同一节点的 SFTP → 编辑并读回保存结果 → 关终端后仍能用 SFTP”。WSS 目前无法完成此流程；不要用 Demo 的内存操作替代网关验收。远程桌面、监控、同步也各自以对应服务的结果为准。
 
 ## 11. 只在浏览器隐藏的原生操作
 
@@ -203,7 +212,7 @@
 | 直接启动访问者本机 PTY、枚举系统 shell、加载本地 profile、安装 CLI、注册系统 URI 处理器 | 网关终端、应用内打开连接 URI、复制命令；网关的 “local” 不是访问者的本机 | C02、E01、S02 |
 | 任意枚举磁盘、打开 Finder/Explorer 定位、启动默认外部程序、后台写指定绝对路径 | 用户选取文件/目录、上传、下载、授权范围内的编辑和浏览器预览 | F02、F05、E08 |
 | 直接读写 OS 钥匙串/钥匙代理、系统提权、本机锁屏或调用桌面解锁流程 | SSH 认证、主机指纹确认、网关的授权会话；网页自身的锁定要另定义 | C03、C12、S02–S03 |
-| 在访问者本机启动 MCP/ACP/IDE agent、原生插件进程、协议 helper，以及监听任意 TCP 端口 | 远端授权服务、浏览器可运行的插件、经网关的 RDP/VNC 和端口转发、受授权的浏览器设备 API | C07、C10、R04、R08、A06 |
+| 在访问者本机启动 MCP/ACP/IDE agent、原生插件进程、协议 helper，以及监听任意 TCP 端口 | 远端授权服务、浏览器可运行的插件、经网关的远程桌面和端口转发、受授权的浏览器设备 API | C07、C10、R04、R08、A06 |
 | 激活便携安装、迁移桌面应用数据目录、收集原生进程诊断包 | 明确范围的网页数据导出、清除或下载诊断 | S02、S06 |
 
 隐藏应同时作用于欢迎页、活动栏、右键菜单、工具栏、设置搜索、命令面板、快捷键及引导步骤。**权限尚未授予**与**平台没有该能力**要分开：例如支持 Web Bluetooth 的环境应给出“选择设备”，用户取消后仍能重试，而不是把 BLE 永久藏掉。

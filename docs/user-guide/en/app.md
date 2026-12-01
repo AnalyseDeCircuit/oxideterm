@@ -1,6 +1,6 @@
 # Application Guide
 
-This guide introduces the OxideTerm desktop app. Use it for day-to-day terminal, SSH, file, forwarding, Host Tools, graphics/VNC, AI, plugin, sync, and settings work. The `oxideterm` CLI is a separate companion for automation, diagnostics, CI, migration, and recovery.
+This guide introduces the OxideTerm desktop app. Use it for day-to-day terminal, SSH, file, forwarding, Host Tools, remote desktop, AI, plugin, sync, and settings work. The `oxideterm` CLI is a separate companion for automation, diagnostics, CI, migration, and recovery.
 
 ## First Run
 
@@ -22,18 +22,18 @@ The top bar selects the visible tab scope. The left activity bar opens connectio
 
 Primary areas:
 
-- Sessions: saved connections, active SSH nodes, and terminal sessions.
+- Sessions: saved connections, discovered hosts, active SSH nodes, and terminal sessions.
 - Connection pool: reusable connection/runtime state.
-- Connection monitor and Host Tools: health, reconnect status, processes, Docker, services, terminal multiplexers, packages, logs, ports, filesystems, and metrics.
+- Connection monitor and Host Tools: connection health, processes, containers, Redis, services, terminal multiplexers, packages, logs, ports, filesystems, and metrics.
 - Connection matrix: a broader connection overview.
 - File Manager: browse local files. Use SFTP to browse and preview remote files, upload or download them, or open them for editing.
-- Graphics/VNC: open a saved RDP/VNC profile, or open node-launched graphics when a connected SSH node provides it.
+- Remote desktop: open an RDP, VNC, or SPICE connection in its own viewer tab.
 - Plugins: install, enable, disable, and configure plugins.
 - Cloud sync: sync app state and inspect sync status.
 - Notifications: review app events and warnings.
 - Settings: configure app behavior.
 
-Tabs are the main work surface. A tab can hold a local terminal, SSH terminal, SFTP view, IDE workspace, graphics/VNC view, settings page, file manager, plugin manager, monitor, or other app surface.
+Tabs are the main work surface. A tab can hold a local terminal, SSH terminal, SFTP view, IDE workspace, remote desktop view, settings page, file manager, plugin manager, monitor, or other app surface.
 
 ## Tabs and Panes
 
@@ -51,7 +51,7 @@ Typical terminal workflow:
 
 Terminal-adjacent helpers stay tied to the active terminal pane:
 
-- Use the terminal context menu or command bar for copy, paste, search, command selection, and explicit transfer actions.
+- See [Terminal tools](workspace.md#working-in-a-terminal) for opening links, composing multiline commands, and uploading clipboard images over SFTP.
 - Configure terminal background images from Settings; the background is visual state, not terminal scrollback.
 - When an X/Y/ZMODEM prompt appears after a real transfer command such as `rz`, `sz`, `rx`, or `rb`, choose the local file or directory and watch progress from the visible prompt/notification.
 - Manage privilege credentials from Settings. Do not place sudo/su passwords in connection names, notes, quick commands, AI prompts, logs, or support bundles.
@@ -80,7 +80,7 @@ From the Sessions area, select a saved connection and open it. The app creates r
 
 If a host disconnects, use the connection pool or monitor to understand whether the runtime is reconnecting, stale, or unavailable. Reconnect from the app state instead of recreating the saved profile.
 
-Host Tools belong to the connected node. The local machine is also a Host Tools target: tools run the same generated commands locally, and sampling views use one-shot local captures. A graphics/VNC session may instead belong to a saved RDP/VNC profile; node-launched graphics use the SSH node as their runtime owner. Opening or closing these views should not rewrite saved profiles, and stale state should be refreshed through the owning profile or node.
+If your hosts come from a plugin-managed inventory, set up [Dynamic discovery](connections-and-forwards.md#dynamic-discovery). Open the host from its source group in the session tree or search for it in the Command Palette.
 
 ## SFTP and Remote Files
 
@@ -94,15 +94,13 @@ Open SFTP for the remote host to:
 
 File Transfer settings default to **Auto**: SFTP remains the browsing and preferred transfer protocol, while legacy SCP is used only when the connected POSIX host cannot open its SFTP subsystem. You can force SFTP or SCP for compatibility testing. SCP can pause and resume while its current channel is alive, but a retry after disconnect starts from the beginning because legacy SCP has no offset-resume protocol.
 
-For PDF, SQLite, or certificate previews, install and enable **PDF Preview**, **SQLite Preview**, or **Certificate Viewer** in **Plugin Manager → Marketplace**. The plugins run locally for both File Manager and SFTP previews; they are not installed on the SSH host. SQLite browsing is read-only, and certificate previews do not display private keys. File browsing and transfers remain available without these preview plugins.
+For PDF, SQLite, or certificate previews, install and enable **PDF Preview**, **SQLite Preview**, or **Certificate Viewer** in **Plugin Manager → Plugin Marketplace**. The plugins run locally for both File Manager and SFTP previews; they are not installed on the SSH host. SQLite browsing is read-only, and certificate previews do not display private keys. File browsing and transfers remain available without these preview plugins.
 
 Terminal-native modem transfers are separate from SFTP. Run the remote transfer program (such as `rz` for upload or `sz <file>` for download), then choose the local file or directory when OxideTerm detects the transfer. For serial devices that require manual negotiation, use **Binary transfer** in the serial control bar after starting the device's transfer program.
 
-Before overwriting important remote files, confirm the path and keep a backup. Remote file writes are real writes on the target system.
-
 ## IDE Workspace
 
-Use the IDE surface when you need a project-style remote file workflow. Open an IDE workspace for a connected node, choose a remote folder, and work with project files in tabs.
+Open an IDE workspace for a connected node and choose a remote folder. See [IDE workflows](workspace.md#work-with-project-files-in-the-ide) for converting a terminal, transferring an individual file, opening files by name, and editing with multiple cursors.
 
 Choose **SFTP** or **SSH** file access. SSH offers **Pure Shell commands** or an agent installed, updated, or reused on demand. Pure Shell access uses the selected environment's Linux utilities without installing an agent; agent access provides symbol services and directory watching when supported. Watching is unavailable for terminal-converted IDEs. From an idle terminal, **Convert to IDE** keeps the current user, container, and working directory. Terminal input pauses during conversion, and you can return to the original terminal.
 
@@ -124,99 +122,17 @@ Use auto-start only for forwards that should start whenever the owning connectio
 
 For forwarding without a terminal, use [Standalone SSH Tunnels](connections-and-forwards.md#standalone-ssh-tunnels). These profiles have their own application-startup policy and can be managed in Session Manager.
 
-## Host Tools and Graphics
+## Host Tools and Remote Desktop
 
-Use Host Tools from the connected-node context when you need a read-oriented view of processes, containers, services, terminal multiplexers, packages, logs, ports, filesystems, scheduled tasks, or host metrics. Actions that change host state should be reviewed in the app confirmation flow before execution.
+Open a tool from the right activity bar and select the local machine or a connected host in its panel. Use [Containers](workspace.md#manage-containers) to manage containers and images, or [Redis](workspace.md#browse-and-edit-redis-keys) to browse and edit keys. Other tools cover processes, services, terminal multiplexers, packages, logs, ports, filesystems, scheduled tasks, and host metrics.
 
 Under **Terminal multiplexers**, select the host and switch between tmux, Zellij, and Herdr. Expanding a running session loads its tree: Zellij shows tabs and panes, Herdr shows workspaces, tabs and panes. A pane row shows the label you or the program set, otherwise its terminal title, and only then the agent running inside it; a separate chip names the agent state when the server reports a known one. Use the controls beside an object to focus, create, split, rename, run a command in a pane, read a pane's recent output, or close it where supported. Closing an object, stopping a session and deleting a stopped session each ask for confirmation. Attach opens a terminal on the selected host, and **Attach to session** reopens an exited or stopped one. Herdr also offers **Attach to agent**, on a pane the server reports as an unlinked agent.
 
-For remote desktops, first install and enable **RDP** or **VNC** in **Plugin Manager → Marketplace**, then open the connection from New Connection or Session Manager. OxideTerm owns the profiles, SSH gateway settings, and native viewer; the plugin supplies the protocol engine. See [Graphics and VNC](connections-and-forwards.md#graphics-and-vnc). Windows WSL Graphics uses a separate built-in viewer and does not require these remote-desktop plugins.
+For a [remote desktop](desktop.md#remote-desktop), install and enable **RDP**, **VNC**, or **SPICE** in **Plugin Manager → Plugin Marketplace**, then select the protocol in **New Connection** or reopen a saved profile in **Session Manager**. Windows WSL Graphics has its own built-in viewer.
 
 ## AI Sidebar
 
-The AI sidebar is intended to work with the current app context. It can inspect targets, use terminal and file tools when tool use is enabled, and summarize or act on the current workspace state.
-
-When the selected provider and model expose reasoning controls, the chat surface shows a provider-aware **Thinking Effort** menu. Known models are normalized against capability data; an unknown model with a known provider uses that provider's request format, while an unknown provider is treated as unsupported. ACP sessions use their own session options rather than the native provider reasoning field.
-
-Good AI workflow:
-
-1. Open the relevant terminal, connection, SFTP, IDE, or settings surface.
-2. Include context only when needed.
-3. Let the AI list or select explicit targets before running commands.
-4. Review approval prompts for write, interactive, or destructive actions.
-5. Check tool results before accepting follow-up changes.
-
-Never paste secrets into AI prompts. Use the app's provider key and secret storage surfaces for API keys or credentials.
-
-### Agent Skills
-
-OxideSens can discover bounded `SKILL.md` workflows from the workspace, user data directories, and enabled native plugins. Open **Settings → OxideSens → Tools → Agent Skills** to review discovered skills, enable or disable them, and refresh the catalog. Loading a skill provides instructions only; it does not grant terminal, file, credential, or network permissions. Every resulting action still goes through the existing tool policy and approval mode. See the [Agent Skills reference](../../agent-skills.md) for discovery precedence and resource limits.
-
-A tool waiting for approval or a choice stays visible in the conversation. Respond there to continue the turn. Prompt-cache usage distinguishes the latest request from the session total; a cache hit does not authorize a tool.
-
-## Knowledge
-
-Open Knowledge from the activity bar. OxideTerm opens or focuses one central Knowledge tab instead of placing the browser in the global companion sidebar.
-
-- The left navigator manages collections and the documents in the selected collection. Create a collection from the workspace header; create a document from the document-section header so it is bound to the visible collection. Collections can be global or scoped to a saved connection.
-- The right editor opens in Source mode with Markdown syntax highlighting. Read-only Preview renders the same draft. Switching modes preserves the editor buffer and undo history.
-- The formatting toolbar inserts standard Markdown for headings, emphasis, lists, quotes, code, links, images, tables, and horizontal rules. Fenced code blocks use three backticks.
-- Save state and conflicts are shown in the editor header. Leaving a dirty document, closing its tab, or quitting requires the draft to be saved or explicitly discarded.
-
-Use the Knowledge settings page for embedding and retrieval configuration. Document browsing and editing belong to the Knowledge workspace tab.
-
-## External MCP Clients
-
-External editors, command-line AI tools, and other MCP clients can use saved SSH connections through OxideTerm when diagnosing a server. Open **Settings → Network & Proxy → External MCP Control**, then:
-
-1. Create a standard or full-access client. Standard mode requires in-app approval for high-risk actions; full-access mode skips per-action approval only for enabled tool groups.
-2. Copy the loopback HTTP endpoint and the client credential, which is shown only once.
-   The listening port defaults to `0`, which lets the app choose automatically. Enter and apply a value from `1` to `65535` when a fixed port is required. The preference remains device-local and is excluded from ordinary settings, `.oxide` exports, and cloud sync.
-3. Configure the endpoint as a Streamable HTTP URL in the external MCP client and add an `Authorization: Bearer <credential>` request header.
-   If the client supports stdio only, configure the command as `oxideterm mcp bridge` and provide `OXIDETERM_MCP_TOKEN=<credential>` through the client's secret environment settings. The bridge discovers the current loopback endpoint automatically. Never put the credential in command arguments.
-
-   CC Switch and clients that accept a `command`, `args`, and `env` object can use the configuration generated by **Copy stdio JSON** in the app:
-
-   ```json
-   {
-     "command": "oxideterm",
-     "args": ["mcp", "bridge"],
-     "env": {
-       "OXIDETERM_MCP_TOKEN": "<client credential>"
-     }
-   }
-   ```
-
-   If the client requires a top-level `mcpServers` object, wrap the same configuration as follows:
-
-   ```json
-   {
-     "mcpServers": {
-       "oxideterm": {
-         "command": "oxideterm",
-         "args": ["mcp", "bridge"],
-         "env": {
-           "OXIDETERM_MCP_TOKEN": "<client credential>"
-         }
-       }
-     }
-   }
-   ```
-
-   Both JSON forms contain the client credential. Store them only in a trusted client's secret configuration, never in project files, logs, or public content. Install the command-line tool under **Settings → General** and keep OxideTerm running.
-4. Have the client call `connections_browse`, then inspect the selected connection. The connection-management group can create, update, or remove SSH, Mosh, Telnet, serial, RDP, and VNC profiles. Credential tools can store a new value, report presence, or forget a slot, but never read an existing secret.
-5. When a tool needs confirmation, review it in **Pending Actions**. Approve to continue the same call, or reject to return an error. Automatic approval executes enabled tools without prompting.
-6. Use the returned `command_ref` to query state and read bounded stdout and stderr ranges.
-
-The current implementation exposes connection and credential management, NodeRouter leases, terminal and recording workflows, RDP/VNC, SSH exec, bounded temporary artifacts, SFTP and background single-file transfers, remote IDE workspaces, forwarding, Quick Commands, managed addon lifecycle, Cloud Sync, the current client's redacted MCP audit records, and typed Host Tools snapshots/actions. Background transfers move data only between an authorized SFTP root and client-owned artifact storage; they never accept local paths. The current bound is 64 MiB and restartable resume is not yet available. IDE workspaces are mounted from an authorized SFTP file session; reading and structured editing are separate grants, reads are limited to 4 MiB, and edits require an observed revision. Cloud Sync returns a one-use preview plan and rechecks both local and remote revisions before applying it. Remote publishes do not claim false undo support, and pulls containing SSH, Mosh, or credentials retain only the product's existing encrypted recovery backup. Host Tools accepts only fixed resource and action schemas; it does not expose free-form shell text or plugin calls. Releasing an MCP node lease does not disconnect a physical SSH node still used by terminal, SFTP, IDE, or forwarding consumers; only an explicitly approved `nodes_disconnect` does that.
-
-Background commands and SFTP transfers return an `operation_ref` in addition to their domain handle. `mcp_operation` reads a unified redacted status and progress projection, while `mcp_cancel_operation` requests cancellation. Cancelling a command or upload does not claim that remote side effects were reversed.
-
-An action is reversible only when its result explicitly contains an `undo_ref`. `mcp_revert` currently reuses the strict local Cloud Sync restore path, including the Cloud Sync tool-group and revision checks. Remote publishes, commands, uploads, and permanent deletion never receive a fabricated undo handle.
-
-OxideTerm stores only a digest of each client credential. Disabling or revoking a client immediately cancels its commands, pending actions, and node leases. The endpoint, authorization records, and credential are excluded from ordinary settings, `.oxide` exports, and cloud sync. The external client process is responsible for protecting the stdio bridge environment variable; OxideTerm does not write it back to configuration files.
-
-Each client can use only its enabled tool groups. In on-demand mode, it can request more groups with `mcp_request_access`. In automatic mode, enable additional groups in settings. `mcp_revoke_access` immediately disables the selected groups and releases their capabilities.
+Open **OxideSens** from the right activity bar to explain selected terminal output, inspect files, or work with the active workspace. Follow [OxideSens and MCP](ai-and-mcp.md) to configure a model and attach the context you need. Edit notes in **Knowledge** on the activity bar. Grant external editors and command-line assistants access separately through [Public MCP](ai-and-mcp.md#public-mcp).
 
 ## Settings
 

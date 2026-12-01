@@ -1,0 +1,46 @@
+# Remote Desktop Host and Helpers
+
+[简体中文](zh-Hans/remote-desktop.md)
+
+The desktop host owns saved profiles, credentials, certificate decisions, SSH gateway leases, and the interactive viewer. RDP, VNC and SPICE protocol engines run out of tree as marketplace helpers. Put framing and profile behavior in `oxideterm-remote-desktop`, session and viewer behavior in `oxideterm-gpui-remote-desktop`, and reusable native PCM capture or playback in `oxideterm-pcm-audio`. The main app mounts the feature and bridges window, settings and plugin lifecycle.
+
+## Find the owner
+
+| Change | Start here |
+| --- | --- |
+| Connection options or external profile import | [Desktop model](../../crates/oxideterm-remote-desktop/src/model.rs), [RDP import](../../crates/oxideterm-remote-desktop/src/rdp_file.rs), [SPICE `.vv` import](../../crates/oxideterm-remote-desktop/src/spice_vv.rs) |
+| Plugin discovery and capabilities | [Registry projection](../../crates/oxideterm-plugin-registry/src/registry.rs), [workspace activation gate](../../crates/oxideterm-gpui-app/src/workspace/plugin_entity.rs), [provider model](../../crates/oxideterm-remote-desktop/src/provider.rs) |
+| Helper launch, shutdown and wire framing | [Worker](../../crates/oxideterm-remote-desktop/src/worker.rs), [child process](../../crates/oxideterm-remote-desktop/src/helper_process.rs), [requests/events](../../crates/oxideterm-remote-desktop/src/helper_protocol.rs), [codec](../../crates/oxideterm-remote-desktop/src/codec.rs) |
+| Session state, viewport and input | [Feature session and workspace registry](../../crates/oxideterm-gpui-remote-desktop/src/session.rs), [session lifecycle](../../crates/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs), [interaction](../../crates/oxideterm-gpui-remote-desktop/src/session/interaction.rs), [panel](../../crates/oxideterm-gpui-remote-desktop/src/session/panel.rs) |
+| Clipboard, transfers and devices | [Clipboard](../../crates/oxideterm-gpui-remote-desktop/src/session/clipboard.rs), [VNC vendor files](../../crates/oxideterm-gpui-remote-desktop/src/session/vendor_files.rs), [SPICE controls](../../crates/oxideterm-gpui-remote-desktop/src/session/spice.rs) |
+| Desktop mount and window requests | [Main-app integration](../../crates/oxideterm-gpui-app/src/workspace/remote_desktop.rs), [window/session bridge](../../crates/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs) |
+
+## Resolve the provider before starting a session
+
+The [plugin marketplace](https://github.com/AnalyseDeCircuit/oxideterm-plugins) owns helper engines and packages. SPICE adapts the separately maintained [OxideSpice](https://github.com/AnalyseDeCircuit/OxideSpice) helper. The host resolves a trusted, enabled and compatible installed provider for the requested protocol. Published `remote-desktop` manifests and `helper` manifests resolve to the same helper plan; new manifests use feature `remote-desktop`, protocol `oxideterm-remote-desktop` and version 1. The host also validates the contributed `remoteDesktop.protocolVersion`. Generic helper manifests require host 2.2.2 or newer. Read the [plugin compatibility contract](../../.agents/skills/oxideterm-plugin-compatibility/SKILL.md) before changing this path.
+
+The desktop session launches the helper over its binary stdio protocol outside the ordinary plugin supervisor. Do not treat the built-in preview provider registry as a production engine. Provider declarations describe possible features, session options opt into them, and the server or guest agent may still need to negotiate them. Diagnose a missing control at all three boundaries.
+
+On replacement or removal, stop and reap the matching helper before touching its executable. `RemoteDesktopWorkspaceEntity::stop_plugins` returns worker handles for that purpose. Session teardown cancels retry, retires the worker generation, releases audio routing and drops the gateway lease. A stale worker event must not update a replacement session. A hidden or detached viewer can keep the existing helper; mounting and frame visibility do not decide session lifetime.
+
+## Keep credentials and endpoints distinct
+
+`StartConnect` tells the worker whether credentials are available; the password is sent separately in response to a challenge. The [certificate path](../../crates/oxideterm-gpui-remote-desktop/src/session/certificate.rs) keeps validation and user decisions in the host. Through an SSH gateway the dial endpoint may be loopback while the verified server identity remains the original host. A SPICE `.vv` can carry an expiring ticket and TLS or proxy settings; treat those contents as sensitive and preserve the requested route and verification settings during import. See [secrets and sensitive data](secrets-and-sensitive-data.md).
+
+## Diagnose resize, frames and input in that order
+
+1. **Check negotiation.** “Fit current window” asks the helper to resize the remote display when supported. “Follow window size” debounces layout-driven requests. A fixed resolution disables following; active multi-monitor configuration owns the display layout. “Stretch to fill” changes local paint bounds only.
+2. **Check the next base frame.** The [frame queue](../../crates/oxideterm-remote-desktop/src/frame_queue.rs) tracks epochs and full/delta frames. After a reset or broken delta chain, keep the last complete picture until a new base arrives. A hidden viewer must not accumulate an unbounded delta chain; a visible viewer or active Public MCP observer can consume the current frame. If a guest reports a new resolution but the picture freezes, inspect the helper's protocol reactivation and next base frame before debugging GPUI. In the RDP helper, new-size graphics can arrive before the final xrdp Font Map message.
+3. **Check paint and targeting.** [State](../../crates/oxideterm-gpui-remote-desktop/src/state.rs) applies deltas to the CPU buffer and [painting](../../crates/oxideterm-gpui-remote-desktop/src/view.rs) uploads changed regions to a reusable dynamic texture. Framebuffer size changes recreate the matching texture; renderer reset requires a full upload. Routine frame updates invalidate the panel, not the workspace. Map absolute input through the same painted bounds, including stretch. Relative pointer capture follows the reported mode and releases on Escape, blur or teardown along with held buttons.
+
+## Separate playback, capture and routing
+
+The [PCM crate](../../crates/oxideterm-pcm-audio/src/lib.rs) provides native [playback](../../crates/oxideterm-pcm-audio/src/playback.rs) and [capture](../../crates/oxideterm-pcm-audio/src/capture.rs). Desktop protocol channels and their opt-ins are separate from the host's output routing. On macOS the session takes a lease from the shared [routing arbiter](../../crates/oxideterm-pcm-audio/src/host_routing.rs) when the helper requests it and releases it on shutdown or reset. Match routing replies to the active generation. Do not couple microphone permission to playback or grant clipboard, file or device operations as a side effect of enabling audio.
+
+## Route approved MCP actions through the feature
+
+The [Public MCP host](../../crates/oxideterm-public-mcp-host/src/desktops.rs) registers client-scoped desktop references for saved profiles and bounds frame and clipboard observations. [Session gesture handling](../../crates/oxideterm-gpui-remote-desktop/src/session/gesture.rs) validates frame lineage and bounds, stops on local takeover and releases held input. Approval, capability revocation and gesture ownership belong above the codec. A returned PNG shows observed desktop state; it does not establish that an interaction achieved its intent.
+
+## Verify the changed boundary
+
+Use the [verification matrix](verification.md). Framing, base-frame recovery and provider option behavior belong in the protocol crate. Session teardown, stale delivery, geometry and input takeover belong in the GPUI feature crate. For a real resize, verify the server's negotiated resolution, the next base frame's size and resumed mouse/keyboard input. Run helper-specific checks in the [plugin repository](https://github.com/AnalyseDeCircuit/oxideterm-plugins); its release is separate from the [main-app release](release-process.md).

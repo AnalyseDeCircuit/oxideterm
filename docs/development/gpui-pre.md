@@ -1,68 +1,32 @@
 # GPUI Maintenance Boundary
 
-`crates/gpui-pre/` contains seven local patches to Longbridge's `gpui-pre` 0.3.12 packages, the version used by GPUI Kit v0.9.1. Other gpui-pre packages resolve through crates.io. The seven patches retain OxideTerm behavior and community-derived GPUI-CE filters, colors, and window capabilities; this is not an unmodified Zed distribution. The authoritative provenance and local-delta records are [`UPSTREAM_BASELINE.toml`](../../crates/gpui-pre/gpui/UPSTREAM_BASELINE.toml) and [`OXIDETERM_PATCHES.md`](../../crates/gpui-pre/gpui/OXIDETERM_PATCHES.md).
+[简体中文](zh-Hans/gpui-pre.md)
 
-## Decide The Layer First
-
-Change application code when the behavior belongs to OxideTerm navigation, modal ownership, settings, terminal UX, or a product-specific view. Change shared UI code when the primitive is owned by `oxideterm-gpui-ui`.
-
-Consider a local GPUI patch only when all of the following are true:
-
-1. The failure is below the application or shared UI boundary.
-2. A minimal reproduction identifies framework or native-platform behavior.
-3. The affected platform path is known: Windows Direct3D/Win32, macOS Metal/AppKit, or Linux WGPU/X11/Wayland.
-4. The local delta can be recorded in the vendor ledger and verified on the affected platform.
-
-Do not copy unrelated Zed application code into product fixes. A framework refresh imports the audited gpui-pre publication through the procedure below, then reconciles the recorded local and community-derived patches.
+A product behavior belongs in its owning feature crate. Shared OxideTerm components belong in [`oxideterm-gpui-ui`](../../crates/oxideterm-gpui-ui/), while desktop and platform wiring belongs in the application shell or [`oxideterm-gpui-platform`](../../crates/oxideterm-gpui-platform/). Patch GPUI only when a minimal reproduction reaches a framework or backend contract that those layers cannot own. The [product UI guide](gpui-product-ui.md) describes where to place feature state and rendering.
 
 ## Platform Ownership Map
 
-| Concern | Primary location | Evidence required before changing it |
+| Failure boundary | Start here | Evidence to collect |
 | --- | --- | --- |
-| Shared element, layout, input, and window abstractions | `crates/gpui-pre/gpui` | A minimal framework-level reproduction or a product path that cannot own the behavior |
-| Windows windowing, input, cursor, and Direct3D | `gpui_windows` | Windows reproduction, message/input sequence, and native check |
-| macOS AppKit, text, windowing, and Metal | `gpui_macos` and `gpui_apple` | macOS reproduction and native check |
-| Linux windowing | `gpui_linux` | Explicit Wayland or X11 reproduction |
-| WGPU renderer shared by Linux and Web paths | `gpui_wgpu` | Renderer evidence that is not window-system-specific |
-| Web / WASM platform backend | `gpui_web` | Browser / `wasm32-unknown-unknown` compatibility or Web API reproduction |
-| Product components and themes | `oxideterm-gpui-app` and `oxideterm-gpui-ui` | Product-level behavior; do not edit vendor code first |
+| Layout, input dispatch, window contract | [`gpui-pre` core](../../crates/gpui-pre/gpui/src/) | The shared abstraction that fails and its callers or backends. |
+| Windows window, input/cursor, DirectWrite, Direct3D 11 | [`gpui-pre-windows`](../../crates/gpui-pre/gpui_windows/src/) | Windows message order, focus/capture state, or D3D rendering evidence. |
+| macOS application/window integration and text/Metal | [`gpui-pre-macos`](../../crates/gpui-pre/gpui_macos/src/) and [`gpui-pre-apple`](../../crates/gpui-pre/gpui_apple/src/) | AppKit or Metal symptom on the affected macOS version, window mode and scale. |
+| Linux windowing, keyboard or input method | [`gpui-pre-linux`](../../crates/gpui-pre/gpui_linux/src/linux/); separately patched [`zed-xim`](../../crates/gpui-pre/zed-xim/) and [`xim-ctext`](../../crates/gpui-pre/xim-ctext/) for XIM | Name Wayland or X11; reproduce IME through the affected input method, not under a substitute backend. |
+| WGPU shader, GPU upload or resource recovery | [`gpui-pre-wgpu`](../../crates/gpui-pre/gpui_wgpu/src/) | Separate a compositor/window symptom from renderer input, upload and presentation. |
+| Browser backend or Web API behavior | [`gpui-pre-web`](../../crates/gpui-pre/gpui_web/src/) | Browser reproduction and `wasm32-unknown-unknown` compilation through the actual browser host. |
 
-## Vendor Rules
+For relative-pointer bugs, trace from [the GPUI platform contract](../../crates/gpui-pre/gpui/src/platform.rs) into the matching OS backend and back to the consumer. The platform acquires and releases the capture guard; the remote-desktop session owns its lifetime. `MouseMoveEvent::relative_delta` alone is not proof of capture because macOS reports deltas outside capture as well. Check guard drop and focus loss on the affected host. For framebuffer or texture bugs, start with the product [frame state](../../crates/oxideterm-gpui-remote-desktop/src/state.rs), [viewer uploads](../../crates/oxideterm-gpui-remote-desktop/src/view.rs) and [session lifecycle](../../crates/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs). The app's [remote-desktop glue](../../crates/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs) binds sessions to windows and supplies product services; it does not own framebuffer policy.
 
-- Preserve the seven local package paths and root `[patch.crates-io]` mappings recorded by the baseline file. Do not treat a downloaded research sample as the complete dependency graph.
-- Record every intentional OxideTerm framework delta in `OXIDETERM_PATCHES.md`.
-- Refresh from checksum-verified registry archives with the recorded `package.metadata.gpui-pre` Zed revision. Keep the remaining dependencies registry-resolved; do not replay the old 18-directory CE layout or a monolithic diff.
-- Keep renderer changes platform-specific: Windows uses Direct3D 11, macOS uses Metal, and Linux uses WGPU with separate Wayland and X11 windowing paths.
-- Prefer an upstream equivalent when it satisfies the complete contract. Preserve GPUI-CE provenance and its root license for carried community code; do not silently drop an OxideTerm delta.
+## Maintain The Recorded Vendor Delta
 
-Every intentional local framework change needs an English modification notice near the affected source and a semantic entry in `OXIDETERM_PATCHES.md`. The ledger records behavior rather than fragile line numbers so the change survives audited upstream refreshes.
+[The baseline record](../../crates/gpui-pre/gpui/UPSTREAM_BASELINE.toml) pins Longbridge's `gpui-pre` 0.3.12 as used by GPUI Kit v0.9.1, its Zed revision and the seven locally patched `gpui-pre*` packages. Match those seven local paths to the [root manifest's patches](../../Cargo.toml); other `gpui-pre*` packages resolve through the registry. The XIM patches live under the same directory but are separate from the seven-package gpui-pre publication record.
 
-## Change Workflow
+Read [the patch ledger](../../crates/gpui-pre/gpui/OXIDETERM_PATCHES.md) before replacing a framework change. Keep verified OxideTerm and community GPUI-CE behavior and its provenance: filters, extended colors, window capabilities and backend-specific contracts belong to the current implementation, not to the old Blade renderer. For an intentional local change, add the English modification notice near the affected source and a semantic entry in the ledger.
 
-1. Reproduce the defect in the product and decide whether an app, shared UI, or framework layer owns it.
-2. Inspect `UPSTREAM_BASELINE.toml` and the patch ledger before editing a vendored file; an equivalent local patch may already exist.
-3. Make the narrowest framework correction that preserves the existing platform contract.
-4. Add or update focused framework coverage only for stable behavior that can be exercised without platform timing assumptions.
-5. Record the local delta in the patch ledger and run the native checks plus manual host validation.
+For a vendor refresh, start from the seven pristine registry archives and verify the recorded checksums, package metadata and licenses. Reconcile each recorded patch against upstream equivalents; review Direct3D, Metal, WGPU and the native window routes independently. Do not re-import the old whole-tree GPUI-CE layout or transplant unrelated Zed application source.
 
-For a vendor refresh, first validate the current record:
+## Verify The Actual Backend
 
-```sh
-python3 scripts/quality/verify_gpui_vendor.py
-```
+Use the narrow check for the affected backend on its host, for example `cargo check --locked -p gpui-pre-windows` on Windows or `cargo check --locked -p gpui-pre-macos` on macOS. For the browser use `cargo check -p oxideterm-gpui-web --target wasm32-unknown-unknown`. Check `oxideterm-gpui-app` when product integration changed, not automatically for every lower-layer edit. The [verification matrix](verification.md#ci-mapping) lists CI coverage; real native focus, IME, capture and presentation still require the matching host.
 
-Pass `--registry-archives /path/to/pristine-archives` to verify the seven `<package-name>.crate` checksums, embedded manifests, Zed metadata, and Apache licenses. The optional `--gpui-ce-checkout` checks the retained historical CE license source. Cargo.lock pins the actual dependency graph; unrelated lockfile updates do not invalidate the seven-package source record. Review each renderer and windowing backend independently.
-
-## Verification
-
-Run the relevant native check locally and use the cross-platform CI matrix before merging:
-
-```sh
-cargo check --locked -p gpui-pre-windows
-cargo check --locked -p gpui-pre-macos
-cargo check --locked -p oxideterm-gpui-app
-```
-
-The first two commands require their matching host platform. For input, window, cursor, and renderer defects, manual reproduction on the affected operating system remains required.
-
-Also run `python3 scripts/quality/verify_gpui_vendor.py` when changing baseline metadata, vendor licenses, or the patch ledger.
+For baseline, patch-ledger or licensing changes, run [`python3 scripts/quality/verify_gpui_vendor.py`](../../scripts/quality/verify_gpui_vendor.py). `--registry-archives /path/to/pristine-archives` also verifies the pristine `<package-name>.crate` files. Use `--gpui-ce-checkout` with the historical checkout to verify the carried license provenance.

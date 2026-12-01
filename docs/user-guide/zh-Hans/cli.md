@@ -1,8 +1,12 @@
 # CLI 伴侣工具
 
-`oxideterm` CLI 用于无界面检查、自动化、CI 校验、迁移和恢复。它不应该打印凭据值；涉及凭据的命令只输出提示或状态。
+使用 `oxideterm` 查看设置、自动迁移数据，或在桌面应用中打开终端与连接。
 
-## 全局选项
+## 安装命令行工具
+
+打开**设置 → 常规 → CLI 伴侣工具**，点击**安装**。应用更新后若出现**需要重新安装**，点击**重新安装**，使用当前版本随附的工具。如果终端找不到命令，将此处显示的安装目录加入 `PATH`，再运行 `oxideterm --help`。当前命令名为 `oxideterm`；仍使用 `oxt` 的脚本请改用新命令。
+
+## 配置与输出
 
 ```sh
 oxideterm --config-dir <path> <command>
@@ -10,7 +14,7 @@ oxideterm --profile <name> <command>
 OXIDETERM_CONFIG_DIR=<path> oxideterm <command>
 ```
 
-脚本需要 JSON 时，查看子命令 `--help` 列出的输出选项。CI 中要让警告也算失败，可用 `doctor --strict`。
+`--profile` 使用所选配置目录下的 `profiles/<name>` 子目录。用与脚本相同的选项运行 `oxideterm paths --json`，即可查看实际读取的文件路径。
 
 多数写命令共享同一组安全选项：
 
@@ -30,6 +34,21 @@ OXIDETERM_CONFIG_DIR=<path> oxideterm <command>
 
 用 `oxideterm <命令> --help` 查看子命令，再用 `oxideterm <命令> <子命令> --help` 查看参数。并非所有写操作都需要 `--yes`：`oxide export` 会写入指定文件，`secrets set` 会直接修改受保护存储。演练时让 `--config-dir` 指向空目录，使用虚构记录，不操作系统凭据库。
 
+## 打开终端或连接
+
+```sh
+oxideterm terminal --cwd ~/project
+oxideterm terminal --cwd ~/project -- python3 -i
+oxideterm ssh alice@example.com -p 2222
+oxideterm open 'rdp://alice@desktop.example.com'
+oxideterm open 'vnc://desktop.example.com:5901'
+oxideterm open 'spice://vm.example.com:5900'
+```
+
+省略 `--cwd` 时，本地终端从发起命令的 Shell 当前目录打开。要在新标签页运行程序，把程序及其参数放在 `--` 后。需要管道等 Shell 语法时，显式启动 Shell，例如 `-- /bin/sh -lc 'git log --oneline | head'`。
+
+`open` 接受 `ssh://`、`telnet://`、`mosh://`、`rdp://`、`vnc://` 和 `spice://`，在桌面应用里打开临时连接。使用远程桌面 URI 前，先安装并启用对应的协议插件。要传入 SSH 密码，使用 `ssh --password-stdin`，无需将密码写进 URI。`terminal` 和 `connections open` 使用桌面应用当前的数据目录，执行时请省略配置路径覆盖选项。
+
 ## 诊断
 
 ```sh
@@ -39,7 +58,7 @@ oxideterm doctor --strict
 oxideterm report --json
 ```
 
-准备问题报告或支持信息时使用 `report --bundle <path>`。分享前应先检查支持包内容。
+若要在 CI 中把警告视为失败，使用 `doctor --strict`。用 `report --bundle <path>` 保存支持包，检查内容后再分享。
 
 ## 设置
 
@@ -54,7 +73,7 @@ oxideterm settings diff ./settings-snapshot.json --section appearance
 
 `settings export` 不加 `--json` 时直接输出快照。像上例那样写入文件，就可交给 `settings diff` 或 `settings import`；加 `--json` 时，快照位于结果的 `data.snapshot` 字段。
 
-`set` 和 `unset` 只修改已经存在的 JSON path。真实写入需要显式加 `--yes`。
+`set` 和 `unset` 只修改已有的 JSON 路径。实际写入时加 `--yes`。
 
 ## 连接
 
@@ -70,7 +89,7 @@ oxideterm connections validate --strict
 oxideterm connections export --format raw-safe --json
 ```
 
-`connections open` 会按完整名称或 ID 查找已保存的 SSH 连接，再通过原生应用既有的保存连接流程打开。凭据、代理设置和其他连接选项仍由 GUI 负责读取。
+`connections open` 接受已保存 SSH 连接的完整名称（不区分大小写）或准确 ID。重名时使用 ID。桌面应用会按配置中保存的凭据和连接选项打开连接。
 
 `connections create` 和 `connections edit` 支持通过 `--totp-credential` 指定已有验证码凭据的名称或 ID。名称匹配不区分大小写；遇到重名时使用 ID。JSON 规格使用 `totpCredential`，`proxyChain` 中的跳板也可指定；使用 `clearTotpCredential: true` 可移除目标连接的关联。验证码密钥仍保存在受保护的存储中。
 
@@ -80,7 +99,7 @@ oxideterm connections export --format raw-safe --json
 
 模板：最多一个 `Host` 块，`HostName` 必须写 `{host}` 或省略。占位符 `{host}`、`{profile}`、`{user}`、`{port}`、`{name}`、`{group}` 会在 `User`、`IdentityFile`、`CertificateFile`、`ProxyCommand` 中替换；`Port` 取字面数字。以 `#` 开头的注释行会被丢弃，其他不受支持的指令会按行号报错。
 
-数据：`[user[:auth]@]host[:port][?name=…&group=…&profile=…&tags=a,b]`，每行一个连接，`#` 开头为注释。每行都需要用户名，来自行内或模板。当该行真正用到的模板值包含 `{profile}`（模板用户名、其 `ProxyCommand`，或该行没有自身凭据时用到的模板身份文件）时，这一行必须提供 `profile=`。冒号后的 `auth` 含 `/`、`\` 或以 `~` 开头时视为私钥路径，其余视为password；`key=` 用于强制指定密钥路径，`pass=` 用于强制指定看起来像路径的password。行内凭据优先于模板 `IdentityFile`；没有行内凭据的行使用模板身份文件；模板没有身份文件时，才由共享的 `--password-env`/`--password-stdin`/`--key-path` 提供认证，模板带 `IdentityFile` 或 `CertificateFile` 时这些参数会被拒绝。空槽（`user:@host`）是错误，一个批次最多 2,000 行。
+数据：`[user[:auth]@]host[:port][?name=…&group=…&profile=…&tags=a,b]`，每行一个连接，`#` 开头为注释。每行都需要用户名，来自行内或模板。当该行真正用到的模板值包含 `{profile}`（模板用户名、其 `ProxyCommand`，或该行没有自身凭据时用到的模板身份文件）时，这一行必须提供 `profile=`。冒号后的 `auth` 含 `/`、`\` 或以 `~` 开头时视为私钥路径，其余视为密码；用 `key=` 明确指定密钥路径，用 `pass=` 明确指定看起来像路径的密码。行内凭据优先于模板 `IdentityFile`；没有行内凭据的行使用模板身份文件；模板没有身份文件时，才由共享的 `--password-env`/`--password-stdin`/`--key-path` 提供认证，模板带 `IdentityFile` 或 `CertificateFile` 时这些参数会被拒绝。空槽（`user:@host`）是错误，一个批次最多 2,000 行。
 
 输入：`--spec <路径>` 指向含 `template`、`data` 与可选 `duplicate` 策略的 JSON 文件，不能与 `--template-file`/`--data-file` 同时使用。`--dry-run` 列出将新增、跳过、拒绝的行而不写入；`--json` 输出 JSON 报告。写入需要 `--yes`，且只要有任何行无效就拒绝写入，批次不会部分落盘。
 
@@ -120,35 +139,17 @@ oxideterm cloud-sync secrets status --json
 
 当前因果同步会合并独立变更。保留的 `push`、`pull` 和 `apply --from remote` 命令使用同一合并协调器，名称不表示仅上传或仅下载。`pull` 和 `apply` 只接受 merge 策略。逐项选择远端冲突候选应使用桌面预览；`resolve --strategy local-wins` 为冲突选择本地候选，应用前先检查试运行结果。skip、rename、replace 等归档导入策略用于 `.oxide` 导入。
 
-本地应用与远端发布具有独立结果。本地变更应用后若发布失败，应保留配置并重试同步。恢复步骤参见[冲突与中断恢复](cloud-sync-and-backups.md#冲突与中断恢复)。
+本地变更已应用而远端发布失败时，保留配置并重试同步。参见[冲突与中断恢复](cloud-sync-and-backups.md#冲突与中断恢复)。
 
-凭据命令只能输出提示或状态。写入凭据时使用标准输入或环境变量。
+## 连接使用 stdio 的 MCP 客户端
 
-## 外部 MCP stdio bridge
+`oxideterm mcp bridge` 将 stdio 客户端连到正在运行的桌面应用。按 [Public MCP](ai-and-mcp.md#public-mcp) 创建客户端、授权工具组并获取 JSON 配置。由 MCP 客户端启动桥接命令，向其标准输入发送请求。
 
-外部客户端只支持 stdio MCP 时，先在 OxideTerm 的“设置 → 网络与代理 → 外部 MCP 控制”创建客户端并复制只显示一次的凭据，再把客户端命令配置为：
+- 端点发现读取当前配置目录。如果桌面应用使用自定义数据目录或命名配置档，给客户端的 CLI 参数加上对应的 `--config-dir PATH` 或 `--profile NAME`；用相同参数运行 `oxideterm paths --json` 核对目录。
+- 自动发现不可用时，用 `--endpoint` 或 `OXIDETERM_MCP_ENDPOINT` 提供从设置复制的本机 HTTP 端点，例如 `http://127.0.0.1:31415/mcp`。
+- 客户端凭据默认从 `OXIDETERM_MCP_TOKEN` 读取。`--token-env NAME` 改的是变量名；在客户端的秘密环境配置中填写变量值。
 
-```sh
-OXIDETERM_MCP_TOKEN='<客户端凭据>' oxideterm mcp bridge
-```
-
-CC Switch 等接受单个 MCP 服务对象的客户端可以使用：
-
-```json
-{
-  "command": "oxideterm",
-  "args": ["mcp", "bridge"],
-  "env": {
-    "OXIDETERM_MCP_TOKEN": "<客户端凭据>"
-  }
-}
-```
-
-需要顶层 `mcpServers` 的客户端则把该对象放到 `mcpServers.oxideterm` 下。
-
-bridge 会从当前配置目录发现正在运行的回环端点。使用命名 profile 时，客户端命令也要带相同的 `--profile`；自定义配置目录则带 `--config-dir`。只有自动发现不可用时才设置 `OXIDETERM_MCP_ENDPOINT` 或 `--endpoint`，且它必须是 `http://localhost.../mcp`、`127.0.0.1` 或 `::1`。凭据只能放在外部客户端的秘密环境设置中，不要放进命令参数、日志或项目文件。
-
-<a id="batch-plans"></a>
+用 `oxideterm mcp bridge --help` 查看参数。连接失败时，参阅 [Public MCP 排障](troubleshooting.md#oxidesensacp-与-public-mcp)。
 
 ## 批量操作计划
 
@@ -160,8 +161,6 @@ oxideterm batch apply ./plan.json --yes --json
 ```
 
 当设置、连接快照和云同步配置需要一起审查时，使用批处理模式。
-
-<a id="shell-completion"></a>
 
 ## Shell 补全
 

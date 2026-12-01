@@ -1,134 +1,64 @@
 # Local Development
 
-## Baseline
+[简体中文](zh-Hans/local-development.md)
 
-Local builds and CI use Rust `1.97.0`, pinned in `rust-toolchain.toml`:
+Choose the entry point that owns the change: the native desktop binary, the CLI companion, the Wasm browser host, or the standalone Linux remote agent. Start with the [crate map](crate-map.md) if the owner is unclear; select evidence from the [verification matrix](verification.md) before building.
 
-```sh
-rustup toolchain install 1.97.0
-```
+## Desktop And CLI
 
-The workspace default member is the native application. Finish a coherent set of changes before building or launching it:
+Run commands from the repository root. [`rust-toolchain.toml`](../../rust-toolchain.toml) pins Rust 1.97.0 with `rustfmt` and `clippy`; install it through Rustup. The workspace [manifest](../../Cargo.toml) defaults to `oxideterm-gpui-app`. Use the explicit package and binary when launching so the command remains unambiguous:
 
 ```sh
-cargo run
+cargo run -p oxideterm-gpui-app --bin oxideterm-native
 ```
 
-If rendering is unavailable on the current machine, use the supported compatibility profile:
+Use that launch for a manual desktop check, not as a compile check. Rerun the existing `target/debug/oxideterm-native` (or `.exe` on Windows) for repeated observations under the same build. Use `cargo check -p <owning-crate>` when compilation alone answers the question; for instance, editing a component in `oxideterm-gpui-ui` does not require linking the desktop app. The shared dev profile in the workspace manifest already uses incremental builds, line-table debug info and higher optimization for selected rendering and parsing dependencies. Keep the same target/profile across related work; `cargo clean` discards reusable artifacts.
+
+The CLI binary is named `oxideterm` and is owned by [`oxideterm-cli`](../../crates/oxideterm-cli/Cargo.toml). To check an isolated fixture with the companion:
 
 ```sh
-OXIDETERM_RENDER_PROFILE=compatibility target/debug/oxideterm-native
+cargo run -p oxideterm-cli --bin oxideterm -- --config-dir ./fixture-config doctor --strict
 ```
 
-The compatibility profile is a diagnostic tool, not a renderer fix. Record whether a bug changes under it, then investigate the renderer or platform boundary with that evidence.
+[CLI path resolution](../../crates/oxideterm-cli/src/paths.rs) supports `--config-dir` and a `--profile` below the chosen base. Commands that route into the running GUI (`connections open`, `terminal`) reject that CLI-only context and use the desktop's active data directory. For installed mode, use Settings to identify the effective data directory; portable mode uses its own `data` directory. See [settings and migrations](settings-data-and-migrations.md) before copying or changing either.
 
-Build the CLI or optional Linux agent only when the change needs them:
-
-```sh
-./scripts/build/build-cli.sh
-./scripts/build/build-agent.sh
-```
+Run [`scripts/build/build-cli.sh`](../../scripts/build/build-cli.sh) only when bundling the release CLI into the desktop resources. The [remote agent](../../agent/Cargo.toml) is a separate Cargo project, not a root workspace member. [`scripts/build/build-agent.sh`](../../scripts/build/build-agent.sh) stages the x86_64 and AArch64 Linux musl `oxideterm-agent` binaries under the app's `resources/agents` directory; use the standalone agent manifest for agent-only source checks.
 
 ## Browser (Wasm)
 
-To check browser-facing changes without building the desktop binary, install the `wasm32-unknown-unknown` target and run `cargo check -p oxideterm-gpui-web --target wasm32-unknown-unknown`. A native check alone skips the browser entry point.
-
-To run it, use [dev.sh](../../crates/oxideterm-gpui-web/dev.sh) from the repository root:
+A native check does not type-check the browser entry point. Check the browser crate against its actual target:
 
 ```sh
-./crates/oxideterm-gpui-web/dev.sh
+rustup target add wasm32-unknown-unknown
+cargo check -p oxideterm-gpui-web --target wasm32-unknown-unknown
 ```
 
-The script requires the matching `wasm-bindgen` CLI version it reports, cached Cargo dependencies for its offline build, and Python 3. Open `http://127.0.0.1:8000` for the demo (`PORT` overrides 8000). To test the gateway path, supply a compatible WSS endpoint via the `gateway` query parameter; the script serves static assets, not a gateway.
+To run the browser demo, use [`crates/oxideterm-gpui-web/dev.sh`](../../crates/oxideterm-gpui-web/dev.sh). It builds offline, so first make the Cargo dependencies available and install the script's matching `wasm-bindgen-cli` (currently 0.2.130, the locked dependency version) and Python 3. The server binds to `127.0.0.1:8000`; set `PORT` to change the port. Without a `gateway` query parameter the browser exercises the in-memory demo. With one, use a compatible WSS gateway: the development script only serves static assets. See the [browser boundary](wasm-desktop-parity.md) for what a native or browser run can establish.
 
-## Platform Notes
+## Native Platform Setup
 
-### macOS
+| Host | Setup and the boundary to check |
+| --- | --- |
+| macOS | Install Xcode Command Line Tools. [Release packaging](../../.github/workflows/native-package.yml) selects Xcode 26.3 and records its macOS SDK at build time. The [packager](../../scripts/release/package_native.py) sets the 13.0 deployment target independently of SDK version; changing only bundle metadata does not change the executable's minimum OS. Check AppKit window, IME, and cursor behavior in a real window. |
+| Windows | Use a matching MSVC Rust target and Visual Studio C++ tooling with a Windows SDK. Use a Developer PowerShell when investigating compiler/linker discovery. Stage the pinned ConPTY runtime for local shells (below). Check Win32 input, DirectWrite, and Direct3D separately from type-checking. |
+| Linux | Review [`scripts/ci/install-linux-deps.sh`](../../scripts/ci/install-linux-deps.sh) for the Ubuntu dependency set; use equivalent local packages on other distributions. Linux CI and release packaging use Ubuntu 22.04. Record whether a failure is on Wayland or X11: they take different windowing paths. |
 
-The packaged application requires macOS 13.0 or later. Release packaging uses Xcode 26.3 with SDK 26.2 and explicitly sets `MACOSX_DEPLOYMENT_TARGET=13.0` for both Apple architectures, including the CLI and updater helper. The SDK controls available build APIs; the deployment target controls the oldest supported system. Keep local Xcode Command Line Tools available. For native window or Metal changes, select the affected platform or application check without compiling the same dependency chain twice. Test real window behavior locally; compilation cannot prove titlebar, input, cursor, or accessibility behavior.
+If startup or rendering fails under the normal profile, compare the same binary with `OXIDETERM_RENDER_PROFILE=compatibility`. Record which symptom changes; the workaround helps locate the rendering boundary. Follow [debugging and reproduction](debugging.md) to capture the exact environment and sequence.
 
-### Windows
+### Stage ConPTY On Windows
 
-Use the MSVC Rust target and a Visual Studio C++ build environment with a Windows SDK. Run the application from a Developer PowerShell when diagnosing linker or SDK problems. The CI platform check compiles `gpui-pre-windows` and `oxideterm-gpui-app`; it does not replace manual validation of IME, pointer capture, DirectWrite, titlebar, or Direct3D behavior.
-
-Before opening local shells in a development build, stage the pinned ConPTY runtime beside the executable:
+The [PTY loader](../../crates/alacritty-terminal/src/tty/windows/conpty.rs) looks for `resources/conpty` beside the executable; it does not pick up an arbitrary DLL from `PATH`. Installers and portable packages stage this resource automatically. For a standard x64 development build:
 
 ```sh
 python scripts/release/conpty_runtime.py --target x86_64-pc-windows-msvc --destination target/debug
 ```
 
-Use `aarch64-pc-windows-msvc` for ARM64 and adjust the destination when using `--target` or `--release`. The script downloads Microsoft ConPTY `1.24.260710001` from NuGet and verifies its SHA-256 digest. Windows installers and portable packages include this runtime automatically under `resources/conpty`; the application loads that exact path. A missing runtime is an error, so an unrelated DLL on `PATH` cannot change local shell behavior.
+Use `aarch64-pc-windows-msvc` for ARM64. Match the destination to the actual executable directory when passing Cargo `--target` or using release mode. The [staging script](../../scripts/release/conpty_runtime.py) pins and verifies the Microsoft runtime downloaded from NuGet. The Windows console-input integration test lives under Cargo's `deps` directory; see the [fixture setup](testing-and-fixtures.md#windows-console-integration).
 
-The Windows keyboard integration test launches an isolated console reader. Stage the runtime beside the test executable before running it:
+### Nix And Git Dependencies
 
-```sh
-python scripts/release/conpty_runtime.py --target x86_64-pc-windows-msvc --destination target/debug/deps
-cargo test -p oxideterm-gpui-terminal bundled_conpty_delivers_distinct_ctrl_j_and_enter_events -- --ignored
-```
+For Git sources in [`Cargo.lock`](../../Cargo.lock), Nix's sandbox needs fixed-output entries in [`nix/package.nix`](../../nix/package.nix), for example the pinned `russh` source. Registry crates already have lockfile checksums. After intentionally updating a Git dependency, confirm the locked revision before updating its Nix hash and follow the [package verification procedure](../../nix/README.md#package-verification). RDP, VNC and SPICE engines are released out of tree; adding their engine dependencies to this workspace is not part of native app setup. See [remote desktop](remote-desktop.md).
 
-### Linux
+## Keep Development Data Isolated
 
-The CI dependency list is maintained in [`scripts/ci/install-linux-deps.sh`](../../scripts/ci/install-linux-deps.sh). On an Ubuntu-like development machine, review that list and install the matching packages before building. Test the compositor path that is affected: Wayland and X11 have separate native code paths.
-
-Linux packaging and the main workspace CI job use Ubuntu 22.04. That workspace job compiles the Linux backend and application; the separate native platform workflow checks Windows and macOS. See the [verification matrix](verification.md#ci-mapping) and the workflow files for current targets. A distribution with different package names may need equivalent development packages for X11/XKB, font rendering, GStreamer, audio, Kerberos, OpenSSL, and Vulkan. Keep package substitutions local; do not edit the CI installer merely to match one workstation.
-
-### Nix and Git Dependency Hashes
-
-When building via Nix (`nix build .#oxideterm -L --show-trace`) or Nix Flake checks (`nix flake check -L`), `rustPlatform.buildRustPackage` builds inside an isolated sandbox and requires fixed-output hashes in [`nix/package.nix`](../../nix/package.nix) for Git dependencies such as `russh`. RDP/VNC engines are built in the separate `oxideterm-plugins` repository. Standard crates from crates.io do not need entries in `cargoLock.outputHashes` because their checksums are already recorded in `Cargo.lock`.
-
-Whenever adding or bumping a Git dependency in `Cargo.toml`:
-1. Update `Cargo.toml` and update `Cargo.lock` (`cargo check` or `cargo update -p <crate>`).
-2. Run `nix build .#oxideterm -L --show-trace`.
-3. If a hash mismatch error occurs, verify the locked Git revision in `Cargo.lock`, then copy the `got:` SHA-256 value into `nix/package.nix` under `cargoLock.outputHashes`.
-4. Re-run `nix build .#oxideterm -L --show-trace` and `nix flake check -L` to confirm the package builds cleanly.
-
-For detailed documentation, see [`nix/README.md`](../../nix/README.md).
-
-## Common Commands
-
-The development profile uses `debug = "line-tables-only"`, incremental compilation, and unpacked debug information. Selected UI/layout/image crates use higher optimization levels to keep interactive development usable; see the `[profile.dev]` sections in `Cargo.toml`. Keep these shared settings rather than adding local profile overrides that invalidate the dependency cache.
-
-```sh
-# Run the desktop application from the workspace default member.
-cargo run
-
-# Compile one product layer without running it.
-cargo check -p oxideterm-gpui-app
-
-# Build and run the command-line companion from source.
-cargo run -p oxideterm-cli -- doctor --strict
-
-# Inspect one dependency boundary before changing it.
-cargo tree -p oxideterm-gpui-app
-```
-
-Use `cargo test -p <crate>` for the crate that owns a stable regression. Use a workspace test run only after the change crosses several layers or before merging a broad change.
-
-Reuse valid results when source, dependencies, configuration, and environment have not changed. To repeat a manual scenario without rebuilding, run the existing executable directly. Avoid routine `cargo clean`: deleting reusable artifacts forces another full compilation and disk write. Documentation-only changes need documentation checks, not a Rust build.
-
-## Data And Secrets During Development
-
-The desktop application's active data directory is visible and configurable in Settings. Avoid replacing or deleting it while debugging. The CLI supports a separate configuration directory for fixture validation, but `connections open` deliberately targets the application's active data directory and rejects isolated CLI contexts.
-
-Use temporary directories for fixtures and test logs. Keep secrets in supported system storage or short-lived test values; never add real credentials to settings fixtures, snapshots, report bundles, test names, or process arguments.
-
-## Before Calling A Platform Bug Fixed
-
-Compilation only proves the active target builds. For a native behavior change, test the actual window system and record:
-
-- host operating-system version and architecture;
-- window mode, display scale, and renderer profile;
-- input method or pointer sequence when relevant;
-- whether the same path works on another platform.
-
-This record makes it possible to distinguish an application regression from a platform-backend regression without guessing.
-
-## Isolated Data
-
-Do not debug against a user's profile when a clean reproduction is possible. The CLI supports a separate configuration directory:
-
-```sh
-cargo run -p oxideterm-cli -- --config-dir ./fixture-config doctor --strict
-```
-
-Use a temporary directory for test data, connections, and credentials. Never place real passwords, private keys, tokens, or production hostnames in fixtures, logs, commits, or issue comments.
+Use temporary fixture directories and synthetic credentials. Do not copy live connection catalogs, secret stores, or terminal transcripts into the repository. For a local change without code or dependency changes, validate the changed documentation, locale, or script directly instead of rebuilding Rust.
