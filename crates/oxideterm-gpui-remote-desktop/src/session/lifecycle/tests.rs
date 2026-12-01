@@ -1390,3 +1390,112 @@ fn shutdown_after_window_close_releases_worker_and_secrets_once(cx: &mut TestApp
     let password_consumed = cx.read(|cx| session.read(cx).password.is_none());
     assert!(password_consumed);
 }
+
+#[gpui::test]
+fn audio_playback_state_coordinates_host_arbitration_and_releases_on_stop_or_disconnect(
+    cx: &mut TestAppContext,
+) {
+    let window = cx.add_window(|_window, _cx| RemoteDesktopSessionTestRoot);
+    let protocol = RemoteDesktopProtocol::Rdp;
+    let profile = preview_remote_desktop_profile(protocol);
+    let provider = builtin_preview_provider_registry()
+        .unwrap()
+        .get_for_protocol(protocol)
+        .cloned()
+        .unwrap();
+    let (request_tx, request_rx) = mpsc::channel();
+    let tab_id = TabId(33);
+    let session = cx.new(|_cx| {
+        let mut session = RemoteDesktopSessionEntity::new(
+            tab_id,
+            profile,
+            provider,
+            None,
+            PathBuf::new(),
+            RemoteDesktopFrameDeliverySlot::new(),
+            window.into(),
+        );
+        session.worker_generation = 1;
+        session.worker = Some(RemoteDesktopWorkerOwner::new(
+            request_tx,
+            thread::spawn(|| {}),
+        ));
+        session
+    });
+
+    let delivery_tx = cx.read(|cx| session.read(cx).delivery_tx.clone());
+    delivery_tx
+        .send(RemoteDesktopWorkerDelivery::Event {
+            tab_id,
+            generation: 1,
+            event: RemoteDesktopHelperEvent::AudioPlaybackState {
+                active: true,
+                generation: 5,
+            },
+        })
+        .unwrap();
+
+    let (changed, lease_active) = window
+        .update(cx, |_, window, cx| {
+            session.update(cx, |session, cx| {
+                let outcome = session.poll_deliveries(window, cx);
+                (outcome.changed, session.audio_routing_lease.is_active())
+            })
+        })
+        .unwrap();
+    assert!(!changed);
+    assert!(lease_active);
+    assert_eq!(
+        request_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+        RemoteDesktopHelperRequest::AudioRoutingReady { generation: 5 }
+    );
+
+    // Stopping remote playback immediately releases the host arbitration lease.
+    delivery_tx
+        .send(RemoteDesktopWorkerDelivery::Event {
+            tab_id,
+            generation: 1,
+            event: RemoteDesktopHelperEvent::AudioPlaybackState {
+                active: false,
+                generation: 0,
+            },
+        })
+        .unwrap();
+    let lease_active = window
+        .update(cx, |_, window, cx| {
+            session.update(cx, |session, cx| {
+                let _ = session.poll_deliveries(window, cx);
+                session.audio_routing_lease.is_active()
+            })
+        })
+        .unwrap();
+    assert!(!lease_active);
+
+    // Re-acquiring followed by helper disconnect must also release arbitration.
+    delivery_tx
+        .send(RemoteDesktopWorkerDelivery::Event {
+            tab_id,
+            generation: 1,
+            event: RemoteDesktopHelperEvent::AudioPlaybackState {
+                active: true,
+                generation: 6,
+            },
+        })
+        .unwrap();
+    delivery_tx
+        .send(RemoteDesktopWorkerDelivery::Event {
+            tab_id,
+            generation: 1,
+            event: RemoteDesktopHelperEvent::Disconnected { reason: None },
+        })
+        .unwrap();
+    let lease_active = window
+        .update(cx, |_, window, cx| {
+            session.update(cx, |session, cx| {
+                let _ = session.poll_deliveries(window, cx);
+                session.audio_routing_lease.is_active()
+            })
+        })
+        .unwrap();
+    assert!(!lease_active);
+}

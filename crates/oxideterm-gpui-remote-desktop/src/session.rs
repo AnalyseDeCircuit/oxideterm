@@ -501,6 +501,7 @@ pub struct RemoteDesktopSessionEntity {
     pressed_mouse_buttons: HashSet<RemoteDesktopMouseButton>,
     wheel_pixel_remainder: RemoteDesktopWheelDelta,
     render_diagnostics: RemoteDesktopRenderDiagnostics,
+    audio_routing_lease: oxideterm_pcm_audio::HostAudioRoutingLease,
     vnc_files: RemoteDesktopVncFileBrowserState,
     spice: RemoteDesktopSpiceRuntimeState,
 }
@@ -594,6 +595,7 @@ impl RemoteDesktopSessionEntity {
             pressed_mouse_buttons: HashSet::new(),
             wheel_pixel_remainder: remote_desktop_empty_wheel_delta(),
             render_diagnostics: RemoteDesktopRenderDiagnostics::default(),
+            audio_routing_lease: oxideterm_pcm_audio::HostAudioRoutingArbiter::shared().lease(),
             vnc_files: RemoteDesktopVncFileBrowserState::default(),
             spice: RemoteDesktopSpiceRuntimeState {
                 image_compression: spice_compression,

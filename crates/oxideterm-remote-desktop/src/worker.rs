@@ -296,6 +296,8 @@ pub fn initial_connect_request(
         read_only: profile.read_only,
         session_options,
         monitor_layout,
+        // Only macOS requires parent GUI-process `AVAudioRoutingArbiter` coordination.
+        host_audio_routing: cfg!(target_os = "macos"),
     }
 }
 

@@ -7,12 +7,16 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[features]
+default = ["playback"]
+playback = ["dep:cpal", "dep:objc2-core-audio"]
+
 [dependencies]
-cpal = "0.16"
+cpal = { version = "0.16", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioRoutingArbiter"] }
-objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"] }
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"], optional = true }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError"] }

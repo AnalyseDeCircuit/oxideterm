@@ -117,6 +117,7 @@ impl RemoteDesktopSessionEntity {
     }
 
     pub(super) fn shutdown_worker(&mut self) {
+        self.audio_routing_lease.release();
         self.interrupt_gesture();
         self.last_synced_clipboard = None;
         self.reset_vnc_file_browser_connection();
@@ -284,6 +285,28 @@ impl RemoteDesktopSessionEntity {
                         }
                         RemoteDesktopHelperEvent::CredentialsRequired { challenge_id } => {
                             self.handle_credentials_required(generation, challenge_id);
+                        }
+                        RemoteDesktopHelperEvent::AudioPlaybackState {
+                            active,
+                            generation: audio_generation,
+                        } => {
+                            if active {
+                                if let Some(request_tx) = self
+                                    .worker
+                                    .as_ref()
+                                    .and_then(RemoteDesktopWorkerOwner::request_sender_cloned)
+                                {
+                                    self.audio_routing_lease.acquire(move || {
+                                        let _ = request_tx.send(
+                                            RemoteDesktopHelperRequest::AudioRoutingReady {
+                                                generation: audio_generation,
+                                            },
+                                        );
+                                    });
+                                }
+                            } else {
+                                self.audio_routing_lease.release();
+                            }
                         }
                         RemoteDesktopHelperEvent::ClipboardText { text }
                             if self.profile.session_options.clipboard.text =>
@@ -456,6 +479,7 @@ impl RemoteDesktopSessionEntity {
                             changed = true;
                         }
                         RemoteDesktopHelperEvent::ConnectionFailure { message, category } => {
+                            self.audio_routing_lease.release();
                             self.finish_connection_audit(oxideterm_audit::AuditOutcome::Failed);
                             if self.has_connected
                                 && self.automatic_reconnect_worker_generation != Some(generation)
@@ -542,6 +566,7 @@ impl RemoteDesktopSessionEntity {
                                     }
                             );
                             if disconnected {
+                                self.audio_routing_lease.release();
                                 self.finish_connection_audit(oxideterm_audit::AuditOutcome::Failed);
                                 if self.state.snapshot().status
                                     == RemoteDesktopSessionStatus::Connected

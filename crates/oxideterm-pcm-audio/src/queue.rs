@@ -130,15 +130,6 @@ impl BoundedPcmQueue {
         }
         self.reset_pending.store(true, Ordering::Release);
     }
-
-    /// Returns whether no queued samples remain to be drained.
-    #[cfg(any(target_os = "macos", test))]
-    pub(crate) fn is_empty(&self) -> bool {
-        match self.samples.lock() {
-            Ok(samples) => samples.is_empty(),
-            Err(error) => error.into_inner().is_empty(),
-        }
-    }
 }
 
 const MAX_RESAMPLER_CHANNELS: usize = 8;

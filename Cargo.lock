@@ -8102,6 +8102,7 @@ dependencies = [
  "oxideterm-audit",
  "oxideterm-gpui-ui",
  "oxideterm-i18n",
+ "oxideterm-pcm-audio",
  "oxideterm-public-mcp",
  "oxideterm-remote-desktop",
  "oxideterm-theme",

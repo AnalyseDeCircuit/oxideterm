@@ -59,6 +59,7 @@ impl RemoteDesktopFakeBackend {
                 monitor_layout: _,
                 password_available: _,
                 username_available: _,
+                host_audio_routing: _,
             } => self.connect(protocol, endpoint, size, read_only),
             RemoteDesktopHelperRequest::Connect {
                 protocol,
@@ -139,6 +140,7 @@ impl RemoteDesktopFakeBackend {
             | RemoteDesktopHelperRequest::UpdateDisplayLayout { .. }
             | RemoteDesktopHelperRequest::Authenticate { .. }
             | RemoteDesktopHelperRequest::SynchronizeLockKeys { .. }
+            | RemoteDesktopHelperRequest::AudioRoutingReady { .. }
             | RemoteDesktopHelperRequest::ReleaseAllInputs => Vec::new(),
         }
     }

@@ -192,6 +192,10 @@ pub enum RemoteDesktopHelperRequest {
         session_options: RemoteDesktopSessionOptions,
         #[serde(default)]
         monitor_layout: RemoteDesktopMonitorLayout,
+        /// Opt-in flag telling the helper that the GUI host process owns
+        /// platform audio routing arbitration (macOS `AVAudioRoutingArbiter`).
+        #[serde(default)]
+        host_audio_routing: bool,
     },
     Connect {
         protocol: RemoteDesktopProtocol,
@@ -293,6 +297,11 @@ pub enum RemoteDesktopHelperRequest {
     SynchronizeLockKeys {
         keys: RemoteDesktopLockKeys,
     },
+    /// Acknowledges that the GUI host finished audio routing arbitration for
+    /// `generation`, allowing the helper to open its output stream on the active device.
+    AudioRoutingReady {
+        generation: u64,
+    },
     RequestFrame,
     ReleaseAllInputs,
     Close,
@@ -316,6 +325,7 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 read_only,
                 session_options,
                 monitor_layout,
+                host_audio_routing,
             } => formatter
                 .debug_struct("StartConnect")
                 .field("protocol", protocol)
@@ -331,6 +341,7 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 .field("read_only", read_only)
                 .field("session_options", session_options)
                 .field("monitor_count", &monitor_layout.monitors.len())
+                .field("host_audio_routing", host_audio_routing)
                 .finish(),
             Self::Connect {
                 protocol,
@@ -506,6 +517,10 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 .debug_struct("SynchronizeLockKeys")
                 .field("keys", keys)
                 .finish(),
+            Self::AudioRoutingReady { generation } => formatter
+                .debug_struct("AudioRoutingReady")
+                .field("generation", generation)
+                .finish(),
             Self::RequestFrame => formatter.write_str("RequestFrame"),
             Self::ReleaseAllInputs => formatter.write_str("ReleaseAllInputs"),
             Self::Close => formatter.write_str("Close"),
@@ -623,6 +638,13 @@ pub enum RemoteDesktopHelperEvent {
     SpiceFileTransferFailed {
         transfer_id: String,
         kind: RemoteDesktopFileTransferFailureKind,
+    },
+    /// Reports whether the helper is actively playing audio when `host_audio_routing`
+    /// was enabled in `StartConnect`.
+    AudioPlaybackState {
+        active: bool,
+        #[serde(default)]
+        generation: u64,
     },
     ConnectionFailure {
         message: String,
@@ -829,6 +851,11 @@ impl fmt::Debug for RemoteDesktopHelperEvent {
                 .field("transfer_id", transfer_id)
                 .field("kind", kind)
                 .finish(),
+            Self::AudioPlaybackState { active, generation } => formatter
+                .debug_struct("AudioPlaybackState")
+                .field("active", active)
+                .field("generation", generation)
+                .finish(),
             Self::ConnectionFailure { message, category } => formatter
                 .debug_struct("ConnectionFailure")
                 .field("message", message)
@@ -926,6 +953,7 @@ mod tests {
             read_only: false,
             session_options: RemoteDesktopSessionOptions::default(),
             monitor_layout: RemoteDesktopMonitorLayout::default(),
+            host_audio_routing: false,
         };
         assert!(!format!("{request:?}").contains("proxy-secret"));
         let encoded = zeroize::Zeroizing::new(serde_json::to_string(&request).unwrap());
@@ -973,6 +1001,10 @@ mod tests {
                 },
             ),
             (
+                serde_json::json!({"type":"audioRoutingReady","generation":7}),
+                RemoteDesktopHelperRequest::AudioRoutingReady { generation: 7 },
+            ),
+            (
                 serde_json::json!({"type":"releaseAllInputs"}),
                 RemoteDesktopHelperRequest::ReleaseAllInputs,
             ),
@@ -1006,6 +1038,40 @@ mod tests {
                 message: "old helper failure".to_string(),
                 category: None,
             }
+        );
+    }
+
+    #[test]
+    fn start_connect_defaults_host_audio_routing_to_false_for_older_hosts() {
+        let legacy_wire = serde_json::json!({
+            "type": "startConnect",
+            "protocol": "rdp",
+            "endpoint": { "host": "desktop.test", "port": 3389 },
+            "size": { "width": 1280, "height": 720 },
+            "readOnly": false
+        });
+        let decoded: RemoteDesktopHelperRequest = serde_json::from_value(legacy_wire).unwrap();
+        assert!(matches!(
+            decoded,
+            RemoteDesktopHelperRequest::StartConnect {
+                host_audio_routing: false,
+                ..
+            }
+        ));
+
+        let event_wire = serde_json::json!({
+            "type": "audioPlaybackState",
+            "active": true,
+            "generation": 4
+        });
+        let event = RemoteDesktopHelperEvent::AudioPlaybackState {
+            active: true,
+            generation: 4,
+        };
+        assert_eq!(serde_json::to_value(&event).unwrap(), event_wire);
+        assert_eq!(
+            serde_json::from_value::<RemoteDesktopHelperEvent>(event_wire).unwrap(),
+            event
         );
     }
 }

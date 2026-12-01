@@ -1,7 +1,10 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(any(target_os = "macos", test))]
+use std::sync::{Mutex, atomic::AtomicU64};
 use std::{
+    fmt,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -33,7 +36,97 @@ const STREAM_ERROR_REOPEN_DELAY: Duration = Duration::from_millis(150);
 #[cfg(any(target_os = "macos", test))]
 const STREAM_RETRY_DELAY: Duration = Duration::from_millis(500);
 #[cfg(any(target_os = "macos", test))]
-const IDLE_RELEASE_TIMEOUT: Duration = Duration::from_secs(15);
+// Must remain well above `DEFAULT_BUFFER_DURATION_MILLISECONDS` so audible
+// samples drain before idle release while yielding AirPods promptly after stop.
+const IDLE_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Coordinates macOS audio routing arbitration with a parent GUI host process.
+///
+/// Headless helper subprocesses cannot drive `AVAudioRoutingArbiter` directly on
+/// macOS, so they report playback activity to the GUI host and wait for the host's
+/// ready acknowledgement before opening the local CPAL output stream.
+#[derive(Clone)]
+pub struct HostAudioRoutingBridge {
+    inner: Arc<HostAudioRoutingBridgeInner>,
+}
+
+struct HostAudioRoutingBridgeInner {
+    #[cfg(any(target_os = "macos", test))]
+    on_state_change: Box<dyn Fn(bool, u64) + Send + Sync>,
+    #[cfg(any(target_os = "macos", test))]
+    next_generation: Arc<AtomicU64>,
+    #[cfg(any(target_os = "macos", test))]
+    workers: Mutex<Vec<SyncSender<WorkerEvent>>>,
+}
+
+impl fmt::Debug for HostAudioRoutingBridge {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HostAudioRoutingBridge")
+            .finish_non_exhaustive()
+    }
+}
+
+impl HostAudioRoutingBridge {
+    /// Creates a bridge whose callback reports `(active, generation)` changes to the host.
+    pub fn new(on_state_change: impl Fn(bool, u64) + Send + Sync + 'static) -> Self {
+        #[cfg(not(any(target_os = "macos", test)))]
+        let _ = on_state_change;
+        Self {
+            inner: Arc::new(HostAudioRoutingBridgeInner {
+                #[cfg(any(target_os = "macos", test))]
+                on_state_change: Box::new(on_state_change),
+                #[cfg(any(target_os = "macos", test))]
+                next_generation: Arc::new(AtomicU64::new(1)),
+                #[cfg(any(target_os = "macos", test))]
+                workers: Mutex::new(Vec::new()),
+            }),
+        }
+    }
+
+    /// Delivers the host's routing-ready acknowledgement for `generation` to active workers.
+    pub fn notify_ready(&self, generation: u64) {
+        #[cfg(any(target_os = "macos", test))]
+        {
+            let mut workers = self
+                .inner
+                .workers
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            workers.retain(|sender| {
+                !matches!(
+                    sender.try_send(WorkerEvent::ArbitrationComplete {
+                        generation,
+                        default_device_changed: true,
+                    }),
+                    Err(mpsc::TrySendError::Disconnected(_))
+                )
+            });
+        }
+        #[cfg(not(any(target_os = "macos", test)))]
+        let _ = generation;
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn notify_state(&self, active: bool, generation: u64) {
+        (self.inner.on_state_change)(active, generation);
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn generation_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.inner.next_generation)
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn register_worker(&self, sender: SyncSender<WorkerEvent>) {
+        let mut workers = self
+            .inner
+            .workers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        workers.push(sender);
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WorkerEvent {
@@ -57,6 +150,8 @@ pub struct PcmS16LePlayback {
     channels: u16,
     queue: Arc<BoundedPcmQueue>,
     audible_pending: Arc<AtomicBool>,
+    accept_silence: Arc<AtomicBool>,
+    host_routing: Option<HostAudioRoutingBridge>,
     worker: Option<AudioPlaybackWorker>,
 }
 
@@ -74,8 +169,23 @@ impl PcmS16LePlayback {
                 usize::from(channels),
             )),
             audible_pending: Arc::new(AtomicBool::new(false)),
+            // On macOS, ignore idle silence packets until audible audio wakes
+            // playback so the ring buffer does not accumulate stale latency.
+            accept_silence: Arc::new(AtomicBool::new(!cfg!(target_os = "macos"))),
+            host_routing: None,
             worker: None,
         }
+    }
+
+    /// Configures a parent-host routing bridge used on macOS before spawning the worker.
+    pub fn with_host_audio_routing(mut self, bridge: Option<HostAudioRoutingBridge>) -> Self {
+        self.host_routing = bridge;
+        self
+    }
+
+    /// Updates the optional parent-host routing bridge for subsequent worker starts.
+    pub fn set_host_audio_routing(&mut self, bridge: Option<HostAudioRoutingBridge>) {
+        self.host_routing = bridge;
     }
 
     /// Opens the output worker once for the active protocol stream.
@@ -86,6 +196,8 @@ impl PcmS16LePlayback {
         let worker = AudioPlaybackWorker::spawn(
             Arc::clone(&self.queue),
             Arc::clone(&self.audible_pending),
+            Arc::clone(&self.accept_silence),
+            self.host_routing.clone(),
             self.sample_rate,
             self.channels,
         )?;
@@ -95,8 +207,12 @@ impl PcmS16LePlayback {
 
     /// Queues complete interleaved frames and discards stale frames on overload.
     pub fn push(&self, bytes: &[u8]) {
+        let audible = pcm_has_audible_signal(bytes);
+        if !audible && !self.accept_silence.load(Ordering::Acquire) {
+            return;
+        }
         self.queue.push_pcm(bytes);
-        if pcm_has_audible_signal(bytes) {
+        if audible {
             self.audible_pending.store(true, Ordering::Release);
             if let Some(worker) = self.worker.as_ref() {
                 worker.notify_audio_active();
@@ -116,6 +232,8 @@ impl PcmS16LePlayback {
             worker.shutdown();
         }
         self.audible_pending.store(false, Ordering::Release);
+        self.accept_silence
+            .store(!cfg!(target_os = "macos"), Ordering::Release);
         self.queue.clear();
     }
 }
@@ -139,6 +257,8 @@ impl AudioPlaybackWorker {
     fn spawn(
         queue: Arc<BoundedPcmQueue>,
         audible_pending: Arc<AtomicBool>,
+        accept_silence: Arc<AtomicBool>,
+        host_routing: Option<HostAudioRoutingBridge>,
         sample_rate: u32,
         channels: u16,
     ) -> Result<Self, String> {
@@ -153,6 +273,8 @@ impl AudioPlaybackWorker {
                 run_pcm_output(
                     queue,
                     audible_pending,
+                    accept_silence,
+                    host_routing,
                     worker_event_tx,
                     event_rx,
                     worker_shutdown,
@@ -211,6 +333,8 @@ impl Drop for AudioPlaybackWorker {
 fn run_pcm_output(
     queue: Arc<BoundedPcmQueue>,
     _audible_pending: Arc<AtomicBool>,
+    _accept_silence: Arc<AtomicBool>,
+    _host_routing: Option<HostAudioRoutingBridge>,
     _event_tx: SyncSender<WorkerEvent>,
     event_rx: mpsc::Receiver<WorkerEvent>,
     shutdown_requested: Arc<AtomicBool>,
@@ -246,6 +370,8 @@ fn run_pcm_output(
 fn run_pcm_output(
     queue: Arc<BoundedPcmQueue>,
     audible_pending: Arc<AtomicBool>,
+    accept_silence: Arc<AtomicBool>,
+    host_routing: Option<HostAudioRoutingBridge>,
     event_tx: SyncSender<WorkerEvent>,
     event_rx: mpsc::Receiver<WorkerEvent>,
     shutdown_requested: Arc<AtomicBool>,
@@ -263,9 +389,15 @@ fn run_pcm_output(
     // Keep the CoreAudio default-output listener owned by this thread so `Drop`
     // unregisters it deterministically before thread exit.
     let _device_listener = macos::DefaultOutputDeviceListener::register(event_tx.clone());
+    let mut controller = match host_routing.as_ref() {
+        Some(bridge) => {
+            bridge.register_worker(event_tx.clone());
+            MacOsRoutingController::with_generation_counter(bridge.generation_counter())
+        }
+        None => MacOsRoutingController::new(),
+    };
     let _ = ready_tx.send(Ok(()));
 
-    let mut controller = MacOsRoutingController::new();
     let mut stream: Option<Stream> = None;
 
     loop {
@@ -279,6 +411,8 @@ fn run_pcm_output(
                 &mut controller,
                 &mut stream,
                 &queue,
+                &accept_silence,
+                host_routing.as_ref(),
                 &event_tx,
                 sample_rate,
                 channels,
@@ -311,13 +445,15 @@ fn run_pcm_output(
         let action = match received {
             Some(WorkerEvent::Shutdown) => break,
             Some(event) => controller.on_event(event, now),
-            None => controller.on_timeout(now, queue.is_empty()),
+            None => controller.on_timeout(now),
         };
         apply_macos_routing_action(
             action,
             &mut controller,
             &mut stream,
             &queue,
+            &accept_silence,
+            host_routing.as_ref(),
             &event_tx,
             sample_rate,
             channels,
@@ -325,17 +461,22 @@ fn run_pcm_output(
     }
 
     drop(stream);
+    accept_silence.store(false, Ordering::Release);
+    queue.clear();
     if controller.is_holding_arbitration() {
-        macos::leave_playback_arbitration();
+        release_arbitration(host_routing.as_ref());
     }
 }
 
 #[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
 fn apply_macos_routing_action(
     action: RoutingAction,
     controller: &mut MacOsRoutingController,
     stream: &mut Option<Stream>,
     queue: &Arc<BoundedPcmQueue>,
+    accept_silence: &AtomicBool,
+    host_routing: Option<&HostAudioRoutingBridge>,
     event_tx: &SyncSender<WorkerEvent>,
     sample_rate: u32,
     channels: u16,
@@ -343,7 +484,12 @@ fn apply_macos_routing_action(
     match action {
         RoutingAction::None => {}
         RoutingAction::BeginArbitration { generation } => {
-            macos::begin_playback_arbitration(event_tx.clone(), generation);
+            accept_silence.store(true, Ordering::Release);
+            if let Some(bridge) = host_routing {
+                bridge.notify_state(true, generation);
+            } else {
+                macos::begin_playback_arbitration(event_tx.clone(), generation);
+            }
         }
         RoutingAction::DropStreamOnly => {
             stream.take();
@@ -370,8 +516,19 @@ fn apply_macos_routing_action(
         }
         RoutingAction::StopAndLeaveArbitration => {
             stream.take();
-            macos::leave_playback_arbitration();
+            accept_silence.store(false, Ordering::Release);
+            queue.clear();
+            release_arbitration(host_routing);
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn release_arbitration(host_routing: Option<&HostAudioRoutingBridge>) {
+    if let Some(bridge) = host_routing {
+        bridge.notify_state(false, 0);
+    } else {
+        macos::leave_playback_arbitration();
     }
 }
 
@@ -406,6 +563,7 @@ enum RoutingPhase {
 struct MacOsRoutingController {
     phase: RoutingPhase,
     next_generation: u64,
+    generation_counter: Option<Arc<AtomicU64>>,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -414,7 +572,30 @@ impl MacOsRoutingController {
         Self {
             phase: RoutingPhase::Idle,
             next_generation: 0,
+            generation_counter: None,
         }
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn with_generation_counter(counter: Arc<AtomicU64>) -> Self {
+        Self {
+            phase: RoutingPhase::Idle,
+            next_generation: 0,
+            generation_counter: Some(counter),
+        }
+    }
+
+    fn alloc_generation(&mut self) -> u64 {
+        if let Some(counter) = self.generation_counter.as_ref() {
+            loop {
+                let candidate = counter.fetch_add(1, Ordering::Relaxed);
+                if candidate != 0 {
+                    return candidate;
+                }
+            }
+        }
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        self.next_generation
     }
 
     fn is_holding_arbitration(&self) -> bool {
@@ -442,8 +623,7 @@ impl MacOsRoutingController {
         match event {
             WorkerEvent::AudioActive => match &mut self.phase {
                 RoutingPhase::Idle => {
-                    self.next_generation = self.next_generation.wrapping_add(1).max(1);
-                    let generation = self.next_generation;
+                    let generation = self.alloc_generation();
                     self.phase = RoutingPhase::Arbitrating {
                         generation,
                         deadline: now + ARBITRATION_TIMEOUT,
@@ -506,7 +686,7 @@ impl MacOsRoutingController {
         }
     }
 
-    fn on_timeout(&mut self, now: Instant, queue_empty: bool) -> RoutingAction {
+    fn on_timeout(&mut self, now: Instant) -> RoutingAction {
         match self.phase {
             RoutingPhase::Idle => RoutingAction::None,
             RoutingPhase::Arbitrating {
@@ -528,7 +708,7 @@ impl MacOsRoutingController {
                 last_audio_at,
                 reopen_at,
             } => {
-                if now >= last_audio_at + IDLE_RELEASE_TIMEOUT && queue_empty {
+                if now >= last_audio_at + IDLE_RELEASE_TIMEOUT {
                     self.phase = RoutingPhase::Idle;
                     return RoutingAction::StopAndLeaveArbitration;
                 }
@@ -845,7 +1025,7 @@ mod tests {
             RoutingAction::None
         );
         assert_eq!(
-            controller.on_timeout(t_switch + DEVICE_SWITCH_DEBOUNCE, false),
+            controller.on_timeout(t_switch + DEVICE_SWITCH_DEBOUNCE),
             RoutingAction::OpenOrReopenStream
         );
 
@@ -856,15 +1036,16 @@ mod tests {
             RoutingAction::DropStreamOnly
         );
         assert_eq!(
-            controller.on_timeout(t_err + STREAM_ERROR_REOPEN_DELAY, false),
+            controller.on_timeout(t_err + STREAM_ERROR_REOPEN_DELAY),
             RoutingAction::OpenOrReopenStream
         );
 
-        // Sustained silence releases arbitration once the queue drains, and next audio re-arbitrates.
+        // Sustained silence releases arbitration promptly once the idle window expires.
+        let t_before_idle = t0 + IDLE_RELEASE_TIMEOUT - Duration::from_millis(1);
+        assert_eq!(controller.on_timeout(t_before_idle), RoutingAction::None);
         let t_idle = t0 + IDLE_RELEASE_TIMEOUT;
-        assert_eq!(controller.on_timeout(t_idle, false), RoutingAction::None);
         assert_eq!(
-            controller.on_timeout(t_idle, true),
+            controller.on_timeout(t_idle),
             RoutingAction::StopAndLeaveArbitration
         );
         assert!(!controller.is_holding_arbitration());
@@ -876,7 +1057,7 @@ mod tests {
         );
         // Arbitration timeout still opens the stream so playback never stalls indefinitely.
         assert_eq!(
-            controller.on_timeout(t_resume + ARBITRATION_TIMEOUT, false),
+            controller.on_timeout(t_resume + ARBITRATION_TIMEOUT),
             RoutingAction::OpenOrReopenStream
         );
         assert_eq!(
@@ -884,5 +1065,52 @@ mod tests {
             RoutingAction::StopAndLeaveArbitration
         );
         assert!(!controller.is_holding_arbitration());
+    }
+
+    #[test]
+    fn host_audio_routing_bridge_assigns_unique_generations_and_delivers_ready_events() {
+        let reported = Arc::new(Mutex::new(Vec::new()));
+        let reported_clone = Arc::clone(&reported);
+        let bridge = HostAudioRoutingBridge::new(move |active, generation| {
+            reported_clone.lock().unwrap().push((active, generation));
+        });
+
+        let mut first =
+            MacOsRoutingController::with_generation_counter(bridge.generation_counter());
+        let mut second =
+            MacOsRoutingController::with_generation_counter(bridge.generation_counter());
+        let t0 = Instant::now();
+
+        let RoutingAction::BeginArbitration { generation: gen1 } =
+            first.on_event(WorkerEvent::AudioActive, t0)
+        else {
+            panic!("expected first controller to begin arbitration");
+        };
+        let RoutingAction::BeginArbitration { generation: gen2 } =
+            second.on_event(WorkerEvent::AudioActive, t0)
+        else {
+            panic!("expected second controller to begin arbitration");
+        };
+        assert_ne!(gen1, gen2);
+
+        bridge.notify_state(true, gen1);
+        bridge.notify_state(false, 0);
+        assert_eq!(*reported.lock().unwrap(), vec![(true, gen1), (false, 0)]);
+
+        let (tx, rx) = mpsc::sync_channel(4);
+        let (closed_tx, closed_rx) = mpsc::sync_channel(1);
+        drop(closed_rx);
+        bridge.register_worker(closed_tx);
+        bridge.register_worker(tx);
+
+        bridge.notify_ready(gen2);
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            WorkerEvent::ArbitrationComplete {
+                generation: gen2,
+                default_device_changed: true,
+            }
+        );
+        assert_eq!(bridge.inner.workers.lock().unwrap().len(), 1);
     }
 }

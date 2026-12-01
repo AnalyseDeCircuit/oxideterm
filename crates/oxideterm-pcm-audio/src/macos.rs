@@ -1,11 +1,14 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::sync::Mutex;
+#[cfg(feature = "playback")]
 use std::{ffi::c_void, ptr::NonNull, sync::mpsc::SyncSender};
 
 use block2::RcBlock;
 use objc2::{rc::autoreleasepool, runtime::Bool};
 use objc2_avf_audio::{AVAudioRoutingArbiter, AVAudioRoutingArbitrationCategory};
+#[cfg(feature = "playback")]
 use objc2_core_audio::{
     AudioObjectAddPropertyListener, AudioObjectID, AudioObjectPropertyAddress,
     AudioObjectRemovePropertyListener, kAudioHardwareNoError,
@@ -14,8 +17,10 @@ use objc2_core_audio::{
 };
 use objc2_foundation::NSError;
 
+#[cfg(feature = "playback")]
 use crate::playback::WorkerEvent;
 
+#[cfg(feature = "playback")]
 fn default_output_device_address() -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress {
         mSelector: kAudioHardwarePropertyDefaultOutputDevice,
@@ -28,6 +33,7 @@ fn default_output_device_address() -> AudioObjectPropertyAddress {
 ///
 /// Safety: `client_data` must be a valid pointer to a boxed `SyncSender<WorkerEvent>`
 /// whose lifetime extends until after `AudioObjectRemovePropertyListener` returns.
+#[cfg(feature = "playback")]
 unsafe extern "C-unwind" fn default_output_device_listener_proc(
     _object_id: AudioObjectID,
     _number_addresses: u32,
@@ -44,10 +50,12 @@ unsafe extern "C-unwind" fn default_output_device_listener_proc(
 }
 
 /// RAII listener for macOS `kAudioHardwarePropertyDefaultOutputDevice` changes.
+#[cfg(feature = "playback")]
 pub(crate) struct DefaultOutputDeviceListener {
     client_data: *mut SyncSender<WorkerEvent>,
 }
 
+#[cfg(feature = "playback")]
 impl DefaultOutputDeviceListener {
     pub(crate) fn register(sender: SyncSender<WorkerEvent>) -> Option<Self> {
         let client_data = Box::into_raw(Box::new(sender));
@@ -74,6 +82,7 @@ impl DefaultOutputDeviceListener {
     }
 }
 
+#[cfg(feature = "playback")]
 impl Drop for DefaultOutputDeviceListener {
     fn drop(&mut self) {
         let mut address = default_output_device_address();
@@ -93,7 +102,41 @@ impl Drop for DefaultOutputDeviceListener {
     }
 }
 
+/// Participates in macOS AirPods automatic switching via `AVAudioRoutingArbiter`
+/// on behalf of the GUI host process.
+pub(crate) fn begin_host_playback_arbitration(on_complete: impl FnOnce() + Send + 'static) {
+    let on_complete = Mutex::new(Some(on_complete));
+    autoreleasepool(|_| {
+        let handler = RcBlock::new(move |_default_device_changed: Bool, error: *mut NSError| {
+            if !error.is_null() {
+                // SAFETY: CoreAudio/AVFAudio passes a valid NSError pointer when non-null.
+                let error_ref = unsafe { &*error };
+                eprintln!(
+                    "[oxideterm:pcm-audio] AVAudioRoutingArbiter playback arbitration returned error: {error_ref:?}"
+                );
+            }
+            let callback = on_complete
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            if let Some(callback) = callback {
+                callback();
+            }
+        });
+        // SAFETY: `AVAudioRoutingArbiter` is available on macOS 11+ (our deployment target)
+        // and its singleton methods are thread-safe (`Send + Sync`).
+        unsafe {
+            let arbiter = AVAudioRoutingArbiter::sharedRoutingArbiter();
+            arbiter.beginArbitrationWithCategory_completionHandler(
+                AVAudioRoutingArbitrationCategory::Playback,
+                &handler,
+            );
+        }
+    });
+}
+
 /// Participates in macOS AirPods automatic switching via `AVAudioRoutingArbiter`.
+#[cfg(feature = "playback")]
 pub(crate) fn begin_playback_arbitration(sender: SyncSender<WorkerEvent>, generation: u64) {
     autoreleasepool(|_| {
         let handler = RcBlock::new(move |default_device_changed: Bool, error: *mut NSError| {
