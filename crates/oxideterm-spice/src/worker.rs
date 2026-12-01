@@ -172,8 +172,16 @@ fn run_worker(
     let hello = HelperHello::current(required_helper_capabilities(&config));
     // The helper only links the optional channels the host claims to consume, so the
     // subscription set must mirror the capabilities requested in the hello above.
+    //
+    // Playback stays unsubscribed by default until the released helper tolerates a
+    // playback channel that closes on its own: the current release ends the whole
+    // session when that channel's task finishes, which would make every SPICE
+    // connection fail wherever the guest advertises audio. Opting in through the
+    // environment keeps the receive path testable in the meantime.
+    let playback_requested =
+        config.audio_playback && std::env::var_os("OXIDETERM_SPICE_AUDIO_PLAYBACK").is_some();
     let subscriptions = SpiceChannelSubscriptions {
-        playback: config.audio_playback,
+        playback: playback_requested,
         record: config.audio_capture,
         usbredir: false,
         smartcard: false,
