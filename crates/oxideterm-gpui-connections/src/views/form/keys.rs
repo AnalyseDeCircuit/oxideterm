@@ -162,21 +162,43 @@ impl ConnectionFormState {
                     show_caret = true;
                 }
                 "c" if form.selected_field == Some(form.focused_field) => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        current_connection_field(form).to_string(),
-                    ));
+                    let secret_masked = crate::input::protected(form.focused_field)
+                        && !matches!(
+                            form.focused_field,
+                            NewConnectionField::ProxyCommand
+                                | NewConnectionField::StandaloneSftpSecondaryProxyCommand
+                        )
+                        && connection_secret_field_visible(form, form.focused_field) != Some(true);
+                    if !secret_masked {
+                        let selected =
+                            zeroize::Zeroizing::new(current_connection_field(form).to_string());
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            selected.as_str().to_owned(),
+                        ));
+                    }
                 }
                 "x" if form.selected_field == Some(form.focused_field) => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        current_connection_field(form).to_string(),
-                    ));
-                    clear_current_connection_field(form);
-                    restore_saved_password_placeholder_if_empty(
-                        form,
-                        saved_connection_form_uses_unloaded_secret,
-                    );
-                    form.error = None;
-                    show_caret = true;
+                    let secret_masked = crate::input::protected(form.focused_field)
+                        && !matches!(
+                            form.focused_field,
+                            NewConnectionField::ProxyCommand
+                                | NewConnectionField::StandaloneSftpSecondaryProxyCommand
+                        )
+                        && connection_secret_field_visible(form, form.focused_field) != Some(true);
+                    if !secret_masked {
+                        let selected =
+                            zeroize::Zeroizing::new(current_connection_field(form).to_string());
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            selected.as_str().to_owned(),
+                        ));
+                        clear_current_connection_field(form);
+                        restore_saved_password_placeholder_if_empty(
+                            form,
+                            saved_connection_form_uses_unloaded_secret,
+                        );
+                        form.error = None;
+                        show_caret = true;
+                    }
                 }
                 "v" => return (FormKeyAction::Paste, false),
                 _ => {}

@@ -265,13 +265,22 @@ impl PortableConnectionFormView {
                 self.input.caret = end;
             }
             "c" | "x" if shortcut => {
-                if protected(field) {
+                // Protected fields only allow clipboard export when explicitly revealed.
+                let revealed = self
+                    .form(cx)
+                    .and_then(|form| connection_secret_field_visible(form, field))
+                    == Some(true);
+                if protected(field) && !revealed {
                     return true;
                 }
-                let selected = text[byte(text, range.start)..byte(text, range.end)].to_owned();
-                cx.write_to_clipboard(ClipboardItem::new_string(selected));
-                if key == "x" {
-                    self.replace(field, range, "", cx);
+                if !range.is_empty() {
+                    let selected = Zeroizing::new(
+                        text[byte(text, range.start)..byte(text, range.end)].to_owned(),
+                    );
+                    cx.write_to_clipboard(ClipboardItem::new_string(selected.as_str().to_owned()));
+                    if key == "x" {
+                        self.replace(field, range, "", cx);
+                    }
                 }
             }
             "enter" if field == NewConnectionField::Notes && mods.shift => {

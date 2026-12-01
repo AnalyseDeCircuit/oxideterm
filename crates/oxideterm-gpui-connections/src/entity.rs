@@ -428,6 +428,14 @@ impl ConnectionFlowEntity {
         crate::input::field_value(self.form.form.as_ref()?, field)
     }
 
+    pub fn form_secret_field_visible(&self, field: NewConnectionField) -> bool {
+        self.form
+            .form
+            .as_ref()
+            .and_then(|form| crate::form_state::connection_secret_field_visible(form, field))
+            .unwrap_or(false)
+    }
+
     pub fn replace_form_input(
         &mut self,
         field: NewConnectionField,
