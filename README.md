@@ -14,6 +14,7 @@ No account. No subscription. No telemetry. No Electron.
 [![Downloads](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+[![LINUX DO community](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
 [![Stars](https://img.shields.io/github/stars/AnalyseDeCircuit/oxideterm?style=social)](https://github.com/AnalyseDeCircuit/oxideterm/stargazers)
 
 [**Download**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
@@ -21,7 +22,7 @@ No account. No subscription. No telemetry. No Electron.
 [**Changelog**](.github/release-notes/stable-changelog.md) ·
 [**Report an issue**](https://github.com/AnalyseDeCircuit/oxideterm/issues) ·
 [**WeChat community**](https://github.com/AnalyseDeCircuit/oxideterm/issues/752) ·
-[**LINUX DO community**](https://linux.do/)
+[**OxideTerm Mobile**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 
 [English](README.md) | [简体中文](docs/readme/README.zh-Hans.md) | [繁體中文](docs/readme/README.zh-Hant.md) | [日本語](docs/readme/README.ja.md) | [한국어](docs/readme/README.ko.md) | [Français](docs/readme/README.fr.md) | [Deutsch](docs/readme/README.de.md) | [Español](docs/readme/README.es.md) | [Italiano](docs/readme/README.it.md) | [Português](docs/readme/README.pt-BR.md) | [Tiếng Việt](docs/readme/README.vi.md)
 

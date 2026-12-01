@@ -14,6 +14,7 @@ Không cần tài khoản. Không cần đăng ký thuê bao. Không thu thập 
 [![Lượt tải xuống](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![Nền tảng](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![Giấy phép](https://img.shields.io/badge/license-GPL--3.0-blue)](../../LICENSE)
+[![Cộng đồng LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
 [![Lượt gắn sao](https://img.shields.io/github/stars/AnalyseDeCircuit/oxideterm?style=social)](https://github.com/AnalyseDeCircuit/oxideterm/stargazers)
 
 [**Tải xuống**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
@@ -21,7 +22,7 @@ Không cần tài khoản. Không cần đăng ký thuê bao. Không thu thập 
 [**Lịch sử thay đổi**](../../.github/release-notes/stable-changelog.md) ·
 [**Báo cáo sự cố**](https://github.com/AnalyseDeCircuit/oxideterm/issues) ·
 [**Nhóm WeChat**](https://github.com/AnalyseDeCircuit/oxideterm/issues/752) ·
-[**Cộng đồng LINUX DO**](https://linux.do/)
+[**OxideTerm Mobile**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
 
