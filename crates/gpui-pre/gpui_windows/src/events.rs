@@ -432,6 +432,34 @@ impl WindowsWindowInner {
             self.dispatch_mouse_up(handle, captured_button, x, y);
         }
 
+        if self.state.relative_mouse_active.get() {
+            // A capture keeps the pointer anchored at the client centre and
+            // warps it back after every move, so the offset from the anchor is
+            // exactly this move's motion. Reading the cursor position instead
+            // of raw device counts preserves the system pointer speed and
+            // acceleration the user configured.
+            let anchor = self.state.relative_mouse_anchor.get();
+            let mut current = POINT::default();
+            if unsafe { GetCursorPos(&mut current) }.is_ok() {
+                let (dx, dy) = (current.x - anchor.x, current.y - anchor.y);
+                if (dx != 0 || dy != 0)
+                    && let Some(mut callback) = self.state.callbacks.input.take()
+                {
+                    callback(PlatformInput::MouseMove(MouseMoveEvent {
+                        position: self.state.relative_mouse_position.get(),
+                        relative_delta: Some(point(px(dx as f32), px(dy as f32))),
+                        pressed_button,
+                        modifiers: current_modifiers(),
+                    }));
+                    self.state.callbacks.input.set(Some(callback));
+                }
+                // Warping also reports a zero-delta move here; it is swallowed
+                // by the branch above and never reaches the app.
+                unsafe { SetCursorPos(anchor.x, anchor.y).log_err() };
+            }
+            return Some(0);
+        }
+
         let scale_factor = self.state.scale_factor.get();
         let new_position = logical_point(x, y, scale_factor);
 
@@ -449,6 +477,7 @@ impl WindowsWindowInner {
         };
 
         let input = PlatformInput::MouseMove(MouseMoveEvent {
+            relative_delta: None,
             position: new_position,
             pressed_button,
             modifiers: current_modifiers(),
@@ -959,6 +988,7 @@ impl WindowsWindowInner {
         let this = self.clone();
 
         if !activated {
+            this.state.release_relative_mouse();
             this.state.cursor_visible.store(true, Ordering::Relaxed);
         }
 
@@ -1181,6 +1211,7 @@ impl WindowsWindowInner {
         };
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
         let input = PlatformInput::MouseMove(MouseMoveEvent {
+            relative_delta: None,
             position: logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor),
             pressed_button: None,
             modifiers: current_modifiers(),
@@ -1342,7 +1373,9 @@ impl WindowsWindowInner {
         {
             return None;
         }
-        let cursor = if self.state.cursor_visible.load(Ordering::Relaxed) {
+        let cursor = if !self.state.relative_mouse_active.get()
+            && self.state.cursor_visible.load(Ordering::Relaxed)
+        {
             self.state.current_cursor.get()
         } else {
             None

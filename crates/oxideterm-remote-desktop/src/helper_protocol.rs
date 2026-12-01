@@ -83,6 +83,15 @@ pub enum RemoteDesktopKeyState {
     Released,
 }
 
+/// Who owns the pointer position. `Relative` servers keep the cursor where it
+/// was and only consume deltas, so the client must capture the local pointer.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RemoteDesktopPointerMode {
+    Absolute,
+    Relative,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDesktopKey {
@@ -223,6 +232,13 @@ pub enum RemoteDesktopHelperRequest {
     MouseMove {
         x: u32,
         y: u32,
+    },
+    /// Pointer motion for a locked pointer, in logical pixels since the
+    /// previous event. Servers that own the pointer position send deltas
+    /// instead of absolute coordinates.
+    RelativeMouseMove {
+        dx: f32,
+        dy: f32,
     },
     MouseButton {
         button: RemoteDesktopMouseButton,
@@ -391,6 +407,11 @@ impl fmt::Debug for RemoteDesktopHelperRequest {
                 .debug_struct("MouseMove")
                 .field("x", x)
                 .field("y", y)
+                .finish(),
+            Self::RelativeMouseMove { dx, dy } => formatter
+                .debug_struct("RelativeMouseMove")
+                .field("dx", dx)
+                .field("dy", dy)
                 .finish(),
             Self::MouseButton { button, state } => formatter
                 .debug_struct("MouseButton")
@@ -578,6 +599,17 @@ pub enum RemoteDesktopHelperEvent {
     },
     CursorDefault,
     CursorHidden,
+    PointerMode {
+        mode: RemoteDesktopPointerMode,
+    },
+    /// Playback channel status reported by the engine; PCM itself is consumed by the audio sink.
+    AudioStatus {
+        channel_id: u8,
+        playing: bool,
+        muted: bool,
+        /// Per-channel gains in the engine scale (0..=65535); empty when unknown.
+        volumes: Vec<u16>,
+    },
     ClipboardText {
         text: String,
     },
@@ -741,6 +773,22 @@ impl fmt::Debug for RemoteDesktopHelperEvent {
                 .finish(),
             Self::CursorDefault => formatter.write_str("CursorDefault"),
             Self::CursorHidden => formatter.write_str("CursorHidden"),
+            Self::PointerMode { mode } => formatter
+                .debug_struct("PointerMode")
+                .field("mode", mode)
+                .finish(),
+            Self::AudioStatus {
+                channel_id,
+                playing,
+                muted,
+                volumes,
+            } => formatter
+                .debug_struct("AudioStatus")
+                .field("channel_id", channel_id)
+                .field("playing", playing)
+                .field("muted", muted)
+                .field("volumes", &format_args!("<{} entries>", volumes.len()))
+                .finish(),
             Self::ClipboardText { text } => formatter
                 .debug_struct("ClipboardText")
                 .field("text", &format_args!("<redacted:{}>", text.chars().count()))

@@ -118,6 +118,7 @@ impl RemoteDesktopFakeBackend {
                 }
             }
             RemoteDesktopHelperRequest::MouseMove { .. }
+            | RemoteDesktopHelperRequest::RelativeMouseMove { .. }
             | RemoteDesktopHelperRequest::MouseButton { .. }
             | RemoteDesktopHelperRequest::Wheel { .. }
             | RemoteDesktopHelperRequest::Key { .. }

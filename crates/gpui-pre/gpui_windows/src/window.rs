@@ -48,6 +48,13 @@ pub(crate) struct PendingRendererRecovery {
 }
 
 pub struct WindowsWindowState {
+    pub relative_mouse_active: Cell<bool>,
+    pub relative_mouse_generation: Cell<u64>,
+    pub relative_mouse_position: Cell<Point<Pixels>>,
+    /// Screen position of the pointer before capture, restored on release.
+    pub relative_mouse_previous_position: Cell<Option<POINT>>,
+    /// Client-area screen point the pointer is warped back to after each move.
+    pub relative_mouse_anchor: Cell<POINT>,
     pub origin: Cell<Point<Pixels>>,
     pub logical_size: Cell<Size<Pixels>>,
     pub min_size: Option<Size<Pixels>>,
@@ -173,6 +180,11 @@ impl WindowsWindowState {
             .context("initializing Direct Manipulation")?;
 
         Ok(Self {
+            relative_mouse_active: Cell::new(false),
+            relative_mouse_generation: Cell::new(0),
+            relative_mouse_position: Cell::new(Point::default()),
+            relative_mouse_previous_position: Cell::new(None),
+            relative_mouse_anchor: Cell::new(POINT::default()),
             origin: Cell::new(origin),
             logical_size: Cell::new(logical_size),
             fullscreen_restore_bounds: Cell::new(fullscreen_restore_bounds),
@@ -677,8 +689,58 @@ impl rwh::HasDisplayHandle for WindowsWindow {
     }
 }
 
+impl WindowsWindowState {
+    /// Undoes a relative capture: restores the pointer position and re-shows
+    /// the cursor.
+    ///
+    /// The pointer is warped rather than clipped, so releasing it must put it
+    /// back where the user left it instead of at the warp anchor.
+    ///
+    /// It is idempotent because focus loss, window teardown, and the capture
+    /// owner's drop can all race to release the same capture.
+    pub(crate) fn release_relative_mouse(&self) {
+        if self.relative_mouse_active.replace(false) {
+            unsafe {
+                if let Some(previous) = self.relative_mouse_previous_position.take() {
+                    let _ = SetCursorPos(previous.x, previous.y);
+                }
+                SetCursor(self.current_cursor.get());
+            }
+        }
+    }
+}
+
+/// Releases the window's relative capture when the owning consumer drops it.
+///
+/// The generation guards against a stale owner releasing a newer capture that
+/// was started after an activation change.
+struct WindowsMouseCapture {
+    window: Weak<WindowsWindowInner>,
+    generation: u64,
+}
+
+impl PlatformMouseCapture for WindowsMouseCapture {
+    fn is_active(&self) -> bool {
+        self.window.upgrade().is_some_and(|window| {
+            window.state.relative_mouse_active.get()
+                && window.state.relative_mouse_generation.get() == self.generation
+        })
+    }
+}
+
+impl Drop for WindowsMouseCapture {
+    fn drop(&mut self) {
+        if let Some(window) = self.window.upgrade()
+            && window.state.relative_mouse_generation.get() == self.generation
+        {
+            window.state.release_relative_mouse();
+        }
+    }
+}
+
 impl Drop for WindowsWindow {
     fn drop(&mut self) {
+        self.state.release_relative_mouse();
         self.0.dialog_owner.close();
         unsafe { ShowWindowAsync(self.0.hwnd, SW_HIDE).ok().log_err() };
         // `DestroyWindow` below sends `WM_SHOWWINDOW`; without a callback the
@@ -701,6 +763,57 @@ impl Drop for WindowsWindow {
 }
 
 impl PlatformWindow for WindowsWindow {
+    /// Starts relative mouse motion by warping the pointer to the client centre.
+    ///
+    /// Raw input is deliberately not used here: it reports unaccelerated device
+    /// counts, so the remote pointer would ignore the pointer speed and
+    /// acceleration the user configured in Windows and would travel visibly
+    /// slower than a local pointer. Warping to a fixed anchor and reading the
+    /// client-area position instead keeps the system's own pointer ballistics
+    /// in the delta, which is what remote desktop clients on Windows do.
+    fn capture_relative_mouse(&self) -> Result<Box<dyn PlatformMouseCapture>> {
+        anyhow::ensure!(
+            !self.state.relative_mouse_active.get(),
+            "mouse is already captured"
+        );
+        // The anchor, the hidden cursor, and the saved position must describe
+        // one consistent state, so the whole setup runs before any of it is
+        // recorded as active.
+        unsafe {
+            anyhow::ensure!(
+                GetForegroundWindow() == self.hwnd,
+                "mouse capture requires an active window"
+            );
+            let mut previous = POINT::default();
+            GetCursorPos(&mut previous)?;
+
+            let mut client = RECT::default();
+            GetClientRect(self.hwnd, &mut client)?;
+            let mut anchor = POINT {
+                x: (client.right - client.left) / 2,
+                y: (client.bottom - client.top) / 2,
+            };
+            ClientToScreen(self.hwnd, &mut anchor).ok()?;
+            SetCursorPos(anchor.x, anchor.y)?;
+
+            self.state.relative_mouse_anchor.set(anchor);
+            self.state
+                .relative_mouse_previous_position
+                .set(Some(previous));
+            self.state
+                .relative_mouse_position
+                .set(self.mouse_position());
+            self.state.relative_mouse_active.set(true);
+            let generation = self.state.relative_mouse_generation.get().wrapping_add(1);
+            self.state.relative_mouse_generation.set(generation);
+            SetCursor(None);
+            Ok(Box::new(WindowsMouseCapture {
+                window: Rc::downgrade(&self.0),
+                generation,
+            }))
+        }
+    }
+
     fn bounds(&self) -> Bounds<Pixels> {
         self.state.bounds()
     }

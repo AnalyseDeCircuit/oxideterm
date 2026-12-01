@@ -603,6 +603,7 @@ impl WebWindowInner {
             }
 
             this.dispatch_input(PlatformInput::MouseMove(MouseMoveEvent {
+                relative_delta: None,
                 position,
                 pressed_button: current_pressed,
                 modifiers,

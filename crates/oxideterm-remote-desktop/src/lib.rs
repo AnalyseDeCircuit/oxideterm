@@ -40,8 +40,8 @@ pub use helper_protocol::{
     RemoteDesktopClipboardData, RemoteDesktopClipboardFormat, RemoteDesktopErrorCategory,
     RemoteDesktopHelperEvent, RemoteDesktopHelperRequest, RemoteDesktopKey, RemoteDesktopKeyState,
     RemoteDesktopLockKeys, RemoteDesktopMouseButton, RemoteDesktopMouseButtonState,
-    RemoteDesktopServerCertificate, RemoteDesktopServerIdentityKind, RemoteDesktopSpiceUsbDevice,
-    RemoteDesktopWheelDelta,
+    RemoteDesktopPointerMode, RemoteDesktopServerCertificate, RemoteDesktopServerIdentityKind,
+    RemoteDesktopSpiceUsbDevice, RemoteDesktopWheelDelta,
 };
 pub use model::{
     NegotiatedCapabilities, NegotiatedCapabilityStatus,

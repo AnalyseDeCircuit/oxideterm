@@ -706,6 +706,41 @@ remote cursor. Preserve `CursorStyle::None` across the full platform split:
   handle; `gpui_windows/src/events.rs` applies that handle and returns TRUE
   for a handled `WM_SETCURSOR`, leaving native resize borders to Windows.
 
+### Relative mouse capture for remote desktop
+
+Remote desktop pointers that are driven by the server need unaccelerated motion
+while the local cursor stays anchored. Preserve the whole chain, because the
+platform layers can only see platform-local motion once the core type carries
+it:
+
+- `crates/gpui-pre/gpui/src/platform.rs` adds `PlatformMouseCapture` and the
+  `PlatformWindow::capture_relative_mouse` default that fails on backends
+  without support;
+- `crates/gpui-pre/gpui/src/window.rs` forwards `Window::capture_relative_mouse`
+  to the platform window;
+- `crates/gpui-pre/gpui/src/interactive.rs` adds
+  `MouseMoveEvent::relative_delta`, an `Option<Point<Pixels>>` that is only
+  populated by a captured backend; macOS reports `NSEvent` deltas for dragged
+  and moved events regardless of capture, so consumers must gate on their own
+  capture state instead of the option;
+- `crates/gpui-pre/gpui_macos/src/window.rs` associates the cursor with the
+  AppKit window during capture, returns an owned guard that restores it, and
+  releases on key-window loss, close, and teardown;
+- `crates/gpui-pre/gpui_windows/src/events.rs` switches to anchor-warped motion
+  and `relative_delta` dispatch, and releases on window deactivation, while
+  `crates/gpui-pre/gpui_windows/src/window.rs` owns the cursor/position rollback;
+- `crates/gpui-pre/gpui_linux/src/linux/wayland/client.rs` binds
+  `zwp_relative_pointer_manager_v1` and `zwp_pointer_constraints_v1`, reports
+  `RelativeMotion` deltas as `MouseMoveEvent`, and releases on pointer leave and
+  capture drop;
+- `crates/gpui-pre/gpui_linux/src/linux/x11/client.rs` grabs the pointer into a
+  one-pixel input-only confinement window and converts XI2 `RawMotion` deltas,
+  releasing on focus loss, window teardown, and capture drop.
+
+Capture is a consumer-owned lease: dropping the returned guard must release the
+grab, and the app layer must never enter server-relative pointer mode before the
+platform reports an active capture.
+
 ### Virtual GPU metadata
 
 OxideTerm render policy must distinguish virtual adapters from CPU software
