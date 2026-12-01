@@ -2558,16 +2558,20 @@ mod tests {
                 ]
             );
         });
-        let error_background: gpui::Hsla = workspace.read_with(cx, |workspace, _| {
-            rgba((workspace.tokens.ui.error << 8) | 0x1a).into()
+        let error_border: gpui::Hsla = workspace.read_with(cx, |workspace, _| {
+            rgba((workspace.tokens.ui.error << 8) | 0x80).into()
         });
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
+            let quads = window.painted_quads();
             assert!(
-                window
-                    .painted_quads()
-                    .iter()
-                    .any(|quad| { quad.background.as_solid() == Some(error_background) }),
+                quads.iter().any(|border_quad| {
+                    border_quad.border_color == error_border.into()
+                        && quads.iter().any(|bg_quad| {
+                            bg_quad.bounds == border_quad.bounds
+                                && bg_quad.background.as_solid().is_some_and(|bg| bg.a >= 0.85)
+                        })
+                }),
                 "the error toast must be painted in the current window"
             );
         });

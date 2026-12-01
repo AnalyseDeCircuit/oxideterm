@@ -247,7 +247,7 @@ impl TerminalPane {
             || (legacy && is_legacy_terminal_copy_shortcut(key, modifiers))
         {
             // Preserve the long-standing terminal convention without consuming plain Insert.
-            self.copy_current_selection_or_snapshot(cx);
+            self.copy_to_clipboard(cx);
             return true;
         }
         if configured == Some(TerminalShortcut::Paste)
@@ -841,19 +841,9 @@ impl TerminalPane {
             return;
         }
 
-        if cfg!(target_os = "macos") {
-            self.copy_current_selection_or_snapshot(cx);
-            return;
-        }
-
-        if self.settings.smart_copy
-            && smart_copy_selection_is_owned_by_terminal_ui(mode)
-            && self.copy_selection_to_clipboard_if_present(cx)
-        {
-            return;
-        }
-
-        self.send_user_protocol_bytes(&[0x03], cx);
+        // Explicit copy actions (terminal.copy, terminal.copyAlternate, and Edit -> Copy)
+        // must always copy rather than applying bare Ctrl+C Smart Copy guards or sending 0x03.
+        self.copy_current_selection_or_snapshot(cx);
     }
 
     fn handle_free_type_clipboard_shortcut(
@@ -5745,6 +5735,101 @@ mod tests {
         assert!(!smart_copy_selection_is_owned_by_terminal_ui(
             TermMode::MOUSE_REPORT_CLICK
         ));
+    }
+
+    #[gpui::test]
+    fn explicit_copy_copies_selection_in_tui_modes_without_sending_ctrl_c(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane = cx.update(|window, cx| {
+            cx.set_global(TerminalKeybindings {
+                bindings: vec![(
+                    gpui::KeyBinding::new("ctrl-insert", gpui::NoAction {}, None),
+                    TerminalShortcut::Copy,
+                )],
+                normalize: |key| Some(key.clone()),
+            });
+            cx.new(|cx| {
+                TerminalPane::new_recording_playback(
+                    24,
+                    4,
+                    TerminalUiPreferences::default(),
+                    window,
+                    cx,
+                )
+                .unwrap()
+            })
+        });
+        let delivered = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let output = delivered.clone();
+        pane.update(cx, |pane, cx| {
+            pane.test_accepts_input = true;
+            pane.set_input_broadcaster(Some(Rc::new(move |_, bytes, _| {
+                output.borrow_mut().push(bytes.to_vec());
+            })));
+            let select_word = |pane: &mut TerminalPane| {
+                let snapshot = pane.terminal.lock().snapshot();
+                pane.snapshot = pane.stamp_snapshot(snapshot);
+                pane.set_selection(Some(TerminalSelection {
+                    anchor: TerminalGridPoint { line: 0, col: 0 },
+                    head: TerminalGridPoint { line: 0, col: 4 },
+                    mode: TerminalSelectionMode::Simple,
+                }));
+            };
+
+            // Normal screen, alternate screen, and mouse-tracking TUI modes must all
+            // copy via explicit Copy regardless of smart_copy.
+            for (sequence, expected, smart_copy) in [
+                (b"shell line".as_slice(), "shell", true),
+                (b"\x1b[?1049h\x1b[Hnano1 text".as_slice(), "nano1", true),
+                (b"\x1b[?1000h\x1b[Hless1 text".as_slice(), "less1", false),
+            ] {
+                pane.settings.smart_copy = smart_copy;
+                pane.terminal.lock().feed_recording_output(sequence);
+                select_word(pane);
+                cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+                pane.copy_to_clipboard(cx);
+                assert_eq!(
+                    cx.read_from_clipboard().and_then(|item| item.text()),
+                    Some(expected.to_string()),
+                    "explicit copy_to_clipboard must copy in smart_copy={smart_copy}"
+                );
+            }
+            assert!(
+                delivered.borrow().is_empty(),
+                "explicit copy_to_clipboard must never emit 0x03 to PTY"
+            );
+
+            // Alternate copy shortcut shares identical explicit-copy semantics in TUI mode.
+            select_word(pane);
+            cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
+            let copy_alternate = KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("ctrl-insert").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            assert!(pane.handle_key(&copy_alternate, cx));
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some("less1".to_string())
+            );
+            assert!(delivered.borrow().is_empty());
+
+            // Bare Ctrl+C in alternate screen keeps sending 0x03 to the TUI application.
+            pane.settings.smart_copy = true;
+            select_word(pane);
+            cx.write_to_clipboard(ClipboardItem::new_string("keep".into()));
+            let bare_ctrl_c = KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("ctrl-c").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            assert!(pane.handle_key(&bare_ctrl_c, cx));
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some("keep".to_string())
+            );
+            assert_eq!(delivered.borrow().as_slice(), &[b"\x03".to_vec()]);
+        });
     }
 
     #[test]
