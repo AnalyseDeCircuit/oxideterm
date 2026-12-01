@@ -313,7 +313,7 @@ impl CredentialPage<'_> {
                                     .max_h(px(PRIVILEGE_SCOPE_LIST_MAX_HEIGHT))
                                     .overflow_y_scroll()
                                     .track_scroll(&scope_scroll)
-                                    .on_scroll(|_, _, cx| cx.stop_propagation())
+                                    .chain_vertical_scroll(&scope_scroll)
                                     .child(scope_list),
                             )
                             .vertical_scrollbar(&scope_scroll),

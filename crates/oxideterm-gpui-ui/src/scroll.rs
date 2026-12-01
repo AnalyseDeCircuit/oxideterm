@@ -166,6 +166,36 @@ pub trait ScrollableElement: InteractiveElement + Styled + ParentElement + Eleme
         )
     }
 
+    /// Stops scroll propagation only while this `overflow_y_scroll` container
+    /// actually consumes vertical movement within its scrollable range.
+    fn chain_vertical_scroll(self, scroll_handle: &ScrollHandle) -> Self
+    where
+        Self: StatefulInteractiveElement,
+    {
+        let scroll_handle = scroll_handle.clone();
+        self.on_scroll(move |event, window, cx| {
+            // Div's built-in scroll listener updates the offset first in bubble
+            // phase without clamping; clamp immediately so boundary ticks do not
+            // overshoot and only consume the event when movement stayed inside bounds.
+            let raw_delta = event.delta.pixel_delta(window.line_height());
+            let applied_delta_y = if raw_delta.y != px(0.0) {
+                raw_delta.y
+            } else {
+                raw_delta.x
+            };
+            let after = scroll_handle.offset();
+            let max_y = scroll_handle.max_offset().y.max(px(0.0));
+            let clamped_after_y = after.y.clamp(-max_y, px(0.0));
+            if clamped_after_y != after.y {
+                scroll_handle.set_offset(Point::new(after.x, clamped_after_y));
+            }
+            let clamped_before_y = (after.y - applied_delta_y).clamp(-max_y, px(0.0));
+            if clamped_after_y != clamped_before_y {
+                cx.stop_propagation();
+            }
+        })
+    }
+
     // Preserve the viewport's call site so sibling scroll areas own separate state.
     #[track_caller]
     fn overflow_y_scrollbar(self) -> Scrollable<Self> {
@@ -582,5 +612,111 @@ mod tests {
         assert_eq!(geometry.thumb_length, 24.0);
         assert_eq!(geometry.thumb_start, 0.0);
         assert_eq!(scroll_position_for_thumb_start(0.0, geometry), 0.0);
+    }
+
+    struct NestedChainedScrollList {
+        outer: gpui::ListState,
+        inner: ScrollHandle,
+        inner_content_height: gpui::Pixels,
+    }
+
+    impl Render for NestedChainedScrollList {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let inner = self.inner.clone();
+            let inner_content_height = self.inner_content_height;
+            div().size_full().child(
+                gpui::list(self.outer.clone(), move |ix, _, _| {
+                    if ix == 0 {
+                        div()
+                            .id("nested-scroll")
+                            .w_full()
+                            .max_h(px(60.0))
+                            .overflow_y_scroll()
+                            .track_scroll(&inner)
+                            .chain_vertical_scroll(&inner)
+                            .debug_selector(|| "nested-scroll-viewport".into())
+                            .child(div().w_full().h(inner_content_height).flex_none())
+                            .into_any_element()
+                    } else {
+                        div().w_full().h(px(220.0)).into_any_element()
+                    }
+                })
+                .size_full(),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn chain_vertical_scroll_forwards_unconsumed_wheel_events_to_outer_list(
+        cx: &mut TestAppContext,
+    ) {
+        let outer = gpui::ListState::new(2, gpui::ListAlignment::Top, px(0.0)).measure_all();
+        let inner = ScrollHandle::new();
+        let (view, cx) = cx.add_window_view(|_, _| NestedChainedScrollList {
+            outer: outer.clone(),
+            inner: inner.clone(),
+            inner_content_height: px(40.0),
+        });
+        cx.simulate_resize(size(px(240.0), px(160.0)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let nested_center = cx.debug_bounds("nested-scroll-viewport").unwrap().center();
+
+        let scroll_at = |cx: &mut gpui::VisualTestContext, position, dy| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position,
+                delta: gpui::ScrollDelta::Pixels(point(px(0.0), dy)),
+                modifiers: Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
+            });
+        };
+
+        // Non-overflowing inner containers must not swallow outer list scrolling.
+        scroll_at(cx, nested_center, px(-30.0));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            outer.scroll_px_offset_for_scrollbar().y < px(0.0),
+            "non-overflowing nested scroll box must bubble wheel input to the outer list"
+        );
+
+        // Reset to overflowing inner content and scroll from top through bottom edge.
+        view.update(cx, |this, cx| {
+            this.outer.reset(2);
+            this.inner.set_offset(point(px(0.0), px(0.0)));
+            this.inner_content_height = px(120.0);
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let nested_center = cx.debug_bounds("nested-scroll-viewport").unwrap().center();
+        assert_eq!(outer.scroll_px_offset_for_scrollbar().y, px(0.0));
+
+        // Mid-range scroll moves only the inner container.
+        scroll_at(cx, nested_center, px(-40.0));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(inner.offset().y, px(-40.0));
+        assert_eq!(outer.scroll_px_offset_for_scrollbar().y, px(0.0));
+
+        // Final tick into the bottom edge clamps without leaking to the outer list.
+        scroll_at(cx, nested_center, px(-40.0));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(inner.offset().y, px(-60.0));
+        assert_eq!(outer.scroll_px_offset_for_scrollbar().y, px(0.0));
+
+        // Once already at the bottom limit, further down-scroll chains to the outer list.
+        scroll_at(cx, nested_center, px(-30.0));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let outer_after_chain = outer.scroll_px_offset_for_scrollbar().y;
+        assert!(
+            outer_after_chain < px(0.0),
+            "at inner bottom limit, further down-scroll must move the outer list"
+        );
+
+        // Scrolling back up while hovered over the nested box reclaims wheel input for inner.
+        let nested_center = cx.debug_bounds("nested-scroll-viewport").unwrap().center();
+        scroll_at(cx, nested_center, px(25.0));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(inner.offset().y, px(-35.0));
+        assert_eq!(outer.scroll_px_offset_for_scrollbar().y, outer_after_chain);
     }
 }

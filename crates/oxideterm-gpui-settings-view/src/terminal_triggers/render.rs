@@ -48,7 +48,7 @@ fn terminal_trigger_connection_list(
                 .max_h(px(TERMINAL_TRIGGER_RULE_LIST_MAX_HEIGHT))
                 .overflow_y_scroll()
                 .track_scroll(scroll)
-                .on_scroll(|_, _, cx| cx.stop_propagation())
+                .chain_vertical_scroll(scroll)
                 .child(div().w_full().flex().flex_col().gap(px(4.0)).children(rows)),
         )
         .vertical_scrollbar(scroll)

@@ -284,7 +284,7 @@ impl SettingsControls<'_> {
                         .max_h(px(360.0))
                         .overflow_y_scroll()
                         .track_scroll(scroll)
-                        .on_scroll(|_, _, cx| cx.stop_propagation())
+                        .chain_vertical_scroll(scroll)
                         .child(list),
                 )
                 .vertical_scrollbar(scroll),
