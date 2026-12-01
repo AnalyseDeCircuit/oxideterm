@@ -288,3 +288,166 @@ fn plugin_profiles_appear_in_upload_selection_and_field_diffs_without_secret_ref
         Some(BTreeSet::new())
     );
 }
+
+#[test]
+fn container_and_remote_desktop_field_diffs_cover_metadata_and_spice_redaction() {
+    let mut remote_container = ContainerProfile::new(
+        "App",
+        oxideterm_docker::EngineTarget::Kube {
+            context: Some("prod".into()),
+            namespace: "default".into(),
+        },
+        "web-0",
+        Some("default".into()),
+        Some("api".into()),
+        oxideterm_docker::ContainerLaunchMode::Shell { shell: None },
+    );
+    remote_container.notes = Some("remote note".into());
+    let mut local_container = remote_container.clone();
+    local_container.namespace = Some("staging".into());
+    local_container.pod_container = Some("worker".into());
+    local_container.notes = Some("local note".into());
+
+    let mut local_desktop: RemoteDesktopProfile = serde_json::from_value(serde_json::json!({
+        "id": "spice-1",
+        "name": "Lab SPICE",
+        "protocol": "spice",
+        "host": "vm.local",
+        "port": 5900,
+        "created_at": "2026-12-01T00:00:00Z",
+        "updated_at": "2026-12-01T00:00:00Z",
+        "session_options": {
+            "spice": {
+                "tlsPort": 5901,
+                "caCertPem": "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----",
+                "proxy": "http://user:s3cret@proxy.internal:3128"
+            }
+        }
+    }))
+    .unwrap();
+    let mut remote_desktop = local_desktop.clone();
+    remote_desktop.port = 5902;
+    local_desktop.domain = Some("CORP".into());
+
+    let preview = CloudSyncPendingPreview::Structured(StructuredPreview {
+        remote_metadata: Default::default(),
+        manifest: oxideterm_cloud_sync::create_manifest_base(
+            "rev-1",
+            "2026-12-01T00:00:00Z",
+            "device",
+            SyncScope::default(),
+        ),
+        connections_snapshot: None,
+        forwards_snapshot: None,
+        quick_commands_snapshot_json: None,
+        serial_profiles_snapshot: None,
+        container_profiles_snapshot: Some(ContainerProfilesSyncSnapshot {
+            revision: "c-remote".into(),
+            exported_at: "2026-12-01T00:00:00Z".into(),
+            records: vec![remote_container],
+            tombstones: Vec::new(),
+        }),
+        ble_profiles_snapshot: None,
+        telnet_profiles_snapshot: None,
+        mosh_profiles_snapshot: None,
+        standalone_sftp_profiles_snapshot: None,
+        remote_desktop_profiles_snapshot: Some(RemoteDesktopProfilesSyncSnapshot {
+            revision: "d-remote".into(),
+            exported_at: "2026-12-01T00:00:00Z".into(),
+            records: vec![remote_desktop],
+            tombstones: Vec::new(),
+        }),
+        base_connections_snapshot: None,
+        base_forwards_snapshot: None,
+        base_quick_commands_snapshot_json: None,
+        base_serial_profiles_snapshot: None,
+        base_container_profiles_snapshot: None,
+        base_ble_profiles_snapshot: None,
+        base_telnet_profiles_snapshot: None,
+        base_mosh_profiles_snapshot: None,
+        base_standalone_sftp_profiles_snapshot: None,
+        base_remote_desktop_profiles_snapshot: None,
+        sensitive_credentials_entry: None,
+        sensitive_credentials_preview: None,
+        app_settings_entries: Default::default(),
+        app_settings_sections: Default::default(),
+        plugin_settings_entries: Default::default(),
+        plugin_settings_counts: Default::default(),
+    });
+    let local = CloudSyncLocalFieldDiffSnapshot {
+        container_profiles: Some(ContainerProfilesSyncSnapshot {
+            revision: "c-local".into(),
+            exported_at: "2026-12-01T00:00:00Z".into(),
+            records: vec![local_container],
+            tombstones: Vec::new(),
+        }),
+        remote_desktop_profiles: Some(RemoteDesktopProfilesSyncSnapshot {
+            revision: "d-local".into(),
+            exported_at: "2026-12-01T00:00:00Z".into(),
+            records: vec![local_desktop],
+            tombstones: Vec::new(),
+        }),
+        ..Default::default()
+    };
+
+    let items = cloud_sync_upload_field_diff_items(&preview, &local, &SyncScope::default());
+    let container_item = items
+        .iter()
+        .find(|item| item.section_label_key == "plugin.cloud_sync.settings.sync_container_profiles")
+        .expect("container field diff item");
+    assert_eq!(
+        container_item
+            .fields
+            .iter()
+            .map(|f| f.label_key)
+            .collect::<Vec<_>>(),
+        vec![
+            "modals.new_connection.container_column_namespace",
+            "modals.new_connection.container_pod_container",
+            "ssh.form.notes",
+        ]
+    );
+
+    let desktop_item = items
+        .iter()
+        .find(|item| {
+            item.section_label_key == "plugin.cloud_sync.settings.sync_remote_desktop_profiles"
+        })
+        .expect("remote desktop field diff item");
+    let keys = desktop_item
+        .fields
+        .iter()
+        .map(|f| f.label_key)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        vec![
+            "plugin.cloud_sync.diff_fields.port",
+            "modals.new_connection.rdp_domain",
+        ]
+    );
+
+    // Changing SPICE proxy/PEM options produces an options diff without leaking password text.
+    let mut remote_desktop_changed_spice = local.remote_desktop_profiles.as_ref().unwrap().clone();
+    remote_desktop_changed_spice.records[0].domain = Some("CORP".into());
+    let mut local_changed_spice = remote_desktop_changed_spice.clone();
+    local_changed_spice.records[0]
+        .session_options
+        .spice
+        .tls_port = Some(5909);
+    let mut spice_diffs = Vec::new();
+    push_upload_remote_desktop_profile_field_diffs(
+        &mut spice_diffs,
+        Some(&remote_desktop_changed_spice),
+        &local_changed_spice,
+    );
+    let options_field = spice_diffs[0]
+        .fields
+        .iter()
+        .find(|f| f.label_key == "plugin.cloud_sync.diff_fields.plugin_configuration")
+        .expect("session_options diff field");
+    let rendered = options_field.after.as_deref().unwrap();
+    assert!(!rendered.contains("s3cret"));
+    assert!(!rendered.contains("BEGIN CERTIFICATE"));
+    assert!(rendered.contains("5909"));
+}

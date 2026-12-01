@@ -338,10 +338,74 @@ fn container_launch_label(launch: &oxideterm_docker::ContainerLaunchMode) -> Str
     }
 }
 
+fn profile_entries_changed<const N: usize>(
+    before: [(&'static str, Option<String>); N],
+    after: [(&'static str, Option<String>); N],
+) -> Vec<CloudSyncFieldDiffField> {
+    let mut fields = Vec::new();
+    for ((label, before_value), (_, after_value)) in before.into_iter().zip(after) {
+        push_changed(&mut fields, label, before_value, after_value);
+    }
+    fields
+}
+
+fn profile_entries_merged<const N: usize>(
+    base: [(&'static str, Option<String>); N],
+    local: [(&'static str, Option<String>); N],
+    remote: [(&'static str, Option<String>); N],
+    effective: [(&'static str, Option<String>); N],
+    conflict_strategy: &ConflictStrategy,
+) -> Vec<CloudSyncFieldDiffField> {
+    let mut fields = Vec::new();
+    for (index, (label, effective_value)) in effective.into_iter().enumerate() {
+        push_merge_changed(
+            &mut fields,
+            label,
+            base[index].1.clone(),
+            local[index].1.clone(),
+            remote[index].1.clone(),
+            effective_value,
+            conflict_strategy,
+        );
+    }
+    fields
+}
+
+fn container_profile_diff_entries(value: &ContainerProfile) -> [(&'static str, Option<String>); 8] {
+    [
+        (
+            "plugin.cloud_sync.diff_fields.name",
+            Some(value.name.clone()),
+        ),
+        ("plugin.cloud_sync.diff_fields.group", value.group.clone()),
+        (
+            "plugin.cloud_sync.diff_fields.engine",
+            Some(container_engine_label(&value.engine)),
+        ),
+        (
+            "plugin.cloud_sync.diff_fields.container_name",
+            Some(value.container_name.clone()),
+        ),
+        (
+            "modals.new_connection.container_column_namespace",
+            value.namespace.clone(),
+        ),
+        (
+            "modals.new_connection.container_pod_container",
+            value.pod_container.clone(),
+        ),
+        (
+            "plugin.cloud_sync.diff_fields.launch_mode",
+            Some(container_launch_label(&value.launch)),
+        ),
+        ("ssh.form.notes", value.notes.clone()),
+    ]
+}
+
 pub(super) fn container_profile_summary_fields(
     value: &ContainerProfile,
 ) -> Vec<CloudSyncFieldDiffField> {
-    vec![
+    let mut fields = vec![
         field(
             "plugin.cloud_sync.diff_fields.container_name",
             None,
@@ -357,45 +421,35 @@ pub(super) fn container_profile_summary_fields(
             None,
             Some(container_launch_label(&value.launch)),
         ),
-    ]
+    ];
+    if let Some(namespace) = &value.namespace {
+        fields.push(field(
+            "modals.new_connection.container_column_namespace",
+            None,
+            Some(namespace.clone()),
+        ));
+    }
+    if let Some(pod_container) = &value.pod_container {
+        fields.push(field(
+            "modals.new_connection.container_pod_container",
+            None,
+            Some(pod_container.clone()),
+        ));
+    }
+    if let Some(notes) = &value.notes {
+        fields.push(field("ssh.form.notes", None, Some(notes.clone())));
+    }
+    fields
 }
 
 pub(super) fn container_profile_changed_fields(
     before: &ContainerProfile,
     after: &ContainerProfile,
 ) -> Vec<CloudSyncFieldDiffField> {
-    let mut fields = Vec::new();
-    push_changed(
-        &mut fields,
-        "plugin.cloud_sync.diff_fields.name",
-        Some(before.name.clone()),
-        Some(after.name.clone()),
-    );
-    push_changed(
-        &mut fields,
-        "plugin.cloud_sync.diff_fields.group",
-        before.group.clone(),
-        after.group.clone(),
-    );
-    push_changed(
-        &mut fields,
-        "plugin.cloud_sync.diff_fields.engine",
-        Some(container_engine_label(&before.engine)),
-        Some(container_engine_label(&after.engine)),
-    );
-    push_changed(
-        &mut fields,
-        "plugin.cloud_sync.diff_fields.container_name",
-        Some(before.container_name.clone()),
-        Some(after.container_name.clone()),
-    );
-    push_changed(
-        &mut fields,
-        "plugin.cloud_sync.diff_fields.launch_mode",
-        Some(container_launch_label(&before.launch)),
-        Some(container_launch_label(&after.launch)),
-    );
-    fields
+    profile_entries_changed(
+        container_profile_diff_entries(before),
+        container_profile_diff_entries(after),
+    )
 }
 
 pub(super) fn container_profile_merge_fields(
@@ -405,51 +459,164 @@ pub(super) fn container_profile_merge_fields(
     effective: &ContainerProfile,
     conflict_strategy: &ConflictStrategy,
 ) -> Vec<CloudSyncFieldDiffField> {
-    let mut fields = Vec::new();
-    push_merge_changed(
-        &mut fields,
-        "plugin.cloud_sync.diff_fields.name",
-        Some(base.name.clone()),
-        Some(local.name.clone()),
-        Some(remote.name.clone()),
-        Some(effective.name.clone()),
+    profile_entries_merged(
+        container_profile_diff_entries(base),
+        container_profile_diff_entries(local),
+        container_profile_diff_entries(remote),
+        container_profile_diff_entries(effective),
         conflict_strategy,
-    );
-    push_merge_changed(
-        &mut fields,
-        "plugin.cloud_sync.diff_fields.group",
-        base.group.clone(),
-        local.group.clone(),
-        remote.group.clone(),
-        effective.group.clone(),
-        conflict_strategy,
-    );
-    push_merge_changed(
-        &mut fields,
-        "plugin.cloud_sync.diff_fields.engine",
-        Some(container_engine_label(&base.engine)),
-        Some(container_engine_label(&local.engine)),
-        Some(container_engine_label(&remote.engine)),
-        Some(container_engine_label(&effective.engine)),
-        conflict_strategy,
-    );
-    push_merge_changed(
-        &mut fields,
-        "plugin.cloud_sync.diff_fields.container_name",
-        Some(base.container_name.clone()),
-        Some(local.container_name.clone()),
-        Some(remote.container_name.clone()),
-        Some(effective.container_name.clone()),
-        conflict_strategy,
-    );
-    push_merge_changed(
-        &mut fields,
-        "plugin.cloud_sync.diff_fields.launch_mode",
-        Some(container_launch_label(&base.launch)),
-        Some(container_launch_label(&local.launch)),
-        Some(container_launch_label(&remote.launch)),
-        Some(container_launch_label(&effective.launch)),
-        conflict_strategy,
-    );
+    )
+}
+
+fn remote_desktop_upstream_proxy_label(policy: &SavedUpstreamProxyPolicy) -> String {
+    match policy {
+        SavedUpstreamProxyPolicy::Direct => "direct".to_string(),
+        SavedUpstreamProxyPolicy::UseGlobal => "global".to_string(),
+        SavedUpstreamProxyPolicy::Custom { proxy } => {
+            format!("{:?}://{}:{}", proxy.protocol, proxy.host, proxy.port)
+        }
+    }
+}
+
+fn redact_proxy_url_credentials(proxy: &str) -> String {
+    let Ok(mut parsed) = url::Url::parse(proxy) else {
+        return proxy.to_string();
+    };
+    if parsed.password().is_some() || !parsed.username().is_empty() {
+        let _ = parsed.set_username(CLOUD_SYNC_FIELD_REDACTED_VALUE);
+        let _ = parsed.set_password(Some(CLOUD_SYNC_FIELD_REDACTED_VALUE));
+    }
+    parsed.to_string()
+}
+
+fn remote_desktop_session_options_text(value: &RemoteDesktopProfile) -> Option<String> {
+    let mut json = serde_json::to_value(&value.session_options).ok()?;
+    if let Some(spice) = json
+        .get_mut("spice")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        if let Some(pem) = spice
+            .get("caCertPem")
+            .and_then(serde_json::Value::as_str)
+            .filter(|pem| !pem.is_empty())
+        {
+            let summary = format!("<pem:{}B>", pem.len());
+            spice.insert("caCertPem".into(), serde_json::Value::String(summary));
+        }
+        if let Some(proxy) = spice
+            .get("proxy")
+            .and_then(serde_json::Value::as_str)
+            .filter(|proxy| !proxy.is_empty())
+        {
+            let redacted = redact_proxy_url_credentials(proxy);
+            spice.insert("proxy".into(), serde_json::Value::String(redacted));
+        }
+    }
+    Some(json.to_string())
+}
+
+fn remote_desktop_profile_diff_entries(
+    value: &RemoteDesktopProfile,
+) -> [(&'static str, Option<String>); 13] {
+    [
+        (
+            "plugin.cloud_sync.diff_fields.name",
+            Some(value.name.clone()),
+        ),
+        ("plugin.cloud_sync.diff_fields.group", value.group.clone()),
+        ("ssh.form.notes", value.notes.clone()),
+        (
+            "settings_view.network.protocol",
+            Some(value.protocol.provider_id().to_string()),
+        ),
+        (
+            "plugin.cloud_sync.diff_fields.host",
+            Some(value.host.clone()),
+        ),
+        (
+            "plugin.cloud_sync.diff_fields.port",
+            Some(value.port.to_string()),
+        ),
+        (
+            "plugin.cloud_sync.diff_fields.username",
+            value.username.clone(),
+        ),
+        ("modals.new_connection.rdp_domain", value.domain.clone()),
+        (
+            "modals.new_connection.remote_desktop_ssh_gateway",
+            value.ssh_gateway_connection_id.clone(),
+        ),
+        (
+            "settings_view.network.proxy",
+            Some(remote_desktop_upstream_proxy_label(&value.upstream_proxy)),
+        ),
+        (
+            "ssh.form.use_empty_password",
+            Some(value.empty_password.to_string()),
+        ),
+        (
+            "sidebar.host_filesystems.filters.read_only",
+            Some(value.read_only.to_string()),
+        ),
+        (
+            "plugin.cloud_sync.diff_fields.plugin_configuration",
+            remote_desktop_session_options_text(value),
+        ),
+    ]
+}
+
+pub(super) fn remote_desktop_profile_summary_fields(
+    value: &RemoteDesktopProfile,
+) -> Vec<CloudSyncFieldDiffField> {
+    let mut fields = vec![
+        field(
+            "settings_view.network.protocol",
+            None,
+            Some(value.protocol.provider_id().to_string()),
+        ),
+        field(
+            "plugin.cloud_sync.diff_fields.host",
+            None,
+            Some(value.host.clone()),
+        ),
+        field(
+            "plugin.cloud_sync.diff_fields.port",
+            None,
+            Some(value.port.to_string()),
+        ),
+    ];
+    if let Some(username) = &value.username {
+        fields.push(field(
+            "plugin.cloud_sync.diff_fields.username",
+            None,
+            Some(username.clone()),
+        ));
+    }
     fields
+}
+
+pub(super) fn remote_desktop_profile_changed_fields(
+    before: &RemoteDesktopProfile,
+    after: &RemoteDesktopProfile,
+) -> Vec<CloudSyncFieldDiffField> {
+    profile_entries_changed(
+        remote_desktop_profile_diff_entries(before),
+        remote_desktop_profile_diff_entries(after),
+    )
+}
+
+pub(super) fn remote_desktop_profile_merge_fields(
+    base: &RemoteDesktopProfile,
+    local: &RemoteDesktopProfile,
+    remote: &RemoteDesktopProfile,
+    effective: &RemoteDesktopProfile,
+    conflict_strategy: &ConflictStrategy,
+) -> Vec<CloudSyncFieldDiffField> {
+    profile_entries_merged(
+        remote_desktop_profile_diff_entries(base),
+        remote_desktop_profile_diff_entries(local),
+        remote_desktop_profile_diff_entries(remote),
+        remote_desktop_profile_diff_entries(effective),
+        conflict_strategy,
+    )
 }

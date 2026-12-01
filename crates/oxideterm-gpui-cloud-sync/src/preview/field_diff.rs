@@ -594,6 +594,37 @@ impl ProfileFieldDiffRecord for ContainerProfile {
     }
 }
 
+impl ProfileFieldDiffRecord for RemoteDesktopProfile {
+    const SETTINGS_KEY: &'static str = "plugin.cloud_sync.settings.sync_remote_desktop_profiles";
+    fn diff_record_id(&self) -> &str {
+        &self.id
+    }
+    fn diff_record_name(&self) -> &str {
+        &self.name
+    }
+    fn diff_merge_fields(
+        base: &Self,
+        local: &Self,
+        remote: &Self,
+        effective_remote: &Self,
+        conflict_strategy: &ConflictStrategy,
+    ) -> Vec<CloudSyncFieldDiffField> {
+        remote_desktop_profile_merge_fields(
+            base,
+            local,
+            remote,
+            effective_remote,
+            conflict_strategy,
+        )
+    }
+    fn diff_changed_fields(remote: &Self, local: &Self) -> Vec<CloudSyncFieldDiffField> {
+        remote_desktop_profile_changed_fields(remote, local)
+    }
+    fn diff_summary_fields(profile: &Self) -> Vec<CloudSyncFieldDiffField> {
+        remote_desktop_profile_summary_fields(profile)
+    }
+}
+
 fn push_upload_profile_field_diffs<P: ProfileFieldDiffRecord>(
     items: &mut Vec<CloudSyncFieldDiffItem>,
     remote_records: &[P],
@@ -778,6 +809,36 @@ pub(super) fn push_serial_profile_field_diffs(
     remote: &SerialProfilesSyncSnapshot,
     base: Option<&SerialProfilesSyncSnapshot>,
     local: Option<&SerialProfilesSyncSnapshot>,
+    conflict_strategy: &ConflictStrategy,
+) {
+    push_profile_field_diffs(
+        items,
+        &remote.records,
+        base.map(|snapshot| snapshot.records.as_slice()),
+        local.map(|snapshot| snapshot.records.as_slice()),
+        conflict_strategy,
+    );
+}
+
+pub(super) fn push_upload_remote_desktop_profile_field_diffs(
+    items: &mut Vec<CloudSyncFieldDiffItem>,
+    remote: Option<&RemoteDesktopProfilesSyncSnapshot>,
+    local: &RemoteDesktopProfilesSyncSnapshot,
+) {
+    push_upload_profile_field_diffs(
+        items,
+        remote
+            .map(|snapshot| snapshot.records.as_slice())
+            .unwrap_or(&[]),
+        &local.records,
+    );
+}
+
+pub(super) fn push_remote_desktop_profile_field_diffs(
+    items: &mut Vec<CloudSyncFieldDiffItem>,
+    remote: &RemoteDesktopProfilesSyncSnapshot,
+    base: Option<&RemoteDesktopProfilesSyncSnapshot>,
+    local: Option<&RemoteDesktopProfilesSyncSnapshot>,
     conflict_strategy: &ConflictStrategy,
 ) {
     push_profile_field_diffs(

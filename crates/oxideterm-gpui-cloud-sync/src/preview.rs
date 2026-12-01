@@ -14,9 +14,10 @@ use oxideterm_cloud_sync::{
 };
 use oxideterm_connections::{
     BleProfile, BleProfilesSyncSnapshot, ConnectionInfo, ConnectionOptions, ContainerProfile,
-    ContainerProfilesSyncSnapshot, MoshProfilesSyncSnapshot, RemoteDesktopProfilesSyncSnapshot,
-    SavedConnectionsSyncSnapshot, SerialProfile, SerialProfilesSyncSnapshot,
-    TelnetProfilesSyncSnapshot, oxide_file::AppSettingsSectionPreview,
+    ContainerProfilesSyncSnapshot, MoshProfilesSyncSnapshot, RemoteDesktopProfile,
+    RemoteDesktopProfilesSyncSnapshot, SavedConnectionsSyncSnapshot, SavedUpstreamProxyPolicy,
+    SerialProfile, SerialProfilesSyncSnapshot, TelnetProfilesSyncSnapshot,
+    oxide_file::AppSettingsSectionPreview,
 };
 use oxideterm_forwarding::{PersistedForwardDto, SavedForwardsSyncSnapshot};
 use oxideterm_quick_commands::{QuickCommand, QuickCommandsSnapshot};

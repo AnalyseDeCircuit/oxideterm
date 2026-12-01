@@ -678,6 +678,17 @@ pub fn cloud_sync_apply_field_diff_items(
             &selection.conflict_strategy,
         );
     }
+    if selection.import_remote_desktop_profiles
+        && let Some(remote) = preview.remote_desktop_profiles_snapshot.as_ref()
+    {
+        push_remote_desktop_profile_field_diffs(
+            &mut items,
+            remote,
+            preview.base_remote_desktop_profiles_snapshot.as_ref(),
+            local.remote_desktop_profiles.as_ref(),
+            &selection.conflict_strategy,
+        );
+    }
     if selection.import_serial_profiles {
         profile_deletions!(
             &mut items,
@@ -805,6 +816,15 @@ pub fn cloud_sync_upload_field_diff_items(
         push_upload_ble_profile_field_diffs(
             &mut items,
             remote_preview.ble_profiles_snapshot.as_ref(),
+            local,
+        );
+    }
+    if scope.sync_remote_desktop_profiles
+        && let Some(local) = local.remote_desktop_profiles.as_ref()
+    {
+        push_upload_remote_desktop_profile_field_diffs(
+            &mut items,
+            remote_preview.remote_desktop_profiles_snapshot.as_ref(),
             local,
         );
     }
