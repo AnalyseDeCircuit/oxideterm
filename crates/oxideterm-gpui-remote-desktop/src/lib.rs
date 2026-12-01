@@ -19,7 +19,7 @@ pub use input::{
 pub use session::{
     DesktopCredentialPrompt, DesktopShortcutMatcher, DesktopWindowAction,
     PendingRemoteDesktopSshTunnel, RemoteDesktopCertificateAcceptance,
-    RemoteDesktopCertificateChallengeState, RemoteDesktopPanelView,
+    RemoteDesktopCertificateChallengeState, RemoteDesktopPanelAppearance, RemoteDesktopPanelView,
     RemoteDesktopPublicClipboardSnapshot, RemoteDesktopSessionEntity, RemoteDesktopSessionEvent,
     RemoteDesktopSshTunnelLease, RemoteDesktopWorkspaceEntity, desktop_connection_audit,
     desktop_shortcut_matches, preview_remote_desktop_profile, remote_desktop_audit_context,
@@ -30,6 +30,6 @@ pub use state::{
     RemoteDesktopViewSnapshot, RemoteDesktopViewState,
 };
 pub use view::{
-    remote_desktop_surface, remote_desktop_surface_with_geometry,
-    remote_desktop_surface_with_geometry_and_i18n,
+    remote_desktop_surface, remote_desktop_surface_with_appearance,
+    remote_desktop_surface_with_geometry, remote_desktop_surface_with_geometry_and_i18n,
 };

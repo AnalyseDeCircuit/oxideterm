@@ -574,6 +574,35 @@ fn missing_remote_desktop_password_requests_credentials_once_per_attempt(cx: &mu
 }
 
 #[gpui::test]
+fn stretched_frame_accepts_clicks_in_the_previous_letterbox(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let tokens = ThemeTokens::from_builtin(theme_by_id("default"));
+    let geometry = SharedRemoteDesktopGeometry::default();
+    let mut state = RemoteDesktopViewState::new("Desktop", RemoteDesktopProtocol::Vnc);
+    state.apply_event(RemoteDesktopHelperEvent::Frame {
+        frame: RemoteDesktopFrame::new(
+            RemoteDesktopSize {
+                width: 20,
+                height: 20,
+            },
+            RemoteDesktopFrameFormat::Bgra8,
+            [0, 0, 0, 255].repeat(400),
+        ),
+    });
+    let mut draw = |state: &RemoteDesktopViewState| {
+        cx.draw(
+            point(px(0.0), px(0.0)),
+            size(px(400.0), px(200.0)),
+            |_, _| remote_desktop_surface_with_geometry(&tokens, state, Some(geometry.clone())),
+        );
+        geometry.map_window_point(point(px(20.0), px(100.0)))
+    };
+    assert_eq!(draw(&state), None);
+    state.stretch_to_fill = true;
+    assert_eq!(draw(&state), Some(RemoteDesktopMappedPoint { x: 1, y: 10 }));
+}
+
+#[gpui::test]
 fn initial_layout_probe_starts_rdp_and_vnc_before_first_delivery(cx: &mut TestAppContext) {
     let (_, cx) = cx.add_window_view(|_window, _cx| RemoteDesktopSessionTestRoot);
     let tokens = ThemeTokens::from_builtin(theme_by_id("default"));
@@ -1089,10 +1118,11 @@ fn connected_frames_notify_the_panel_without_notifying_session_observers(cx: &mu
             &session,
             &desktops,
             |_| {
-                Some((
-                    oxideterm_theme::default_tokens(),
-                    oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::En),
-                ))
+                Some(RemoteDesktopPanelAppearance {
+                    tokens: oxideterm_theme::default_tokens(),
+                    i18n: oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::En),
+                    has_background: false,
+                })
             },
             |_, _, _, _| None,
             |_, _, _| {},

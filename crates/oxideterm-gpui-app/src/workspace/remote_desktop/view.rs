@@ -641,7 +641,11 @@ impl WorkspaceApp {
             move |cx| {
                 let owner = appearance_owner.upgrade()?;
                 let app = owner.read(cx);
-                Some((app.tokens, app.i18n.clone()))
+                Some(RemoteDesktopPanelAppearance {
+                    tokens: app.tokens,
+                    i18n: app.i18n.clone(),
+                    has_background: app.background_surface_active("remote_desktop"),
+                })
             },
             move |tab_id, generation, challenge, cx| {
                 certificate_owner

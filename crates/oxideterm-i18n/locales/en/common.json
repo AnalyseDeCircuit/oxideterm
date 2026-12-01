@@ -1443,6 +1443,8 @@
     "resize_unknown": "Resize not detected",
     "fit_current_window": "Fit current window",
     "follow_window_size": "Follow window size",
+    "stretch_to_fill": "Stretch to fill window",
+    "local_cursor": "Use local pointer",
     "current_remote_size": "Current remote size",
     "common_resolutions": "Common resolutions",
     "size_unavailable": "Size unavailable",

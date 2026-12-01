@@ -1443,6 +1443,8 @@
     "resize_unknown": "Ridimensionamento non rilevato",
     "fit_current_window": "Adatta alla finestra attuale",
     "follow_window_size": "Segui dimensione finestra",
+    "stretch_to_fill": "Allunga per riempire la finestra",
+    "local_cursor": "Usa il puntatore locale",
     "current_remote_size": "Dimensione remota attuale",
     "common_resolutions": "Risoluzioni comuni",
     "size_unavailable": "Dimensione non disponibile",

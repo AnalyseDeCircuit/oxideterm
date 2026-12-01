@@ -1443,6 +1443,8 @@
     "resize_unknown": "Größenänderung nicht erkannt",
     "fit_current_window": "An aktuelles Fenster anpassen",
     "follow_window_size": "Fenstergröße folgen",
+    "stretch_to_fill": "Auf Fenster strecken",
+    "local_cursor": "Lokalen Zeiger verwenden",
     "current_remote_size": "Aktuelle Remote-Größe",
     "common_resolutions": "Gängige Auflösungen",
     "size_unavailable": "Größe nicht verfügbar",

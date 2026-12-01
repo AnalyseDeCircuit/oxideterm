@@ -1443,6 +1443,8 @@
     "resize_unknown": "サイズ変更は未検出",
     "fit_current_window": "現在のウィンドウに合わせる",
     "follow_window_size": "ウィンドウサイズに追従",
+    "stretch_to_fill": "ウィンドウに合わせて引き伸ばす",
+    "local_cursor": "ローカルポインターを使う",
     "current_remote_size": "現在のリモートサイズ",
     "common_resolutions": "一般的な解像度",
     "size_unavailable": "サイズを取得できません",

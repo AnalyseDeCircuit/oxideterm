@@ -58,7 +58,7 @@ use clipboard::*;
 use input::*;
 pub use input::{DesktopShortcutMatcher, desktop_shortcut_matches};
 pub use interaction::remote_desktop_keyboard_capture;
-pub use panel::{DesktopWindowAction, RemoteDesktopPanelView};
+pub use panel::{DesktopWindowAction, RemoteDesktopPanelAppearance, RemoteDesktopPanelView};
 pub use public_mcp::RemoteDesktopPublicClipboardSnapshot;
 use spice::RemoteDesktopSpiceRuntimeState;
 use vendor_files::*;
@@ -728,6 +728,17 @@ impl RemoteDesktopWorkspaceEntity {
                 });
                 cx.notify();
             });
+        }
+    }
+
+    pub fn notify_panels(&self, cx: &mut App) {
+        let panels: Vec<_> = self
+            .sessions
+            .values()
+            .filter_map(|session| session.read(cx).panel())
+            .collect();
+        for panel in panels {
+            panel.update(cx, |_, cx| cx.notify());
         }
     }
 

@@ -378,6 +378,8 @@ impl WorkspaceApp {
         self.sync_terminal_command_sender_appearance(cx);
         self.sync_search_editor_appearance(cx);
         self.apply_ide_runtime_settings_to_surfaces(cx);
+        self.remote_desktop
+            .update(cx, |desktops, cx| desktops.notify_panels(cx));
         let theme = oxideterm_settings_model::ThemeTarget::Application
             .resolved_id(self.settings_store.settings(), dark)
             .to_string();
@@ -413,10 +415,7 @@ impl WorkspaceApp {
                 content
             };
         };
-        if matches!(
-            background_key,
-            "terminal" | "local_terminal" | "remote_desktop"
-        ) {
+        if matches!(background_key, "terminal" | "local_terminal") {
             return content;
         }
         let content = if self.background_surface_active(background_key) {

@@ -1443,6 +1443,8 @@
     "resize_unknown": "Chưa phát hiện đổi kích thước",
     "fit_current_window": "Vừa với cửa sổ hiện tại",
     "follow_window_size": "Theo kích thước cửa sổ",
+    "stretch_to_fill": "Kéo giãn lấp đầy cửa sổ",
+    "local_cursor": "Dùng con trỏ cục bộ",
     "current_remote_size": "Kích thước từ xa hiện tại",
     "common_resolutions": "Độ phân giải phổ biến",
     "size_unavailable": "Không có kích thước",

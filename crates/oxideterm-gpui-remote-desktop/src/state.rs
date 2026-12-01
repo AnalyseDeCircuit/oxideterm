@@ -66,6 +66,8 @@ pub struct RemoteDesktopFrameSnapshot {
 
 #[derive(Clone, Debug)]
 pub struct RemoteDesktopViewState {
+    pub(crate) stretch_to_fill: bool,
+    pub(crate) local_cursor: bool,
     title: String,
     protocol: RemoteDesktopProtocol,
     status: RemoteDesktopSessionStatus,
@@ -91,6 +93,8 @@ pub struct RemoteDesktopViewState {
 impl PartialEq for RemoteDesktopViewState {
     fn eq(&self, other: &Self) -> bool {
         self.title == other.title
+            && self.stretch_to_fill == other.stretch_to_fill
+            && self.local_cursor == other.local_cursor
             && self.protocol == other.protocol
             && self.status == other.status
             && self.size == other.size
@@ -512,6 +516,8 @@ impl CachedRemoteDesktopFrameImage {
 impl RemoteDesktopViewState {
     pub fn new(title: impl Into<String>, protocol: RemoteDesktopProtocol) -> Self {
         Self {
+            stretch_to_fill: false,
+            local_cursor: false,
             title: title.into(),
             protocol,
             status: RemoteDesktopSessionStatus::Idle,

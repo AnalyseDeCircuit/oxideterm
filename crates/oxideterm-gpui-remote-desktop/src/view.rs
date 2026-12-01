@@ -7,8 +7,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, Bounds, Corners, CursorStyle, DevicePixels, Div, ObjectFit, ParentElement, Pixels,
-    RenderImage, Styled, Window, canvas, div, fill, point, prelude::*, px, rgb, rgba, size, svg,
+    AnyElement, Bounds, Corners, CursorStyle, DevicePixels, Div, HitboxBehavior, ObjectFit,
+    ParentElement, Pixels, RenderImage, Styled, Window, canvas, div, fill, point, prelude::*, px,
+    rgb, rgba, size, svg,
 };
 use oxideterm_gpui_ui::{empty_state, error_state, icons::LucideIcon};
 use oxideterm_i18n::I18n;
@@ -63,12 +64,27 @@ pub fn remote_desktop_surface_with_geometry_and_i18n(
     geometry: Option<SharedRemoteDesktopGeometry>,
     i18n: Option<&I18n>,
 ) -> AnyElement {
+    remote_desktop_surface_with_appearance(tokens, state, geometry, i18n, false)
+}
+
+pub fn remote_desktop_surface_with_appearance(
+    tokens: &ThemeTokens,
+    state: &RemoteDesktopViewState,
+    geometry: Option<SharedRemoteDesktopGeometry>,
+    i18n: Option<&I18n>,
+    has_background: bool,
+) -> AnyElement {
     let snapshot = state.snapshot();
     div()
         .size_full()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .bg(rgb(tokens.ui.bg_panel))
+        // When a background is active, the enclosing `tab_canvas_surface` owns the base tint.
+        .bg(if has_background {
+            rgba(0x00000000)
+        } else {
+            rgb(tokens.ui.bg_panel)
+        })
         .flex()
         .child(div().min_h(px(0.0)).flex_1().child(match snapshot.status {
             RemoteDesktopSessionStatus::Failed => error_body(tokens, snapshot.message, i18n),
@@ -76,7 +92,14 @@ pub fn remote_desktop_surface_with_geometry_and_i18n(
                 // Keep the last framebuffer visible while an engine performs an
                 // internal resize reconnect. The footer already exposes the
                 // transient status without blanking the desktop surface.
-                frame_body(tokens, state, snapshot.protocol, geometry, i18n)
+                frame_body(
+                    tokens,
+                    state,
+                    snapshot.protocol,
+                    geometry,
+                    i18n,
+                    has_background,
+                )
             }
             RemoteDesktopSessionStatus::Idle
             | RemoteDesktopSessionStatus::Connecting
@@ -89,9 +112,14 @@ pub fn remote_desktop_surface_with_geometry_and_i18n(
                 geometry,
                 i18n,
             ),
-            RemoteDesktopSessionStatus::Connected => {
-                frame_body(tokens, state, snapshot.protocol, geometry, i18n)
-            }
+            RemoteDesktopSessionStatus::Connected => frame_body(
+                tokens,
+                state,
+                snapshot.protocol,
+                geometry,
+                i18n,
+                has_background,
+            ),
         }))
         .into_any_element()
 }
@@ -107,6 +135,7 @@ fn frame_body(
     protocol: RemoteDesktopProtocol,
     geometry: Option<SharedRemoteDesktopGeometry>,
     i18n: Option<&I18n>,
+    has_background: bool,
 ) -> AnyElement {
     if state.frame_size().is_some() {
         let Some(surface) = state.frame_surface() else {
@@ -122,13 +151,24 @@ fn frame_body(
             .size_full()
             .min_w(px(0.0))
             .min_h(px(0.0))
-            .bg(rgb(0x000000))
+            .bg(if has_background {
+                rgba(0x00000000)
+            } else {
+                rgb(0x000000)
+            })
             .overflow_hidden()
             .child(remote_desktop_frame_canvas(
                 surface,
                 cursor,
                 cursor_image,
                 geometry,
+                if state.stretch_to_fill {
+                    ObjectFit::Fill
+                } else {
+                    ObjectFit::Contain
+                },
+                state.local_cursor,
+                has_background,
             ))
             .into_any_element();
     }
@@ -219,14 +259,17 @@ fn remote_desktop_frame_canvas(
     cursor: RemoteDesktopCursorState,
     cursor_image: Option<Arc<RenderImage>>,
     geometry: Option<SharedRemoteDesktopGeometry>,
+    fit: ObjectFit,
+    local_cursor: bool,
+    has_background: bool,
 ) -> impl IntoElement {
-    let cursor_for_paint = cursor.clone();
-    let cursor_image_for_paint = cursor_image.clone();
+    let hide_system_cursor =
+        !local_cursor && should_hide_system_cursor(&cursor, cursor_image.is_some());
     let width = surface.size.width;
     let height = surface.size.height;
     canvas(
-        move |bounds, _window: &mut Window, _cx| {
-            let image_bounds = ObjectFit::Contain.get_bounds(
+        move |bounds, window: &mut Window, _cx| {
+            let image_bounds = fit.get_bounds(
                 bounds,
                 size(DevicePixels(width as i32), DevicePixels(height as i32)),
             );
@@ -240,20 +283,25 @@ fn remote_desktop_frame_canvas(
                     )),
                 );
             }
-            image_bounds
+            // The letterbox margins do not accept remote pointer input.
+            let cursor_hitbox = hide_system_cursor
+                .then(|| window.insert_hitbox(image_bounds, HitboxBehavior::Normal));
+            (image_bounds, cursor_hitbox)
         },
-        move |bounds, image_bounds, window: &mut Window, _cx| {
-            window.paint_quad(fill(bounds, rgb(0x000000)));
+        move |bounds, (image_bounds, cursor_hitbox), window: &mut Window, _cx| {
+            if let Some(hitbox) = cursor_hitbox {
+                window.set_cursor_style(CursorStyle::None, &hitbox);
+            }
+            if !has_background {
+                window.paint_quad(fill(bounds, rgb(0x000000)));
+            }
             paint_remote_desktop_surface(window, image_bounds, &surface);
-            if cursor_for_paint.visible
-                && let (Some(shape), Some(cursor_image)) = (
-                    cursor_for_paint.shape.as_ref(),
-                    cursor_image_for_paint.as_ref(),
-                )
+            if !local_cursor
+                && cursor.visible
+                && let (Some(shape), Some(cursor_image)) = (cursor.shape.as_ref(), cursor_image)
                 && let Some(cursor_bounds) =
-                    cursor_bounds(image_bounds, width, height, &cursor_for_paint, shape)
+                    cursor_bounds(image_bounds, width, height, &cursor, shape)
             {
-                let cursor_image: Arc<RenderImage> = Arc::clone(cursor_image);
                 let _ = window.paint_image(
                     cursor_bounds,
                     cursor_bounds,
@@ -264,10 +312,6 @@ fn remote_desktop_frame_canvas(
                 );
             }
         },
-    )
-    .when(
-        should_hide_system_cursor(&cursor, cursor_image.is_some()),
-        |element| element.cursor(CursorStyle::None),
     )
     .size_full()
 }

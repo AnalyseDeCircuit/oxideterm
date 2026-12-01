@@ -23,11 +23,22 @@ use oxideterm_gpui_ui::{
     },
     modal::overlay_content_boundary,
     select::{SelectAnchorId, select_anchor_probe},
+    surface::{color_for_background, color_for_background_or_alpha},
 };
 use oxideterm_i18n::I18n;
 
 use super::*;
-use crate::remote_desktop_surface_with_geometry_and_i18n;
+use crate::remote_desktop_surface_with_appearance;
+
+const REMOTE_DESKTOP_BG_ACTIVE_PANEL_ALPHA: u32 = 0x66;
+const REMOTE_DESKTOP_BG_ACTIVE_BORDER_ALPHA: u32 = 0x66;
+
+#[derive(Clone)]
+pub struct RemoteDesktopPanelAppearance {
+    pub tokens: ThemeTokens,
+    pub i18n: I18n,
+    pub has_background: bool,
+}
 
 #[derive(Clone)]
 pub enum DesktopWindowAction {
@@ -47,11 +58,12 @@ type WindowActionHandler = Rc<dyn Fn(DesktopWindowAction, &mut Window, &mut App)
 pub(super) struct DesktopChrome<'a> {
     pub(super) tokens: &'a ThemeTokens,
     pub(super) i18n: &'a I18n,
+    pub(super) has_background: bool,
     desktops: Entity<RemoteDesktopWorkspaceEntity>,
     window_action: WindowActionHandler,
 }
 
-type DesktopAppearance = Box<dyn Fn(&App) -> Option<(ThemeTokens, I18n)>>;
+type DesktopAppearance = Box<dyn Fn(&App) -> Option<RemoteDesktopPanelAppearance>>;
 type DesktopCertificate =
     Box<dyn Fn(TabId, u64, RemoteDesktopCertificateChallengeState, &mut App) -> Option<AnyElement>>;
 
@@ -68,7 +80,7 @@ impl RemoteDesktopPanelView {
     pub fn mount(
         session: &Entity<RemoteDesktopSessionEntity>,
         desktops: &Entity<RemoteDesktopWorkspaceEntity>,
-        appearance: impl Fn(&App) -> Option<(ThemeTokens, I18n)> + 'static,
+        appearance: impl Fn(&App) -> Option<RemoteDesktopPanelAppearance> + 'static,
         certificate: impl Fn(
             TabId,
             u64,
@@ -96,7 +108,7 @@ impl RemoteDesktopPanelView {
 
 impl Render for RemoteDesktopPanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (Some(session), Some(desktops), Some((tokens, i18n))) = (
+        let (Some(session), Some(desktops), Some(appearance)) = (
             self.session.upgrade(),
             self.desktops.upgrade(),
             (self.appearance)(cx),
@@ -113,8 +125,9 @@ impl Render for RemoteDesktopPanelView {
                     (self.certificate)(tab_id, generation, challenge, cx)
                 });
         let chrome = DesktopChrome {
-            tokens: &tokens,
-            i18n: &i18n,
+            tokens: &appearance.tokens,
+            i18n: &appearance.i18n,
+            has_background: appearance.has_background,
             desktops,
             window_action: self.window_action.clone(),
         };
@@ -163,11 +176,12 @@ impl DesktopChrome<'_> {
                     session.sync_local_clipboard(cx);
                 }
             }))
-            .child(remote_desktop_surface_with_geometry_and_i18n(
+            .child(remote_desktop_surface_with_appearance(
                 self.tokens,
                 &session.state,
                 Some(session.geometry.clone()),
                 Some(self.i18n),
+                self.has_background,
             ))
             .on_mouse_move(cx.listener(|session, event: &MouseMoveEvent, _window, cx| {
                 if session.handle_mouse_move(event.position) {
@@ -398,6 +412,7 @@ impl DesktopChrome<'_> {
         tab_id: TabId,
         menu_open: bool,
         disabled: bool,
+        fit_label: String,
         cx: &mut Context<RemoteDesktopSessionEntity>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
@@ -407,7 +422,7 @@ impl DesktopChrome<'_> {
         let fit_button = self.remote_desktop_footer_action_button(
             format!("remote-desktop-fit-{}", tab_id.0),
             LucideIcon::Monitor,
-            self.i18n.t("remote_desktop.fit_current_window"),
+            fit_label,
             disabled,
             false,
             cx.listener(move |this, _event, window, cx| {
@@ -421,11 +436,7 @@ impl DesktopChrome<'_> {
         let menu_button = self.workspace_icon_action_button(
             LucideIcon::ChevronDown,
             12.0,
-            rgb(if disabled {
-                theme.text_muted
-            } else {
-                theme.text_secondary
-            }),
+            rgb(theme.text_secondary),
             IconButtonOptions {
                 radius: ButtonRadius::Md,
                 has_background: menu_open,
@@ -473,11 +484,11 @@ impl DesktopChrome<'_> {
         };
         let desktops = self.desktops.clone();
         let snapshot = session.state.snapshot();
-        let disabled = session.uses_monitor_layout();
+        let disabled = session.uses_monitor_layout() || !session.resize_capability().is_supported();
         let follow_window_size = session.follow_window_size && !disabled;
         let current_size = snapshot.size;
         let viewport = window.viewport_size();
-        let actionable_or_value_count = 2 + REMOTE_DESKTOP_COMMON_RESOLUTIONS.len();
+        let actionable_or_value_count = 4 + REMOTE_DESKTOP_COMMON_RESOLUTIONS.len();
         let menu_label_count = 2;
         let menu_separator_count = 2.0;
         let menu_height = context_menu_item_height_estimate(self.tokens)
@@ -516,6 +527,38 @@ impl DesktopChrome<'_> {
                 ) {
                     cx.notify();
                 }
+            }),
+        ))
+        .child(menu_action(
+            dropdown_menu_item(
+                self.tokens,
+                self.i18n.t("remote_desktop.stretch_to_fill"),
+                DropdownMenuItemKind::Checkbox(session.state.stretch_to_fill),
+                false,
+                false,
+            ),
+            false,
+            false,
+            Default::default(),
+            cx.listener(|this, _event, _window, cx| {
+                this.state.stretch_to_fill = !this.state.stretch_to_fill;
+                cx.notify();
+            }),
+        ))
+        .child(menu_action(
+            dropdown_menu_item(
+                self.tokens,
+                self.i18n.t("remote_desktop.local_cursor"),
+                DropdownMenuItemKind::Checkbox(session.state.local_cursor),
+                false,
+                false,
+            ),
+            false,
+            false,
+            Default::default(),
+            cx.listener(|this, _event, _window, cx| {
+                this.state.local_cursor = !this.state.local_cursor;
+                cx.notify();
             }),
         ))
         .child(dropdown_menu_separator(self.tokens))
@@ -643,9 +686,18 @@ impl DesktopChrome<'_> {
             .flex()
             .items_center()
             .gap(px(self.tokens.spacing.one))
-            .bg(rgb(theme.bg_panel))
+            .bg(color_for_background(
+                theme.bg_panel,
+                self.has_background,
+                REMOTE_DESKTOP_BG_ACTIVE_PANEL_ALPHA,
+            ))
             .border_t_1()
-            .border_color(rgba((theme.border << 8) | 0x80))
+            .border_color(color_for_background_or_alpha(
+                theme.border,
+                self.has_background,
+                REMOTE_DESKTOP_BG_ACTIVE_BORDER_ALPHA,
+                0x80,
+            ))
             .child(remote_desktop_protocol_chip(self.tokens, snapshot.protocol))
             .when(snapshot.read_only, |footer| {
                 footer.child(remote_desktop_view_only_chip(
@@ -670,20 +722,13 @@ impl DesktopChrome<'_> {
                     .text_color(rgb(theme.text_muted))
                     .child(label),
             )
-            .when(resize_capability.is_supported(), |footer| {
-                footer.child(self.render_remote_desktop_resize_control(
-                    tab_id,
-                    resize_menu_open,
-                    session.uses_monitor_layout(),
-                    cx,
-                ))
-            })
-            .when(!resize_capability.is_supported(), |footer| {
-                footer.child(remote_desktop_footer_status_label(
-                    self.tokens,
-                    resize_capability_label,
-                ))
-            })
+            .child(self.render_remote_desktop_resize_control(
+                tab_id,
+                resize_menu_open,
+                session.uses_monitor_layout() || !resize_capability.is_supported(),
+                resize_capability_label,
+                cx,
+            ))
             .when_some(
                 vnc_capability_presentation,
                 |footer, (capability_label, capability_tooltip)| {
