@@ -50,8 +50,6 @@ use crate::{
     snapshot_from_term_with_display_offset,
 };
 
-const MAX_COMMAND_OUTPUT_LINES: usize = 400;
-const MAX_COMMAND_OUTPUT_CHARS: usize = 24_000;
 const MAX_AI_TERMINAL_BUFFER_LINES: usize = 500;
 
 // AI terminal tools mirror the Tauri registry getter: expose the most recent
@@ -90,54 +88,39 @@ fn command_output_text_from_term<T: EventListener>(
         let end = mark
             .output_end
             .unwrap_or_else(|| crate::shell_integration::cursor_position(term));
+        // Copy full command output retained in the terminal's configured scrollback
+        // without imposing an arbitrary line or byte truncation cap.
         return crate::shell_integration::text_between_positions(
             term,
             start,
             end,
-            MAX_COMMAND_OUTPUT_LINES,
-            MAX_COMMAND_OUTPUT_CHARS,
+            usize::MAX,
+            usize::MAX,
         );
     }
     if mark.detection_source == crate::TerminalCommandMarkDetectionSource::ShellIntegration {
         return String::new();
     }
     let start = mark.output_start_line();
-    let end = mark.end_line.unwrap_or_else(|| {
-        let scrollback = term.total_lines().saturating_sub(term.screen_lines());
-        let cursor_line = term.renderable_content().cursor.point.line.0.max(0) as usize;
-        scrollback.saturating_add(cursor_line)
-    });
+    let last_available = term.total_lines().saturating_sub(1);
+    let end = mark
+        .end_line
+        .unwrap_or_else(|| {
+            let scrollback = term.total_lines().saturating_sub(term.screen_lines());
+            let cursor_line = term.renderable_content().cursor.point.line.0.max(0) as usize;
+            scrollback.saturating_add(cursor_line)
+        })
+        .min(last_available);
     if start > end {
         return String::new();
     }
 
     let mut text = String::new();
     for absolute_line in start..=end {
-        if absolute_line - start >= MAX_COMMAND_OUTPUT_LINES
-            || text.len() >= MAX_COMMAND_OUTPUT_CHARS
-        {
-            break;
-        }
         if absolute_line > start {
             text.push('\n');
         }
-        let remaining = MAX_COMMAND_OUTPUT_CHARS.saturating_sub(text.len());
-        if remaining == 0 {
-            break;
-        }
         let line = crate::shell_integration::line_text(term, absolute_line);
-        if line.len() > remaining {
-            let mut end = 0;
-            for (index, ch) in line.char_indices() {
-                let next = index + ch.len_utf8();
-                if next > remaining {
-                    break;
-                }
-                end = next;
-            }
-            text.push_str(&line[..end]);
-            break;
-        }
         text.push_str(&line);
     }
     text
@@ -602,6 +585,68 @@ mod tests {
             events
                 .iter()
                 .all(|event| !matches!(event, TerminalEvent::Output(_)))
+        );
+    }
+
+    #[test]
+    fn command_output_text_respects_scrollback_without_truncation() {
+        let mut session = SshPtyCore::new_disconnected_for_test(
+            SshSessionConfig::new("127.0.0.1", 9, "nobody"),
+            100,
+            24,
+            GraphicsOptions::default(),
+            TerminalEncoding::Utf8,
+            1_000,
+        );
+        // Emit 450 lines of ~64 bytes each (>400 lines and >24,000 bytes) inside
+        // OSC 133 command markers so both line-count and byte-length caps would fail.
+        let mut stream = String::from("\x1b]133;A\x07$ \x1b]133;B\x07seq 450\r\n\x1b]133;C\x07");
+        let mut expected_lines = Vec::with_capacity(450);
+        for index in 1..=450 {
+            let line = format!("line-{index:04}-abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklm");
+            stream.push_str(&line);
+            stream.push_str("\r\n");
+            expected_lines.push(line);
+        }
+        stream.push_str("\x1b]133;D;0\x07");
+
+        session
+            .parser_state
+            .feed_plain_transport_output_to_terminal(stream.as_bytes());
+        let expected = expected_lines.join("\n");
+        assert!(expected.len() > 24_000);
+
+        let shell_mark = session
+            .take_events()
+            .into_iter()
+            .rev()
+            .find_map(|event| match event {
+                TerminalEvent::CommandMark(crate::TerminalCommandMarkEvent::Closed(mark))
+                    if mark.output_start.is_some() =>
+                {
+                    Some(mark)
+                }
+                _ => None,
+            })
+            .expect("shell-integration command mark");
+        assert_eq!(
+            TerminalSessionBackend::command_output_text(&session, &shell_mark),
+            expected
+        );
+
+        // Also verify the fallback line-range path (non-shell-integration mark).
+        let fallback_mark = TerminalCommandMark {
+            output_start: None,
+            output_end: None,
+            detection_source: crate::TerminalCommandMarkDetectionSource::Heuristic,
+            command_line: shell_mark.output_start.unwrap().line.saturating_sub(1),
+            command_line_clipped: false,
+            end_line: Some(shell_mark.output_start.unwrap().line + 449),
+            ..shell_mark
+        };
+        assert_eq!(
+            TerminalSessionBackend::command_output_text(&session, &fallback_mark),
+            expected
         );
     }
 }

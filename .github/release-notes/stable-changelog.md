@@ -51,6 +51,7 @@ OxideTerm 2.5.0 正式引入 SPICE 远程桌面协议并全面升级 RDP/VNC 体
 - **逐行粘贴发送**：粘贴确认弹窗新增逐行发送开关，并默认聚焦「粘贴」按钮，按回车即可确认发送。（PR [#876](https://github.com/AnalyseDeCircuit/oxideterm/pull/876)）
 - **终端解析与渲染加速**：加速 UTF-8 / ANSI 流解析与历史记录直接打包，并在渲染层合并连续中文等宽字符、减少逐格文本运行克隆，降低大输出场景下的 CPU 占用。
 - **默认回滚行数扩容至 10,000 行**：将新终端默认回滚历史提升至 10,000 行，并扩大设置中的可调范围上限。
+- **复制命令输出取消 400 行截断限制**：移除命令块「复制命令输出」按钮的 400 行 / 24,000 字符硬上限，改为按终端当前回滚缓冲完整复制（[#892](https://github.com/AnalyseDeCircuit/oxideterm/issues/892)）。
 - **柔和视觉响铃与动效打磨**：在终端画布上方渲染柔和闪屏视觉响铃；新增平滑终端滚动条、折叠面板错峰展开动效，并稳定标签页关闭按钮区域布局。
 
 #### 🤖 AI 与 Public MCP
@@ -121,6 +122,7 @@ OxideTerm 2.5.0 introduces SPICE remote desktop support alongside major RDP and 
 - **Line-by-line terminal paste**: Added a line-by-line send mode to the paste dialog and focused the Paste button by default for fast keyboard confirmation. (PR [#876](https://github.com/AnalyseDeCircuit/oxideterm/pull/876))
 - **Faster terminal parsing and rendering**: Accelerated UTF-8/ANSI parsing and direct history packing, merged wide-Han text runs, and eliminated per-cell `TextRun` clones during paint.
 - **10,000-line default scrollback**: Raised the default terminal scrollback buffer to 10,000 lines and expanded the configurable upper bound.
+- **Full command output copy without 400-line truncation**: Removed the hardcoded 400-line / 24,000-byte cap from the Copy command output button so it copies the full command output retained in the terminal's configured scrollback ([#892](https://github.com/AnalyseDeCircuit/oxideterm/issues/892)).
 - **Visual bell and UI polish**: Rendered a soft-flash visual bell above the terminal surface, added smooth terminal scrolling and staggered disclosure motion, and stabilized the tab close strip.
 
 #### 🤖 AI and Public MCP
