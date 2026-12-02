@@ -822,10 +822,17 @@ impl Workspace {
                 cx,
             ),
             PaletteAction::NextTab(delta) => {
-                if let Some(request) =
-                    oxideterm_gpui_shell::shortcuts::TabShortcut::Cycle(delta > 0)
-                        .request(&self.layout, self.layout.active_tab_id())
-                {
+                let wrap = self
+                    .settings
+                    .read(cx)
+                    .settings(cx)
+                    .terminal
+                    .wrap_tab_switching;
+                let shortcut = oxideterm_gpui_shell::shortcuts::TabShortcut::Cycle {
+                    forward: delta > 0,
+                    wrap,
+                };
+                if let Some(request) = shortcut.request(&self.layout, self.layout.active_tab_id()) {
                     self.tab_request(request, w, cx);
                 }
             }

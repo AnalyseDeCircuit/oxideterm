@@ -1004,6 +1004,7 @@ pub(super) fn render_section(
                 TerminalDisplayCursor => TerminalSettingsSection::Cursor,
                 TerminalDisplayCommandMarks => TerminalSettingsSection::CommandMarks,
                 TerminalDisplayBuffer => TerminalSettingsSection::Buffer,
+                TerminalDisplayTabSwitching => TerminalSettingsSection::TabSwitching,
                 TerminalInputClipboard => TerminalSettingsSection::Clipboard,
                 TerminalInputMouseLinks => TerminalSettingsSection::MouseLinks,
                 TerminalInputKeyboard => TerminalSettingsSection::Keyboard,

@@ -134,6 +134,7 @@ fn supported(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | TerminalDisplayCursor
                 | TerminalDisplayCommandMarks
                 | TerminalDisplayBuffer
+                | TerminalDisplayTabSwitching
                 | TerminalInputClipboard
                 | TerminalInputMouseLinks
                 | TerminalInputKeyboard

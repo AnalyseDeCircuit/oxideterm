@@ -12,7 +12,11 @@ use oxideterm_workspace::TabId;
 pub enum TabShortcut {
     New,
     Close,
-    Cycle(bool),
+    Cycle {
+        forward: bool,
+        // The host owns the wrap preference so this crate stays settings-free.
+        wrap: bool,
+    },
     Index(usize),
 }
 impl TabShortcut {
@@ -31,7 +35,7 @@ impl TabShortcut {
                 .main_tabs()
                 .nth(index)
                 .map(|(_, tab)| ShellTabRequest::Select(tab.id)),
-            Self::Cycle(forward) => {
+            Self::Cycle { forward, wrap } => {
                 let tabs: Vec<_> = layout.main_tabs().map(|(_, tab)| tab.id).collect();
                 if tabs.is_empty() {
                     return None;
@@ -41,9 +45,17 @@ impl TabShortcut {
                     .position(|id| Some(*id) == container)
                     .unwrap_or(0);
                 let next = if forward {
-                    (current + 1) % tabs.len()
+                    match (current + 1 < tabs.len(), wrap) {
+                        (true, _) => current + 1,
+                        (false, true) => 0,
+                        (false, false) => return None,
+                    }
                 } else {
-                    (current + tabs.len() - 1) % tabs.len()
+                    match (current > 0, wrap) {
+                        (true, _) => current - 1,
+                        (false, true) => tabs.len() - 1,
+                        (false, false) => return None,
+                    }
                 };
                 Some(ShellTabRequest::Select(tabs[next]))
             }
@@ -232,4 +244,57 @@ pub fn matched_scoped_action<'a>(
         .filter(|definition| definition.scope == scope)
         .find(|definition| effective_combos(definition, overrides, side).contains(&combo))
         .map(|definition| definition.id.as_ref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TabShortcut;
+    use crate::tabs::{TabLayout, strip::ShellTabRequest};
+    use oxideterm_workspace::{Tab, TabId, TabKind, TabTitleSource};
+
+    fn layout_with_tabs(count: usize) -> (TabLayout, Vec<TabId>) {
+        let mut layout = TabLayout::default();
+        let ids: Vec<TabId> = (0..count)
+            .map(|_| {
+                let id = layout.alloc_tab_id();
+                layout.insert_tab(Tab {
+                    id,
+                    kind: TabKind::Settings,
+                    title: String::new(),
+                    title_source: TabTitleSource::Static,
+                    root_pane: None,
+                    active_pane_id: None,
+                });
+                id
+            })
+            .collect();
+        (layout, ids)
+    }
+
+    fn selected(request: Option<ShellTabRequest>) -> Option<TabId> {
+        match request {
+            Some(ShellTabRequest::Select(id)) => Some(id),
+            // Cycling must only ever select a tab; any other request is a shortcut bug.
+            Some(_) => panic!("cycling must request a tab selection"),
+            None => None,
+        }
+    }
+
+    #[test]
+    fn cycling_stops_at_strip_edges_without_wrap() {
+        let (layout, ids) = layout_with_tabs(3);
+        let cycle = |forward: bool, wrap: bool, current: TabId| {
+            selected(TabShortcut::Cycle { forward, wrap }.request(&layout, Some(current)))
+        };
+
+        // Both edges still wrap while the preference is enabled.
+        assert_eq!(cycle(true, true, ids[2]), Some(ids[0]));
+        assert_eq!(cycle(false, true, ids[0]), Some(ids[2]));
+        // Disabling wrap stops at the last and first tab instead of cycling.
+        assert_eq!(cycle(true, false, ids[2]), None);
+        assert_eq!(cycle(false, false, ids[0]), None);
+        // Movement inside the strip stays untouched in both directions.
+        assert_eq!(cycle(true, false, ids[0]), Some(ids[1]));
+        assert_eq!(cycle(false, false, ids[2]), Some(ids[1]));
+    }
 }

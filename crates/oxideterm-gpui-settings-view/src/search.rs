@@ -220,6 +220,15 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             ],
         ),
         terminal_search_entry(
+            TerminalSettingsPage::Display,
+            SettingsSectionId::TerminalDisplayTabSwitching,
+            "settings_view.terminal.tab_switching",
+            &[
+                "settings_view.terminal.wrap_tab_switching",
+                "settings_view.terminal.wrap_tab_switching_hint",
+            ],
+        ),
+        terminal_search_entry(
             TerminalSettingsPage::Input,
             SettingsSectionId::TerminalInputClipboard,
             "settings_view.terminal.input_clipboard",

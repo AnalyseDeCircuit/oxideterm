@@ -38,6 +38,7 @@ pub enum SettingsSectionId {
     TerminalDisplayCursor,
     TerminalDisplayCommandMarks,
     TerminalDisplayBuffer,
+    TerminalDisplayTabSwitching,
     TerminalInputClipboard,
     TerminalInputMouseLinks,
     TerminalInputKeyboard,
@@ -283,6 +284,7 @@ pub fn terminal_settings_sections(page: TerminalSettingsPage) -> &'static [Setti
             SettingsSectionId::TerminalDisplayCursor,
             SettingsSectionId::TerminalDisplayCommandMarks,
             SettingsSectionId::TerminalDisplayBuffer,
+            SettingsSectionId::TerminalDisplayTabSwitching,
         ],
         TerminalSettingsPage::Input => &[
             SettingsSectionId::TerminalPageSwitcher,

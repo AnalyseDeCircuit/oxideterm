@@ -312,6 +312,10 @@ fn default_highlight_tab_on_new_output() -> bool {
     true
 }
 
+fn default_wrap_tab_switching() -> bool {
+    true
+}
+
 fn default_open_links_with_modifier() -> bool {
     // Terminal clicks commonly focus or select text, so opening links requires deliberate input.
     true
@@ -482,6 +486,9 @@ pub struct TerminalSettings {
     // This controls transient tab chrome without changing terminal polling or session ownership.
     #[serde(default = "default_highlight_tab_on_new_output")]
     pub highlight_tab_on_new_output: bool,
+    // Next/Previous Tab keeps the released wrap-around unless the user stops at the strip edges.
+    #[serde(default = "default_wrap_tab_switching")]
+    pub wrap_tab_switching: bool,
     pub paste_protection: bool,
     pub smart_copy: bool,
     pub osc52_clipboard: bool,
@@ -710,6 +717,7 @@ impl Default for TerminalSettings {
             adaptive_renderer: AdaptiveRendererMode::Auto,
             show_fps_overlay: false,
             highlight_tab_on_new_output: true,
+            wrap_tab_switching: true,
             paste_protection: true,
             smart_copy: true,
             osc52_clipboard: true,
@@ -774,7 +782,7 @@ mod tests {
 
     #[test]
     fn missing_terminal_fields_preserve_legacy_and_safe_defaults() {
-        let defaults: [(&str, bool, fn(&TerminalSettings) -> bool); 11] = [
+        let defaults: [(&str, bool, fn(&TerminalSettings) -> bool); 12] = [
             ("smoothScroll", true, |settings| settings.smooth_scroll),
             ("osc52ClipboardRead", false, |settings| {
                 settings.osc52_clipboard_read
@@ -790,6 +798,9 @@ mod tests {
             }),
             ("highlightTabOnNewOutput", true, |settings| {
                 settings.highlight_tab_on_new_output
+            }),
+            ("wrapTabSwitching", true, |settings| {
+                settings.wrap_tab_switching
             }),
             ("freeTypeCursorPositioning", false, |settings| {
                 settings.free_type_mode
