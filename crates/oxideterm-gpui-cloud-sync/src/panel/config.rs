@@ -2,20 +2,38 @@ use super::*;
 
 impl CloudSyncPageRenderer {
     pub(super) fn render_cloud_sync_config_connection_card(&self, cx: &mut App) -> AnyElement {
-        let (config_rows, auto_upload_enabled, busy) = {
+        let (
+            config_rows,
+            auto_upload_enabled,
+            busy,
+            local_file_mode,
+            backend_type,
+            github_oauth_disabled,
+            microsoft_oauth_disabled,
+            google_oauth_disabled,
+            form_dirty,
+        ) = {
             let cloud_sync = self.cloud_sync.read(cx);
+            let form = &cloud_sync.view.form;
+            let saved = &cloud_sync.controller.store.state().settings;
+            let busy = cloud_sync.operation_in_flight();
             (
-                cloud_sync_config_rows(
-                    &cloud_sync.view.form.backend_type,
-                    &cloud_sync.view.form.auth_mode,
-                ),
-                cloud_sync.view.form.auto_upload_enabled,
-                cloud_sync.operation_in_flight(),
+                cloud_sync_config_rows(&form.backend_type, &form.auth_mode),
+                form.auto_upload_enabled,
+                busy,
+                cloud_sync.view.local_file_mode,
+                form.backend_type.clone(),
+                busy || form.github_oauth_client_id.trim().is_empty(),
+                busy || form.microsoft_oauth_client_id.trim().is_empty(),
+                busy || form.google_oauth_client_id.trim().is_empty(),
+                cloud_sync_form_is_dirty(form, saved, cloud_sync.view.local_file_mode),
             )
         };
-        let mut connection_rows = Vec::with_capacity(config_rows.len());
+        let mut storage_rows = Vec::new();
+        let mut encryption_rows = Vec::new();
+        let mut behavior_rows = Vec::new();
         for row in config_rows {
-            if self.cloud_sync.read(cx).view.local_file_mode
+            if local_file_mode
                 && !matches!(
                     &row,
                     CloudSyncConfigRow::BackendSelect | CloudSyncConfigRow::ConflictSelect
@@ -24,58 +42,143 @@ impl CloudSyncPageRenderer {
             {
                 continue;
             }
-            connection_rows.push(match row {
-                CloudSyncConfigRow::BackendSelect => self.render_backend_select(cx),
-                CloudSyncConfigRow::AuthModeSelect => self.render_auth_mode_select(cx),
-                CloudSyncConfigRow::Text(field) => self.render_text_field(
-                    field.label_key,
-                    field.input,
-                    field.placeholder_key,
-                    false,
-                    cx,
-                ),
-                CloudSyncConfigRow::Secret(field) => self.render_secret_field(
-                    field.label_key,
-                    field.input,
-                    field.placeholder_key,
-                    field.secret_key,
-                    cx,
-                ),
-                CloudSyncConfigRow::AutoUploadToggle => self.render_form_toggle(
-                    "plugin.cloud_sync.settings.auto_upload_enabled",
-                    auto_upload_enabled,
-                    {
-                        let cloud_sync = self.cloud_sync.clone();
-                        move |_event, _window, cx| {
-                            cloud_sync.update(cx, |cloud_sync, cx| {
-                                cloud_sync.view.form.auto_upload_enabled =
-                                    !cloud_sync.view.form.auto_upload_enabled;
-                                cloud_sync.clear_select_focus();
-                                cx.notify();
-                            });
-                            cx.stop_propagation();
-                        }
-                    },
-                    cx,
-                ),
-                CloudSyncConfigRow::ConflictSelect => self.render_conflict_select(cx),
-            });
+            match row {
+                CloudSyncConfigRow::BackendSelect => {
+                    storage_rows.push(self.render_backend_select(cx));
+                }
+                CloudSyncConfigRow::AuthModeSelect => {
+                    storage_rows.push(self.render_auth_mode_select(cx));
+                }
+                CloudSyncConfigRow::Text(field) => {
+                    storage_rows.push(self.render_text_field(
+                        field.label_key,
+                        field.input,
+                        field.placeholder_key,
+                        false,
+                        cx,
+                    ));
+                }
+                CloudSyncConfigRow::Secret(field) => {
+                    let rendered = self.render_secret_field(
+                        field.label_key,
+                        field.input,
+                        field.placeholder_key,
+                        field.secret_key,
+                        cx,
+                    );
+                    if field.secret_key == secret_keys::SYNC_PASSWORD {
+                        encryption_rows.push(rendered);
+                    } else {
+                        storage_rows.push(rendered);
+                    }
+                }
+                CloudSyncConfigRow::AutoUploadToggle => {
+                    behavior_rows.push(self.render_form_toggle(
+                        "plugin.cloud_sync.settings.auto_upload_enabled",
+                        auto_upload_enabled,
+                        {
+                            let cloud_sync = self.cloud_sync.clone();
+                            move |_event, _window, cx| {
+                                cloud_sync.update(cx, |cloud_sync, cx| {
+                                    cloud_sync.view.form.auto_upload_enabled =
+                                        !cloud_sync.view.form.auto_upload_enabled;
+                                    cloud_sync.clear_select_focus();
+                                    cx.notify();
+                                });
+                                cx.stop_propagation();
+                            }
+                        },
+                        cx,
+                    ));
+                }
+                CloudSyncConfigRow::ConflictSelect => {
+                    behavior_rows.push(self.render_conflict_select(cx));
+                }
+            }
         }
+        let oauth_button = if local_file_mode {
+            None
+        } else {
+            match backend_type {
+                BackendType::GithubGist => Some(self.render_cloud_sync_toolbar_button(
+                    "lucide/key-round.svg",
+                    "plugin.cloud_sync.actions.github_oauth_login",
+                    CloudSyncActionTone::Muted,
+                    github_oauth_disabled,
+                    self.intent_listener(CloudSyncUiIntent::StartGithubOauth),
+                )),
+                BackendType::OneDrive => Some(self.render_cloud_sync_toolbar_button(
+                    "lucide/key-round.svg",
+                    "plugin.cloud_sync.actions.microsoft_oauth_login",
+                    CloudSyncActionTone::Muted,
+                    microsoft_oauth_disabled,
+                    self.intent_listener(CloudSyncUiIntent::StartMicrosoftOauth),
+                )),
+                BackendType::GoogleDrive => Some(self.render_cloud_sync_toolbar_button(
+                    "lucide/key-round.svg",
+                    "plugin.cloud_sync.actions.google_oauth_login",
+                    CloudSyncActionTone::Muted,
+                    google_oauth_disabled,
+                    self.intent_listener(CloudSyncUiIntent::StartGoogleOauth),
+                )),
+                _ => None,
+            }
+        };
+        let theme = self.tokens.ui;
+        let sub_heading = |key: &str| {
+            div()
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(theme.text_muted))
+                .child(self.i18n.t(key))
+        };
+        let mut card = self
+            .render
+            .plugin_card()
+            .child(cloud_sync_form_grid(storage_rows))
+            .when_some(oauth_button, |card, button| {
+                card.child(div().flex().items_center().child(button))
+            });
+        if !encryption_rows.is_empty() {
+            card = card
+                .child(div().w_full().h(px(1.0)).bg(rgb(theme.border)))
+                .child(sub_heading("plugin.cloud_sync.sections.encryption"))
+                .child(cloud_sync_form_grid(encryption_rows));
+        }
+        if !behavior_rows.is_empty() {
+            card = card
+                .child(div().w_full().h(px(1.0)).bg(rgb(theme.border)))
+                .child(cloud_sync_form_grid(behavior_rows));
+        }
+        let trailing = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .when(form_dirty, |row| {
+                row.child(self.render_cloud_sync_status_chip(
+                    self.i18n.t("plugin.cloud_sync.status.unsaved_changes"),
+                    CloudSyncTone::Warning,
+                ))
+            })
+            .child(self.render_cloud_sync_toolbar_button(
+                "lucide/save.svg",
+                "plugin.cloud_sync.actions.save_settings",
+                if form_dirty {
+                    CloudSyncActionTone::Accent
+                } else {
+                    CloudSyncActionTone::Muted
+                },
+                busy || !form_dirty,
+                self.intent_listener(CloudSyncUiIntent::SaveConfiguration),
+            ))
+            .into_any_element();
         cloud_sync_titled_card(
             &self.tokens,
             self.render
                 .section_title("plugin.cloud_sync.sections.connection_settings", cx),
             None,
-            Some(self.render_cloud_sync_toolbar_button(
-                "lucide/save.svg",
-                "plugin.cloud_sync.actions.save_settings",
-                CloudSyncActionTone::Muted,
-                busy,
-                self.intent_listener(CloudSyncUiIntent::SaveConfiguration),
-            )),
-            self.render
-                .plugin_card()
-                .child(cloud_sync_form_grid(connection_rows)),
+            Some(trailing),
+            card,
         )
     }
 
@@ -84,7 +187,7 @@ impl CloudSyncPageRenderer {
             Some(&self.cloud_sync.read(cx).controller.store.state().sync_scope),
             &[],
         );
-        let mut toggles = vec![
+        let toggles = vec![
             self.render_scope_bool_toggle(
                 "plugin.cloud_sync.settings.sync_connections",
                 scope.sync_connections,
@@ -151,36 +254,75 @@ impl CloudSyncPageRenderer {
                 |scope, next| scope.sync_app_settings = Some(next),
                 cx,
             ),
+            self.render_scope_bool_toggle(
+                "plugin.cloud_sync.settings.sync_plugin_settings",
+                scope.sync_plugin_settings,
+                |scope, next| scope.sync_plugin_settings = Some(next),
+                cx,
+            ),
         ];
 
-        if scope.sync_app_settings {
+        let app_settings_subgroup = scope.sync_app_settings.then(|| {
+            let mut section_toggles = Vec::with_capacity(OXIDE_APP_SETTINGS_SECTION_IDS.len() + 1);
+            let mut enabled_count = 0usize;
             for section_id in OXIDE_APP_SETTINGS_SECTION_IDS {
                 let section_id = (*section_id).to_string();
+                let checked = scope.app_settings_sections.contains(&section_id);
+                if checked {
+                    enabled_count += 1;
+                }
                 let label = cloud_sync_app_settings_section_label_key(&section_id)
                     .map(|key| self.i18n.t(key))
                     .unwrap_or_else(|| section_id.clone());
-                toggles.push(self.render_scope_section_toggle(
+                section_toggles.push(self.render_scope_section_toggle(
                     format!("cloud-sync-scope-section-{section_id}"),
                     label,
-                    scope.app_settings_sections.contains(&section_id),
+                    checked,
                     section_id,
                     cx,
                 ));
             }
-            toggles.push(self.render_scope_bool_toggle(
+            section_toggles.push(self.render_scope_bool_toggle(
                 "plugin.cloud_sync.settings.include_local_terminal_env_vars",
                 scope.include_local_terminal_env_vars,
                 |scope, next| scope.include_local_terminal_env_vars = Some(next),
                 cx,
             ));
-        }
-
-        toggles.push(self.render_scope_bool_toggle(
-            "plugin.cloud_sync.settings.sync_plugin_settings",
-            scope.sync_plugin_settings,
-            |scope, next| scope.sync_plugin_settings = Some(next),
-            cx,
-        ));
+            let theme = self.tokens.ui;
+            div()
+                .w_full()
+                .rounded(px(self.tokens.radii.md))
+                .border_1()
+                .border_color(rgb(theme.border))
+                .bg(rgb(theme.bg_sunken))
+                .p(px(12.0))
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(theme.text_muted))
+                                .child(self.i18n.t("plugin.cloud_sync.settings.sync_app_settings")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_color(rgb(theme.text_muted))
+                                .child(format!(
+                                    "{enabled_count} / {}",
+                                    OXIDE_APP_SETTINGS_SECTION_IDS.len()
+                                )),
+                        ),
+                )
+                .child(cloud_sync_toggle_grid(&self.tokens, section_toggles))
+        });
 
         cloud_sync_titled_card(
             &self.tokens,
@@ -190,7 +332,8 @@ impl CloudSyncPageRenderer {
             None,
             self.render
                 .plugin_card()
-                .child(cloud_sync_toggle_grid(&self.tokens, toggles)),
+                .child(cloud_sync_toggle_grid(&self.tokens, toggles))
+                .children(app_settings_subgroup),
         )
     }
 

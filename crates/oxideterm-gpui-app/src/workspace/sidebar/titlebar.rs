@@ -566,8 +566,11 @@ impl WorkspaceApp {
                     .flex()
                     .items_center()
                     .child(self.render_window_drag_region("workspace-titlebar-drag-right", cx))
-                    .when(background_count > 0, |side| {
-                        side.child(
+                    .child(oxideterm_gpui_ui::motion::inline_presence(
+                        &self.tokens,
+                        "titlebar-background-tasks-presence",
+                        background_count > 0,
+                        (background_count > 0).then(|| {
                             div()
                                 .id("titlebar-background-tasks-button")
                                 .flex_none()
@@ -614,9 +617,15 @@ impl WorkspaceApp {
                                     }),
                                     cx.entity(),
                                 ))
-                                .child(background_count_label),
-                        )
-                    })
+                                .child(oxideterm_gpui_ui::motion::status_crossfade(
+                                    &self.tokens,
+                                    "titlebar-background-tasks-count",
+                                    background_count_label.clone(),
+                                    |label| div().child(label.clone()).into_any_element(),
+                                ))
+                                .into_any_element()
+                        }),
+                    ))
                     .children(right_actions)
                     .when(show_client_controls, |side| {
                         side.child(self.render_client_titlebar_controls(

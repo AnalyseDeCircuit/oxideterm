@@ -121,6 +121,9 @@ pub struct CloudSyncViewState {
     pub upload_selection: Option<CloudSyncUploadSelection>,
     pub active_tab: CloudSyncTab,
     pub previous_tab: CloudSyncTab,
+    pub version_meta_expanded: bool,
+    pub guide_expanded: bool,
+    pub diagnostics_expanded: bool,
 }
 
 impl CloudSyncViewState {
@@ -192,6 +195,9 @@ impl CloudSyncViewState {
             upload_selection: None,
             active_tab: CloudSyncTab::Overview,
             previous_tab: CloudSyncTab::Overview,
+            version_meta_expanded: false,
+            guide_expanded: false,
+            diagnostics_expanded: false,
         }
     }
 }
@@ -229,6 +235,12 @@ pub enum CloudSyncUiIntent {
         conflict: usize,
         candidate: usize,
     },
+    ChooseAllCausal {
+        prefer_current: bool,
+    },
+    ToggleVersionMeta,
+    ToggleGuide,
+    ToggleDiagnostics,
     StartUpload,
     ForceUpload,
     FinishScopeEdit,
@@ -369,7 +381,9 @@ impl CloudSyncWorkspaceEntity {
         cx: &mut Context<Self>,
     ) -> Self {
         // Build the form projection before moving the loaded store into the controller.
-        let view = CloudSyncViewState::new(&store.state().settings);
+        let mut view = CloudSyncViewState::new(&store.state().settings);
+        view.guide_expanded =
+            !crate::cloud_sync_is_configured(&view.form, store.state(), view.local_file_mode);
         let delivery_wake = delivery::ActiveDeliveryWake::default();
         let release_wake = delivery_wake.clone();
         cx.on_release(move |_, _| {
@@ -481,6 +495,19 @@ impl CloudSyncWorkspaceEntity {
             summary.has_remote.hash(&mut preview);
             self.view.causal_choices.hash(&mut preview);
         }
+        let state = self.controller.store.state();
+        let configured =
+            crate::cloud_sync_is_configured(&self.view.form, state, self.view.local_file_mode);
+        let form_dirty = crate::cloud_sync_form_is_dirty(
+            &self.view.form,
+            &state.settings,
+            self.view.local_file_mode,
+        );
+        configured.hash(&mut preview);
+        form_dirty.hash(&mut preview);
+        self.view.version_meta_expanded.hash(&mut preview);
+        self.view.guide_expanded.hash(&mut preview);
+        self.view.diagnostics_expanded.hash(&mut preview);
         signature ^ u64::from(self.view.local_file_mode) ^ preview.finish()
     }
 

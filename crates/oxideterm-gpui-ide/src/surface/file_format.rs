@@ -49,15 +49,24 @@ impl IdeSurface {
             return div().into_any_element();
         };
         let format = &buffer.format;
-        let mut row = div().flex().items_center().gap_2().flex_shrink_0();
-        if self
+        let is_large_file = self
             .editors
             .get(&tab_id)
-            .is_some_and(|editor| editor.read(cx).is_large_file())
-        {
-            row = row.child(self.labels.large_file.clone());
-        }
-        for (index, label, action, anchor) in [
+            .is_some_and(|editor| editor.read(cx).is_large_file());
+        let mut row = div().flex().items_center().flex_shrink_0().child(
+            oxideterm_gpui_ui::motion::inline_presence(
+                &self.tokens,
+                "ide-status-large-file-presence",
+                is_large_file,
+                is_large_file.then(|| {
+                    div()
+                        .pr_2()
+                        .child(self.labels.large_file.clone())
+                        .into_any_element()
+                }),
+            ),
+        );
+        for (index, label, action, anchor, crossfade_id) in [
             (
                 0,
                 format!(
@@ -67,24 +76,32 @@ impl IdeSurface {
                 ),
                 FileFormatAction::Encoding,
                 SelectAnchorId::IdeFileEncoding,
+                "ide-status-encoding-text",
             ),
             (
                 1,
                 format.line_ending.label().to_string(),
                 FileFormatAction::LineEnding,
                 SelectAnchorId::IdeFileLineEnding,
+                "ide-status-line-ending-text",
             ),
         ] {
             let entity = cx.entity();
             let disabled =
                 self.loading_file_tabs.contains(&tab_id) || self.saving_tabs.contains(&tab_id);
             let trigger = div()
+                .when(index > 0, |el| el.ml_2())
                 .px_1()
                 .rounded(px(self.tokens.radii.xs))
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(self.tokens.ui.bg_hover)))
                 .when(disabled, |this| this.opacity(0.5).cursor_default())
-                .child(label)
+                .child(oxideterm_gpui_ui::motion::status_crossfade(
+                    &self.tokens,
+                    crossfade_id,
+                    label,
+                    |text| div().child(text.clone()).into_any_element(),
+                ))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {

@@ -345,7 +345,11 @@
         "configuration": "Cấu hình",
         "protected": "Giá trị được bảo vệ",
         "current": "Thiết bị này",
-        "conflict_hint": "Chọn phiên bản cho các trường xung đột. Các trường chưa chọn sẽ giữ giá trị hiện tại của thiết bị này."
+        "conflict_hint": "Chọn phiên bản cho các trường xung đột. Các trường chưa chọn sẽ giữ giá trị hiện tại của thiết bị này.",
+        "keep_all_current": "Giữ bản hiện tại cho tất cả",
+        "use_all_remote": "Dùng bản từ xa cho tất cả",
+        "field_presence": "Trạng thái tồn tại",
+        "unresolved_remaining": "Còn {{count}} xung đột chưa chọn"
       },
       "panel_title": "Đồng bộ đám mây Oxide",
       "backend": {
@@ -365,7 +369,8 @@
         "checking": "Đang kiểm tra",
         "remote_update": "Có bản cập nhật từ xa",
         "conflict": "Xung đột đồng bộ",
-        "error": "Lỗi đồng bộ"
+        "error": "Lỗi đồng bộ",
+        "unsaved_changes": "Thay đổi chưa lưu"
       },
       "actions": {
         "open_tab": "Mở Cloud Sync",
@@ -390,7 +395,8 @@
         "microsoft_oauth_login": "Đăng nhập Microsoft",
         "google_oauth_login": "Đăng nhập Google",
         "import_local": "Nhập từ tệp cục bộ",
-        "export_local": "Xuất ra tệp cục bộ"
+        "export_local": "Xuất ra tệp cục bộ",
+        "open_configure": "Mở cấu hình"
       },
       "fields": {
         "backend": "Backend",
@@ -433,7 +439,9 @@
         "local_backup": "Sao lưu và khôi phục cục bộ",
         "local_backup_description": "Sao lưu hoặc khôi phục tệp .oxide đã mã hóa mà không cần cấu hình đồng bộ đám mây.",
         "notes": "Ghi chú",
-        "version_info": "Thông tin phiên bản"
+        "version_info": "Thông tin phiên bản",
+        "encryption": "Mã hóa đầu cuối",
+        "diagnostics": "Chẩn đoán & Phạm vi"
       },
       "guide": {
         "webdav_title": "Cấu hình WebDAV khuyến nghị",
@@ -957,7 +965,9 @@
       },
       "overview": {
         "recent_history": "Hoạt động gần đây",
-        "view_all_history": "Xem tất cả lịch sử"
+        "view_all_history": "Xem tất cả lịch sử",
+        "setup_title": "Đồng bộ đám mây chưa được cấu hình",
+        "setup_description": "Chọn dịch vụ lưu trữ và đặt mật khẩu mã hóa để đồng bộ kết nối và cài đặt giữa các thiết bị."
       }
     },
     "refresh": "Làm mới",

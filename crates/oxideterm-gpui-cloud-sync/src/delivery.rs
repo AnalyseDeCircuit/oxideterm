@@ -12,10 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
 use oxideterm_cloud_sync::{
-    CloudSyncSettings, MAX_ROLLBACK_BACKUP_BYTES, StructuredSectionRevisions,
+    CloudSyncSettings, StructuredSectionRevisions,
     backend::{CloudSyncBackend, GithubDeviceTokenPoll, MicrosoftDeviceTokenPoll},
     operation::{
         ApplyLegacyPreviewOutcome, ApplyStructuredPreviewOutcome, CloudSyncOperationService,
@@ -1404,7 +1403,7 @@ fn preview_cloud_sync_rollback_backup(
     password: &str,
     progress: Option<&mut dyn CloudSyncProgressSink>,
 ) -> anyhow::Result<LegacyPreview> {
-    let bytes = BASE64.decode(backup.bytes_base64.as_bytes())?;
+    let bytes = backup.load_bytes()?;
     let mut noop = |_| {};
     let progress = progress.unwrap_or(&mut noop);
     let preview = preview_oxide_import_with_progress(
@@ -1526,13 +1525,6 @@ fn create_cloud_sync_rollback_backup(
         |_stage, _current, _total| {},
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    if bytes.len() > MAX_ROLLBACK_BACKUP_BYTES {
-        anyhow::bail!(
-            "rollback_backup_too_large: local rollback backup is too large ({} > {})",
-            bytes.len(),
-            MAX_ROLLBACK_BACKUP_BYTES
-        );
-    }
     let preview = preview_oxide_import_with_progress(
         connection_store,
         &bytes,
@@ -1542,12 +1534,19 @@ fn create_cloud_sync_rollback_backup(
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let metadata = preview.metadata.clone();
+    let id = uuid::Uuid::new_v4().to_string();
+    let file_path = oxideterm_cloud_sync::state::write_rollback_backup_file(
+        settings_store.path(),
+        &id,
+        &bytes,
+    )?;
     Ok(Some(CloudSyncRollbackBackup {
-        id: uuid::Uuid::new_v4().to_string(),
+        id,
         created_at: Utc::now().to_rfc3339(),
         source_revision,
         size_bytes: bytes.len(),
-        bytes_base64: BASE64.encode(bytes),
+        bytes_base64: String::new(),
+        file_path: Some(file_path.to_string_lossy().into_owned()),
         metadata: Some(CloudSyncRollbackBackupMetadata {
             num_connections: metadata.num_connections,
             connection_names: metadata.connection_names,

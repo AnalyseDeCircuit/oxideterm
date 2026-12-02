@@ -337,7 +337,11 @@
         "configuration": "Configuration",
         "protected": "Protected value",
         "current": "Current device",
-        "conflict_hint": "Choose a version for conflicting fields. Unselected conflicts keep this device’s current value."
+        "conflict_hint": "Choose a version for conflicting fields. Unselected conflicts keep this device’s current value.",
+        "keep_all_current": "Keep Current for All",
+        "use_all_remote": "Use Remote for All",
+        "field_presence": "Presence",
+        "unresolved_remaining": "{{count}} conflict(s) remaining"
       },
       "panel_title": "Oxide Cloud Sync",
       "backend": {
@@ -357,7 +361,8 @@
         "checking": "Sync Checking",
         "remote_update": "Remote Update Available",
         "conflict": "Sync Conflict",
-        "error": "Sync Error"
+        "error": "Sync Error",
+        "unsaved_changes": "Unsaved changes"
       },
       "actions": {
         "open_tab": "Open Cloud Sync",
@@ -382,7 +387,8 @@
         "microsoft_oauth_login": "Microsoft Login",
         "google_oauth_login": "Google Login",
         "import_local": "Import from Local File",
-        "export_local": "Export to Local File"
+        "export_local": "Export to Local File",
+        "open_configure": "Open Configuration"
       },
       "fields": {
         "backend": "Backend",
@@ -425,7 +431,9 @@
         "local_backup": "Local Backup and Restore",
         "local_backup_description": "Back up or restore an encrypted .oxide file without configuring cloud sync.",
         "version_info": "Version Info",
-        "notes": "Notes"
+        "notes": "Notes",
+        "encryption": "End-to-End Encryption",
+        "diagnostics": "Diagnostics & Coverage"
       },
       "guide": {
         "webdav_title": "Recommended WebDAV setup",
@@ -949,7 +957,9 @@
       },
       "overview": {
         "recent_history": "Recent Activity",
-        "view_all_history": "View all history"
+        "view_all_history": "View all history",
+        "setup_title": "Cloud Sync is not configured yet",
+        "setup_description": "Choose a storage backend and set an encryption password to sync connections and settings across devices."
       }
     },
     "native_description": "Native plugin hosting is not enabled yet.",

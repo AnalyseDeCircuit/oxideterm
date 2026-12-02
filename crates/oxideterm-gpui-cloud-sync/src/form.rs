@@ -99,6 +99,37 @@ pub fn cloud_sync_settings_from_form(form: &CloudSyncFormDraft) -> (CloudSyncSet
     (settings, interval)
 }
 
+/// Returns true when the form draft differs from persisted settings or holds
+/// unsaved secret edits without copying any secret values.
+pub fn cloud_sync_form_is_dirty(
+    form: &CloudSyncFormDraft,
+    saved: &CloudSyncSettings,
+    local_file_mode: bool,
+) -> bool {
+    if local_file_mode != saved.local_file_mode {
+        return true;
+    }
+    let has_secret_draft = [
+        &form.token,
+        &form.git_token,
+        &form.basic_username,
+        &form.basic_password,
+        &form.access_key_id,
+        &form.secret_access_key,
+        &form.session_token,
+        &form.sync_password,
+    ]
+    .iter()
+    .any(|value| !value.trim().is_empty());
+    if has_secret_draft {
+        return true;
+    }
+    let (mut proposed, _) = cloud_sync_settings_from_form(form);
+    proposed.sync_password_ref = saved.sync_password_ref.clone();
+    proposed.local_file_mode = saved.local_file_mode;
+    proposed != *saved
+}
+
 pub fn apply_cloud_sync_configuration_patch(
     current_settings: &CloudSyncSettings,
     current_scope: &RawSyncScope,

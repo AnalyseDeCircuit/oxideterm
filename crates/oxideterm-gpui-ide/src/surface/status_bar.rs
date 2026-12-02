@@ -16,23 +16,39 @@ impl IdeSurface {
             })
             .unwrap_or_default();
 
-        let project = div().flex().items_center().gap_2();
+        let project = div().flex().items_center();
         #[cfg(not(target_family = "wasm"))]
         let project = project.child(self.render_agent_status_trigger(cx));
         #[cfg(not(target_family = "wasm"))]
-        let project = project.when_some(self.desktop.transfer.as_ref(), |row, transfer| {
-            row.child(format!("{} {}%", transfer.label, transfer.percent))
-                .child(
-                    div()
-                        .id("ide-cancel-file-transfer")
-                        .cursor_pointer()
-                        .child(self.labels.cancel.clone())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.cancel_tree_transfer();
-                            cx.notify();
-                        })),
-                )
-        });
+        let project = project.child(oxideterm_gpui_ui::motion::inline_presence(
+            &self.tokens,
+            "ide-status-transfer-presence",
+            self.desktop.transfer.is_some(),
+            self.desktop.transfer.as_ref().map(|transfer| {
+                div()
+                    .pl_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(format!("{} {}%", transfer.label, transfer.percent))
+                    .child(
+                        div()
+                            .id("ide-cancel-file-transfer")
+                            .cursor_pointer()
+                            .child(self.labels.cancel.clone())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cancel_tree_transfer();
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            }),
+        ));
+        let branch_label = self
+            .git_branch
+            .as_ref()
+            .map(|branch| format!("git: {branch}"));
+        let dirty_label = (dirty_count > 0).then(|| format!("{dirty_count} unsaved"));
         div()
             .flex_none()
             .h(px(oxideterm_gpui_ui::WORKSPACE_STATUS_BAR_HEIGHT))
@@ -51,12 +67,38 @@ impl IdeSurface {
             .text_color(rgb(self.tokens.ui.text_muted))
             .child(
                 project
-                    .when_some(self.git_branch.clone(), |this, branch| {
-                        this.child(format!("git: {branch}"))
-                    })
-                    .when(dirty_count > 0, |this| {
-                        this.child(format!("{dirty_count} unsaved"))
-                    }),
+                    .child(oxideterm_gpui_ui::motion::inline_presence(
+                        &self.tokens,
+                        "ide-status-git-branch-presence",
+                        branch_label.is_some(),
+                        branch_label.map(|label| {
+                            div()
+                                .pl_2()
+                                .child(oxideterm_gpui_ui::motion::status_crossfade(
+                                    &self.tokens,
+                                    "ide-status-git-branch-text",
+                                    label,
+                                    |text| div().child(text.clone()).into_any_element(),
+                                ))
+                                .into_any_element()
+                        }),
+                    ))
+                    .child(oxideterm_gpui_ui::motion::inline_presence(
+                        &self.tokens,
+                        "ide-status-dirty-count-presence",
+                        dirty_label.is_some(),
+                        dirty_label.map(|label| {
+                            div()
+                                .pl_2()
+                                .child(oxideterm_gpui_ui::motion::status_crossfade(
+                                    &self.tokens,
+                                    "ide-status-dirty-count-text",
+                                    label,
+                                    |text| div().child(text.clone()).into_any_element(),
+                                ))
+                                .into_any_element()
+                        }),
+                    )),
             )
             .child(
                 div()

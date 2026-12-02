@@ -345,7 +345,11 @@
         "configuration": "Konfiguration",
         "protected": "Geschützter Wert",
         "current": "Dieses Gerät",
-        "conflict_hint": "Wählen Sie bei Konflikten eine Version aus. Ohne Auswahl bleibt der aktuelle Wert dieses Geräts erhalten."
+        "conflict_hint": "Wählen Sie bei Konflikten eine Version aus. Ohne Auswahl bleibt der aktuelle Wert dieses Geräts erhalten.",
+        "keep_all_current": "Alle lokal behalten",
+        "use_all_remote": "Alle vom Remote übernehmen",
+        "field_presence": "Vorhandensein",
+        "unresolved_remaining": "Noch {{count}} Konflikt(e) offen"
       },
       "panel_title": "Oxide Cloud-Synchronisierung",
       "backend": {
@@ -365,7 +369,8 @@
         "checking": "Wird überprüft",
         "remote_update": "Remote-Aktualisierung verfügbar",
         "conflict": "Synchronisierungskonflikt",
-        "error": "Synchronisierungsfehler"
+        "error": "Synchronisierungsfehler",
+        "unsaved_changes": "Ungespeicherte Änderungen"
       },
       "actions": {
         "open_tab": "Cloud-Synchronisierung öffnen",
@@ -390,7 +395,8 @@
         "microsoft_oauth_login": "Microsoft-Anmeldung",
         "google_oauth_login": "Mit Google anmelden",
         "import_local": "Aus lokaler Datei importieren",
-        "export_local": "In lokale Datei exportieren"
+        "export_local": "In lokale Datei exportieren",
+        "open_configure": "Konfiguration öffnen"
       },
       "fields": {
         "backend": "Backend",
@@ -433,7 +439,9 @@
         "local_backup": "Lokale Sicherung und Wiederherstellung",
         "local_backup_description": "Sichern oder stellen Sie eine verschlüsselte .oxide-Datei wieder her, ohne die Cloud-Synchronisierung zu konfigurieren.",
         "notes": "Hinweise",
-        "version_info": "Versionsinfo"
+        "version_info": "Versionsinfo",
+        "encryption": "Ende-zu-Ende-Verschlüsselung",
+        "diagnostics": "Diagnose & Abdeckung"
       },
       "guide": {
         "webdav_title": "Empfohlene WebDAV-Einrichtung",
@@ -957,7 +965,9 @@
       },
       "overview": {
         "recent_history": "Letzte Aktivität",
-        "view_all_history": "Alle Einträge anzeigen"
+        "view_all_history": "Alle Einträge anzeigen",
+        "setup_title": "Cloud-Synchronisierung ist noch nicht konfiguriert",
+        "setup_description": "Wählen Sie ein Speicher-Backend und legen Sie ein Verschlüsselungspasswort fest, um Verbindungen und Einstellungen zu synchronisieren."
       }
     },
     "refresh": "Aktualisieren",

@@ -40,10 +40,9 @@ pub fn structured_manifest_format_supported(format: Option<&str>) -> bool {
     )
 }
 
-pub const MAX_REMOTE_SNAPSHOT_BYTES: usize = 10 * 1024 * 1024;
-pub const MAX_ROLLBACK_BACKUP_BYTES: usize = 2 * 1024 * 1024;
-pub const MAX_ROLLBACK_BACKUPS: usize = 5;
-pub const MAX_SYNC_HISTORY: usize = 50;
+pub const MAX_REMOTE_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_ROLLBACK_BACKUPS: usize = 20;
+pub const MAX_SYNC_HISTORY: usize = 200;
 pub const PREVIEW_RECORD_LIMIT: usize = 8;
 
 pub const APP_SECTION_GENERAL: &str = "general";

@@ -345,7 +345,11 @@
         "configuration": "Configuración",
         "protected": "Valor protegido",
         "current": "Este dispositivo",
-        "conflict_hint": "Elige una versión para los campos en conflicto. Los que no selecciones conservarán el valor actual de este dispositivo."
+        "conflict_hint": "Elige una versión para los campos en conflicto. Los que no selecciones conservarán el valor actual de este dispositivo.",
+        "keep_all_current": "Mantener actual en todos",
+        "use_all_remote": "Usar remoto en todos",
+        "field_presence": "Presencia",
+        "unresolved_remaining": "Quedan {{count}} conflicto(s)"
       },
       "panel_title": "Oxide sincronización en la nube",
       "backend": {
@@ -365,7 +369,8 @@
         "checking": "Comprobando",
         "remote_update": "Actualización remota disponible",
         "conflict": "Conflicto de sincronización",
-        "error": "Error de sincronización"
+        "error": "Error de sincronización",
+        "unsaved_changes": "Cambios sin guardar"
       },
       "actions": {
         "open_tab": "Abrir sincronización en la nube",
@@ -390,7 +395,8 @@
         "microsoft_oauth_login": "Iniciar sesión con Microsoft",
         "google_oauth_login": "Iniciar sesión con Google",
         "import_local": "Importar desde archivo local",
-        "export_local": "Exportar a archivo local"
+        "export_local": "Exportar a archivo local",
+        "open_configure": "Abrir configuración"
       },
       "fields": {
         "backend": "Backend",
@@ -433,7 +439,9 @@
         "local_backup": "Copia de seguridad y restauración local",
         "local_backup_description": "Crea o restaura una copia cifrada .oxide sin configurar la sincronización en la nube.",
         "notes": "Notas",
-        "version_info": "Información de versión"
+        "version_info": "Información de versión",
+        "encryption": "Cifrado de extremo a extremo",
+        "diagnostics": "Diagnóstico y cobertura"
       },
       "guide": {
         "webdav_title": "Configuración WebDAV recomendada",
@@ -957,7 +965,9 @@
       },
       "overview": {
         "recent_history": "Actividad reciente",
-        "view_all_history": "Ver todo el historial"
+        "view_all_history": "Ver todo el historial",
+        "setup_title": "La sincronización en la nube aún no está configurada",
+        "setup_description": "Elige un backend de almacenamiento y establece una contraseña de cifrado para sincronizar conexiones y ajustes."
       }
     },
     "refresh": "Actualizar",

@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
 use oxideterm_atomic_file::durable_write_with_before_replace;
 use serde::{Deserialize, Serialize};
@@ -108,8 +109,43 @@ pub struct CloudSyncRollbackBackup {
     pub created_at: String,
     pub source_revision: Option<String>,
     pub size_bytes: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bytes_base64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
     pub metadata: Option<CloudSyncRollbackBackupMetadata>,
+}
+
+impl CloudSyncRollbackBackup {
+    /// Loads the backup archive from its standalone file, falling back to legacy inline base64.
+    pub fn load_bytes(&self) -> Result<Vec<u8>> {
+        if let Some(path) = self.file_path.as_deref().filter(|path| !path.is_empty()) {
+            return fs::read(path)
+                .with_context(|| format!("failed to read cloud sync rollback backup {path}"));
+        }
+        BASE64
+            .decode(self.bytes_base64.as_bytes())
+            .context("failed to decode legacy inline cloud sync rollback backup")
+    }
+
+    pub fn remove_file(&self) {
+        if let Some(path) = self.file_path.as_deref().filter(|path| !path.is_empty()) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+pub fn write_rollback_backup_file(settings_path: &Path, id: &str, bytes: &[u8]) -> Result<PathBuf> {
+    let dir = settings_path
+        .parent()
+        .map(|parent| parent.join("cloud_sync_rollbacks"))
+        .unwrap_or_else(|| PathBuf::from("cloud_sync_rollbacks"));
+    fs::create_dir_all(&dir)
+        .with_context(|| format!("failed to create rollback backup dir {}", dir.display()))?;
+    let path = dir.join(format!("{id}.oxide"));
+    atomic_write_file(&path, bytes)
+        .with_context(|| format!("failed to write rollback backup {}", path.display()))?;
+    Ok(path)
 }
 
 impl CloudSyncHistoryEntry {
@@ -259,22 +295,44 @@ impl CloudSyncPersistedState {
     }
 
     pub fn append_rollback_backup(&mut self, backup: CloudSyncRollbackBackup) {
+        for existing in self
+            .rollback_backups
+            .iter()
+            .filter(|item| item.id == backup.id)
+        {
+            if existing.file_path != backup.file_path {
+                existing.remove_file();
+            }
+        }
         self.rollback_backups.retain(|item| item.id != backup.id);
         self.rollback_backups.insert(0, backup);
-        self.rollback_backups.truncate(crate::MAX_ROLLBACK_BACKUPS);
+        if self.rollback_backups.len() > crate::MAX_ROLLBACK_BACKUPS {
+            for evicted in self.rollback_backups.drain(crate::MAX_ROLLBACK_BACKUPS..) {
+                evicted.remove_file();
+            }
+        }
     }
 
     /// Removes one locally retained rollback backup by id.
     pub fn remove_rollback_backup(&mut self, id: &str) -> bool {
         let before = self.rollback_backups.len();
-        self.rollback_backups.retain(|backup| backup.id != id);
+        self.rollback_backups.retain(|backup| {
+            if backup.id == id {
+                backup.remove_file();
+                false
+            } else {
+                true
+            }
+        });
         self.rollback_backups.len() != before
     }
 
     /// Clears all locally retained rollback backups and returns the removed count.
     pub fn clear_rollback_backups(&mut self) -> usize {
         let removed = self.rollback_backups.len();
-        self.rollback_backups.clear();
+        for backup in self.rollback_backups.drain(..) {
+            backup.remove_file();
+        }
         removed
     }
 }

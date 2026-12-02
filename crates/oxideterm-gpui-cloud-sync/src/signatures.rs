@@ -34,14 +34,12 @@ pub fn cloud_sync_sections(
         }
         CloudSyncTab::Configure => {
             sections.push(CloudSyncSection::ConfigConnection);
+            sections.push(CloudSyncSection::Guide);
             sections.push(CloudSyncSection::ConfigScope);
-            sections.push(CloudSyncSection::ConfigCoverage);
             if state.local_dirty {
                 sections.push(CloudSyncSection::ConfigPreflight);
             }
             sections.push(CloudSyncSection::ConfigHealth);
-            sections.push(CloudSyncSection::ConfigNotes);
-            sections.push(CloudSyncSection::Guide);
         }
         CloudSyncTab::History => {
             sections.push(CloudSyncSection::History);

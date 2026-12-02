@@ -737,6 +737,7 @@ mod tests {
             source_revision: Some("private-backup-revision".to_string()),
             size_bytes: 12,
             bytes_base64: "private-snapshot-content".to_string(),
+            file_path: None,
             metadata: None,
         });
         let progress = CloudSyncProgress {

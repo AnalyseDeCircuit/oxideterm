@@ -337,7 +337,11 @@
         "configuration": "配置",
         "protected": "受保护的内容",
         "current": "当前设备",
-        "conflict_hint": "请选择冲突字段的版本。未选择的冲突会保留当前设备的值。"
+        "conflict_hint": "请选择冲突字段的版本。未选择的冲突会保留当前设备的值。",
+        "keep_all_current": "全部保留本机",
+        "use_all_remote": "全部采用远端",
+        "field_presence": "存在状态",
+        "unresolved_remaining": "还剩 {{count}} 项冲突待选择"
       },
       "panel_title": "Oxide 云同步",
       "backend": {
@@ -357,7 +361,8 @@
         "checking": "正在检查远端",
         "remote_update": "发现远端更新",
         "conflict": "同步冲突",
-        "error": "同步错误"
+        "error": "同步错误",
+        "unsaved_changes": "有未保存更改"
       },
       "actions": {
         "open_tab": "打开云同步",
@@ -382,7 +387,8 @@
         "microsoft_oauth_login": "Microsoft 登录",
         "google_oauth_login": "Google 登录",
         "import_local": "从本地文件导入",
-        "export_local": "导出到本地文件"
+        "export_local": "导出到本地文件",
+        "open_configure": "前往配置"
       },
       "fields": {
         "backend": "后端类型",
@@ -425,7 +431,9 @@
         "local_backup": "本地备份与恢复",
         "local_backup_description": "无需配置云同步，即可通过加密的 .oxide 文件备份或恢复数据。",
         "version_info": "版本信息",
-        "notes": "注意事项"
+        "notes": "注意事项",
+        "encryption": "端到端加密",
+        "diagnostics": "诊断与覆盖说明"
       },
       "guide": {
         "webdav_title": "推荐的 WebDAV 配置",
@@ -949,7 +957,9 @@
       },
       "overview": {
         "recent_history": "近期活动",
-        "view_all_history": "查看全部历史"
+        "view_all_history": "查看全部历史",
+        "setup_title": "尚未配置云同步",
+        "setup_description": "选择存储后端并设置加密同步密码，即可在多设备间加密同步连接与设置。"
       }
     },
     "native_description": "native 插件宿主尚未启用。",

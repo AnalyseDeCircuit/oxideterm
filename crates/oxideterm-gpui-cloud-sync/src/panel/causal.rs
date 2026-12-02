@@ -46,27 +46,75 @@ impl CloudSyncPageRenderer {
                 }))
                 .into_any_element(),
         );
+        let theme = self.tokens.ui;
+        if summary.conflicts.len() >= 2 {
+            body.push(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(self.render_cloud_sync_action_button(
+                        "plugin.cloud_sync.causal.keep_all_current",
+                        ButtonVariant::Outline,
+                        busy,
+                        self.intent_listener(CloudSyncUiIntent::ChooseAllCausal {
+                            prefer_current: true,
+                        }),
+                    ))
+                    .child(self.render_cloud_sync_action_button(
+                        "plugin.cloud_sync.causal.use_all_remote",
+                        ButtonVariant::Outline,
+                        busy,
+                        self.intent_listener(CloudSyncUiIntent::ChooseAllCausal {
+                            prefer_current: false,
+                        }),
+                    ))
+                    .into_any_element(),
+            );
+        }
         for (index, conflict) in summary.conflicts.iter().enumerate() {
             let preview = previews.get(index);
+            let resource_name = preview
+                .and_then(|preview| preview.name.clone())
+                .unwrap_or_else(|| self.i18n.t("plugin.cloud_sync.causal.configuration"));
+            let field_label = if conflict.field.is_presence() {
+                self.i18n.t("plugin.cloud_sync.causal.field_presence")
+            } else {
+                conflict.field.group.clone()
+            };
             let title = div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
                 .child(
-                    preview
-                        .and_then(|preview| preview.name.clone())
-                        .unwrap_or_else(|| self.i18n.t("plugin.cloud_sync.causal.configuration")),
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(theme.text_heading))
+                        .child(resource_name),
+                )
+                .child(
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(theme.text_muted))
+                        .child(format!("· {field_label}")),
                 )
                 .into_any_element();
-            let mut buttons = div().flex().flex_wrap().gap(px(8.0));
+            let mut candidates_row = div().flex().flex_wrap().gap(px(8.0));
             for (candidate, _) in conflict.candidates.iter().enumerate() {
-                let label = format!(
-                    "{} {}{}",
+                let selected = choices.get(&index) == Some(&candidate);
+                let is_current = preview.is_some_and(|preview| preview.current == Some(candidate));
+                let mut label = format!(
+                    "{} {}",
                     self.i18n.t("plugin.cloud_sync.causal.candidate"),
                     candidate + 1,
-                    if choices.get(&index) == Some(&candidate) {
-                        " ✓"
-                    } else {
-                        ""
-                    }
                 );
+                if is_current {
+                    label = format!(
+                        "{label} · {}",
+                        self.i18n.t("plugin.cloud_sync.causal.current")
+                    );
+                }
                 let value = preview
                     .and_then(|preview| preview.candidates.get(candidate))
                     .and_then(|value| value.as_ref())
@@ -82,25 +130,53 @@ impl CloudSyncPageRenderer {
                         }
                     })
                     .unwrap_or_else(|| self.i18n.t("plugin.cloud_sync.causal.protected"));
-                let label = if preview.is_some_and(|preview| preview.current == Some(candidate)) {
-                    format!(
-                        "{label} · {}",
-                        self.i18n.t("plugin.cloud_sync.causal.current")
-                    )
-                } else {
-                    label
-                };
-                buttons = buttons.child(
+                let choose_listener = self.intent_listener(CloudSyncUiIntent::ChooseCausal {
+                    conflict: index,
+                    candidate,
+                });
+                candidates_row = candidates_row.child(
                     div()
+                        .min_w(px(200.0))
+                        .flex_1()
+                        .rounded(px(self.tokens.radii.md))
+                        .border_1()
+                        .border_color(if selected {
+                            rgb(theme.accent)
+                        } else {
+                            rgb(theme.border)
+                        })
+                        .bg(if selected {
+                            rgba((theme.accent << 8) | CLOUD_SYNC_ACCENT_TINT_ALPHA)
+                        } else {
+                            rgb(theme.bg_sunken)
+                        })
+                        .p(px(10.0))
                         .flex()
                         .flex_col()
-                        .gap(px(4.0))
-                        .child(div().max_w(px(360.0)).child(value))
+                        .gap(px(8.0))
+                        .when(!busy, |card| {
+                            card.cursor(CursorStyle::PointingHand)
+                                .on_mouse_down(MouseButton::Left, choose_listener)
+                        })
+                        .child(
+                            div()
+                                .max_w(px(360.0))
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_color(rgb(theme.text))
+                                .child(value),
+                        )
                         .child(
                             self.workspace_toolbar_action_button(
                                 label,
                                 None,
-                                cloud_sync_button_options(ButtonVariant::Outline, busy),
+                                cloud_sync_button_options(
+                                    if selected {
+                                        ButtonVariant::Default
+                                    } else {
+                                        ButtonVariant::Outline
+                                    },
+                                    busy,
+                                ),
                                 self.intent_listener(CloudSyncUiIntent::ChooseCausal {
                                     conflict: index,
                                     candidate,
@@ -113,37 +189,54 @@ impl CloudSyncPageRenderer {
             body.push(cloud_sync_list_item(
                 &self.tokens,
                 title,
-                Some(buttons.into_any_element()),
+                Some(candidates_row.into_any_element()),
                 false,
                 None,
             ));
         }
+        let unresolved_count = summary
+            .conflicts
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !choices.contains_key(index))
+            .count();
+        let apply_disabled =
+            busy || (summary.direction == SyncDirection::Download && unresolved_count > 0);
         let actions = div()
             .flex()
+            .flex_wrap()
+            .items_center()
             .gap(px(8.0))
-            .child(
-                self.render_cloud_sync_action_button(
-                    match summary.direction {
-                        SyncDirection::Download => "plugin.cloud_sync.causal.apply_download",
-                        SyncDirection::Merge => "plugin.cloud_sync.causal.apply",
-                        SyncDirection::Upload => "plugin.cloud_sync.causal.apply_upload",
-                    },
-                    ButtonVariant::Default,
-                    busy || (summary.direction == SyncDirection::Download
-                        && summary
-                            .conflicts
-                            .iter()
-                            .enumerate()
-                            .any(|(index, _)| !choices.contains_key(&index))),
-                    self.intent_listener(CloudSyncUiIntent::ApplyCausal),
-                ),
-            )
+            .child(self.render_cloud_sync_action_button(
+                match summary.direction {
+                    SyncDirection::Download => "plugin.cloud_sync.causal.apply_download",
+                    SyncDirection::Merge => "plugin.cloud_sync.causal.apply",
+                    SyncDirection::Upload => "plugin.cloud_sync.causal.apply_upload",
+                },
+                ButtonVariant::Default,
+                apply_disabled,
+                self.intent_listener(CloudSyncUiIntent::ApplyCausal),
+            ))
             .child(self.render_cloud_sync_action_button(
                 "plugin.cloud_sync.actions.cancel_preview",
                 ButtonVariant::Outline,
                 busy,
                 self.intent_listener(CloudSyncUiIntent::CancelCausal),
             ))
+            .when(
+                summary.direction == SyncDirection::Download && unresolved_count > 0,
+                |row| {
+                    row.child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(theme.warning))
+                            .child(self.i18n_replace(
+                                "plugin.cloud_sync.causal.unresolved_remaining",
+                                &[("count", unresolved_count.to_string())],
+                            )),
+                    )
+                },
+            )
             .into_any_element();
         cloud_sync_preview_card(
             &self.tokens,

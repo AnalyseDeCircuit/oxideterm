@@ -345,7 +345,11 @@
         "configuration": "설정",
         "protected": "보호된 값",
         "current": "현재 기기",
-        "conflict_hint": "충돌하는 항목의 버전을 선택하세요. 선택하지 않은 항목은 이 기기의 현재 값을 유지합니다."
+        "conflict_hint": "충돌하는 항목의 버전을 선택하세요. 선택하지 않은 항목은 이 기기의 현재 값을 유지합니다.",
+        "keep_all_current": "모두 현재 값 유지",
+        "use_all_remote": "모두 원격 값 사용",
+        "field_presence": "존재 여부",
+        "unresolved_remaining": "미해결 충돌 {{count}}건 남음"
       },
       "panel_title": "Oxide 클라우드 동기화",
       "backend": {
@@ -365,7 +369,8 @@
         "checking": "원격 확인 중",
         "remote_update": "원격 업데이트 있음",
         "conflict": "동기화 충돌",
-        "error": "동기화 오류"
+        "error": "동기화 오류",
+        "unsaved_changes": "저장되지 않은 변경"
       },
       "actions": {
         "open_tab": "클라우드 동기화 열기",
@@ -390,7 +395,8 @@
         "microsoft_oauth_login": "Microsoft 로그인",
         "google_oauth_login": "Google 로그인",
         "import_local": "로컬 파일에서 가져오기",
-        "export_local": "로컬 파일로 내보내기"
+        "export_local": "로컬 파일로 내보내기",
+        "open_configure": "설정으로 이동"
       },
       "fields": {
         "backend": "백엔드",
@@ -433,7 +439,9 @@
         "local_backup": "로컬 백업 및 복원",
         "local_backup_description": "클라우드 동기화를 구성하지 않고 암호화된 .oxide 파일을 백업하거나 복원합니다.",
         "notes": "참고 사항",
-        "version_info": "버전 정보"
+        "version_info": "버전 정보",
+        "encryption": "종단간 암호화",
+        "diagnostics": "진단 및 동기화 범위"
       },
       "guide": {
         "webdav_title": "권장 WebDAV 설정",
@@ -957,7 +965,9 @@
       },
       "overview": {
         "recent_history": "최근 활동",
-        "view_all_history": "모든 기록 보기"
+        "view_all_history": "모든 기록 보기",
+        "setup_title": "클라우드 동기화가 아직 설정되지 않았습니다",
+        "setup_description": "스토리지 백엔드를 선택하고 암호화 비밀번호를 설정하여 기기 간 연결 및 설정을 동기화하세요."
       }
     },
     "refresh": "새로고침",

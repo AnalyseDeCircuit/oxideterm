@@ -10,6 +10,11 @@ use oxideterm_theme::ThemeTokens;
 mod auto_height;
 pub use auto_height::auto_height;
 
+mod inline_transition;
+pub use inline_transition::{
+    InlinePresence, StatusCrossfade, crossfade_opacities, inline_presence, status_crossfade,
+};
+
 mod segmented_state;
 mod sidebar;
 pub use segmented_state::UserSegmentedControlMotionState;
@@ -228,13 +233,17 @@ fn hermite_window(value: f32, start: f32, end: f32) -> f32 {
 
 /// Splits a clipped reveal scalar into `(extent_factor, content_opacity)` so the
 /// clipping container never teleports on mid-flight reversal while child glyphs
-/// fade in only after enough space is open and fade out before heavy clipping.
+/// stay hidden until most of the container is open (`0.68..1.0`) and fade out
+/// completely during the first 28% of collapse (`1.0..0.72`).
 pub fn staggered_reveal_factors(progress: f32, expanding: bool) -> (f32, f32) {
+    const ENTER_REVEAL_START: f32 = 0.68;
+    const EXIT_FADE_END: f32 = 0.72;
+
     let extent = progress.clamp(0.0, 1.0);
     let opacity = if expanding {
-        hermite_window(extent, 0.48, 1.0)
+        hermite_window(extent, ENTER_REVEAL_START, 1.0)
     } else {
-        hermite_window(extent, 0.56, 1.0)
+        hermite_window(extent, EXIT_FADE_END, 1.0)
     };
     (extent, opacity)
 }
@@ -453,7 +462,19 @@ fn zoom_slide_fade_axis(
     } else {
         MotionPhase::Exit
     };
-    let zoom_span = 1.0 - from_scale;
+    let zoom_span = (1.0 - from_scale).max(0.0);
+    let zoomed_overlay = zoom_span > f32::EPSILON;
+    let exit_zoom_span = zoom_span.min(0.02);
+    // Zoomed overlays (dialogs, palettes, popovers) settle in place on exit with a
+    // subtle 2% scale tuck instead of sliding away; pure slide surfaces (toasts)
+    // keep their directional exit travel.
+    let target_travel = if !spatial || visible {
+        0.0
+    } else if zoomed_overlay {
+        -1.0
+    } else {
+        0.5
+    };
     VisualSlideSurface {
         element: Some(element),
         opacity: if visible { 0.0 } else { 1.0 },
@@ -462,24 +483,29 @@ fn zoom_slide_fade_axis(
         transform_origin,
         rendered: None,
     }
-    // Give travel and zoom one spatial track while opacity settles on `id`,
-    // matching shadcn/ui `fade-in + zoom-in-95 + slide-in` and avoiding jumps
-    // on mid-flight reversals.
+    // Positive travel maps entrance offset and scale (1.0 -> 0.0); negative travel
+    // maps zoomed-overlay exit tuck (0.0 -> -1.0) on the same spring so mid-flight
+    // reversals remain continuous without visual jumps.
     .with_spring(
         "slide-travel",
-        phase_spatial_spring(
-            tokens,
-            tier,
-            phase,
-            if spatial && !visible { 0.5 } else { 0.0 },
-        )
-        .from(if spatial && visible { 1.0 } else { 0.0 }),
+        phase_spatial_spring(tokens, tier, phase, target_travel).from(if spatial && visible {
+            1.0
+        } else {
+            0.0
+        }),
         move |mut surface, travel| {
-            surface.offset = point(px(offset.x * travel), px(offset.y * travel));
-            surface.scale = if spatial {
+            let offset_factor = if zoomed_overlay {
+                travel.max(0.0)
+            } else {
+                travel
+            };
+            surface.offset = point(px(offset.x * offset_factor), px(offset.y * offset_factor));
+            surface.scale = if !spatial {
+                1.0
+            } else if travel >= 0.0 {
                 (1.0 - zoom_span * travel).clamp(0.5, 1.5)
             } else {
-                1.0
+                (1.0 - exit_zoom_span * (-travel)).clamp(0.5, 1.5)
             };
             surface
         },
@@ -1105,11 +1131,12 @@ mod tests {
     fn zoom_fade_scales_painted_quads_without_mutating_layout(cx: &mut TestAppContext) {
         struct ZoomView {
             tokens: ThemeTokens,
+            visible: bool,
         }
 
         impl Render for ZoomView {
             fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
-                div().w(px(300.0)).h(px(200.0)).child(zoom_fade_in_y(
+                div().w(px(300.0)).h(px(200.0)).child(zoom_fade_y(
                     &self.tokens,
                     "zoom-card",
                     div()
@@ -1121,26 +1148,53 @@ mod tests {
                     0.95,
                     point(0.5, 0.5),
                     MotionDuration::Control,
+                    self.visible,
                 ))
             }
         }
 
         let tokens = oxideterm_theme::default_tokens();
-        let (_, cx) = cx.add_window_view(|_, _| ZoomView { tokens });
+        let (view, cx) = cx.add_window_view(|_, _| ZoomView {
+            tokens,
+            visible: true,
+        });
         cx.simulate_resize(size(px(300.0), px(200.0)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let layout_bounds = cx.debug_bounds("zoomed-card").unwrap();
         assert_eq!(layout_bounds.size.width, px(100.0));
+        assert_eq!(layout_bounds.top(), px(8.0));
         let color: gpui::Hsla = gpui::rgb(0x336699).into();
-        let (scale, painted_width) = cx.update(|window, _| {
-            let quad = window
-                .painted_quads()
-                .into_iter()
-                .find(|quad| quad.background.as_solid().is_some_and(|c| c.h == color.h))
-                .expect("scaled card quad");
-            (window.scale_factor(), quad.bounds.size.width.0)
+        let painted_width = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, _| {
+                let quad = window
+                    .painted_quads()
+                    .into_iter()
+                    .find(|quad| quad.background.as_solid().is_some_and(|c| c.h == color.h))
+                    .expect("scaled card quad");
+                quad.bounds.size.width.0 / window.scale_factor()
+            })
+        };
+        assert!((painted_width(cx) - 95.0).abs() < 0.5);
+
+        // Settle to rest, then trigger exit: zoomed overlays stay in place without
+        // sliding vertically and tuck subtly toward 0.98 scale.
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(cx.debug_bounds("zoomed-card").unwrap().top(), px(0.0));
+
+        view.update(cx, |view, cx| {
+            view.visible = false;
+            cx.notify();
         });
-        assert!((painted_width / scale - 95.0).abs() < 0.5);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(cx.debug_bounds("zoomed-card").unwrap().top(), px(0.0));
+        let exit_width = painted_width(cx);
+        assert!(
+            (exit_width - 98.0).abs() < 0.6,
+            "expected ~98px exit tuck, got {exit_width}"
+        );
     }
 
     #[test]
@@ -1150,18 +1204,20 @@ mod tests {
         assert_eq!(staggered_reveal_factors(0.0, false), (0.0, 0.0));
         assert_eq!(staggered_reveal_factors(1.0, false), (1.0, 1.0));
 
-        // Expanding hides text while the clipped box is narrow, then fades in smoothly.
-        let (enter_extent, enter_opacity) = staggered_reveal_factors(0.35, true);
-        assert_eq!(enter_extent, 0.35);
+        // Expanding keeps text hidden until most of the container is open, then fades in.
+        let (enter_extent, enter_opacity) = staggered_reveal_factors(0.60, true);
+        assert_eq!(enter_extent, 0.60);
         assert_eq!(enter_opacity, 0.0);
-        let (_, mid_enter_opacity) = staggered_reveal_factors(0.75, true);
+        let (_, mid_enter_opacity) = staggered_reveal_factors(0.84, true);
         assert!(mid_enter_opacity > 0.0 && mid_enter_opacity < 1.0);
 
-        // Collapsing clears content opacity while the container still holds half its size.
-        let (exit_extent, exit_opacity) = staggered_reveal_factors(0.5, false);
-        assert_eq!(exit_extent, 0.5);
+        // Collapsing clears content opacity while the container still holds 72% size,
+        // without teleporting extent on mid-flight reversals.
+        let (exit_extent, exit_opacity) = staggered_reveal_factors(0.70, false);
+        assert_eq!(exit_extent, 0.70);
         assert_eq!(exit_opacity, 0.0);
-        let (_, early_exit_opacity) = staggered_reveal_factors(0.78, false);
+        let (early_exit_extent, early_exit_opacity) = staggered_reveal_factors(0.86, false);
+        assert_eq!(early_exit_extent, 0.86);
         assert!(early_exit_opacity > 0.0 && early_exit_opacity < 1.0);
     }
 }

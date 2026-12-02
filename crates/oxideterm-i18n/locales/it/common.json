@@ -345,7 +345,11 @@
         "configuration": "Configurazione",
         "protected": "Valore protetto",
         "current": "Questo dispositivo",
-        "conflict_hint": "Scegli una versione per i campi in conflitto. I campi non selezionati mantengono il valore attuale di questo dispositivo."
+        "conflict_hint": "Scegli una versione per i campi in conflitto. I campi non selezionati mantengono il valore attuale di questo dispositivo.",
+        "keep_all_current": "Mantieni locale per tutti",
+        "use_all_remote": "Usa remoto per tutti",
+        "field_presence": "Presenza",
+        "unresolved_remaining": "{{count}} conflitto/i rimanente/i"
       },
       "panel_title": "Sincronizzazione cloud di Oxide",
       "backend": {
@@ -365,7 +369,8 @@
         "checking": "Verifica in corso",
         "remote_update": "Aggiornamento remoto disponibile",
         "conflict": "Conflitto di sincronizzazione",
-        "error": "Errore di sincronizzazione"
+        "error": "Errore di sincronizzazione",
+        "unsaved_changes": "Modifiche non salvate"
       },
       "actions": {
         "open_tab": "Apri sincronizzazione cloud",
@@ -390,7 +395,8 @@
         "microsoft_oauth_login": "Accesso Microsoft",
         "google_oauth_login": "Accesso Google",
         "import_local": "Importa da file locale",
-        "export_local": "Esporta in un file locale"
+        "export_local": "Esporta in un file locale",
+        "open_configure": "Apri configurazione"
       },
       "fields": {
         "backend": "Backend",
@@ -433,7 +439,9 @@
         "local_backup": "Backup e ripristino locali",
         "local_backup_description": "Esegui il backup o il ripristino di un file .oxide crittografato senza configurare la sincronizzazione cloud.",
         "notes": "Note",
-        "version_info": "Informazioni versione"
+        "version_info": "Informazioni versione",
+        "encryption": "Crittografia end-to-end",
+        "diagnostics": "Diagnostica e copertura"
       },
       "guide": {
         "webdav_title": "Configurazione WebDAV consigliata",
@@ -957,7 +965,9 @@
       },
       "overview": {
         "recent_history": "Attività recente",
-        "view_all_history": "Vedi tutta la cronologia"
+        "view_all_history": "Vedi tutta la cronologia",
+        "setup_title": "La sincronizzazione cloud non è ancora configurata",
+        "setup_description": "Scegli un backend di archiviazione e imposta una password di crittografia per sincronizzare connessioni e impostazioni."
       }
     },
     "refresh": "Aggiorna",

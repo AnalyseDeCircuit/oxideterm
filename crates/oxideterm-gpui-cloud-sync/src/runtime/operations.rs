@@ -540,6 +540,47 @@ impl CloudSyncRuntime<'_> {
                 cloud_sync.view.causal_choices.insert(*conflict, *candidate);
                 cx.notify();
             }),
+            CloudSyncUiIntent::ChooseAllCausal { prefer_current } => {
+                let prefer_current = *prefer_current;
+                self.cloud_sync.update(cx, |cloud_sync, cx| {
+                    let count = cloud_sync
+                        .view
+                        .causal_summary
+                        .as_ref()
+                        .map_or(0, |summary| summary.conflicts.len());
+                    for index in 0..count {
+                        let candidate = cloud_sync
+                            .view
+                            .causal_conflicts
+                            .get(index)
+                            .and_then(|preview| {
+                                if prefer_current {
+                                    preview.current
+                                } else {
+                                    (0..preview.candidates.len())
+                                        .find(|candidate| Some(*candidate) != preview.current)
+                                }
+                            })
+                            .or(Some(0));
+                        if let Some(candidate) = candidate {
+                            cloud_sync.view.causal_choices.insert(index, candidate);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+            CloudSyncUiIntent::ToggleVersionMeta => self.cloud_sync.update(cx, |cloud_sync, cx| {
+                cloud_sync.view.version_meta_expanded = !cloud_sync.view.version_meta_expanded;
+                cx.notify();
+            }),
+            CloudSyncUiIntent::ToggleGuide => self.cloud_sync.update(cx, |cloud_sync, cx| {
+                cloud_sync.view.guide_expanded = !cloud_sync.view.guide_expanded;
+                cx.notify();
+            }),
+            CloudSyncUiIntent::ToggleDiagnostics => self.cloud_sync.update(cx, |cloud_sync, cx| {
+                cloud_sync.view.diagnostics_expanded = !cloud_sync.view.diagnostics_expanded;
+                cx.notify();
+            }),
             CloudSyncUiIntent::SelectTab { tab } => {
                 let tab = *tab;
                 if self.cloud_sync.read(cx).view.active_tab == CloudSyncTab::Configure

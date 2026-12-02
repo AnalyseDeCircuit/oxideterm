@@ -175,10 +175,79 @@ impl CloudSyncPageRenderer {
     }
 
     pub(super) fn render_cloud_sync_health_card(&self, cx: &mut App) -> AnyElement {
-        let health_items = {
+        let (health_items, expanded) = {
             let cloud_sync = self.cloud_sync.read(cx);
-            cloud_sync_health_items(&cloud_sync.view.form, cloud_sync.controller.store.state())
+            (
+                cloud_sync_health_items(&cloud_sync.view.form, cloud_sync.controller.store.state()),
+                cloud_sync.view.diagnostics_expanded,
+            )
         };
+        let fail_count = health_items
+            .iter()
+            .filter(|item| item.status == CloudSyncHealthStatus::Fail)
+            .count();
+        let warn_count = health_items
+            .iter()
+            .filter(|item| item.status == CloudSyncHealthStatus::Warning)
+            .count();
+        let summary_tone = if fail_count > 0 {
+            CloudSyncTone::Error
+        } else if warn_count > 0 {
+            CloudSyncTone::Warning
+        } else {
+            CloudSyncTone::Success
+        };
+        let summary_label = if fail_count > 0 {
+            self.i18n.t("plugin.cloud_sync.health.status_fail")
+        } else if warn_count > 0 {
+            self.i18n.t("plugin.cloud_sync.health.status_warning")
+        } else {
+            self.i18n.t("plugin.cloud_sync.health.status_pass")
+        };
+
+        let theme = self.tokens.ui;
+        let toggle = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .cursor(CursorStyle::PointingHand)
+            .on_mouse_down(
+                MouseButton::Left,
+                self.intent_listener(CloudSyncUiIntent::ToggleDiagnostics),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(oxideterm_gpui_ui::motion::animated_chevron(
+                        &self.tokens,
+                        "cloud-sync-diagnostics-chevron",
+                        svg()
+                            .path("lucide/chevron-right.svg")
+                            .size(px(14.0))
+                            .text_color(rgb(theme.text_muted)),
+                        expanded,
+                    ))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text_heading))
+                            .child(self.i18n.t("plugin.cloud_sync.sections.diagnostics")),
+                    ),
+            )
+            .child(self.render_cloud_sync_status_chip(summary_label, summary_tone));
+
+        if !expanded {
+            return self
+                .cloud_sync_plugin_card(self.cloud_sync_has_background())
+                .py(px(10.0))
+                .child(toggle)
+                .into_any_element();
+        }
+
         let rows = health_items
             .into_iter()
             .map(|item| {
@@ -186,30 +255,29 @@ impl CloudSyncPageRenderer {
             })
             .collect::<Vec<_>>();
 
-        let theme = self.tokens.ui;
-        cloud_sync_titled_card(
-            &self.tokens,
-            self.render_cloud_sync_section_title("plugin.cloud_sync.sections.sync_health", cx),
-            Some(self.render_selectable_text_scoped(
-                "cloud-sync-health-title",
-                "title",
-                self.i18n.t("plugin.cloud_sync.health.title"),
-                theme.text_muted,
-                cx,
-            )),
-            None,
-            self.cloud_sync_plugin_card(self.cloud_sync_has_background())
-                .child(
-                    div()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_wrap()
-                        .gap_x(px(16.0))
-                        .gap_y(px(0.0))
-                        .children(rows),
-                ),
-        )
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                self.cloud_sync_plugin_card(self.cloud_sync_has_background())
+                    .child(toggle)
+                    .child(div().w_full().h(px(1.0)).bg(rgb(theme.border)))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_wrap()
+                            .gap_x(px(16.0))
+                            .gap_y(px(0.0))
+                            .children(rows),
+                    ),
+            )
+            .child(self.render_cloud_sync_coverage_card(cx))
+            .child(self.render_cloud_sync_notes(cx))
+            .into_any_element()
     }
 
     pub(super) fn render_cloud_sync_health_row(

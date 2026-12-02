@@ -44,11 +44,7 @@ use std::{
 };
 
 pub const CLOUD_SYNC_SWITCHER_ID: &str = "cloud-sync-tab-bar";
-const CLOUD_SYNC_TW_ALPHA_10: u32 = 0x1a;
-const CLOUD_SYNC_TW_ALPHA_40: u32 = 0x66;
 const CLOUD_SYNC_TW_ALPHA_50: u32 = 0x80;
-const CLOUD_SYNC_BG_ACTIVE_THEME_ALPHA: u32 = 0x66;
-const CLOUD_SYNC_BG_ACTIVE_BORDER_HALF_ALPHA: u32 = 0x60;
 const CLOUD_SYNC_SECTION_DIFF_ITEM_MIN_WIDTH: f32 = 320.0;
 
 #[derive(Clone, Copy)]
@@ -166,15 +162,6 @@ enum CloudSyncActionTone {
     Muted,
 }
 
-impl CloudSyncActionTone {
-    fn color(self, tokens: &oxideterm_theme::ThemeTokens) -> u32 {
-        match self {
-            Self::Accent => tokens.ui.accent,
-            Self::Muted => tokens.ui.text_muted,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CloudSyncTone {
     Accent,
@@ -243,29 +230,6 @@ fn cloud_sync_root_bg(color: u32, has_background: bool) -> Rgba {
     } else {
         rgb(color)
     }
-}
-
-// Tauri switches bg-theme-* surfaces to alpha-backed colors under
-// data-bg-active; Cloud Sync mirrors the plugin manager's native helpers.
-fn cloud_sync_theme_panel_bg(color: u32, has_background: bool) -> Rgba {
-    cloud_sync_theme_card_bg(color, has_background)
-}
-
-fn cloud_sync_theme_card_bg(color: u32, has_background: bool) -> Rgba {
-    oxideterm_gpui_ui::surface::color_for_background(
-        color,
-        has_background,
-        CLOUD_SYNC_BG_ACTIVE_THEME_ALPHA,
-    )
-}
-
-fn cloud_sync_theme_border_half(color: u32, has_background: bool) -> Rgba {
-    oxideterm_gpui_ui::surface::color_for_background_or_alpha(
-        color,
-        has_background,
-        CLOUD_SYNC_BG_ACTIVE_BORDER_HALF_ALPHA,
-        CLOUD_SYNC_TW_ALPHA_50,
-    )
 }
 
 fn cloud_sync_theme_alpha(color: u32, alpha: u32) -> Rgba {

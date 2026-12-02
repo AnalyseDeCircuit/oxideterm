@@ -117,6 +117,20 @@ pub fn cloud_sync_conflict_info(state: &CloudSyncPersistedState) -> Option<Cloud
     })
 }
 
+/// Returns true when the current backend and encryption password have enough
+/// configuration to run a sync without immediate missing-config errors.
+pub fn cloud_sync_is_configured(
+    form: &CloudSyncFormDraft,
+    state: &CloudSyncPersistedState,
+    local_file_mode: bool,
+) -> bool {
+    if local_file_mode {
+        return true;
+    }
+    backend_config_health_item(form, state).status == CloudSyncHealthStatus::Pass
+        && sync_password_health_item(form, state).status == CloudSyncHealthStatus::Pass
+}
+
 /// Builds local preflight checks for the Cloud Sync page.
 ///
 /// Secret fields are only checked for presence through UI drafts and persisted

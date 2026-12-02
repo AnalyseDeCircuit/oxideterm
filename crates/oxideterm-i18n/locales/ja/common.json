@@ -345,7 +345,11 @@
         "configuration": "設定",
         "protected": "保護された値",
         "current": "このデバイス",
-        "conflict_hint": "競合する項目のバージョンを選んでください。未選択の項目はこのデバイスの現在の値を保持します。"
+        "conflict_hint": "競合する項目のバージョンを選んでください。未選択の項目はこのデバイスの現在の値を保持します。",
+        "keep_all_current": "すべて現在を保持",
+        "use_all_remote": "すべてリモートを使用",
+        "field_presence": "存在状態",
+        "unresolved_remaining": "残り {{count}} 件の競合"
       },
       "panel_title": "Oxide クラウド同期",
       "backend": {
@@ -365,7 +369,8 @@
         "checking": "リモート確認中",
         "remote_update": "リモート更新あり",
         "conflict": "同期コンフリクト",
-        "error": "同期エラー"
+        "error": "同期エラー",
+        "unsaved_changes": "未保存の変更"
       },
       "actions": {
         "open_tab": "クラウド同期を開く",
@@ -390,7 +395,8 @@
         "microsoft_oauth_login": "Microsoft ログイン",
         "google_oauth_login": "Google ログイン",
         "import_local": "ローカルファイルからインポート",
-        "export_local": "ローカルファイルへエクスポート"
+        "export_local": "ローカルファイルへエクスポート",
+        "open_configure": "設定を開く"
       },
       "fields": {
         "backend": "バックエンド",
@@ -433,7 +439,9 @@
         "local_backup": "ローカルのバックアップと復元",
         "local_backup_description": "クラウド同期を設定せずに、暗号化された .oxide ファイルをバックアップまたは復元します。",
         "notes": "注意事項",
-        "version_info": "バージョン情報"
+        "version_info": "バージョン情報",
+        "encryption": "エンドツーエンド暗号化",
+        "diagnostics": "診断と同期対象"
       },
       "guide": {
         "webdav_title": "推奨の WebDAV 設定",
@@ -957,7 +965,9 @@
       },
       "overview": {
         "recent_history": "最近のアクティビティ",
-        "view_all_history": "すべての履歴を表示"
+        "view_all_history": "すべての履歴を表示",
+        "setup_title": "クラウド同期はまだ設定されていません",
+        "setup_description": "ストレージバックエンドを選択し暗号化パスワードを設定すると、デバイス間で接続と設定を同期できます。"
       }
     },
     "refresh": "更新",
