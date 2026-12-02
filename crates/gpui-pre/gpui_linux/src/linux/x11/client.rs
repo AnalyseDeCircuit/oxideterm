@@ -1625,7 +1625,6 @@ impl X11Client {
                     modifiers,
                     relative_delta: Some(delta),
                 }));
-                Some(())
             }
             Event::XinputEnter(event) if event.mode == xinput::NotifyMode::NORMAL => {
                 let window = self.get_window(event.event)?;
