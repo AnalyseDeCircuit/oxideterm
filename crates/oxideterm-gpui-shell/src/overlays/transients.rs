@@ -695,10 +695,7 @@ impl<N, A> TransientOverlays<N, A> {
         let standard_expired = self
             .standard_toasts
             .iter()
-            .filter(|toast| {
-                toast.expires_at <= now
-                    && toast.presence.phase() == ExitPhase::Visible
-            })
+            .filter(|toast| toast.expires_at <= now && toast.presence.phase() == ExitPhase::Visible)
             .map(|toast| toast.id)
             .collect::<Vec<_>>();
         for toast_id in standard_expired {
@@ -735,8 +732,7 @@ impl<N, A> TransientOverlays<N, A> {
             .plugin_progress_toasts
             .iter()
             .filter(|(_, toast)| {
-                toast.expires_at <= now
-                    && toast.presence.phase() == ExitPhase::Visible
+                toast.expires_at <= now && toast.presence.phase() == ExitPhase::Visible
             })
             .map(|(key, _)| key.clone())
             .collect::<Vec<_>>();
@@ -1004,4 +1000,3 @@ pub fn render_tooltip(
         .with_priority(oxideterm_gpui_ui::modal::TAURI_TOOLTIP_LAYER_PRIORITY)
         .into_any_element()
 }
-

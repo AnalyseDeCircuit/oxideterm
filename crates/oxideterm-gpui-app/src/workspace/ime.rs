@@ -182,10 +182,7 @@ pub(super) enum WorkspaceImeTarget {
     AiChatInput,
     AiConversationRename,
     AiMessageEdit,
-    PluginControl {
-        key: u64,
-        secret: bool,
-    },
+    PluginControl { key: u64, secret: bool },
     Sftp(crate::workspace::sftp::SftpSurfaceId, SftpInput),
     NewConnection(NewConnectionField),
     KeyboardInteractive(usize),
