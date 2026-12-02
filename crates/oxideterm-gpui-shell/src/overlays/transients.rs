@@ -1,16 +1,17 @@
 //! Window transients share one deadline, including the exit animation after dismissal.
 use gpui::{
     AnchoredPositionMode, Animation, AnimationExt, AnyElement, App, Context, Corner, MouseButton,
-    Task, Window, anchored, deferred, prelude::*, px,
+    SharedString, Task, Window, anchored, deferred, prelude::*, px,
 };
 use oxideterm_gpui_ui::{
-    motion::ExitPhase,
+    motion::{ExitPhase, ExitPresence},
+    rising_notice::{RisingNoticeKind, is_docked_notice},
     toast::{ToastVariant, ToastView, toast_close},
     toaster::toaster,
     tooltip::tooltip_surface,
 };
 use oxideterm_theme::ThemeTokens;
-use std::{collections::HashMap, rc::Rc, time::Duration};
+use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 use web_time::Instant;
 pub const TOOLTIP_DELAY: Duration = Duration::from_millis(300);
 pub const TOOLTIP_EXIT_DURATION: Duration = Duration::from_millis(90);
@@ -18,6 +19,20 @@ pub const TOOLTIP_REENTRY_WINDOW: Duration = Duration::from_millis(250);
 pub const TOOLTIP_ENTER_OFFSET_Y: f32 = 3.0;
 pub const TOOLTIP_SWITCH_ROW_TOLERANCE: f32 = 12.0;
 pub const TOOLTIP_SWITCH_MAX_DISTANCE: f32 = 96.0;
+/// Rising notices are transient confirmations, so they never take the whole
+/// viewport; older rows leave first once the limit is exceeded.
+pub const RISING_NOTICE_VISIBLE_LIMIT: usize = 3;
+/// Docked persistent notices never expire, so the dock column is capped: once
+/// a new arrival lands (`finish_dock_rise`) and the cap is exceeded, the
+/// oldest docked notice glides up past the window top (no fade: these are
+/// opaque persistent rows) while the remaining rows glide up one slot.
+pub const RISING_NOTICE_DOCK_LIMIT: usize = 4;
+/// A window that never paints (occluded or minimized) cannot start any dwell
+/// clocks, and `enforce_rising_limit` may only evict rows the host has already
+/// painted. This ceiling bounds that backlog; the oldest never-painted rows go
+/// because the user could not have read them, while the newest ones survive so
+/// restoring the window still shows what just happened.
+pub const RISING_NOTICE_PENDING_LIMIT: usize = RISING_NOTICE_VISIBLE_LIMIT;
 #[derive(Clone, Debug)]
 pub struct OverlayToast<N, A> {
     id: u64,
@@ -25,16 +40,82 @@ pub struct OverlayToast<N, A> {
     pub action: Option<A>,
     expires_at: Instant,
     remove_at: Option<Instant>,
-    presence: oxideterm_gpui_ui::motion::ExitPresence,
+    presence: ExitPresence,
+}
+#[derive(Clone, Debug)]
+struct RisingNoticeEntry {
+    id: u64,
+    key: String,
+    /// Resolved display content, cached at push time so per-frame snapshots
+    /// never re-derive or clone the message text.
+    content: RisingNoticeContent,
+    count: u32,
+    foreground: Option<u32>,
+    /// Persistent notices dock at the top edge once the dwell ends and are
+    /// removed only by an explicit close, never by a deadline.
+    persistent: bool,
+    /// Whether the arrival flash plays for this notice.
+    flash: bool,
+    ttl: Duration,
+    expires_at: Instant,
+    remove_at: Option<Instant>,
+    presence: ExitPresence,
+    /// Whether the host has painted this notice at least once; the dwell clock
+    /// stays stopped until then so a busy UI thread cannot eat the reading time.
+    presented: bool,
+    /// Bumped on every aggregate so the host can replay the arrival flash when
+    /// the counter grows; the flash element id embeds it, and a new id remounts
+    /// the animation.
+    generation: u64,
+    /// Generation recorded when this notice docked; a dock-time remount of the
+    /// flash element must not replay the flash, so the host suppresses it while
+    /// the two generations match.
+    dock_generation: u64,
+    /// When the pointer started resting on this notice; while set the whole
+    /// lifecycle is frozen so hovering cannot consume the reading time.
+    hovered_at: Option<Instant>,
+}
+/// Host-supplied display fields for one queued rising notice. Text lives in
+/// `SharedString` so the per-frame render snapshot only bumps refcounts.
+#[derive(Clone, Debug)]
+pub struct RisingNoticeContent {
+    pub title: SharedString,
+    pub description: Option<SharedString>,
+    pub kind: RisingNoticeKind,
+}
+/// Read-only snapshot consumed by the host that owns text selection and copy.
+pub struct RisingNoticeViewData {
+    pub id: u64,
+    pub phase: ExitPhase,
+    pub count: u32,
+    /// Aggregation generation; changes whenever the counter grows so the host
+    /// can replay the arrival flash.
+    pub generation: u64,
+    pub title: SharedString,
+    pub description: Option<SharedString>,
+    pub kind: RisingNoticeKind,
+    pub foreground: Option<u32>,
+    pub hovered: bool,
+    pub persistent: bool,
+    /// Whether the arrival flash plays for this notice.
+    pub flash: bool,
+    /// Whether the flash overlay should currently render: false only for a
+    /// persistent notice whose dock-time remount would otherwise replay the
+    /// flash without a count bump.
+    pub flash_replay: bool,
+    /// The dock depth cap chose this docked notice for eviction: it glides up
+    /// out of the dock stack instead of rising, and the queue drops its row
+    /// once the glide clears the window top.
+    pub dock_evicted: bool,
 }
 #[derive(Clone, Debug)]
 pub struct WorkspaceTooltip {
     generation: u64,
     remove_at: Option<Instant>,
     fade_from: f32,
-    pub opacity: std::rc::Rc<std::cell::Cell<f32>>,
+    pub opacity: Rc<Cell<f32>>,
     position_from: gpui::Point<f32>,
-    pub position: std::rc::Rc<std::cell::Cell<gpui::Point<f32>>>,
+    pub position: Rc<Cell<gpui::Point<f32>>>,
     pub switching: bool,
     pub id: String,
     pub label: String,
@@ -49,9 +130,9 @@ impl WorkspaceTooltip {
             generation,
             remove_at: None,
             fade_from: 0.0,
-            opacity: std::rc::Rc::new(std::cell::Cell::new(0.0)),
+            opacity: Rc::new(Cell::new(0.0)),
             position_from,
-            position: std::rc::Rc::new(std::cell::Cell::new(position_from)),
+            position: Rc::new(Cell::new(position_from)),
             switching: false,
             id,
             label,
@@ -72,9 +153,15 @@ struct WorkspaceTooltipPending {
 }
 pub struct TransientOverlays<N, A> {
     pub control_exit_duration: Duration,
+    /// Rising notices drift for much longer than control surfaces; keep their
+    /// removal deadline separate so the queue is not cut mid-flight. `None`
+    /// until the host configures it: an exit before that removes instantly
+    /// instead of cutting a longer animation short.
+    rising_exit_duration: Option<Duration>,
     next_toast_id: u64,
     pub standard_toasts: Vec<OverlayToast<N, A>>,
     plugin_progress_toasts: HashMap<String, OverlayToast<N, A>>,
+    rising_notices: Vec<RisingNoticeEntry>,
     pub tooltip: Option<WorkspaceTooltip>,
     tooltip_pending: Option<WorkspaceTooltipPending>,
     tooltip_generation: u64,
@@ -84,15 +171,21 @@ impl<N, A> TransientOverlays<N, A> {
     pub fn new(control_exit_duration: Duration) -> Self {
         Self {
             control_exit_duration,
+            rising_exit_duration: None,
             next_toast_id: 1,
             standard_toasts: Vec::new(),
             plugin_progress_toasts: HashMap::new(),
+            rising_notices: Vec::new(),
             tooltip: None,
             tooltip_pending: None,
             tooltip_generation: 0,
             tooltip_warm_until: None,
         }
     }
+    pub fn set_rising_exit_duration(&mut self, duration: Duration) {
+        self.rising_exit_duration = Some(duration);
+    }
+
     pub fn set_exit_duration(&mut self, duration: Duration) -> bool {
         self.control_exit_duration = duration;
         if duration.is_zero() && self.tooltip.as_ref().is_some_and(|t| t.remove_at.is_some()) {
@@ -103,16 +196,226 @@ impl<N, A> TransientOverlays<N, A> {
         }
     }
     pub fn push_notice(&mut self, notice: N, ttl: Duration, action: Option<A>, now: Instant) {
-        let id = self.next_toast_id;
-        self.next_toast_id = self.next_toast_id.wrapping_add(1).max(1);
+        let id = self.alloc_id();
         self.standard_toasts.push(OverlayToast {
             id,
             notice,
             action,
             expires_at: now + ttl,
             remove_at: None,
-            presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
+            presence: ExitPresence::visible(),
         });
+    }
+
+    /// Queue a top-center notice. Consecutive updates of the same operation
+    /// only bump the counter and restart the timer, so a burst of identical
+    /// messages stays one pill instead of stacking duplicates.
+    pub fn push_rising_notice(
+        &mut self,
+        key: String,
+        content: RisingNoticeContent,
+        foreground: Option<u32>,
+        persistent: bool,
+        flash: bool,
+        ttl: Duration,
+        now: Instant,
+    ) {
+        let expires_at = now + ttl;
+        if let Some(entry) = self.rising_notices.last_mut()
+            && entry.key == key
+            // A row already being squeezed out of the dock is leaving: its
+            // view has no dock rise origin, so reviving it by aggregation
+            // would replay the whole rise from a stale flow row. The new
+            // message gets its own row instead.
+            && !(entry.persistent && entry.remove_at.is_some())
+        {
+            entry.content = content;
+            entry.foreground = foreground;
+            entry.count = entry.count.saturating_add(1);
+            entry.generation = entry.generation.wrapping_add(1);
+            // `persistent` is part of the aggregation key, so it already
+            // matches this entry.
+            entry.flash = flash;
+            entry.ttl = ttl;
+            entry.expires_at = expires_at;
+            entry.remove_at = None;
+            // A docked persistent notice keeps its place at the top;
+            // reopening would send it back down for another rise.
+            if entry.presence.phase() == ExitPhase::Exiting && !entry.persistent {
+                entry.presence.reopen();
+            }
+            self.enforce_rising_limit(now);
+            return;
+        }
+        let id = self.alloc_id();
+        self.rising_notices.push(RisingNoticeEntry {
+            id,
+            key,
+            content,
+            count: 1,
+            foreground,
+            persistent,
+            flash,
+            ttl,
+            expires_at,
+            remove_at: None,
+            presence: ExitPresence::visible(),
+            presented: false,
+            generation: 0,
+            dock_generation: 0,
+            hovered_at: None,
+        });
+        self.enforce_rising_limit(now);
+    }
+
+    /// Monotonic element id for toast entries; 0 stays reserved so a wrapped
+    /// counter can never collide with the initial value.
+    fn alloc_id(&mut self) -> u64 {
+        let id = self.next_toast_id;
+        self.next_toast_id = self.next_toast_id.wrapping_add(1).max(1);
+        id
+    }
+
+    /// A docked notice finished rising into its slot. If the pile now exceeds
+    /// the depth limit, squeeze out the oldest live docked row: its removal
+    /// deadline is armed and the UI immediately drops it from the dock
+    /// column's layout — rendering it as a gliding overlay instead — so the
+    /// remaining rows glide up one slot while the squeezed row exits past the
+    /// window top. Evicting at dock time instead would shift the pile while
+    /// the arriving notice is still mid-flight.
+    pub fn finish_dock_rise(&mut self, now: Instant, squeeze_duration: Duration) -> bool {
+        // Live rows exclude ones already leaving, so repeated landings can
+        // never squeeze the pile below the cap. One scan counts them and
+        // records the oldest (push order) as the victim.
+        let is_live_docked = |entry: &RisingNoticeEntry| {
+            is_docked_notice(entry.persistent, entry.presence.phase()) && entry.remove_at.is_none()
+        };
+        let mut live = 0usize;
+        let mut victim = None;
+        for (index, entry) in self.rising_notices.iter().enumerate() {
+            if is_live_docked(entry) {
+                live += 1;
+                if victim.is_none() {
+                    victim = Some(index);
+                }
+            }
+        }
+        if live <= RISING_NOTICE_DOCK_LIMIT {
+            return false;
+        }
+        let Some(index) = victim else {
+            return false;
+        };
+        let entry = &mut self.rising_notices[index];
+        // The row is leaving, so its hover freeze must end with the eviction:
+        // the evicted view drops its hover handler and GPUI never fires
+        // hover-exit for a removed handler, which would leave `hovered_at` set
+        // and block the removal deadline forever.
+        entry.hovered_at = None;
+        // Drop the row right after the squeeze glide finishes (+frame slack);
+        // by then it is fully translated out of the window, so unmounting it
+        // never causes a visible jump. The glide runs at the pile's broadcast
+        // pace, so the host passes that duration in; arming from the nominal
+        // constant instead unmounted slow glides while the row was on screen.
+        entry.remove_at = Some(now + squeeze_duration + Duration::from_millis(100));
+        true
+    }
+
+    fn enforce_rising_limit(&mut self, now: Instant) {
+        let mut visible = self
+            .rising_notices
+            .iter()
+            .filter(|entry| entry.presence.phase() == ExitPhase::Visible)
+            .count();
+        while visible > RISING_NOTICE_VISIBLE_LIMIT {
+            // Persistent notices only leave on an explicit close, and a row
+            // that has never been painted must not be sacrificed for the cap
+            // (it would flash through without ever resting); eviction picks
+            // the oldest painted transient instead.
+            let Some(oldest) = self
+                .rising_notices
+                .iter()
+                .find(|entry| {
+                    entry.presence.phase() == ExitPhase::Visible
+                        && !entry.persistent
+                        && entry.presented
+                })
+                .map(|entry| entry.id)
+            else {
+                break;
+            };
+            self.begin_rising_exit(oldest, now);
+            visible -= 1;
+        }
+        // A hidden window cannot paint, so its rows stay unpainted and the cap
+        // above can never evict them. Bound that backlog on its own; painted
+        // rows are already covered by the visible and dock limits. Transients
+        // go first: a persistent notice promises to stay until explicitly
+        // closed, so it is only sacrificed when the backlog is entirely
+        // persistent — a hard bound beats an unreachable close affordance.
+        while self
+            .rising_notices
+            .iter()
+            .filter(|entry| !entry.presented)
+            .count()
+            > RISING_NOTICE_PENDING_LIMIT
+        {
+            let unpainted = |entry: &RisingNoticeEntry| !entry.presented;
+            let oldest = self
+                .rising_notices
+                .iter()
+                .find(|entry| unpainted(entry) && !entry.persistent)
+                .or_else(|| self.rising_notices.iter().find(|entry| unpainted(entry)))
+                .map(|entry| entry.id);
+            let Some(oldest) = oldest else {
+                break;
+            };
+            self.rising_notices.retain(|entry| entry.id != oldest);
+        }
+    }
+
+    /// Snapshot the queue for the host that renders it; text selection and
+    /// copy stay owned by that host instead of this shared state. Clones are
+    /// refcount bumps because the cached content holds `SharedString` text.
+    pub fn rising_notice_views(&self) -> Vec<RisingNoticeViewData> {
+        self.rising_notices
+            .iter()
+            .map(|entry| {
+                let RisingNoticeContent {
+                    title,
+                    description,
+                    kind,
+                } = entry.content.clone();
+                RisingNoticeViewData {
+                    id: entry.id,
+                    phase: entry.presence.phase(),
+                    count: entry.count,
+                    generation: entry.generation,
+                    title,
+                    description,
+                    kind,
+                    foreground: entry.foreground,
+                    hovered: entry.hovered_at.is_some(),
+                    persistent: entry.persistent,
+                    flash: entry.flash,
+                    flash_replay: match entry.presence.phase() {
+                        ExitPhase::Visible => true,
+                        // Exiting: only a count bump on a docked persistent
+                        // row may replay the flash. A transient exit remounts
+                        // the flash element (the motion element id changes),
+                        // which would otherwise replay it for free mid-flight;
+                        // transients never write `dock_generation`, so gating
+                        // on the bump alone let any aggregated transient
+                        // (generation > 0) flash again once its exit started.
+                        ExitPhase::Exiting => {
+                            entry.persistent && entry.generation != entry.dock_generation
+                        }
+                    },
+                    dock_evicted: is_docked_notice(entry.persistent, entry.presence.phase())
+                        && entry.remove_at.is_some(),
+                }
+            })
+            .collect()
     }
 
     pub fn upsert_plugin_progress(&mut self, key: String, notice: N, ttl: Duration, now: Instant) {
@@ -121,13 +424,12 @@ impl<N, A> TransientOverlays<N, A> {
             toast.notice = notice;
             toast.expires_at = expires_at;
             toast.remove_at = None;
-            if toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Exiting {
+            if toast.presence.phase() == ExitPhase::Exiting {
                 toast.presence.reopen();
             }
             return;
         }
-        let id = self.next_toast_id;
-        self.next_toast_id = self.next_toast_id.wrapping_add(1).max(1);
+        let id = self.alloc_id();
         self.plugin_progress_toasts.insert(
             key,
             OverlayToast {
@@ -136,7 +438,7 @@ impl<N, A> TransientOverlays<N, A> {
                 action: None,
                 expires_at,
                 remove_at: None,
-                presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
+                presence: ExitPresence::visible(),
             },
         );
     }
@@ -270,6 +572,86 @@ impl<N, A> TransientOverlays<N, A> {
         true
     }
 
+    /// Explicit dismissal skips the drift: the user already saw the notice and
+    /// asked for it to leave, so waiting for a long rise would feel unresponsive.
+    pub fn remove_rising_notice(&mut self, id: u64) -> bool {
+        let count = self.rising_notices.len();
+        self.rising_notices.retain(|entry| entry.id != id);
+        count != self.rising_notices.len()
+    }
+
+    /// Start each notice's dwell clock on the first frame that can paint it.
+    /// Entries waiting in the queue keep their full TTL even if the UI thread
+    /// was blocked past the original enqueue-based deadline.
+    pub fn mark_rising_presented(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        for entry in &mut self.rising_notices {
+            if entry.presented {
+                continue;
+            }
+            entry.presented = true;
+            entry.expires_at = now + entry.ttl;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Freeze a notice while the pointer rests on it. Deadlines are shifted by
+    /// the hover duration on release so the remaining reading time is preserved
+    /// instead of expiring underneath the pointer.
+    pub fn set_rising_hovered(&mut self, id: u64, hovered: bool, now: Instant) -> bool {
+        let Some(entry) = self.rising_notices.iter_mut().find(|entry| entry.id == id) else {
+            return false;
+        };
+        if hovered {
+            if entry.hovered_at.is_some() {
+                return false;
+            }
+            entry.hovered_at = Some(now);
+            return true;
+        }
+        let Some(started) = entry.hovered_at.take() else {
+            return false;
+        };
+        let paused = now.duration_since(started);
+        entry.expires_at += paused;
+        if let Some(remove_at) = entry.remove_at.as_mut() {
+            *remove_at += paused;
+        }
+        true
+    }
+
+    pub fn begin_rising_exit(&mut self, id: u64, now: Instant) -> bool {
+        let Some(index) = self.rising_notices.iter().position(|entry| entry.id == id) else {
+            return false;
+        };
+        if self.rising_notices[index].presence.begin_exit().is_none() {
+            return false;
+        }
+        if self.rising_notices[index].persistent {
+            // The dock rise carries the notice into the top dock column, but no
+            // removal deadline is armed; only the close affordance clears it.
+            // Overflow eviction waits for the rise to land (`finish_dock_rise`)
+            // so the pile never shifts while the notice is still traveling.
+            self.rising_notices[index].remove_at = None;
+            // Record the generation at dock time: the stack move remounts the
+            // flash element, which would replay the arrival flash for free.
+            // Gating replays on `generation != dock_generation` keeps that
+            // remount quiet while aggregate bumps still flash at the top.
+            self.rising_notices[index].dock_generation = self.rising_notices[index].generation;
+        } else if self
+            .rising_exit_duration
+            .as_ref()
+            .is_none_or(Duration::is_zero)
+        {
+            self.rising_notices.remove(index);
+        } else {
+            self.rising_notices[index].remove_at =
+                Some(now + self.rising_exit_duration.expect("checked above"));
+        }
+        true
+    }
+
     pub fn dismiss_plugin_progress(&mut self, key: &str, now: Instant) -> bool {
         let Some(toast) = self.plugin_progress_toasts.get_mut(key) else {
             return false;
@@ -315,7 +697,7 @@ impl<N, A> TransientOverlays<N, A> {
             .iter()
             .filter(|toast| {
                 toast.expires_at <= now
-                    && toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible
+                    && toast.presence.phase() == ExitPhase::Visible
             })
             .map(|toast| toast.id)
             .collect::<Vec<_>>();
@@ -327,12 +709,34 @@ impl<N, A> TransientOverlays<N, A> {
             .retain(|toast| !toast.remove_at.is_some_and(|remove_at| remove_at <= now));
         changed |= self.standard_toasts.len() != standard_count;
 
+        let rising_expired = self
+            .rising_notices
+            .iter()
+            .filter(|entry| {
+                entry.presented
+                    && entry.hovered_at.is_none()
+                    && entry.expires_at <= now
+                    && entry.presence.phase() == ExitPhase::Visible
+            })
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>();
+        for id in rising_expired {
+            changed |= self.begin_rising_exit(id, now);
+        }
+        let rising_count = self.rising_notices.len();
+        self.rising_notices.retain(|entry| {
+            !(entry.presented
+                && entry.hovered_at.is_none()
+                && entry.remove_at.is_some_and(|remove_at| remove_at <= now))
+        });
+        changed |= self.rising_notices.len() != rising_count;
+
         let plugin_expired = self
             .plugin_progress_toasts
             .iter()
             .filter(|(_, toast)| {
                 toast.expires_at <= now
-                    && toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible
+                    && toast.presence.phase() == ExitPhase::Visible
             })
             .map(|(key, _)| key.clone())
             .collect::<Vec<_>>();
@@ -361,7 +765,7 @@ impl<N, A> TransientOverlays<N, A> {
         for toast in &self.standard_toasts {
             next = min_deadline(
                 next,
-                if toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible {
+                if toast.presence.phase() == ExitPhase::Visible {
                     Some(toast.expires_at)
                 } else {
                     toast.remove_at
@@ -371,10 +775,25 @@ impl<N, A> TransientOverlays<N, A> {
         for toast in self.plugin_progress_toasts.values() {
             next = min_deadline(
                 next,
-                if toast.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible {
+                if toast.presence.phase() == ExitPhase::Visible {
                     Some(toast.expires_at)
                 } else {
                     toast.remove_at
+                },
+            );
+        }
+        for entry in &self.rising_notices {
+            // Unpainted and hovered notices have no live deadline; both resume
+            // with a shifted deadline instead of firing early.
+            if !entry.presented || entry.hovered_at.is_some() {
+                continue;
+            }
+            next = min_deadline(
+                next,
+                if entry.presence.phase() == ExitPhase::Visible {
+                    Some(entry.expires_at)
+                } else {
+                    entry.remove_at
                 },
             );
         }
@@ -585,3 +1004,4 @@ pub fn render_tooltip(
         .with_priority(oxideterm_gpui_ui::modal::TAURI_TOOLTIP_LAYER_PRIORITY)
         .into_any_element()
 }
+

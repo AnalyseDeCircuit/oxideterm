@@ -908,6 +908,7 @@ impl WorkspaceApp {
             main_window_tabs,
             tab_context_menu: None,
             tab_rename_dialog: None,
+            rising_notice_motion: Default::default(),
             detached_tab_return_drag: None,
             detached_tab_return_handoff: None,
             next_tab_window_handoff_generation: 0,
