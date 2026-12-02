@@ -54,6 +54,19 @@ OxideTerm 2.5.0 正式引入 SPICE 远程桌面协议并全面升级 RDP/VNC 体
 - **复制命令输出取消 400 行截断限制**：移除命令块「复制命令输出」按钮的 400 行 / 24,000 字符硬上限，改为按终端当前回滚缓冲完整复制（[#892](https://github.com/AnalyseDeCircuit/oxideterm/issues/892)）。
 - **柔和视觉响铃与动效打磨**：在终端画布上方渲染柔和闪屏视觉响铃；新增平滑终端滚动条、折叠面板错峰展开动效，并稳定标签页关闭按钮区域布局。
 
+**OxideTerm 2.5.0 实测结果：**每项测试处理 **16 MiB** 数据，**预热 1 次，正式测量 3 次**，下表列出耗时和吞吐量各自的中位数。测试时间：**2026-12-02 08:49:04 UTC**。
+
+| 测试场景 | 耗时中位数（ms） | 吞吐量中位数（MiB/s） |
+| --- | ---: | ---: |
+| 纯文本（`plain`） | 68.854 | 232.375 |
+| ANSI（`ansi`） | 97.616 | 163.908 |
+| Unicode（`unicode`） | 114.149 | 140.168 |
+| 长 CSI 序列（`long-csi`） | 86.144 | 185.736 |
+
+下图与此前记录的历次基准结果并列展示，深蓝色为 2.5.0。本测试测量进程到伪终端的吞吐量，不代表画面帧率或 GPU 呈现速度。
+
+![OxideTerm 2.5.0 历次版本终端吞吐量对比](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/.github/release-notes/assets/terminal-performance-2.5.0-comparison.png)
+
 #### 🤖 AI 与 Public MCP
 
 - **Public MCP 高风险调用挂起审批**：外部 MCP 客户端发起高风险操作时挂起等待桌面端交互确认，审批通过后再放行执行。
@@ -124,6 +137,19 @@ OxideTerm 2.5.0 introduces SPICE remote desktop support alongside major RDP and 
 - **10,000-line default scrollback**: Raised the default terminal scrollback buffer to 10,000 lines and expanded the configurable upper bound.
 - **Full command output copy without 400-line truncation**: Removed the hardcoded 400-line / 24,000-byte cap from the Copy command output button so it copies the full command output retained in the terminal's configured scrollback ([#892](https://github.com/AnalyseDeCircuit/oxideterm/issues/892)).
 - **Visual bell and UI polish**: Rendered a soft-flash visual bell above the terminal surface, added smooth terminal scrolling and staggered disclosure motion, and stabilized the tab close strip.
+
+**OxideTerm 2.5.0 benchmark:** each workload processes **16 MiB**, with **1 warm-up and 3 measured runs**. The table reports the median elapsed time and median throughput. Run time: **2026-12-02 08:49:04 UTC**.
+
+| Workload | Median elapsed time (ms) | Median throughput (MiB/s) |
+| --- | ---: | ---: |
+| Plain text (`plain`) | 68.854 | 232.375 |
+| ANSI (`ansi`) | 97.616 | 163.908 |
+| Unicode (`unicode`) | 114.149 | 140.168 |
+| Long CSI (`long-csi`) | 86.144 | 185.736 |
+
+The chart places these results alongside the previously recorded benchmarks, with 2.5.0 highlighted in deep blue. These measurements cover process-to-PTY throughput, not frame rate or GPU presentation.
+
+![OxideTerm terminal throughput comparison through 2.5.0](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/.github/release-notes/assets/terminal-performance-2.5.0-comparison.png)
 
 #### 🤖 AI and Public MCP
 
