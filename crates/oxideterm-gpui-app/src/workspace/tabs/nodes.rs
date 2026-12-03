@@ -167,14 +167,12 @@ impl WorkspaceApp {
         });
         self.public_mcp
             .invalidate_disconnected_nodes(&removed_nodes);
-        for node_id in removed_nodes {
-            self.workspace_runtime.update(cx, |runtime, _cx| {
-                runtime.remove_pending_ssh_terminal_opens_for_node(&node_id);
-            });
-            self.remove_ssh_node_record(&node_id);
+        for node_id in &removed_nodes {
+            self.remove_ssh_node_record(node_id);
             self.saved_ssh_nodes
-                .retain(|_, saved_node_id| saved_node_id != &node_id);
+                .retain(|_, saved_node_id| saved_node_id != node_id);
         }
+        self.cancel_proxy_connect_for_nodes(&removed_nodes, cx);
     }
 
     pub(in crate::workspace) fn remove_inactive_session_tree_node(
@@ -202,6 +200,27 @@ impl WorkspaceApp {
         self.persist_session_tree_snapshot();
         self.sync_session_retention(cx);
         cx.notify();
+    }
+
+    pub(in crate::workspace) fn clear_waiting_reconnect_panes(
+        &self,
+        node_id: &NodeId,
+        cx: &mut Context<Self>,
+    ) {
+        for session_id in self
+            .workspace_runtime
+            .read(cx)
+            .ssh_terminal_session_ids_for_node(node_id)
+        {
+            if let Some(location) = self.tab_host.read(cx).terminal_location(session_id)
+                && let Some(pane) = self
+                    .tab_host
+                    .read(cx)
+                    .terminal_pane_for_target(location.pane_id, session_id)
+            {
+                pane.update(cx, |pane, cx| pane.clear_ssh_reconnect_waiting(cx));
+            }
+        }
     }
 
     fn apply_reconnect_worker_effect(
@@ -350,25 +369,7 @@ impl WorkspaceApp {
                     error,
                     action,
                 } => {
-                    for session_id in self
-                        .workspace_runtime
-                        .read(cx)
-                        .ssh_terminal_session_ids_for_node(&node_id)
-                    {
-                        if let Some(location) = self.tab_host.read(cx).terminal_location(session_id)
-                            && let Some(pane) = self
-                                .tab_host
-                                .read(cx)
-                                .terminal_pane_for_target(location.pane_id, session_id)
-                        {
-                            // The queued opens for this node are dropped below, so the panes
-                            // still waiting for them must return to a retryable state. A shell
-                            // that already started keeps its StartingShell progress.
-                            pane.update(cx, |pane, cx| {
-                                pane.clear_ssh_reconnect_waiting(cx);
-                            });
-                        }
-                    }
+                    self.clear_waiting_reconnect_panes(&node_id, cx);
                     let active_reconnect_job = !matches!(
                         &action,
                         runtime_entity::ReconnectFailureAction::InitialConnect

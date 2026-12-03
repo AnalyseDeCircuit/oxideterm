@@ -374,7 +374,24 @@ impl ConnectionFlowEntity {
         cx: &mut Context<Self>,
     ) -> Option<NativeProxyConnectRun> {
         let run = self.active_proxy_connect_run.take();
-        if run.is_some() {
+        if let Some(run) = &run {
+            if run
+                .plan
+                .steps
+                .get(run.plan.current_index)
+                .is_some_and(|step| !step.can_connect_without_preflight())
+            {
+                // A cancelled preflight's stale reply will no longer reset the form.
+                self.set_form_feedback(Some(false), None, cx);
+                if self
+                    .host_key_challenge
+                    .as_ref()
+                    .is_some_and(|challenge| challenge.session_tree_challenge)
+                    && self.host_key_exit_task.is_none()
+                {
+                    self.clear_host_key_challenge(cx);
+                }
+            }
             cx.notify();
         }
         run

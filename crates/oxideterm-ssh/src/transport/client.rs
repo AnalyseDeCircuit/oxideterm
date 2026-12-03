@@ -628,10 +628,7 @@ impl SshTransportClient {
         let mut release_guard =
             RegistryConsumerGuard::new(registry.clone(), connection_id.clone(), consumer.clone());
 
-        let pooled = match self
-            .connect_direct_transport(&registry, &connection)
-            .await
-        {
+        let pooled = match self.connect_direct_transport(&registry, &connection).await {
             Ok(pooled) => pooled,
             Err(error) => {
                 release_guard.disarm();
@@ -1009,16 +1006,10 @@ impl SshTransportClient {
             connection.connection_id(),
         );
         if let Some((parent, parent_consumer)) = parent {
-            self.establish_child_transport(
-                registry,
-                connection,
-                parent,
-                parent_consumer,
-            )
-            .await
+            self.establish_child_transport(registry, connection, parent, parent_consumer)
+                .await
         } else {
-            self.connect_direct_transport(registry, connection)
-                .await?;
+            self.connect_direct_transport(registry, connection).await?;
             Ok(())
         }
     }
@@ -1029,9 +1020,7 @@ impl SshTransportClient {
         connection: &SshConnectionHandle,
     ) -> Result<Arc<PooledSshConnection>, SshTransportError> {
         let _setup = connection.lock_transport_setup().await;
-        if let Some(existing) =
-            self.reusable_transport(registry, connection)?
-        {
+        if let Some(existing) = self.reusable_transport(registry, connection)? {
             return Ok(existing);
         }
         let (signal, disconnected) = self.discovery_disconnect_signal();
@@ -1118,10 +1107,7 @@ impl SshTransportClient {
             parent_consumer.clone(),
         );
         let _setup = connection.lock_transport_setup().await;
-        if self
-            .reusable_transport(registry, connection)?
-            .is_some()
-        {
+        if self.reusable_transport(registry, connection)?.is_some() {
             if connection.info().parent_connection_id.as_deref() != Some(&parent_connection_id) {
                 return Err(SshTransportError::ConnectionFailed(
                     "SSH connection belongs to another jump host".into(),
@@ -1156,10 +1142,13 @@ impl SshTransportClient {
             }
 
             self.report_connection_progress(ConnectionTraceStage::OpeningTransport);
-            let stream = {
-                let parent_handle = &parent_pooled.target;
-                open_direct_tcpip_stream(parent_handle, &self.config.host, self.config.port).await?
-            };
+            let stream = open_proxy_tunnel(
+                &parent_pooled.target,
+                &self.config.host,
+                self.config.port,
+                self.config.timeout_secs,
+            )
+            .await?;
             let mut handler = NativeClientHandler::new(
                 self.config.host.clone(),
                 self.config.port,
@@ -1655,15 +1644,9 @@ impl SshTransportClient {
                 next_port,
                 "SSH opening direct-tcpip tunnel through proxy hop"
             );
-            let channel = handle
-                .channel_open_direct_tcpip(next_host, next_port as u32, "127.0.0.1", 0)
-                .await
-                .map_err(|error| {
-                    SshTransportError::ConnectionFailed(format!(
-                        "failed to open proxy tunnel to {next_host}:{next_port}: {error}"
-                    ))
-                })?;
-            current_stream = Some(channel.into_stream());
+            current_stream = Some(
+                open_proxy_tunnel(&handle, next_host, next_port, self.config.timeout_secs).await?,
+            );
             jump_handles.push(handle);
         }
 

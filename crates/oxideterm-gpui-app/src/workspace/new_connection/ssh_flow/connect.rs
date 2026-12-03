@@ -366,6 +366,20 @@ impl WorkspaceApp {
         self.continue_active_proxy_session_tree_connect(window, cx);
     }
 
+    pub(in crate::workspace) fn cancel_proxy_connect_for_nodes(
+        &mut self,
+        nodes: &[NodeId],
+        cx: &mut Context<Self>,
+    ) {
+        if nodes
+            .iter()
+            .any(|id| self.active_proxy_connect_waits_for_node(id, cx))
+        {
+            self.cancel_active_proxy_connect_run(cx);
+            self.set_connection_status(None, cx);
+        }
+    }
+
     pub(in crate::workspace) fn cancel_active_proxy_connect_run(&mut self, cx: &mut Context<Self>) {
         let Some(run) = self.connections.flow.update(cx, |connection_flow, cx| {
             connection_flow.take_active_proxy_connect_run(cx)

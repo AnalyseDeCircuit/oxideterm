@@ -620,6 +620,7 @@ impl WorkspaceApp {
                 node.terminal_ids.clear();
             }
         }
+        self.cancel_proxy_connect_for_nodes(&nodes_to_disconnect, cx);
         let snapshot_requested = self.sync_session_retention(cx);
         if !snapshot_requested {
             self.persist_session_tree_snapshot();

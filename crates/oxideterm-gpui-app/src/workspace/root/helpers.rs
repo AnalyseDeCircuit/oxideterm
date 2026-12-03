@@ -813,10 +813,12 @@ impl WorkspaceApp {
                 runtime.disconnect_node_runtime_subtree(node_id, cx)
             });
             for disconnected_node_id in disconnected_nodes {
+                self.clear_waiting_reconnect_panes(&disconnected_node_id, cx);
                 if let Some(node) = self.ssh_nodes.get_mut(&disconnected_node_id) {
                     node.readiness = NodeReadiness::Disconnected;
                 }
             }
+            self.cancel_proxy_connect_for_nodes(&affected_nodes, cx);
             self.push_event_log_entry(
                 WorkspaceEventSeverity::Warn,
                 WorkspaceEventCategory::Reconnect,

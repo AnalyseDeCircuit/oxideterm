@@ -340,9 +340,12 @@ mod tests {
         cx.run_until_parked();
         cx.executor().advance_clock(Duration::from_secs(6));
         cx.run_until_parked();
-        ws.update(cx, |ws, cx| {
-            assert!(ws.node_router.contains_node(&target));
-            ws.cancel_active_proxy_connect_run(cx);
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                assert!(ws.node_router.contains_node(&target));
+                ws.disconnect_ssh_node(&jump, window, cx);
+                assert!(!ws.connections.flow.read(cx).has_active_proxy_connect_run());
+            });
         });
         cx.run_until_parked();
         cx.executor().advance_clock(Duration::from_secs(4));

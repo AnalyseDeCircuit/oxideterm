@@ -1256,10 +1256,10 @@ impl WorkspaceRuntimeEntity {
     }
 
     fn cancel_node_transport_attempt(&mut self, node_id: &NodeId) {
-        let Some(attempt) = self.node_transport_attempts.remove(node_id) else {
-            return;
-        };
-        self.abort_node_transport_attempt(node_id, attempt);
+        if let Some(attempt) = self.node_transport_attempts.remove(node_id) {
+            self.abort_node_transport_attempt(node_id, attempt);
+        }
+        // A completed worker may still have a result queued for the window.
         self.runtime_effects
             .retain(|effect| !runtime_effect_targets_node_transport(effect, node_id));
     }
@@ -1964,7 +1964,6 @@ impl WorkspaceRuntimeEntity {
 
     fn stop_revoked_discovery_reconnect(&mut self, node: &NodeId, cx: &mut Context<Self>) {
         self.cancel_node_runtime_work(std::slice::from_ref(node), cx);
-        self.remove_pending_ssh_terminal_opens_for_node(node);
         self.runtime_effects.retain(|effect| {
             !matches!(effect, WorkspaceRuntimeEffect::Reconnect(effect) if effect.reconnect_node() == Some(node))
         });
@@ -1986,7 +1985,16 @@ impl WorkspaceRuntimeEntity {
             .filter(|id| node_ids.contains(id))
             .cloned();
         self.cancel_queued_reconnects(node_ids);
+        // A ready open can already be queued for window delivery when the user disconnects.
+        self.runtime_effects.retain_mut(|effect| {
+            if let WorkspaceRuntimeEffect::OpenReadySshTerminals { requests, .. } = effect {
+                requests.retain(|request| !node_ids.contains(&request.node_id));
+                return !requests.is_empty();
+            }
+            true
+        });
         for node_id in node_ids {
+            self.remove_pending_ssh_terminal_opens_for_node(node_id);
             if let Some((request, token)) = self.discovery_preparations.remove(node_id)
                 && request.strong_count() > 0
             {

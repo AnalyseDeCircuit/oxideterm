@@ -342,7 +342,7 @@ impl SshConnectionHandle {
         // already-connected parent node. Keep the stream type inside the SSH
         // crate so GPUI can request node-scoped preflight without depending on
         // russh internals.
-        match open_direct_tcpip_stream_with_origin(handle, host, port, "127.0.0.1", 0).await {
+        match open_proxy_tunnel(handle, host, port, timeout_secs).await {
             Ok(stream) => {
                 check_host_key_via_stream(
                     host,

@@ -44,12 +44,18 @@ fn ssh_client_config_with_keepalive(
     Ok(config)
 }
 
-async fn open_direct_tcpip_stream(
+async fn open_proxy_tunnel(
     handle: &client::Handle<NativeClientHandler>,
     host: &str,
     port: u16,
+    timeout_secs: u64,
 ) -> Result<russh::ChannelStream<client::Msg>, SshTransportError> {
-    open_direct_tcpip_stream_with_origin(handle, host, port, "127.0.0.1", 0).await
+    timeout(
+        Duration::from_secs(timeout_secs),
+        open_direct_tcpip_stream_with_origin(handle, host, port, "127.0.0.1", 0),
+    )
+    .await
+    .map_err(|_| SshTransportError::Timeout)?
 }
 
 async fn open_direct_tcpip_stream_with_origin(
@@ -915,7 +921,7 @@ async fn authenticate_flow(
         }
         AuthMethod::Agent => {
             tracing::debug!("SSH agent authentication starting");
-            let agent_attempt = authenticate_agent(handle, config, audit).await;
+            let agent_attempt = authenticate_agent(handle, config, audit).await?;
             if let Some(result) = agent_attempt.result.as_ref() {
                 log_auth_result("agent", result);
                 if result.success() {
@@ -1188,7 +1194,7 @@ async fn authenticate_password(
     let result = audit
         .authenticate("password", None, async {
             tokio::time::timeout(
-                PASSWORD_AUTH_TIMEOUT,
+                AUTH_NETWORK_TIMEOUT,
                 handle.authenticate_password(config.username.clone(), password),
             )
             .await
@@ -1211,7 +1217,7 @@ async fn authenticate_password(
         audit
             .authenticate("password", None, async {
                 tokio::time::timeout(
-                    PASSWORD_AUTH_TIMEOUT,
+                    AUTH_NETWORK_TIMEOUT,
                     handle.authenticate_password(config.username.clone(), password),
                 )
                 .await
