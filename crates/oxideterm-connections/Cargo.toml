@@ -5,9 +5,9 @@ workspace = true
 name = "oxideterm-connections"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
+oxideterm-environment = { path = "../oxideterm-environment" }
 aes.workspace = true
 parking_lot.workspace = true
 oxideterm-audit = { path = "../oxideterm-audit" }

@@ -561,7 +561,7 @@ impl NativePluginRegistry {
     ) -> Option<NativePluginRegistryEntry> {
         select_registry_release_for(
             entry,
-            env!("CARGO_PKG_VERSION"),
+            oxideterm_environment::app_version(),
             native_plugin_host_target()?,
             true,
         )
@@ -573,7 +573,7 @@ impl NativePluginRegistry {
     ) -> Option<NativePluginRegistryEntry> {
         select_registry_release_for(
             entry,
-            env!("CARGO_PKG_VERSION"),
+            oxideterm_environment::app_version(),
             native_plugin_host_target()?,
             false,
         )
@@ -584,7 +584,7 @@ impl NativePluginRegistry {
     }
 
     pub fn registry_entry_supports_current_version(entry: &NativePluginRegistryEntry) -> bool {
-        semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        semver::Version::parse(oxideterm_environment::app_version())
             .is_ok_and(|host| registry_entry_supports_version(entry, &host))
     }
 
@@ -1469,7 +1469,7 @@ mod release_tests {
         ));
         let mut update_catalog = catalog.clone();
         for release in &mut update_catalog.plugins[0].releases {
-            release.engines.oxideterm = Some(format!("={}", env!("CARGO_PKG_VERSION")));
+            release.engines.oxideterm = Some(format!("={}", oxideterm_environment::app_version()));
         }
         let updates = NativePluginRegistry::check_plugin_updates(
             update_catalog,

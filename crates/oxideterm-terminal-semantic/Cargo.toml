@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-terminal-semantic"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [features]
 default = []
 shell-syntax = ["dep:oxideterm-editor-syntax"]

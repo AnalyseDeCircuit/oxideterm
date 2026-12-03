@@ -164,7 +164,7 @@ pub enum UpdateChannel {
 impl Default for UpdateChannel {
     fn default() -> Self {
         // Stable builds follow Stable while all prerelease builds follow Beta.
-        default_update_channel_for_version(env!("CARGO_PKG_VERSION"))
+        default_update_channel_for_version(oxideterm_environment::app_version())
     }
 }
 

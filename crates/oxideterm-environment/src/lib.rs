@@ -7,12 +7,15 @@
 //! probing. It deliberately avoids GPUI, terminal panes, SSH handles, and
 //! process spawning so UI/backend owners can provide their own execution path.
 
+pub mod app_version;
 pub mod archive;
 pub mod cwd;
 pub mod git;
 pub mod project;
 mod shell;
 pub mod terminal_context;
+
+pub use app_version::{app_version, init_app_version};
 
 pub use cwd::{
     CurrentDirectoryEntry, CurrentDirectoryEntryKind, CurrentDirectoryKey, CurrentDirectoryScope,

@@ -228,7 +228,7 @@ fn builtin_provider_manifest_with_mode(
         id: id.to_string(),
         name: name.to_string(),
         description: "Bundled OxideTerm remote desktop helper.".to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: oxideterm_environment::app_version().to_string(),
         protocol,
         entry: RemoteDesktopProviderEntry {
             command: command.to_string(),

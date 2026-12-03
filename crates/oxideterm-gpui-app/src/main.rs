@@ -30,6 +30,8 @@ actions!(oxideterm, [Quit]);
 use oxideterm_gpui_shell::shortcuts::*;
 
 fn main() {
+    oxideterm_environment::init_app_version(env!("CARGO_PKG_VERSION"));
+
     let native_launch_args = native_launch_args().unwrap_or_else(|error| {
         eprintln!("failed to read native connection launch argument: {error}");
         std::process::exit(2);

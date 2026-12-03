@@ -189,7 +189,7 @@ fn native_plugin_backend_command_response(
             plugin_runtime::PluginResponse::ok(request_id, json!(snapshot.connections.clone()))
         }
         NATIVE_PLUGIN_API_COMMAND_GET_APP_VERSION => {
-            plugin_runtime::PluginResponse::ok(request_id, json!(env!("CARGO_PKG_VERSION")))
+            plugin_runtime::PluginResponse::ok(request_id, json!(oxideterm_environment::app_version()))
         }
         NATIVE_PLUGIN_API_COMMAND_GET_SYSTEM_INFO => {
             plugin_runtime::PluginResponse::ok(request_id, native_plugin_system_info())

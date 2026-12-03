@@ -41,7 +41,7 @@ pub fn cli_companion_status() -> Result<CliCompanionStatus, String> {
         legacy_installed,
         legacy_install_path: Some(legacy_install_path.display().to_string()),
         bundle_path: bundle_path.map(|path| path.display().to_string()),
-        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        app_version: oxideterm_environment::app_version().to_string(),
         matches_bundled,
         needs_reinstall: matches_bundled == Some(false),
     })

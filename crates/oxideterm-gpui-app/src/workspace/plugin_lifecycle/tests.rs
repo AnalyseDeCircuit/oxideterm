@@ -1110,6 +1110,7 @@ fn api_invoke_native_adapters_cover_system_transfer_and_capability_paths() {
     let forwarding_registry = ForwardingRegistry::new();
     let transfer_manager = Arc::new(SftpTransferManager::new());
 
+    oxideterm_environment::init_app_version(env!("CARGO_PKG_VERSION"));
     let version = native_plugin_api_invoke_response(
         &snapshot,
         "com.example.demo",

@@ -5,6 +5,5 @@ workspace = true
 name = "oxideterm-backend-classification"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]

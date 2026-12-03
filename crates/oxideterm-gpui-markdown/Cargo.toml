@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-gpui-markdown"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 ego-tree = "0.11"
 html5gum = "0.8.3"

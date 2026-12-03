@@ -5,10 +5,9 @@ workspace = true
 name = "oxideterm-terminal-graphics"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
-alacritty_terminal = { path = "../alacritty-terminal", default-features = false }
+alacritty_terminal.workspace = true
 base64.workspace = true
 flate2.workspace = true
 icy_sixel.workspace = true

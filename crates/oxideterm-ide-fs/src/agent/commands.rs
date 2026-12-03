@@ -549,7 +549,7 @@ impl AgentTransport {
                 let mut stop = false;
                 let result = if method == "sys/info" {
                     Ok(
-                        serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"compatibility_version":CURRENT_AGENT_COMPATIBILITY_VERSION,"os":"linux","arch":"commands","pid":0,"capabilities":["file-bytes","single-file-transfer"]}),
+                        serde_json::json!({"version":oxideterm_environment::app_version(),"compatibility_version":CURRENT_AGENT_COMPATIBILITY_VERSION,"os":"linux","arch":"commands","pid":0,"capabilities":["file-bytes","single-file-transfer"]}),
                     )
                 } else if method == "sys/ping" {
                     Ok(serde_json::json!({"ok":true}))

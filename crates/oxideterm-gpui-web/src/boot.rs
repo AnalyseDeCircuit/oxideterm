@@ -4,6 +4,8 @@ use oxideterm_gpui_shell::{PortableAssets, WorkspaceShell, shortcuts::bindings::
 use std::borrow::Cow;
 
 pub fn run() {
+    oxideterm_environment::init_app_version(env!("CARGO_PKG_VERSION"));
+
     let browser = web_sys::window().expect("browser window");
     let navigator = browser.navigator();
     let platform = navigator.platform().unwrap_or_default();

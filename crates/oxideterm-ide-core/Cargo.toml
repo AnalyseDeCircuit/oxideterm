@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-ide-core"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 oxideterm-editor-core = { path = "../oxideterm-editor-core" }
 serde.workspace = true

@@ -5,10 +5,9 @@ workspace = true
 name = "oxideterm-terminal-emulator"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
-alacritty_terminal = { path = "../alacritty-terminal", default-features = false }
+alacritty_terminal.workspace = true
 oxideterm-terminal-graphics = { path = "../oxideterm-terminal-graphics" }
 oxideterm-terminal-model = { path = "../oxideterm-terminal-model" }
 web-time.workspace = true

@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-plugin-wasm-runtime"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 oxideterm-plugin-protocol = { path = "../oxideterm-plugin-protocol" }
 serde.workspace = true

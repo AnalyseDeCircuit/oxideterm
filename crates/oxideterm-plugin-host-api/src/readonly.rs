@@ -281,7 +281,7 @@ pub fn native_plugin_returnable_host_api_response(
         )),
         ("app", "getVersion") => Some(plugin_runtime::PluginResponse::ok(
             call.request_id,
-            json!(env!("CARGO_PKG_VERSION")),
+            json!(oxideterm_environment::app_version()),
         )),
         ("app", "getPlatform") => Some(plugin_runtime::PluginResponse::ok(
             call.request_id,

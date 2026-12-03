@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-gpui-host-tools"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 chrono.workspace = true
 gpui.workspace = true
@@ -40,4 +39,4 @@ tempfile = "3.23"
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }
+windows = { workspace = true }

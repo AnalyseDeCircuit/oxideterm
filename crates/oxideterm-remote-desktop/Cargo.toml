@@ -5,9 +5,9 @@ workspace = true
 name = "oxideterm-remote-desktop"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
+oxideterm-environment = { path = "../oxideterm-environment" }
 base64.workspace = true
 oxideterm-atomic-file = { path = "../oxideterm-atomic-file" }
 serde.workspace = true

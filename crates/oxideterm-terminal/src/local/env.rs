@@ -5,7 +5,7 @@ fn oxideterm_terminal_env(config: &LocalPtyConfig, _shell: &ShellInfo) -> HashMa
         ("TERM_PROGRAM".to_string(), "oxideterm".to_string()),
         (
             "TERM_PROGRAM_VERSION".to_string(),
-            env!("CARGO_PKG_VERSION").to_string(),
+            oxideterm_environment::app_version().to_string(),
         ),
         ("COLORTERM".to_string(), "truecolor".to_string()),
     ]);

@@ -43,6 +43,8 @@ use crate::{
 };
 
 fn main() {
+    oxideterm_environment::init_app_version(env!("CARGO_PKG_VERSION"));
+
     let mut cli = Cli::parse();
     cli.normalize_output_format();
     let result = run(cli);

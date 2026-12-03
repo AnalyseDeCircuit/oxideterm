@@ -940,7 +940,7 @@ fn cached_catalog_corrections_apply_on_offline_restart_and_install() {
         .compatibility_corrections
         .push(
             serde_json::from_value(serde_json::json!({
-                "engines": {"oxideterm": format!("={}", env!("CARGO_PKG_VERSION"))},
+                "engines": {"oxideterm": format!("={}", oxideterm_environment::app_version())},
                 "reason": "Verified on this host", "recordedAt": "2026-10-04T01:00:00Z"
             }))
             .unwrap(),
@@ -1987,7 +1987,7 @@ fn remote_desktop_plugins_resolve_only_enabled_compatible_trusted_executables() 
             .contains("protocol version")
     );
     manifest.contributes.as_mut().unwrap().remote_desktop = Some(definition);
-    manifest.engines.as_mut().unwrap().oxideterm = Some(format!(">{}", env!("CARGO_PKG_VERSION")));
+    manifest.engines.as_mut().unwrap().oxideterm = Some(format!(">{}", oxideterm_environment::app_version()));
     write_manifest(&directory, &manifest);
     registry = NativePluginRegistry::discover(&settings);
     assert!(registry.remote_desktop_providers().is_empty());

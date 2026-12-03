@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-local-command"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 tokio.workspace = true
 
@@ -14,5 +13,5 @@ tokio.workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows = { workspace = true }
 zeroize.workspace = true

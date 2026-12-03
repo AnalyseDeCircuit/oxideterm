@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-terminal-encoding"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 encoding_rs.workspace = true
 unicode-segmentation.workspace = true

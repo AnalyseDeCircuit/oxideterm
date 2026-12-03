@@ -6531,7 +6531,7 @@ dependencies = [
  "block2 0.5.1",
  "libc",
  "objc2 0.5.2",
- "objc2-core-data 0.2.2",
+ "objc2-core-data",
  "objc2-core-image 0.2.2",
  "objc2-foundation 0.2.2",
  "objc2-quartz-core 0.2.2",
@@ -6545,17 +6545,9 @@ checksum = "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c"
 dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
- "libc",
  "objc2 0.6.4",
- "objc2-cloud-kit",
- "objc2-core-data 0.3.2",
  "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-core-image 0.3.2",
- "objc2-core-text",
- "objc2-core-video",
  "objc2-foundation 0.3.2",
- "objc2-quartz-core 0.3.2",
  "objc2-uniform-type-identifiers",
 ]
 
@@ -6625,17 +6617,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "objc2-cloud-kit"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73ad74d880bb43877038da939b7427bba67e9dd42004a18b809ba7d87cee241c"
-dependencies = [
- "bitflags 2.13.2",
- "objc2 0.6.4",
- "objc2-foundation 0.3.2",
-]
-
-[[package]]
 name = "objc2-core-audio"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6678,17 +6659,6 @@ dependencies = [
  "block2 0.5.1",
  "objc2 0.5.2",
  "objc2-foundation 0.2.2",
-]
-
-[[package]]
-name = "objc2-core-data"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b402a653efbb5e82ce4df10683b6b28027616a2715e90009947d50b8dd298fa"
-dependencies = [
- "bitflags 2.13.2",
- "objc2 0.6.4",
- "objc2-foundation 0.3.2",
 ]
 
 [[package]]
@@ -6762,9 +6732,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0cde0dfb48d25d2b4862161a4d5fcc0e3c24367869ad306b0c9ec0073bfed92d"
 dependencies = [
  "bitflags 2.13.2",
- "objc2 0.6.4",
  "objc2-core-foundation",
- "objc2-core-graphics",
 ]
 
 [[package]]
@@ -7194,7 +7162,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-acp-host-tools"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
  "bytes",
@@ -7202,6 +7170,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "oxideterm-environment",
  "reqwest",
  "serde_json",
  "sha2 0.10.9",
@@ -7214,7 +7183,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ai"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -7267,7 +7236,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ai-tasks"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7285,7 +7254,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-app-lock"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "argon2 0.5.3",
@@ -7308,14 +7277,14 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-atomic-file"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "oxideterm-audit"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -7341,11 +7310,11 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-backend-classification"
-version = "2.5.0"
+version = "0.1.0"
 
 [[package]]
 name = "oxideterm-background-media"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "async-channel",
  "fast_image_resize",
@@ -7373,7 +7342,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ble"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "btleplug",
  "dbus",
@@ -7395,6 +7364,7 @@ dependencies = [
  "oxideterm-audit",
  "oxideterm-cloud-sync",
  "oxideterm-connections",
+ "oxideterm-environment",
  "oxideterm-forwarding",
  "oxideterm-portable-runtime",
  "oxideterm-quick-commands",
@@ -7412,7 +7382,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-cloud-sync"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "automerge",
@@ -7447,7 +7417,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-connection-monitor"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -7462,7 +7432,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-connections"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "aes 0.8.4",
  "anyhow",
@@ -7475,6 +7445,7 @@ dependencies = [
  "oxideterm-atomic-file",
  "oxideterm-audit",
  "oxideterm-docker",
+ "oxideterm-environment",
  "oxideterm-portable-runtime",
  "oxideterm-remote-desktop",
  "oxideterm-secret-store",
@@ -7500,7 +7471,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-desktop-presence"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -7515,7 +7486,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-discovery"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7548,7 +7519,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-editor-core"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "thiserror 2.0.20",
@@ -7557,7 +7528,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-editor-syntax"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "memchr",
  "oxideterm-editor-core",
@@ -7588,14 +7559,14 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-environment"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "oxideterm-forwarding"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "dashmap",
@@ -7619,7 +7590,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ftp"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "oxideterm-atomic-file",
  "oxideterm-audit",
@@ -7639,7 +7610,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-ai"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7653,6 +7624,7 @@ dependencies = [
  "oxideterm-audit",
  "oxideterm-editor-core",
  "oxideterm-editor-syntax",
+ "oxideterm-environment",
  "oxideterm-gpui-connections",
  "oxideterm-gpui-editor",
  "oxideterm-gpui-markdown",
@@ -7790,7 +7762,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-audit"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "gpui-pre",
@@ -7806,7 +7778,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-background"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "ash",
  "chrono",
@@ -7821,7 +7793,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-cloud-sync"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7853,7 +7825,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-command-sender"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "gpui-pre",
  "oxideterm-environment",
@@ -7870,7 +7842,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-connections"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7914,7 +7886,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-editor"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "gpui-pre",
  "oxideterm-editor-core",
@@ -7936,7 +7908,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-file-manager"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "gpui-pre",
@@ -7957,7 +7929,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-forwards"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "gpui-pre",
  "oxideterm-editor-core",
@@ -7973,7 +7945,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-host-tools"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -8000,7 +7972,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-ide"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "gpui-pre",
  "oxideterm-audit",
@@ -8019,7 +7991,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-markdown"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "ego-tree",
  "gpui-pre",
@@ -8040,7 +8012,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-onboarding"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "gpui-pre",
  "oxideterm-gpui-ui",
@@ -8051,7 +8023,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-platform"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "core-foundation 0.9.4",
@@ -8076,7 +8048,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-quick-commands"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "gpui-pre",
  "oxideterm-atomic-file",
@@ -8094,7 +8066,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-remote-desktop"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "gpui-pre",
@@ -8116,7 +8088,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-settings-view"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8126,6 +8098,7 @@ dependencies = [
  "oxideterm-background-media",
  "oxideterm-connections",
  "oxideterm-editor-core",
+ "oxideterm-environment",
  "oxideterm-gpui-background",
  "oxideterm-gpui-editor",
  "oxideterm-gpui-markdown",
@@ -8161,7 +8134,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-sftp"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -8198,7 +8171,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-shell"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "gpui-pre",
  "oxideterm-editor-core",
@@ -8214,7 +8187,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-terminal"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -8262,7 +8235,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-terminal-view"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "foldhash 0.2.0",
  "gpui-pre",
@@ -8284,7 +8257,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-ui"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "gpui-pre",
  "oxideterm-theme",
@@ -8351,14 +8324,14 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-i18n"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "oxideterm-ide-core"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "oxideterm-editor-core",
  "regex",
@@ -8370,7 +8343,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ide-fs"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8380,6 +8353,7 @@ dependencies = [
  "memchr",
  "oxideterm-audit",
  "oxideterm-backend-classification",
+ "oxideterm-environment",
  "oxideterm-ide-core",
  "oxideterm-preview",
  "oxideterm-sftp",
@@ -8401,7 +8375,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-image-decoder"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "fast_image_resize",
@@ -8412,7 +8386,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-local-command"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "tokio",
@@ -8422,7 +8396,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-local-files"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "dirs",
  "md5 0.7.0",
@@ -8441,7 +8415,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-modem-transfer"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "criterion 0.5.1",
  "thiserror 2.0.20",
@@ -8449,7 +8423,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-mosh"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "oxideterm-ssh",
@@ -8462,7 +8436,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-network-proxy"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "oxideterm-connections",
@@ -8476,14 +8450,14 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-notification-center"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "web-time",
 ]
 
 [[package]]
 name = "oxideterm-pcm-audio"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
  "cpal",
@@ -8495,7 +8469,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-plugin-host-api"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -8503,6 +8477,7 @@ dependencies = [
  "oxideterm-audit",
  "oxideterm-connection-monitor",
  "oxideterm-connections",
+ "oxideterm-environment",
  "oxideterm-forwarding",
  "oxideterm-i18n",
  "oxideterm-ide-core",
@@ -8529,7 +8504,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-plugin-manifest"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "oxideterm-remote-desktop",
@@ -8540,7 +8515,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-plugin-protocol"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "oxideterm-plugin-manifest",
  "serde",
@@ -8550,11 +8525,12 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-plugin-registry"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "futures-util",
  "oxideterm-ai",
  "oxideterm-atomic-file",
+ "oxideterm-environment",
  "oxideterm-network-proxy",
  "oxideterm-plugin-manifest",
  "oxideterm-plugin-protocol",
@@ -8570,7 +8546,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-plugin-wasm-runtime"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "oxideterm-plugin-manifest",
  "oxideterm-plugin-protocol",
@@ -8585,7 +8561,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-portable-runtime"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "argon2 0.5.3",
  "base64 0.22.1",
@@ -8605,7 +8581,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-preview"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -8623,7 +8599,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-public-mcp"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -8635,6 +8611,7 @@ dependencies = [
  "hyper-util",
  "oxideterm-atomic-file",
  "oxideterm-audit",
+ "oxideterm-environment",
  "parking_lot",
  "rmcp",
  "schemars 1.2.1",
@@ -8653,7 +8630,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-public-mcp-host"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8695,7 +8672,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-quick-commands"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "oxideterm-atomic-file",
  "oxideterm-audit",
@@ -8708,10 +8685,11 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-remote-desktop"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "oxideterm-atomic-file",
+ "oxideterm-environment",
  "serde",
  "serde_json",
  "tempfile",
@@ -8722,14 +8700,14 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-render-policy"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "oxideterm-secret-store"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8743,7 +8721,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-security-key"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -8754,7 +8732,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-session-adapter"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "keyring",
@@ -8768,11 +8746,12 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-settings"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "oxideterm-atomic-file",
  "oxideterm-audit",
+ "oxideterm-environment",
  "oxideterm-plugin-manifest",
  "oxideterm-portable-runtime",
  "oxideterm-render-policy",
@@ -8788,7 +8767,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-settings-model"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "oxideterm-ai",
  "oxideterm-cloud-sync",
@@ -8804,7 +8783,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-sftp"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -8843,7 +8822,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-skills"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "dirs",
  "serde",
@@ -8854,7 +8833,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ssh"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "dashmap",
@@ -8894,7 +8873,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-ssh-launch"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "percent-encoding",
  "serde",
@@ -8905,7 +8884,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-terminal"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -8922,6 +8901,7 @@ dependencies = [
  "oxideterm-ble",
  "oxideterm-discovery",
  "oxideterm-docker",
+ "oxideterm-environment",
  "oxideterm-i18n",
  "oxideterm-local-command",
  "oxideterm-modem-transfer",
@@ -8955,7 +8935,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-terminal-emulator"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "oxideterm-terminal-graphics",
@@ -8967,7 +8947,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-terminal-encoding"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "unicode-segmentation",
@@ -8976,7 +8956,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-terminal-graphics"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -8995,21 +8975,21 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-terminal-model"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "foldhash 0.2.0",
 ]
 
 [[package]]
 name = "oxideterm-terminal-recording"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "oxideterm-terminal-semantic"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "criterion 0.5.1",
  "oxideterm-editor-syntax",
@@ -9021,7 +9001,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-terminal-triggers"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "criterion 0.5.1",
  "oxideterm-atomic-file",
@@ -9035,7 +9015,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-terminal-unicode"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "oxideterm-terminal-model",
  "unicode-bidi",
@@ -9044,14 +9024,14 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-theme"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "oxideterm-tmux"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "memchr",
  "zeroize",
@@ -9059,14 +9039,14 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-topology"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "oxideterm-trzsz"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -9085,7 +9065,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-update"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -9093,6 +9073,7 @@ dependencies = [
  "futures-util",
  "libc",
  "minisign-verify",
+ "oxideterm-environment",
  "oxideterm-network-proxy",
  "oxideterm-portable-runtime",
  "oxideterm-settings",
@@ -9111,7 +9092,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-workspace"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "tokio",
  "web-time",
@@ -9119,7 +9100,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-wsl-graphics"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "thiserror 2.0.20",
@@ -9130,7 +9111,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-x11-forwarding"
-version = "2.5.0"
+version = "0.1.0"
 dependencies = [
  "rand 0.8.6",
  "serde",

@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-gpui-audit"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 chrono.workspace = true
 gpui.workspace = true

@@ -5,9 +5,9 @@ workspace = true
 name = "oxideterm-terminal"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
+oxideterm-environment = { path = "../oxideterm-environment" }
 oxideterm-audit = { path = "../oxideterm-audit" }
 alacritty_terminal.workspace = true
 anyhow.workspace = true
@@ -48,7 +48,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows = { workspace = true }
 
 [dev-dependencies]
 oxideterm-discovery = { path = "../oxideterm-discovery" }
