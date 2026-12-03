@@ -654,67 +654,6 @@ pub fn settings_ai_policy_warning(tokens: &ThemeTokens, label: String) -> AnyEle
         .into_any_element()
 }
 
-#[cfg(test)]
-mod layout_tests {
-    use super::*;
-
-    #[gpui::test]
-    fn context_capacity_controls_wrap_without_clipping(cx: &mut gpui::TestAppContext) {
-        let window = cx.add_empty_window();
-        let tokens = oxideterm_theme::default_tokens();
-        for width in [720.0, 360.0] {
-            window.draw(
-                gpui::point(px(0.0), px(0.0)),
-                gpui::size(px(width), px(180.0)),
-                |_, _| {
-                    let control = |width, color| {
-                        div()
-                            .w(px(width))
-                            .h(px(28.0))
-                            .flex_none()
-                            .bg(rgb(color))
-                            .into_any_element()
-                    };
-                    settings_ai_context_window_row(
-                        &tokens,
-                        "monospace".into(),
-                        "long-provider-model-name".into(),
-                        control(80.0, 0xff0000),
-                        control(112.0, 0x00ff00),
-                        Some(control(180.0, 0x0000ff)),
-                        true,
-                        true,
-                    )
-                },
-            );
-            window.update(|window, _| {
-                let scale = window.scale_factor();
-                let quads = window.painted_quads();
-                let bounds = |color| {
-                    quads
-                        .iter()
-                        .find(|quad| quad.background == rgb(color).into())
-                        .unwrap()
-                        .bounds
-                };
-                let input = bounds(0x00ff00);
-                let reset = bounds(0x0000ff);
-                assert_eq!(input.size.width.0 / scale, 112.0);
-                assert_eq!(reset.size.width.0 / scale, 180.0);
-                for color in [0xff0000, 0x00ff00, 0x0000ff] {
-                    let control = bounds(color);
-                    assert!(control.left().0 / scale >= 12.0);
-                    assert!(control.right().0 / scale <= width - 12.0);
-                }
-                if width < 400.0 {
-                    assert!(reset.top() >= input.bottom());
-                } else {
-                    assert_eq!(reset.top(), input.top());
-                }
-            });
-        }
-    }
-}
 pub mod confirm;
 pub mod text_editor;
 

@@ -200,6 +200,7 @@ http-body-util = "0.1"
 hyper = { version = "1.9", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["server", "tokio"] }
 icy_sixel = "0.5.0"
+gstreamer-video = { version = "0.24.5", features = ["v1_20"] }
 image = "0.25.10"
 inventory = "0.3.19"
 itertools = "0.14.0"
@@ -214,9 +215,10 @@ minisign-verify = "0.2"
 notify-rust = "4"
 objc = "0.2"
 objc2 = "0.6"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSAttributedString", "NSBundle", "NSCoder", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSNotification", "NSNull", "NSObjCRuntime", "NSObject", "NSProcessInfo", "NSRange", "NSRunLoop", "NSSet", "NSString", "NSURL", "NSUndoManager", "NSValue", "objc2-core-foundation", "std"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSAttributedString", "NSBundle", "NSCoder", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSNotification", "NSNull", "NSObjCRuntime", "NSObject", "NSOperation", "NSProcessInfo", "NSRange", "NSRunLoop", "NSSet", "NSString", "NSThread", "NSURL", "NSUndoManager", "NSValue", "block2", "objc2-core-foundation", "std"] }
 objc2-user-notifications = "0.3"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSButton", "NSControl", "NSGraphics", "NSResponder", "NSView", "NSWindow"] }
+objc2-av-foundation = { version = "0.3.2", features = ["objc2-core-media"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAlert", "NSAppearance", "NSApplication", "NSButton", "NSCell", "NSColor", "NSControl", "NSCursor", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSEvent", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSScroller", "NSTrackingArea", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation", "objc2-uniform-type-identifiers"] }
 ocb3 = { version = "0.1.0", default-features = false, features = ["alloc"] }
 palette = { version = "0.7.6", features = ["serializing"] }
 parking_lot = "0.12"
@@ -264,8 +266,8 @@ sys-locale = "0.3"
 sysinfo = { version = "0.33", default-features = false, features = ["disk", "system"] }
 thiserror = "2.0"
 libgssapi = "0.11"
-tokio = { version = "1.52", features = ["rt-multi-thread", "sync", "time", "io-util", "net", "fs", "process", "macros"] }
-tokio-util = { version = "0.7", features = ["rt"] }
+tokio = { version = "1.52", features = ["rt-multi-thread", "sync", "time", "io-util", "io-std", "net", "fs", "process", "macros"] }
+tokio-util = { version = "0.7", features = ["rt", "io"] }
 tower-service = "0.3"
 tracing = "0.1"
 tracing-appender = "0.2"
@@ -301,8 +303,10 @@ wasmtime = { version = "48.0.1", default-features = false, features = ["cranelif
 wasmtime-wasi = { version = "48.0.1", default-features = false, features = ["p1"] }
 windows = { version = "0.61", features = [
   "Data_Xml_Dom",
+  "Foundation",
   "Foundation_Numerics",
   "Globalization_DateTimeFormatting",
+  "Security_Credentials_UI",
   "Storage_Search",
   "Storage_Streams",
   "UI_Notifications",
@@ -323,6 +327,9 @@ windows = { version = "0.61", features = [
   "Win32_Graphics_Imaging",
   "Win32_Graphics_Hlsl",
   "Win32_Media",
+  "Win32_Media_MediaFoundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
   "Win32_Networking_WinSock",
   "Win32_Security",
   "Win32_Security_Authentication_Identity",
@@ -335,12 +342,15 @@ windows = { version = "0.61", features = [
   "Win32_System_Console",
   "Win32_System_DataExchange",
   "Win32_System_Diagnostics_Debug",
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_IO",
+  "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",
   "Win32_System_Memory",
   "Win32_System_Ole",
   "Win32_System_Performance",
   "Win32_System_Pipes",
+  "Win32_System_Registry",
   "Win32_System_RestartManager",
   "Win32_System_SystemInformation",
   "Win32_System_SystemServices",
@@ -437,6 +447,12 @@ opt-level = 0
 # Omit dev/test DWARF debug info to cut incremental artifact size and SSD write amplification.
 debug = 0
 incremental = true
+
+# Optimize external dependencies for size with fewer codegen units to shrink dev `.rlib` and
+# binary footprints while keeping workspace crates fast at opt-level = 0.
+[profile.dev.package."*"]
+opt-level = "s"
+codegen-units = 16
 
 # The refreshed GPUI traverses larger interaction and layout trees. Keep the default development
 # build debuggable while avoiding multi-hundred-millisecond frames in the native GUI.

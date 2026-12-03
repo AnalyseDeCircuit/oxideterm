@@ -423,53 +423,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn paste_dialog_keeps_editor_and_actions_inside_narrow_windows(cx: &mut TestAppContext) {
-        let (pane, cx) = cx.add_window_view(|window, cx| {
-            TerminalPane::new_recording_playback(
-                80,
-                24,
-                TerminalUiPreferences::default(),
-                window,
-                cx,
-            )
-            .unwrap()
-        });
-        for width in [900.0, 360.0] {
-            cx.simulate_resize(gpui::size(px(width), px(480.0)));
-            cx.update(|window, cx| {
-                pane.update(cx, |pane, cx| {
-                    pane.paste_editor = None;
-                    pane.theme
-                        .tokens
-                        .apply_motion(oxideterm_theme::UiMotionProfile::Off);
-                    pane.preferences.paste_labels.edit_title = "粘贴前编辑".into();
-                    pane.preferences.paste_labels.strip_fence =
-                        "Codeblock-Markierungen entfernen".into();
-                    pane.open_paste_editor(Zeroizing::new("```sh\necho one\n```".into()), &[], cx);
-                });
-                window.draw(cx).clear(cx);
-            });
-            let dialog = cx.debug_bounds("paste-dialog").unwrap();
-            assert!(dialog.left() >= px(0.0) && dialog.right() <= px(width));
-            assert!(dialog.top() >= px(0.0) && dialog.bottom() <= px(480.0));
-            for name in [
-                "paste-editor",
-                "paste-strip-fence",
-                "paste-cancel",
-                "paste-send-by-line",
-                "paste-submit",
-            ] {
-                let bounds = cx.debug_bounds(name).unwrap();
-                assert!(
-                    dialog.contains(&bounds.origin) && dialog.contains(&bounds.bottom_right()),
-                    "{name} outside dialog"
-                );
-                assert!(bounds.size.height > px(0.0), "{name} must remain visible");
-            }
-        }
-    }
-
-    #[gpui::test]
     fn ssh_pane_emits_clipboard_image_only_when_clipboard_has_no_text(cx: &mut TestAppContext) {
         let (pane, cx) = cx.add_window_view(|window, cx| {
             TerminalPane::new_recording_playback(

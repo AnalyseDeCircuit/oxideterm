@@ -12,6 +12,7 @@ name = "oxideterm"
 path = "src/main.rs"
 
 [dependencies]
+oxideterm-environment = { path = "../oxideterm-environment" }
 oxideterm-audit = { path = "../oxideterm-audit" }
 chrono.workspace = true
 clap.workspace = true
@@ -29,7 +30,7 @@ oxideterm-ssh-launch = { path = "../oxideterm-ssh-launch" }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["io-std"] }
+tokio = { workspace = true }
 zeroize.workspace = true
 uuid.workspace = true
 

@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-pcm-audio"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [features]
 default = ["playback"]
 playback = ["dep:cpal", "dep:objc2-core-audio"]
@@ -19,4 +18,4 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "block2", "AVAudioRoutingArbiter"] }
 objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"], optional = true }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSError", "NSObject", "NSString", "NSValue"] }
+objc2-foundation = { workspace = true }

@@ -818,12 +818,11 @@ mod tests {
     }
 
     #[test]
-    fn stale_release_does_not_remove_new_window_generation() {
+    fn window_registry_tracks_generations_and_role_lookups() {
         let mut registry = WindowRegistry::<u8, &'static str, u8>::default();
         let old = registry.register(WindowRole::Main, window_id(1), 1);
         assert!(registry.release(old, window_id(1)));
         let current = registry.register(WindowRole::Main, window_id(1), 2);
-
         assert!(!registry.release(old, window_id(1)));
         registry.enqueue("effect", None, WindowTargetHint::MainOrAny);
         let delivery = registry
@@ -831,86 +830,45 @@ mod tests {
             .expect("current window should remain");
         assert_eq!(delivery.registration, current);
         assert_eq!(delivery.handle, 2);
-    }
 
-    #[test]
-    fn window_handle_lookup_distinguishes_main_and_detached_roles() {
-        let mut registry = WindowRegistry::<u8, &'static str, u8>::default();
-        registry.register(WindowRole::Main, window_id(1), 1);
-        registry.register(WindowRole::Detached { tab_id: TabId(7) }, window_id(2), 2);
-
-        assert_eq!(registry.handle_for_role(WindowRole::Main), Some(1));
+        let detached =
+            registry.register(WindowRole::Detached { tab_id: TabId(7) }, window_id(2), 3);
+        assert_eq!(registry.handle_for_role(WindowRole::Main), Some(2));
         assert_eq!(
             registry.handle_for_role(WindowRole::Detached { tab_id: TabId(7) }),
-            Some(2)
+            Some(3)
         );
         assert_eq!(
             registry.handle_for_role(WindowRole::Detached { tab_id: TabId(8) }),
             None
         );
-    }
 
-    #[test]
-    fn single_window_role_requires_an_exact_final_registration() {
-        let mut registry = WindowRegistry::<u8, &'static str, u8>::default();
-        let detached =
-            registry.register(WindowRole::Detached { tab_id: TabId(7) }, window_id(1), 1);
-
+        // Single-window role checks require an exact final remaining registration.
+        assert!(registry.release(current, window_id(1)));
         assert!(registry.is_only_window_with_role(WindowRole::Detached { tab_id: TabId(7) }));
         assert!(!registry.is_only_window_with_role(WindowRole::Main));
-
-        registry.register(WindowRole::Detached { tab_id: TabId(8) }, window_id(2), 2);
+        registry.register(WindowRole::Detached { tab_id: TabId(8) }, window_id(3), 4);
         assert!(!registry.is_only_window_with_role(WindowRole::Detached { tab_id: TabId(7) }));
-
-        assert!(registry.release(detached, window_id(1)));
+        assert!(registry.release(detached, window_id(2)));
         assert!(registry.is_only_window_with_role(WindowRole::Detached { tab_id: TabId(8) }));
     }
 
     #[test]
-    fn reliable_effect_waits_until_a_window_is_registered() {
+    fn window_registry_routes_coalesces_and_requeues_effects_in_order() {
         let mut registry = WindowRegistry::<u8, &'static str, u8>::default();
         registry.enqueue("retained", None, WindowTargetHint::MainOrAny);
         assert!(registry.next_delivery().is_none());
 
-        registry.register(WindowRole::Main, window_id(1), 9);
-        let delivery = registry
+        let main = registry.register(WindowRole::Main, window_id(1), 1);
+        let retained = registry
             .next_delivery()
             .expect("retained effect should become deliverable");
-        assert_eq!(delivery.effect, "retained");
-        assert_eq!(delivery.handle, 9);
-    }
+        assert_eq!((retained.effect, retained.handle), ("retained", 1));
 
-    #[test]
-    fn failed_target_can_requeue_without_reordering() {
-        let mut registry = WindowRegistry::<u8, &'static str, u8>::default();
-        let main = registry.register(WindowRole::Main, window_id(1), 1);
-        registry.register(WindowRole::Detached { tab_id: TabId(3) }, window_id(2), 2);
-        registry.enqueue("first", None, WindowTargetHint::MainOrAny);
-        registry.enqueue("second", None, WindowTargetHint::MainOrAny);
-
-        let failed = registry.next_delivery().expect("main delivery");
-        assert_eq!(failed.effect, "first");
-        assert!(registry.release(main, window_id(1)));
-        registry.requeue_front(failed.effect, failed.coalescing_key, failed.target_hint);
-
-        assert_eq!(
-            registry.next_delivery().map(|delivery| delivery.effect),
-            Some("first")
-        );
-        assert_eq!(
-            registry.next_delivery().map(|delivery| delivery.effect),
-            Some("second")
-        );
-    }
-
-    #[test]
-    fn readiness_effects_coalesce_without_reordering_fifo_actions() {
-        let mut registry = WindowRegistry::<u8, &'static str, u8>::default();
-        registry.register(WindowRole::Main, window_id(1), 1);
+        // Readiness effects coalesce by key without reordering non-coalesced FIFO actions.
         registry.enqueue("ready", Some(7), WindowTargetHint::MainOrAny);
         registry.enqueue("duplicate ready", Some(7), WindowTargetHint::MainOrAny);
         registry.enqueue("action", None, WindowTargetHint::MainOrAny);
-
         assert_eq!(
             registry.next_delivery().map(|delivery| delivery.effect),
             Some("ready")
@@ -920,22 +878,33 @@ mod tests {
             Some("action")
         );
         assert!(registry.next_delivery().is_none());
-    }
 
-    #[test]
-    fn source_window_hint_precedes_the_main_fallback() {
-        let mut registry = WindowRegistry::<u8, &'static str, u8>::default();
-        registry.register(WindowRole::Main, window_id(1), 1);
-        registry.register(WindowRole::Detached { tab_id: TabId(4) }, window_id(2), 2);
+        // Source window hints precede the main fallback.
+        registry.register(WindowRole::Detached { tab_id: TabId(3) }, window_id(2), 2);
         registry.enqueue(
             "source action",
             None,
             WindowTargetHint::Prefer(window_id(2)),
         );
-
         assert_eq!(
             registry.next_delivery().map(|delivery| delivery.handle),
             Some(2)
+        );
+
+        // Failed deliveries requeued at front preserve FIFO order across fallback windows.
+        registry.enqueue("first", None, WindowTargetHint::MainOrAny);
+        registry.enqueue("second", None, WindowTargetHint::MainOrAny);
+        let failed = registry.next_delivery().expect("main delivery");
+        assert_eq!(failed.effect, "first");
+        assert!(registry.release(main, window_id(1)));
+        registry.requeue_front(failed.effect, failed.coalescing_key, failed.target_hint);
+        assert_eq!(
+            registry.next_delivery().map(|delivery| delivery.effect),
+            Some("first")
+        );
+        assert_eq!(
+            registry.next_delivery().map(|delivery| delivery.effect),
+            Some("second")
         );
     }
 }

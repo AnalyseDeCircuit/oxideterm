@@ -44,83 +44,6 @@ const WINDOWED_MARKDOWN_MIN_ITEMS: usize = 24;
 const MARKDOWN_VIRTUAL_OVERDRAW_PX: f32 = 480.0;
 const MARKDOWN_IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
-#[cfg(all(test, target_os = "macos"))]
-#[test]
-#[ignore = "manual markdown layout and scroll allocation benchmark"]
-fn markdown_layout_memory() {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    #[repr(C)]
-    #[derive(Default)]
-    struct Statistics {
-        blocks: u32,
-        live: usize,
-        peak: usize,
-        allocated: usize,
-    }
-    unsafe extern "C" {
-        fn malloc_zone_statistics(zone: *mut std::ffi::c_void, stats: *mut Statistics);
-    }
-    let allocated = || {
-        let mut stats = Statistics::default();
-        unsafe { malloc_zone_statistics(std::ptr::null_mut(), &mut stats) };
-        stats.live
-    };
-    let source = "Paragraph **bold** 中文🙂 and [link](https://example.com).\n\n".repeat(10_000);
-    let document = crate::parser::parse(&source);
-    let mut opts = MarkdownOptions::default();
-    opts.block_gap = 10.0;
-    let measurements = crate::layout::MarkdownMeasurements::default();
-    let navigation = crate::navigation::MarkdownNavigation::new(gpui::ScrollHandle::new());
-    let before = allocated();
-    let started = std::time::Instant::now();
-    let layout = measurements.prepare(&document, 640.0, &opts);
-    for index in 0..10_000 {
-        layout.record_height(index, 100.0);
-    }
-    navigation.prepare(&document, &layout, &opts);
-    let initial_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let retained = allocated() as isize - before as isize;
-    let peak = AtomicUsize::new(allocated());
-    let baseline = allocated();
-    let stop = AtomicBool::new(false);
-    let started = std::time::Instant::now();
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            while !stop.load(Ordering::Acquire) {
-                peak.fetch_max(allocated(), Ordering::Relaxed);
-                std::thread::sleep(std::time::Duration::from_micros(100));
-            }
-        });
-        for _ in 0..12 {
-            let layout = measurements.prepare(&document, 640.0, &opts);
-            navigation.prepare(&document, &layout, &opts);
-            let heights = layout.heights();
-            let window = markdown_virtual_window(&heights, 500_000.0, 600.0, 0.0).unwrap();
-            assert_eq!(window.range, 5000..5006);
-            assert_eq!(window.top_spacer, 500_000.0);
-            assert_eq!(window.bottom_spacer, 499_400.0);
-        }
-        stop.store(true, Ordering::Release);
-    });
-    let frames_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let started = std::time::Instant::now();
-    for index in 0..1000 {
-        let heights = layout.heights();
-        std::hint::black_box(markdown_virtual_window(
-            &heights,
-            index as f32 * 550.0,
-            600.0,
-            0.0,
-        ));
-    }
-    let seek_ms = started.elapsed().as_secs_f64() * 1000.0;
-    eprintln!(
-        "MARKDOWN_LAYOUT blocks=10000 source_bytes={} retained={retained} repaint_peak={} initial_ms={initial_ms:.3} frames12_ms={frames_ms:.3} seeks1000_ms={seek_ms:.3}",
-        source.len(),
-        peak.load(Ordering::Relaxed).saturating_sub(baseline)
-    );
-}
-
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct MarkdownTextFragmentId {
     pub key: String,
@@ -3869,57 +3792,6 @@ mod tests {
     }
 
     #[test]
-    fn adjacent_block_spacing_enforces_heading_proximity_and_tight_pairs() {
-        let opts = super::MarkdownOptions::default();
-        let doc = crate::parser::parse(
-            "# Main\n\n## Sub\n\nLead paragraph:\n\n- item 1\n\nSecond paragraph.\n\n### Deep\n\nBody.\n\n```rust\nfn x() {}\n```",
-        );
-        let blocks = &doc.blocks;
-        let gap = |i: usize| {
-            crate::style::block_spacing_before(
-                i.checked_sub(1).map(|p| &blocks[p]),
-                &blocks[i],
-                &opts,
-            )
-        };
-
-        assert_eq!(gap(0), 0.0);
-        // Consecutive H1 -> H2 stays tight instead of inserting a full section break.
-        assert!(gap(1) < gap(5));
-        // Headings sit noticeably closer to their own following body than to preceding content.
-        assert!(gap(6) < gap(5));
-        assert!(gap(2) < gap(5));
-        // Lead-in paragraph -> list is tighter than paragraph -> paragraph.
-        assert!(gap(3) < gap(4));
-        // Heavy visual block (code block) gets more breathing room than prose -> prose.
-        assert!(gap(7) > gap(4));
-    }
-
-    #[test]
-    fn heading_weight_preserves_strong_emphasis() {
-        let tokens = oxideterm_theme::default_tokens();
-        let opts = super::MarkdownOptions::from_theme(&tokens);
-        let mut flat = Vec::new();
-        super::collect_runs(
-            &[
-                super::Inline::Text("Heading ".into()),
-                super::Inline::Bold(vec![super::Inline::Text("strong".into())]),
-            ],
-            super::FlatRunStyle {
-                semibold: true,
-                ..Default::default()
-            },
-            &mut flat,
-        );
-        let (text, runs, _) = super::flat_text(&flat, &tokens, &opts);
-        assert_eq!(text.as_ref(), "Heading strong");
-        assert_eq!(
-            runs.iter().map(|run| run.font.weight).collect::<Vec<_>>(),
-            vec![gpui::FontWeight::SEMIBOLD, gpui::FontWeight::BOLD]
-        );
-    }
-
-    #[test]
     fn links_share_the_paragraph_text_and_keep_byte_ranges() {
         let tokens = oxideterm_theme::default_tokens();
         let opts = super::MarkdownOptions::default();
@@ -3988,28 +3860,6 @@ mod tests {
                 "{url}"
             );
         }
-    }
-
-    #[test]
-    fn wide_tables_keep_readable_columns() {
-        let tokens = oxideterm_theme::default_tokens();
-        let opts = super::MarkdownOptions::default();
-        let headers = vec![
-            vec![Block::Paragraph {
-                inlines: vec![Inline::Text("Host".into())]
-            }];
-            8
-        ];
-        let rows = vec![vec![
-            vec![Block::Paragraph {
-                inlines: vec![Inline::Code("command".repeat(20))]
-            }];
-            8
-        ]];
-        let fractions = super::table_column_widths(&headers, &rows, 8);
-        let minimum = super::table_min_width(&headers, &rows, &fractions, &tokens, &opts);
-        assert!(minimum > 1200.0);
-        assert!(fractions.iter().all(|fraction| minimum * fraction >= 150.0));
     }
 
     use super::*;

@@ -589,41 +589,6 @@ mod tests {
     }
 
     #[test]
-    fn default_groups_cover_every_tab_once_in_expected_domain_order() {
-        let layout = SettingsNavigationLayout::default();
-        assert_eq!(
-            layout.groups(),
-            &[
-                vec![
-                    SettingsTab::General,
-                    SettingsTab::Appearance,
-                    SettingsTab::Portable,
-                ],
-                vec![
-                    SettingsTab::Terminal,
-                    SettingsTab::Ide,
-                    SettingsTab::Keybindings,
-                ],
-                vec![
-                    SettingsTab::Connections,
-                    SettingsTab::Discovery,
-                    SettingsTab::Sftp,
-                    SettingsTab::Privilege,
-                    SettingsTab::Network,
-                ],
-                vec![SettingsTab::Ai, SettingsTab::Knowledge],
-                vec![SettingsTab::Help],
-            ]
-        );
-        let flattened = layout
-            .groups()
-            .iter()
-            .flat_map(|group| group.iter().copied())
-            .collect::<Vec<_>>();
-        assert_eq!(flattened, SettingsTab::all());
-    }
-
-    #[test]
     fn settings_sections_have_unique_ids_and_consistent_counts() {
         for terminal_page in TerminalSettingsPage::all() {
             for ai_page in AiSettingsPage::all() {

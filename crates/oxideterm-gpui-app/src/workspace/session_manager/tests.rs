@@ -116,9 +116,8 @@ pub(super) fn saved_connection_fixture(auth: SavedAuth) -> SavedConnection {
 }
 
 #[gpui::test]
-fn single_console_profile_delete_retires_its_history_scope(cx: &mut TestAppContext) {
-    let Some(fixture_dir) =
-        isolated_workspace_fixture(cx, "OXIDETERM_SESSION_DELETE_SINGLE_TEST_DIR")
+fn console_profile_deletes_retire_their_history_scopes(cx: &mut TestAppContext) {
+    let Some(fixture_dir) = isolated_workspace_fixture(cx, "OXIDETERM_SESSION_DELETE_TEST_DIR")
     else {
         return;
     };
@@ -126,6 +125,8 @@ fn single_console_profile_delete_retires_its_history_scope(cx: &mut TestAppConte
     let serial_scope = serde_json::json!(["serial", "shared-profile-id", "COM3"]).to_string();
     let telnet_scope =
         serde_json::json!(["telnet", "shared-profile-id", "telnet.test", 23]).to_string();
+    let unrelated_scope =
+        serde_json::json!(["telnet", "other-profile-id", "other.test", 23]).to_string();
 
     workspace.update(cx, |workspace, cx| {
         let _serial_history = workspace
@@ -134,14 +135,21 @@ fn single_console_profile_delete_retires_its_history_scope(cx: &mut TestAppConte
         let _telnet_history = workspace
             .terminal_history_store
             .history(telnet_scope.clone(), "Telnet".into());
+        let _unrelated_history = workspace
+            .terminal_history_store
+            .history(unrelated_scope.clone(), "Other".into());
 
+        // Single delete removes only the matching serial profile and its history scope.
         workspace.request_session_manager_row_delete(
             SessionManagerRowActionTarget::Serial("shared-profile-id".to_owned()),
             cx,
         );
         workspace.confirm_session_manager_delete(cx);
 
-        assert_eq!(history_scopes(workspace), HashSet::from([telnet_scope]));
+        assert_eq!(
+            history_scopes(workspace),
+            HashSet::from([telnet_scope, unrelated_scope.clone()])
+        );
         assert!(
             workspace
                 .connection_store
@@ -149,29 +157,8 @@ fn single_console_profile_delete_retires_its_history_scope(cx: &mut TestAppConte
                 .iter()
                 .all(|profile| profile.id != "shared-profile-id")
         );
-    });
-}
 
-#[gpui::test]
-fn batch_console_profile_delete_retires_its_history_scope(cx: &mut TestAppContext) {
-    let Some(fixture_dir) =
-        isolated_workspace_fixture(cx, "OXIDETERM_SESSION_DELETE_BATCH_TEST_DIR")
-    else {
-        return;
-    };
-    let (workspace, cx) = workspace_with_console_profiles(cx, &fixture_dir);
-    let telnet_scope =
-        serde_json::json!(["telnet", "shared-profile-id", "telnet.test", 23]).to_string();
-    let serial_scope = serde_json::json!(["serial", "shared-profile-id", "COM3"]).to_string();
-
-    workspace.update(cx, |workspace, cx| {
-        let _telnet_history = workspace
-            .terminal_history_store
-            .history(telnet_scope.clone(), "Telnet".into());
-        let _serial_history = workspace
-            .terminal_history_store
-            .history(serial_scope.clone(), "Serial".into());
-
+        // Batch delete removes the remaining telnet profile without touching unrelated scopes.
         workspace.delete_selected_session_items(
             vec![SessionManagerSelectionTarget::Telnet(
                 "shared-profile-id".into(),
@@ -179,7 +166,7 @@ fn batch_console_profile_delete_retires_its_history_scope(cx: &mut TestAppContex
             cx,
         );
 
-        assert_eq!(history_scopes(workspace), HashSet::from([serial_scope]));
+        assert_eq!(history_scopes(workspace), HashSet::from([unrelated_scope]));
         assert!(
             workspace
                 .connection_store

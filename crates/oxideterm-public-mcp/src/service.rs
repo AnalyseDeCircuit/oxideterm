@@ -716,7 +716,7 @@ impl ServerHandler for PublicMcpService {
         InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
             .with_protocol_version(ProtocolVersion::V_2026_07_28)
             .with_server_info(
-                Implementation::new("oxideterm-public-mcp", env!("CARGO_PKG_VERSION"))
+                Implementation::new("oxideterm-public-mcp", oxideterm_environment::app_version())
                     .with_title("OxideTerm Public MCP")
                     .with_description("Authorized automation for the active OxideTerm workspace"),
             )

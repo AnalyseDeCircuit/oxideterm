@@ -258,7 +258,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_binary_xauthority_records_and_redacts_cookie_debug() {
+    fn parse_xauthority_redacts_cookies_skips_unsupported_and_rejects_truncated() {
         let mut bytes = Vec::new();
         push_record(
             &mut bytes,
@@ -268,89 +268,22 @@ mod tests {
             b"MIT-MAGIC-COOKIE-1",
             &[0xaa; 16],
         );
+        push_record(
+            &mut bytes,
+            X11AuthorityFamily::Local,
+            b"workstation",
+            b"0",
+            b"XDM-AUTHORIZATION-1",
+            &[0xbb; 16],
+        );
 
         let entries = parse_xauthority_file(&bytes).unwrap();
-
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].family, X11AuthorityFamily::Local);
         assert_eq!(entries[0].display_number, "0");
         assert!(!format!("{:?}", entries[0]).contains("aaaaaaaa"));
-    }
 
-    #[test]
-    fn select_xauthority_prefers_exact_ip_family_over_wildcard() {
-        let mut bytes = Vec::new();
-        push_record(
-            &mut bytes,
-            X11AuthorityFamily::Wild,
-            b"",
-            b"10",
-            b"MIT-MAGIC-COOKIE-1",
-            &[0xaa; 16],
-        );
-        push_record(
-            &mut bytes,
-            X11AuthorityFamily::Internet,
-            &[192, 168, 1, 12],
-            b"10",
-            b"MIT-MAGIC-COOKIE-1",
-            &[0xbb; 16],
-        );
-        let entries = parse_xauthority_file(&bytes).unwrap();
-        let display = X11Display::parse("192.168.1.12:10").unwrap();
-
-        let selected =
-            select_xauthority_entry(&entries, &display, &X11AuthorityMatchContext::new()).unwrap();
-
-        assert_eq!(selected.cookie.to_hex(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
-    }
-
-    #[test]
-    fn select_xauthority_uses_local_hostname_for_unix_display() {
-        let mut bytes = Vec::new();
-        push_record(
-            &mut bytes,
-            X11AuthorityFamily::Local,
-            b"workstation",
-            b"0",
-            b"MIT-MAGIC-COOKIE-1",
-            &[0xbb; 16],
-        );
-        let entries = parse_xauthority_file(&bytes).unwrap();
-        let display = X11Display::parse(":0").unwrap();
-        let context = X11AuthorityMatchContext::new().with_local_hostname("workstation");
-
-        let selected = select_xauthority_entry(&entries, &display, &context).unwrap();
-
-        assert_eq!(selected.cookie.to_hex(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
-    }
-
-    #[test]
-    fn select_xauthority_can_use_resolved_ipv6_address() {
-        let mut bytes = Vec::new();
-        let address = Ipv6Addr::LOCALHOST.octets();
-        push_record(
-            &mut bytes,
-            X11AuthorityFamily::Internet6,
-            &address,
-            b"4",
-            b"MIT-MAGIC-COOKIE-1",
-            &[0xcc; 16],
-        );
-        let entries = parse_xauthority_file(&bytes).unwrap();
-        let display = X11Display::parse("xserver.local:4").unwrap();
-        let context =
-            X11AuthorityMatchContext::new().with_resolved_address(IpAddr::V6(Ipv6Addr::LOCALHOST));
-
-        let selected = select_xauthority_entry(&entries, &display, &context).unwrap();
-
-        assert_eq!(selected.cookie.to_hex(), "cccccccccccccccccccccccccccccccc");
-    }
-
-    #[test]
-    fn parse_xauthority_rejects_truncated_record() {
         let error = parse_xauthority_file(&[0, 0, 0, 10, 1, 2]).unwrap_err();
-
         assert!(matches!(
             error,
             X11ForwardingError::InvalidXauthRecord("truncated xauthority field")
@@ -358,18 +291,87 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_xauthority_protocols_are_skipped() {
-        let mut bytes = Vec::new();
+    fn select_xauthority_matches_exact_ip_local_hostname_ipv6_and_loopback() {
+        // Exact IP family wins over wildcard.
+        let mut exact_vs_wild = Vec::new();
         push_record(
-            &mut bytes,
+            &mut exact_vs_wild,
+            X11AuthorityFamily::Wild,
+            b"",
+            b"10",
+            b"MIT-MAGIC-COOKIE-1",
+            &[0xaa; 16],
+        );
+        push_record(
+            &mut exact_vs_wild,
+            X11AuthorityFamily::Internet,
+            &[192, 168, 1, 12],
+            b"10",
+            b"MIT-MAGIC-COOKIE-1",
+            &[0xbb; 16],
+        );
+        let selected = select_xauthority_entry(
+            &parse_xauthority_file(&exact_vs_wild).unwrap(),
+            &X11Display::parse("192.168.1.12:10").unwrap(),
+            &X11AuthorityMatchContext::new(),
+        )
+        .unwrap();
+        assert_eq!(selected.cookie.to_hex(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+
+        // Local unix display matches local hostname.
+        let mut local = Vec::new();
+        push_record(
+            &mut local,
             X11AuthorityFamily::Local,
             b"workstation",
             b"0",
-            b"XDM-AUTHORIZATION-1",
-            &[0xaa; 16],
+            b"MIT-MAGIC-COOKIE-1",
+            &[0xbb; 16],
         );
+        let selected = select_xauthority_entry(
+            &parse_xauthority_file(&local).unwrap(),
+            &X11Display::parse(":0").unwrap(),
+            &X11AuthorityMatchContext::new().with_local_hostname("workstation"),
+        )
+        .unwrap();
+        assert_eq!(selected.cookie.to_hex(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
 
-        assert!(parse_xauthority_file(&bytes).unwrap().is_empty());
+        // Resolved IPv6 address matches Internet6 records.
+        let mut ipv6 = Vec::new();
+        let v6_addr = Ipv6Addr::LOCALHOST.octets();
+        push_record(
+            &mut ipv6,
+            X11AuthorityFamily::Internet6,
+            &v6_addr,
+            b"4",
+            b"MIT-MAGIC-COOKIE-1",
+            &[0xcc; 16],
+        );
+        let selected = select_xauthority_entry(
+            &parse_xauthority_file(&ipv6).unwrap(),
+            &X11Display::parse("xserver.local:4").unwrap(),
+            &X11AuthorityMatchContext::new().with_resolved_address(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+        )
+        .unwrap();
+        assert_eq!(selected.cookie.to_hex(), "cccccccccccccccccccccccccccccccc");
+
+        // Loopback IPv4 matches localhost displays.
+        let mut loopback = Vec::new();
+        push_record(
+            &mut loopback,
+            X11AuthorityFamily::Internet,
+            &Ipv4Addr::LOCALHOST.octets(),
+            b"0",
+            b"MIT-MAGIC-COOKIE-1",
+            &[0xdd; 16],
+        );
+        let selected = select_xauthority_entry(
+            &parse_xauthority_file(&loopback).unwrap(),
+            &X11Display::parse("localhost:0").unwrap(),
+            &X11AuthorityMatchContext::new(),
+        )
+        .unwrap();
+        assert_eq!(selected.cookie.to_hex(), "dddddddddddddddddddddddddddddddd");
     }
 
     fn push_record(
@@ -394,25 +396,5 @@ mod tests {
 
     fn push_u16(output: &mut Vec<u8>, value: u16) {
         output.extend_from_slice(&value.to_be_bytes());
-    }
-
-    #[test]
-    fn loopback_ipv4_matches_local_display_when_hostname_is_localhost() {
-        let mut bytes = Vec::new();
-        push_record(
-            &mut bytes,
-            X11AuthorityFamily::Internet,
-            &Ipv4Addr::LOCALHOST.octets(),
-            b"0",
-            b"MIT-MAGIC-COOKIE-1",
-            &[0xdd; 16],
-        );
-        let entries = parse_xauthority_file(&bytes).unwrap();
-        let display = X11Display::parse("localhost:0").unwrap();
-
-        let selected =
-            select_xauthority_entry(&entries, &display, &X11AuthorityMatchContext::new()).unwrap();
-
-        assert_eq!(selected.cookie.to_hex(), "dddddddddddddddddddddddddddddddd");
     }
 }

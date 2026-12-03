@@ -138,18 +138,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remote_absolute_handles_unix_and_windows_openssh() {
+    fn remote_path_helpers_handle_absolute_join_normalize_and_prefixes() {
         assert!(is_absolute_remote_path("/home/me"));
         assert!(is_absolute_remote_path("C:/Users/me"));
         assert!(is_absolute_remote_path("D:\\Data"));
         assert!(!is_absolute_remote_path("relative/path"));
-    }
 
-    #[test]
-    fn joins_remote_paths_with_forward_slashes() {
         assert_eq!(join_remote_path("/home", "file.txt"), "/home/file.txt");
         assert_eq!(join_remote_path("/home/", "file.txt"), "/home/file.txt");
         assert_eq!(join_remote_path("/", "home"), "/home");
+
+        assert_eq!(
+            normalize_remote_path(" home//user\\docs "),
+            "/home/user/docs"
+        );
+        assert_eq!(remote_parent_path("/home/user/docs"), "/home/user");
+        assert_eq!(remote_parent_path("/home"), "/");
+        assert_eq!(remote_parent_path("/"), "/");
+
+        assert_eq!(
+            remote_directory_prefixes("/home/user/docs"),
+            vec!["/home", "/home/user", "/home/user/docs"]
+        );
+        assert_eq!(
+            remote_directory_prefixes("home/user"),
+            vec!["home", "home/user"]
+        );
     }
 
     #[test]
@@ -159,29 +173,6 @@ mod tests {
         assert!(validate_remote_entry_name("folder/notes.txt").is_err());
         assert!(validate_remote_entry_name(r"folder\notes.txt").is_err());
         assert!(validate_remote_entry_name("..").is_err());
-    }
-
-    #[test]
-    fn normalizes_and_navigates_remote_paths() {
-        assert_eq!(
-            normalize_remote_path(" home//user\\docs "),
-            "/home/user/docs"
-        );
-        assert_eq!(remote_parent_path("/home/user/docs"), "/home/user");
-        assert_eq!(remote_parent_path("/home"), "/");
-        assert_eq!(remote_parent_path("/"), "/");
-    }
-
-    #[test]
-    fn remote_prefixes_preserve_absolute_shape() {
-        assert_eq!(
-            remote_directory_prefixes("/home/user/docs"),
-            vec!["/home", "/home/user", "/home/user/docs"]
-        );
-        assert_eq!(
-            remote_directory_prefixes("home/user"),
-            vec!["home", "home/user"]
-        );
     }
 
     #[test]

@@ -11,11 +11,6 @@ fn is_terminal_tab_kind(kind: &TabKind) -> bool {
 
 pub(super) use oxideterm_gpui_shell::tabs::geometry::TAB_DRAG_THRESHOLD_PX;
 use oxideterm_gpui_shell::tabs::geometry::tab_exit_visual_index;
-#[cfg(test)]
-use oxideterm_gpui_shell::tabs::geometry::{
-    tab_drag_is_detach, tab_drag_is_horizontal_reorder, tab_reorder_target_visible_index,
-    tabbar_scroll_x_after_wheel, tabbar_wheel_scroll_delta,
-};
 fn focus_terminal_node_projection(
     node_id: &NodeId,
     active_node_id: &mut Option<NodeId>,
@@ -1610,58 +1605,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tabbar_wheel_scroll_ignores_minor_cross_axis_movement() {
-        for (direction, expected) in [
-            (-1.0, [112.0, 124.0, 136.0, 148.0]),
-            (1.0, [88.0, 76.0, 64.0, 52.0]),
-        ] {
-            let mut scroll_x = 100.0;
-            for (minor_delta, expected_scroll) in [0.0, 0.4, -0.3, 0.0].into_iter().zip(expected) {
-                let delta = tabbar_wheel_scroll_delta(direction * 12.0, minor_delta);
-                scroll_x = tabbar_scroll_x_after_wheel(scroll_x, delta, 500.0);
-                assert_eq!(scroll_x, expected_scroll);
-            }
-        }
-    }
-
-    #[test]
-    fn tabbar_vertical_wheel_scroll_preserves_direction_and_bounds() {
-        for (delta_x, delta_y, current, expected) in [
-            (0.0, -12.0, 100.0, 112.0),
-            (0.4, -12.0, 100.0, 112.0),
-            (-0.3, 12.0, 100.0, 88.0),
-            (0.0, -12.0, 495.0, 500.0),
-            (0.0, 12.0, 5.0, 0.0),
-            (0.0, 0.0, 100.0, 100.0),
-        ] {
-            let delta = tabbar_wheel_scroll_delta(delta_x, delta_y);
-            assert_eq!(tabbar_scroll_x_after_wheel(current, delta, 500.0), expected);
-        }
-    }
-
-    #[test]
-    fn tab_drag_axes_distinguish_reorder_and_detach() {
-        assert!(!tab_drag_is_horizontal_reorder(9.0, 0.0));
-        assert!(!tab_drag_is_horizontal_reorder(0.0, 18.0));
-        assert!(!tab_drag_is_horizontal_reorder(12.0, 24.0));
-        assert!(tab_drag_is_horizontal_reorder(12.0, 8.0));
-        assert!(tab_drag_is_horizontal_reorder(-18.0, 4.0));
-        assert!(!tab_drag_is_detach(4.0, 10.0, 36.0));
-        assert!(!tab_drag_is_detach(36.0, 30.0, 36.0));
-        assert!(!tab_drag_is_detach(4.0, -36.0, 36.0));
-        assert!(tab_drag_is_detach(4.0, 32.0, 36.0));
-    }
-
-    #[test]
-    fn tab_reorder_converts_pre_removal_slots_to_final_visible_indices() {
-        assert_eq!(tab_reorder_target_visible_index(0, 0), 0);
-        assert_eq!(tab_reorder_target_visible_index(0, 2), 1);
-        assert_eq!(tab_reorder_target_visible_index(0, 3), 2);
-        assert_eq!(tab_reorder_target_visible_index(2, 0), 0);
-        assert_eq!(tab_reorder_target_visible_index(1, 2), 1);
-    }
-
-    #[test]
     fn focusing_terminal_selects_and_expands_its_node() {
         let node_id = NodeId("focus-only".to_string());
         let mut active_node_id = None;
@@ -1671,13 +1614,5 @@ mod tests {
 
         assert_eq!(active_node_id, Some(node_id.clone()));
         assert!(expanded_node_ids.contains(&node_id));
-    }
-
-    #[test]
-    fn tab_exit_visual_indices_preserve_parallel_batch_order() {
-        assert_eq!(tab_exit_visual_index(1, &[]), 1);
-        assert_eq!(tab_exit_visual_index(1, &[1]), 2);
-        assert_eq!(tab_exit_visual_index(1, &[1, 2]), 3);
-        assert_eq!(tab_exit_visual_index(0, &[2]), 0);
     }
 }

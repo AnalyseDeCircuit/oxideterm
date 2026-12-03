@@ -1291,52 +1291,6 @@ fn missing_pending_payload_reports_corruption_without_looping_during_shutdown() 
 }
 
 #[test]
-#[ignore = "manual retention performance measurement; run with --ignored --nocapture"]
-fn retained_operation_cleanup_benchmark() {
-    let directory = tempfile::tempdir().unwrap();
-    let seed = enabled_service(directory.path().join("seed.db"), Keys(5)).unwrap();
-    let context = AuditContext::new(seed.client(), AuditSource::User);
-    context
-        .operation(
-            AuditCategory::Command,
-            "command_execute",
-            Some("benchmark-command"),
-        )
-        .finish(
-            AuditOutcome::Succeeded,
-            AuditEvidence::ExitCode,
-            Some(0),
-            None,
-        );
-    let mut template = futures::executor::block_on(seed.client().query(AuditQuery {
-        limit: 20,
-        ..Default::default()
-    }))
-    .unwrap()
-    .records
-    .remove(0);
-    template.occurred_at_ms = 1;
-    template.details.operation.as_mut().unwrap().phase = Some(AuditPhase::Observation);
-    for run in 0..4 {
-        let mut store =
-            enabled_store(&directory.path().join(format!("run-{run}.db")), &Keys(5)).unwrap();
-        for _ in 0..3000 {
-            template.id = uuid::Uuid::new_v4().to_string();
-            template.details.operation.as_mut().unwrap().id = uuid::Uuid::new_v4().to_string();
-            store.append(&template).unwrap();
-        }
-        let started = std::time::Instant::now();
-        let removed = store.prune(100 * 86_400_000).unwrap();
-        let elapsed = started.elapsed();
-        assert_eq!(removed, 3000);
-        println!(
-            "AUDIT_RETENTION_BENCH run={run} rows={removed} elapsed_ms={:.3}",
-            elapsed.as_secs_f64() * 1000.0
-        );
-    }
-}
-
-#[test]
 fn queued_enable_does_not_reveal_an_operation_started_while_capture_was_disabled() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("audit.db");
@@ -1506,71 +1460,6 @@ fn recovery_does_not_remove_a_lease_file_before_its_writer_has_registered() {
             .is_file()
     );
     assert!(starting_file.is_file());
-}
-
-#[test]
-#[ignore = "manual same-machine search/write latency benchmark"]
-fn search_write_latency_benchmark() {
-    use std::future::Future;
-    use std::task::{Context, Poll};
-    use std::time::Instant;
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("audit.db");
-    let mut store = enabled_store(&path, &Keys(4)).unwrap();
-    for index in 0..2000 {
-        let mut record = event(
-            &format!("fixture-{index}"),
-            AuditCategory::File,
-            AuditSeverity::Info,
-        );
-        record.details.detail = Some(Zeroizing::new("fixture-data ".repeat(500)));
-        store.append(&record).unwrap();
-    }
-    drop(store);
-    let service = AuditService::with_key_provider(path, Keys(4)).unwrap();
-    let client = service.client();
-    futures::executor::block_on(client.policy()).unwrap();
-    for round in 0..4 {
-        let mut query = Box::pin(client.query(AuditQuery {
-            search: Some(Zeroizing::new("absent-search-marker".into())),
-            limit: 20,
-            ..Default::default()
-        }));
-        let mut task = Context::from_waker(futures::task::noop_waker_ref());
-        assert!(matches!(query.as_mut().poll(&mut task), Poll::Pending));
-        let started = Instant::now();
-        let record = event(
-            &format!("during-search-{round}"),
-            AuditCategory::System,
-            AuditSeverity::Info,
-        );
-        client.record(record).unwrap();
-        // The policy response fences the preceding write without waiting for another search.
-        futures::executor::block_on(client.policy()).unwrap();
-        let elapsed = started.elapsed();
-        assert!(
-            futures::executor::block_on(query)
-                .unwrap()
-                .records
-                .is_empty()
-        );
-        let page = futures::executor::block_on(client.query(AuditQuery {
-            category: Some(AuditCategory::System),
-            limit: 1,
-            ..Default::default()
-        }))
-        .unwrap();
-        assert_eq!(
-            page.records[0].details.title.as_str(),
-            format!("during-search-{round}")
-        );
-        assert_eq!(client.health().unrecorded, 0);
-        eprintln!(
-            "search/write round {round}: {:.3} ms{}",
-            elapsed.as_secs_f64() * 1000.0,
-            if round == 0 { " (warm-up)" } else { "" }
-        );
-    }
 }
 
 #[test]
@@ -2345,80 +2234,6 @@ fn interleaved_requests_keep_provenance_and_the_executing_transport_separate() {
             ]
         );
     });
-}
-
-#[test]
-#[ignore = "manual same-machine audit overhead and persistence benchmark with actual small-file writes"]
-fn service_small_file_operation_pressure_benchmark() {
-    use std::time::Instant;
-    for enabled in [false, true] {
-        for round in 0..4 {
-            let directory = tempfile::tempdir().unwrap();
-            let files = directory.path().join("files");
-            std::fs::create_dir(&files).unwrap();
-            let service =
-                AuditService::with_key_provider(directory.path().join("audit.db"), Keys(23))
-                    .unwrap();
-            let client = service.client();
-            let mut policy = futures::executor::block_on(client.policy()).unwrap();
-            policy.enabled = enabled;
-            futures::executor::block_on(client.set_policy(policy)).unwrap();
-            let context =
-                AuditContext::new(client.clone(), AuditSource::User).session("local", "fixture");
-            let payload = vec![b'x'; 4096];
-            let started = Instant::now();
-            for index in 0..1000 {
-                let path = files.join(format!("small-{index:04}"));
-                let operation = context.operation(
-                    AuditCategory::File,
-                    "file_save",
-                    Some(&path.to_string_lossy()),
-                );
-                let result = std::fs::write(&path, &payload);
-                operation.result(&result);
-                result.unwrap();
-            }
-            let work_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let mut query = AuditQuery {
-                category: Some(AuditCategory::File),
-                limit: 200,
-                ..Default::default()
-            };
-            let mut starts = 0;
-            let mut results = 0;
-            loop {
-                let page = futures::executor::block_on(client.query(query.clone())).unwrap();
-                for record in &page.records {
-                    if let Some(operation) = &record.details.operation {
-                        if operation.action == "file_save" {
-                            match operation.phase {
-                                Some(AuditPhase::Start) => starts += 1,
-                                Some(AuditPhase::Result) => results += 1,
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-                query.before_sequence = page.next_cursor;
-                if query.before_sequence.is_none() {
-                    break;
-                }
-            }
-            let total_ms = started.elapsed().as_secs_f64() * 1000.0;
-            assert_eq!(std::fs::read_dir(&files).unwrap().count(), 1000);
-            for index in 0..1000 {
-                assert_eq!(
-                    std::fs::read(files.join(format!("small-{index:04}"))).unwrap(),
-                    payload
-                );
-            }
-            eprintln!(
-                "SMALL_FILE_AUDIT enabled={enabled} round={round} files=1000 bytes_per_file=4096 attempted=2000 persisted={} starts={starts} results={results} unrecorded={} work_ms={work_ms:.3} total_ms={total_ms:.3}",
-                starts + results,
-                client.health().unrecorded
-            );
-        }
-    }
 }
 
 #[test]

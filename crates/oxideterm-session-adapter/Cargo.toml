@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-session-adapter"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 oxideterm-remote-desktop = { path = "../oxideterm-remote-desktop" }
 oxideterm-connections = { path = "../oxideterm-connections" }

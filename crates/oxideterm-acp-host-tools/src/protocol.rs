@@ -95,7 +95,7 @@ impl AcpHostToolsProtocol {
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": {
                         "name": "OxideTerm Application Tools",
-                        "version": env!("CARGO_PKG_VERSION"),
+                        "version": oxideterm_environment::app_version(),
                     },
                 }),
             )),

@@ -5,9 +5,9 @@ workspace = true
 name = "oxideterm-acp-host-tools"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
+oxideterm-environment = { path = "../oxideterm-environment" }
 agent-client-protocol.workspace = true
 bytes.workspace = true
 http.workspace = true

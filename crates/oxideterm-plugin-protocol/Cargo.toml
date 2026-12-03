@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-plugin-protocol"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 oxideterm-plugin-manifest = { path = "../oxideterm-plugin-manifest" }
 serde.workspace = true

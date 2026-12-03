@@ -409,40 +409,34 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_unique_ids_are_ignored() {
-        let mut filter = TrzszFilter::default();
-        let _ = filter.process_server_output(b"::TRZSZ:TRANSFER:R:1.1.6:9\r\n");
-        assert_eq!(filter.drain_detected_handshakes(false).len(), 1);
-        filter.finish_transfer();
+    fn post_transfer_handshake_deduplicates_unique_ids_without_reusing_tail() {
+        // Duplicate unique IDs after a completed transfer are ignored.
+        let mut dedup = TrzszFilter::default();
+        let _ = dedup.process_server_output(b"::TRZSZ:TRANSFER:R:1.1.6:9\r\n");
+        assert_eq!(dedup.drain_detected_handshakes(false).len(), 1);
+        dedup.finish_transfer();
+        let _ = dedup.process_server_output(b"::TRZSZ:TRANSFER:R:1.1.6:9\r\n");
+        assert!(dedup.drain_detected_handshakes(false).is_empty());
 
-        let _ = filter.process_server_output(b"::TRZSZ:TRANSFER:R:1.1.6:9\r\n");
-        assert!(filter.drain_detected_handshakes(false).is_empty());
-    }
-
-    #[test]
-    fn accepted_magic_tail_is_not_reused_after_transfer_finishes() {
-        let mut filter = TrzszFilter::default();
-        let _ = filter.process_server_output(b"::TRZSZ:TRANSFER:R:1.1.6\r\n");
-        assert_eq!(filter.drain_detected_handshakes(false).len(), 1);
-        filter.finish_transfer();
-
-        let _ = filter.process_server_output(b"\r\n$ ");
+        // Accepted magic tail bytes are cleared so prompt newlines do not re-trigger.
+        let mut tail = TrzszFilter::default();
+        let _ = tail.process_server_output(b"::TRZSZ:TRANSFER:R:1.1.6\r\n");
+        assert_eq!(tail.drain_detected_handshakes(false).len(), 1);
+        tail.finish_transfer();
+        let _ = tail.process_server_output(b"\r\n$ ");
         assert!(
-            filter.drain_detected_handshakes(false).is_empty(),
+            tail.drain_detected_handshakes(false).is_empty(),
             "the previous transfer magic must not reopen the file chooser"
         );
-    }
 
-    #[test]
-    fn non_windows_trailing_zero_unique_ids_are_not_deduplicated() {
-        let mut filter = TrzszFilter::default();
+        // Non-Windows trailing-zero unique IDs are intentionally not deduplicated.
+        let mut zero_id = TrzszFilter::default();
         let magic = b"::TRZSZ:TRANSFER:R:1.1.6:1234567890100\r\n";
-        let _ = filter.process_server_output(magic);
-        assert_eq!(filter.drain_detected_handshakes(false).len(), 1);
-        filter.finish_transfer();
-
-        let _ = filter.process_server_output(magic);
-        assert_eq!(filter.drain_detected_handshakes(false).len(), 1);
+        let _ = zero_id.process_server_output(magic);
+        assert_eq!(zero_id.drain_detected_handshakes(false).len(), 1);
+        zero_id.finish_transfer();
+        let _ = zero_id.process_server_output(magic);
+        assert_eq!(zero_id.drain_detected_handshakes(false).len(), 1);
     }
 
     #[test]

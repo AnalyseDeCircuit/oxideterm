@@ -111,7 +111,7 @@ impl HelpPresentation<'_> {
                     ),
                     self.help_key_value_row(
                         "settings_view.help.version",
-                        env!("CARGO_PKG_VERSION").into(),
+                        oxideterm_environment::app_version().into(),
                         true,
                         cx,
                     ),
@@ -182,7 +182,7 @@ impl HelpPresentation<'_> {
             ))
             .child(self.help_key_value_row(
                 "settings_view.help.version",
-                env!("CARGO_PKG_VERSION").to_string(),
+                oxideterm_environment::app_version().to_string(),
                 true,
                 cx,
             ))

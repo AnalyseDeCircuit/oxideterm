@@ -36,6 +36,7 @@ repository = "https://github.com/AspectUnk/russh-sftp"
 
 [features]
 async-trait = ["dep:async-trait"]
+bench = []
 
 [lib]
 name = "russh_sftp"
@@ -45,11 +46,13 @@ path = "src/lib.rs"
 name = "upload_benchmark"
 path = "benches/upload_benchmark.rs"
 harness = false
+required-features = ["bench"]
 
 [[bench]]
 name = "local_transfer_benchmark"
 path = "benches/local_transfer_benchmark.rs"
 harness = false
+required-features = ["bench"]
 
 [dependencies.async-trait]
 version = "0.1.92"

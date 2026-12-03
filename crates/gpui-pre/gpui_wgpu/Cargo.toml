@@ -32,6 +32,7 @@ zed-version = "0.1.0"
 zed-rev = "d2a4fb6ded7c470be25d1541281da3882495b65b"
 
 [features]
+bench = []
 bench-support = [
     "gpui/bench-support",
     "dep:image",
@@ -52,6 +53,7 @@ doctest = false
 name = "layout_line"
 path = "benches/layout_line.rs"
 harness = false
+required-features = ["bench"]
 
 [dev-dependencies.criterion]
 version = "0.8.2"

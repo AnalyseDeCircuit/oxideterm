@@ -20,7 +20,7 @@ pub(crate) fn host_version_matches(requirement: Option<&str>, host: &Version) ->
 
 /// Rechecked from the manifest on each launch, including after app downgrades.
 pub fn validate_native_plugin_host(manifest: &NativePluginManifest) -> Result<(), String> {
-    let host = Version::parse(env!("CARGO_PKG_VERSION")).expect("valid package version");
+    let host = Version::parse(oxideterm_environment::app_version()).expect("valid package version");
     let requirement = manifest
         .engines
         .as_ref()

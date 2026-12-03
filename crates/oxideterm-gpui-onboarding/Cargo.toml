@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-gpui-onboarding"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 gpui.workspace = true
 oxideterm-gpui-ui = { path = "../oxideterm-gpui-ui" }

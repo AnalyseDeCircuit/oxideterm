@@ -742,37 +742,32 @@ mod lifecycle_tests {
     }
 
     #[gpui::test]
-    fn detached_window_mount_resumes_sampling(cx: &mut TestAppContext) {
+    fn visible_mount_transitions_resume_from_hidden_without_restarting_active_sampling(
+        cx: &mut TestAppContext,
+    ) {
         let surface = test_surface(cx);
 
         surface.update(cx, |surface, cx| {
+            // Returning from Hidden to DetachedWindow resumes visibility sampling.
             configure_ready_surface(surface, cx);
             surface.set_mount(IdeSurfaceMount::Hidden, cx);
             assert!(surface.desktop.agent_sampling_refresh_task.is_none());
 
             surface.set_mount(IdeSurfaceMount::DetachedWindow, cx);
-
             assert_eq!(surface.mount(), IdeSurfaceMount::DetachedWindow);
             assert!(surface.desktop.agent_sampling_refresh_task.is_some());
             assert_eq!(
                 surface.desktop.agent_refresh_origin,
                 Some(AgentStatusRefreshOrigin::VisibilitySampling)
             );
-        });
-    }
 
-    #[gpui::test]
-    fn switching_between_visible_mounts_does_not_restart_sampling(cx: &mut TestAppContext) {
-        let surface = test_surface(cx);
-
-        surface.update(cx, |surface, cx| {
-            configure_ready_surface(surface, cx);
+            // Switching between two visible mounts keeps the running poll generation.
+            surface.set_mount(IdeSurfaceMount::MainWindow, cx);
             surface.cancel_agent_sampling();
             surface.schedule_next_agent_status_poll(cx);
             let poll_generation = surface.desktop.agent_poll_generation;
 
             surface.set_mount(IdeSurfaceMount::DetachedWindow, cx);
-
             assert_eq!(surface.desktop.agent_poll_generation, poll_generation);
             assert!(surface.desktop.agent_poll_task.is_some());
             assert!(surface.desktop.agent_sampling_refresh_task.is_none());
@@ -780,15 +775,16 @@ mod lifecycle_tests {
     }
 
     #[gpui::test]
-    fn hidden_surface_keeps_user_agent_refresh_completion_owned(cx: &mut TestAppContext) {
-        let surface = test_surface(cx);
-
-        surface.update(cx, |surface, cx| {
+    fn hidden_surface_keeps_user_refresh_and_project_lifecycle_without_sampling(
+        cx: &mut TestAppContext,
+    ) {
+        // Explicit user refresh stays entity-owned while hidden without arming samplers.
+        let refresh_surface = test_surface(cx);
+        refresh_surface.update(cx, |surface, cx| {
             configure_ready_surface(surface, cx);
             surface.set_mount(IdeSurfaceMount::Hidden, cx);
 
             surface.refresh_agent_status(AgentStatusRefreshOrigin::UserAction, cx);
-
             assert_eq!(surface.desktop.agent_action, Some(AgentActionKind::Refresh));
             assert_eq!(
                 surface.desktop.agent_refresh_origin,
@@ -797,15 +793,10 @@ mod lifecycle_tests {
             assert!(surface.desktop.agent_poll_task.is_none());
             assert!(surface.desktop.agent_sampling_refresh_task.is_none());
         });
-    }
 
-    #[gpui::test]
-    fn hidden_surface_applies_project_and_disconnect_lifecycle_without_sampling(
-        cx: &mut TestAppContext,
-    ) {
-        let surface = test_surface(cx);
-
-        surface.update(cx, |surface, cx| {
+        // Project open and disconnect transitions apply while hidden without starting samplers.
+        let lifecycle_surface = test_surface(cx);
+        lifecycle_surface.update(cx, |surface, cx| {
             surface.set_mount(IdeSurfaceMount::Hidden, cx);
             surface.apply_project_open(
                 ProjectOpenResult {
@@ -817,14 +808,12 @@ mod lifecycle_tests {
                 },
                 cx,
             );
-
             assert_eq!(surface.load_state, IdeLoadState::Ready);
             assert!(surface.desktop.agent_poll_task.is_none());
             assert!(surface.desktop.agent_sampling_refresh_task.is_none());
             assert!(surface.desktop.agent_watch_task.is_none());
 
             surface.mark_connection_interrupted(cx);
-
             assert_eq!(surface.load_state, IdeLoadState::Disconnected);
             assert_eq!(surface.mount(), IdeSurfaceMount::Hidden);
             assert!(surface.desktop.agent_poll_task.is_none());

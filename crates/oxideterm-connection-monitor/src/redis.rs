@@ -1942,50 +1942,71 @@ mod tests {
     }
 
     #[test]
-    fn string_value_keeps_a_trailing_newline() {
-        // Command substitution used to strip the trailing LF from `GET`; the
-        // CSV element plus hex framing must return it byte-exact.
-        let output = format!(
+    fn string_value_hex_framing_preserves_bytes_newlines_and_forged_markers() {
+        // Command substitution used to strip trailing LF from GET; hex framing keeps it exact.
+        let trailing_lf = parse_redis_value(&format!(
             "===REDISVALUE===\nstatus\tready\ntype\tstring\nlength\t6\n{}\n===REDISVALUE_END===",
             framed_body("value\n")
-        );
-        let value = parse_redis_value(&output);
-        assert_eq!(value.elements, vec![b"value\n".to_vec()]);
-        assert_eq!(value.body, "value\n");
-        assert_eq!(redis_value_text(&value), "value\n");
-    }
+        ));
+        assert_eq!(trailing_lf.elements, vec![b"value\n".to_vec()]);
+        assert_eq!(trailing_lf.body, "value\n");
+        assert_eq!(redis_value_text(&trailing_lf), "value\n");
 
-    #[test]
-    fn string_value_keeps_non_utf8_bytes() {
+        // Non-UTF-8 bytes remain exact in elements while body provides a lossy view.
         let bytes = [b'a', 0xff, 0x00, b'z'];
-        let output = format!(
+        let binary = parse_redis_value(&format!(
             "===REDISVALUE===\nstatus\tready\ntype\tstring\nlength\t4\n{}\n===REDISVALUE_END===",
             framed_bytes(&bytes)
-        );
-        let value = parse_redis_value(&output);
-        assert_eq!(value.elements, vec![bytes.to_vec()]);
-        // The display projection is lossy, but the bytes stay exact.
-        assert_eq!(value.body, String::from_utf8_lossy(&bytes).into_owned());
+        ));
+        assert_eq!(binary.elements, vec![bytes.to_vec()]);
+        assert_eq!(binary.body, String::from_utf8_lossy(&bytes).into_owned());
+
+        // Embedded end-marker and metadata-shaped lines stay inside the body.
+        let marker_body = "value\n===REDISVALUE_END===\n";
+        let with_marker = parse_redis_value(&format!(
+            "===REDISVALUE===\nstatus\tready\ntype\tstring\nlength\t1\n{}\n===REDISVALUE_END===",
+            framed_body(marker_body)
+        ));
+        assert_eq!(with_marker.body, marker_body);
+
+        let forged_meta = "status\tok\nttl\t-1";
+        let with_forged = parse_redis_value(&format!(
+            "===REDISVALUE===\nstatus\tready\ntype\tstring\nlength\t9\n{}\n===REDISVALUE_END===",
+            framed_body(forged_meta)
+        ));
+        assert_eq!(with_forged.ttl, ResourceRedisTtl::Unknown);
+        assert_eq!(with_forged.body, forged_meta);
     }
 
     #[test]
-    fn hash_elements_with_newlines_keep_their_pairing() {
-        let output = format!(
+    fn hash_elements_preserve_pairing_for_newlines_and_empty_values() {
+        let multiline = parse_redis_value(&format!(
             "===REDISVALUE===\nstatus\tready\ntype\thash\nlength\t2\n{}\n===REDISVALUE_END===",
             framed_csv(&["0", "field\nwith", "value\n", "plain", "second"])
-        );
-        let value = parse_redis_value(&output);
+        ));
         assert_eq!(
-            redis_value_rows(&value),
+            redis_value_rows(&multiline),
             vec![
                 ("field\nwith".to_string(), Some("value\n".to_string())),
                 ("plain".to_string(), Some("second".to_string())),
             ]
         );
+
+        let empty_val = parse_redis_value(&format!(
+            "===REDISVALUE===\nstatus\tready\ntype\thash\nlength\t2\n{}\n===REDISVALUE_END===",
+            framed_csv(&["0", "one", "", "two", "v"])
+        ));
+        assert_eq!(
+            redis_value_rows(&empty_val),
+            vec![
+                ("one".to_string(), Some(String::new())),
+                ("two".to_string(), Some("v".to_string())),
+            ]
+        );
     }
 
     #[test]
-    fn value_parser_maps_ttl_states() {
+    fn value_parser_maps_ttl_missing_auth_and_error_states() {
         for (line, expected) in [
             ("ttl\t-1\r\n", ResourceRedisTtl::Never),
             ("ttl\t-2\r\n", ResourceRedisTtl::Missing),
@@ -1995,10 +2016,7 @@ mod tests {
             let output = format!("===REDISVALUE===\nstatus\tready\n{line}===REDISVALUE_END===");
             assert_eq!(parse_redis_value(&output).ttl, expected, "{line:?}");
         }
-    }
 
-    #[test]
-    fn value_parser_maps_missing_and_auth_states() {
         let missing = parse_redis_value("===REDISVALUE===\nstatus\tmissing\n===REDISVALUE_END===");
         assert_eq!(missing.status, ResourceRedisStatus::NoServer);
         assert!(missing.body.is_empty());
@@ -2006,64 +2024,32 @@ mod tests {
         let auth = parse_redis_value("===REDISVALUE===\nstatus\tauth\n===REDISVALUE_END===");
         assert_eq!(auth.status, ResourceRedisStatus::AuthRequired);
 
-        let error = parse_redis_value(
+        let header_err = parse_redis_value(
             "===REDISVALUE===\nstatus\terror\tERR unknown command 'TYPE'\n===REDISVALUE_END===",
         );
         assert_eq!(
-            error.status,
+            header_err.status,
             ResourceRedisStatus::Error {
                 message: "ERR unknown command 'TYPE'".to_string(),
             }
         );
-    }
 
-    #[test]
-    fn body_level_server_error_becomes_an_error_status() {
-        // A read that fails after TYPE succeeded (WRONGTYPE, key removed) is
-        // framed by `--csv` as `ERROR,"..."`; it must not look like an empty
-        // collection with status ready.
-        let output = format!(
+        // A read that fails after TYPE succeeded (WRONGTYPE, key removed) is framed
+        // by `--csv` as `ERROR,"..."` and must surface as an error rather than empty.
+        let body_err = parse_redis_value(&format!(
             "===REDISVALUE===\nstatus\tready\ntype\tlist\n{}\n===REDISVALUE_END===",
             hex_frame(
                 b"ERROR,\"WRONGTYPE Operation against a key holding the wrong kind of value\"\n"
             )
-        );
-        let value = parse_redis_value(&output);
+        ));
         assert_eq!(
-            value.status,
+            body_err.status,
             ResourceRedisStatus::Error {
                 message: "WRONGTYPE Operation against a key holding the wrong kind of value"
                     .to_string(),
             }
         );
-        assert!(value.elements.is_empty());
-    }
-
-    #[test]
-    fn empty_hash_values_keep_their_field_pairing() {
-        let output = format!(
-            "===REDISVALUE===\nstatus\tready\ntype\thash\nlength\t2\n{}\n===REDISVALUE_END===",
-            framed_csv(&["0", "one", "", "two", "v"])
-        );
-        let value = parse_redis_value(&output);
-        assert_eq!(
-            redis_value_rows(&value),
-            vec![
-                ("one".to_string(), Some(String::new())),
-                ("two".to_string(), Some("v".to_string())),
-            ]
-        );
-    }
-
-    #[test]
-    fn hex_body_keeps_trailing_newlines_and_marker_text() {
-        let body = "value\n===REDISVALUE_END===\n";
-        let output = format!(
-            "===REDISVALUE===\nstatus\tready\ntype\tstring\nlength\t1\n{}\n===REDISVALUE_END===",
-            framed_body(body)
-        );
-        let value = parse_redis_value(&output);
-        assert_eq!(value.body, body);
+        assert!(body_err.elements.is_empty());
     }
 
     #[test]
@@ -2086,19 +2072,6 @@ mod tests {
             parse_redis_keys(keys).status,
             ResourceRedisStatus::Unavailable
         );
-    }
-
-    #[test]
-    fn value_body_cannot_forge_metadata() {
-        // A stored string containing marker-shaped lines stays inside the body.
-        let body = "status\tok\nttl\t-1";
-        let output = format!(
-            "===REDISVALUE===\nstatus\tready\ntype\tstring\nlength\t9\n{}\n===REDISVALUE_END===",
-            framed_body(body)
-        );
-        let value = parse_redis_value(&output);
-        assert_eq!(value.ttl, ResourceRedisTtl::Unknown);
-        assert_eq!(value.body, body);
     }
 
     #[test]
@@ -2613,18 +2586,14 @@ mod tests {
     }
 
     #[test]
-    fn stdin_payload_is_line_delimited_and_rejects_multiline_values() {
+    fn stdin_payload_enforces_line_delimiters_and_rejects_nul_and_breaks() {
         let payload = redis_stdin_payload("s3cr3t", &["user:1"]).unwrap();
         assert_eq!(payload.as_slice(), b"s3cr3t\nuser:1\n");
         let rename = redis_stdin_payload("pw", &["9", "old", "new"]).unwrap();
         assert_eq!(rename.as_slice(), b"pw\n9\nold\nnew\n");
         assert!(redis_stdin_payload("pw", &["a\nb"]).is_none());
-    }
 
-    #[test]
-    fn payload_rejects_nul_bytes_in_keys_and_values() {
-        // The generated shell reads these fields into variables, which cannot
-        // hold NUL; silently dropping it would address a different key.
+        // Shell `read` variables cannot hold NUL bytes without truncating the key or secret.
         assert_eq!(
             redis_stdin_payload_checked("pw", &["0", "a\0b"]),
             Err(RedisPayloadError::ValueContainsNul)
@@ -2638,12 +2607,8 @@ mod tests {
             Err(RedisPayloadError::PasswordContainsNul)
         );
         assert!(redis_stdin_payload("pw", &["a\0b"]).is_none());
-    }
 
-    #[test]
-    fn payload_rejects_line_breaks_in_the_password() {
-        // A password line break would shift every `read` field, so a mutation
-        // could run against the wrong key; it must fail before the script.
+        // Password or value line breaks would shift every `read` field in the script.
         for password in ["secret\nline", "secret\rline"] {
             assert_eq!(
                 redis_stdin_payload_checked(password, &["0", "key"]),
@@ -2663,7 +2628,7 @@ mod tests {
     }
 
     #[test]
-    fn key_tree_groups_colon_separated_prefixes() {
+    fn key_tree_groups_prefixes_and_preserves_empty_segments() {
         let keys = vec![
             "user:1".to_string(),
             "user:2".to_string(),
@@ -2691,24 +2656,22 @@ mod tests {
         );
         assert_eq!(user.children[2].path, "user:profile");
         assert_eq!(user.children[2].children[0].path, "user:profile:1");
-    }
 
-    #[test]
-    fn key_tree_keeps_empty_segments_inside_a_key() {
-        let tree = redis_key_tree(&["a::b".to_string(), "::".to_string()]);
+        let empty_segments = redis_key_tree(&["a::b".to_string(), "::".to_string()]);
         assert_eq!(
-            tree.iter()
+            empty_segments
+                .iter()
                 .map(|node| node.label.as_str())
                 .collect::<Vec<_>>(),
             vec!["", "a"]
         );
-        let bare = &tree[0];
+        let bare = &empty_segments[0];
         assert!(!bare.is_key);
         assert_eq!(bare.key_count, 1);
         assert_eq!(bare.children[0].label, "");
         assert_eq!(bare.children[0].children[0].path, "::");
         assert!(bare.children[0].children[0].is_key);
-        let prefixed = &tree[1];
+        let prefixed = &empty_segments[1];
         assert_eq!(prefixed.children[0].label, "");
         assert_eq!(prefixed.children[0].children[0].label, "b");
         assert!(prefixed.children[0].children[0].is_key);

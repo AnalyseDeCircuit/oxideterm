@@ -74,6 +74,3 @@ pub(in crate::workspace) use oxideterm_gpui_settings_view::remote_shell::{
     RemoteShellIntegrationFailure, RemoteShellIntegrationGateOutcome, RemoteShellIntegrationNotice,
     RemoteShellIntegrationRuntimeState,
 };
-
-#[cfg(test)]
-mod ownership_tests;

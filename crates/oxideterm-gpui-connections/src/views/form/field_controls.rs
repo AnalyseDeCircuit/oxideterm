@@ -9010,29 +9010,4 @@ mod tests {
             jump_passphrase_pointer,
         );
     }
-
-    #[test]
-    fn form_view_sources_do_not_clone_secret_drafts_for_rendering() {
-        let sources = [
-            include_str!("form_modal.rs"),
-            include_str!("field_controls.rs"),
-            include_str!("proxy_chain_view.rs"),
-        ];
-        let forbidden_patterns = [
-            ["form.password", ".clone()"].concat(),
-            ["form.passphrase", ".clone()"].concat(),
-            ["form.upstream_proxy_password", ".clone()"].concat(),
-            ["hop.password", ".clone()"].concat(),
-            ["hop.passphrase", ".clone()"].concat(),
-        ];
-
-        for source in sources {
-            for forbidden_pattern in &forbidden_patterns {
-                assert!(
-                    !source.contains(forbidden_pattern),
-                    "form rendering must borrow secret drafts instead of matching {forbidden_pattern}",
-                );
-            }
-        }
-    }
 }

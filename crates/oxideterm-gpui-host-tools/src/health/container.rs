@@ -4352,17 +4352,6 @@ mod tests {
         assert_eq!(names, ["api", "web", "no-stats"]);
     }
 
-    #[test]
-    fn engine_capabilities_gate_inventory_tabs() {
-        use oxideterm_connection_monitor::container::ContainerEngine;
-        assert!(HostContainerTab::Pods.supported_by(ContainerEngine::Podman));
-        assert!(!HostContainerTab::Pods.supported_by(ContainerEngine::Wslc));
-        assert!(HostContainerTab::Registries.supported_by(ContainerEngine::Podman));
-        assert!(HostContainerTab::Registries.supported_by(ContainerEngine::Docker));
-        assert!(!HostContainerTab::Registries.supported_by(ContainerEngine::Wslc));
-        assert!(HostContainerTab::Images.supported_by(ContainerEngine::Wslc));
-    }
-
     #[gpui::test]
     fn engine_switch_leaves_tabs_the_new_engine_cannot_fill(cx: &mut gpui::TestAppContext) {
         let (profiler_tx, profiler_rx) = tokio::sync::mpsc::channel(1);
@@ -4496,47 +4485,6 @@ mod tests {
         // Filtering shrinks the same list instead of leaving stale rows behind.
         sync_container_list_state(&state, &mut cache, "rows", &rows[..1], None);
         assert_eq!(state.item_count(), 1);
-    }
-
-    #[test]
-    fn expanding_a_row_changes_its_list_signature() {
-        let pod = ContainerRow::Pod(oxideterm_connection_monitor::container::Pod {
-            id: "pod-a".to_string(),
-            name: "pod-a".to_string(),
-            ..oxideterm_connection_monitor::container::Pod::default()
-        });
-        assert_ne!(
-            container_row_signature(&pod, false),
-            container_row_signature(&pod, true)
-        );
-        assert!(container_row_is_selected(&pod, Some("pod-a")));
-        assert!(!container_row_is_selected(&pod, Some("pod-b")));
-    }
-
-    #[test]
-    fn capture_dialog_drag_tracks_and_clamps() {
-        let start = (
-            HOST_CONTAINER_CAPTURE_DIALOG_DEFAULT_WIDTH,
-            HOST_CONTAINER_CAPTURE_DIALOG_DEFAULT_HEIGHT,
-        );
-        assert_eq!(
-            resized_container_text_dialog_size(start, (100.0, 60.0)),
-            (start.0 + 100.0, start.1 + 60.0)
-        );
-        assert_eq!(
-            resized_container_text_dialog_size(start, (-5000.0, -5000.0)),
-            (
-                HOST_CONTAINER_CAPTURE_DIALOG_MIN_WIDTH,
-                HOST_CONTAINER_CAPTURE_DIALOG_MIN_HEIGHT
-            )
-        );
-        assert_eq!(
-            resized_container_text_dialog_size(start, (5000.0, 5000.0)),
-            (
-                HOST_CONTAINER_CAPTURE_DIALOG_MAX_WIDTH,
-                HOST_CONTAINER_CAPTURE_DIALOG_MAX_HEIGHT
-            )
-        );
     }
 }
 

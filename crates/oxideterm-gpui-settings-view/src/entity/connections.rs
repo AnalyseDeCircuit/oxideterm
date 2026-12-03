@@ -635,7 +635,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn closing_managed_key_dialog_clears_entity_owned_drafts(cx: &mut TestAppContext) {
+    fn managed_key_file_dialog_picker_completion_cancellation_and_draft_cleanup(
+        cx: &mut TestAppContext,
+    ) {
         let settings = cx.new(SettingsWorkspaceEntity::new);
         settings.update(cx, |settings, cx| {
             settings.open_managed_key_import_file_dialog(cx);
@@ -648,23 +650,6 @@ mod tests {
                 "secret-passphrase",
                 cx,
             ));
-
-            settings.close_managed_key_dialog(std::time::Duration::ZERO, cx);
-
-            assert!(settings.managed_key_dialog.is_none());
-            assert!(settings.managed_key_file_passphrase.is_empty());
-            assert_eq!(settings.settings_entity_focused_input(), None);
-            assert!(settings.managed_key_dialog_exit_task.is_none());
-        });
-    }
-
-    #[gpui::test]
-    fn managed_key_file_picker_completion_and_cancellation_are_entity_owned(
-        cx: &mut TestAppContext,
-    ) {
-        let settings = cx.new(SettingsWorkspaceEntity::new);
-        settings.update(cx, |settings, cx| {
-            settings.open_managed_key_import_file_dialog(cx);
             settings.start_managed_key_file_picker(
                 std::future::ready(Some(("/tmp/id_ed25519".into(), "id_ed25519".into()))),
                 cx,
@@ -679,9 +664,14 @@ mod tests {
             assert_eq!(settings.managed_key_file_name, "id_ed25519");
             assert!(settings.managed_key_file_picker_task.is_none());
 
+            // Closing the dialog cancels any inflight picker task and wipes entity-owned drafts.
             settings.start_managed_key_file_picker(std::future::pending(), cx);
             assert!(settings.managed_key_file_picker_task.is_some());
             settings.close_managed_key_dialog(std::time::Duration::ZERO, cx);
+            assert!(settings.managed_key_dialog.is_none());
+            assert!(settings.managed_key_file_passphrase.is_empty());
+            assert_eq!(settings.settings_entity_focused_input(), None);
+            assert!(settings.managed_key_dialog_exit_task.is_none());
             assert!(settings.managed_key_file_picker_task.is_none());
         });
     }

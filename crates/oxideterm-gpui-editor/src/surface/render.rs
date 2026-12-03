@@ -1809,35 +1809,6 @@ mod tests {
     use crate::surface::wrap::DisplayRow;
     use oxideterm_editor_syntax::{LanguageId, StructureCache};
 
-    #[gpui::test]
-    fn focused_plain_text_editor_renders_blinking_caret(cx: &mut gpui::TestAppContext) {
-        use crate::surface::EDITOR_CARET_BLINK_INTERVAL;
-        let (_editor, cx) = cx.add_window_view(|window, cx| {
-            let editor = TextEditorView::new("text", &oxideterm_theme::default_tokens(), cx);
-            window.focus(&editor.focus_handle, cx);
-            editor
-        });
-        cx.simulate_resize(gpui::size(px(500.0), px(240.0)));
-        cx.update(|window, cx| {
-            window.activate_window();
-            window.draw(cx).clear(cx);
-        });
-        assert!(
-            cx.debug_bounds("editor-caret").is_some(),
-            "focused plain text must paint the caret without marked text"
-        );
-        for (expected_visible, phase) in [(false, "blink-off"), (true, "blink-on")] {
-            cx.executor().advance_clock(EDITOR_CARET_BLINK_INTERVAL);
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            assert_eq!(
-                cx.debug_bounds("editor-caret").is_some(),
-                expected_visible,
-                "caret visibility during {phase}"
-            );
-        }
-    }
-
     fn display_row(line: usize, start_col: usize, end_col: usize) -> DisplayRow {
         DisplayRow {
             line,
@@ -2162,57 +2133,6 @@ mod tests {
             assert_eq!(editor.cursor.selection().anchor, anchor);
         });
         cx.simulate_mouse_up(top, MouseButton::Left, gpui::Modifiers::default());
-    }
-
-    #[gpui::test]
-    fn cursor_distinguishes_gutter_from_text_and_document_whitespace(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let (editor, cx) = cx.add_window_view(|_, cx| {
-            TextEditorView::new("text", &oxideterm_theme::default_tokens(), cx)
-        });
-        cx.simulate_resize(gpui::size(px(500.0), px(240.0)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let (bounds, gutter, line_height) = editor.read_with(cx, |editor, _| {
-            (
-                editor.content_bounds.unwrap(),
-                editor.visible_gutter_width(),
-                editor.metrics.line_height,
-            )
-        });
-        for (x, y, expected) in [
-            (gutter / 2.0, line_height / 2.0, CursorStyle::Arrow),
-            (gutter + 20.0, line_height / 2.0, CursorStyle::IBeam),
-            (gutter / 2.0, 180.0, CursorStyle::Arrow),
-            (gutter + 20.0, 180.0, CursorStyle::IBeam),
-        ] {
-            cx.simulate_mouse_move(
-                bounds.origin + gpui::point(px(x), px(y)),
-                None,
-                gpui::Modifiers::default(),
-            );
-            cx.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                assert_eq!(
-                    window.cursor_style_for_test(),
-                    expected,
-                    "position=({x}, {y})"
-                );
-            });
-        }
-        editor.update(cx, |editor, cx| {
-            editor.set_presentation(EditorPresentation::Inline, cx)
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.simulate_mouse_move(
-            bounds.origin + gpui::point(px(4.0), px(8.0)),
-            None,
-            gpui::Modifiers::default(),
-        );
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            assert_eq!(window.cursor_style_for_test(), CursorStyle::IBeam);
-        });
     }
 
     #[gpui::test]

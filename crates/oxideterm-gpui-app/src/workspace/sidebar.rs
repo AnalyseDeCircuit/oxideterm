@@ -77,49 +77,14 @@ mod sidebar_persistence_tests {
     use super::SidebarSection;
 
     #[test]
-    fn sidebar_sections_roundtrip_persisted_settings_keys() {
-        let sections = [
-            SidebarSection::Sessions,
-            SidebarSection::Connections,
-            SidebarSection::Forwards,
-            SidebarSection::Runtime,
-            SidebarSection::Terminal,
-            SidebarSection::Network,
-            SidebarSection::Extensions,
-            SidebarSection::CloudSync,
-            SidebarSection::Knowledge,
-            SidebarSection::Assistant,
-            SidebarSection::HostTools,
-            SidebarSection::Automation,
-            SidebarSection::Workspace,
-            SidebarSection::Files,
-            SidebarSection::Notifications,
-            SidebarSection::Settings,
-        ];
-
-        for section in sections {
-            assert_eq!(
-                SidebarSection::from_settings_key(section.as_settings_key()),
-                section
-            );
+    fn retired_sidebar_keys_restore_supported_sections() {
+        for (key, expected) in [
+            ("connections", SidebarSection::Sessions),
+            ("saved", SidebarSection::Sessions),
+            ("sftp", SidebarSection::Sessions),
+            ("monitor", SidebarSection::HostTools),
+        ] {
+            assert_eq!(SidebarSection::from_settings_key(key), expected, "{key}");
         }
-    }
-
-    #[test]
-    fn retired_sidebar_keys_restore_active_sessions() {
-        for key in ["connections", "saved", "sftp"] {
-            assert_eq!(
-                SidebarSection::from_settings_key(key),
-                SidebarSection::Sessions
-            );
-        }
-    }
-
-    #[test]
-    fn retired_monitor_key_restores_host_tools() {
-        assert_eq!(
-            SidebarSection::from_settings_key("monitor"),
-            SidebarSection::HostTools
-        );
     }
 }

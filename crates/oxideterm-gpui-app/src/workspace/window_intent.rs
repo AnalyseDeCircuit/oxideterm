@@ -563,27 +563,31 @@ mod tests {
     }
 
     #[gpui::test]
-    fn disconnected_sources_are_cleared_and_waiters_finish(cx: &mut TestAppContext) {
-        let (desktop_sender, desktop_receiver, desktop_notification) = test_source();
-        let (single_sender, single_receiver, single_notification) = test_source();
-        let entity = cx.new(|cx| {
-            WorkspaceWindowIntentEntity::new_with_sources(
-                Some(DesktopPresenceSource::test(
-                    desktop_receiver,
-                    desktop_notification,
-                )),
-                Some(SingleInstanceSource::test(
-                    single_receiver,
-                    single_notification,
-                )),
-                cx,
-            )
-        });
+    fn window_intent_waiters_finish_on_disconnect_and_stop_on_release(cx: &mut TestAppContext) {
+        let new_pair = |cx: &mut TestAppContext| {
+            let (desktop_sender, desktop_receiver, desktop_notification) = test_source();
+            let (single_sender, single_receiver, single_notification) = test_source();
+            let entity = cx.new(|cx| {
+                WorkspaceWindowIntentEntity::new_with_sources(
+                    Some(DesktopPresenceSource::test(
+                        desktop_receiver,
+                        desktop_notification,
+                    )),
+                    Some(SingleInstanceSource::test(
+                        single_receiver,
+                        single_notification,
+                    )),
+                    cx,
+                )
+            });
+            (entity, desktop_sender, single_sender)
+        };
 
+        // Disconnecting both senders clears connected state and lets waiters finish.
+        let (entity, desktop_sender, single_sender) = new_pair(cx);
         drop(desktop_sender);
         drop(single_sender);
         cx.run_until_parked();
-
         cx.read(|cx| {
             let entity = entity.read(cx);
             assert!(!entity.desktop_presence_connected());
@@ -591,25 +595,9 @@ mod tests {
             assert!(entity.desktop_presence_waiter_stop.is_finished());
             assert!(entity.single_instance_waiter_stop.is_finished());
         });
-    }
 
-    #[gpui::test]
-    fn release_stops_both_waiters_while_sources_remain_live(cx: &mut TestAppContext) {
-        let (_desktop_sender, desktop_receiver, desktop_notification) = test_source();
-        let (_single_sender, single_receiver, single_notification) = test_source();
-        let entity = cx.new(|cx| {
-            WorkspaceWindowIntentEntity::new_with_sources(
-                Some(DesktopPresenceSource::test(
-                    desktop_receiver,
-                    desktop_notification,
-                )),
-                Some(SingleInstanceSource::test(
-                    single_receiver,
-                    single_notification,
-                )),
-                cx,
-            )
-        });
+        // Releasing the entity stops both waiters while senders remain live.
+        let (entity, _desktop_sender, _single_sender) = new_pair(cx);
         let (desktop_stop, single_stop) = cx.read(|cx| {
             let entity = entity.read(cx);
             (
@@ -617,10 +605,8 @@ mod tests {
                 entity.single_instance_waiter_stop.clone(),
             )
         });
-
         drop(entity);
         cx.update(|_cx| {});
-
         assert!(desktop_stop.is_stopped());
         assert!(single_stop.is_stopped());
     }

@@ -923,17 +923,11 @@ mod tests {
                 if progress.stage == CloudSyncProgressStage::FetchMetadata
         ));
         assert!(closed);
-    }
 
-    #[gpui::test]
-    fn entity_release_stops_delivery_waiter(cx: &mut TestAppContext) {
-        let entity = test_cloud_sync_entity(cx);
         let wake = entity.read_with(cx, |cloud_sync, _cx| cloud_sync.delivery_wake());
-
         drop(entity);
         cx.update(|_cx| {});
         cx.run_until_parked();
-
         assert!(wake.is_stopped());
     }
 }

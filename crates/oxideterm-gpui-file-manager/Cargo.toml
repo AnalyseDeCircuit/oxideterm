@@ -4,7 +4,7 @@ workspace = true
 [package]
 name = "oxideterm-gpui-file-manager"
 edition.workspace = true
-version.workspace = true
+version = "0.1.0"
 license.workspace = true
 
 [dependencies]

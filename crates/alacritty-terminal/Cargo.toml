@@ -36,6 +36,7 @@ resolver = "2"
 
 [features]
 default = ["serde"]
+bench = []
 serde = [
     "dep:serde",
     "bitflags/serde",
@@ -53,6 +54,7 @@ path = "tests/ref.rs"
 [[bench]]
 name = "history"
 harness = false
+required-features = ["bench"]
 
 [dependencies.base64]
 version = "0.22.0"

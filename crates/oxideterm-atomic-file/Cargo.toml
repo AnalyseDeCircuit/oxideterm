@@ -5,7 +5,6 @@ workspace = true
 name = "oxideterm-atomic-file"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dev-dependencies]
 tempfile = "3.23"

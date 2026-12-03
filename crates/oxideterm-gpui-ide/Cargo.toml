@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-gpui-ide"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 gpui.workspace = true
 oxideterm-i18n = { path = "../oxideterm-i18n" }

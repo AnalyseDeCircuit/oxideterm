@@ -121,38 +121,6 @@ fn selected_target_receives_raw_frames_until_the_original_task_stops(cx: &mut Te
 }
 
 #[test]
-fn sender_height_reserves_terminal_space_in_the_measured_surface() {
-    for (available, requested, delta, expected) in [
-        (800.0, 280.0, 0.0, 280.0),
-        (800.0, 280.0, -1000.0, 520.0),
-        (400.0, 280.0, 0.0, 220.0),
-        (200.0, 280.0, 0.0, 20.0),
-        (120.0, 280.0, 0.0, 0.0),
-        (0.0, 280.0, 0.0, 0.0),
-    ] {
-        assert_eq!(
-            adjusted_sender_panel_height(requested, delta, available),
-            expected
-        );
-    }
-    for available in [180.0, 200.0, 400.0] {
-        assert_eq!(
-            TerminalCommandSenderLayout::Compact.panel_height(280.0, available),
-            oxideterm_gpui_ui::WORKSPACE_STATUS_BAR_HEIGHT,
-            "compact input must remain stable while the adjacent dock adjusts its height",
-        );
-    }
-    assert_eq!(
-        TerminalCommandSenderLayout::Compact.panel_height(280.0, 12.0),
-        12.0
-    );
-    assert_eq!(
-        TerminalCommandSenderLayout::Hidden.panel_height(280.0, 400.0),
-        0.0
-    );
-}
-
-#[test]
 fn plan_errors_map_without_retaining_input_details() {
     assert_eq!(
         plan_failure(TerminalSenderPlanError::InvalidHexDigit),

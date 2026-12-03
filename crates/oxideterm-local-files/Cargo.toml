@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-local-files"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

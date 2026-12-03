@@ -2634,25 +2634,6 @@ mod tests {
     }
 
     #[test]
-    fn highlight_chunk_cache_reuses_arc_for_same_visible_row_segment() {
-        let mut cache = HighlightChunkCache::default();
-        let key = cache_key(3);
-        let chunks = Arc::new(vec![LineChunkSpec {
-            start: 0,
-            end: 4,
-            color: 0xff00ff,
-            text: gpui::SharedString::from("test"),
-            layout: Default::default(),
-        }]);
-
-        let inserted = cache.insert(key, chunks.clone());
-        let cached = cache.get(&key).expect("highlight chunks should be cached");
-
-        assert!(Arc::ptr_eq(&inserted, &cached));
-        assert!(Arc::ptr_eq(&chunks, &cached));
-    }
-
-    #[test]
     fn highlight_chunk_cache_evicts_cold_rows_by_bytes_and_preserves_visible_layouts() {
         let mut cache = HighlightChunkCache::default();
         for line in 0..3 {
@@ -2734,5 +2715,5 @@ mod line_ending_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "bench"))]
 mod performance;

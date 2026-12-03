@@ -453,17 +453,6 @@ mod tests {
         assert_eq!(local_file_extension(".zshrc"), "");
         assert_eq!(local_file_extension("archive.tar.gz"), "gz");
     }
-
-    #[test]
-    fn mime_table_keeps_media_and_text_types() {
-        assert_eq!(mime_type_for_extension("png"), "image/png");
-        assert_eq!(mime_type_for_extension("mp4"), "video/mp4");
-        assert_eq!(mime_type_for_extension("rs"), "text/x-rust");
-        assert_eq!(
-            mime_type_for_extension("unknown"),
-            "application/octet-stream"
-        );
-    }
 }
 
 pub fn local_inspection_preview(

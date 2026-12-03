@@ -1073,14 +1073,13 @@ mod transport_error_tests {
     use super::{SshAlgorithmKind, SshTransportError};
 
     #[test]
-    fn no_common_kex_error_keeps_algorithm_lists_structured() {
-        let error = SshTransportError::from(russh::Error::NoCommonAlgo {
+    fn transport_errors_preserve_algorithm_negotiation_details_and_context() {
+        let kex = SshTransportError::from(russh::Error::NoCommonAlgo {
             kind: russh::AlgorithmKind::Kex,
             ours: vec!["curve25519-sha256".to_string()],
             theirs: vec!["diffie-hellman-group1-sha1".to_string()],
         });
-
-        match error {
+        match kex {
             SshTransportError::AlgorithmNegotiationFailed {
                 kind,
                 client_algorithms,
@@ -1092,48 +1091,36 @@ mod transport_error_tests {
             }
             other => panic!("unexpected error mapping: {other:?}"),
         }
-    }
 
-    #[test]
-    fn no_common_mac_error_keeps_display_actionable() {
-        let error = SshTransportError::from(russh::Error::NoCommonAlgo {
+        let mac = SshTransportError::from(russh::Error::NoCommonAlgo {
             kind: russh::AlgorithmKind::Mac,
             ours: vec!["hmac-sha2-256-etm@openssh.com".to_string()],
             theirs: vec!["umac-64-etm@openssh.com".to_string()],
-        });
+        })
+        .to_string();
+        assert!(mac.contains("no common MAC algorithm"));
+        assert!(mac.contains("hmac-sha2-256-etm@openssh.com"));
+        assert!(mac.contains("umac-64-etm@openssh.com"));
 
-        let message = error.to_string();
-
-        assert!(message.contains("no common MAC algorithm"));
-        assert!(message.contains("hmac-sha2-256-etm@openssh.com"));
-        assert!(message.contains("umac-64-etm@openssh.com"));
-    }
-
-    #[test]
-    fn contextual_prefix_keeps_negotiation_errors_structured() {
-        let error = SshTransportError::from(russh::Error::NoCommonAlgo {
+        // Contextual prefixes keep structured negotiation errors intact and prefix plain failures.
+        let cipher = SshTransportError::from(russh::Error::NoCommonAlgo {
             kind: russh::AlgorithmKind::Cipher,
             ours: vec!["aes256-gcm@openssh.com".to_string()],
             theirs: vec!["aes128-cbc".to_string()],
         })
         .with_context("proxy stream");
-
         assert!(matches!(
-            error,
+            cipher,
             SshTransportError::AlgorithmNegotiationFailed {
                 kind: SshAlgorithmKind::Cipher,
                 ..
             }
         ));
-    }
 
-    #[test]
-    fn contextual_prefix_keeps_plain_connection_errors_actionable() {
-        let error =
+        let plain =
             SshTransportError::ConnectionFailed("unexpected eof".to_string()).with_context("proxy");
-
         assert_eq!(
-            error.to_string(),
+            plain.to_string(),
             "SSH connection failed: proxy: unexpected eof"
         );
     }

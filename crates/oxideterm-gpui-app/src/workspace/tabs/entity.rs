@@ -2496,12 +2496,15 @@ mod tests {
     }
 
     #[gpui::test]
-    fn close_confirmation_reopen_cancels_stale_exit(cx: &mut TestAppContext) {
+    fn close_confirmation_reopen_cancels_stale_exit_and_publishes_once(cx: &mut TestAppContext) {
         let tab_host = cx.new(|_| WorkspaceTabHostEntity::new());
         let stale_confirm = TabCloseConfirm::Other {
             tab_ids: vec![TabId(2), TabId(3)],
         };
         let replacement_confirm = TabCloseConfirm::Single { tab_id: TabId(7) };
+        let batch_confirm = TabCloseConfirm::LocalChildProcessBatch {
+            tab_ids: vec![TabId(4), TabId(5)],
+        };
 
         tab_host.update(cx, |tab_host, cx| {
             tab_host.open_close_confirm(stale_confirm, cx);
@@ -2521,18 +2524,8 @@ mod tests {
                     focused_action: None,
                 })
             );
-        });
-    }
 
-    #[gpui::test]
-    fn close_confirmation_keys_publish_the_payload_at_most_once(cx: &mut TestAppContext) {
-        let tab_host = cx.new(|_| WorkspaceTabHostEntity::new());
-        let confirm = TabCloseConfirm::LocalChildProcessBatch {
-            tab_ids: vec![TabId(4), TabId(5)],
-        };
-
-        tab_host.update(cx, |tab_host, cx| {
-            tab_host.open_close_confirm(confirm.clone(), cx);
+            tab_host.open_close_confirm(batch_confirm.clone(), cx);
             assert_eq!(
                 tab_host.handle_close_confirm_key("escape", false, false, cx),
                 Some(TabCloseConfirmKeyAction::Cancel)
@@ -2542,14 +2535,14 @@ mod tests {
                 (true, None)
             );
 
-            tab_host.open_close_confirm(confirm.clone(), cx);
+            tab_host.open_close_confirm(batch_confirm.clone(), cx);
             assert_eq!(
                 tab_host.handle_close_confirm_key("enter", false, false, cx),
                 Some(TabCloseConfirmKeyAction::Confirm)
             );
             assert_eq!(
                 tab_host.begin_close_confirm_exit(true, Duration::ZERO, cx),
-                (true, Some(confirm))
+                (true, Some(batch_confirm))
             );
             assert_eq!(
                 tab_host.begin_close_confirm_exit(true, Duration::ZERO, cx),

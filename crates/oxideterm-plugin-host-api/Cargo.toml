@@ -5,13 +5,13 @@ workspace = true
 name = "oxideterm-plugin-host-api"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [features]
 default = []
 wasm-runtime = ["dep:oxideterm-plugin-wasm-runtime"]
 
 [dependencies]
+oxideterm-environment = { path = "../oxideterm-environment" }
 base64.workspace = true
 chrono.workspace = true
 oxideterm-ai = { path = "../oxideterm-ai" }

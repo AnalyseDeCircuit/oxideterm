@@ -40,7 +40,7 @@ impl HostApiDescriptor {
     }
 }
 
-const CURRENT_API_VERSION: &str = env!("CARGO_PKG_VERSION");
+const DEFAULT_API_SINCE: &str = "2.0.0";
 
 macro_rules! api {
     ($namespace:literal, $method:literal, $tier:ident, $capability:expr, $summary:literal) => {
@@ -49,7 +49,7 @@ macro_rules! api {
             method: $method,
             access_tier: AccessTier::$tier,
             capability: $capability,
-            since: CURRENT_API_VERSION,
+            since: DEFAULT_API_SINCE,
             summary: $summary,
         }
     };
@@ -1433,7 +1433,20 @@ pub static HOST_API_CATALOG: &[HostApiDescriptor] = &[
 
 /// Returns the catalog in its plugin-facing JSON representation.
 pub fn host_api_catalog_json() -> Value {
-    serde_json::to_value(HOST_API_CATALOG).expect("static host API descriptors must serialize")
+    let version = oxideterm_environment::app_version();
+    Value::Array(
+        HOST_API_CATALOG
+            .iter()
+            .map(|descriptor| {
+                let mut value = serde_json::to_value(descriptor)
+                    .expect("static host API descriptors must serialize");
+                if let Some(map) = value.as_object_mut() {
+                    map.insert("since".to_string(), Value::String(version.to_string()));
+                }
+                value
+            })
+            .collect(),
+    )
 }
 
 /// Returns whether a capability controls at least one supported host API.
@@ -1488,7 +1501,7 @@ mod tests {
 
         assert_eq!(legacy["accessTier"], "mutating");
         assert_eq!(legacy["capability"], NATIVE_PLUGIN_CAPABILITY_LEGACY_INVOKE);
-        assert_eq!(legacy["since"], CURRENT_API_VERSION);
+        assert_eq!(legacy["since"], oxideterm_environment::app_version());
         assert!(
             legacy["summary"]
                 .as_str()

@@ -5,8 +5,7 @@ workspace = true
 name = "oxideterm-gpui-connections"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true

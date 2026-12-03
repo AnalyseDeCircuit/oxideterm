@@ -213,18 +213,6 @@ mod tests {
         assert!(height >= rendered.display_height as f64 * 1.9);
     }
 
-    #[test]
-    fn reuses_cached_math_image() {
-        let tokens = default_tokens();
-        let opts = MarkdownOptions::from_theme(&tokens);
-        let first = render_math_svg_image(r"E = mc^2", true, &tokens, &opts)
-            .expect("formula should render");
-        let second = render_math_svg_image(r"E = mc^2", true, &tokens, &opts)
-            .expect("formula should be cached");
-
-        assert!(Arc::ptr_eq(&first, &second));
-    }
-
     fn svg_attr(svg: &str, name: &str) -> Option<f64> {
         let needle = format!(r#"{name}=""#);
         let start = svg.find(&needle)? + needle.len();

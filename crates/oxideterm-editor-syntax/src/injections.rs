@@ -280,32 +280,6 @@ mod tests {
             Err(SyntaxError::ParseCancelled)
         ));
     }
-
-    #[test]
-    #[ignore = "manual same-environment embedded grammar benchmark"]
-    fn injection_performance() {
-        let (_directory, configured) = fixture();
-        let source = "<script lang=\"ts\">const value: number = 42;</script><template><div>{{ value + 1 }}</div></template><style>.x { color: red; }</style>\n".repeat(1000);
-        for embedded in [false, true] {
-            let mut grammar = configured.clone();
-            if !embedded {
-                grammar.injections.clear();
-            }
-            let grammar = PluginGrammar::new(grammar);
-            let session = SyntaxSession::parse_plugin(&grammar, &source, None).unwrap();
-            std::hint::black_box(session.highlight_spans(&source));
-            let started = std::time::Instant::now();
-            for _ in 0..5 {
-                let session = SyntaxSession::parse_plugin(&grammar, &source, None).unwrap();
-                std::hint::black_box(session.highlight_spans(&source));
-            }
-            eprintln!(
-                "embedded={embedded} bytes={} parse_highlight_ms={:.2}",
-                source.len(),
-                started.elapsed().as_secs_f64() * 1000.0 / 5.0
-            );
-        }
-    }
 }
 
 fn injection_ranges(

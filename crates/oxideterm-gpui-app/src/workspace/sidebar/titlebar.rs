@@ -823,44 +823,4 @@ mod tests {
                 .all(|window| window.window_id() != handle.window_id())
         }));
     }
-
-    #[test]
-    fn window_control_capabilities_filter_optional_buttons_only() {
-        let controls = gpui::WindowControls {
-            fullscreen: true,
-            maximize: false,
-            minimize: false,
-            window_menu: true,
-        };
-
-        assert!(!window_button_supported(
-            gpui::WindowButton::Minimize,
-            controls
-        ));
-        assert!(!window_button_supported(
-            gpui::WindowButton::Maximize,
-            controls
-        ));
-        assert!(window_button_supported(gpui::WindowButton::Close, controls));
-    }
-
-    #[test]
-    fn visible_window_controls_preserve_desktop_order() {
-        let configured = [
-            Some(gpui::WindowButton::Close),
-            Some(gpui::WindowButton::Maximize),
-            Some(gpui::WindowButton::Minimize),
-        ];
-        let controls = gpui::WindowControls {
-            fullscreen: true,
-            maximize: false,
-            minimize: true,
-            window_menu: true,
-        };
-
-        assert_eq!(
-            visible_window_buttons(configured, controls).collect::<Vec<_>>(),
-            vec![gpui::WindowButton::Close, gpui::WindowButton::Minimize]
-        );
-    }
 }

@@ -277,7 +277,7 @@ impl AiAcpMetadataHost for DesktopProvider {
                         } else {
                             match oxideterm_ai::initialize_acp_agent(
                                 launcher,
-                                env!("CARGO_PKG_VERSION").to_string(),
+                                oxideterm_environment::app_version().to_string(),
                                 capability_policy,
                             )
                             .await
@@ -340,7 +340,7 @@ impl AiAcpMetadataHost for DesktopProvider {
                 let config_options = match oxideterm_ai::build_acp_stdio_launcher(launch_config) {
                     Ok(launcher) => oxideterm_ai::discover_acp_session_config_options(
                         launcher,
-                        env!("CARGO_PKG_VERSION").to_string(),
+                        oxideterm_environment::app_version().to_string(),
                         capability_policy,
                         session_cwd,
                     )

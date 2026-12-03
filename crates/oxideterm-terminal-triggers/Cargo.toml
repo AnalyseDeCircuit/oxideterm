@@ -5,7 +5,11 @@ workspace = true
 name = "oxideterm-terminal-triggers"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
+version = "0.1.0"
+
+[features]
+default = []
+bench = []
 
 [dependencies]
 oxideterm-atomic-file = { path = "../oxideterm-atomic-file" }
@@ -22,3 +26,4 @@ tempfile = "3.23"
 [[bench]]
 name = "trigger_stream"
 harness = false
+required-features = ["bench"]

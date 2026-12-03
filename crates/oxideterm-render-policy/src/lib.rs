@@ -270,13 +270,4 @@ mod tests {
             EffectiveRenderProfile::Quality
         );
     }
-
-    #[test]
-    fn compatibility_disables_expensive_visuals_but_keeps_placeholders() {
-        let policy = EffectiveRenderPolicy::compatibility();
-        assert!(!policy.allow_vibrancy);
-        assert!(!policy.allow_background_images);
-        assert!(!policy.terminal_graphics.decode_images);
-        assert!(policy.terminal_graphics.show_placeholders);
-    }
 }

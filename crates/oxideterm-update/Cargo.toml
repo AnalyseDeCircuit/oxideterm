@@ -5,9 +5,9 @@ workspace = true
 name = "oxideterm-update"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
-
+version = "0.1.0"
 [dependencies]
+oxideterm-environment = { path = "../oxideterm-environment" }
 oxideterm-network-proxy = { path = "../oxideterm-network-proxy" }
 base64.workspace = true
 chrono.workspace = true
@@ -28,7 +28,7 @@ uuid.workspace = true
 zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_RestartManager", "Win32_System_Threading"] }
+windows = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3.23"
