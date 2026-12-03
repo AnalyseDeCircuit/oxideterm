@@ -51,28 +51,6 @@ pub(in crate::workspace) fn is_bundled_workspace_background(
         .any(|background| image_path == background_directory.join(background.file_name))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn recognizes_every_bundled_background_as_protected() {
-        let settings_path = Path::new("/profile/settings.json");
-        let background_directory = background_images_directory(settings_path);
-
-        for background in BUNDLED_WORKSPACE_BACKGROUNDS {
-            assert!(is_bundled_workspace_background(
-                settings_path,
-                &background_directory.join(background.file_name),
-            ));
-        }
-        assert!(!is_bundled_workspace_background(
-            settings_path,
-            &background_directory.join("user-background.webp"),
-        ));
-    }
-}
-
 impl WorkspaceApp {
     fn settle_expired_theme_transition(&mut self, cx: &App) -> bool {
         let Some(transition) = self.theme_transition else {

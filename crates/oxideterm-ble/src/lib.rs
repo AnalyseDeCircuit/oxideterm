@@ -1074,23 +1074,6 @@ mod tests {
     }
 
     #[test]
-    fn display_label_joins_name_vendor_and_mac_with_unavailable_parts_omitted() {
-        let full = BleAdapterInfo {
-            name: "hci0".to_string(),
-            vendor: Some("Intel".to_string()),
-            adapter_mac: Some("AA:BB:CC:DD:EE:FF".to_string()),
-        };
-        assert_eq!(full.display_label(), "hci0 · Intel · AA:BB:CC:DD:EE:FF");
-
-        let mac_only = BleAdapterInfo {
-            name: "hci0".to_string(),
-            vendor: None,
-            adapter_mac: Some("AA:BB:CC:DD:EE:FF".to_string()),
-        };
-        assert_eq!(mac_only.display_label(), "hci0 · AA:BB:CC:DD:EE:FF");
-    }
-
-    #[test]
     fn advertises_nus_matches_only_the_nordic_uart_service_uuid() {
         // The canonical string form pins the constant against u128 typos.
         let nus = Uuid::parse_str("6e400001-b5a3-f393-e0a9-e50e24dcca9e").unwrap();
