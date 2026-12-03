@@ -8,6 +8,7 @@ license.workspace = true
 version = "0.1.0"
 [features]
 default = []
+bench = []
 shell-syntax = ["dep:oxideterm-editor-syntax"]
 
 [dependencies]
@@ -23,3 +24,4 @@ criterion.workspace = true
 [[bench]]
 name = "semantic_classifier"
 harness = false
+required-features = ["bench"]

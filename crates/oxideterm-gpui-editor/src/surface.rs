@@ -2734,5 +2734,5 @@ mod line_ending_tests {
     }
 }
 
-#[cfg(all(test, feature = "perf-bench"))]
+#[cfg(all(test, feature = "bench"))]
 mod performance;

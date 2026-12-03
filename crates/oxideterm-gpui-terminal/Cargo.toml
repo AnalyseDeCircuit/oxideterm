@@ -66,3 +66,4 @@ required-features = ["bench"]
 [[bench]]
 name = "image_cache"
 harness = false
+required-features = ["bench"]

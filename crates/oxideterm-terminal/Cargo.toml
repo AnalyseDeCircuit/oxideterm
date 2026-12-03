@@ -6,6 +6,11 @@ name = "oxideterm-terminal"
 edition.workspace = true
 license.workspace = true
 version = "0.1.0"
+
+[features]
+default = []
+bench = []
+
 [dependencies]
 oxideterm-environment = { path = "../oxideterm-environment" }
 oxideterm-audit = { path = "../oxideterm-audit" }
@@ -60,11 +65,14 @@ foldhash = "0.2"
 [[bench]]
 name = "terminal_pipeline"
 harness = false
+required-features = ["bench"]
 
 [[bench]]
 name = "privilege_prompt_stream"
 harness = false
+required-features = ["bench"]
 
 [[bench]]
 name = "history_search"
 harness = false
+required-features = ["bench"]
