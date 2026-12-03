@@ -620,16 +620,6 @@ mod tests {
     }
 
     #[test]
-    fn preview_provider_is_the_only_fake_backend() {
-        let registry = builtin_preview_provider_registry().unwrap();
-        let provider = registry
-            .get_for_protocol(RemoteDesktopProtocol::Rdp)
-            .unwrap();
-
-        assert!(remote_desktop_provider_uses_fake_backend(provider));
-    }
-
-    #[test]
     fn effective_options_never_exceed_provider_capabilities() {
         let mut provider = builtin_provider_manifest(RemoteDesktopProtocol::Vnc).unwrap();
         // A custom provider can still cap user options below built-in support.

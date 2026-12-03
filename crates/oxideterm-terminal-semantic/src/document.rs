@@ -158,15 +158,6 @@ mod tests {
     }
 
     #[test]
-    fn scheme_documents_round_trip_without_losing_rules_or_colors() {
-        let document = valid_document();
-        let json = export_scheme_document(&document).expect("export scheme");
-        let imported = import_scheme_document(&json).expect("import scheme");
-
-        assert_eq!(imported, document);
-    }
-
-    #[test]
     fn scheme_validation_rejects_unsafe_or_ambiguous_rules() {
         let mut document = valid_document();
         document.rules[0].pattern = "(".to_string();

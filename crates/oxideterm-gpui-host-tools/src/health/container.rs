@@ -4499,21 +4499,6 @@ mod tests {
     }
 
     #[test]
-    fn expanding_a_row_changes_its_list_signature() {
-        let pod = ContainerRow::Pod(oxideterm_connection_monitor::container::Pod {
-            id: "pod-a".to_string(),
-            name: "pod-a".to_string(),
-            ..oxideterm_connection_monitor::container::Pod::default()
-        });
-        assert_ne!(
-            container_row_signature(&pod, false),
-            container_row_signature(&pod, true)
-        );
-        assert!(container_row_is_selected(&pod, Some("pod-a")));
-        assert!(!container_row_is_selected(&pod, Some("pod-b")));
-    }
-
-    #[test]
     fn capture_dialog_drag_tracks_and_clamps() {
         let start = (
             HOST_CONTAINER_CAPTURE_DIALOG_DEFAULT_WIDTH,

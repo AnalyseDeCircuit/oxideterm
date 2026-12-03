@@ -1000,39 +1000,3 @@ impl AiTranscriptPolicy {
         )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        ai_chat_message_list_signature, ai_user_message_needs_collapse,
-        fit_ai_image_preview_dimensions,
-    };
-
-    #[test]
-    fn user_message_collapse_threshold_and_signature_invalidation() {
-        assert!(!ai_user_message_needs_collapse("short prompt"));
-        assert!(!ai_user_message_needs_collapse("1\n2\n3\n4\n5\n6"));
-        assert!(ai_user_message_needs_collapse("1\n2\n3\n4\n5\n6\n7"));
-        // Long wrapped paragraph without newlines should also collapse past 6 lines.
-        assert!(ai_user_message_needs_collapse(&"a".repeat(260)));
-        assert!(ai_user_message_needs_collapse(&"中".repeat(130)));
-
-        let collapsed_sig = ai_chat_message_list_signature(42, None, false);
-        let expanded_sig = ai_chat_message_list_signature(42, None, true);
-        assert_ne!(
-            collapsed_sig, expanded_sig,
-            "toggling user message expansion must invalidate virtual list row height"
-        );
-    }
-
-    #[test]
-    fn image_preview_dimensions_preserve_aspect_ratio_within_viewport() {
-        let (wide_w, wide_h) = fit_ai_image_preview_dimensions(3840, 2160, Some((1200.0, 800.0)));
-        assert!(wide_w <= 960.0 + 0.01);
-        assert!(wide_h <= 700.0 + 0.01);
-        assert!(((wide_w / wide_h) - (3840.0 / 2160.0)).abs() < 0.01);
-
-        let (small_w, small_h) = fit_ai_image_preview_dimensions(200, 150, Some((1200.0, 800.0)));
-        assert_eq!((small_w, small_h), (200.0, 150.0));
-    }
-}

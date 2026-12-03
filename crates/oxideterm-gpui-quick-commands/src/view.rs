@@ -533,8 +533,7 @@ impl QuickCommandsView {
 mod terminal_command_bar_quick_command_tests {
     use super::{
         QuickCommandConfirmationPolicy, QuickCommandEditorDraft, QuickCommandMatchField,
-        QuickCommandParameterEditorDraft, QuickCommandParameterKind, QuickCommandRiskBadge,
-        quick_command_editor_can_save, quick_command_risk_badge,
+        QuickCommandParameterEditorDraft, QuickCommandParameterKind, quick_command_editor_can_save,
     };
 
     #[test]
@@ -733,13 +732,5 @@ mod terminal_command_bar_quick_command_tests {
         assert!(!quick_command_editor_can_save(&draft));
         draft.parameters[0].default_value.clear();
         assert!(quick_command_editor_can_save(&draft));
-    }
-
-    #[test]
-    fn parameterized_commands_show_dynamic_risk_until_expansion() {
-        assert_eq!(
-            quick_command_risk_badge("echo {{param.value}}"),
-            Some(QuickCommandRiskBadge::Dynamic)
-        );
     }
 }

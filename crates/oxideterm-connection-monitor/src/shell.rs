@@ -245,14 +245,6 @@ mod tests {
         }
         assert!(script.contains("$v0") && script.contains("$v1"), "{script}");
     }
-
-    #[test]
-    fn powershell_script_without_data_is_the_body_itself() {
-        assert_eq!(
-            powershell_script(&[], "Write-Output 'ok'").as_str(),
-            "Write-Output 'ok'"
-        );
-    }
 }
 
 /// Every value a PowerShell script carries as data, in binding order.

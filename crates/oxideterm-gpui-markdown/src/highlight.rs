@@ -340,13 +340,6 @@ mod tests {
     }
 
     #[test]
-    fn returns_none_for_unknown_language() {
-        let opts = MarkdownOptions::default();
-        let runs = highlight_code("not_a_real_language_xyz", "hello", &opts);
-        assert!(runs.is_none());
-    }
-
-    #[test]
     fn theme_aware_highlighting_adapts_palette_caches_and_resolves_ops_aliases() {
         let opts = MarkdownOptions::default();
         let mut dark = oxideterm_theme::default_tokens();

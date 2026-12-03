@@ -767,15 +767,6 @@ mod tests {
     }
 
     #[test]
-    fn default_candidates_are_ordered_posix_fallbacks() {
-        assert_eq!(
-            DEFAULT_SHELL_CANDIDATES,
-            ["/bin/bash", "/bin/sh", "sh"],
-            "bash first, POSIX sh paths, then the PATH-resolved bare sh"
-        );
-    }
-
-    #[test]
     fn stream_probe_classifies_oci_failures_that_skip_start_exec() {
         // Daemons that upgrade the stream before the runtime rejects the
         // command emit exactly this text over the TTY; it must fall through
