@@ -197,7 +197,6 @@ fn browser_section(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | TerminalLoggingSession
                 | TerminalTransferInBand
                 | TerminalTransferXmodem
-                | GeneralWindowBehavior
                 | GeneralExternalConnectionUris
                 | ConnectionsKnownHosts
                 | NetworkSharedProxy

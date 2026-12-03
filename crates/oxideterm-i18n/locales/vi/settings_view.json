@@ -304,6 +304,8 @@
       "app_lock_detached_description": "Cửa sổ này đã bị khóa. Hãy mở khóa OxideTerm từ cửa sổ chính.",
       "minimize_to_tray_on_close": "Thu nhỏ xuống khay hệ thống khi đóng cửa sổ",
       "minimize_to_tray_on_close_hint": "Giữ OxideTerm chạy trong khay hệ thống khi nhấn nút đóng cửa sổ.",
+      "wrap_tab_switching": "Chuyển tab theo vòng lặp",
+      "wrap_tab_switching_hint": "Khi tắt, việc chuyển tab sẽ dừng ở tab đầu tiên và tab cuối cùng.",
       "keep_running_on_close": "Tiếp tục chạy OxideTerm sau khi đóng cửa sổ",
       "keep_running_on_close_hint": "Sau khi đóng cửa sổ, OxideTerm sẽ tiếp tục chạy trong nền."
     },

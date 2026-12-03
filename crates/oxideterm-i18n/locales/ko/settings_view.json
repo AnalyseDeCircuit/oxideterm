@@ -304,6 +304,8 @@
       "app_lock_detached_description": "이 창은 잠겨 있습니다. 기본 창에서 OxideTerm의 잠금을 해제하세요.",
       "minimize_to_tray_on_close": "창을 닫을 때 트레이로 최소화",
       "minimize_to_tray_on_close_hint": "닫기 버튼을 누르면 OxideTerm을 시스템 트레이에서 계속 실행합니다.",
+      "wrap_tab_switching": "탭 순환 전환",
+      "wrap_tab_switching_hint": "끄면 첫 번째 탭과 마지막 탭에서 더 이상 전환되지 않습니다.",
       "keep_running_on_close": "창을 닫은 후에도 OxideTerm 계속 실행",
       "keep_running_on_close_hint": "창을 닫아도 OxideTerm은 백그라운드에서 계속 실행됩니다."
     },

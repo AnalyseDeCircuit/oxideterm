@@ -741,9 +741,14 @@ mod misc_tests {
             .as_object_mut()
             .unwrap()
             .remove("showWindowTitlebar");
+        sparse["general"]
+            .as_object_mut()
+            .unwrap()
+            .remove("wrapTabSwitching");
 
         let defaulted: PersistedSettings = serde_json::from_value(sparse).unwrap();
         assert!(!defaulted.onboarding_disclaimer_accepted);
+        assert!(defaulted.general.wrap_tab_switching);
         assert!(defaulted.appearance.show_window_titlebar);
         assert_eq!(defaulted.appearance.window_opacity, DEFAULT_WINDOW_OPACITY);
         assert!(defaulted.ssh_config.auto_load_hosts);

@@ -304,6 +304,8 @@
       "app_lock_detached_description": "Esta ventana está bloqueada. Desbloquea OxideTerm desde la ventana principal.",
       "minimize_to_tray_on_close": "Minimizar a la bandeja al cerrar la ventana",
       "minimize_to_tray_on_close_hint": "Mantiene OxideTerm en ejecución en la bandeja del sistema al pulsar el botón de cerrar.",
+      "wrap_tab_switching": "Cambiar de pestaña en bucle",
+      "wrap_tab_switching_hint": "Cuando está desactivado, el cambio se detiene en la primera y la última pestaña.",
       "keep_running_on_close": "Mantener OxideTerm en ejecución tras cerrar la ventana",
       "keep_running_on_close_hint": "Al cerrar la ventana, OxideTerm seguirá ejecutándose en segundo plano."
     },

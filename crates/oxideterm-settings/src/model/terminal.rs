@@ -7,6 +7,9 @@ pub struct GeneralSettings {
         default = "default_minimize_to_tray_on_close"
     )]
     pub minimize_to_tray_on_close: bool,
+    // Next/Previous Tab keeps the released wrap-around unless the user stops at the strip edges.
+    #[serde(rename = "wrapTabSwitching", default = "default_wrap_tab_switching")]
+    pub wrap_tab_switching: bool,
     #[serde(
         rename = "externalConnectionUrisEnabled",
         default = "default_external_connection_uris_enabled"
@@ -24,6 +27,7 @@ impl Default for GeneralSettings {
             language: Language::ZhCn,
             update_channel: UpdateChannel::default(),
             minimize_to_tray_on_close: default_minimize_to_tray_on_close(),
+            wrap_tab_switching: default_wrap_tab_switching(),
             external_connection_uris_enabled: default_external_connection_uris_enabled(),
             update_proxy: UpdateProxySettings::default(),
             extra: ExtraFields::new(),
@@ -32,6 +36,10 @@ impl Default for GeneralSettings {
 }
 
 fn default_minimize_to_tray_on_close() -> bool {
+    true
+}
+
+fn default_wrap_tab_switching() -> bool {
     true
 }
 

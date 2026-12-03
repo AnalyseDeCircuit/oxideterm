@@ -16,6 +16,7 @@ impl SettingsControls<'_> {
     pub(crate) fn general_preference_section(
         &self,
         section: SettingsSectionId,
+        show_close_to_background: bool,
         cx: &App,
     ) -> AnyElement {
         let settings = self.settings;
@@ -44,17 +45,28 @@ impl SettingsControls<'_> {
                 )],
             ),
             SettingsSectionId::GeneralWindowBehavior => {
-                let (label_key, hint_key) = close_to_background_label_keys();
-                self.settings_card(
-                    "settings_view.general.window_behavior",
-                    "settings_view.general.window_behavior_hint",
-                    vec![self.bool_row(
+                let mut rows = Vec::new();
+                if show_close_to_background {
+                    let (label_key, hint_key) = close_to_background_label_keys();
+                    rows.push(self.bool_row(
                         label_key,
                         hint_key,
                         settings.general.minimize_to_tray_on_close,
                         |settings, enabled| settings.general.minimize_to_tray_on_close = enabled,
                         cx,
-                    )],
+                    ));
+                }
+                rows.push(self.bool_row(
+                    "settings_view.general.wrap_tab_switching",
+                    "settings_view.general.wrap_tab_switching_hint",
+                    settings.general.wrap_tab_switching,
+                    |settings, enabled| settings.general.wrap_tab_switching = enabled,
+                    cx,
+                ));
+                self.settings_card(
+                    "settings_view.general.window_behavior",
+                    "settings_view.general.window_behavior_hint",
+                    self.separated_settings_rows(rows),
                 )
             }
             _ => div().into_any_element(),

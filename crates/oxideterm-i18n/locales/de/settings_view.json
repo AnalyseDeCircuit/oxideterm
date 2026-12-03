@@ -304,6 +304,8 @@
       "app_lock_detached_description": "Dieses Fenster ist gesperrt. Entsperre OxideTerm im Hauptfenster.",
       "minimize_to_tray_on_close": "Beim Schließen in den Infobereich minimieren",
       "minimize_to_tray_on_close_hint": "OxideTerm im Infobereich weiter ausführen, wenn die Schließen-Schaltfläche gedrückt wird.",
+      "wrap_tab_switching": "Zyklisch zwischen Tabs wechseln",
+      "wrap_tab_switching_hint": "Wenn deaktiviert, stoppt das Umschalten beim ersten und letzten Tab.",
       "keep_running_on_close": "OxideTerm nach dem Schließen des Fensters weiter ausführen",
       "keep_running_on_close_hint": "Nach dem Schließen des Fensters wird OxideTerm im Hintergrund weiter ausgeführt."
     },

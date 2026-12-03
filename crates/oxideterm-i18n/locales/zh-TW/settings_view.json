@@ -304,6 +304,8 @@
       "app_lock_detached_description": "此視窗已鎖定，請從主視窗解鎖 OxideTerm。",
       "minimize_to_tray_on_close": "關閉視窗時最小化到系統匣",
       "minimize_to_tray_on_close_hint": "按下視窗關閉按鈕時，讓 OxideTerm 繼續在系統匣中執行。",
+      "wrap_tab_switching": "循環切換分頁",
+      "wrap_tab_switching_hint": "關閉後，切換到第一個或最後一個分頁時不再循環。",
       "keep_running_on_close": "關閉視窗後繼續執行 OxideTerm",
       "keep_running_on_close_hint": "關閉視窗後，OxideTerm 將繼續在背景執行。"
     },

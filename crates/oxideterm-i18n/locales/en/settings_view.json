@@ -304,6 +304,8 @@
       "app_lock_detached_description": "This window is locked. Unlock OxideTerm from the main window.",
       "minimize_to_tray_on_close": "Minimize to tray when closing the window",
       "minimize_to_tray_on_close_hint": "Keep OxideTerm running in the system tray when the window close button is pressed.",
+      "wrap_tab_switching": "Wrap Around When Switching Tabs",
+      "wrap_tab_switching_hint": "When off, Next Tab and Previous Tab stop at the first and last tab.",
       "keep_running_on_close": "Keep OxideTerm running after closing the window",
       "keep_running_on_close_hint": "Closing the window keeps OxideTerm running in the background."
     },
