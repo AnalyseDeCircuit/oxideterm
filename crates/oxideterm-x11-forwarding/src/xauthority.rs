@@ -310,8 +310,9 @@ mod tests {
             b"MIT-MAGIC-COOKIE-1",
             &[0xbb; 16],
         );
+        let entries = parse_xauthority_file(&exact_vs_wild).unwrap();
         let selected = select_xauthority_entry(
-            &parse_xauthority_file(&exact_vs_wild).unwrap(),
+            &entries,
             &X11Display::parse("192.168.1.12:10").unwrap(),
             &X11AuthorityMatchContext::new(),
         )
@@ -328,8 +329,9 @@ mod tests {
             b"MIT-MAGIC-COOKIE-1",
             &[0xbb; 16],
         );
+        let entries = parse_xauthority_file(&local).unwrap();
         let selected = select_xauthority_entry(
-            &parse_xauthority_file(&local).unwrap(),
+            &entries,
             &X11Display::parse(":0").unwrap(),
             &X11AuthorityMatchContext::new().with_local_hostname("workstation"),
         )
@@ -347,8 +349,9 @@ mod tests {
             b"MIT-MAGIC-COOKIE-1",
             &[0xcc; 16],
         );
+        let entries = parse_xauthority_file(&ipv6).unwrap();
         let selected = select_xauthority_entry(
-            &parse_xauthority_file(&ipv6).unwrap(),
+            &entries,
             &X11Display::parse("xserver.local:4").unwrap(),
             &X11AuthorityMatchContext::new().with_resolved_address(IpAddr::V6(Ipv6Addr::LOCALHOST)),
         )
@@ -365,8 +368,9 @@ mod tests {
             b"MIT-MAGIC-COOKIE-1",
             &[0xdd; 16],
         );
+        let entries = parse_xauthority_file(&loopback).unwrap();
         let selected = select_xauthority_entry(
-            &parse_xauthority_file(&loopback).unwrap(),
+            &entries,
             &X11Display::parse("localhost:0").unwrap(),
             &X11AuthorityMatchContext::new(),
         )
