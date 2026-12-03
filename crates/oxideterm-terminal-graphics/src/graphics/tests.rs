@@ -16,44 +16,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "manual memory/performance measurement"]
-    fn image_retention_benchmark() {
-        let mut png = Vec::new();
-        image::write_buffer_with_format(
-            &mut std::io::Cursor::new(&mut png),
-            &vec![127; 1024 * 1024 * 4],
-            1024,
-            1024,
-            image::ExtendedColorType::Rgba8,
-            image::ImageFormat::Png,
-        )
-        .unwrap();
-        let encoded = BASE64.encode(png);
-        for sample in 0..6 {
-            let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
-            let mut pixels = Vec::new();
-            let start = std::time::Instant::now();
-            for id in 1..=100 {
-                let command = format!("\x1b_Ga=t,f=100,i={id};{encoded}\x1b\\");
-                for event in ingress.advance(command.as_bytes(), cursor()).events {
-                    if let TerminalGraphicsEvent::ImageReady(image) = event {
-                        pixels.push(Arc::downgrade(&image.rgba));
-                    }
-                }
-            }
-            let elapsed = start.elapsed().as_micros();
-            let retained: usize = pixels
-                .iter()
-                .filter_map(std::sync::Weak::upgrade)
-                .map(|pixels| pixels.len())
-                .sum();
-            if sample > 0 {
-                println!("images,{sample},{elapsed},{retained}");
-            }
-        }
-    }
-
-    #[test]
     fn default_cache_retains_large_pngs_but_small_explicit_cache_rejects_them() {
         let mut png = Vec::new();
         image::write_buffer_with_format(

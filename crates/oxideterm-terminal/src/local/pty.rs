@@ -1353,57 +1353,6 @@ mod incremental_snapshot_tests {
     }
 
     #[test]
-    #[ignore = "manual search performance baseline"]
-    fn search_large_buffer_benchmark() {
-        let size = TerminalSize {
-            cols: 80,
-            rows: 24,
-            cell_width: 0,
-            cell_height: 0,
-        };
-        let (listener, _events) = local_event_channel();
-        let term = Arc::new(FairMutex::new(Term::new(
-            Config::default(),
-            &size,
-            listener,
-        )));
-        let output = (0..10_000)
-            .map(|line| {
-                format!(
-                    "{}{}",
-                    if line == 500 || line == 9500 {
-                        "ERROR"
-                    } else {
-                        "TRACE"
-                    },
-                    "x".repeat(74)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\r\n");
-        Processor::<StdSyncHandler>::new().advance(&mut *term.lock(), output.as_bytes());
-        let source = TerminalSearchSource::new(term, size.cols);
-        let started = std::time::Instant::now();
-        for _ in 0..5 {
-            let hits = source.search_matches_with_options(
-                "ERROR",
-                crate::TerminalSearchOptions {
-                    regex: true,
-                    ..Default::default()
-                },
-                &|| false,
-            );
-            assert_eq!(
-                hits.iter()
-                    .map(|hit| (hit.line, hit.start_col, hit.end_col))
-                    .collect::<Vec<_>>(),
-                vec![(-9476, 0, 5), (-476, 0, 5)]
-            );
-        }
-        eprintln!("five searches: {:?}", started.elapsed());
-    }
-
-    #[test]
     fn search_source_honors_cancellation_and_finds_completed_work() {
         let size = TerminalSize {
             cols: 16,

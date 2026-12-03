@@ -8,6 +8,8 @@ license.workspace = true
 version = "0.1.0"
 [features]
 default = []
+# Opt-in gate for manual memory/throughput benchmark tests in surface/performance.rs.
+perf-bench = []
 
 [dependencies]
 gpui.workspace = true

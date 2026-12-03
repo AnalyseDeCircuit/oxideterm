@@ -721,56 +721,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "manual repeated-paste storage retention benchmark"]
-    fn repeated_paste_memory() {
-        let mut buffer = TextBuffer::new("original");
-        let pasted = "x".repeat(256 * 1024);
-        for _ in 0..64 {
-            buffer
-                .replace_selection(Selection::caret(BufferOffset(8)), pasted.clone())
-                .unwrap();
-            buffer.undo().unwrap();
-        }
-        assert_eq!(buffer.text(), "original");
-        eprintln!(
-            "EDITOR_RETENTION text_bytes={} added_bytes={} undo_entries={} redo_entries={}",
-            buffer.len(),
-            buffer
-                .storage
-                .add
-                .iter()
-                .map(|chunk| chunk.text().len())
-                .sum::<usize>(),
-            buffer.undo_stack.len(),
-            buffer.redo_stack.len()
-        );
-        buffer.redo().unwrap();
-        assert_eq!(buffer.text(), format!("original{pasted}"));
-    }
-
-    #[test]
-    #[ignore = "manual original storage retention benchmark"]
-    fn deleted_original_memory() {
-        let source = format!("left{}right", "中".repeat(4 * 1024 * 1024));
-        let mut buffer = TextBuffer::new(source);
-        let before = buffer.storage.original.len();
-        buffer
-            .replace_selection(
-                Selection::new(BufferOffset(4), BufferOffset(before - 5)),
-                "",
-            )
-            .unwrap();
-        assert_eq!(buffer.text(), "leftright");
-        let retained = buffer.storage.original.len();
-        buffer.undo().unwrap();
-        assert_eq!(buffer.len(), before);
-        assert!(buffer.with_text(|text| text[4..before - 5].chars().all(|ch| ch == '中')));
-        buffer.redo().unwrap();
-        assert_eq!(buffer.text(), "leftright");
-        eprintln!("ORIGINAL_MEMORY before={before} retained={retained}");
-    }
-
-    #[test]
     fn deleted_original_ranges_release_storage_without_losing_undo_or_snapshots() {
         let source: Arc<str> = format!("left{}right", "中".repeat(1024)).into();
         let mut buffer = TextBuffer::new(source.clone());
@@ -804,39 +754,6 @@ mod tests {
         assert_eq!(buffer.storage.original.len(), 0);
         buffer.undo().unwrap();
         assert_eq!(buffer.text(), "left!right");
-    }
-
-    #[test]
-    #[ignore = "manual million-line editing benchmark"]
-    fn million_line_edit_performance() {
-        for (name, offset, end, replacement) in [
-            ("prefix", 0, 0, "z"),
-            ("tail", 3999996, 3999996, "z"),
-            ("same_width", 2000000, 2000001, "z"),
-        ] {
-            for run in 0..6 {
-                let mut buffer = TextBuffer::new("row\n".repeat(1_000_000));
-                let started = std::time::Instant::now();
-                buffer
-                    .replace_selection(
-                        Selection::new(BufferOffset(offset), BufferOffset(end)),
-                        replacement,
-                    )
-                    .unwrap();
-                let edit_ms = started.elapsed().as_secs_f64() * 1000.0;
-                assert_eq!(buffer.line_count(), 1_000_001);
-                assert_eq!(
-                    buffer
-                        .slice(TextRange::new(
-                            BufferOffset(offset),
-                            BufferOffset(offset + 1)
-                        ))
-                        .unwrap(),
-                    "z"
-                );
-                eprintln!("LINE_EDIT workload={name} run={run} edit_ms={edit_ms:.3}");
-            }
-        }
     }
 
     #[test]

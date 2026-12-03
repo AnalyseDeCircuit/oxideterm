@@ -1011,51 +1011,6 @@ mod tests {
     }
 
     #[gpui::test]
-    #[ignore = "manual paint-cost baseline; excludes GPU rasterization"]
-    fn generated_effect_paint_cost(cx: &mut gpui::TestAppContext) {
-        let cx = cx.add_empty_window();
-        for kind in [
-            GeneratedEffectKind::Mineral,
-            GeneratedEffectKind::Fog,
-            GeneratedEffectKind::Tide,
-            GeneratedEffectKind::TideParticles,
-            GeneratedEffectKind::Meteor,
-            GeneratedEffectKind::Particles,
-            GeneratedEffectKind::Caustics,
-        ] {
-            let mut samples = Vec::new();
-            for step in 0..140 {
-                let start = Instant::now();
-                cx.draw(
-                    point(px(0.0), px(0.0)),
-                    size(px(1280.0), px(720.0)),
-                    |_, _| {
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, cx| {
-                                let surface =
-                                    cx.new(|cx| EffectSurface::new(preferences(kind), window, cx));
-                                surface.update(cx, |surface, cx| {
-                                    surface.paint(bounds, window, cx.background_executor().now())
-                                });
-                            },
-                        )
-                        .size_full()
-                    },
-                );
-                if step >= 20 {
-                    samples.push(start.elapsed().as_micros());
-                }
-            }
-            samples.sort_unstable();
-            eprintln!(
-                "effect={kind:?} median_us={} p95_us={}",
-                samples[60], samples[114]
-            );
-        }
-    }
-
-    #[gpui::test]
     fn generated_effects_pause_on_deactivation_and_reduced_motion(cx: &mut gpui::TestAppContext) {
         for kind in [
             GeneratedEffectKind::Mineral,

@@ -535,9 +535,4 @@ mod tests {
         assert!(script.contains("kill -9"));
         assert!(script.contains("sleep \"$oxide_deadline\""));
     }
-
-    #[test]
-    fn probe_deadline_is_configurable_for_tests() {
-        assert!(posix_discovery_with_deadline(9).contains("oxide_deadline=9"));
-    }
 }

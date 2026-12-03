@@ -974,42 +974,6 @@ mod tests {
     }
 
     #[gpui::test]
-    #[ignore = "manual headless sidebar layout benchmark"]
-    fn sidebar_layout_benchmark(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| SidebarLayoutBench {
-            expanded: false,
-            motion: SidebarMotion::new(0.0),
-        });
-        cx.simulate_resize(size(px(1200.0), px(800.0)));
-        let mut samples = Vec::new();
-        for cycle in 0..40 {
-            view.update(cx, |view, cx| {
-                view.expanded = cycle % 2 == 0;
-                view.motion
-                    .retarget(if view.expanded { 280.0 } else { 0.0 });
-                cx.notify();
-            });
-            for _ in 0..14 {
-                cx.executor().advance_clock(Duration::from_millis(16));
-                let started = std::time::Instant::now();
-                cx.update(|window, cx| {
-                    window.draw(cx).clear(cx);
-                });
-                if cycle >= 10 {
-                    samples.push(started.elapsed().as_nanos());
-                }
-            }
-        }
-        samples.sort_unstable();
-        println!(
-            "sidebar-layout frames={} median_ns={} p95_ns={}",
-            samples.len(),
-            samples[samples.len() / 2],
-            samples[samples.len() * 95 / 100]
-        );
-    }
-
-    #[gpui::test]
     fn collapsed_horizontal_reveal_keeps_content_at_expanded_width(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| {
             let mut tokens = oxideterm_theme::default_tokens();

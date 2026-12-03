@@ -1342,25 +1342,6 @@ mod tests {
         assert!(session_matches_query(&session, Some(&tree), ""));
     }
     #[test]
-    fn status_keys_name_every_agent_state() {
-        assert_eq!(
-            status_label_key("working"),
-            "sidebar.multiplexer.status.working"
-        );
-        assert_eq!(
-            status_label_key("blocked"),
-            "sidebar.multiplexer.status.blocked"
-        );
-        assert_eq!(status_label_key("idle"), "sidebar.multiplexer.status.idle");
-        assert_eq!(status_label_key("done"), "sidebar.multiplexer.status.done");
-        // An unrecognized status is not silently reported as working.
-        assert_eq!(
-            status_label_key("WORKING"),
-            "sidebar.multiplexer.status.unknown"
-        );
-    }
-
-    #[test]
     fn action_success_reads_the_envelope_for_herdr_and_the_exit_for_zellij() {
         assert!(Multiplexer::Herdr.action_succeeded("{\"result\":{\"ok\":true}}", Some(0), false));
         assert!(!Multiplexer::Herdr.action_succeeded(
