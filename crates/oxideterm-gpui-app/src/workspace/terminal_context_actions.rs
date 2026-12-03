@@ -142,12 +142,13 @@ impl WorkspaceApp {
         if reuse_connection_id.is_some() && pane.read(cx).lifecycle().is_running() {
             return false;
         }
+        let post_connect_command = self.ssh_node_post_connect_command(node_id);
         let result = self
             .ssh_terminal_session_config(
                 node_id,
                 session_id,
                 reuse_connection_id,
-                None,
+                post_connect_command,
                 !initial_discovery_channel,
                 cx,
             )

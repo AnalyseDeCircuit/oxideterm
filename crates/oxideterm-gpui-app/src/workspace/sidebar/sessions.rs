@@ -45,7 +45,7 @@ fn active_connection_count(rows: &[ActiveSessionSidebarRow]) -> usize {
         .sum()
 }
 
-fn sidebar_terminal_post_connect_command(
+fn resolve_ssh_node_post_connect_command(
     saved_connection: Option<&oxideterm_connections::SavedConnection>,
     node_router: &NodeRouter,
     node_id: &NodeId,
@@ -55,7 +55,7 @@ fn sidebar_terminal_post_connect_command(
         return connection.post_connect_command().map(ToOwned::to_owned);
     }
     // Temporary nodes have no saved profile. Read their zeroizing config only
-    // for the explicit open action and move the command into the terminal request.
+    // for an explicit terminal open or reconnect and move the command into the request.
     node_router
         .node_runtime_snapshot(node_id)
         .and_then(|mut snapshot| snapshot.config.post_connect_command.take())
@@ -1362,6 +1362,18 @@ impl WorkspaceApp {
         self.queue_ssh_terminal_tab_for_sidebar_node_with_sftp(node_id, false, window, cx)
     }
 
+    pub(in crate::workspace) fn ssh_node_post_connect_command(
+        &self,
+        node_id: &NodeId,
+    ) -> Option<String> {
+        let saved_connection = self
+            .ssh_nodes
+            .get(node_id)
+            .and_then(|node| node.saved_connection_id.as_deref())
+            .and_then(|id| self.connection_store.get(id));
+        resolve_ssh_node_post_connect_command(saved_connection, &self.node_router, node_id)
+    }
+
     /// Ctrl-clicking "New Terminal" forces the same SFTP-alongside-terminal
     /// behavior as opening a connection with the per-connection option.
     pub(in crate::workspace) fn queue_ssh_terminal_tab_for_sidebar_node_with_sftp(
@@ -1380,13 +1392,7 @@ impl WorkspaceApp {
             .ssh_nodes
             .get(&node_id)
             .and_then(|node| node.saved_connection_id.clone());
-        let post_connect_command = sidebar_terminal_post_connect_command(
-            saved_connection_id
-                .as_deref()
-                .and_then(|id| self.connection_store.get(id)),
-            &self.node_router,
-            &node_id,
-        );
+        let post_connect_command = self.ssh_node_post_connect_command(&node_id);
         if self.node_is_ready_for_terminal(&node_id) {
             if !self.allow_discovery_channel_request(&node_id, window, cx) {
                 return Ok(());
@@ -4222,12 +4228,12 @@ mod terminal_open_tests {
         for command in [Some("cd /srv/updated"), None] {
             saved.post_connect_command = command.map(str::to_owned);
             assert_eq!(
-                sidebar_terminal_post_connect_command(Some(&saved), &router, &node_id).as_deref(),
+                resolve_ssh_node_post_connect_command(Some(&saved), &router, &node_id).as_deref(),
                 command,
             );
         }
         assert_eq!(
-            sidebar_terminal_post_connect_command(None, &router, &node_id).as_deref(),
+            resolve_ssh_node_post_connect_command(None, &router, &node_id).as_deref(),
             Some("cd /srv/original"),
         );
     }
