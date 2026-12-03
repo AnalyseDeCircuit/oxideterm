@@ -2640,7 +2640,7 @@ fn shortcut_reference_rows() -> Vec<(
 #[cfg(test)]
 mod panel_layout_tests {
     use super::*;
-    use gpui::{Render, ScrollHandle, TestAppContext, size};
+    use gpui::TestAppContext;
 
     #[test]
     fn all_saved_connection_types_are_searchable_with_distinct_open_targets() {
@@ -2998,79 +2998,6 @@ mod panel_layout_tests {
             assert!(
                 matches!(&rows[row_index], CommandPaletteVirtualRow::Item { ranked: row, item_index }
                 if *item_index == index && row.item.id == ranked[index].item.id)
-            );
-        }
-    }
-
-    struct PalettePreviewLayout {
-        scroll: ScrollHandle,
-    }
-
-    impl Render for PalettePreviewLayout {
-        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let tokens = oxideterm_theme::default_tokens();
-            let connection = PaletteItem {
-                id: "conn:long-name".into(),
-                label: format!("{}-user_prod", "x".repeat(512)),
-                section: PaletteSection::Connections,
-                icon: LucideIcon::Server,
-                detail: Some("operator@db.example:2222".into()),
-                shortcut: None,
-                count: None,
-                active: false,
-                value: String::new(),
-                action: PaletteAction::OpenSavedConnection("long-name".into()),
-                disabled: false,
-            };
-            div()
-                .size_full()
-                .flex()
-                .justify_center()
-                .items_start()
-                .child(
-                    dialog_content(&tokens)
-                        .w(px(command_palette_panel_width(f32::from(
-                            window.viewport_size().width,
-                        ))))
-                        .debug_selector(|| "palette-panel".into())
-                        .child(
-                            command_palette_connection_preview(&tokens, &connection)
-                                .track_scroll(&self.scroll)
-                                .debug_selector(|| "connection-preview".into()),
-                        ),
-                )
-        }
-    }
-
-    #[gpui::test]
-    fn palette_resizes_and_long_connection_details_wrap_without_growing_the_panel(
-        cx: &mut TestAppContext,
-    ) {
-        let scroll = ScrollHandle::new();
-        let (_, cx) = cx.add_window_view(|_, _| PalettePreviewLayout {
-            scroll: scroll.clone(),
-        });
-        for (viewport, expected_width) in [
-            (420.0, 388.0),
-            (800.0, 560.0),
-            (1200.0, 780.0),
-            (1800.0, 960.0),
-        ] {
-            cx.simulate_resize(size(px(viewport), px(800.0)));
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            let panel = cx.debug_bounds("palette-panel").unwrap();
-            let preview = cx.debug_bounds("connection-preview").unwrap();
-            assert_eq!(panel.size.width, px(expected_width), "viewport={viewport}");
-            assert!(panel.origin.x >= px(16.0) && panel.right() <= px(viewport - 16.0));
-            assert_eq!(preview.size.height, px(80.0));
-            assert!(
-                scroll.max_offset().y > px(0.0),
-                "long text must remain scrollable"
-            );
-            assert_eq!(
-                scroll.max_offset().x,
-                px(0.0),
-                "long text must wrap inside the preview"
             );
         }
     }

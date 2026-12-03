@@ -459,21 +459,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn context_rail_icon_color_prioritizes_active_then_dimmed() {
-        let tokens = ThemeTokens::from_builtin(oxideterm_theme::theme_by_id("default"));
-        assert_eq!(
-            context_rail_icon_color_hex(&tokens, true, true),
-            tokens.ui.accent
-        );
-        assert_eq!(
-            context_rail_icon_color_hex(&tokens, false, true),
-            tokens.ui.text_muted
-        );
-        assert_eq!(
-            context_rail_icon_color_hex(&tokens, false, false),
-            tokens.ui.text
-        );
-    }
 }

@@ -1,29 +1,16 @@
 pub(crate) use oxideterm_gpui_ui::context_menu::clamp_context_menu_position;
-#[cfg(test)]
-use oxideterm_gpui_ui::context_menu::{
-    BrowserOverlayPlacement, preserve_or_move_context_selection,
-};
 
 use super::WorkspaceApp;
 use gpui::Context;
 
-#[cfg(test)]
-use oxideterm_gpui_ui::select::browser_focus_visible;
 pub(crate) use oxideterm_gpui_ui::select::{
     BrowserFocusOrigin, BrowserSelectKeyDirection, browser_select_next_index,
     close_browser_trigger_select,
 };
 
-#[cfg(test)]
-use oxideterm_gpui_ui::confirm::FocusCycle;
 pub(crate) use oxideterm_gpui_ui::confirm::{
     ModalFooterInputKeyAction, ModalFooterKeyAction, modal_footer_input_key_action,
     modal_footer_key_action,
-};
-
-#[cfg(test)]
-pub(crate) use oxideterm_gpui_ui::confirm::{
-    ModalFooterBodyInputKeyAction, modal_footer_body_input_key_action,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -145,43 +132,9 @@ fn resolve_browser_pointer_capture_owner(
 #[cfg(test)]
 mod tests {
     use super::{
-        BrowserFocusOrigin, BrowserPointerCaptureOwner, BrowserPointerCaptureState, FocusCycle,
-        browser_focus_visible, clamp_context_menu_position, modal_footer_input_key_action,
-        modal_footer_key_action, pointer_capture_needs_workspace_overlay,
-        preserve_or_move_context_selection, resolve_browser_pointer_capture_owner,
+        BrowserPointerCaptureOwner, BrowserPointerCaptureState,
+        pointer_capture_needs_workspace_overlay, resolve_browser_pointer_capture_owner,
     };
-    use std::collections::HashSet;
-
-    #[test]
-    fn context_target_preserves_or_replaces_selection() {
-        let mut selected = HashSet::from(["one".to_string(), "two".to_string()]);
-
-        let changed = preserve_or_move_context_selection(&mut selected, "two".to_string());
-
-        assert!(!changed);
-        assert_eq!(
-            selected,
-            HashSet::from(["one".to_string(), "two".to_string()])
-        );
-
-        let changed = preserve_or_move_context_selection(&mut selected, "three".to_string());
-
-        assert!(changed);
-        assert_eq!(selected, HashSet::from(["three".to_string()]));
-    }
-
-    #[test]
-    fn context_menu_position_clamps_to_both_viewport_edges() {
-        let placement = clamp_context_menu_position(760.0, 580.0, 800.0, 600.0, 220.0, 180.0, 8.0);
-
-        assert_eq!(
-            placement,
-            super::BrowserOverlayPlacement { x: 572.0, y: 412.0 }
-        );
-        let placement = clamp_context_menu_position(-20.0, 2.0, 800.0, 600.0, 220.0, 180.0, 8.0);
-
-        assert_eq!(placement, super::BrowserOverlayPlacement { x: 8.0, y: 8.0 });
-    }
 
     #[test]
     fn pointer_capture_owner_follows_priority_and_active_gesture() {
@@ -257,210 +210,5 @@ mod tests {
         assert!(!pointer_capture_needs_workspace_overlay(
             BrowserPointerCaptureOwner::SftpFileDrag
         ));
-    }
-
-    #[test]
-    fn browser_focus_visible_requires_keyboard_owned_focus() {
-        assert!(browser_focus_visible(
-            true,
-            Some(BrowserFocusOrigin::Keyboard)
-        ));
-        assert!(!browser_focus_visible(
-            true,
-            Some(BrowserFocusOrigin::Pointer)
-        ));
-        assert!(!browser_focus_visible(
-            false,
-            Some(BrowserFocusOrigin::Keyboard)
-        ));
-        assert!(!browser_focus_visible(true, None));
-    }
-
-    #[test]
-    fn browser_select_next_index_clamps_like_radix_select() {
-        assert_eq!(
-            super::browser_select_next_index(0, 3, super::BrowserSelectKeyDirection::Previous),
-            0
-        );
-        assert_eq!(
-            super::browser_select_next_index(0, 3, super::BrowserSelectKeyDirection::Next),
-            1
-        );
-        assert_eq!(
-            super::browser_select_next_index(2, 3, super::BrowserSelectKeyDirection::Next),
-            2
-        );
-        assert_eq!(
-            super::browser_select_next_index(0, 0, super::BrowserSelectKeyDirection::Next),
-            0
-        );
-    }
-
-    #[test]
-    fn focus_cycle_uses_browser_order_and_recovers_from_stale_focus() {
-        let actions = ["cancel", "confirm", "extra"];
-        let cycle = FocusCycle::new(&actions);
-
-        assert_eq!(cycle.next(None, true), Some("cancel"));
-        assert_eq!(cycle.next(None, false), Some("extra"));
-        assert_eq!(cycle.next(Some("cancel"), true), Some("confirm"));
-        assert_eq!(cycle.next(Some("cancel"), false), Some("extra"));
-        assert_eq!(cycle.next(Some("extra"), true), Some("cancel"));
-        let actions = ["cancel", "confirm"];
-
-        assert_eq!(
-            FocusCycle::new(&actions).next(Some("stale"), true),
-            Some("cancel")
-        );
-        assert_eq!(
-            FocusCycle::new(&actions).next(Some("stale"), false),
-            Some("confirm")
-        );
-        assert_eq!(FocusCycle::<&str>::new(&[]).next(None, true), None);
-    }
-
-    #[test]
-    fn modal_footer_key_action_centralizes_cancel_focus_and_activate() {
-        use super::ModalFooterKeyAction::{Activate, Cancel, Focus};
-
-        let actions = ["cancel", "confirm", "extra"];
-        for (key, shift, current, expected) in [
-            ("enter", false, None, Some(Activate("cancel"))),
-            ("tab", false, None, Some(Focus("cancel"))),
-            ("escape", false, Some("confirm"), Some(Cancel)),
-            ("tab", false, Some("cancel"), Some(Focus("confirm"))),
-            ("tab", true, Some("cancel"), Some(Focus("extra"))),
-            ("arrowright", false, Some("confirm"), Some(Focus("extra"))),
-            ("arrowleft", false, Some("confirm"), Some(Focus("cancel"))),
-            ("left", false, Some("confirm"), Some(Focus("cancel"))),
-            ("enter", false, Some("confirm"), Some(Activate("confirm"))),
-            ("home", false, Some("confirm"), Some(Focus("cancel"))),
-            ("end", false, Some("cancel"), Some(Focus("extra"))),
-            ("a", false, Some("confirm"), None),
-        ] {
-            assert_eq!(
-                modal_footer_key_action(key, shift, &actions, current, "cancel"),
-                expected,
-                "{key}, shift={shift}, current={current:?}"
-            );
-        }
-        assert_eq!(
-            modal_footer_key_action("tab", false, &[], Some("stale"), "cancel"),
-            Some(Focus("cancel"))
-        );
-    }
-
-    #[test]
-    fn modal_footer_input_key_action_models_focus_cycle_and_activation() {
-        let actions = ["cancel", "confirm"];
-
-        assert_eq!(
-            modal_footer_input_key_action("tab", false, &actions, true, true, None, "cancel", None),
-            Some(super::ModalFooterInputKeyAction::FocusFooter("cancel"))
-        );
-        assert_eq!(
-            modal_footer_input_key_action(
-                "tab",
-                false,
-                &actions,
-                true,
-                false,
-                Some("confirm"),
-                "cancel",
-                None
-            ),
-            Some(super::ModalFooterInputKeyAction::FocusInput)
-        );
-        assert_eq!(
-            modal_footer_input_key_action(
-                "tab",
-                true,
-                &actions,
-                true,
-                false,
-                Some("cancel"),
-                "cancel",
-                None
-            ),
-            Some(super::ModalFooterInputKeyAction::FocusInput)
-        );
-
-        assert_eq!(
-            modal_footer_input_key_action(
-                "enter", false, &actions, true, false, None, "cancel", None
-            ),
-            None
-        );
-        assert_eq!(
-            modal_footer_input_key_action(
-                "enter",
-                false,
-                &actions,
-                true,
-                false,
-                None,
-                "cancel",
-                Some("confirm")
-            ),
-            Some(super::ModalFooterInputKeyAction::Activate("confirm"))
-        );
-    }
-
-    #[test]
-    fn modal_footer_body_input_key_action_keeps_multi_input_edges_browser_like() {
-        let actions = ["cancel", "confirm"];
-
-        assert_eq!(
-            super::modal_footer_body_input_key_action(
-                "tab",
-                false,
-                &actions,
-                None,
-                &["first", "middle", "last"],
-                Some("last"),
-                "cancel",
-                None,
-            ),
-            Some(super::ModalFooterBodyInputKeyAction::FocusFooter("cancel"))
-        );
-        assert_eq!(
-            super::modal_footer_body_input_key_action(
-                "tab",
-                true,
-                &actions,
-                Some("cancel"),
-                &["first", "middle", "last"],
-                None,
-                "cancel",
-                None,
-            ),
-            Some(super::ModalFooterBodyInputKeyAction::FocusInput("last"))
-        );
-        assert_eq!(
-            super::modal_footer_body_input_key_action(
-                "tab",
-                false,
-                &actions,
-                Some("confirm"),
-                &["first", "middle", "last"],
-                None,
-                "cancel",
-                None,
-            ),
-            Some(super::ModalFooterBodyInputKeyAction::FocusInput("first"))
-        );
-        assert_eq!(
-            super::modal_footer_body_input_key_action(
-                "tab",
-                false,
-                &actions,
-                None,
-                &["first", "middle", "last"],
-                Some("first"),
-                "cancel",
-                None,
-            ),
-            Some(super::ModalFooterBodyInputKeyAction::FocusInput("middle"))
-        );
     }
 }

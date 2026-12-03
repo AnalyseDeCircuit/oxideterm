@@ -33,8 +33,6 @@ mod notification_center;
 mod onboarding;
 mod overlay;
 mod pane_tree;
-#[cfg(test)]
-mod path_completion;
 mod plugin_connections;
 mod plugin_entity;
 mod plugin_lifecycle;

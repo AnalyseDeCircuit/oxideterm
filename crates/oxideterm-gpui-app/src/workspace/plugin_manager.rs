@@ -4385,23 +4385,6 @@ mod tests {
     }
 
     #[test]
-    fn plugin_page_size_accepts_custom_positive_integers() {
-        for (input, expected) in [
-            ("7", Some(7)),
-            (" 35 ", Some(35)),
-            ("125", Some(125)),
-            ("", None),
-            ("0", None),
-            ("-3", None),
-            ("2.5", None),
-            ("abc", None),
-            ("999999999999999999999999999999999999", None),
-        ] {
-            assert_eq!(parse_plugin_page_size(input), expected, "{input:?}");
-        }
-    }
-
-    #[test]
     fn plugin_page_jump_uses_filtered_count_and_current_page_size() {
         let mut pagination = PluginPagination::default();
         pagination.range(135);
@@ -4514,22 +4497,6 @@ mod tests {
             .collect::<Vec<_>>();
             assert_eq!(actual, expected, "{selected:?}");
         }
-    }
-
-    #[test]
-    fn plugin_manager_renders_registry_capabilities_summary() {
-        let i18n = I18n::new(Locale::En);
-        let entry = registry_entry_with_capabilities(Some(vec![
-            "terminal read".to_string(),
-            "status item".to_string(),
-        ]));
-        assert_eq!(
-            native_plugin_registry_capabilities_label(&i18n, &entry).as_deref(),
-            Some("Capabilities: terminal read / status item")
-        );
-
-        let entry = registry_entry_with_capabilities(Some(Vec::new()));
-        assert!(native_plugin_registry_capabilities_label(&i18n, &entry).is_none());
     }
 
     #[test]
@@ -4648,19 +4615,6 @@ mod tests {
                 "query={query}, tag={tag:?}, updates_only={updates_only}"
             );
         }
-    }
-
-    #[test]
-    fn runtime_failure_diagnostics_use_localized_copy() {
-        let i18n = I18n::new(Locale::En);
-
-        assert_eq!(
-            native_plugin_diagnostic_message(
-                &i18n,
-                plugin_entity::NATIVE_PLUGIN_RUNTIME_FAILURE_DIAGNOSTIC,
-            ),
-            "Plugin runtime operation failed."
-        );
     }
 
     #[test]

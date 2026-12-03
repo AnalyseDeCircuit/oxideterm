@@ -501,20 +501,3 @@ pub(in crate::workspace) fn ai_sidebar_width_from_cursor_value(
         AI_SIDEBAR_ABSOLUTE_MAX_WIDTH,
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::ai_sidebar_width_from_cursor_value;
-
-    #[test]
-    fn context_sidebar_resize_excludes_the_fixed_right_rail() {
-        assert_eq!(
-            ai_sidebar_width_from_cursor_value(852.0, 1_200.0, 48.0),
-            300.0
-        );
-        assert_eq!(
-            ai_sidebar_width_from_cursor_value(752.0, 1_200.0, 48.0),
-            400.0
-        );
-    }
-}

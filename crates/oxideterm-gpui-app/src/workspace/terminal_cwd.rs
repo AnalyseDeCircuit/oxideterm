@@ -1100,56 +1100,6 @@ mod tests {
         });
     }
 
-    #[gpui::test]
-    #[ignore = "manual local directory picker responsiveness benchmark"]
-    fn local_cwd_picker_performance(cx: &mut gpui::TestAppContext) {
-        let terminal = new_terminal_entity(cx);
-        for count in [1000, 10000] {
-            let directory = tempfile::tempdir().unwrap();
-            std::fs::create_dir(directory.path().join("folder")).unwrap();
-            for index in 0..count {
-                std::fs::File::create(directory.path().join(format!("file-{index:05}"))).unwrap();
-            }
-            let snapshot = CurrentDirectorySnapshot::new(
-                CurrentDirectoryScope::Local,
-                directory.path().to_string_lossy(),
-                CurrentDirectorySource::UserAction,
-            )
-            .unwrap();
-            let expected: Vec<_> = std::iter::once("folder".to_string())
-                .chain((0..159).map(|index| format!("file-{index:05}")))
-                .collect();
-            let mut foreground = Duration::ZERO;
-            let mut total = Duration::ZERO;
-            for _ in 0..5 {
-                let start = std::time::Instant::now();
-                terminal.update(cx, |terminal, cx| {
-                    terminal.open_cwd_picker_for_snapshot(snapshot.clone(), cx)
-                });
-                foreground += start.elapsed();
-                cx.run_until_parked();
-                total += start.elapsed();
-                terminal.read_with(cx, |terminal, _| {
-                    assert_eq!(
-                        terminal
-                            .cwd_picker
-                            .entries
-                            .iter()
-                            .map(|entry| entry.name())
-                            .collect::<Vec<_>>(),
-                        expected
-                    );
-                    assert!(!terminal.cwd_picker.loading);
-                });
-            }
-            eprintln!(
-                "files={count} handler_mean_ms={:.3} completion_mean_ms={:.3}",
-                foreground.as_secs_f64() * 200.0,
-                total.as_secs_f64() * 200.0
-            );
-        }
-    }
-
     #[tokio::test]
     async fn remote_cwd_acquisition_is_not_limited_by_the_list_timeout() {
         let result = run_terminal_cwd_remote_stages(

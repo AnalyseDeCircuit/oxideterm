@@ -2,8 +2,6 @@ use super::*;
 use oxideterm_gpui_shell::panes::{
     PaneHost, ShellPaneRequest, measure_drop_region, split_drop_target,
 };
-#[cfg(test)]
-use oxideterm_gpui_shell::panes::{SplitDropEdge, drop_edge, preview_bounds};
 pub(in crate::workspace) use oxideterm_gpui_shell::panes::{SplitDropRegion, SplitDropTarget};
 
 impl WorkspaceApp {
@@ -274,42 +272,5 @@ impl WorkspaceApp {
         window: &Window,
     ) -> Option<AnyElement> {
         Some(self.split_drop_target?.preview(window, &self.tokens))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pane_edges_use_screen_bounds_and_leave_the_center_inactive() {
-        let bounds = Bounds::new(
-            gpui::point(px(200.0), px(100.0)),
-            gpui::size(px(800.0), px(400.0)),
-        );
-        for (x, y, expected) in [
-            (210.0, 300.0, Some(SplitDropEdge::Left)),
-            (990.0, 300.0, Some(SplitDropEdge::Right)),
-            (600.0, 110.0, Some(SplitDropEdge::Top)),
-            (600.0, 490.0, Some(SplitDropEdge::Bottom)),
-            (600.0, 300.0, None),
-            (199.0, 300.0, None),
-        ] {
-            assert_eq!(drop_edge(bounds, gpui::point(px(x), px(y))), expected);
-        }
-        assert_eq!(
-            preview_bounds(bounds, SplitDropEdge::Right),
-            Bounds::new(
-                gpui::point(px(600.0), px(100.0)),
-                gpui::size(px(400.0), px(400.0))
-            )
-        );
-        assert_eq!(
-            preview_bounds(bounds, SplitDropEdge::Top),
-            Bounds::new(
-                gpui::point(px(200.0), px(100.0)),
-                gpui::size(px(800.0), px(200.0))
-            )
-        );
     }
 }

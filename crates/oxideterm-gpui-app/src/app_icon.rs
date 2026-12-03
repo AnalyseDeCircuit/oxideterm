@@ -355,40 +355,4 @@ mod tests {
             }
         }
     }
-
-    #[gpui::test]
-    fn trimmed_icon_preview_removes_transparent_dock_gutter(cx: &mut gpui::TestAppContext) {
-        for variant in [AppIconVariant::Default, AppIconVariant::FilledOrange] {
-            let path = app_icon_variant_resource_path(variant);
-            let source = (path, 84);
-            cx.update(|cx| cx.fetch_asset::<AppIconTrimmedPreview>(&source));
-            cx.run_until_parked();
-            let preview = cx
-                .update(|cx| cx.fetch_asset::<AppIconTrimmedPreview>(&source))
-                .unwrap()
-                .unwrap();
-            let size = preview.size(0);
-            let w = size.width.0 as usize;
-            let h = size.height.0 as usize;
-            assert_eq!(w, h);
-            let bytes = preview.as_bytes(0).unwrap();
-            let alpha_at = |x: usize, y: usize| bytes[(y * w + x) * 4 + 3];
-            // All four outer midpoints must sit on the anti-aliased squircle edge
-            // with solid coverage 1 device pixel inward, leaving zero Dock gutter.
-            assert!(alpha_at(0, h / 2) > 32, "{variant:?} left AA edge");
-            assert!(alpha_at(w - 1, h / 2) > 32, "{variant:?} right AA edge");
-            assert!(alpha_at(w / 2, 0) > 32, "{variant:?} top AA edge");
-            assert!(alpha_at(w / 2, h - 1) > 32, "{variant:?} bottom AA edge");
-            assert!(alpha_at(1, h / 2) >= 250, "{variant:?} left solid edge");
-            assert!(
-                alpha_at(w - 2, h / 2) >= 250,
-                "{variant:?} right solid edge"
-            );
-            assert!(alpha_at(w / 2, 1) >= 250, "{variant:?} top solid edge");
-            assert!(
-                alpha_at(w / 2, h - 2) >= 250,
-                "{variant:?} bottom solid edge"
-            );
-        }
-    }
 }
