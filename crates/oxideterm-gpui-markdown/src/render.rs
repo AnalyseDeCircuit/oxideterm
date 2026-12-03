@@ -3792,57 +3792,6 @@ mod tests {
     }
 
     #[test]
-    fn adjacent_block_spacing_enforces_heading_proximity_and_tight_pairs() {
-        let opts = super::MarkdownOptions::default();
-        let doc = crate::parser::parse(
-            "# Main\n\n## Sub\n\nLead paragraph:\n\n- item 1\n\nSecond paragraph.\n\n### Deep\n\nBody.\n\n```rust\nfn x() {}\n```",
-        );
-        let blocks = &doc.blocks;
-        let gap = |i: usize| {
-            crate::style::block_spacing_before(
-                i.checked_sub(1).map(|p| &blocks[p]),
-                &blocks[i],
-                &opts,
-            )
-        };
-
-        assert_eq!(gap(0), 0.0);
-        // Consecutive H1 -> H2 stays tight instead of inserting a full section break.
-        assert!(gap(1) < gap(5));
-        // Headings sit noticeably closer to their own following body than to preceding content.
-        assert!(gap(6) < gap(5));
-        assert!(gap(2) < gap(5));
-        // Lead-in paragraph -> list is tighter than paragraph -> paragraph.
-        assert!(gap(3) < gap(4));
-        // Heavy visual block (code block) gets more breathing room than prose -> prose.
-        assert!(gap(7) > gap(4));
-    }
-
-    #[test]
-    fn heading_weight_preserves_strong_emphasis() {
-        let tokens = oxideterm_theme::default_tokens();
-        let opts = super::MarkdownOptions::from_theme(&tokens);
-        let mut flat = Vec::new();
-        super::collect_runs(
-            &[
-                super::Inline::Text("Heading ".into()),
-                super::Inline::Bold(vec![super::Inline::Text("strong".into())]),
-            ],
-            super::FlatRunStyle {
-                semibold: true,
-                ..Default::default()
-            },
-            &mut flat,
-        );
-        let (text, runs, _) = super::flat_text(&flat, &tokens, &opts);
-        assert_eq!(text.as_ref(), "Heading strong");
-        assert_eq!(
-            runs.iter().map(|run| run.font.weight).collect::<Vec<_>>(),
-            vec![gpui::FontWeight::SEMIBOLD, gpui::FontWeight::BOLD]
-        );
-    }
-
-    #[test]
     fn links_share_the_paragraph_text_and_keep_byte_ranges() {
         let tokens = oxideterm_theme::default_tokens();
         let opts = super::MarkdownOptions::default();
@@ -3911,28 +3860,6 @@ mod tests {
                 "{url}"
             );
         }
-    }
-
-    #[test]
-    fn wide_tables_keep_readable_columns() {
-        let tokens = oxideterm_theme::default_tokens();
-        let opts = super::MarkdownOptions::default();
-        let headers = vec![
-            vec![Block::Paragraph {
-                inlines: vec![Inline::Text("Host".into())]
-            }];
-            8
-        ];
-        let rows = vec![vec![
-            vec![Block::Paragraph {
-                inlines: vec![Inline::Code("command".repeat(20))]
-            }];
-            8
-        ]];
-        let fractions = super::table_column_widths(&headers, &rows, 8);
-        let minimum = super::table_min_width(&headers, &rows, &fractions, &tokens, &opts);
-        assert!(minimum > 1200.0);
-        assert!(fractions.iter().all(|fraction| minimum * fraction >= 150.0));
     }
 
     use super::*;

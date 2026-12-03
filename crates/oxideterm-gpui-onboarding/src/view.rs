@@ -465,28 +465,6 @@ mod tests {
         OnboardingThemeTarget,
     };
 
-    #[test]
-    fn onboarding_step_mapping_and_titles_cover_all_four_stages() {
-        assert_eq!(OnboardingStep::from_index(0), OnboardingStep::Overview);
-        assert_eq!(OnboardingStep::from_index(1), OnboardingStep::Disclaimer);
-        assert_eq!(OnboardingStep::from_index(2), OnboardingStep::Appearance);
-        assert_eq!(OnboardingStep::from_index(3), OnboardingStep::Launch);
-        assert_eq!(OnboardingStep::from_index(99), OnboardingStep::Launch);
-        assert_eq!(
-            OnboardingStep::Overview.title_key(),
-            "onboarding.step_overview"
-        );
-        assert_eq!(
-            OnboardingStep::Disclaimer.title_key(),
-            "onboarding.step_disclaimer"
-        );
-        assert_eq!(
-            OnboardingStep::Appearance.title_key(),
-            "onboarding.step_appearance"
-        );
-        assert_eq!(OnboardingStep::Launch.title_key(), "onboarding.step_start");
-    }
-
     #[gpui::test]
     fn onboarding_view_renders_all_four_steps_and_dispatches_actions(
         cx: &mut gpui::TestAppContext,

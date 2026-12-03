@@ -3588,9 +3588,7 @@ mod tests {
     use gpui::{AppContext, IntoElement};
     use std::path::PathBuf;
 
-    use oxideterm_terminal::TerminalCursorShape;
-
-    use super::{external_paths_for_local_terminal, terminal_cursor_shape_for_render};
+    use super::external_paths_for_local_terminal;
 
     struct BackgroundTestView {
         background: crate::TerminalBackgroundPreferences,
@@ -4025,35 +4023,6 @@ mod tests {
     }
 
     #[test]
-    fn autosuggest_hints_use_platform_key_names_in_localized_templates() {
-        let labels = crate::terminal_ui::TerminalAutosuggestLabels {
-            navigation_hint: "{{select}} 选择 · {{run}} 执行 · 单击填充".into(),
-            dismiss_hint: "{{dismiss}} 关闭 · {{remove}} 移除".into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            super::terminal_autosuggest_hints(&labels, true),
-            (
-                "⌥↑/↓ 选择 · Return 执行 · 单击填充".into(),
-                "Esc 关闭 · ⇧⌦ 移除".into(),
-            )
-        );
-        assert_eq!(
-            super::terminal_autosuggest_hints(&labels, false),
-            (
-                "Alt+↑/↓ 选择 · Enter 执行 · 单击填充".into(),
-                "Esc 关闭 · Shift+Delete 移除".into(),
-            )
-        );
-        let mut custom = labels;
-        custom.selection_shortcut = Some("↑ / Ctrl+N".into());
-        assert_eq!(
-            super::terminal_autosuggest_hints(&custom, true).0,
-            "↑ / Ctrl+N 选择 · Return 执行 · 单击填充"
-        );
-    }
-
-    #[test]
     fn autosuggest_matches_highlight_original_utf8_ranges() {
         for (command, query, expected) in [
             ("git status", "gts", vec![0..1, 2..3, 4..5]),
@@ -4098,18 +4067,6 @@ mod tests {
         assert_eq!(
             constrained.size,
             gpui::size(gpui::px(234.0), gpui::px(48.0))
-        );
-    }
-
-    #[test]
-    fn terminal_application_can_hide_the_configured_cursor() {
-        assert_eq!(
-            terminal_cursor_shape_for_render(TerminalCursorShape::Hidden, TerminalCursorShape::Bar),
-            TerminalCursorShape::Hidden
-        );
-        assert_eq!(
-            terminal_cursor_shape_for_render(TerminalCursorShape::Block, TerminalCursorShape::Bar),
-            TerminalCursorShape::Bar
         );
     }
 

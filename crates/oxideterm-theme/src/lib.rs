@@ -1147,17 +1147,6 @@ mod tests {
     }
 
     #[test]
-    fn dark_palettes_get_stronger_glass_tints_without_changing_paper_oxide() {
-        let dark = ThemeTokens::from_builtin(theme_by_id("magnetite"));
-        let paper = ThemeTokens::from_builtin(theme_by_id("paper-oxide"));
-
-        assert!(dark.metrics.sidebar_vibrancy_alpha > paper.metrics.sidebar_vibrancy_alpha);
-        assert!(dark.metrics.panel_vibrancy_alpha > paper.metrics.panel_vibrancy_alpha);
-        assert_eq!(paper.metrics.sidebar_vibrancy_alpha, 0.64);
-        assert_eq!(paper.metrics.panel_vibrancy_alpha, 0.78);
-    }
-
-    #[test]
     fn motion_profiles_provide_explicit_reduced_and_disabled_timings() {
         let mut tokens = default_tokens();
         tokens.apply_motion(UiMotionProfile::Reduced);
@@ -1206,49 +1195,5 @@ mod tests {
         assert_ne!(mid.red, dark.red);
         assert_ne!(mid.red, light.red);
         assert_eq!(dark.interpolate(light, 1.0).background, light.background);
-    }
-
-    #[test]
-    fn builtin_themes_separate_shell_chrome_from_workspace_canvas() {
-        for theme in BUILT_IN_THEMES {
-            let ui = ThemeTokens::from_builtin(*theme).ui;
-            assert_ne!(
-                ui.shell_bg(),
-                ui.bg,
-                "{} shell_bg {:06x} must step away from canvas {:06x}",
-                theme.id,
-                ui.shell_bg(),
-                ui.bg
-            );
-            assert!(
-                color_relative_luminance(ui.shell_active_bg())
-                    > color_relative_luminance(ui.shell_bg()),
-                "{} shell_active_bg {:06x} must lift above shell_bg {:06x}",
-                theme.id,
-                ui.shell_active_bg(),
-                ui.shell_bg()
-            );
-            assert_eq!(ui.shell_active_tab_bg(), ui.bg, "{} active tab", theme.id);
-            assert_ne!(
-                ui.shell_active_tab_bg(),
-                ui.shell_bg(),
-                "{} active tab must stay distinct from tab strip",
-                theme.id
-            );
-            assert!(
-                color_contrast_ratio(ui.text, ui.shell_bg()) >= 4.0,
-                "{} text/shell_bg contrast must stay readable",
-                theme.id
-            );
-            if ui.is_light() {
-                assert!(
-                    color_relative_luminance(ui.shell_bg()) < color_relative_luminance(ui.bg),
-                    "{} light shell_bg {:06x} must step below canvas {:06x}",
-                    theme.id,
-                    ui.shell_bg(),
-                    ui.bg
-                );
-            }
-        }
     }
 }

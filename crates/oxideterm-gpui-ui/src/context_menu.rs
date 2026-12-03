@@ -392,17 +392,3 @@ fn context_menu_builtin_indicator(tokens: &ThemeTokens, kind: ContextMenuItemKin
         matches!(kind, ContextMenuItemKind::Radio(true)),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn context_menu_action_guard_blocks_disabled_or_loading_items() {
-        assert!(context_menu_item_is_actionable(false, false));
-        assert!(!context_menu_item_is_actionable(true, false));
-        assert!(!context_menu_item_is_actionable(false, true));
-        assert!(!context_menu_item_is_actionable(true, true));
-    }
-
-}

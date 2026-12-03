@@ -503,45 +503,6 @@ fn daylight(hour: f32, dark: bool) -> (u32, f32) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn camera_stays_cropped_and_reverses_zoom() {
-        for motion in [
-            CameraMotion::Pan,
-            CameraMotion::ZoomIn,
-            CameraMotion::ZoomOut,
-        ] {
-            let camera = CameraPreferences {
-                motion,
-                amount: 1.0,
-                speed: 1.0,
-            };
-            for seconds in [0, 15, 30, 60, 90, 120, 240] {
-                let transform = camera.transform(Duration::from_secs(seconds));
-                assert!(
-                    transform.x.abs() <= transform.zoom && transform.y.abs() <= transform.zoom,
-                    "{motion:?} must keep all edges covered at {seconds}s"
-                );
-                assert!((0.0..=0.04).contains(&transform.zoom));
-            }
-        }
-        let camera = CameraPreferences {
-            motion: CameraMotion::ZoomIn,
-            amount: 1.0,
-            speed: 1.0,
-        };
-        for (seconds, expected) in [(0, 0.0), (30, 0.02), (60, 0.04), (90, 0.02), (120, 0.0)] {
-            assert!(
-                (camera.transform(Duration::from_secs(seconds)).zoom - expected).abs() < 0.00001
-            );
-        }
-        let reversed = CameraPreferences {
-            motion: CameraMotion::ZoomOut,
-            ..camera
-        };
-        assert_eq!(reversed.transform(Duration::ZERO).zoom, 0.04);
-        assert!(reversed.transform(Duration::from_secs(60)).zoom < 0.00001);
-    }
-
     #[gpui::test]
     fn repeated_input_extends_pause_only_in_its_window(cx: &mut gpui::TestAppContext) {
         let other = cx

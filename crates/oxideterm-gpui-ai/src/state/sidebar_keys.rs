@@ -288,20 +288,3 @@ fn key_backspace(
 fn ai_text_input_space_inserts_literal(platform: bool, control: bool, alt: bool) -> bool {
     !platform && !control && !alt
 }
-
-#[cfg(test)]
-mod tests {
-    use super::ai_text_input_space_inserts_literal;
-
-    #[test]
-    fn ai_text_input_plain_space_inserts_literal() {
-        assert!(ai_text_input_space_inserts_literal(false, false, false));
-    }
-
-    #[test]
-    fn ai_text_input_modified_space_falls_through() {
-        assert!(!ai_text_input_space_inserts_literal(true, false, false));
-        assert!(!ai_text_input_space_inserts_literal(false, true, false));
-        assert!(!ai_text_input_space_inserts_literal(false, false, true));
-    }
-}

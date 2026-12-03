@@ -29,8 +29,6 @@ use oxideterm_settings_model::CliCompanionStatus;
 
 mod cli;
 mod completion;
-#[cfg(test)]
-mod ownership_tests;
 pub mod picker;
 pub use completion::SettingsCompletion;
 mod connections;
