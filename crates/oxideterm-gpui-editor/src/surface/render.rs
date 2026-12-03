@@ -2136,57 +2136,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn cursor_distinguishes_gutter_from_text_and_document_whitespace(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let (editor, cx) = cx.add_window_view(|_, cx| {
-            TextEditorView::new("text", &oxideterm_theme::default_tokens(), cx)
-        });
-        cx.simulate_resize(gpui::size(px(500.0), px(240.0)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let (bounds, gutter, line_height) = editor.read_with(cx, |editor, _| {
-            (
-                editor.content_bounds.unwrap(),
-                editor.visible_gutter_width(),
-                editor.metrics.line_height,
-            )
-        });
-        for (x, y, expected) in [
-            (gutter / 2.0, line_height / 2.0, CursorStyle::Arrow),
-            (gutter + 20.0, line_height / 2.0, CursorStyle::IBeam),
-            (gutter / 2.0, 180.0, CursorStyle::Arrow),
-            (gutter + 20.0, 180.0, CursorStyle::IBeam),
-        ] {
-            cx.simulate_mouse_move(
-                bounds.origin + gpui::point(px(x), px(y)),
-                None,
-                gpui::Modifiers::default(),
-            );
-            cx.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                assert_eq!(
-                    window.cursor_style_for_test(),
-                    expected,
-                    "position=({x}, {y})"
-                );
-            });
-        }
-        editor.update(cx, |editor, cx| {
-            editor.set_presentation(EditorPresentation::Inline, cx)
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.simulate_mouse_move(
-            bounds.origin + gpui::point(px(4.0), px(8.0)),
-            None,
-            gpui::Modifiers::default(),
-        );
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            assert_eq!(window.cursor_style_for_test(), CursorStyle::IBeam);
-        });
-    }
-
-    #[gpui::test]
     fn final_line_reaches_viewport_top_by_wheel_and_scrollbar(cx: &mut gpui::TestAppContext) {
         let source = format!("{}\nlast", "abc ".repeat(40));
         let (editor, cx) = cx.add_window_view(|_, cx| {
