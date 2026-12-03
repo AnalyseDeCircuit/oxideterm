@@ -716,54 +716,39 @@ mod misc_tests {
     }
 
     #[test]
-    fn settings_navigation_groups_round_trip_with_camel_case_key() {
+    fn persisted_settings_round_trip_and_missing_field_defaults() {
         let mut settings = PersistedSettings::default();
         settings.settings_navigation.groups = vec![
             vec!["terminal".to_string(), "general".to_string()],
             vec!["appearance".to_string()],
         ];
-
-        let serialized = settings.to_value();
-        let restored: PersistedSettings =
-            serde_json::from_value(serialized.clone()).expect("settings should deserialize");
-
-        assert_eq!(serialized["settingsNavigation"]["groups"][0][0], "terminal");
-        assert_eq!(restored.settings_navigation, settings.settings_navigation);
-    }
-
-    #[test]
-    fn onboarding_disclaimer_acceptance_round_trips_independently() {
-        let mut settings = PersistedSettings::default();
         settings.onboarding_disclaimer_accepted = true;
 
         let serialized = settings.to_value();
         let restored: PersistedSettings =
             serde_json::from_value(serialized.clone()).expect("settings should deserialize");
-
+        assert_eq!(serialized["settingsNavigation"]["groups"][0][0], "terminal");
+        assert_eq!(restored.settings_navigation, settings.settings_navigation);
         assert_eq!(serialized["onboardingDisclaimerAccepted"], true);
         assert!(restored.onboarding_disclaimer_accepted);
         assert!(!restored.onboarding_completed);
-    }
 
-    #[test]
-    fn missing_settings_fields_preserve_onboarding_appearance_and_ssh_defaults() {
-        let mut serialized = PersistedSettings::default().to_value();
-        let root = serialized.as_object_mut().unwrap();
+        let mut sparse = PersistedSettings::default().to_value();
+        let root = sparse.as_object_mut().unwrap();
         root.remove("onboardingDisclaimerAccepted");
         root.remove("sshConfig");
-        serialized["appearance"]
+        sparse["appearance"]
             .as_object_mut()
             .unwrap()
             .remove("showWindowTitlebar");
 
-        let restored: PersistedSettings = serde_json::from_value(serialized).unwrap();
-
-        assert!(!restored.onboarding_disclaimer_accepted);
-        assert!(restored.appearance.show_window_titlebar);
-        assert_eq!(restored.appearance.window_opacity, DEFAULT_WINDOW_OPACITY);
-        assert!(restored.ssh_config.auto_load_hosts);
-        assert!(!restored.ssh_config.auto_sync_hosts);
-        assert!(!restored.ssh_config.allow_proxy_command);
+        let defaulted: PersistedSettings = serde_json::from_value(sparse).unwrap();
+        assert!(!defaulted.onboarding_disclaimer_accepted);
+        assert!(defaulted.appearance.show_window_titlebar);
+        assert_eq!(defaulted.appearance.window_opacity, DEFAULT_WINDOW_OPACITY);
+        assert!(defaulted.ssh_config.auto_load_hosts);
+        assert!(!defaulted.ssh_config.auto_sync_hosts);
+        assert!(!defaulted.ssh_config.allow_proxy_command);
     }
 
     #[test]
@@ -796,30 +781,24 @@ mod misc_tests {
     }
 
     #[test]
-    fn legacy_application_proxy_flag_migrates_to_explicit_routing_mode() {
-        let mut serialized = PersistedSettings::default().to_value();
-        let network = serialized["network"]
+    fn application_proxy_mode_migrates_legacy_flag_and_omits_it_on_save() {
+        let mut legacy = PersistedSettings::default().to_value();
+        let network = legacy["network"]
             .as_object_mut()
             .expect("network settings should be an object");
         network.remove("applicationProxyMode");
         network.insert("applicationProxyEnabled".to_string(), true.into());
 
         let restored: PersistedSettings =
-            serde_json::from_value(serialized).expect("legacy settings should deserialize");
-
+            serde_json::from_value(legacy).expect("legacy settings should deserialize");
         assert_eq!(
             restored.network.application_proxy_mode,
             SettingsApplicationProxyMode::Shared
         );
-    }
 
-    #[test]
-    fn application_proxy_mode_serializes_without_the_legacy_flag() {
         let mut settings = PersistedSettings::default();
         settings.network.application_proxy_mode = SettingsApplicationProxyMode::Direct;
-
         let serialized = settings.to_value();
-
         assert_eq!(serialized["network"]["applicationProxyMode"], "direct");
         assert!(
             serialized["network"]

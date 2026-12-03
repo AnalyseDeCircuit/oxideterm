@@ -77,20 +77,14 @@ mod sidebar_persistence_tests {
     use super::SidebarSection;
 
     #[test]
-    fn retired_sidebar_keys_restore_active_sessions() {
-        for key in ["connections", "saved", "sftp"] {
-            assert_eq!(
-                SidebarSection::from_settings_key(key),
-                SidebarSection::Sessions
-            );
+    fn retired_sidebar_keys_restore_supported_sections() {
+        for (key, expected) in [
+            ("connections", SidebarSection::Sessions),
+            ("saved", SidebarSection::Sessions),
+            ("sftp", SidebarSection::Sessions),
+            ("monitor", SidebarSection::HostTools),
+        ] {
+            assert_eq!(SidebarSection::from_settings_key(key), expected, "{key}");
         }
-    }
-
-    #[test]
-    fn retired_monitor_key_restores_host_tools() {
-        assert_eq!(
-            SidebarSection::from_settings_key("monitor"),
-            SidebarSection::HostTools
-        );
     }
 }

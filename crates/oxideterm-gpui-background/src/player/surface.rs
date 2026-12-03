@@ -467,5 +467,4 @@ mod tests {
             "completed transitions must release the old pixels"
         );
     }
-
 }

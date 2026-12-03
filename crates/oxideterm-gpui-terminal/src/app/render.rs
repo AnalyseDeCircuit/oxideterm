@@ -3878,5 +3878,4 @@ mod tests {
             Some("'/Applications/Visual Studio Code.app' '/tmp/it'\\''s ready\nnext' ")
         );
     }
-
 }

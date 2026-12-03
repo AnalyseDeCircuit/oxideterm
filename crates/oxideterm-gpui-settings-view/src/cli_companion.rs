@@ -321,81 +321,59 @@ mod cli_companion_tests {
     }
 
     #[test]
-    pub fn changed_bundled_cli_requires_reinstall() {
-        let temp_dir = temp_test_dir("changed-bundle");
+    fn cli_migration_detects_bundle_changes_and_preserves_legacy_on_failure() {
+        let temp_dir = temp_test_dir("cli-migration");
+
+        // Bundle mismatch signals reinstall.
         let installed_path = temp_dir.join("installed-oxideterm");
         let bundled_path = temp_dir.join("bundled-oxideterm");
-
         std::fs::write(&installed_path, b"old-cli-binary").unwrap();
         std::fs::write(&bundled_path, b"old-cli-binary").unwrap();
-
         assert!(installed_cli_matches_bundle(&installed_path, &bundled_path).unwrap());
         std::fs::write(&bundled_path, b"new-cli-binary").unwrap();
         assert!(!installed_cli_matches_bundle(&installed_path, &bundled_path).unwrap());
+
+        // Successful migration installs the new binary before removing the legacy command.
+        let install_path = temp_dir.join("bin/oxideterm");
+        let legacy_path = temp_dir.join("bin/oxt");
+        std::fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
+        std::fs::write(&legacy_path, b"old-cli").unwrap();
+        cli_companion_migrate_at_paths(&bundled_path, &install_path, &legacy_path).unwrap();
+        assert!(installed_cli_matches_bundle(&install_path, &bundled_path).unwrap());
+        assert_eq!(std::fs::read(&install_path).unwrap(), b"new-cli-binary");
+        assert!(legacy_path.symlink_metadata().is_err());
+
+        // Failed install leaves the legacy command intact.
+        let blocked_parent = temp_dir.join("blocked");
+        let blocked_install = blocked_parent.join("oxideterm");
+        let retained_legacy = temp_dir.join("oxt");
+        std::fs::write(&blocked_parent, b"not-a-directory").unwrap();
+        std::fs::write(&retained_legacy, b"old-cli").unwrap();
+        assert!(
+            cli_companion_migrate_at_paths(&bundled_path, &blocked_install, &retained_legacy)
+                .is_err()
+        );
+        assert!(retained_legacy.exists());
         let _ = std::fs::remove_dir_all(temp_dir);
     }
 
     #[cfg(unix)]
     #[test]
-    pub fn broken_symlink_is_installed_but_requires_reinstall() {
-        let temp_dir = temp_test_dir("broken-link");
+    fn broken_symlinks_require_reinstall_and_remove_idempotently() {
+        let temp_dir = temp_test_dir("broken-links");
         let bundled_path = temp_dir.join("bundled-oxideterm");
-        let broken_target = temp_dir.join("missing-oxideterm");
         let install_path = temp_dir.join("oxideterm");
-
         std::fs::write(&bundled_path, b"bundled-cli-binary").unwrap();
-        std::os::unix::fs::symlink(&broken_target, &install_path).unwrap();
+        std::os::unix::fs::symlink(temp_dir.join("missing-oxideterm"), &install_path).unwrap();
 
         assert!(cli_path_present(&install_path));
         assert!(!installed_cli_matches_bundle(&install_path, &bundled_path).unwrap());
-        let _ = std::fs::remove_dir_all(temp_dir);
-    }
 
-    #[cfg(unix)]
-    #[test]
-    pub fn removing_managed_broken_legacy_symlink_is_idempotent() {
-        let temp_dir = temp_test_dir("legacy-broken-link");
         let legacy_path = temp_dir.join("oxt");
         std::os::unix::fs::symlink(temp_dir.join("missing-oxt"), &legacy_path).unwrap();
-
         remove_managed_cli(&legacy_path).unwrap();
         remove_managed_cli(&legacy_path).unwrap();
-
         assert!(legacy_path.symlink_metadata().is_err());
-        let _ = std::fs::remove_dir_all(temp_dir);
-    }
-
-    #[test]
-    pub fn cli_migration_installs_new_command_before_removing_legacy() {
-        let temp_dir = temp_test_dir("migrate-success");
-        let bundle_path = temp_dir.join("bundled-oxideterm");
-        let install_path = temp_dir.join("bin/oxideterm");
-        let legacy_path = temp_dir.join("bin/oxt");
-        std::fs::write(&bundle_path, b"new-cli").unwrap();
-        std::fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
-        std::fs::write(&legacy_path, b"old-cli").unwrap();
-
-        cli_companion_migrate_at_paths(&bundle_path, &install_path, &legacy_path).unwrap();
-
-        assert!(installed_cli_matches_bundle(&install_path, &bundle_path).unwrap());
-        assert_eq!(std::fs::read(&install_path).unwrap(), b"new-cli");
-        assert!(legacy_path.symlink_metadata().is_err());
-        let _ = std::fs::remove_dir_all(temp_dir);
-    }
-
-    #[test]
-    pub fn failed_new_cli_install_preserves_legacy_command() {
-        let temp_dir = temp_test_dir("migrate-failure");
-        let bundle_path = temp_dir.join("bundled-oxideterm");
-        let blocked_parent = temp_dir.join("blocked");
-        let install_path = blocked_parent.join("oxideterm");
-        let legacy_path = temp_dir.join("oxt");
-        std::fs::write(&bundle_path, b"new-cli").unwrap();
-        std::fs::write(&blocked_parent, b"not-a-directory").unwrap();
-        std::fs::write(&legacy_path, b"old-cli").unwrap();
-
-        assert!(cli_companion_migrate_at_paths(&bundle_path, &install_path, &legacy_path).is_err());
-        assert!(legacy_path.exists());
         let _ = std::fs::remove_dir_all(temp_dir);
     }
 

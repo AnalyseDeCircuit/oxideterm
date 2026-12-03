@@ -2686,34 +2686,45 @@ mod tests {
     }
 
     #[gpui::test]
-    fn fast_connection_shows_completed_card_for_success_ttl(cx: &mut TestAppContext) {
+    fn connection_trace_cards_handle_success_ttl_dismiss_and_retry_replacement(
+        cx: &mut TestAppContext,
+    ) {
         let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::ZERO, cx));
-        let event = |stage, status, progress| ConnectionTraceEvent {
-            attempt_id: "fast-attempt".to_string(),
-            node_id: NodeId::new("fast-node"),
-            stage,
-            status,
-            progress,
-            elapsed_ms: 0,
-            detail: None,
-            label: None,
-            endpoint: None,
-            step_index: Some(1),
-            total_steps: Some(1),
-            mode: ConnectionTraceMode::Connect,
-        };
+        let event =
+            |attempt_id: &str, node_id: &str, mode, stage, status, progress| ConnectionTraceEvent {
+                attempt_id: attempt_id.to_string(),
+                node_id: NodeId::new(node_id),
+                stage,
+                status,
+                progress,
+                elapsed_ms: 0,
+                detail: None,
+                label: None,
+                endpoint: None,
+                step_index: Some(1),
+                total_steps: Some(1),
+                mode,
+            };
 
         overlay.update(cx, |overlay, _cx| {
             let now = Instant::now();
             let ready_at = now + Duration::from_millis(80);
+
+            // Fast completion keeps the ready card for the success TTL, then expires it.
             overlay.apply_connection_trace_events(
                 vec![
                     event(
+                        "fast-attempt",
+                        "fast-node",
+                        ConnectionTraceMode::Connect,
                         ConnectionTraceStage::Queued,
                         ConnectionTraceStatus::Running,
                         5.0,
                     ),
                     event(
+                        "fast-attempt",
+                        "fast-node",
+                        ConnectionTraceMode::Connect,
                         ConnectionTraceStage::Ready,
                         ConnectionTraceStatus::Ready,
                         100.0,
@@ -2721,7 +2732,6 @@ mod tests {
                 ],
                 ready_at,
             );
-
             let card = overlay
                 .connection_trace_cards
                 .get("fast-attempt")
@@ -2734,36 +2744,15 @@ mod tests {
                 card.expires_at,
                 Some(ready_at + CONNECTION_TRACE_SUCCESS_TTL)
             );
-
             assert!(overlay.process_due_deadlines(ready_at + CONNECTION_TRACE_SUCCESS_TTL));
             assert!(!overlay.connection_trace_cards.contains_key("fast-attempt"));
-        });
-    }
 
-    #[gpui::test]
-    fn dismissed_connection_card_stays_hidden_across_retries_until_the_workflow_finishes(
-        cx: &mut TestAppContext,
-    ) {
-        let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::ZERO, cx));
-        let event = |stage, status, progress| ConnectionTraceEvent {
-            attempt_id: "dismissed-attempt".to_string(),
-            node_id: NodeId::new("dismissed-node"),
-            stage,
-            status,
-            progress,
-            elapsed_ms: 0,
-            detail: None,
-            label: None,
-            endpoint: None,
-            step_index: Some(1),
-            total_steps: Some(1),
-            mode: ConnectionTraceMode::Reconnect,
-        };
-
-        overlay.update(cx, |overlay, _cx| {
-            let now = Instant::now();
+            // Dismissing a card suppresses follow-up events until the workflow reaches Ready.
             overlay.apply_connection_trace_events(
                 vec![event(
+                    "dismissed-attempt",
+                    "dismissed-node",
+                    ConnectionTraceMode::Reconnect,
                     ConnectionTraceStage::Queued,
                     ConnectionTraceStatus::Running,
                     5.0,
@@ -2771,9 +2760,11 @@ mod tests {
                 now,
             );
             assert!(overlay.dismiss_connection_trace("dismissed-attempt", now));
-
             overlay.apply_connection_trace_events(
                 vec![event(
+                    "dismissed-attempt",
+                    "dismissed-node",
+                    ConnectionTraceMode::Reconnect,
                     ConnectionTraceStage::Authentication,
                     ConnectionTraceStatus::Failed,
                     100.0,
@@ -2786,9 +2777,11 @@ mod tests {
                     .iter()
                     .any(|attempt_id| attempt_id == "dismissed-attempt")
             );
-
             overlay.apply_connection_trace_events(
                 vec![event(
+                    "dismissed-attempt",
+                    "dismissed-node",
+                    ConnectionTraceMode::Reconnect,
                     ConnectionTraceStage::OpeningTransport,
                     ConnectionTraceStatus::Running,
                     30.0,
@@ -2800,9 +2793,11 @@ mod tests {
                     .connection_trace_cards
                     .contains_key("dismissed-attempt")
             );
-
             overlay.apply_connection_trace_events(
                 vec![event(
+                    "dismissed-attempt",
+                    "dismissed-node",
+                    ConnectionTraceMode::Reconnect,
                     ConnectionTraceStage::Ready,
                     ConnectionTraceStatus::Ready,
                     100.0,
@@ -2810,38 +2805,30 @@ mod tests {
                 now,
             );
             assert!(overlay.dismissed_connection_traces.is_empty());
-        });
-    }
 
-    #[gpui::test]
-    fn retry_replaces_the_previous_card_for_the_same_node(cx: &mut TestAppContext) {
-        let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::ZERO, cx));
-        let event = |attempt_id: &str, status| ConnectionTraceEvent {
-            attempt_id: attempt_id.to_string(),
-            node_id: NodeId::new("retry-node"),
-            stage: ConnectionTraceStage::OpeningTransport,
-            status,
-            progress: 100.0,
-            elapsed_ms: 0,
-            detail: None,
-            label: None,
-            endpoint: None,
-            step_index: Some(1),
-            total_steps: Some(1),
-            mode: ConnectionTraceMode::Reconnect,
-        };
-
-        overlay.update(cx, |overlay, _cx| {
-            let now = Instant::now();
+            // A new retry attempt for the same node replaces its previous card.
             overlay.apply_connection_trace_events(
-                vec![event("retry-attempt-1", ConnectionTraceStatus::Failed)],
+                vec![event(
+                    "retry-attempt-1",
+                    "retry-node",
+                    ConnectionTraceMode::Reconnect,
+                    ConnectionTraceStage::OpeningTransport,
+                    ConnectionTraceStatus::Failed,
+                    100.0,
+                )],
                 now,
             );
             overlay.apply_connection_trace_events(
-                vec![event("retry-attempt-2", ConnectionTraceStatus::Running)],
+                vec![event(
+                    "retry-attempt-2",
+                    "retry-node",
+                    ConnectionTraceMode::Reconnect,
+                    ConnectionTraceStage::OpeningTransport,
+                    ConnectionTraceStatus::Running,
+                    100.0,
+                )],
                 now,
             );
-
             assert_eq!(overlay.connection_trace_cards.len(), 1);
             assert!(
                 !overlay
@@ -2857,7 +2844,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn hidden_notice_delivery_continues_across_budgets_and_expires_on_deadline(
+    fn hidden_notice_delivery_continues_across_budgets_expires_and_stops_on_release(
         cx: &mut TestAppContext,
     ) {
         let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::ZERO, cx));
@@ -2883,6 +2870,13 @@ mod tests {
         cx.executor().advance_clock(WORKSPACE_NOTICE_TTL);
         cx.run_until_parked();
         cx.read(|cx| assert!(overlay.read(cx).transients.standard_toasts.is_empty()));
+
+        // Dropping the entity stops the background notice wake loop.
+        let throttled = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::from_millis(120), cx));
+        let wake = cx.read(|cx| throttled.read(cx).notice_wake());
+        drop(throttled);
+        cx.update(|_cx| {});
+        assert!(wake.is_stopped());
     }
 
     #[gpui::test]
@@ -2919,18 +2913,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn entity_release_stops_notice_delivery(cx: &mut TestAppContext) {
-        let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::from_millis(120), cx));
-        let wake = cx.read(|cx| overlay.read(cx).notice_wake());
-
-        drop(overlay);
-        cx.update(|_cx| {});
-
-        assert!(wake.is_stopped());
-    }
-
-    #[gpui::test]
-    fn confirm_reopen_cancels_stale_exit_and_replaces_the_payload(cx: &mut TestAppContext) {
+    fn confirm_lifecycle_cancels_stale_exit_and_publishes_keys_once(cx: &mut TestAppContext) {
         let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::ZERO, cx));
         overlay.update(cx, |overlay, cx| {
             overlay.open_confirm(WorkspaceOverlayConfirmKind::LegalNotice, cx);
@@ -2950,13 +2933,7 @@ mod tests {
                     focused_action: None,
                 })
             );
-        });
-    }
 
-    #[gpui::test]
-    fn confirm_keys_publish_each_typed_effect_at_most_once(cx: &mut TestAppContext) {
-        let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::ZERO, cx));
-        overlay.update(cx, |overlay, cx| {
             overlay.open_confirm(
                 WorkspaceOverlayConfirmKind::NodeDisconnect {
                     node_id: NodeId("node-a".to_string()),

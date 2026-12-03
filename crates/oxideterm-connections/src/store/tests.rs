@@ -2646,79 +2646,59 @@ mod tests {
     }
 
     #[test]
-    fn imported_privilege_metadata_does_not_inherit_secret_for_a_different_prompt_type() {
-        let mut store = load_empty_store("privilege-import-kind-mismatch");
-        store.upsert(request("conn-1", SavedAuth::Agent)).unwrap();
-        let original = store
-            .save_privilege_credential(SavePrivilegeCredentialRequest {
-                connection_id: "conn-1".to_string(),
-                credential_id: Some("cred-1".to_string()),
-                label: "sudo".to_string(),
-                prompt_type: PrivilegePromptType::Sudo,
-                response_mode: PrivilegeResponseMode::PasswordOnly,
-                username_hint: None,
-                prompt_patterns: Vec::new(),
-                host_patterns: Vec::new(),
-                second_factor_patterns: Vec::new(),
-                second_factor_user_hint: None,
-                totp_credential_id: None,
-                secret: Some(SecretString::from("sudo-secret")),
-                enabled: true,
-                require_click_to_send: true,
-            })
-            .unwrap();
-        let original_keychain_id = original.keychain_id.unwrap();
+    fn imported_privilege_metadata_does_not_inherit_secret_for_mismatched_type_or_scope() {
+        for (label, expected_type, expected_scope) in [
+            (
+                "privilege-import-kind-mismatch",
+                PrivilegePromptType::Su,
+                "conn-1",
+            ),
+            (
+                "privilege-import-scope-mismatch",
+                PrivilegePromptType::Sudo,
+                "other-scope",
+            ),
+        ] {
+            let mut store = load_empty_store(label);
+            store.upsert(request("conn-1", SavedAuth::Agent)).unwrap();
+            let original = store
+                .save_privilege_credential(SavePrivilegeCredentialRequest {
+                    connection_id: "conn-1".to_string(),
+                    credential_id: Some("cred-1".to_string()),
+                    label: "sudo".to_string(),
+                    prompt_type: PrivilegePromptType::Sudo,
+                    response_mode: PrivilegeResponseMode::PasswordOnly,
+                    username_hint: None,
+                    prompt_patterns: Vec::new(),
+                    host_patterns: Vec::new(),
+                    second_factor_patterns: Vec::new(),
+                    second_factor_user_hint: None,
+                    totp_credential_id: None,
+                    secret: Some(SecretString::from("sudo-secret")),
+                    enabled: true,
+                    require_click_to_send: true,
+                })
+                .unwrap();
+            let original_keychain_id = original.keychain_id.unwrap();
 
-        let mut imported = store.get("conn-1").unwrap().clone();
-        imported.privilege_credentials[0].prompt_type = PrivilegePromptType::Su;
-        imported.privilege_credentials[0].keychain_id = None;
-        imported.privilege_credentials[0].plaintext_secret = None;
-        store
-            .upsert_imported_connections_transaction(vec![imported])
-            .unwrap();
+            let mut imported = store.get("conn-1").unwrap().clone();
+            imported.privilege_credentials[0].prompt_type = expected_type;
+            imported.privilege_credentials[0].connection_id = expected_scope.to_string();
+            imported.privilege_credentials[0].keychain_id = None;
+            imported.privilege_credentials[0].plaintext_secret = None;
+            store
+                .upsert_imported_connections_transaction(vec![imported])
+                .unwrap();
 
-        let credential = &store.get("conn-1").unwrap().privilege_credentials[0];
-        assert_eq!(credential.prompt_type, PrivilegePromptType::Su);
-        assert_eq!(credential.keychain_id, None);
-        assert!(store.privilege_keychain.get(&original_keychain_id).is_err());
-    }
-
-    #[test]
-    fn imported_privilege_metadata_does_not_inherit_secret_for_a_different_scope() {
-        let mut store = load_empty_store("privilege-import-scope-mismatch");
-        store.upsert(request("conn-1", SavedAuth::Agent)).unwrap();
-        let original = store
-            .save_privilege_credential(SavePrivilegeCredentialRequest {
-                connection_id: "conn-1".to_string(),
-                credential_id: Some("cred-1".to_string()),
-                label: "sudo".to_string(),
-                prompt_type: PrivilegePromptType::Sudo,
-                response_mode: PrivilegeResponseMode::PasswordOnly,
-                username_hint: None,
-                prompt_patterns: Vec::new(),
-                host_patterns: Vec::new(),
-                second_factor_patterns: Vec::new(),
-                second_factor_user_hint: None,
-                totp_credential_id: None,
-                secret: Some(SecretString::from("sudo-secret")),
-                enabled: true,
-                require_click_to_send: true,
-            })
-            .unwrap();
-        let original_keychain_id = original.keychain_id.unwrap();
-
-        let mut imported = store.get("conn-1").unwrap().clone();
-        imported.privilege_credentials[0].connection_id = "other-scope".to_string();
-        imported.privilege_credentials[0].keychain_id = None;
-        imported.privilege_credentials[0].plaintext_secret = None;
-        store
-            .upsert_imported_connections_transaction(vec![imported])
-            .unwrap();
-
-        let credential = &store.get("conn-1").unwrap().privilege_credentials[0];
-        assert_eq!(credential.connection_id, "other-scope");
-        assert_eq!(credential.keychain_id, None);
-        assert!(store.privilege_keychain.get(&original_keychain_id).is_err());
+            let credential = &store.get("conn-1").unwrap().privilege_credentials[0];
+            assert_eq!(credential.prompt_type, expected_type, "{label}");
+            assert_eq!(credential.connection_id, expected_scope, "{label}");
+            assert_eq!(credential.keychain_id, None, "{label}");
+            assert!(
+                store.privilege_keychain.get(&original_keychain_id).is_err(),
+                "{label}"
+            );
+        }
     }
 
     #[test]

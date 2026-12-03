@@ -264,64 +264,9 @@ mod tests {
     use crate::container::transport::ContainerTransport;
 
     #[test]
-    fn parses_podman_array_stats() {
-        let output = concat!(
-            "===CONTAINER_STATS===\n",
-            "STAT\t[\n",
-            "STAT\t {\n",
-            "STAT\t  \"id\": \"e04c3e01c195\",\n",
-            "STAT\t  \"name\": \"slapd-proxy\",\n",
-            "STAT\t  \"cpu_percent\": \"0.00%\",\n",
-            "STAT\t  \"mem_usage\": \"47.57MB / 16.48GB\",\n",
-            "STAT\t  \"mem_percent\": \"0.29%\",\n",
-            "STAT\t  \"net_io\": \"21.2kB / 7.907kB\",\n",
-            "STAT\t  \"block_io\": \"0B / 0B\",\n",
-            "STAT\t  \"pids\": \"2\"\n",
-            "STAT\t }\n",
-            "STAT\t]\n",
-            "===CONTAINER_STATS_END===",
-        );
-        let stats = parse_stats(output).expect("stats parse");
-        assert_eq!(stats.len(), 1);
-        assert_eq!(stats[0].name, "slapd-proxy");
-        assert_eq!(stats[0].mem_usage, "47.57MB / 16.48GB");
-        assert_eq!(stats[0].pids, "2");
-    }
-
-    #[test]
-    fn parses_docker_line_stats() {
-        let output = concat!(
-            "===CONTAINER_STATS===\n",
-            "STAT\t{\"BlockIO\":\"0B / 0B\",\"CPUPerc\":\"1.25%\",\"Container\":\"a1b2\",\"ID\":\"a1b2\",\"MemPerc\":\"0.5%\",\"MemUsage\":\"10MiB / 1GiB\",\"Name\":\"web\",\"NetIO\":\"1kB / 2kB\",\"PIDs\":\"3\"}\n",
-            "===CONTAINER_STATS_END===",
-        );
-        let stats = parse_stats(output).expect("stats parse");
-        assert_eq!(stats.len(), 1);
-        assert_eq!(stats[0].name, "web");
-        assert_eq!(stats[0].cpu_percent, "1.25%");
-        assert_eq!(stats[0].pids, "3");
-    }
-
-    #[test]
-    fn parses_docker_field_rows_from_cli_before_json_keyword() {
-        let output = concat!(
-            "===CONTAINER_STATS===\n",
-            "STAT\tabc123def456\tweb\t1.25%\t10MiB / 1GiB\t0.5%\t1kB / 2kB\t0B / 0B\t3\n",
-            "===CONTAINER_STATS_END===",
-        );
-        let stats = parse_stats(output).expect("stats parse");
-        assert_eq!(stats.len(), 1);
-        assert_eq!(stats[0].name, "web");
-        assert_eq!(stats[0].cpu_percent, "1.25%");
-        assert_eq!(stats[0].net_io, "1kB / 2kB");
-        assert_eq!(stats[0].pids, "3");
-    }
-
-    #[test]
-    fn leading_warnings_do_not_hide_a_podman_array() {
-        // `stats` merges stderr into its output; a warning line before `[` used
-        // to send the whole payload down the tabular path and drop every row.
-        let output = concat!(
+    fn parse_stats_reads_podman_docker_and_tabular_outputs_with_warnings() {
+        // Podman JSON array with leading/trailing stderr warnings and `blocki` spelling.
+        let podman = concat!(
             "===CONTAINER_STATS===\n",
             "STAT\ttime=\"2026-11-05T00:00:00Z\" level=warning msg=\"rootless mode\"\n",
             "STAT\t[\n",
@@ -339,29 +284,43 @@ mod tests {
             "STAT\ttime=\"2026-11-05T00:00:01Z\" level=warning msg=\"trailing\"\n",
             "===CONTAINER_STATS_END===",
         );
-        let stats = parse_stats(output).expect("stats parse");
+        let stats = parse_stats(podman).expect("podman stats");
         assert_eq!(stats.len(), 1);
         assert_eq!(stats[0].name, "slapd-proxy");
-        // Podman spells the key `blocki`; it used to be dropped.
+        assert_eq!(stats[0].mem_usage, "47.57MB / 16.48GB");
         assert_eq!(stats[0].block_io, "0B / 12.3MB");
-    }
+        assert_eq!(stats[0].pids, "2");
 
-    #[test]
-    fn docker_objects_with_leading_and_trailing_warnings_still_parse() {
-        let output = concat!(
+        // Docker line-delimited JSON with surrounding warnings.
+        let docker_json = concat!(
             "===CONTAINER_STATS===\n",
             "STAT\ttime=\"2026-11-05T00:00:00Z\" level=warning msg=\"cgroup v1\"\n",
-            "STAT\t{\"BlockIO\":\"0B / 0B\",\"CPUPerc\":\"1.25%\",\"Container\":\"a1b2\",\"Name\":\"web\"}\n",
+            "STAT\t{\"BlockIO\":\"0B / 0B\",\"CPUPerc\":\"1.25%\",\"Container\":\"a1b2\",\"ID\":\"a1b2\",\"MemPerc\":\"0.5%\",\"MemUsage\":\"10MiB / 1GiB\",\"Name\":\"web\",\"NetIO\":\"1kB / 2kB\",\"PIDs\":\"3\"}\n",
             "STAT\ttime=\"2026-11-05T00:00:01Z\" level=warning msg=\"trailing\"\n",
             "===CONTAINER_STATS_END===",
         );
-        let stats = parse_stats(output).expect("stats parse");
+        let stats = parse_stats(docker_json).expect("docker json stats");
         assert_eq!(stats.len(), 1);
         assert_eq!(stats[0].name, "web");
+        assert_eq!(stats[0].cpu_percent, "1.25%");
+        assert_eq!(stats[0].pids, "3");
+
+        // Pre-json-keyword Docker CLI tab-delimited field rows.
+        let docker_fields = concat!(
+            "===CONTAINER_STATS===\n",
+            "STAT\tabc123def456\tweb\t1.25%\t10MiB / 1GiB\t0.5%\t1kB / 2kB\t0B / 0B\t3\n",
+            "===CONTAINER_STATS_END===",
+        );
+        let stats = parse_stats(docker_fields).expect("docker field stats");
+        assert_eq!(stats.len(), 1);
+        assert_eq!(stats[0].name, "web");
+        assert_eq!(stats[0].cpu_percent, "1.25%");
+        assert_eq!(stats[0].net_io, "1kB / 2kB");
+        assert_eq!(stats[0].pids, "3");
     }
 
     #[test]
-    fn stats_array_entries_must_be_objects() {
+    fn parse_stats_rejects_malformed_arrays_and_reports_errors() {
         for body in ["[null]", "[5]", "[{\"Name\":\"web\"},null]"] {
             let output = format!("===CONTAINER_STATS===\nSTAT\t{body}\n===CONTAINER_STATS_END===");
             assert_eq!(
@@ -369,53 +328,40 @@ mod tests {
                 "Container stats output could not be parsed."
             );
         }
-    }
 
-    #[test]
-    fn stats_failure_is_reported_instead_of_empty_rows() {
-        let output = "===CONTAINER_STATS===\nERR\tCannot connect to the Docker daemon\n===CONTAINER_STATS_END===";
+        let err_output = "===CONTAINER_STATS===\nERR\tCannot connect to the Docker daemon\n===CONTAINER_STATS_END===";
         assert_eq!(
-            parse_stats(output).unwrap_err(),
+            parse_stats(err_output).unwrap_err(),
             "Cannot connect to the Docker daemon"
         );
-        // A missing section is a failed capture, not an empty inventory.
         assert!(parse_stats("").is_err());
     }
 
     #[test]
-    fn docker_stats_requests_explicit_fields_for_old_cli() {
+    fn stats_commands_adapt_to_docker_podman_wslc_and_nerdctl() {
         let docker = ContainerInstance::new(ContainerEngine::Docker, ContainerTransport::Cli, None);
-        let command = stats_command("Linux", &docker).unwrap();
-        assert!(command.contains("{{.CPUPerc}}"));
-        assert!(!command.contains("--format json"));
-        assert!(command.contains("ERR\\t%s"));
-    }
+        let docker_cmd = stats_command("Linux", &docker).unwrap();
+        assert!(docker_cmd.contains("{{.CPUPerc}}"));
+        assert!(!docker_cmd.contains("--format json"));
+        assert!(docker_cmd.contains("ERR\\t%s"));
 
-    #[test]
-    fn stats_command_omits_no_stream_for_wslc() {
         let wslc = ContainerInstance::new(ContainerEngine::Wslc, ContainerTransport::Cli, None);
-        let windows = stats_command("Windows", &wslc).unwrap();
-        assert!(windows.contains("FromBase64String("));
-        assert!(
-            !stats_command("Windows", &wslc)
-                .unwrap()
-                .contains("--no-stream")
-        );
+        let wslc_cmd = stats_command("Windows", &wslc).unwrap();
+        assert!(wslc_cmd.contains("FromBase64String("));
+        assert!(!wslc_cmd.contains("--no-stream"));
+
         let podman = ContainerInstance::new(ContainerEngine::Podman, ContainerTransport::Cli, None);
         assert!(
             stats_command("Linux", &podman)
                 .unwrap()
                 .contains("stats --no-stream --format json")
         );
-    }
 
-    #[test]
-    fn nerdctl_stats_requests_the_id_field_and_a_single_sample() {
         let nerdctl =
             ContainerInstance::new(ContainerEngine::Nerdctl, ContainerTransport::Cli, None);
-        let command =
+        let nerdctl_cmd =
             crate::shell::decoded_posix_script(&stats_command("Linux", &nerdctl).unwrap());
-        assert!(command.contains("stats --no-stream --format '{{json .}}'"));
+        assert!(nerdctl_cmd.contains("stats --no-stream --format '{{json .}}'"));
         let stats = parse_stats("===CONTAINER_STATS===\nSTAT\t{\"ID\":\"a123\",\"Name\":\"web\",\"CPUPerc\":\"2.5%\",\"MemUsage\":\"4MiB / 2GiB\",\"PIDs\":\"7\"}\n===CONTAINER_STATS_END===").unwrap();
         assert_eq!(stats[0].id, "a123");
         assert_eq!(stats[0].cpu_percent_value, 2.5);

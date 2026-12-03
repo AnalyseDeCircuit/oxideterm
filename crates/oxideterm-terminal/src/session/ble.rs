@@ -2631,59 +2631,55 @@ mod ble_tests {
     }
 
     #[test]
-    fn select_channel_characteristics_prefers_notify_and_write_without_response() {
+    fn select_channel_characteristics_handles_write_preferences_fallback_and_missing_roles() {
         let notify = characteristic(0x0001, btleplug::api::CharPropFlags::NOTIFY);
         let indicate = characteristic(0x0003, btleplug::api::CharPropFlags::INDICATE);
         let write = characteristic(0x0004, btleplug::api::CharPropFlags::WRITE);
         let wwr = characteristic(0x0005, btleplug::api::CharPropFlags::WRITE_WITHOUT_RESPONSE);
-        let mut characteristics = std::collections::BTreeSet::new();
-        characteristics.insert(indicate.clone());
-        characteristics.insert(write.clone());
-        characteristics.insert(notify.clone());
-        characteristics.insert(wwr.clone());
-        let (n, w, wt) = select_channel_characteristics(&characteristics, true).unwrap();
-        assert_eq!(n.uuid, notify.uuid);
-        assert_eq!(w.uuid, wwr.uuid);
-        assert_eq!(wt, btleplug::api::WriteType::WithoutResponse);
-    }
+        let full = std::collections::BTreeSet::from([
+            indicate,
+            write.clone(),
+            notify.clone(),
+            wwr.clone(),
+        ]);
 
-    #[test]
-    fn select_channel_characteristics_unchecked_prefers_acknowledged_write() {
-        let notify = characteristic(0x0001, btleplug::api::CharPropFlags::NOTIFY);
-        let write = characteristic(0x0004, btleplug::api::CharPropFlags::WRITE);
-        let wwr = characteristic(0x0005, btleplug::api::CharPropFlags::WRITE_WITHOUT_RESPONSE);
-        let mut characteristics = std::collections::BTreeSet::new();
-        characteristics.insert(write.clone());
-        characteristics.insert(notify.clone());
-        characteristics.insert(wwr.clone());
-        let (n, w, wt) = select_channel_characteristics(&characteristics, false).unwrap();
-        assert_eq!(n.uuid, notify.uuid);
-        assert_eq!(w.uuid, write.uuid);
-        assert_eq!(wt, btleplug::api::WriteType::WithResponse);
-    }
+        let (n, w, wt) = select_channel_characteristics(&full, true).unwrap();
+        assert_eq!(
+            (n.uuid, w.uuid, wt),
+            (
+                notify.uuid,
+                wwr.uuid,
+                btleplug::api::WriteType::WithoutResponse
+            )
+        );
 
-    #[test]
-    fn select_channel_characteristics_unchecked_falls_back_to_write_without_response() {
-        // Devices exposing only a write-without-response characteristic must
-        // keep the channel usable when the acknowledged write is requested:
-        // the OS rejects WithResponse on characteristics without WRITE.
-        let notify = characteristic(0x0001, btleplug::api::CharPropFlags::NOTIFY);
-        let wwr = characteristic(0x0005, btleplug::api::CharPropFlags::WRITE_WITHOUT_RESPONSE);
-        let mut characteristics = std::collections::BTreeSet::new();
-        characteristics.insert(wwr.clone());
-        characteristics.insert(notify.clone());
-        let (n, w, wt) = select_channel_characteristics(&characteristics, false).unwrap();
-        assert_eq!(n.uuid, notify.uuid);
-        assert_eq!(w.uuid, wwr.uuid);
-        assert_eq!(wt, btleplug::api::WriteType::WithoutResponse);
-    }
+        let (n, w, wt) = select_channel_characteristics(&full, false).unwrap();
+        assert_eq!(
+            (n.uuid, w.uuid, wt),
+            (
+                notify.uuid,
+                write.uuid,
+                btleplug::api::WriteType::WithResponse
+            )
+        );
 
-    #[test]
-    fn select_channel_characteristics_rejects_missing_roles() {
-        let read_only = characteristic(0x0001, btleplug::api::CharPropFlags::READ);
-        let mut characteristics = std::collections::BTreeSet::new();
-        characteristics.insert(read_only);
-        assert!(select_channel_characteristics(&characteristics, true).is_none());
+        // Devices exposing only write-without-response must fall back instead of requesting WithResponse.
+        let wwr_only = std::collections::BTreeSet::from([wwr.clone(), notify.clone()]);
+        let (n, w, wt) = select_channel_characteristics(&wwr_only, false).unwrap();
+        assert_eq!(
+            (n.uuid, w.uuid, wt),
+            (
+                notify.uuid,
+                wwr.uuid,
+                btleplug::api::WriteType::WithoutResponse
+            )
+        );
+
+        let read_only = std::collections::BTreeSet::from([characteristic(
+            0x0001,
+            btleplug::api::CharPropFlags::READ,
+        )]);
+        assert!(select_channel_characteristics(&read_only, true).is_none());
     }
 
     #[test]

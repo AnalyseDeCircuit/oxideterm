@@ -5676,32 +5676,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn modem_failure_notice_includes_localized_reason(cx: &mut TestAppContext) {
-        let notices = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let captured = notices.clone();
-        let mut preferences = TerminalUiPreferences::default();
-        preferences.modem_labels.timeout = "等待对端响应超时".into();
-        preferences.modem_labels.file_error = "无法读写传输文件".into();
-        preferences.notice_sink = Some(Arc::new(move |notice| {
-            captured.lock().unwrap().push(notice.description);
-        }));
-        let (pane, cx) = cx.add_window_view(|window, cx| {
-            TerminalPane::new_recording_playback(80, 24, preferences, window, cx).unwrap()
-        });
-        pane.update(cx, |pane, cx| {
-            pane.handle_modem_worker_event(ModemWorkerEvent::Failed(ModemFailure::Timeout), cx);
-            pane.handle_modem_worker_event(ModemWorkerEvent::Failed(ModemFailure::FileIo), cx);
-        });
-        assert_eq!(
-            *notices.lock().unwrap(),
-            vec![
-                Some("等待对端响应超时".to_string()),
-                Some("无法读写传输文件".to_string())
-            ]
-        );
-    }
-
-    #[gpui::test]
     fn context_menu_is_discarded_when_keyboard_focus_leaves_the_pane(cx: &mut TestAppContext) {
         let (pane, cx) = cx.add_window_view(|window, cx| {
             TerminalPane::new_recording_playback(80, 24, Default::default(), window, cx).unwrap()

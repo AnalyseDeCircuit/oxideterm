@@ -1102,33 +1102,23 @@ mod tests {
     }
 
     #[test]
-    fn service_short_name_resolves_sig_16bit_uuids_and_falls_back_for_vendor() {
+    fn service_names_resolve_nus_sig_16bit_and_vendor_uuids() {
         let battery = Uuid::parse_str("0000180f-0000-1000-8000-00805f9b34fb").unwrap();
+        let unknown_sig = Uuid::parse_str("0000fb00-0000-1000-8000-00805f9b34fb").unwrap();
+        let vendor = Uuid::from_u128(0x0000fd5d_b5a3_f393_e0a9_e50e24dcca9e);
+
         assert_eq!(super::service_short_name(&battery), "Battery Service");
-        // Unmapped 16-bit UUIDs keep their numeric identifier so the user can
-        // still identify the service without the long form.
-        let unknown = Uuid::parse_str("0000fb00-0000-1000-8000-00805f9b34fb").unwrap();
-        assert_eq!(super::service_short_name(&unknown), "0xFB00");
-        // Vendor UUIDs (e.g. NUS) do not match the Bluetooth base and must
-        // surface their full canonical form.
+        assert_eq!(super::service_short_name(&unknown_sig), "0xFB00");
         assert_eq!(
             super::service_short_name(&NORDIC_UART_SERVICE_UUID),
             "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
         );
-    }
 
-    #[test]
-    fn service_display_name_prefers_nus_and_sig_names() {
         assert_eq!(
             super::service_display_name(&NORDIC_UART_SERVICE_UUID),
             "NUS"
         );
-        // 16-bit SIG UUIDs are recognized only in their Bluetooth base
-        // UUID embedding (`0000XXXX-0000-1000-8000-00805F9B34FB`).
-        let battery = Uuid::from_u128(0x0000180F_0000_1000_8000_0080_5F9B_34FB);
         assert_eq!(super::service_display_name(&battery), "Battery Service");
-        // Vendor UUIDs other than NUS keep their full canonical form.
-        let vendor = Uuid::from_u128(0x0000fd5d_b5a3_f393_e0a9_e50e24dcca9e);
         assert_eq!(
             super::service_display_name(&vendor),
             "0000fd5d-b5a3-f393-e0a9-e50e24dcca9e"

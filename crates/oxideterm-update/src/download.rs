@@ -556,7 +556,10 @@ fn build_update_http_client(
 ) -> Result<reqwest::Client, NativeUpdateError> {
     let builder = reqwest::Client::builder()
         .timeout(Duration::from_millis(DOWNLOAD_TIMEOUT_MS))
-        .user_agent(format!("OxideTerm/{}", oxideterm_environment::app_version()));
+        .user_agent(format!(
+            "OxideTerm/{}",
+            oxideterm_environment::app_version()
+        ));
     let builder = oxideterm_network_proxy::configure_update_http_client_builder(builder, proxy)
         .map_err(|error| NativeUpdateError::General(error.to_string()))?;
     builder.build().map_err(NativeUpdateError::Client)

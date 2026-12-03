@@ -266,7 +266,8 @@ impl<Terminal: Clone + 'static> AcpWorkspaceEntity<Terminal> {
         cx: &mut Context<Self>,
     ) -> Self {
         let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
-        let manager = oxideterm_ai::AcpConnectionManager::new(oxideterm_environment::app_version(), event_tx);
+        let manager =
+            oxideterm_ai::AcpConnectionManager::new(oxideterm_environment::app_version(), event_tx);
         cx.spawn(async move |weak, cx| {
             while let Some(event) = event_rx.recv().await {
                 if weak

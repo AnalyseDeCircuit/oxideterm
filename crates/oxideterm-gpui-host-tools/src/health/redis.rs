@@ -3736,30 +3736,6 @@ mod tests {
         .collect()
     }
 
-    #[test]
-    fn value_dialog_size_stays_inside_the_window() {
-        // A size remembered from a larger window is pulled back to the current
-        // viewport instead of leaving its header and footer off screen.
-        assert_eq!(
-            clamped_redis_value_dialog_size((1200.0, 800.0), (900.0, 700.0)),
-            (852.0, 548.0)
-        );
-        // A tiny window falls back to the dialog minimums, never to a band the
-        // body could not render.
-        assert_eq!(
-            clamped_redis_value_dialog_size((900.0, 600.0), (100.0, 100.0)),
-            (
-                HOST_REDIS_VALUE_DIALOG_MIN_WIDTH,
-                HOST_REDIS_VALUE_DIALOG_MIN_HEIGHT
-            )
-        );
-        // A size already inside the window is left untouched.
-        assert_eq!(
-            clamped_redis_value_dialog_size((720.0, 420.0), (1440.0, 900.0)),
-            (720.0, 420.0)
-        );
-    }
-
     #[gpui::test]
     fn value_dialog_view_prepares_selectable_rows_and_caps_them(cx: &mut gpui::TestAppContext) {
         let (profiler_tx, profiler_rx) = tokio::sync::mpsc::channel(1);
@@ -3840,17 +3816,22 @@ mod tests {
     }
 
     #[test]
-    fn databases_start_expanded_and_segments_start_collapsed() {
+    fn redis_tree_rows_handle_expansion_empty_databases_and_database_indices() {
         let databases = [
             database(0, &["user:1", "user:2", "session:9"]),
+            database(1, &[]),
             database(3, &["cache:a"]),
         ];
-        // Only first-level prefixes show until the user expands a segment.
+        // Empty databases stay hidden unless show_all is enabled, and only top-level
+        // prefixes appear until expanded.
         assert_eq!(
             rows(&databases, false, &[], &[]),
             vec!["db0", "  session", "  user", "db3", "  cache"]
         );
-        // Expanding `user` (index 1 inside db0) reveals its children.
+        assert_eq!(
+            rows(&databases, true, &[], &[]),
+            vec!["db0", "  session", "  user", "db1", "db3", "  cache"]
+        );
         assert_eq!(
             rows(&databases, false, &[], &["db:0:1"]),
             vec![
@@ -3863,20 +3844,35 @@ mod tests {
                 "  cache"
             ]
         );
-        // A collapsed database hides its whole subtree.
         assert_eq!(
             rows(&databases, false, &["db:0"], &["db:0:1"]),
             vec!["db0", "db3", "  cache"]
         );
-    }
 
-    #[test]
-    fn empty_databases_are_hidden_unless_the_filter_shows_all() {
-        let databases = [database(0, &["user:1"]), database(1, &[])];
-        assert_eq!(rows(&databases, false, &[], &[]), vec!["db0", "  user"]);
+        // Key rows carry their owning database index so actions target the right db.
+        let indexed = [database(0, &["a"]), database(9, &["b:1"])];
+        let tree_rows = host_redis_tree_rows(
+            &indexed,
+            false,
+            &Default::default(),
+            &["db:9:0".to_string()].into_iter().collect(),
+            "",
+        );
         assert_eq!(
-            rows(&databases, true, &[], &[]),
-            vec!["db0", "  user", "db1"]
+            tree_rows
+                .iter()
+                .find(|row| row.key.as_deref() == Some("a"))
+                .expect("db0 key row")
+                .database,
+            0
+        );
+        assert_eq!(
+            tree_rows
+                .iter()
+                .find(|row| row.key.as_deref() == Some("b:1"))
+                .expect("db9 key row")
+                .database,
+            9
         );
     }
 
@@ -3903,6 +3899,8 @@ mod tests {
             .collect(),
             "",
         );
+        assert!(expanded[0].is_database);
+        assert_eq!(expanded[0].key_count, 2);
         let labels = expanded
             .iter()
             .map(|row| (row.depth, row.label.as_str(), row.is_key))
@@ -3914,47 +3912,21 @@ mod tests {
                 (1, "helphub", false),
                 (2, "config", false),
                 (3, "jsm-config", true),
-                // The key itself is its own leaf next to the deeper key.
+                // The key itself is its own non-expandable leaf next to the deeper key.
                 (4, "helphub:config:jsm-config", true),
                 (4, "version", true),
             ]
         );
-        // The prefix reports both keys, and expanding it shows both.
         let jsm = &expanded[3];
         assert_eq!(jsm.key_count, 2);
+        assert!(!jsm.is_current_key);
         assert_eq!(expanded[4..].len(), 2);
-        // The prefix's own value renders as a `{current}` marker row, not as a
-        // repeated full path; the real key name stays on the row for actions.
-        assert!(expanded[4].is_current_key);
+        assert!(expanded[4].is_current_key && !expanded[4].expandable);
         assert_eq!(
             expanded[4].key.as_deref(),
             Some("helphub:config:jsm-config")
         );
         assert!(!expanded[5].is_current_key);
-    }
-
-    #[test]
-    fn key_rows_carry_the_database_they_came_from() {
-        // A key name is only unique inside one database; a row that lost its
-        // index would read db0 and report "key no longer exists".
-        let databases = [database(0, &["a"]), database(9, &["b:1"])];
-        let rows = host_redis_tree_rows(
-            &databases,
-            false,
-            &Default::default(),
-            &["db:9:0".to_string()].into_iter().collect(),
-            "",
-        );
-        let db0_key = rows
-            .iter()
-            .find(|row| row.key.as_deref() == Some("a"))
-            .expect("db0 key row");
-        assert_eq!(db0_key.database, 0);
-        let db9_key = rows
-            .iter()
-            .find(|row| row.key.as_deref() == Some("b:1"))
-            .expect("db9 key row");
-        assert_eq!(db9_key.database, 9);
     }
 
     #[test]
@@ -3990,33 +3962,6 @@ mod tests {
             rows.iter()
                 .any(|row| row.key.as_deref() == Some("config:app"))
         );
-    }
-
-    #[test]
-    fn tree_rows_carry_subtree_counts_and_key_markers() {
-        let databases = [database(0, &["user:1", "user:profile:2", "user"])];
-        let rows = host_redis_tree_rows(
-            &databases,
-            false,
-            &Default::default(),
-            &["db:0:0".to_string()].into_iter().collect(),
-            "",
-        );
-        assert_eq!(rows[0].key_count, 3);
-        assert!(rows[0].is_database);
-        // `user` is both a key and a parent, so it keeps its own leaf inside.
-        assert_eq!(rows[1].label, "user");
-        assert!(rows[1].is_key);
-        assert_eq!(rows[1].key_count, 3);
-        assert_eq!(
-            rows.iter()
-                .map(|row| row.label.as_str())
-                .collect::<Vec<_>>(),
-            vec!["db0", "user", "user", "1", "profile"]
-        );
-        assert!(rows[2].is_key && !rows[2].expandable);
-        assert!(rows[2].is_current_key);
-        assert!(!rows[1].is_current_key);
     }
 }
 

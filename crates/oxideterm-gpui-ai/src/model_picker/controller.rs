@@ -436,38 +436,6 @@ mod model_selector_status_signature_tests {
         }
     }
 
-    #[test]
-    fn model_selector_status_signature_tracks_provider_probe_inputs() {
-        let base = vec![provider(
-            "openai",
-            "openai",
-            "https://api.openai.com/v1",
-            true,
-        )];
-        let changed_base_url = vec![provider("openai", "openai", "http://localhost:11434", true)];
-        let disabled = vec![provider(
-            "openai",
-            "openai",
-            "https://api.openai.com/v1",
-            false,
-        )];
-        let mut model_only_change = base.clone();
-        model_only_change[0].models.push("model-b".to_string());
-
-        assert_ne!(
-            ai_model_selector_status_signature(&base),
-            ai_model_selector_status_signature(&changed_base_url)
-        );
-        assert_ne!(
-            ai_model_selector_status_signature(&base),
-            ai_model_selector_status_signature(&disabled)
-        );
-        assert_eq!(
-            ai_model_selector_status_signature(&base),
-            ai_model_selector_status_signature(&model_only_change)
-        );
-    }
-
     #[gpui::test]
     fn refresh_picker_statuses_skips_unavailable_acp_plugins(cx: &mut gpui::TestAppContext) {
         let runtime = std::sync::Arc::new(

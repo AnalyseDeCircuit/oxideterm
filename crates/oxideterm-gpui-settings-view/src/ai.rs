@@ -654,7 +654,6 @@ pub fn settings_ai_policy_warning(tokens: &ThemeTokens, label: String) -> AnyEle
         .into_any_element()
 }
 
-
 pub mod confirm;
 pub mod text_editor;
 

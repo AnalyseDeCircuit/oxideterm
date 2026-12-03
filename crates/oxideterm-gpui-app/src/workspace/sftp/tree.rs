@@ -50,15 +50,19 @@ mod tests {
     }
 
     #[gpui::test]
-    fn flatten_orders_directories_then_children_by_depth(cx: &mut TestAppContext) {
+    fn flatten_orders_directories_children_and_loading_markers(cx: &mut TestAppContext) {
         let entity = prepare_entity(cx);
         entity.update(cx, |sftp, _cx| {
             sftp.remote_files = vec![
                 file("b.txt", "/root/b.txt", SftpFileType::File),
                 file("dir2", "/root/dir2", SftpFileType::Directory),
                 file("dir1", "/root/dir1", SftpFileType::Directory),
+                file("queued", "/root/queued", SftpFileType::Directory),
             ];
             sftp.tree_expanded.insert("/root/dir1".to_string());
+            sftp.tree_expanded.insert("/root/queued".to_string());
+            sftp.tree_loading.insert("/root/dir1".to_string());
+            sftp.tree_pending.push_back("/root/queued".to_string());
             sftp.tree_children.insert(
                 "/root/dir1".to_string(),
                 vec![file(
@@ -73,10 +77,11 @@ mod tests {
             .iter()
             .map(|row| row.entry.name.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(names, vec!["dir1", "child.txt", "dir2", "b.txt"]);
+        assert_eq!(names, vec!["dir1", "child.txt", "dir2", "queued", "b.txt"]);
+        assert!(rows[0].expanded && rows[0].loading);
         assert_eq!(rows[1].depth, 1);
-        assert!(rows[0].expanded);
-        assert!(!rows[2].expanded);
+        assert!(!rows[2].expanded && !rows[2].loading);
+        assert!(rows[3].loading, "queued directories also need a spinner");
     }
 
     #[gpui::test]
@@ -117,10 +122,11 @@ mod tests {
     }
 
     #[gpui::test]
-    fn sync_target_follows_the_selected_tree_entry(cx: &mut TestAppContext) {
+    fn tree_selection_sync_target_and_context_menu_use_absolute_paths(cx: &mut TestAppContext) {
         let entity = prepare_entity(cx);
-        entity.update(cx, |sftp, _cx| {
-            sftp.remote_files = vec![file("dir", "/root/dir", SftpFileType::Directory)];
+        entity.update(cx, |sftp, cx| {
+            let dir = file("dir", "/root/dir", SftpFileType::Directory);
+            sftp.remote_files = vec![dir.clone()];
             sftp.tree_expanded.insert("/root/dir".into());
             sftp.tree_children.insert(
                 "/root/dir".into(),
@@ -133,16 +139,9 @@ mod tests {
             assert_eq!(sftp.terminal_sync_path(true), "/root/dir");
             sftp.tree_selected = Some("/outside".into());
             assert_eq!(sftp.terminal_sync_path(true), "/root");
-        });
-    }
 
-    #[gpui::test]
-    fn tree_context_menu_targets_the_absolute_row_path(cx: &mut TestAppContext) {
-        let entity = prepare_entity(cx);
-        entity.update(cx, |sftp, cx| {
             sftp.remote_selected.insert("unrelated".to_string());
-            let row = file("dir", "/root/dir", SftpFileType::Directory);
-            sftp.open_tree_context_menu(row, 10.0, 20.0, cx);
+            sftp.open_tree_context_menu(dir, 10.0, 20.0, cx);
             assert_eq!(sftp.tree_selected.as_deref(), Some("/root/dir"));
             assert!(sftp.remote_selected.is_empty());
             let menu = sftp.context_menu.as_ref().expect("tree menu");
@@ -155,75 +154,45 @@ mod tests {
     }
 
     #[gpui::test]
-    fn flatten_marks_loading_directories(cx: &mut TestAppContext) {
-        let entity = prepare_entity(cx);
-        entity.update(cx, |sftp, _cx| {
-            sftp.remote_files = vec![
-                file("dir", "/root/dir", SftpFileType::Directory),
-                file("queued", "/root/queued", SftpFileType::Directory),
-            ];
-            sftp.tree_expanded.insert("/root/dir".to_string());
-            sftp.tree_expanded.insert("/root/queued".to_string());
-            sftp.tree_loading.insert("/root/dir".to_string());
-            sftp.tree_pending.push_back("/root/queued".to_string());
-        });
-        let rows = entity.read_with(cx, |sftp, _| sftp.flatten_sftp_tree_rows());
-        assert!(rows[0].loading);
-        assert!(rows[0].expanded);
-        assert!(rows[1].loading, "queued directories also need a spinner");
-    }
+    fn stale_or_reset_tree_results_are_dropped(cx: &mut TestAppContext) {
+        let stale_result = || SftpWorkerResult::TreeChildren {
+            surface_id: SftpSurfaceId::Sidebar,
+            remote_id: SftpRemoteId::Node(NodeId::new("node")),
+            view_generation: 1,
+            tree_generation: 0,
+            path: "/root/dir".to_string(),
+            result: Ok(listing("/root/dir", Vec::new())),
+        };
 
-    #[gpui::test]
-    fn stale_tree_result_is_dropped(cx: &mut TestAppContext) {
+        // View generation bump drops older tree results.
         let entity = prepare_entity(cx);
         entity.update(cx, |sftp, _cx| {
             sftp.view_generation = 2;
             sftp.tree_loading.insert("/root/dir".to_string());
         });
         let mut effects = VecDeque::new();
-        let result = SftpWorkerResult::TreeChildren {
-            surface_id: SftpSurfaceId::Sidebar,
-            remote_id: SftpRemoteId::Node(NodeId::new("node")),
-            view_generation: 1,
-            tree_generation: 0,
-            path: "/root/dir".to_string(),
-            result: Ok(listing("/root/dir", Vec::new())),
-        };
         let changed = entity.update(cx, |sftp, cx| {
-            sftp.reduce_worker_result(result, &mut effects, cx)
+            sftp.reduce_worker_result(stale_result(), &mut effects, cx)
         });
-        assert!(!changed);
-        assert!(effects.is_empty());
+        assert!(!changed && effects.is_empty());
         assert!(
             entity.read_with(cx, |sftp, _| sftp.tree_children.is_empty()),
             "stale result must not populate the cache"
         );
-    }
 
-    #[gpui::test]
-    fn tree_reset_invalidates_inflight_children_result(cx: &mut TestAppContext) {
-        let entity = prepare_entity(cx);
-        entity.update(cx, |sftp, _cx| {
+        // Tree reset advances tree_generation and drops inflight results from the old epoch.
+        let reset_entity = prepare_entity(cx);
+        reset_entity.update(cx, |sftp, _cx| {
             sftp.tree_expanded.insert("/root/dir".to_string());
             sftp.tree_loading.insert("/root/dir".to_string());
             sftp.clear_sftp_tree_state();
         });
-        let mut effects = VecDeque::new();
-        let result = SftpWorkerResult::TreeChildren {
-            surface_id: SftpSurfaceId::Sidebar,
-            remote_id: SftpRemoteId::Node(NodeId::new("node")),
-            view_generation: 1,
-            tree_generation: 0,
-            path: "/root/dir".to_string(),
-            result: Ok(listing("/root/dir", Vec::new())),
-        };
-        let changed = entity.update(cx, |sftp, cx| {
-            sftp.reduce_worker_result(result, &mut effects, cx)
+        let changed = reset_entity.update(cx, |sftp, cx| {
+            sftp.reduce_worker_result(stale_result(), &mut effects, cx)
         });
-        assert!(!changed);
-        assert!(effects.is_empty());
+        assert!(!changed && effects.is_empty());
         assert!(
-            entity.read_with(cx, |sftp, _| {
+            reset_entity.read_with(cx, |sftp, _| {
                 sftp.tree_children.is_empty() && sftp.tree_loading.is_empty()
             }),
             "a reset must drop results from the previous tree epoch"

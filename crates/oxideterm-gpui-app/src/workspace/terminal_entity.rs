@@ -1150,13 +1150,8 @@ pub(super) mod tests {
             terminal.retain_live_broadcast_targets(&HashSet::from([a, outside]));
             assert_eq!(terminal.filter_broadcast_targets(a, vec![outside]), vec![]);
             assert!(!terminal.broadcast_enabled());
-        });
-    }
 
-    #[gpui::test]
-    fn empty_named_broadcast_group_stays_disabled(cx: &mut TestAppContext) {
-        let terminal = new_terminal_entity(cx);
-        terminal.update(cx, |terminal, _cx| {
+            // An empty named broadcast group cannot be enabled.
             terminal.select_broadcast_group(uuid::Uuid::new_v4(), &[]);
             assert!(!terminal.broadcast_enabled());
             terminal.toggle_broadcast();

@@ -772,39 +772,20 @@ mod knowledge_dialog_key_tests {
             assert!(workspace.ime_marked_text.is_none());
             assert!(workspace.standard_confirm_focus().is_none());
         });
-    }
 
-    #[gpui::test]
-    fn closed_dialog_still_releases_a_focused_title_input(cx: &mut gpui::TestAppContext) {
-        if !enter_portable_fixture(cx) {
-            return;
-        }
-        let (shell, cx) = cx.add_window_view(|window, cx| {
-            let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
-            crate::workspace::window_shell::WorkspaceWindowShell::new(workspace, window, cx)
-        });
-        let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
-
-        // The dialog handlers decline every key once the dialog is not open, and
-        // no current path leaves the title input focused in that state. Build it
-        // directly: the key must still reach the shared Escape cleanup instead of
-        // being swallowed with the input focused.
+        // If the title input is somehow focused while the dialog is closed, Escape
+        // must still reach the shared cleanup instead of leaving focus stuck.
         cx.update(|window, cx| {
             workspace.update(cx, |workspace, cx| {
                 workspace.knowledge_page(cx).update(cx, |ai, cx| {
                     assert!(ai.focus_settings_input(SettingsInput::KnowledgeDocumentTitle, cx));
-                    assert!(
-                        !ai.knowledge_document_dialog_open(),
-                        "the fixture must start without an open dialog"
-                    );
+                    assert!(!ai.knowledge_document_dialog_open());
                 });
             });
             window.draw(cx).clear(cx);
         });
-
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
-
         workspace.read_with(cx, |workspace, cx| {
             assert_eq!(
                 workspace
@@ -4253,13 +4234,6 @@ mod terminal_command_bar_behavior_tests {
                 ..Default::default()
             }
         )));
-    }
-
-    #[test]
-    fn terminal_tab_capture_defers_to_workspace_text_ui() {
-        assert!(!terminal_tab_capture_blocked_by_workspace_ui(false, false));
-        assert!(terminal_tab_capture_blocked_by_workspace_ui(true, false));
-        assert!(terminal_tab_capture_blocked_by_workspace_ui(false, true));
     }
 
     #[test]

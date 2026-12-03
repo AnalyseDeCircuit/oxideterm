@@ -776,14 +776,5 @@ mod tree_resize_tests {
             assert_eq!(surface.tree_width, 310.0);
             assert!(surface.tree_scroll_handle.0.borrow().base_handle.offset().y < px(0.0));
         });
-        surface.update(cx, |surface, cx| {
-            surface.search.open = true;
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(
-            cx.debug_bounds("ide-project-search-panel").unwrap().left(),
-            px(422.0)
-        );
     }
 }

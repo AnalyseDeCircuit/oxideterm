@@ -887,32 +887,25 @@ mod tests {
     }
 
     #[test]
-    fn log_file_never_exceeds_configured_size_limit() {
+    fn log_size_limit_caps_bounded_files_and_allows_unlimited_writes() {
         let directory = tempfile::tempdir().unwrap();
         let mut bounded = options(directory.path());
         bounded.include_control_sequences = true;
         bounded.max_file_bytes = Some(4);
         let mut log = TerminalSessionLog::start(bounded).unwrap();
         let path = log.status().path.unwrap();
-
         log.write_output(b"abcdef".to_vec()).unwrap();
         assert!(log.finish().is_err());
-
         assert!(fs::metadata(path).unwrap().len() <= 4);
-    }
 
-    #[test]
-    fn unlimited_log_writes_past_the_default_test_boundary() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut unlimited = options(directory.path());
+        let unlimited_dir = tempfile::tempdir().unwrap();
+        let mut unlimited = options(unlimited_dir.path());
         unlimited.include_control_sequences = true;
         unlimited.max_file_bytes = None;
         let mut log = TerminalSessionLog::start(unlimited).unwrap();
         let content = vec![b'x'; 2048];
-
         log.write_output(content.clone()).unwrap();
         let path = log.finish().unwrap();
-
         assert_eq!(fs::read(path).unwrap(), content);
     }
 
@@ -1053,7 +1046,7 @@ mod tests {
     }
 
     #[test]
-    fn file_name_variables_cannot_escape_the_log_directory() {
+    fn file_name_sanitizes_traversal_and_rejects_windows_device_names() {
         let directory = tempfile::tempdir().unwrap();
         let mut configured = options(directory.path());
         configured.file_name_template = "{session}.log".to_string();
@@ -1068,15 +1061,10 @@ mod tests {
             path.file_name().and_then(|name| name.to_str()),
             Some("production_host.log")
         );
-    }
 
-    #[test]
-    fn file_name_rejects_windows_device_names_on_every_platform() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut configured = options(directory.path());
-        configured.file_name_template = "CON.extra".to_string();
-
-        assert!(TerminalSessionLog::start(configured).is_err());
+        let mut device_name = options(directory.path());
+        device_name.file_name_template = "CON.extra".to_string();
+        assert!(TerminalSessionLog::start(device_name).is_err());
     }
 
     #[cfg(unix)]

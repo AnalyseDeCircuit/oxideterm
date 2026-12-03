@@ -6077,10 +6077,6 @@ mod tests {
             free_type_drag_action(Modifiers::default(), false),
             Some(FreeTypeDragAction::CopySelection)
         );
-    }
-
-    #[test]
-    fn free_type_selected_text_command_input_rejects_multiline_text() {
         assert!(free_type_selected_text_can_be_command_input("plain-text"));
         assert!(!free_type_selected_text_can_be_command_input(""));
         assert!(!free_type_selected_text_can_be_command_input(
@@ -6252,84 +6248,64 @@ mod tests {
     }
 
     #[test]
-    fn free_type_cursor_delta_moves_by_characters_for_wide_cells() {
-        let snapshot = test_snapshot_with_cursor(vec![test_row("$ 你a", true)], 0, 5, 20);
-        let input_state = TerminalAutosuggestInputState {
+    fn free_type_cursor_delta_handles_wide_grapheme_and_zero_width_cells() {
+        // Wide CJK cells advance by character steps rather than terminal columns.
+        let wide_snapshot = test_snapshot_with_cursor(vec![test_row("$ 你a", true)], 0, 5, 20);
+        let wide_state = TerminalAutosuggestInputState {
             value: "你a".to_string(),
             cursor_index: "你a".len(),
             is_cursor_at_end: true,
         };
+        for (col, expected) in [(4, -1), (3, -1), (2, -2)] {
+            assert_eq!(
+                active_input_cursor_delta(
+                    &wide_snapshot,
+                    TerminalPoint { row: 0, col },
+                    Some(&wide_state),
+                ),
+                Some(expected),
+                "wide col={col}"
+            );
+        }
 
-        assert_eq!(
-            active_input_cursor_delta(
-                &snapshot,
-                TerminalPoint { row: 0, col: 4 },
-                Some(&input_state)
-            ),
-            Some(-1)
-        );
-        assert_eq!(
-            active_input_cursor_delta(
-                &snapshot,
-                TerminalPoint { row: 0, col: 3 },
-                Some(&input_state)
-            ),
-            Some(-1)
-        );
-        assert_eq!(
-            active_input_cursor_delta(
-                &snapshot,
-                TerminalPoint { row: 0, col: 2 },
-                Some(&input_state)
-            ),
-            Some(-2)
-        );
-    }
-
-    #[test]
-    fn free_type_cursor_delta_keeps_grapheme_clusters_together() {
+        // Combining marks and ZWJ emoji grapheme clusters stay atomic.
         let combining = "e\u{301}x";
-        let snapshot = test_snapshot_with_cursor(vec![test_row("$ e\u{301}x", true)], 0, 4, 20);
-        let input_state = TerminalAutosuggestInputState {
+        let combining_snapshot =
+            test_snapshot_with_cursor(vec![test_row("$ e\u{301}x", true)], 0, 4, 20);
+        let combining_state = TerminalAutosuggestInputState {
             value: combining.to_string(),
             cursor_index: combining.len(),
             is_cursor_at_end: true,
         };
-
         assert_eq!(
             command_cursor_index_for_cell(combining, 1),
             "e\u{301}".len()
         );
         assert_eq!(
             active_input_cursor_delta(
-                &snapshot,
+                &combining_snapshot,
                 TerminalPoint { row: 0, col: 3 },
-                Some(&input_state)
+                Some(&combining_state),
             ),
             Some(-1)
         );
-
         let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦x";
         assert_eq!(
             command_cursor_index_for_cell(family, 1),
             "👨\u{200d}👩\u{200d}👧\u{200d}👦".len()
         );
-    }
 
-    #[test]
-    fn free_type_cursor_delta_maps_zero_width_characters_without_extra_cells() {
-        let text = "a\u{200b}b";
-
-        assert_eq!(command_cursor_index_for_cell(text, 1), "a".len());
-        assert_eq!(command_cursor_index_for_cell(text, 2), text.len());
-
-        let input_state = TerminalAutosuggestInputState {
-            value: text.to_string(),
-            cursor_index: text.len(),
+        // Zero-width characters do not consume extra cells.
+        let zwsp = "a\u{200b}b";
+        assert_eq!(command_cursor_index_for_cell(zwsp, 1), "a".len());
+        assert_eq!(command_cursor_index_for_cell(zwsp, 2), zwsp.len());
+        let zwsp_state = TerminalAutosuggestInputState {
+            value: zwsp.to_string(),
+            cursor_index: zwsp.len(),
             is_cursor_at_end: true,
         };
         assert_eq!(
-            command_cursor_delta_between(&input_state, "a".len()),
+            command_cursor_delta_between(&zwsp_state, "a".len()),
             Some(-2)
         );
     }
@@ -6458,7 +6434,7 @@ mod tests {
     }
 
     #[test]
-    fn free_type_move_selection_handles_targets_before_after_and_inside_source() {
+    fn free_type_move_selection_handles_targets_and_emoji_graphemes() {
         let snapshot = test_snapshot_with_cursor(vec![test_row("$ abcdef", true)], 0, 8, 20);
         let selection = TerminalSelection {
             anchor: TerminalGridPoint { line: 0, col: 4 },
@@ -6470,74 +6446,57 @@ mod tests {
             cursor_index: "abcdef".len(),
             is_cursor_at_end: true,
         };
+        for (target_col, expected) in [
+            (2, b"\x1b[D\x1b[D\x08\x08\x1b[H\x1b[D\x1b[Dcd".as_slice()),
+            (8, b"cd\x1b[D\x1b[D\x1b[D\x1b[D\x08\x08".as_slice()),
+            (5, b"".as_slice()),
+        ] {
+            assert_eq!(
+                free_type_selection_move_bytes(
+                    &snapshot,
+                    selection,
+                    TerminalPoint {
+                        row: 0,
+                        col: target_col,
+                    },
+                    &input_state,
+                    TermMode::default(),
+                )
+                .as_deref(),
+                Some(expected),
+                "target_col={target_col}"
+            );
+        }
 
-        assert_eq!(
-            free_type_selection_move_bytes(
-                &snapshot,
-                selection,
-                TerminalPoint { row: 0, col: 2 },
-                &input_state,
-                TermMode::default(),
-            )
-            .as_deref(),
-            Some(b"\x1b[D\x1b[D\x08\x08\x1b[H\x1b[D\x1b[Dcd".as_slice())
-        );
-        assert_eq!(
-            free_type_selection_move_bytes(
-                &snapshot,
-                selection,
-                TerminalPoint { row: 0, col: 8 },
-                &input_state,
-                TermMode::default(),
-            )
-            .as_deref(),
-            Some(b"cd\x1b[D\x1b[D\x1b[D\x1b[D\x08\x08".as_slice())
-        );
-        assert_eq!(
-            free_type_selection_move_bytes(
-                &snapshot,
-                selection,
-                TerminalPoint { row: 0, col: 5 },
-                &input_state,
-                TermMode::default(),
-            ),
-            Some(Vec::new())
-        );
-    }
-
-    #[test]
-    fn free_type_move_selection_keeps_emoji_graphemes_together() {
         let command = "a👩‍💻你b";
         let command_width = terminal_text_display_width(command);
-        let snapshot = test_snapshot_with_cursor(
+        let emoji_snapshot = test_snapshot_with_cursor(
             vec![test_row(&format!("$ {command}"), true)],
             0,
             command_width + 2,
             20,
         );
-        let selection = TerminalSelection {
+        let emoji_selection = TerminalSelection {
             anchor: TerminalGridPoint { line: 0, col: 3 },
             head: TerminalGridPoint { line: 0, col: 4 },
             mode: TerminalSelectionMode::Simple,
         };
-        let input_state = TerminalAutosuggestInputState {
+        let emoji_state = TerminalAutosuggestInputState {
             value: command.to_string(),
             cursor_index: command.len(),
             is_cursor_at_end: true,
         };
-
         let bytes = free_type_selection_move_bytes(
-            &snapshot,
-            selection,
+            &emoji_snapshot,
+            emoji_selection,
             TerminalPoint {
                 row: 0,
                 col: command_width + 2,
             },
-            &input_state,
+            &emoji_state,
             TermMode::default(),
         )
         .expect("emoji selection should move");
-
         assert_eq!(
             bytes,
             ["👩‍💻".as_bytes(), b"\x1b[D\x1b[D\x1b[D\x08".as_slice()].concat()

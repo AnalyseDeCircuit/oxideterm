@@ -4938,46 +4938,6 @@ mod host_view_tests {
     }
 
     #[test]
-    fn host_view_default_order_keeps_groups_before_pass_through_rows() {
-        // A dragged local row can sit in `session_manual_order`, which ranks real
-        // ids only. Default ordering must still keep every pass-through row after
-        // the host groups instead of letting its rank win.
-        let mut local = session_row(
-            "local-terminal-group",
-            "Local",
-            "",
-            "",
-            ActiveSessionReadiness::Ready,
-        );
-        local.terminal_group = Some(TerminalGroup::Local);
-        let ordered = arrange_active_session_group_rows(
-            vec![
-                local,
-                session_row(
-                    "node-a",
-                    "root@z-host",
-                    "z-host",
-                    "root",
-                    ActiveSessionReadiness::Ready,
-                ),
-            ],
-            SessionSortOrder::Default,
-            &["local-terminal-group".to_string()],
-        );
-        assert_eq!(
-            ids(&ordered),
-            vec![
-                "session-host-group:z-host",
-                "session-host-group:z-host\u{1}root",
-                "local-terminal-group",
-            ]
-        );
-        assert_eq!(ordered[1].depth, 1);
-        assert_eq!(ordered[2].depth, 0);
-        assert!(ordered[2].is_last);
-    }
-
-    #[test]
     fn host_view_group_ids_stay_disjoint_from_real_node_ids() {
         // Restored snapshots are unvalidated strings, so a real node can already
         // own the id a host group would generate.
@@ -5017,8 +4977,45 @@ mod host_view_tests {
     }
 
     #[test]
-    fn host_view_sorts_groups_by_name() {
-        let sorted = sort_active_session_rows(
+    fn host_view_sort_orders_preserve_groups_and_readiness() {
+        // Default ordering keeps pass-through rows after host groups even when
+        // manual order ranks a dragged local row first.
+        let mut local = session_row(
+            "local-terminal-group",
+            "Local",
+            "",
+            "",
+            ActiveSessionReadiness::Ready,
+        );
+        local.terminal_group = Some(TerminalGroup::Local);
+        let default_ordered = arrange_active_session_group_rows(
+            vec![
+                local,
+                session_row(
+                    "node-a",
+                    "root@z-host",
+                    "z-host",
+                    "root",
+                    ActiveSessionReadiness::Ready,
+                ),
+            ],
+            SessionSortOrder::Default,
+            &["local-terminal-group".to_string()],
+        );
+        assert_eq!(
+            ids(&default_ordered),
+            vec![
+                "session-host-group:z-host",
+                "session-host-group:z-host\u{1}root",
+                "local-terminal-group",
+            ]
+        );
+        assert_eq!(default_ordered[1].depth, 1);
+        assert_eq!(default_ordered[2].depth, 0);
+        assert!(default_ordered[2].is_last);
+
+        // NameAscending orders hosts and nested user groups alphabetically.
+        let name_sorted = sort_active_session_rows(
             group_active_session_rows_by_host_user(vec![
                 session_row(
                     "b-node",
@@ -5046,7 +5043,7 @@ mod host_view_tests {
             &[],
         );
         assert_eq!(
-            ids(&sorted),
+            ids(&name_sorted),
             vec![
                 "session-host-group:a-host",
                 "session-host-group:a-host\u{1}bob",
@@ -5055,14 +5052,13 @@ mod host_view_tests {
                 "session-host-group:b-host\u{1}root",
             ]
         );
-        assert_eq!(sorted[1].depth, 1);
-        assert_eq!(sorted[2].depth, 1);
-        assert!(sorted[4].is_last);
-    }
+        assert_eq!(name_sorted[1].depth, 1);
+        assert_eq!(name_sorted[2].depth, 1);
+        assert!(name_sorted[4].is_last);
 
-    #[test]
-    fn host_view_connected_first_uses_aggregate_readiness() {
-        let sorted = sort_active_session_rows(
+        // ConnectedFirst uses aggregate readiness across all members (healthy
+        // member sits between two disconnected ones).
+        let connected_sorted = sort_active_session_rows(
             group_active_session_rows_by_host_user(vec![
                 session_row(
                     "down-node",
@@ -5071,8 +5067,6 @@ mod host_view_tests {
                     "root",
                     ActiveSessionReadiness::Disconnected,
                 ),
-                // The healthy member sits between two disconnected ones so a
-                // first-member or last-member shortcut cannot pass this case.
                 session_row(
                     "up-idle",
                     "up",
@@ -5099,7 +5093,7 @@ mod host_view_tests {
             &[],
         );
         assert_eq!(
-            ids(&sorted),
+            ids(&connected_sorted),
             vec![
                 "session-host-group:up-host",
                 "session-host-group:up-host\u{1}root",
@@ -5289,5 +5283,4 @@ mod host_view_render_tests {
             })
         });
     }
-
 }

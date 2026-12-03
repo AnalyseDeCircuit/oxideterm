@@ -1987,7 +1987,8 @@ fn remote_desktop_plugins_resolve_only_enabled_compatible_trusted_executables() 
             .contains("protocol version")
     );
     manifest.contributes.as_mut().unwrap().remote_desktop = Some(definition);
-    manifest.engines.as_mut().unwrap().oxideterm = Some(format!(">{}", oxideterm_environment::app_version()));
+    manifest.engines.as_mut().unwrap().oxideterm =
+        Some(format!(">{}", oxideterm_environment::app_version()));
     write_manifest(&directory, &manifest);
     registry = NativePluginRegistry::discover(&settings);
     assert!(registry.remote_desktop_providers().is_empty());

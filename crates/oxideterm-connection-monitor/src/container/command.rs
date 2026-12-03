@@ -1258,7 +1258,7 @@ mod run_option_tests {
     }
 
     #[test]
-    fn run_arguments_compose_flags_specs_and_command() {
+    fn run_arguments_format_flags_omit_empty_fields_and_validate_specs() {
         let args = run_arguments(
             "Linux",
             "nginx:alpine",
@@ -1270,11 +1270,8 @@ mod run_option_tests {
             args,
             "-d -it --name 'web' -p '8080:80' -p '53:53/udp' -v '/srv/data:/data:ro' 'nginx:alpine' '/bin/sh' '-lc' 'env'"
         );
-    }
 
-    #[test]
-    fn run_arguments_omit_empty_optional_fields() {
-        let args = run_arguments(
+        let minimal = run_arguments(
             "Linux",
             "alpine",
             &ContainerRunOptions {
@@ -1283,12 +1280,9 @@ mod run_option_tests {
             },
             shell_quote_single,
         )
-        .expect("args");
-        assert_eq!(args, "-d 'alpine'");
-    }
+        .expect("minimal args");
+        assert_eq!(minimal, "-d 'alpine'");
 
-    #[test]
-    fn run_option_specs_are_validated() {
         assert!(parse_run_options("127.0.0.1:8080:80, [::1]:5353:53/udp", "").is_ok());
         assert!(parse_run_options("8080:80/icmp", "").is_err());
         assert!(parse_run_options("host:8080:80", "").is_err());
