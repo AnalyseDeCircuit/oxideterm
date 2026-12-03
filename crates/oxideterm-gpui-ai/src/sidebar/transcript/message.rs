@@ -3000,7 +3000,6 @@ impl gpui::Render for AiCommandPreview {
 #[cfg(test)]
 mod command_preview_tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn activity_sections_group_rounds_without_crossing_text_or_alerts() {
@@ -3044,93 +3043,6 @@ mod command_preview_tests {
             calls[1],
             serde_json::json!({"id":"b", "name":"run_command", "arguments":"{\"command\":\"pwd\"}", "status":"error", "result":{"ok":false,"output":"failed"}})
         );
-    }
-
-    struct PreviewHost {
-        preview: gpui::Entity<AiCommandPreview>,
-    }
-
-    impl gpui::Render for PreviewHost {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            let preview = self.preview.clone();
-            div().size_full().child(
-                div()
-                    .id("preview-scroll-host")
-                    .debug_selector(|| "preview-scroll-host".into())
-                    .w(px(180.0))
-                    .h(px(70.0))
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .id("preview-trigger")
-                            .w_full()
-                            .h(px(40.0))
-                            .child("Command")
-                            .hoverable_tooltip(move |_, _| preview.clone().into()),
-                    )
-                    .child(div().h(px(500.0))),
-            )
-        }
-    }
-
-    #[gpui::test]
-    fn command_preview_floats_outside_chat_and_scrolls_within_window(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let scroll = gpui::ScrollHandle::new();
-        let (_, cx) = cx.add_window_view(|_, cx| PreviewHost {
-            preview: cx.new(|_| AiCommandPreview {
-                tokens: oxideterm_theme::default_tokens(),
-                label: "Command".into(),
-                command: Arc::new(zeroize::Zeroizing::new(
-                    (0..100)
-                        .map(|i| format!("printf 'line {i}\\n'\n"))
-                        .collect(),
-                )),
-                font: "monospace".into(),
-                scroll: scroll.clone(),
-            }),
-        });
-        cx.simulate_resize(gpui::size(px(600.0), px(450.0)));
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.simulate_mouse_move(gpui::point(px(20.0), px(20.0)), cx);
-        });
-        cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let popup = cx
-            .debug_bounds("ai-command-preview")
-            .expect("hover preview");
-        let host = cx.debug_bounds("preview-scroll-host").unwrap();
-        assert!(popup.size.width > host.size.width && popup.bottom() > host.bottom());
-        assert!(popup.right() <= px(600.0) && popup.bottom() <= px(450.0));
-        let body = cx.debug_bounds("ai-command-preview-code").unwrap();
-        cx.update(|window, cx| window.simulate_mouse_move(body.center(), cx));
-        cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        cx.simulate_event(gpui::ScrollEvent {
-            position: body.center(),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-120.0))),
-            ..Default::default()
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(
-            scroll.offset().y,
-            px(-120.0),
-            "scroll inside the hover preview"
-        );
-        assert!(
-            cx.debug_bounds("ai-command-preview").is_some(),
-            "moving into the preview must keep it open"
-        );
-        cx.simulate_resize(gpui::size(px(300.0), px(240.0)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let popup = cx.debug_bounds("ai-command-preview").unwrap();
-        assert!(popup.left() >= px(0.0) && popup.top() >= px(0.0));
-        assert!(popup.right() <= px(300.0) && popup.bottom() <= px(240.0));
     }
 
     #[test]

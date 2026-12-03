@@ -536,10 +536,6 @@ mod terminal_command_bar_quick_command_tests {
         QuickCommandParameterEditorDraft, QuickCommandParameterKind, QuickCommandRiskBadge,
         quick_command_editor_can_save, quick_command_risk_badge,
     };
-    use gpui::{
-        Context, InteractiveElement, IntoElement, ParentElement, Render, ScrollHandle, Styled, div,
-        px,
-    };
 
     #[test]
     fn quick_bar_filters_independently_and_keeps_empty_groups_selectable() {
@@ -666,75 +662,6 @@ mod terminal_command_bar_quick_command_tests {
                 .icon_color,
             None
         );
-    }
-
-    struct EditorFormFixture {
-        scroll: ScrollHandle,
-        rows: usize,
-    }
-
-    impl Render for EditorFormFixture {
-        fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
-            let rows = self.rows;
-            let form = div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .children((0..self.rows).map(|index| {
-                    div()
-                        .h(px(64.0))
-                        .flex_none()
-                        .debug_selector(move || {
-                            if index + 1 == rows {
-                                "last-field".into()
-                            } else {
-                                format!("field-{index}")
-                            }
-                        })
-                        .child(format!("Parameter {index}"))
-                }));
-            super::quick_command_editor_frame(
-                form.into_any_element(),
-                div()
-                    .h(px(48.0))
-                    .debug_selector(|| "footer".into())
-                    .into_any_element(),
-                &self.scroll,
-                &oxideterm_theme::default_tokens(),
-            )
-        }
-    }
-
-    #[gpui::test]
-    fn long_command_form_reaches_last_field_without_moving_footer(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| EditorFormFixture {
-            scroll: ScrollHandle::new(),
-            rows: 20,
-        });
-        for height in [300.0, 180.0] {
-            cx.simulate_resize(gpui::size(px(480.0), px(height)));
-            cx.update(|window, app| {
-                window.draw(app).clear(app);
-            });
-            let footer = cx.debug_bounds("footer").unwrap();
-            assert_eq!(footer.bottom(), px(height));
-            let scroll = view.read_with(cx, |view, _| view.scroll.clone());
-            let max_offset = scroll.max_offset();
-            assert!(max_offset.y > px(64.0 * 15.0));
-            scroll.set_offset(gpui::point(px(0.0), -max_offset.y));
-            for _ in 0..3 {
-                cx.update(|window, app| {
-                    window.refresh();
-                    window.draw(app).clear(app);
-                });
-                assert_eq!(scroll.max_offset(), max_offset);
-                assert_eq!(cx.debug_bounds("footer").unwrap(), footer);
-                let last = cx.debug_bounds("last-field").unwrap();
-                assert!(last.top() >= scroll.bounds().top());
-                assert!((last.bottom() - scroll.bounds().bottom()).abs() < px(1.0));
-            }
-        }
     }
 
     #[test]

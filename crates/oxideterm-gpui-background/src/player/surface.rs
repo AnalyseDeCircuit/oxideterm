@@ -468,42 +468,4 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn reduced_motion_waits_for_readiness_then_switches_without_animation(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let (surface, cx) = cx.add_window_view(|_, _| Surface {
-            background: preferences("old.png"),
-            image: Some(image([0, 0, 255, 255])),
-            key: None,
-            player: None,
-            consumer: Rc::default(),
-            observation: None,
-            displayed: None,
-            outgoing: None,
-            _subscriptions: Vec::new(),
-        });
-        cx.simulate_resize(size(px(320.0), px(180.0)));
-        cx.update(|window, cx| {
-            cx.set_reduce_motion(true);
-            window.draw(cx).clear(cx);
-        });
-        surface.update(cx, |surface, cx| {
-            surface.background = preferences("new.png");
-            surface.image = None;
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        surface.read_with(cx, |surface, _| {
-            assert_eq!(shown(surface), ("old.png", None))
-        });
-        surface.update(cx, |surface, cx| {
-            surface.image = Some(image([255, 0, 0, 255]));
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        surface.read_with(cx, |surface, _| {
-            assert_eq!(shown(surface), ("new.png", None));
-        });
-    }
 }

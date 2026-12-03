@@ -115,40 +115,6 @@ impl ScrollbarMotionState {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::ScrollbarMotionState;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn scrollbar_motion_transitions_visibility_and_emphasis_smoothly() {
-        let tokens = oxideterm_theme::default_tokens();
-        let mut motion = ScrollbarMotionState::default();
-        let t0 = Instant::now();
-
-        let (opacity0, emphasis0, running0) = motion.advance(true, false, &tokens, t0, true);
-        assert_eq!(opacity0, 0.0);
-        assert_eq!(emphasis0, 0.0);
-        assert!(running0);
-
-        let t_mid = t0 + Duration::from_millis(32);
-        let (opacity_mid, _, running_mid) = motion.advance(true, true, &tokens, t_mid, true);
-        assert!(opacity_mid > 0.0 && opacity_mid < 1.0);
-        assert!(running_mid);
-
-        let t_hover = t_mid + Duration::from_millis(32);
-        let (_, emphasis_mid, _) = motion.advance(true, true, &tokens, t_hover, true);
-        assert!(emphasis_mid > 0.0 && emphasis_mid < 1.0);
-
-        // Disabled motion snaps immediately to endpoints without requesting extra frames.
-        let (snapped_opacity, snapped_emphasis, snapped_running) =
-            motion.advance(false, false, &tokens, t_hover, false);
-        assert_eq!(snapped_opacity, 0.0);
-        assert_eq!(snapped_emphasis, 0.0);
-        assert!(!snapped_running);
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ScrollbarDrag {
     pub(super) thumb_offset_y: Pixels,

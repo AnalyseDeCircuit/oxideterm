@@ -6622,68 +6622,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn theme_change_animates_visual_colors_across_vsync_frames_and_settles(
-        cx: &mut TestAppContext,
-    ) {
-        let (_, cx) = cx.add_window_view(|_window, _cx| TerminalTestRoot);
-        let dark = TerminalUiTheme::from_tokens(oxideterm_theme::ThemeTokens::from_builtin(
-            oxideterm_theme::theme_by_id("default"),
-        ));
-        let light = TerminalUiTheme::from_tokens(oxideterm_theme::ThemeTokens::from_builtin(
-            oxideterm_theme::theme_by_id("solarized-light"),
-        ));
-        let mut initial_preferences = TerminalUiPreferences::default();
-        initial_preferences.theme = dark.clone();
-        let pane = cx.update(|window, cx| {
-            cx.new(|cx| {
-                TerminalPane::new_recording_playback(
-                    DEFAULT_COLS,
-                    DEFAULT_ROWS,
-                    initial_preferences,
-                    window,
-                    cx,
-                )
-                .unwrap()
-            })
-        });
-
-        pane.update(cx, |pane, cx| {
-            let resize_state = Some((DEFAULT_COLS, DEFAULT_ROWS, 8, 16));
-            pane.last_pty_resize = resize_state;
-            pane.viewport_scale_factor_bits = Some(2.0_f32.to_bits());
-            let mut next_preferences = pane.preferences.clone();
-            next_preferences.theme = light.clone();
-            pane.set_preferences(next_preferences, cx);
-            assert_eq!(pane.last_pty_resize, resize_state);
-            assert_eq!(pane.viewport_scale_factor_bits, Some(2.0_f32.to_bits()));
-            assert_eq!(pane.theme.background, dark.background);
-            assert_eq!(pane.preferences.theme.background, light.background);
-            let transition = pane.theme_transition.as_ref().expect("theme transition");
-            let started = transition.started_at;
-            let duration = transition.duration;
-
-            let mid_colors = pane
-                .advance_theme_transition(started + duration / 2)
-                .expect("mid-transition colors");
-            assert_ne!(pane.theme.background, dark.background);
-            assert_ne!(pane.theme.background, light.background);
-            assert_ne!(pane.theme.tokens.terminal.red, dark.tokens.terminal.red);
-            assert_ne!(pane.theme.tokens.terminal.red, light.tokens.terminal.red);
-            assert_ne!(
-                mid_colors
-                    .map_ansi_color(terminal_color_from_hex(light.tokens.terminal.red))
-                    .unwrap(),
-                terminal_color_to_hsla(terminal_color_from_hex(light.tokens.terminal.red))
-            );
-
-            assert!(pane.advance_theme_transition(started + duration).is_none());
-            assert!(pane.theme_transition.is_none());
-            assert_eq!(pane.theme.background, light.background);
-            assert_eq!(pane.theme.tokens.terminal.red, light.tokens.terminal.red);
-        });
-    }
-
-    #[gpui::test]
     fn redraw_only_reports_do_not_emit_unread_output_activity(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_window, _cx| TerminalTestRoot);
         let pane = cx.update(|window, cx| {

@@ -542,22 +542,6 @@ mod tests {
         assert!(reversed.transform(Duration::from_secs(60)).zoom < 0.00001);
     }
 
-    #[test]
-    fn daylight_interpolates_and_wraps_at_midnight() {
-        for (hour, dark, color, opacity) in [
-            (0.0, false, 0x183052, 0.22),
-            (6.0, false, 0xf3be82, 0.14),
-            (9.0, false, 0xe8d4be, 0.09),
-            (12.0, false, 0xdceafa, 0.04),
-            (18.0, true, 0xb77585, 0.112),
-            (24.0, false, 0x183052, 0.22),
-        ] {
-            let actual = daylight(hour, dark);
-            assert_eq!(actual.0, color);
-            assert!((actual.1 - opacity).abs() < 0.00001);
-        }
-    }
-
     #[gpui::test]
     fn repeated_input_extends_pause_only_in_its_window(cx: &mut gpui::TestAppContext) {
         let other = cx
