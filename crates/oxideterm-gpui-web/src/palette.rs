@@ -826,7 +826,7 @@ impl Workspace {
                     .settings
                     .read(cx)
                     .settings(cx)
-                    .terminal
+                    .general
                     .wrap_tab_switching;
                 let shortcut = oxideterm_gpui_shell::shortcuts::TabShortcut::Cycle {
                     forward: delta > 0,

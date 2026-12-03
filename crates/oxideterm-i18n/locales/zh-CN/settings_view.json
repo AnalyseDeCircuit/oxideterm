@@ -304,6 +304,8 @@
       "app_lock_detached_description": "此窗口已锁定，请在主窗口中解锁 OxideTerm。",
       "minimize_to_tray_on_close": "关闭窗口时最小化到托盘",
       "minimize_to_tray_on_close_hint": "点击窗口关闭按钮时，让 OxideTerm 继续在系统托盘中运行。",
+      "wrap_tab_switching": "循环切换标签页",
+      "wrap_tab_switching_hint": "关闭后，切换到第一个或最后一个标签页时不再循环。",
       "keep_running_on_close": "关闭窗口后继续运行 OxideTerm",
       "keep_running_on_close_hint": "关闭窗口后，OxideTerm 将继续在后台运行。"
     },
@@ -518,9 +520,6 @@
       "buffer": "缓冲区",
       "scrollback": "可见回滚行数",
       "scrollback_hint": "控制当前终端可滚动的历史行数。调低可以减少实时终端内存占用。",
-      "tab_switching": "标签页切换",
-      "wrap_tab_switching": "循环切换标签页",
-      "wrap_tab_switching_hint": "关闭后，切换到第一个或最后一个标签页时不再循环。",
       "bg_title": "背景",
       "bg_enabled": "启用背景",
       "bg_enabled_hint": "关闭后隐藏素材与特效，保留已添加的素材。",

@@ -1421,7 +1421,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let wrap = self.settings_store.settings().terminal.wrap_tab_switching;
+        let wrap = self.settings_store.settings().general.wrap_tab_switching;
         self.tab_shortcut(
             oxideterm_gpui_shell::shortcuts::TabShortcut::Cycle { forward, wrap },
             window,

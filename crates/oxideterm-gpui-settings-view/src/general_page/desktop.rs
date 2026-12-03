@@ -212,7 +212,7 @@ impl GeneralPage<'_> {
         match section {
             SettingsSectionId::GeneralLanguage
             | SettingsSectionId::GeneralExternalConnectionUris => {
-                self.general_preference_section(section, cx)
+                self.general_preference_section(section, false, cx)
             }
             SettingsSectionId::GeneralDataDirectory => {
                 let Some(data_dir_info) = self.data_dir.as_ref() else {
@@ -482,11 +482,11 @@ impl GeneralPage<'_> {
                 self.settings_card("settings_view.general.cli_companion", "", rows)
             }
             SettingsSectionId::GeneralStartup => self.launch_at_login_settings_card(cx),
-            SettingsSectionId::GeneralWindowBehavior
-                if cfg!(any(target_os = "windows", target_os = "macos")) =>
-            {
-                self.general_preference_section(section, cx)
-            }
+            SettingsSectionId::GeneralWindowBehavior => self.general_preference_section(
+                section,
+                cfg!(any(target_os = "windows", target_os = "macos")),
+                cx,
+            ),
             _ => div().into_any_element(),
         }
     }

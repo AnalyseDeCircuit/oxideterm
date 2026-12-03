@@ -304,6 +304,8 @@
       "app_lock_detached_description": "Cửa sổ này đã bị khóa. Hãy mở khóa OxideTerm từ cửa sổ chính.",
       "minimize_to_tray_on_close": "Thu nhỏ xuống khay hệ thống khi đóng cửa sổ",
       "minimize_to_tray_on_close_hint": "Giữ OxideTerm chạy trong khay hệ thống khi nhấn nút đóng cửa sổ.",
+      "wrap_tab_switching": "Chuyển tab theo vòng lặp",
+      "wrap_tab_switching_hint": "Khi tắt, việc chuyển tab sẽ dừng ở tab đầu tiên và tab cuối cùng.",
       "keep_running_on_close": "Tiếp tục chạy OxideTerm sau khi đóng cửa sổ",
       "keep_running_on_close_hint": "Sau khi đóng cửa sổ, OxideTerm sẽ tiếp tục chạy trong nền."
     },
@@ -516,9 +518,6 @@
       "buffer": "Buffer",
       "scrollback": "Số dòng cuộn lại hiển thị",
       "scrollback_hint": "Điều khiển số dòng lịch sử mà terminal đang hoạt động giữ lại để cuộn. Giá trị thấp hơn giúp giảm mức sử dụng bộ nhớ.",
-      "tab_switching": "Chuyển tab",
-      "wrap_tab_switching": "Chuyển tab theo vòng lặp",
-      "wrap_tab_switching_hint": "Khi tắt, việc chuyển tab sẽ dừng ở tab đầu tiên và tab cuối cùng.",
       "bg_title": "Nền",
       "bg_enabled": "Bật hình nền",
       "bg_enabled_hint": "Ẩn ảnh, video và hiệu ứng mà không xóa các tệp đã thêm.",

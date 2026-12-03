@@ -190,6 +190,7 @@ fn hash_settings_section_layout(
             launch_at_login.pending.hash(hasher);
             launch_at_login.error.hash(hasher);
             settings.general.minimize_to_tray_on_close.hash(hasher);
+            settings.general.wrap_tab_switching.hash(hasher);
             let cli = state.cli_companion_snapshot();
             cli.loading.hash(hasher);
             cli.error.is_some().hash(hasher);

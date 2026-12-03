@@ -25,10 +25,6 @@ pub fn set_highlight_tab_on_new_output(settings: &mut PersistedSettings, value: 
     settings.terminal.highlight_tab_on_new_output = value;
 }
 
-pub fn set_wrap_tab_switching(settings: &mut PersistedSettings, value: bool) {
-    settings.terminal.wrap_tab_switching = value;
-}
-
 pub fn set_terminal_smooth_scroll(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.smooth_scroll = value;
 }

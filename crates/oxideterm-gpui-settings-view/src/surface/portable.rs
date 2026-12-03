@@ -134,7 +134,6 @@ fn supported(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | TerminalDisplayCursor
                 | TerminalDisplayCommandMarks
                 | TerminalDisplayBuffer
-                | TerminalDisplayTabSwitching
                 | TerminalInputClipboard
                 | TerminalInputMouseLinks
                 | TerminalInputKeyboard
@@ -198,7 +197,6 @@ fn browser_section(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | TerminalLoggingSession
                 | TerminalTransferInBand
                 | TerminalTransferXmodem
-                | GeneralWindowBehavior
                 | GeneralExternalConnectionUris
                 | ConnectionsKnownHosts
                 | NetworkSharedProxy

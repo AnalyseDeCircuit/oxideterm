@@ -38,7 +38,6 @@ pub enum SettingsSectionId {
     TerminalDisplayCursor,
     TerminalDisplayCommandMarks,
     TerminalDisplayBuffer,
-    TerminalDisplayTabSwitching,
     TerminalInputClipboard,
     TerminalInputMouseLinks,
     TerminalInputKeyboard,
@@ -284,7 +283,6 @@ pub fn terminal_settings_sections(page: TerminalSettingsPage) -> &'static [Setti
             SettingsSectionId::TerminalDisplayCursor,
             SettingsSectionId::TerminalDisplayCommandMarks,
             SettingsSectionId::TerminalDisplayBuffer,
-            SettingsSectionId::TerminalDisplayTabSwitching,
         ],
         TerminalSettingsPage::Input => &[
             SettingsSectionId::TerminalPageSwitcher,
@@ -366,20 +364,15 @@ pub fn settings_tab_sections(
     dynamic: SettingsDynamicSectionCounts,
 ) -> Vec<SettingsSectionId> {
     match tab {
-        SettingsTab::General => {
-            let mut sections = vec![SettingsSectionId::GeneralStartup];
-            if cfg!(any(target_os = "windows", target_os = "macos")) {
-                sections.push(SettingsSectionId::GeneralWindowBehavior);
-            }
-            sections.extend([
-                SettingsSectionId::GeneralAppLock,
-                SettingsSectionId::GeneralLanguage,
-                SettingsSectionId::GeneralExternalConnectionUris,
-                SettingsSectionId::GeneralDataDirectory,
-                SettingsSectionId::GeneralCliCompanion,
-            ]);
-            sections
-        }
+        SettingsTab::General => vec![
+            SettingsSectionId::GeneralStartup,
+            SettingsSectionId::GeneralWindowBehavior,
+            SettingsSectionId::GeneralAppLock,
+            SettingsSectionId::GeneralLanguage,
+            SettingsSectionId::GeneralExternalConnectionUris,
+            SettingsSectionId::GeneralDataDirectory,
+            SettingsSectionId::GeneralCliCompanion,
+        ],
         SettingsTab::Portable => vec![SettingsSectionId::PortableRuntime],
         SettingsTab::Terminal => terminal_settings_sections(dynamic.terminal_page).to_vec(),
         SettingsTab::Appearance => vec![

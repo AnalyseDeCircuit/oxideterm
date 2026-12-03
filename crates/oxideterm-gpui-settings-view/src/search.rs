@@ -220,15 +220,6 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             ],
         ),
         terminal_search_entry(
-            TerminalSettingsPage::Display,
-            SettingsSectionId::TerminalDisplayTabSwitching,
-            "settings_view.terminal.tab_switching",
-            &[
-                "settings_view.terminal.wrap_tab_switching",
-                "settings_view.terminal.wrap_tab_switching_hint",
-            ],
-        ),
-        terminal_search_entry(
             TerminalSettingsPage::Input,
             SettingsSectionId::TerminalInputClipboard,
             "settings_view.terminal.input_clipboard",
@@ -924,14 +915,16 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         ),
     ];
 
-    if !desktop_operations || cfg!(any(target_os = "windows", target_os = "macos")) {
-        specs.push(settings_search_entry(
-            SettingsTab::General,
-            SettingsSectionId::GeneralWindowBehavior,
-            "settings_view.general.window_behavior",
-            &["settings_view.general.window_behavior_hint"],
-        ));
-    }
+    specs.push(settings_search_entry(
+        SettingsTab::General,
+        SettingsSectionId::GeneralWindowBehavior,
+        "settings_view.general.window_behavior",
+        &[
+            "settings_view.general.window_behavior_hint",
+            "settings_view.general.wrap_tab_switching",
+            "settings_view.general.wrap_tab_switching_hint",
+        ],
+    ));
     specs.push(settings_search_entry(
         SettingsTab::General,
         SettingsSectionId::GeneralAppLock,

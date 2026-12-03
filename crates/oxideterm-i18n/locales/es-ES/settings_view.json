@@ -304,6 +304,8 @@
       "app_lock_detached_description": "Esta ventana está bloqueada. Desbloquea OxideTerm desde la ventana principal.",
       "minimize_to_tray_on_close": "Minimizar a la bandeja al cerrar la ventana",
       "minimize_to_tray_on_close_hint": "Mantiene OxideTerm en ejecución en la bandeja del sistema al pulsar el botón de cerrar.",
+      "wrap_tab_switching": "Cambiar de pestaña en bucle",
+      "wrap_tab_switching_hint": "Cuando está desactivado, el cambio se detiene en la primera y la última pestaña.",
       "keep_running_on_close": "Mantener OxideTerm en ejecución tras cerrar la ventana",
       "keep_running_on_close_hint": "Al cerrar la ventana, OxideTerm seguirá ejecutándose en segundo plano."
     },
@@ -516,9 +518,6 @@
       "buffer": "Buffer",
       "scrollback": "Líneas visibles de historial",
       "scrollback_hint": "Controla cuántas líneas de historial conserva el terminal activo para desplazarse. Los valores más bajos reducen su uso de memoria.",
-      "tab_switching": "Cambio de pestañas",
-      "wrap_tab_switching": "Cambiar de pestaña en bucle",
-      "wrap_tab_switching_hint": "Cuando está desactivado, el cambio se detiene en la primera y la última pestaña.",
       "bg_title": "Fondo",
       "bg_enabled": "Activar fondo",
       "bg_enabled_hint": "Oculta el contenido y los efectos sin eliminar los archivos añadidos.",

@@ -304,6 +304,8 @@
       "app_lock_detached_description": "Cette fenêtre est verrouillée. Déverrouillez OxideTerm depuis la fenêtre principale.",
       "minimize_to_tray_on_close": "Réduire dans la zone de notification à la fermeture",
       "minimize_to_tray_on_close_hint": "Garde OxideTerm en cours d'exécution dans la zone de notification lorsque le bouton de fermeture est utilisé.",
+      "wrap_tab_switching": "Alterner les onglets en boucle",
+      "wrap_tab_switching_hint": "Lorsque désactivé, le changement s'arrête au premier et au dernier onglet.",
       "keep_running_on_close": "Continuer à exécuter OxideTerm après la fermeture de la fenêtre",
       "keep_running_on_close_hint": "Après la fermeture de la fenêtre, OxideTerm continue de s’exécuter en arrière-plan."
     },
@@ -516,9 +518,6 @@
       "buffer": "Tampon",
       "scrollback": "Lignes d’historique visibles",
       "scrollback_hint": "Définit le nombre de lignes d’historique que le terminal actif conserve pour le défilement. Une valeur plus basse réduit son utilisation de la mémoire.",
-      "tab_switching": "Changement d'onglet",
-      "wrap_tab_switching": "Alterner les onglets en boucle",
-      "wrap_tab_switching_hint": "Lorsque désactivé, le changement s'arrête au premier et au dernier onglet.",
       "bg_title": "Fond",
       "bg_enabled": "Activer l'arrière-plan",
       "bg_enabled_hint": "Masquer les médias et les effets sans supprimer les médias ajoutés.",

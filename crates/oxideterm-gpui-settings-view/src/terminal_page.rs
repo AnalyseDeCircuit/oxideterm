@@ -53,7 +53,6 @@ pub enum TerminalSettingsSection {
     Cursor,
     CommandMarks,
     Buffer,
-    TabSwitching,
     Clipboard,
     MouseLinks,
     Keyboard,
@@ -304,17 +303,6 @@ impl SettingsControls<'_> {
                         cx,
                     ),
                 ],
-            ),
-            TerminalSettingsSection::TabSwitching => self.settings_card(
-                "settings_view.terminal.tab_switching",
-                "",
-                vec![self.bool_row(
-                    "settings_view.terminal.wrap_tab_switching",
-                    "settings_view.terminal.wrap_tab_switching_hint",
-                    settings.terminal.wrap_tab_switching,
-                    set_wrap_tab_switching,
-                    cx,
-                )],
             ),
             TerminalSettingsSection::Clipboard => self.terminal_input_settings_card(
                 SettingsSectionId::TerminalInputClipboard,
