@@ -117,7 +117,9 @@ impl WorkspaceApp {
                 disabled_paths,
             },
         );
-        let local_shells = scan_shells();
+        // Use fast filesystem/PATH discovery before first frame so external probes
+        // (e.g. wsl.exe) cannot block UI startup; full discovery runs asynchronously below.
+        let local_shells = scan_shells_fast();
         let system_dark = matches!(
             window.appearance(),
             gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
@@ -1170,6 +1172,7 @@ impl WorkspaceApp {
             _session_manager_subscription: session_manager_subscription,
             remote_desktop,
             local_shells,
+            local_shells_scan: None,
             local_shell_launcher_open: false,
             local_shell_launcher_selected_id: None,
             archive_command: None,
@@ -1234,6 +1237,21 @@ impl WorkspaceApp {
         workspace.sync_active_privilege_prompt_inline_hint(cx);
         workspace.refresh_terminal_trigger_runtime(cx);
         workspace.schedule_automatic_native_update_check(cx);
+        // Complete full local-shell discovery (including bounded WSL probing on Windows)
+        // off the UI thread and merge results once ready.
+        workspace.local_shells_scan = Some(cx.spawn(async move |workspace, cx| {
+            let discovered = cx
+                .background_executor()
+                .spawn(async move { scan_shells() })
+                .await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                workspace.local_shells_scan = None;
+                if workspace.local_shells != discovered {
+                    workspace.local_shells = discovered;
+                    cx.notify();
+                }
+            });
+        }));
         cx.on_release(|workspace, cx| {
             workspace.mosh_plugin_sessions.set_available(false);
             workspace.flush_main_window_state(cx);

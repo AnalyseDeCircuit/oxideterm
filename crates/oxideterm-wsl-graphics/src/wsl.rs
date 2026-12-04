@@ -125,11 +125,74 @@ fn wsl_command_async() -> tokio::process::Command {
 }
 
 #[cfg(target_os = "windows")]
+const WSL_LIST_DISTROS_TIMEOUT: Duration = Duration::from_secs(3);
+
+#[cfg(target_os = "windows")]
+fn run_wsl_command_with_timeout(
+    command: &mut std::process::Command,
+    timeout_duration: Duration,
+) -> Option<std::process::Output> {
+    use std::{io::Read, process::Stdio, thread, time::Instant};
+
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_thread = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout_pipe.take() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_thread = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe.take() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + timeout_duration;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                thread::sleep(remaining.min(Duration::from_millis(20)));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+
+    let stdout = stdout_thread.join().unwrap_or_default();
+    let stderr = stderr_thread.join().unwrap_or_default();
+    status.map(|status| std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+#[cfg(target_os = "windows")]
 fn list_distros_impl() -> Result<Vec<WslDistro>, WslGraphicsError> {
-    let output = wsl_command()
-        .args(["--list", "--verbose"])
-        .output()
-        .map_err(|_| WslGraphicsError::WslNotAvailable)?;
+    let mut command = wsl_command();
+    command.args(["--list", "--verbose"]);
+    let output = run_wsl_command_with_timeout(&mut command, WSL_LIST_DISTROS_TIMEOUT)
+        .ok_or(WslGraphicsError::WslNotAvailable)?;
     if !output.status.success() {
         return Err(WslGraphicsError::WslNotAvailable);
     }

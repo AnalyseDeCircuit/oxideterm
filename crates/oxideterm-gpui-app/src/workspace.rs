@@ -213,7 +213,7 @@ use oxideterm_terminal::{
     BleGattHandle, BleSessionConfig, LocalPtyConfig, MoshTerminalConfig,
     RemoteShellIntegrationStatus, SerialSessionConfig, ShellInfo, SshSessionConfig,
     TelnetSessionConfig, TerminalCommandMarkDetectionSource, TerminalCursorShape,
-    TerminalLifecycle, scan_shells,
+    TerminalLifecycle, scan_shells, scan_shells_fast,
 };
 use oxideterm_theme::{ThemeTokens, UiDensityProfile, UiMotionProfile, UiRadii};
 use oxideterm_workspace::{
@@ -647,6 +647,7 @@ pub(crate) struct WorkspaceApp {
     _session_manager_subscription: Subscription,
     remote_desktop: Entity<remote_desktop::RemoteDesktopWorkspaceEntity>,
     local_shells: Vec<ShellInfo>,
+    local_shells_scan: Option<Task<()>>,
     local_shell_launcher_open: bool,
     local_shell_launcher_selected_id: Option<String>,
     archive_command: Option<terminal_archive::ArchiveCommandPreview>,
