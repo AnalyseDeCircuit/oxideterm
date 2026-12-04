@@ -1,0 +1,123 @@
+name: Binary Bloat Audit
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner OS to profile
+        required: true
+        default: ubuntu-22.04
+        type: choice
+        options:
+          - ubuntu-22.04
+          - macos-15
+      limit:
+        description: Number of top crates and functions to display
+        required: false
+        default: '50'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  bloat:
+    name: cargo-bloat (${{ inputs.runner }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+        with:
+          toolchain: 1.97.0
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/install-linux-deps
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: binary-bloat-${{ runner.os }}
+          cache-on-failure: true
+
+      - name: Install cargo-bloat
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v cargo-bloat >/dev/null 2>&1; then
+            cargo install --locked cargo-bloat
+          fi
+          cargo bloat --version
+
+      - name: Run cargo-bloat on oxideterm-native (release)
+        shell: bash
+        env:
+          # Override Cargo.toml's strip = true so cargo-bloat can attribute symbols
+          # while keeping opt-level = 3, lto = "thin", and per-package opt-level = "s".
+          CARGO_PROFILE_RELEASE_STRIP: none
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          set -euo pipefail
+          mkdir -p bloat-report
+
+          echo "=== Building & profiling top ${LIMIT} crates ==="
+          cargo bloat --release -p oxideterm-gpui-app --bin oxideterm-native --crates -n "${LIMIT}" \
+            | tee bloat-report/crates.txt
+
+          echo "=== Profiling top ${LIMIT} functions ==="
+          cargo bloat --release -p oxideterm-gpui-app --bin oxideterm-native -n "${LIMIT}" \
+            | tee bloat-report/functions.txt
+
+          BIN="target/release/oxideterm-native"
+          cp "${BIN}" bloat-report/oxideterm-native-stripped
+          strip bloat-report/oxideterm-native-stripped
+
+          {
+            echo "=== File sizes ==="
+            ls -lh "${BIN}" bloat-report/oxideterm-native-stripped
+            echo ""
+            echo "=== Section breakdown ==="
+            if command -v readelf >/dev/null 2>&1; then
+              readelf -SW bloat-report/oxideterm-native-stripped
+            elif command -v otool >/dev/null 2>&1; then
+              otool -l bloat-report/oxideterm-native-stripped | awk '
+                /sectname / { sec = $2 }
+                /segname /  { seg = $2 }
+                /size 0x/ && sec != "" {
+                  printf "%8.2f MB  %s.%s\n", strtonum($2) / 1048576, seg, sec
+                  sec = ""
+                }
+              ' | sort -rn | head -n 25
+            fi
+          } | tee bloat-report/sections.txt
+          rm -f bloat-report/oxideterm-native-stripped
+
+          {
+            echo "## Binary Bloat Report (\`oxideterm-native\`, \`${{ inputs.runner }}\`)"
+            echo ""
+            echo "### Top ${LIMIT} Crates"
+            echo '```text'
+            cat bloat-report/crates.txt
+            echo '```'
+            echo ""
+            echo "### Top ${LIMIT} Functions"
+            echo '```text'
+            cat bloat-report/functions.txt
+            echo '```'
+            echo ""
+            echo "### Sections & Stripped Size"
+            echo '```text'
+            cat bloat-report/sections.txt
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload cargo-bloat report
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cargo-bloat-report-${{ inputs.runner }}
+          path: bloat-report/*.txt
+          retention-days: 14
