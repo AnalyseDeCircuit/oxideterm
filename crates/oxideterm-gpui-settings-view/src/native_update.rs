@@ -12,6 +12,7 @@ use std::{
 };
 
 const AUTOMATIC_NATIVE_UPDATE_DELAY: Duration = Duration::from_secs(8);
+const AUTOMATIC_NATIVE_UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeUpdateCheckKind {
@@ -100,6 +101,8 @@ pub struct NativeUpdateCheckRequest {
     pub kind: NativeUpdateCheckKind,
     pub channel: UpdateChannel,
     pub current_version: String,
+    pub auto_check_updates: bool,
+    pub skipped_version: Option<String>,
     pub install_flavor: Result<oxideterm_update::InstallFlavor, String>,
     pub update_proxy: oxideterm_settings::UpdateProxySettings,
     pub runtime: Arc<tokio::runtime::Runtime>,
@@ -183,6 +186,8 @@ impl SettingsWorkspaceEntity {
                         kind,
                         channel: environment.general.update_channel,
                         current_version: environment.current_version.to_owned(),
+                        auto_check_updates: environment.general.auto_check_updates,
+                        skipped_version: environment.general.skipped_update_version.clone(),
                         install_flavor,
                         update_proxy: environment.general.update_proxy.clone(),
                         runtime: environment.runtime,
@@ -293,18 +298,44 @@ impl SettingsWorkspaceEntity {
             return;
         }
 
-        // Delay manifest traffic until session restoration and the first frame settle.
+        // Delay manifest traffic until session restoration and the first frame settle,
+        // then recheck once every 24 hours for long-running terminal sessions.
+        // Ownership stays on SettingsWorkspaceEntity so dropping the entity cancels the loop.
         self.native_update.automatic_check_task = Some(cx.spawn(async move |settings, cx| {
             cx.background_executor()
                 .timer(AUTOMATIC_NATIVE_UPDATE_DELAY)
                 .await;
-            let _ = settings.update(cx, |settings, cx| {
-                settings.native_update.automatic_check_task = None;
-                if matches!(settings.native_update.state, NativeUpdateUiState::Idle) {
-                    cx.emit(SettingsWorkspaceEvent::RequestAutomaticNativeUpdateCheck);
+            loop {
+                let alive = settings
+                    .update(cx, |settings, cx| {
+                        if matches!(
+                            settings.native_update.state,
+                            NativeUpdateUiState::Idle | NativeUpdateUiState::UpToDate
+                        ) {
+                            cx.emit(SettingsWorkspaceEvent::RequestAutomaticNativeUpdateCheck);
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
                 }
-            });
+                cx.background_executor()
+                    .timer(AUTOMATIC_NATIVE_UPDATE_INTERVAL)
+                    .await;
+            }
         }));
+    }
+
+    pub fn skip_available_native_update(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let version = match &self.native_update.state {
+            NativeUpdateUiState::Available(package) => package.version.clone(),
+            _ => return None,
+        };
+        self.native_update.state = NativeUpdateUiState::Idle;
+        self.native_update.package = None;
+        cx.emit(SettingsWorkspaceEvent::ResetNativeUpdateOverlay);
+        cx.notify();
+        Some(version)
     }
 
     pub fn start_native_update_check(
@@ -312,6 +343,9 @@ impl SettingsWorkspaceEntity {
         request: NativeUpdateCheckRequest,
         cx: &mut Context<Self>,
     ) -> bool {
+        if request.kind == NativeUpdateCheckKind::Automatic && !request.auto_check_updates {
+            return false;
+        }
         if self.native_update.receiver.is_some()
             || matches!(
                 self.native_update.state,
@@ -418,6 +452,15 @@ impl SettingsWorkspaceEntity {
                     }
                     Ok(oxideterm_update::NativeUpdateStatus::ManagedByNix) => {
                         NativeUpdateUiState::ManagedByNix
+                    }
+                    Ok(oxideterm_update::NativeUpdateStatus::Available(package))
+                        if request.kind == NativeUpdateCheckKind::Automatic
+                            && request.skipped_version.as_deref().is_some_and(|skipped| {
+                                oxideterm_update::compare_versions(&package.version, skipped)
+                                    == oxideterm_update::VersionOrdering::Equal
+                            }) =>
+                    {
+                        NativeUpdateUiState::Idle
                     }
                     Ok(oxideterm_update::NativeUpdateStatus::Available(package)) => {
                         settings.native_update.package = Some(package.clone());

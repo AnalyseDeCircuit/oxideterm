@@ -695,6 +695,34 @@ fn execute_linux_appimage_replacement(
     })
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn directory_is_writable_by_current_user(directory: &Path) -> bool {
+    let probe = directory.join(format!(
+        ".oxideterm-update-write-probe-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn bundle_supports_inplace_replacement(bundle: &Path) -> bool {
+    let Some(parent) = bundle.parent() else {
+        return false;
+    };
+    directory_is_writable_by_current_user(parent) && directory_is_writable_by_current_user(bundle)
+}
+
 #[cfg(target_os = "macos")]
 fn execute_macos_app_replacement(
     plan: &NativeInstallPlan,
@@ -707,6 +735,21 @@ fn execute_macos_app_replacement(
             should_quit_app: false,
         });
     };
+
+    // Preflight both /Applications (needed for mv + .old backup) and the existing
+    // .app bundle before quitting so non-admin users are not left with a silent rollback.
+    if !bundle_supports_inplace_replacement(&current_bundle) {
+        open_package(&plan.package_path)?;
+        return Ok(NativeInstallOutcome {
+            status: NativeInstallStatus::ManualActionRequired,
+            message: format!(
+                "Cannot write to {}; opened the verified update package for manual installation: {}",
+                current_bundle.display(),
+                plan.package_path.display()
+            ),
+            should_quit_app: false,
+        });
+    }
 
     let script_path = plan.package_path.with_extension("install.sh");
     let backup_bundle = current_bundle.with_extension("old");

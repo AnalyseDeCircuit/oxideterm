@@ -480,6 +480,10 @@ pub fn set_diagnostics_debug_logging(settings: &mut PersistedSettings, value: bo
     settings.diagnostics.debug_logging = value;
 }
 
+pub fn set_auto_check_updates(settings: &mut PersistedSettings, value: bool) {
+    settings.general.auto_check_updates = value;
+}
+
 pub fn set_terminal_autosuggest_enabled(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.autosuggest.enabled = value;
 }

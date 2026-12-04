@@ -15,6 +15,14 @@ pub struct GeneralSettings {
         default = "default_external_connection_uris_enabled"
     )]
     pub external_connection_uris_enabled: bool,
+    #[serde(rename = "autoCheckUpdates", default = "default_auto_check_updates")]
+    pub auto_check_updates: bool,
+    #[serde(
+        rename = "skippedUpdateVersion",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub skipped_update_version: Option<String>,
     #[serde(default)]
     pub update_proxy: UpdateProxySettings,
     #[serde(flatten)]
@@ -29,6 +37,8 @@ impl Default for GeneralSettings {
             minimize_to_tray_on_close: default_minimize_to_tray_on_close(),
             wrap_tab_switching: default_wrap_tab_switching(),
             external_connection_uris_enabled: default_external_connection_uris_enabled(),
+            auto_check_updates: default_auto_check_updates(),
+            skipped_update_version: None,
             update_proxy: UpdateProxySettings::default(),
             extra: ExtraFields::new(),
         }
@@ -40,6 +50,10 @@ fn default_minimize_to_tray_on_close() -> bool {
 }
 
 fn default_wrap_tab_switching() -> bool {
+    true
+}
+
+fn default_auto_check_updates() -> bool {
     true
 }
 

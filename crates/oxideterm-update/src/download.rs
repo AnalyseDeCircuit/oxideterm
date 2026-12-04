@@ -19,15 +19,14 @@ use reqwest::{
         IF_UNMODIFIED_SINCE, LAST_MODIFIED, RANGE,
     },
 };
-use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use crate::{
     InstallFlavor, NativeUpdateManifest, NativeUpdatePackage, NativeUpdateStage,
     PersistedUpdateState, PlatformTarget, ResumableUpdateStatus, TauriUpdaterEvent,
-    current_platform_target, endpoint_for_channel, integrity::verify_minisign_signature,
-    state::now_millis,
+    current_platform_target, endpoint_for_channel,
+    integrity::verify_minisign_signature_and_sha256_file, state::now_millis,
 };
 
 const STATE_FILE_NAME: &str = "state.json";
@@ -246,8 +245,7 @@ impl NativeUpdateClient {
             &persisted.status,
         );
 
-        let package_bytes = self
-            .download_with_retries(&version_dir, &mut persisted, &cancel, &mut progress)
+        self.download_with_retries(&version_dir, &mut persisted, &cancel, &mut progress)
             .await?;
 
         ensure_not_cancelled(&cancel)?;
@@ -259,29 +257,26 @@ impl NativeUpdateClient {
             &persisted.status,
         );
 
-        if let Some(total_bytes) = persisted.status.total_bytes {
-            if package_bytes.len() as u64 != total_bytes {
-                return Err(NativeUpdateError::Integrity(format!(
-                    "size mismatch: got {}, expected {total_bytes}",
-                    package_bytes.len()
-                )));
-            }
-        }
+        let part_path = version_dir.join(PART_FILE_NAME);
         let signature = package
             .signature
             .as_deref()
             .ok_or_else(|| NativeUpdateError::Integrity("release signature missing".to_string()))?;
-        verify_minisign_signature(&package_bytes, signature)?;
+        let (bytes, sha256) = verify_minisign_signature_and_sha256_file(
+            &part_path,
+            persisted.status.total_bytes,
+            signature,
+            &cancel,
+        )
+        .await?;
 
         let final_path = version_dir.join(package_file_name(&package));
-        tokio::fs::rename(version_dir.join(PART_FILE_NAME), &final_path)
+        tokio::fs::rename(&part_path, &final_path)
             .await
             .map_err(|error| {
                 NativeUpdateError::State(format!("finalize update package failed: {error}"))
             })?;
 
-        let mut hasher = Sha256::new();
-        hasher.update(&package_bytes);
         set_stage(&mut persisted.status, NativeUpdateStage::Ready);
         save_state_file(&version_dir, &persisted).await?;
         emit_progress(&mut progress, TauriUpdaterEvent::Ready, &persisted.status);
@@ -290,8 +285,8 @@ impl NativeUpdateClient {
         Ok(NativeUpdateDownload {
             package,
             path: final_path,
-            bytes: package_bytes.len() as u64,
-            sha256: format!("{:x}", hasher.finalize()),
+            bytes,
+            sha256,
             status: persisted.status,
         })
     }
@@ -302,7 +297,7 @@ impl NativeUpdateClient {
         persisted: &mut PersistedUpdateState,
         cancel: &Arc<AtomicBool>,
         progress: &mut F,
-    ) -> Result<Vec<u8>, NativeUpdateError>
+    ) -> Result<(), NativeUpdateError>
     where
         F: FnMut(DownloadProgress) + Send,
     {
@@ -328,11 +323,7 @@ impl NativeUpdateClient {
                 .download_once(version_dir, persisted, &part_path, cancel, progress)
                 .await
             {
-                Ok(()) => {
-                    return tokio::fs::read(&part_path).await.map_err(|error| {
-                        NativeUpdateError::State(format!("read downloaded package failed: {error}"))
-                    });
-                }
+                Ok(()) => return Ok(()),
                 Err(error) => {
                     ensure_not_cancelled(cancel)?;
                     if next_attempt >= MAX_DOWNLOAD_ATTEMPTS {

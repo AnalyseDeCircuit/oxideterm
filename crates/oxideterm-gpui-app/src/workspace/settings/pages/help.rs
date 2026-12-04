@@ -19,6 +19,7 @@ impl WorkspaceApp {
                 self.apply_native_update_action(NativeUpdateAction::Install, cx)
             }
             HelpRequest::Cancel => self.apply_native_update_action(NativeUpdateAction::Cancel, cx),
+            HelpRequest::SkipVersion => self.skip_native_update_version(cx),
             HelpRequest::ReleaseNotes => self.open_native_update_release_notes(cx),
             HelpRequest::Legal => self.open_help_legal_notice(cx),
             HelpRequest::ThirdParty => {

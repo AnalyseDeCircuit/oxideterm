@@ -18,7 +18,7 @@ use oxideterm_settings_model::SettingsSectionId;
 use crate::{
     SettingsSelect,
     components::{SettingsControls, settings_mono_font_family},
-    set_diagnostics_debug_logging, set_show_terminal_performance_overlay,
+    set_auto_check_updates, set_diagnostics_debug_logging, set_show_terminal_performance_overlay,
     surface::nav::render_icon,
     update_channel_label,
 };
@@ -48,6 +48,7 @@ pub enum HelpRequest {
     Download,
     Install,
     Cancel,
+    SkipVersion,
     ReleaseNotes,
     Legal,
     ThirdParty,
@@ -188,7 +189,17 @@ impl HelpPresentation<'_> {
             ))
             .child(self.help_portable_or_channel_row(is_portable, channel_label, cx));
 
-        let mut rows = vec![version_rows.into_any_element()];
+        let mut rows = vec![
+            version_rows.into_any_element(),
+            self.card_separator(),
+            self.bool_row(
+                "settings_view.help.auto_check_updates",
+                "settings_view.help.auto_check_updates_hint",
+                self.settings.general.auto_check_updates,
+                set_auto_check_updates,
+                cx,
+            ),
+        ];
         rows.extend(update_footer);
         self.settings_card("settings_view.help.version_info", "", rows)
     }

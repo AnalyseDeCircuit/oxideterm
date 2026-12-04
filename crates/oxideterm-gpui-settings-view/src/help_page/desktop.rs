@@ -236,6 +236,12 @@ impl HelpPage<'_> {
                     ));
                 }
                 actions = actions.child(page.help_outline_button(
+                    self.i18n.t("settings_view.help.skip_version"),
+                    "lucide/x.svg",
+                    HelpRequest::SkipVersion,
+                    cx,
+                ));
+                actions = actions.child(page.help_outline_button(
                     self.i18n.t("settings_view.help.download_update"),
                     "lucide/download.svg",
                     HelpRequest::Download,

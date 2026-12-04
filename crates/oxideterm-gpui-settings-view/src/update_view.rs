@@ -34,6 +34,7 @@ const NATIVE_UPDATE_RELEASE_NOTES_HEIGHT: f32 = 720.0;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeUpdateNotificationAction {
     Dismiss,
+    SkipVersion,
     ReleaseNotes,
     Download,
     Cancel,
@@ -272,6 +273,14 @@ impl NativeUpdateNotice<'_> {
             actions.push(self.native_update_notification_action(
                 NativeUpdateNotificationAction::ReleaseNotes,
                 self.i18n.t("settings_view.help.release_notes"),
+                false,
+            ));
+        }
+
+        if matches!(self.state, NativeUpdateRenderState::Available { .. }) {
+            actions.push(self.native_update_notification_action(
+                NativeUpdateNotificationAction::SkipVersion,
+                self.i18n.t("settings_view.help.skip_version"),
                 false,
             ));
         }

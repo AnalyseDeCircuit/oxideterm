@@ -42,6 +42,9 @@ impl WorkspaceApp {
             dispatch: Rc::new(move |action, cx| {
                 let _ = owner.update(cx, |app, cx| match action {
                     NativeUpdateNotificationAction::Dismiss => {}
+                    NativeUpdateNotificationAction::SkipVersion => {
+                        app.skip_native_update_version(cx)
+                    }
                     NativeUpdateNotificationAction::ReleaseNotes => {
                         app.open_native_update_release_notes(cx)
                     }

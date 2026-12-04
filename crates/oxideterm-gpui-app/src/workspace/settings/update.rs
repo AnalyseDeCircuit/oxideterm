@@ -138,6 +138,18 @@ impl WorkspaceApp {
         );
     }
 
+    pub(in crate::workspace) fn skip_native_update_version(&mut self, cx: &mut Context<Self>) {
+        let skipped = self
+            .settings_workspace
+            .update(cx, |settings, cx| settings.skip_available_native_update(cx));
+        if let Some(version) = skipped {
+            self.edit_settings(
+                |settings| settings.general.skipped_update_version = Some(version),
+                cx,
+            );
+        }
+    }
+
     pub(in crate::workspace) fn schedule_automatic_native_update_check(
         &mut self,
         cx: &mut Context<Self>,
@@ -148,10 +160,23 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn apply_native_update_action(
-        &self,
+        &mut self,
         action: NativeUpdateAction,
         cx: &mut Context<Self>,
     ) {
+        if matches!(action, NativeUpdateAction::Download)
+            && self
+                .settings_store
+                .settings()
+                .general
+                .skipped_update_version
+                .is_some()
+        {
+            self.edit_settings(
+                |settings| settings.general.skipped_update_version = None,
+                cx,
+            );
+        }
         self.settings_workspace.update(cx, |settings, cx| {
             settings.apply_native_update_action(
                 action,
