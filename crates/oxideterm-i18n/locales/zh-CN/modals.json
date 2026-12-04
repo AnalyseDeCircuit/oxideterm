@@ -492,6 +492,8 @@
       "remote_desktop_compatibility_group": "兼容性",
       "remote_desktop_disable_graphics_pipeline": "禁用 RDP 图形管线",
       "remote_desktop_disable_graphics_pipeline_hint": "改用位图更新，以规避部分 Windows 主机上的渐进式 RemoteFX 花屏问题。",
+      "remote_desktop_disable_vnc_extended_clipboard": "禁用扩展剪贴板",
+      "remote_desktop_disable_vnc_extended_clipboard_hint": "改用旧式 ClientCutText 代替 RFB 扩展剪贴板，以兼容 x11vnc（libvncserver 0.9.14）等旧服务端。",
       "remote_desktop_feature_unsupported": "此提供程序不支持",
       "vnc_preferences_title": "VNC 连接偏好",
       "vnc_preferences_hint": "这些偏好会在协商服务器能力时应用。",

@@ -823,6 +823,7 @@ fn remote_desktop_options(options: &PublicRemoteDesktopOptions) -> RemoteDesktop
                 PublicVncCompression::Balanced => RemoteDesktopVncCompression::Balanced,
                 PublicVncCompression::High => RemoteDesktopVncCompression::High,
             },
+            disable_extended_clipboard: options.disable_vnc_extended_clipboard,
             ..Default::default()
         },
         spice: Default::default(),
@@ -1192,6 +1193,7 @@ pub(super) fn remote_desktop_options_projection(options: &RemoteDesktopSessionOp
             RemoteDesktopVncCompression::Balanced => "balanced",
             RemoteDesktopVncCompression::High => "high",
         },
+        "disable_vnc_extended_clipboard": options.vnc.disable_extended_clipboard,
     })
 }
 

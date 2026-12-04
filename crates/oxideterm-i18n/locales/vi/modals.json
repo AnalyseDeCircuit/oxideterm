@@ -492,6 +492,8 @@
       "remote_desktop_compatibility_group": "Khả năng tương thích",
       "remote_desktop_disable_graphics_pipeline": "Tắt pipeline đồ họa RDP",
       "remote_desktop_disable_graphics_pipeline_hint": "Dùng cập nhật bitmap thay cho EGFX để tránh lỗi hiển thị Progressive RemoteFX trên một số máy chủ Windows.",
+      "remote_desktop_disable_vnc_extended_clipboard": "Tắt bảng nhớ tạm mở rộng",
+      "remote_desktop_disable_vnc_extended_clipboard_hint": "Dùng ClientCutText kiểu cũ thay cho RFB Extended Clipboard để tương thích với các máy chủ cũ như x11vnc dùng libvncserver 0.9.14.",
       "remote_desktop_feature_unsupported": "Nhà cung cấp này không hỗ trợ",
       "vnc_preferences_title": "Tùy chọn kết nối VNC",
       "vnc_preferences_hint": "Các tùy chọn này được áp dụng khi thương lượng khả năng của máy chủ.",

@@ -167,6 +167,7 @@ fn remote_desktop_edit_form_restores_options_without_loading_secret() {
             session_mode: RemoteDesktopVncSessionMode::Exclusive,
             image_quality: RemoteDesktopVncImageQuality::BestQuality,
             compression: RemoteDesktopVncCompression::High,
+            disable_extended_clipboard: true,
             ..Default::default()
         },
         spice: Default::default(),
@@ -432,7 +433,7 @@ fn selected_text_is_replaced_by_committed_input() {
 
 #[test]
 fn remote_desktop_form_uses_privacy_preserving_session_defaults() {
-    let form = NewConnectionForm::default();
+    let mut form = NewConnectionForm::default();
 
     assert!(form.remote_desktop_session_options.clipboard.text);
     assert!(form.remote_desktop_session_options.clipboard.images);
@@ -456,6 +457,15 @@ fn remote_desktop_form_uses_privacy_preserving_session_defaults() {
         form.remote_desktop_session_options.vnc.compression,
         RemoteDesktopVncCompression::Balanced
     );
+    assert!(!form.remote_desktop_session_options.vnc.disable_extended_clipboard);
+    super::toggle_remote_desktop_feature(
+        &mut form.remote_desktop_session_options,
+        super::RemoteDesktopSessionFeature::DisableVncExtendedClipboard,
+    );
+    assert!(super::remote_desktop_feature_selected(
+        &form.remote_desktop_session_options,
+        super::RemoteDesktopSessionFeature::DisableVncExtendedClipboard,
+    ));
 }
 
 #[test]

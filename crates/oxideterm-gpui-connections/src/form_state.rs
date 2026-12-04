@@ -286,6 +286,7 @@ pub enum RemoteDesktopSessionFeature {
     AudioCapture,
     MultiMonitor,
     DisableRdpGraphicsPipeline,
+    DisableVncExtendedClipboard,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -341,7 +342,8 @@ pub fn remote_desktop_feature_supported(
         RemoteDesktopSessionFeature::AudioCapture => capabilities.audio_capture,
         RemoteDesktopSessionFeature::MultiMonitor => capabilities.multi_monitor,
         // Compatibility controls are client policy rather than provider capabilities.
-        RemoteDesktopSessionFeature::DisableRdpGraphicsPipeline => true,
+        RemoteDesktopSessionFeature::DisableRdpGraphicsPipeline
+        | RemoteDesktopSessionFeature::DisableVncExtendedClipboard => true,
     }
 }
 
@@ -359,6 +361,9 @@ pub fn remote_desktop_feature_selected(
         RemoteDesktopSessionFeature::MultiMonitor => options.display.use_all_monitors,
         RemoteDesktopSessionFeature::DisableRdpGraphicsPipeline => {
             options.rdp.disable_graphics_pipeline
+        }
+        RemoteDesktopSessionFeature::DisableVncExtendedClipboard => {
+            options.vnc.disable_extended_clipboard
         }
     }
 }
@@ -380,6 +385,9 @@ pub fn toggle_remote_desktop_feature(
         }
         RemoteDesktopSessionFeature::DisableRdpGraphicsPipeline => {
             options.rdp.disable_graphics_pipeline = !selected;
+        }
+        RemoteDesktopSessionFeature::DisableVncExtendedClipboard => {
+            options.vnc.disable_extended_clipboard = !selected;
         }
     }
 }

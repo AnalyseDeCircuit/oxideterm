@@ -45,6 +45,11 @@ const RDP_COMPATIBILITY_FEATURES: &[(RemoteDesktopSessionFeature, &str, &str)] =
     "modals.new_connection.remote_desktop_disable_graphics_pipeline",
     "modals.new_connection.remote_desktop_disable_graphics_pipeline_hint",
 )];
+const VNC_COMPATIBILITY_FEATURES: &[(RemoteDesktopSessionFeature, &str, &str)] = &[(
+    RemoteDesktopSessionFeature::DisableVncExtendedClipboard,
+    "modals.new_connection.remote_desktop_disable_vnc_extended_clipboard",
+    "modals.new_connection.remote_desktop_disable_vnc_extended_clipboard_hint",
+)];
 const RDP_NETWORK_PROFILES: &[(RemoteDesktopRdpNetworkProfile, &str)] = &[
     (
         RemoteDesktopRdpNetworkProfile::Automatic,
@@ -3767,7 +3772,11 @@ impl ConnectionFormView {
             self.i18n
                 .t("modals.new_connection.remote_desktop_ssh_gateway_direct")
         };
-        let vnc_customized = vnc_options != Default::default();
+        let vnc_preferences_only = oxideterm_remote_desktop::RemoteDesktopVncOptions {
+            disable_extended_clipboard: false,
+            ..vnc_options.clone()
+        };
+        let vnc_customized = vnc_preferences_only != Default::default();
         let vnc_summary = if vnc_customized {
             self.i18n.t("ssh.form.ssh_algorithms_custom")
         } else {
@@ -3775,7 +3784,7 @@ impl ConnectionFormView {
         };
         let features_customized = session_options
             != oxideterm_remote_desktop::RemoteDesktopSessionOptions {
-                vnc: vnc_options,
+                vnc: vnc_preferences_only,
                 ..Default::default()
             };
         let features_summary = if features_customized {
@@ -4329,6 +4338,19 @@ impl ConnectionFormView {
                         .child(self.render_remote_desktop_feature_group(
                             "modals.new_connection.remote_desktop_compatibility_group",
                             RDP_COMPATIBILITY_FEATURES,
+                            capabilities,
+                            cx,
+                        ))
+                },
+            )
+            .when(
+                protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc,
+                |features| {
+                    features
+                        .child(self.form_hairline())
+                        .child(self.render_remote_desktop_feature_group(
+                            "modals.new_connection.remote_desktop_compatibility_group",
+                            VNC_COMPATIBILITY_FEATURES,
                             capabilities,
                             cx,
                         ))

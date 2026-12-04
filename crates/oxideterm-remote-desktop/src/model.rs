@@ -77,6 +77,10 @@ pub struct RemoteDesktopVncOptions {
     pub image_quality: RemoteDesktopVncImageQuality,
     #[serde(default)]
     pub compression: RemoteDesktopVncCompression,
+    /// Disables the RFB Extended Clipboard pseudo-encoding so legacy servers
+    /// such as x11vnc + libvncserver 0.9.14 receive plain ClientCutText.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disable_extended_clipboard: bool,
 }
 
 /// Describes the capabilities reported by a server after protocol negotiation.
@@ -1329,6 +1333,14 @@ mod tests {
             RemoteDesktopVncSessionMode::Shared
         );
         assert!(!options.rdp.disable_graphics_pipeline);
+        assert!(!options.vnc.disable_extended_clipboard);
+
+        let mut custom = RemoteDesktopSessionOptions::default();
+        custom.vnc.disable_extended_clipboard = true;
+        let encoded = serde_json::to_string(&custom).unwrap();
+        assert!(encoded.contains("\"disableExtendedClipboard\":true"));
+        let decoded: RemoteDesktopSessionOptions = serde_json::from_str(&encoded).unwrap();
+        assert!(decoded.vnc.disable_extended_clipboard);
     }
 
     #[test]

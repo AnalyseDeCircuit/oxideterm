@@ -466,6 +466,9 @@ pub struct PublicRemoteDesktopOptions {
     /// Disables the RDP Graphics Pipeline for hosts affected by EGFX rendering corruption.
     #[serde(default)]
     pub disable_rdp_graphics_pipeline: bool,
+    /// Disables VNC Extended Clipboard negotiation so legacy servers receive plain ClientCutText.
+    #[serde(default)]
+    pub disable_vnc_extended_clipboard: bool,
     #[serde(default)]
     pub rdp_network_profile: PublicRdpNetworkProfile,
     #[serde(default)]
@@ -488,6 +491,7 @@ impl Default for PublicRemoteDesktopOptions {
             audio_capture: false,
             use_all_monitors: false,
             disable_rdp_graphics_pipeline: false,
+            disable_vnc_extended_clipboard: false,
             rdp_network_profile: PublicRdpNetworkProfile::default(),
             vnc_security_policy: PublicVncSecurityPolicy::default(),
             vnc_session_mode: PublicVncSessionMode::default(),

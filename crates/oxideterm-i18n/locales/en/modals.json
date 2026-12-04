@@ -492,6 +492,8 @@
       "remote_desktop_compatibility_group": "Compatibility",
       "remote_desktop_disable_graphics_pipeline": "Disable RDP Graphics Pipeline",
       "remote_desktop_disable_graphics_pipeline_hint": "Use bitmap updates instead of EGFX to work around Progressive RemoteFX rendering corruption on some Windows hosts.",
+      "remote_desktop_disable_vnc_extended_clipboard": "Disable Extended Clipboard",
+      "remote_desktop_disable_vnc_extended_clipboard_hint": "Use legacy ClientCutText instead of RFB Extended Clipboard to work around older servers such as x11vnc with libvncserver 0.9.14.",
       "remote_desktop_feature_unsupported": "Not supported by this provider",
       "vnc_preferences_title": "VNC connection preferences",
       "vnc_preferences_hint": "These preferences are applied during server capability negotiation.",

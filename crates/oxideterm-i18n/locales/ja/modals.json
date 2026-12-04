@@ -492,6 +492,8 @@
       "remote_desktop_compatibility_group": "互換性",
       "remote_desktop_disable_graphics_pipeline": "RDP グラフィックス パイプラインを無効にする",
       "remote_desktop_disable_graphics_pipeline_hint": "EGFX の代わりにビットマップ更新を使用し、一部の Windows ホストで発生する Progressive RemoteFX の描画崩れを回避します。",
+      "remote_desktop_disable_vnc_extended_clipboard": "拡張クリップボードを無効にする",
+      "remote_desktop_disable_vnc_extended_clipboard_hint": "x11vnc（libvncserver 0.9.14）などの古いサーバーとの互換性のため、RFB 拡張クリップボードの代わりに従来の ClientCutText を使用します。",
       "remote_desktop_feature_unsupported": "このプロバイダーではサポートされていません",
       "vnc_preferences_title": "VNC 接続設定",
       "vnc_preferences_hint": "これらの設定は、サーバー機能のネゴシエーション時に適用されます。",

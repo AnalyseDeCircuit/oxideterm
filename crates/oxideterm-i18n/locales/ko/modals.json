@@ -492,6 +492,8 @@
       "remote_desktop_compatibility_group": "호환성",
       "remote_desktop_disable_graphics_pipeline": "RDP 그래픽 파이프라인 사용 안 함",
       "remote_desktop_disable_graphics_pipeline_hint": "EGFX 대신 비트맵 업데이트를 사용하여 일부 Windows 호스트의 Progressive RemoteFX 화면 손상을 우회합니다.",
+      "remote_desktop_disable_vnc_extended_clipboard": "확장 클립보드 사용 안 함",
+      "remote_desktop_disable_vnc_extended_clipboard_hint": "x11vnc(libvncserver 0.9.14) 등 구버전 서버와의 호환성을 위해 RFB 확장 클립보드 대신 기존 ClientCutText를 사용합니다.",
       "remote_desktop_feature_unsupported": "이 공급자에서 지원하지 않음",
       "vnc_preferences_title": "VNC 연결 기본 설정",
       "vnc_preferences_hint": "이 설정은 서버 기능 협상 중에 적용됩니다.",
