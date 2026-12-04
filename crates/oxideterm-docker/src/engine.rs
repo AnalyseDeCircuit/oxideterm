@@ -12,9 +12,59 @@ use std::path::{Path, PathBuf};
 
 use crate::types::{ContainerError, EngineInfo, EngineKind};
 
-/// Named pipe exposed by Docker Desktop's engine on Windows.
-#[cfg(windows)]
+/// Named pipes exposed by local container engines on Windows.
+#[cfg(any(windows, test))]
 const WINDOWS_DOCKER_NPIPE: &str = r"\\.\pipe\docker_engine";
+#[cfg(any(windows, test))]
+const WINDOWS_RANCHER_NPIPE: &str = r"\\.\pipe\rancher_desktop";
+#[cfg(any(windows, test))]
+const WINDOWS_PODMAN_NPIPE: &str = r"\\.\pipe\podman-machine-default";
+
+/// Normalizes a `DOCKER_HOST` `npipe://` URI to a Windows named-pipe path.
+#[cfg(any(windows, test))]
+pub(crate) fn normalize_windows_npipe_host(docker_host: &str) -> Option<String> {
+    let rest = docker_host.trim().strip_prefix("npipe://")?;
+    let trimmed = rest.trim_start_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = trimmed.replace('/', r"\");
+    if normalized.starts_with(r".\pipe\") {
+        Some(format!(r"\\{normalized}"))
+    } else if normalized.starts_with(r"pipe\") {
+        Some(format!(r"\\.\{normalized}"))
+    } else {
+        Some(format!(r"\\.\pipe\{normalized}"))
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn windows_pipe_candidates(
+    docker_host: Option<&str>,
+) -> Vec<(EngineKind, String, String)> {
+    let mut candidates = Vec::new();
+    if let Some(host) = docker_host
+        && let Some(pipe_path) = normalize_windows_npipe_host(host)
+    {
+        candidates.push((EngineKind::Docker, "DOCKER_HOST".to_string(), pipe_path));
+    }
+    candidates.push((
+        EngineKind::Docker,
+        "Docker".to_string(),
+        WINDOWS_DOCKER_NPIPE.to_string(),
+    ));
+    candidates.push((
+        EngineKind::Docker,
+        "Rancher Desktop".to_string(),
+        WINDOWS_RANCHER_NPIPE.to_string(),
+    ));
+    candidates.push((
+        EngineKind::Podman,
+        "Podman".to_string(),
+        WINDOWS_PODMAN_NPIPE.to_string(),
+    ));
+    candidates
+}
 
 pub(crate) const BOLLARD_CONNECT_TIMEOUT: u64 = 60;
 
@@ -103,12 +153,18 @@ pub(crate) fn socket_candidates(
             label: "OrbStack".to_string(),
             path: home.join(".orbstack/run/docker.sock"),
         });
+        candidates.push(SocketCandidate {
+            kind: EngineKind::Docker,
+            label: "Rancher Desktop".to_string(),
+            path: home.join(".rd/docker.sock"),
+        });
         if let Ok(entries) = std::fs::read_dir(home.join(".colima")) {
             // Colima keeps one socket per profile; enumerate so non-default
-            // profiles stay reachable without extra configuration.
+            // profiles stay reachable without extra configuration. Unix sockets
+            // are not regular files, so use `exists()` rather than `is_file()`.
             let mut profiles: Vec<(String, PathBuf)> = entries
                 .filter_map(Result::ok)
-                .filter(|entry| entry.path().join("docker.sock").is_file())
+                .filter(|entry| entry.path().join("docker.sock").exists())
                 .map(|entry| {
                     let label = entry.file_name().to_string_lossy().into_owned();
                     (label, entry.path().join("docker.sock"))
@@ -122,6 +178,59 @@ pub(crate) fn socket_candidates(
                         "Colima".to_string()
                     } else {
                         format!("Colima {label}")
+                    },
+                    path,
+                });
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir(home.join(".lima")) {
+            let mut instances: Vec<(String, PathBuf)> = entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.path().join("sock/docker.sock").exists())
+                .map(|entry| {
+                    let label = entry.file_name().to_string_lossy().into_owned();
+                    (label, entry.path().join("sock/docker.sock"))
+                })
+                .collect();
+            instances.sort_by(|a, b| a.0.cmp(&b.0));
+            for (label, path) in instances {
+                candidates.push(SocketCandidate {
+                    kind: EngineKind::Docker,
+                    label: if label == "default" {
+                        "Lima".to_string()
+                    } else {
+                        format!("Lima {label}")
+                    },
+                    path,
+                });
+            }
+        }
+        let podman_machine_root = home.join(".local/share/containers/podman/machine");
+        candidates.push(SocketCandidate {
+            kind: EngineKind::Podman,
+            label: "Podman".to_string(),
+            path: podman_machine_root.join("podman.sock"),
+        });
+        if let Ok(entries) = std::fs::read_dir(&podman_machine_root) {
+            let mut machines: Vec<(String, PathBuf)> = entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.path().join("podman.sock").exists())
+                .map(|entry| {
+                    let label = entry.file_name().to_string_lossy().into_owned();
+                    (label, entry.path().join("podman.sock"))
+                })
+                .collect();
+            machines.sort_by(|a, b| a.0.cmp(&b.0));
+            for (label, path) in machines {
+                candidates.push(SocketCandidate {
+                    kind: EngineKind::Podman,
+                    label: if label == "podman-machine-default"
+                        || label == "qemu"
+                        || label == "applehv"
+                    {
+                        "Podman".to_string()
+                    } else {
+                        format!("Podman {label}")
                     },
                     path,
                 });
@@ -161,9 +270,17 @@ pub(crate) fn docker_socket_engine(socket_path: &Path) -> Option<(EngineKind, St
     .map(|candidate| (candidate.kind, candidate.label))
 }
 
-/// Windows has a single named-pipe engine, so the generic Docker identity
-/// always matches discovery.
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub(crate) fn docker_socket_engine(socket_path: &Path) -> Option<(EngineKind, String)> {
+    let target = socket_path.to_string_lossy();
+    let docker_host = std::env::var("DOCKER_HOST").ok();
+    windows_pipe_candidates(docker_host.as_deref())
+        .into_iter()
+        .find(|(_, _, pipe_path)| pipe_path.eq_ignore_ascii_case(&target))
+        .map(|(kind, label, _)| (kind, label))
+}
+
+#[cfg(all(not(unix), not(windows)))]
 pub(crate) fn docker_socket_engine(_socket_path: &Path) -> Option<(EngineKind, String)> {
     None
 }
@@ -194,30 +311,46 @@ fn discover_engines_with_roots(
     let engines = discover_socket_engines(home, xdg_runtime, docker_host);
     #[cfg(not(unix))]
     let engines: Vec<EngineInfo> = {
-        let _ = (home, xdg_runtime, docker_host);
-        discover_pipe_engines()
+        let _ = (home, xdg_runtime);
+        #[cfg(windows)]
+        {
+            discover_pipe_engines(docker_host)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = docker_host;
+            Vec::new()
+        }
     };
     engines
 }
 
-/// Windows discovery: Docker Desktop registers its engine endpoint as a named
-/// pipe; opening it read/write succeeds only when the daemon is running.
+/// Windows discovery: probe `DOCKER_HOST` (`npipe://`) plus well-known Docker
+/// Desktop, Rancher Desktop, and Podman Machine named pipes.
 #[cfg(windows)]
-fn discover_pipe_engines() -> Vec<EngineInfo> {
-    match std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(WINDOWS_DOCKER_NPIPE)
-    {
-        Ok(_) => vec![EngineInfo {
-            kind: EngineKind::Docker,
-            label: "Docker".to_string(),
-            socket_path: Some(WINDOWS_DOCKER_NPIPE.to_string()),
-            kube_context: None,
-            kube_context_namespace: None,
-        }],
-        Err(_) => Vec::new(),
+fn discover_pipe_engines(docker_host: Option<&str>) -> Vec<EngineInfo> {
+    let mut seen = HashSet::new();
+    let mut engines = Vec::new();
+    for (kind, label, pipe_path) in windows_pipe_candidates(docker_host) {
+        if !seen.insert(pipe_path.to_ascii_lowercase()) {
+            continue;
+        }
+        if std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&pipe_path)
+            .is_ok()
+        {
+            engines.push(EngineInfo {
+                kind,
+                label,
+                socket_path: Some(pipe_path),
+                kube_context: None,
+                kube_context_namespace: None,
+            });
+        }
     }
+    engines
 }
 
 #[cfg(unix)]
@@ -743,6 +876,10 @@ mod tests {
         let home = std::env::temp_dir().join("oxideterm-docker-test-home");
         let _ = std::fs::remove_dir_all(&home);
         write_socket(&home.join(".orbstack/run/docker.sock"));
+        write_socket(&home.join(".rd/docker.sock"));
+        write_socket(&home.join(".colima/default/docker.sock"));
+        write_socket(&home.join(".lima/k8s/sock/docker.sock"));
+        write_socket(&home.join(".local/share/containers/podman/machine/podman.sock"));
         let runtime = std::env::temp_dir().join("oxideterm-docker-test-runtime");
         write_socket(&runtime.join("podman/podman.sock"));
 
@@ -757,6 +894,9 @@ mod tests {
             Some(&"DOCKER_HOST"),
             "DOCKER_HOST must lead the candidate order"
         );
+        assert!(labels.contains(&"Rancher Desktop"));
+        assert!(labels.contains(&"Colima"));
+        assert!(labels.contains(&"Lima k8s"));
         let kinds: Vec<EngineKind> = candidates.iter().map(|c| c.kind).collect();
         assert!(
             kinds.contains(&EngineKind::Podman),
@@ -765,6 +905,20 @@ mod tests {
         assert!(
             candidates.iter().all(|c| c.path.is_absolute()),
             "all candidates must be absolute paths"
+        );
+        assert_eq!(
+            normalize_windows_npipe_host("npipe:////./pipe/docker_engine").as_deref(),
+            Some(r"\\.\pipe\docker_engine")
+        );
+        assert_eq!(
+            normalize_windows_npipe_host(r"npipe://\\.\pipe\podman-machine-default").as_deref(),
+            Some(r"\\.\pipe\podman-machine-default")
+        );
+        let pipes = windows_pipe_candidates(Some("npipe:////./pipe/custom"));
+        let pipe_labels: Vec<&str> = pipes.iter().map(|(_, label, _)| label.as_str()).collect();
+        assert_eq!(
+            pipe_labels,
+            vec!["DOCKER_HOST", "Docker", "Rancher Desktop", "Podman"]
         );
     }
 

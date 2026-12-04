@@ -107,6 +107,7 @@ pub enum TransferProtocol {
     Scp,
     Ftp,
     Ftps,
+    Container,
 }
 
 impl TransferProtocol {

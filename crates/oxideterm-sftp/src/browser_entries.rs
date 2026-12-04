@@ -100,6 +100,7 @@ pub enum SftpRemoteId {
     Node(NodeId),
     Standalone(String),
     Ftp(String),
+    Container(String),
     #[cfg(target_family = "wasm")]
     DeviceFolder(u64),
 }
@@ -110,6 +111,7 @@ impl SftpRemoteId {
             Self::Node(node_id) => node_id.0.clone(),
             Self::Standalone(profile_id) => format!("standalone-sftp:{profile_id}"),
             Self::Ftp(profile_id) => format!("ftp:{profile_id}"),
+            Self::Container(endpoint_id) => format!("container:{endpoint_id}"),
             #[cfg(target_family = "wasm")]
             Self::DeviceFolder(id) => format!("device-folder:{id}"),
         }
@@ -120,7 +122,7 @@ impl SftpRemoteId {
             Self::Node(node_id) => Some(node_id),
             #[cfg(target_family = "wasm")]
             Self::DeviceFolder(_) => None,
-            Self::Standalone(_) | Self::Ftp(_) => None,
+            Self::Standalone(_) | Self::Ftp(_) | Self::Container(_) => None,
         }
     }
 
@@ -128,7 +130,7 @@ impl SftpRemoteId {
         match self {
             #[cfg(target_family = "wasm")]
             Self::DeviceFolder(_) => None,
-            Self::Node(_) | Self::Ftp(_) => None,
+            Self::Node(_) | Self::Ftp(_) | Self::Container(_) => None,
             Self::Standalone(endpoint_id) => Some(endpoint_id),
         }
     }

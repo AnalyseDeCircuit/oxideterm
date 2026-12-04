@@ -170,6 +170,7 @@ impl WorkspaceApp {
             .standalone_sftp_sessions
             .keys()
             .chain(self.ftp_sessions.keys())
+            .chain(self.container_file_sessions.keys())
         {
             add(TabAffinity::FileTransfer(id.clone()));
         }

@@ -38,7 +38,9 @@ impl WorkspaceApp {
                 // if it is being torn down while a menu is open.
                 None => remote_id.storage_key(),
             },
-            SftpRemoteId::Standalone(_) | SftpRemoteId::Ftp(_) => remote_id.storage_key(),
+            SftpRemoteId::Standalone(_) | SftpRemoteId::Ftp(_) | SftpRemoteId::Container(_) => {
+                remote_id.storage_key()
+            }
         }
     }
 }

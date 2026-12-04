@@ -18,6 +18,8 @@ mod browser_io;
 mod browser_queue;
 mod browser_relay;
 mod conflict;
+#[cfg(not(target_family = "wasm"))]
+mod container_runtime;
 mod directory_progress;
 mod error;
 #[cfg(not(target_family = "wasm"))]
@@ -79,6 +81,8 @@ pub use conflict::{
     ConflictTarget, ConflictTransfer, TransferConflict, find_transfer_conflicts,
     source_not_newer_than_target,
 };
+#[cfg(not(target_family = "wasm"))]
+pub use container_runtime::{ContainerRuntime, ContainerTransferRequest, run_container_transfer};
 pub use directory_progress::DirectoryProgressAccumulator;
 pub use error::SftpError;
 #[cfg(not(target_family = "wasm"))]

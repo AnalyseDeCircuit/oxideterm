@@ -3,13 +3,13 @@
 
 //! Container and pod listing for the connection form.
 
-use k8s_openapi::api::core::v1::Pod;
+use k8s_openapi::api::core::v1::{Namespace, Pod};
 use kube::api::{ListParams, ResourceExt};
 use std::path::Path;
 
 use crate::types::{
     ContainerDetails, ContainerEntry, ContainerError, ContainerMount, ContainerNetwork,
-    ContainerPort, EngineInfo, EngineKind, EngineTarget, PodContainerInfo,
+    ContainerPort, EngineInfo, EngineKind, EngineTarget, KUBE_ALL_NAMESPACES, PodContainerInfo,
 };
 
 /// Lists containers (all states) for docker-compatible engines, or pods for
@@ -117,21 +117,55 @@ fn kube_context_engine(context: &str) -> Result<EngineInfo, ContainerError> {
         .ok_or_else(|| ContainerError::KubeConfigUnavailable)
 }
 
+/// Lists accessible Kubernetes namespaces for one kubeconfig context.
+/// Returns `ContainerError::AccessDenied` when cluster RBAC forbids listing
+/// namespaces so the UI can keep the context default without surfacing noise.
+pub async fn list_kube_namespaces(context: Option<&str>) -> Result<Vec<String>, ContainerError> {
+    let (client, _) = kube_client(context).await?;
+    let api: kube::Api<Namespace> = kube::Api::all(client);
+    let list = api.list(&ListParams::default()).await.map_err(|error| {
+        if matches!(&error, kube::Error::Api(status) if status.code == 403) {
+            ContainerError::AccessDenied
+        } else {
+            ContainerError::Engine(error.to_string())
+        }
+    })?;
+    let mut names: Vec<String> = list
+        .items
+        .into_iter()
+        .map(|namespace| namespace.name_any())
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
 async fn list_kube_pods(
     context: Option<&str>,
     target_namespace: &str,
 ) -> Result<Vec<ContainerEntry>, ContainerError> {
     let (client, engine) = kube_client(context).await?;
+    let all_namespaces = target_namespace == KUBE_ALL_NAMESPACES;
     // Kubectl contract: a context without a declared namespace addresses the
-    // "default" namespace, never the whole cluster.
+    // "default" namespace unless the user explicitly chooses all namespaces.
     let namespace = if target_namespace.is_empty() {
         "default"
     } else {
         target_namespace
     };
-    let pods = list_pods(&client, namespace)
-        .await
-        .map_err(|error| ContainerError::Engine(error.to_string()))?;
+    let pods = if all_namespaces {
+        list_all_pods(&client).await
+    } else {
+        list_pods(&client, namespace).await
+    }
+    .map_err(|error| {
+        if matches!(&error, kube::Error::Api(status) if status.code == 403) {
+            ContainerError::AccessDenied
+        } else {
+            ContainerError::Engine(error.to_string())
+        }
+    })?;
     Ok(pods
         .into_iter()
         .map(|pod| {
@@ -206,11 +240,34 @@ async fn list_kube_pods(
         .collect())
 }
 
-/// Lists pods in one namespace; the kubectl-strict caller always names the
-/// namespace, so the all-namespaces API surface stays out of this crate.
 async fn list_pods(client: &kube::Client, namespace: &str) -> Result<Vec<Pod>, kube::Error> {
     let api: kube::Api<Pod> = kube::Api::namespaced(client.clone(), namespace);
     Ok(api.list(&ListParams::default()).await?.items)
+}
+
+async fn list_all_pods(client: &kube::Client) -> Result<Vec<Pod>, kube::Error> {
+    let api: kube::Api<Pod> = kube::Api::all(client.clone());
+    Ok(api.list(&ListParams::default()).await?.items)
+}
+
+/// Starts a stopped Docker/Podman container by id.
+pub async fn start_container(
+    target: &EngineTarget,
+    container_id: &str,
+) -> Result<(), ContainerError> {
+    let EngineTarget::DockerSocket { socket_path } = target else {
+        return Err(ContainerError::Exec(
+            "Starting stopped containers is only supported for Docker/Podman engines".to_string(),
+        ));
+    };
+    let docker = crate::engine::connect_daemon(socket_path)?;
+    docker
+        .start_container(
+            container_id,
+            None::<bollard::query_parameters::StartContainerOptions>,
+        )
+        .await
+        .map_err(|error| ContainerError::Engine(error.to_string()))
 }
 
 /// Reads the feature parameters of one container (volume mappings, published

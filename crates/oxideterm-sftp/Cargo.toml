@@ -26,6 +26,7 @@ glob = "0.3"
 mime_guess = "2"
 oxideterm-atomic-file = { path = "../oxideterm-atomic-file" }
 oxideterm-audit = { path = "../oxideterm-audit" }
+oxideterm-docker = { path = "../oxideterm-docker" }
 oxideterm-environment = { path = "../oxideterm-environment" }
 oxideterm-ftp = { path = "../oxideterm-ftp" }
 parking_lot.workspace = true

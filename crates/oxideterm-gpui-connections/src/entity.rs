@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
+    net::SocketAddr,
     ops::Range,
     time::Duration,
 };
@@ -51,6 +52,15 @@ pub struct HostKeyDialogSnapshot {
 
 pub use crate::form_entity::ConnectionSelectAnchorStore;
 
+/// Uniquely identifies a native Kubernetes pod port forward owned by the window flow.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct KubePortForwardKey {
+    pub context: Option<String>,
+    pub namespace: String,
+    pub pod_name: String,
+    pub remote_port: u16,
+}
+
 /// Owns connection-flow state that must survive independently of root rendering.
 pub struct ConnectionFlowEntity {
     pub form: ConnectionFormState,
@@ -76,6 +86,9 @@ pub struct ConnectionFlowEntity {
     keyboard_interactive_timer_generation: u64,
     keyboard_interactive_timer_task: Option<Task<()>>,
     keyboard_interactive_exit_task: Option<Task<()>>,
+    /// Window-scoped native Kubernetes pod port forwards; dropping the entity stops every listener.
+    kube_port_forwards: HashMap<KubePortForwardKey, oxideterm_docker::KubePortForwardHandle>,
+    kube_port_forwards_pending: HashSet<KubePortForwardKey>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -164,6 +177,8 @@ impl ConnectionFlowEntity {
             keyboard_interactive_timer_generation: 0,
             keyboard_interactive_timer_task: None,
             keyboard_interactive_exit_task: None,
+            kube_port_forwards: HashMap::new(),
+            kube_port_forwards_pending: HashSet::new(),
         }
     }
 
@@ -178,6 +193,81 @@ impl ConnectionFlowEntity {
 
     pub fn select_anchor_store(&self) -> ConnectionSelectAnchorStore {
         self.select_anchors.clone()
+    }
+
+    pub fn kube_port_forward_addr(&self, key: &KubePortForwardKey) -> Option<SocketAddr> {
+        self.kube_port_forwards
+            .get(key)
+            .filter(|handle| handle.is_running())
+            .map(|handle| handle.local_addr())
+    }
+
+    pub fn is_kube_port_forward_pending(&self, key: &KubePortForwardKey) -> bool {
+        self.kube_port_forwards_pending.contains(key)
+    }
+
+    pub fn active_kube_port_forwards(&self) -> Vec<(KubePortForwardKey, SocketAddr)> {
+        let mut items: Vec<_> = self
+            .kube_port_forwards
+            .iter()
+            .filter(|(_, handle)| handle.is_running())
+            .map(|(key, handle)| (key.clone(), handle.local_addr()))
+            .collect();
+        items.sort_by(|(a, _), (b, _)| {
+            (
+                a.namespace.as_str(),
+                a.pod_name.as_str(),
+                a.remote_port,
+                a.context.as_deref(),
+            )
+                .cmp(&(
+                    b.namespace.as_str(),
+                    b.pod_name.as_str(),
+                    b.remote_port,
+                    b.context.as_deref(),
+                ))
+        });
+        items
+    }
+
+    pub fn stop_kube_port_forward(&mut self, key: &KubePortForwardKey) -> bool {
+        if let Some(handle) = self.kube_port_forwards.remove(key) {
+            handle.stop();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn begin_kube_port_forward(&mut self, key: KubePortForwardKey) -> bool {
+        // Drop any listener that already exited so the user can restart it cleanly.
+        if self
+            .kube_port_forwards
+            .get(&key)
+            .is_some_and(|handle| !handle.is_running())
+        {
+            self.kube_port_forwards.remove(&key);
+        }
+        if self.kube_port_forwards.contains_key(&key)
+            || self.kube_port_forwards_pending.contains(&key)
+        {
+            return false;
+        }
+        self.kube_port_forwards_pending.insert(key);
+        true
+    }
+
+    pub fn finish_kube_port_forward(
+        &mut self,
+        key: &KubePortForwardKey,
+        handle: Option<oxideterm_docker::KubePortForwardHandle>,
+    ) {
+        self.kube_port_forwards_pending.remove(key);
+        if let Some(handle) = handle {
+            if let Some(previous) = self.kube_port_forwards.insert(key.clone(), handle) {
+                previous.stop();
+            }
+        }
     }
 
     pub fn take_worker_results(&mut self) -> VecDeque<SshConnectionWorkerResult> {

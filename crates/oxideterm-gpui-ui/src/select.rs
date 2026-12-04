@@ -234,6 +234,7 @@ pub enum SelectAnchorId {
     NewConnectionLocalShell,
     NewConnectionSerialPort,
     NewConnectionContainerEngine,
+    NewConnectionContainerNamespace,
     NewConnectionContainerPodContainer,
     NewConnectionBleAdapter,
     NewConnectionSerialDataBits,
@@ -387,6 +388,7 @@ impl SelectAnchorId {
                 | Self::NewConnectionLocalShell
                 | Self::NewConnectionSerialPort
                 | Self::NewConnectionContainerEngine
+                | Self::NewConnectionContainerNamespace
                 | Self::NewConnectionContainerPodContainer
                 | Self::NewConnectionBleAdapter
                 | Self::NewConnectionSerialDataBits

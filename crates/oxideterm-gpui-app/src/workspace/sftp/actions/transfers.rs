@@ -51,7 +51,9 @@ impl WorkspaceApp {
         runtime.spawn(async move {
             let result = async {
                 let connection_id = match &backend {
-                    SftpRemoteBackend::Ftp { .. } => remote_id.storage_key(),
+                    SftpRemoteBackend::Ftp { .. } | SftpRemoteBackend::Container { .. } => {
+                        remote_id.storage_key()
+                    }
                     SftpRemoteBackend::Node {
                         router, node_id, ..
                     } => {
@@ -398,6 +400,35 @@ impl WorkspaceApp {
                     runtime,
                     &manager,
                     FtpTransferRequest {
+                        transfer_id: &transfer_id,
+                        direction,
+                        directory: is_directory,
+                        local: &local_path,
+                        remote: &remote_path,
+                        disposition: download_disposition,
+                        owner: &remote_storage_key,
+                        audit_context: request_audit.as_ref(),
+                    },
+                    |event| {
+                        let _ = tx.send(SftpWorkerResult::from_transfer_event(id, event));
+                    },
+                )
+                .await;
+                let _ = tx.send(SftpWorkerResult::TransferComplete {
+                    remote_id,
+                    transfer_id,
+                    id,
+                    result,
+                    refresh_remote: direction == SftpTransferDirection::Upload,
+                    refresh_local: direction == SftpTransferDirection::Download,
+                });
+                return;
+            }
+            if let SftpRemoteBackend::Container { runtime } = &backend {
+                let result = oxideterm_sftp::run_container_transfer(
+                    runtime,
+                    &manager,
+                    oxideterm_sftp::ContainerTransferRequest {
                         transfer_id: &transfer_id,
                         direction,
                         directory: is_directory,

@@ -738,11 +738,23 @@ impl WorkspaceApp {
         connection_attempt_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<TerminalSessionId> {
+    ) -> Result<()> {
         if let Some(id) = connection_attempt_id.as_deref()
             && !self.standalone_connections.is_connecting_attempt(id)
         {
             anyhow::bail!("Container connection attempt is no longer active");
+        }
+        if matches!(config.launch, oxideterm_docker::ContainerLaunchMode::Files) {
+            if let Some(attempt_id) = connection_attempt_id.as_deref() {
+                self.standalone_connections.remove_attempt(attempt_id);
+            }
+            let endpoint_id = Self::container_files_endpoint_id(&config);
+            self.container_file_sessions.insert(
+                endpoint_id.clone(),
+                Arc::new(oxideterm_sftp::ContainerRuntime::new(config)),
+            );
+            self.open_standalone_sftp_tab_surface(endpoint_id, title, Some("/".to_string()), cx);
+            return Ok(());
         }
         // Reopening an identical container target focuses the live session
         // instead of stacking a duplicate tab and active-session row, matching
@@ -759,7 +771,7 @@ impl WorkspaceApp {
                 self.standalone_connections
                     .adopt_existing_surface_for_attempt(attempt_id, surface);
             }
-            return Ok(session_id);
+            return Ok(());
         }
         let tab_id = self.alloc_tab_id(cx);
         let pane_id = self.alloc_pane_id(cx);
@@ -843,7 +855,23 @@ impl WorkspaceApp {
         pane.update(cx, |pane, cx| pane.focus(window, cx));
         self.reveal_active_tab(window, cx);
         cx.notify();
-        Ok(session_id)
+        Ok(())
+    }
+
+    fn container_files_endpoint_id(config: &oxideterm_docker::ContainerConnectionConfig) -> String {
+        let engine_key = match &config.engine {
+            oxideterm_docker::EngineTarget::DockerSocket { socket_path } => {
+                format!("docker:{socket_path}")
+            }
+            oxideterm_docker::EngineTarget::Kube { context, namespace } => format!(
+                "kube:{}:{namespace}",
+                context.as_deref().unwrap_or("default")
+            ),
+        };
+        match config.pod_container.as_deref() {
+            Some(container) => format!("{engine_key}:{}:{container}", config.container_id),
+            None => format!("{engine_key}:{}", config.container_id),
+        }
     }
 
     pub(in crate::workspace) fn create_serial_terminal_tab(

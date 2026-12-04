@@ -143,6 +143,9 @@ impl ConnectionFormState {
                 | NewConnectionField::TelnetProfileName
                 | NewConnectionField::ContainerShell
                 | NewConnectionField::ContainerCommand
+                | NewConnectionField::ContainerDebugImage
+                | NewConnectionField::ContainerUser
+                | NewConnectionField::ContainerWorkdir
                 | NewConnectionField::MoshServerExecutable
                 | NewConnectionField::MoshUdpHost
                 | NewConnectionField::MoshLocale

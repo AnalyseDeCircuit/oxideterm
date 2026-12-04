@@ -40,6 +40,7 @@ pub enum NewConnectionSelect {
     TelnetInputLineEnding,
     TelnetOutputLineEnding,
     ContainerEngine,
+    ContainerNamespace,
     ContainerPodContainer,
     BleInputLineEnding,
     BleOutputLineEnding,
@@ -115,6 +116,7 @@ pub fn select_anchor_id(select_id: NewConnectionSelect) -> SelectAnchorId {
         NewConnectionSelect::LocalShell => SelectAnchorId::NewConnectionLocalShell,
         NewConnectionSelect::SerialPort => SelectAnchorId::NewConnectionSerialPort,
         NewConnectionSelect::ContainerEngine => SelectAnchorId::NewConnectionContainerEngine,
+        NewConnectionSelect::ContainerNamespace => SelectAnchorId::NewConnectionContainerNamespace,
         NewConnectionSelect::ContainerPodContainer => {
             SelectAnchorId::NewConnectionContainerPodContainer
         }

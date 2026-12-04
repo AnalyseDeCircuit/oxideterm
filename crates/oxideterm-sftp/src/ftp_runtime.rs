@@ -219,6 +219,9 @@ pub enum MutationSession {
         session: tokio::sync::Mutex<FtpSession>,
         cancel: CancellationToken,
     },
+    Container {
+        runtime: Arc<crate::ContainerRuntime>,
+    },
 }
 
 impl MutationSession {
@@ -231,6 +234,7 @@ impl MutationSession {
                 .mkdir(path, cancel)
                 .await
                 .map_err(|e| e.to_string()),
+            Self::Container { runtime } => runtime.mkdir(path).await,
         }
     }
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), String> {
@@ -242,6 +246,7 @@ impl MutationSession {
                 .rename(from, to, cancel)
                 .await
                 .map_err(|e| e.to_string()),
+            Self::Container { runtime } => runtime.rename(from, to).await,
         }
     }
     pub async fn delete_recursive(&self, path: &str) -> Result<u64, String> {
@@ -256,6 +261,7 @@ impl MutationSession {
                 .delete_recursive(path, cancel)
                 .await
                 .map_err(|e| e.to_string()),
+            Self::Container { runtime } => runtime.delete_recursive(path).await,
         }
     }
 }

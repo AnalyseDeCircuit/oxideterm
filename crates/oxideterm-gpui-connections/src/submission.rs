@@ -622,6 +622,11 @@ impl ConnectionFlowEntity {
         let form = self.form.form.as_ref()?;
         let shell = form.container.shell.trim();
         let command = form.container.custom_command.trim();
+        let debug_image = form.container.debug_image.trim();
+        let exec_user = form.container.exec_user.trim();
+        let exec_workdir = form.container.exec_workdir.trim();
+        let user = (!exec_user.is_empty()).then(|| exec_user.to_string());
+        let working_dir = (!exec_workdir.is_empty()).then(|| exec_workdir.to_string());
         let launch = match form.container.launch_mode {
             ContainerFormLaunchMode::Shell => oxideterm_docker::ContainerLaunchMode::Shell {
                 shell: (!shell.is_empty()).then(|| shell.to_string()),
@@ -630,6 +635,11 @@ impl ConnectionFlowEntity {
                 command: command.to_string(),
             },
             ContainerFormLaunchMode::Attach => oxideterm_docker::ContainerLaunchMode::Attach,
+            ContainerFormLaunchMode::Logs => oxideterm_docker::ContainerLaunchMode::Logs,
+            ContainerFormLaunchMode::Files => oxideterm_docker::ContainerLaunchMode::Files,
+            ContainerFormLaunchMode::Debug => oxideterm_docker::ContainerLaunchMode::Debug {
+                image: (!debug_image.is_empty()).then(|| debug_image.to_string()),
+            },
         };
         let pod_container = form.container.pod_container.clone();
         // Owned copy of the selected row. It is the launch target, and a
@@ -700,6 +710,8 @@ impl ConnectionFlowEntity {
                     )
                 }
             };
+            let is_docker_engine =
+                matches!(engine, oxideterm_docker::EngineTarget::DockerSocket { .. });
             let request = SaveContainerProfileRequest {
                 id: profile_id.clone(),
                 name: if requested_name.is_empty() {
@@ -719,6 +731,8 @@ impl ConnectionFlowEntity {
                 container_name,
                 namespace,
                 pod_container: stored_pod_container,
+                user: is_docker_engine.then(|| user.clone()).flatten(),
+                working_dir: is_docker_engine.then(|| working_dir.clone()).flatten(),
                 launch: launch.clone(),
                 terminal: terminal_options.clone(),
             };
@@ -751,6 +765,8 @@ impl ConnectionFlowEntity {
         let Some((engine, container_id, _, namespace, label)) = selection else {
             return None;
         };
+        let is_docker_engine =
+            matches!(engine, oxideterm_docker::EngineTarget::DockerSocket { .. });
         let open = ContainerOpenRequest {
             config: oxideterm_docker::ContainerConnectionConfig {
                 engine,
@@ -760,6 +776,8 @@ impl ConnectionFlowEntity {
                 label,
                 namespace,
                 pod_container,
+                user: is_docker_engine.then_some(user).flatten(),
+                working_dir: is_docker_engine.then_some(working_dir).flatten(),
                 launch,
             },
             terminal_options,

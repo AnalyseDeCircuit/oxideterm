@@ -54,8 +54,9 @@ use oxideterm_gpui_ui::select::BrowserFocusOrigin;
 use oxideterm_gpui_ui::{
     ButtonTone, CheckboxOptions, SwitchOptions, TextInputView, button,
     button::{
-        ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, IconButtonOptions,
-        ToolbarButtonOptions,
+        ActionChipOptions, ActionChipTextTone, ButtonOptions, ButtonRadius, ButtonSize,
+        ButtonVariant, IconButtonOptions, ToolbarButtonOptions, action_chip,
+        action_chip_foreground,
     },
     checkbox, checkbox_with, form_field,
     modal::{dismissible_dialog_backdrop, popover_backdrop},

@@ -204,8 +204,13 @@ pub fn form_from_container_profile(
     form.terminal = profile.terminal.clone();
     form.container.profile_id = Some(profile.id.clone());
     form.container.pending_engine = Some(profile.engine.clone());
+    if let oxideterm_docker::EngineTarget::Kube { namespace, .. } = &profile.engine {
+        form.container.kube_namespace = namespace.clone();
+    }
     form.container.pending_container_name = Some(profile.container_name.clone());
     form.container.pending_pod_container = profile.pod_container.clone();
+    form.container.exec_user = profile.user.clone().unwrap_or_default();
+    form.container.exec_workdir = profile.working_dir.clone().unwrap_or_default();
     // The container branch renders the profile name via SerialProfileName,
     // the same field submit_container reads back.
     form.focused_field = NewConnectionField::SerialProfileName;
@@ -220,6 +225,16 @@ pub fn form_from_container_profile(
         }
         oxideterm_docker::ContainerLaunchMode::Attach => {
             form.container.launch_mode = ContainerFormLaunchMode::Attach;
+        }
+        oxideterm_docker::ContainerLaunchMode::Logs => {
+            form.container.launch_mode = ContainerFormLaunchMode::Logs;
+        }
+        oxideterm_docker::ContainerLaunchMode::Files => {
+            form.container.launch_mode = ContainerFormLaunchMode::Files;
+        }
+        oxideterm_docker::ContainerLaunchMode::Debug { image } => {
+            form.container.launch_mode = ContainerFormLaunchMode::Debug;
+            form.container.debug_image = image.clone().unwrap_or_default();
         }
     }
     form

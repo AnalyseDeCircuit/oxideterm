@@ -124,7 +124,7 @@ impl SftpBrowserView {
                     )
                     && !matches!(
                         self.sftp_view().read(cx).current_remote_id.clone(),
-                        Some(SftpRemoteId::Ftp(_))
+                        Some(SftpRemoteId::Ftp(_) | SftpRemoteId::Container(_))
                     );
                 menu_el
                     .child(self.render_sftp_context_menu_guarded_item(

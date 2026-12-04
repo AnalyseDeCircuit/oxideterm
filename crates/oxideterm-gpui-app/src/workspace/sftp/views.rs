@@ -27,6 +27,10 @@ impl WorkspaceApp {
             self.ftp_sessions
                 .get(endpoint_id)
                 .map(|runtime| runtime.options.host.clone())
+        } else if let Some(endpoint_id) = remote_key.strip_prefix("container:") {
+            self.container_file_sessions
+                .get(endpoint_id)
+                .map(|runtime| runtime.config.label.clone())
         } else {
             self.ssh_nodes
                 .get(&NodeId::new(remote_key))
@@ -66,6 +70,10 @@ impl WorkspaceApp {
             }
         } else if let Some(endpoint) = transfer.node_id.strip_prefix("ftp:") {
             if self.ftp_sessions.contains_key(endpoint) {
+                self.open_standalone_sftp_tab_surface(endpoint.to_owned(), title, None, cx);
+            }
+        } else if let Some(endpoint) = transfer.node_id.strip_prefix("container:") {
+            if self.container_file_sessions.contains_key(endpoint) {
                 self.open_standalone_sftp_tab_surface(endpoint.to_owned(), title, None, cx);
             }
         } else {

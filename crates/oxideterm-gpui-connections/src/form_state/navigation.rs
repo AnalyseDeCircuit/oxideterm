@@ -29,6 +29,9 @@ pub fn next_connection_field(
         let fields = [
             NewConnectionField::SerialProfileName,
             NewConnectionField::ContainerShell,
+            NewConnectionField::ContainerDebugImage,
+            NewConnectionField::ContainerUser,
+            NewConnectionField::ContainerWorkdir,
         ];
         let index = fields
             .iter()

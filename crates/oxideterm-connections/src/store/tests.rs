@@ -4893,6 +4893,8 @@ mod tests {
                 container_name: "buildkit".to_string(),
                 namespace: None,
                 pod_container: None,
+                user: Some("root".to_string()),
+                working_dir: Some("/app".to_string()),
                 launch: oxideterm_docker::ContainerLaunchMode::Shell { shell: None },
                 terminal: ConnectionTerminalOptions::default(),
             })
@@ -4917,6 +4919,8 @@ mod tests {
                 container_name: "buildkit-renamed".to_string(),
                 namespace: None,
                 pod_container: None,
+                user: None,
+                working_dir: None,
                 launch: oxideterm_docker::ContainerLaunchMode::Attach,
                 terminal: ConnectionTerminalOptions::default(),
             })

@@ -264,6 +264,9 @@ pub enum NewConnectionField {
     TelnetProfileName,
     ContainerShell,
     ContainerCommand,
+    ContainerDebugImage,
+    ContainerUser,
+    ContainerWorkdir,
     BleProfileName,
     BleMtu,
     MoshServerExecutable,
@@ -1138,6 +1141,9 @@ pub enum ContainerFormLaunchMode {
     Shell,
     Command,
     Attach,
+    Logs,
+    Files,
+    Debug,
 }
 
 /// Container-exec draft state of the new-connection form. The listing state
@@ -1155,6 +1161,12 @@ pub struct ContainerFormState {
     pub engines: Vec<oxideterm_docker::EngineInfo>,
     pub engines_loading: bool,
     pub selected_engine_index: Option<usize>,
+    /// Kube only: active namespace used for pod listing (`""` = `"default"`,
+    /// `KUBE_ALL_NAMESPACES` = all namespaces).
+    pub kube_namespace: String,
+    pub kube_namespaces: Vec<String>,
+    pub kube_namespaces_loading: bool,
+    pub kube_namespaces_generation: u64,
     pub containers: Vec<oxideterm_docker::ContainerEntry>,
     pub containers_loading: bool,
     pub selected_container_index: Option<usize>,
@@ -1163,10 +1175,17 @@ pub struct ContainerFormState {
     pub pod_container: Option<String>,
     /// Empty draft defers to the backend's POSIX shell candidate fallback.
     pub shell: String,
+    /// Docker/Podman only: optional exec user (`-u`).
+    pub exec_user: String,
+    /// Docker/Podman only: optional exec working directory (`-w`).
+    pub exec_workdir: String,
+    pub starting_container: bool,
     pub launch_mode: ContainerFormLaunchMode,
     /// Command line for the Command launch mode; run through the container
     /// shell so quoting behaves like an interactive session.
     pub custom_command: String,
+    /// Kubernetes only: image used for the ephemeral debug container (`""` defaults to busybox).
+    pub debug_image: String,
     /// Feature parameters (mounts/ports/networks) of the selected container,
     /// refreshed asynchronously with its own generation guard.
     pub details: Option<oxideterm_docker::ContainerDetails>,
@@ -1195,13 +1214,21 @@ impl Default for ContainerFormState {
             engines: Vec::new(),
             engines_loading: false,
             selected_engine_index: None,
+            kube_namespace: String::new(),
+            kube_namespaces: Vec::new(),
+            kube_namespaces_loading: false,
+            kube_namespaces_generation: 0,
             containers: Vec::new(),
             containers_loading: false,
             selected_container_index: None,
             pod_container: None,
             shell: String::new(),
+            exec_user: String::new(),
+            exec_workdir: String::new(),
+            starting_container: false,
             launch_mode: ContainerFormLaunchMode::Shell,
             custom_command: String::new(),
+            debug_image: String::new(),
             details: None,
             details_loading: false,
             details_generation: 0,

@@ -24,6 +24,9 @@ async fn load_remote_sftp_listing_inner(
     if let SftpRemoteBackend::Ftp { runtime } = &backend {
         return runtime.listing(path).await;
     }
+    if let SftpRemoteBackend::Container { runtime } = &backend {
+        return runtime.listing(path).await;
+    }
     let listing =
         oxideterm_sftp::load_sftp_listing(|| backend.acquire_transfer_sftp(), path).await?;
     if update_ready_path
@@ -53,6 +56,9 @@ pub(in crate::workspace::sftp) async fn load_remote_sftp_preview(
     if let SftpRemoteBackend::Ftp { runtime } = &backend {
         return runtime.preview(path, 0).await;
     }
+    if let SftpRemoteBackend::Container { runtime } = &backend {
+        return runtime.preview(path, 0).await;
+    }
     oxideterm_sftp::load_sftp_preview(|| backend.acquire_transfer_sftp(), path, None).await
 }
 
@@ -62,6 +68,9 @@ pub(in crate::workspace::sftp) async fn load_remote_sftp_preview_hex(
     offset: u64,
 ) -> Result<PreviewContent, String> {
     if let SftpRemoteBackend::Ftp { runtime } = &backend {
+        return runtime.preview(path, offset).await;
+    }
+    if let SftpRemoteBackend::Container { runtime } = &backend {
         return runtime.preview(path, offset).await;
     }
     oxideterm_sftp::load_sftp_preview(|| backend.acquire_transfer_sftp(), path, Some(offset)).await
@@ -77,6 +86,12 @@ pub(in crate::workspace::sftp) async fn save_remote_sftp_preview(
 ) -> Result<SftpPreviewSaveResult, SftpError> {
     let (encoded, encoding) = oxideterm_sftp::encode_preview_text(content, encoding, line_ending);
     if let SftpRemoteBackend::Ftp { runtime } = &backend {
+        return runtime
+            .save(path, &encoded, encoding)
+            .await
+            .map_err(SftpError::WriteError);
+    }
+    if let SftpRemoteBackend::Container { runtime } = &backend {
         return runtime
             .save(path, &encoded, encoding)
             .await

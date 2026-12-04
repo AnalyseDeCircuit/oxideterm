@@ -1016,6 +1016,85 @@ impl ConnectionFormView {
                     }
                 }
             }
+            NewConnectionSelect::ContainerNamespace => {
+                let (selected_namespace, context_default, fetched) = self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .map(|form| {
+                        let current = if form.container.kube_namespace.is_empty() {
+                            "default".to_string()
+                        } else {
+                            form.container.kube_namespace.clone()
+                        };
+                        let context_default = form
+                            .container
+                            .selected_engine_index
+                            .and_then(|i| form.container.engines.get(i))
+                            .and_then(|engine| engine.kube_context_namespace.clone());
+                        (
+                            current,
+                            context_default,
+                            form.container.kube_namespaces.clone(),
+                        )
+                    })
+                    .unwrap_or_else(|| ("default".to_string(), None, Vec::new()));
+
+                let all_selected = selected_namespace == oxideterm_docker::KUBE_ALL_NAMESPACES;
+                popup = popup.child(select_option_action(
+                    select_option(
+                        &self.tokens,
+                        self.i18n
+                            .t("modals.new_connection.container_all_namespaces"),
+                        all_selected,
+                    ),
+                    false,
+                    false,
+                    cx.listener(|this, _event, _window, cx| {
+                        this.close_new_connection_select(cx);
+                        this.set_new_connection_container_namespace(
+                            oxideterm_docker::KUBE_ALL_NAMESPACES.to_string(),
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }),
+                ));
+
+                let mut namespaces = fetched;
+                if !namespaces.iter().any(|ns| ns == "default") {
+                    namespaces.push("default".to_string());
+                }
+                if let Some(default_ns) = context_default
+                    && !default_ns.is_empty()
+                    && !namespaces.iter().any(|ns| ns == &default_ns)
+                {
+                    namespaces.push(default_ns);
+                }
+                if selected_namespace != oxideterm_docker::KUBE_ALL_NAMESPACES
+                    && !namespaces.iter().any(|ns| ns == &selected_namespace)
+                {
+                    namespaces.push(selected_namespace.clone());
+                }
+                namespaces.sort();
+                namespaces.dedup();
+                for namespace in namespaces {
+                    let selected = namespace == selected_namespace;
+                    let target_namespace = namespace.clone();
+                    popup = popup.child(select_option_action(
+                        select_option(&self.tokens, namespace, selected),
+                        false,
+                        false,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.close_new_connection_select(cx);
+                            this.set_new_connection_container_namespace(
+                                target_namespace.clone(),
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+            }
             NewConnectionSelect::ContainerPodContainer => {
                 // Options come from the selected pod's spec-order containers;
                 // the picker only opens for multi-container pods, so a missing

@@ -453,6 +453,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
             RemoteTransferProtocol::Scp => "SCP",
             RemoteTransferProtocol::Ftp => "FTP",
             RemoteTransferProtocol::Ftps => "FTPS",
+            RemoteTransferProtocol::Container => "Container",
         };
 
         div()
@@ -603,6 +604,7 @@ impl<R: Clone + 'static> SftpTransferRowRenderer<R> {
             RemoteTransferProtocol::Scp => "SCP",
             RemoteTransferProtocol::Ftp => "FTP",
             RemoteTransferProtocol::Ftps => "FTPS",
+            RemoteTransferProtocol::Container => "Container",
         };
         let status = match transfer.status {
             oxideterm_sftp::TransferStatus::Paused => self.labels.paused.clone(),

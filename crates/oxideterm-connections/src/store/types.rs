@@ -1286,6 +1286,12 @@ pub struct ContainerProfile {
     /// Kube only: target container inside a multi-container pod.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pod_container: Option<String>,
+    /// Docker/Podman only: optional exec user (`-u`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// Docker/Podman only: optional exec working directory (`-w`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_dir: Option<String>,
     pub launch: oxideterm_docker::ContainerLaunchMode,
     #[serde(
         default,
@@ -1320,6 +1326,8 @@ impl ContainerProfile {
             container_name: container_name.into(),
             namespace,
             pod_container,
+            user: None,
+            working_dir: None,
             launch,
             terminal: ConnectionTerminalOptions::default(),
             created_at: now,
@@ -1364,6 +1372,8 @@ pub struct SaveContainerProfileRequest {
     pub container_name: String,
     pub namespace: Option<String>,
     pub pod_container: Option<String>,
+    pub user: Option<String>,
+    pub working_dir: Option<String>,
     pub launch: oxideterm_docker::ContainerLaunchMode,
     pub terminal: ConnectionTerminalOptions,
 }

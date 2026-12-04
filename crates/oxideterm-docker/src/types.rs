@@ -5,6 +5,11 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Sentinel namespace value requesting cluster-wide pod listing across all
+/// Kubernetes namespaces. `*` cannot collide with a valid RFC-1123 namespace.
+pub const KUBE_ALL_NAMESPACES: &str = "*";
+pub const DEFAULT_KUBE_DEBUG_IMAGE: &str = "busybox:latest";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EngineKind {
@@ -138,6 +143,12 @@ pub enum ContainerLaunchMode {
     Command { command: String },
     /// Attach to the container/pod main process TTY instead of exec.
     Attach,
+    /// Stream container/pod stdout/stderr logs in read-only follow mode.
+    Logs,
+    /// Open the container/pod filesystem in OxideTerm's file browser.
+    Files,
+    /// Attach to a new ephemeral shell without changing the target container's image.
+    Debug { image: Option<String> },
 }
 
 impl std::fmt::Debug for ContainerLaunchMode {
@@ -146,6 +157,9 @@ impl std::fmt::Debug for ContainerLaunchMode {
             Self::Shell { shell } => out.debug_struct("Shell").field("shell", shell).finish(),
             Self::Command { .. } => out.write_str("Command { redacted }"),
             Self::Attach => out.write_str("Attach"),
+            Self::Logs => out.write_str("Logs"),
+            Self::Files => out.write_str("Files"),
+            Self::Debug { image } => out.debug_struct("Debug").field("image", image).finish(),
         }
     }
 }
@@ -165,6 +179,12 @@ pub struct ContainerConnectionConfig {
     /// pick a container (its first spec container in practice).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pod_container: Option<String>,
+    /// Docker/Podman only: optional user (`-u`, e.g. `root` or `1000:1000`) for exec.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// Docker/Podman only: optional working directory (`-w`, e.g. `/app`) for exec.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_dir: Option<String>,
     pub launch: ContainerLaunchMode,
 }
 
@@ -180,6 +200,8 @@ impl ContainerConnectionConfig {
         &str,
         Option<&str>,
         Option<&str>,
+        Option<&str>,
+        Option<&str>,
         &ContainerLaunchMode,
     ) {
         (
@@ -187,6 +209,8 @@ impl ContainerConnectionConfig {
             self.container_id.as_str(),
             self.namespace.as_deref(),
             self.pod_container.as_deref(),
+            self.user.as_deref(),
+            self.working_dir.as_deref(),
             &self.launch,
         )
     }
@@ -241,6 +265,8 @@ pub enum ContainerError {
     NoShell(String),
     #[error("kubeconfig unavailable")]
     KubeConfigUnavailable,
+    #[error("file exceeds the preview size limit")]
+    FileTooLarge,
     #[error("{0}")]
     Exec(String),
 }
@@ -318,6 +344,14 @@ mod tests {
                 r#"{"type":"command","command":"top -d 1"}"#,
             ),
             (ContainerLaunchMode::Attach, r#"{"type":"attach"}"#),
+            (ContainerLaunchMode::Logs, r#"{"type":"logs"}"#),
+            (ContainerLaunchMode::Files, r#"{"type":"files"}"#),
+            (
+                ContainerLaunchMode::Debug {
+                    image: Some("busybox:latest".into()),
+                },
+                r#"{"type":"debug","image":"busybox:latest"}"#,
+            ),
         ];
         for (index, (mode, encoded_mode)) in modes.iter().enumerate() {
             let config = ContainerConnectionConfig {
@@ -326,6 +360,8 @@ mod tests {
                 label: "web".into(),
                 namespace: (index == 1).then(|| "default".to_string()),
                 pod_container: (index == 1).then(|| "sidecar".to_string()),
+                user: (index == 0).then(|| "root".to_string()),
+                working_dir: (index == 0).then(|| "/app".to_string()),
                 launch: mode.clone(),
             };
             let encoded = serde_json::to_string(&config).unwrap();

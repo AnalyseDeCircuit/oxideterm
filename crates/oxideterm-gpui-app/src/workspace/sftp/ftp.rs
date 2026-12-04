@@ -15,6 +15,9 @@ impl WorkspaceApp {
                     runtime.transfer_protocol()
                 });
         }
+        if matches!(remote_id, SftpRemoteId::Container(_)) {
+            return RemoteTransferProtocol::Container;
+        }
         configured_transfer_protocol(self.settings_store.settings().sftp.transfer_protocol)
     }
 }
@@ -25,6 +28,9 @@ impl SftpRemoteBackend {
             Self::Ftp { runtime } => Ok(MutationSession::Ftp {
                 session: tokio::sync::Mutex::new(runtime.transfer().await?),
                 cancel: runtime.cancel.clone(),
+            }),
+            Self::Container { runtime } => Ok(MutationSession::Container {
+                runtime: runtime.clone(),
             }),
             _ => self
                 .acquire_transfer_sftp()

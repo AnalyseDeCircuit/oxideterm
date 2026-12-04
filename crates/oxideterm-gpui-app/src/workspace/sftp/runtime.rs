@@ -121,6 +121,11 @@ impl WorkspaceApp {
                 .get(id)
                 .cloned()
                 .map(|runtime| SftpRemoteBackend::Ftp { runtime }),
+            SftpRemoteId::Container(id) => self
+                .container_file_sessions
+                .get(id)
+                .cloned()
+                .map(|runtime| SftpRemoteBackend::Container { runtime }),
             SftpRemoteId::Node(node_id) => {
                 let route = self.lease_sftp_route(node_id);
                 Some(SftpRemoteBackend::Node {
@@ -157,6 +162,11 @@ impl WorkspaceApp {
                 .get(id)
                 .cloned()
                 .map(|runtime| (SftpRemoteBackend::Ftp { runtime }, None)),
+            SftpRemoteId::Container(id) => self
+                .container_file_sessions
+                .get(id)
+                .cloned()
+                .map(|runtime| (SftpRemoteBackend::Container { runtime }, None)),
             SftpRemoteId::Node(_) => Some((self.sftp_remote_backend(remote_id)?, None)),
             SftpRemoteId::Standalone(profile_id) => {
                 let runtime = self.standalone_sftp_sessions.get(profile_id)?;
@@ -189,6 +199,12 @@ impl WorkspaceApp {
                 self.standalone_sftp_tabs.get(&tab_id).map(|binding| {
                     if self.ftp_sessions.contains_key(&binding.primary_endpoint_id) {
                         return SftpRemoteId::Ftp(binding.primary_endpoint_id.clone());
+                    }
+                    if self
+                        .container_file_sessions
+                        .contains_key(&binding.primary_endpoint_id)
+                    {
+                        return SftpRemoteId::Container(binding.primary_endpoint_id.clone());
                     }
                     SftpRemoteId::Standalone(
                         binding
@@ -520,22 +536,30 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         let ftp = self.ftp_sessions.get(&endpoint_id);
-        let label = ftp.map(|runtime| {
-            if runtime.options.security == oxideterm_ftp::Security::ExplicitTls {
-                "FTPS"
-            } else {
-                "FTP"
-            }
-        });
+        let container = self.container_file_sessions.get(&endpoint_id);
+        let label = ftp
+            .map(|runtime| {
+                if runtime.options.security == oxideterm_ftp::Security::ExplicitTls {
+                    "FTPS".to_string()
+                } else {
+                    "FTP".to_string()
+                }
+            })
+            .or_else(|| {
+                container.map(|_| {
+                    self.i18n
+                        .t("modals.new_connection.container_launch_mode_files")
+                })
+            });
         let title = format!(
             "{} · {}",
-            label
-                .map(str::to_owned)
-                .unwrap_or_else(|| self.i18n.t("sidebar.panels.sftp")),
+            label.unwrap_or_else(|| self.i18n.t("sidebar.panels.sftp")),
             endpoint_title
         );
         let remote_id = if ftp.is_some() {
             SftpRemoteId::Ftp(endpoint_id.clone())
+        } else if container.is_some() {
+            SftpRemoteId::Container(endpoint_id.clone())
         } else {
             SftpRemoteId::Standalone(endpoint_id.clone())
         };
@@ -937,7 +961,10 @@ impl WorkspaceApp {
             });
             return;
         };
-        if !matches!(&backend, SftpRemoteBackend::Ftp { .. }) {
+        if !matches!(
+            &backend,
+            SftpRemoteBackend::Ftp { .. } | SftpRemoteBackend::Container { .. }
+        ) {
             let owner_backend = backend.clone();
             runtime.spawn(async move {
                 // The visible surface creates one shared SFTP channel through its explicit owner.
@@ -952,6 +979,9 @@ impl WorkspaceApp {
                     } => router.audit_context(node_id),
                     SftpRemoteBackend::Standalone { handle } => handle.audit_context(),
                     SftpRemoteBackend::Ftp { runtime } => {
+                        Some(runtime.endpoint_audit_context(request.clone()))
+                    }
+                    SftpRemoteBackend::Container { runtime } => {
                         Some(runtime.endpoint_audit_context(request.clone()))
                     }
                 };

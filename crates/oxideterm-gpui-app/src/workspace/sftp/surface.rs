@@ -92,6 +92,11 @@ impl WorkspaceApp {
                     })
                 })
                 .unwrap_or_else(|| id.clone()),
+            SftpRemoteId::Container(id) => self
+                .container_file_sessions
+                .get(id)
+                .map(|r| r.config.label.clone())
+                .unwrap_or_else(|| id.clone()),
             SftpRemoteId::Node(node_id) => self
                 .ssh_nodes
                 .get(node_id)
@@ -107,6 +112,11 @@ impl WorkspaceApp {
             self.sftp_pair_primary_remote_id(cx)
                 .map(|remote_id| match remote_id {
                     SftpRemoteId::Ftp(id) => id,
+                    SftpRemoteId::Container(id) => self
+                        .container_file_sessions
+                        .get(&id)
+                        .map(|r| r.config.label.clone())
+                        .unwrap_or(id),
                     SftpRemoteId::Node(node_id) => node_id.0,
                     SftpRemoteId::Standalone(endpoint_id) => self
                         .connection_store

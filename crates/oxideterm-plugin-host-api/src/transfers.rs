@@ -107,6 +107,7 @@ fn native_plugin_transfer_snapshot(snapshot: &BackgroundTransferSnapshot) -> Val
         oxideterm_sftp::TransferProtocol::Scp => "scp",
         oxideterm_sftp::TransferProtocol::Ftp => "ftp",
         oxideterm_sftp::TransferProtocol::Ftps => "ftps",
+        oxideterm_sftp::TransferProtocol::Container => "container",
     };
     json!({
         "id": &snapshot.id,

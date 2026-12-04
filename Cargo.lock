@@ -7505,6 +7505,7 @@ name = "oxideterm-docker"
 version = "0.1.0"
 dependencies = [
  "bollard",
+ "bytes",
  "futures-channel",
  "futures-util",
  "k8s-openapi",
@@ -7512,6 +7513,7 @@ dependencies = [
  "pem",
  "serde",
  "serde_json",
+ "tar",
  "thiserror 2.0.20",
  "tokio",
  "tokio-util",
@@ -8796,6 +8798,7 @@ dependencies = [
  "mime_guess",
  "oxideterm-atomic-file",
  "oxideterm-audit",
+ "oxideterm-docker",
  "oxideterm-environment",
  "oxideterm-ftp",
  "oxideterm-local-files",

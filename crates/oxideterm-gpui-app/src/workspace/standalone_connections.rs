@@ -160,6 +160,8 @@ pub(super) fn container_launch_config_from_profile(
         label: profile.name.clone(),
         namespace: profile.namespace.clone(),
         pod_container: profile.pod_container.clone(),
+        user: profile.user.clone(),
+        working_dir: profile.working_dir.clone(),
         launch: profile.launch.clone(),
     }
 }
@@ -225,6 +227,8 @@ pub(super) async fn resolve_saved_container_launch(
         label: profile.name,
         namespace: profile.namespace,
         pod_container,
+        user: profile.user,
+        working_dir: profile.working_dir,
         launch: profile.launch,
     })
 }
@@ -926,6 +930,8 @@ mod tests {
             label: format!("Docker {container_id}"),
             namespace: None,
             pod_container: None,
+            user: None,
+            working_dir: None,
             launch: oxideterm_docker::ContainerLaunchMode::Shell { shell: None },
         }
     }

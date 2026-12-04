@@ -6,6 +6,8 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use futures_util::{SinkExt, StreamExt};
 use k8s_openapi::api::core::v1::Pod;
@@ -13,7 +15,9 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status as KubeExitStatus;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::types::{ContainerConnectionConfig, ContainerError, EngineTarget};
-use crate::types::{ContainerLaunchMode, ShellFallback, classify_shell_start_error};
+use crate::types::{
+    ContainerLaunchMode, DEFAULT_KUBE_DEBUG_IMAGE, ShellFallback, classify_shell_start_error,
+};
 
 /// Shell candidates in fallback order. `/bin/bash` covers interactive
 /// distros, `/bin/sh` the POSIX-mandatory symlink, and the bare `sh` defers to
@@ -22,6 +26,8 @@ use crate::types::{ContainerLaunchMode, ShellFallback, classify_shell_start_erro
 /// image, so it closes the list before surfacing the failure.
 pub const DEFAULT_SHELL_CANDIDATES: [&str; 3] = ["/bin/bash", "/bin/sh", "sh"];
 const DUPLEX_BUFFER_BYTES: usize = 64 * 1024;
+const DEFAULT_LOG_TAIL_LINES: i64 = 200;
+const LOG_READ_CHUNK_BYTES: usize = 8192;
 const TERM_ENV: &str = "TERM=xterm-256color";
 /// Some daemon versions upgrade the exec stream (HTTP 200) before the OCI
 /// runtime rejects the command, so start_exec never errors; the failure text
@@ -66,9 +72,7 @@ impl ContainerExecTransport {
     }
 }
 
-/// Dials the terminal session requested by the launch mode: an interactive
-/// shell with candidate fallback, a command line run through the container's
-/// POSIX shell, or an attach to the already-running main process TTY.
+/// Opens the transport for a terminal launch, including read-only logs.
 pub async fn open_container_exec(
     config: &ContainerConnectionConfig,
     initial_cols: u16,
@@ -106,6 +110,13 @@ pub async fn open_container_exec(
             run_candidate_execs(config, &candidates, initial_cols, initial_rows).await
         }
         ContainerLaunchMode::Attach => dial_attach(config, initial_cols, initial_rows).await,
+        ContainerLaunchMode::Debug { image } => {
+            dial_kube_debug(config, image.as_deref(), initial_cols, initial_rows).await
+        }
+        ContainerLaunchMode::Logs => dial_logs(config).await,
+        ContainerLaunchMode::Files => Err(ContainerError::Exec(
+            "Container files launch mode opens in the file browser, not a terminal".to_string(),
+        )),
     }
 }
 
@@ -197,6 +208,8 @@ async fn dial_docker_exec(
         attach_stdout: Some(true),
         attach_stderr: Some(true),
         tty: Some(true),
+        user: config.user.clone(),
+        working_dir: config.working_dir.clone(),
         cmd: Some(argv.to_vec()),
         env: Some(vec![TERM_ENV.to_string()]),
         ..Default::default()
@@ -617,7 +630,7 @@ async fn dial_kube_attach(
     // the actionable message instead of a bare exec error.
     let pods: kube::Api<Pod> = kube::Api::namespaced(kube_client_handle, namespace);
     let mut params = kube_tty_params(config.pod_container.as_deref());
-    let mut attached = match pods.attach(&config.container_id, &params).await {
+    let attached = match pods.attach(&config.container_id, &params).await {
         Ok(attached) => attached,
         Err(error) if config.pod_container.is_none() && needs_default_container(&error) => {
             let Some(container) = first_pod_container(&pods, &config.container_id).await else {
@@ -630,6 +643,132 @@ async fn dial_kube_attach(
         }
         Err(error) => return Err(ContainerError::Exec(error.to_string())),
     };
+    kube_attach_transport(attached, initial_cols, initial_rows).await
+}
+
+fn debug_container_name() -> String {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    format!("oxideterm-debug-{nanos:x}-{seq:x}")
+}
+
+fn build_ephemeral_debug_patch(
+    debug_name: &str,
+    image: &str,
+    target_container: Option<&str>,
+) -> serde_json::Value {
+    let mut container = serde_json::json!({
+        "name": debug_name,
+        "image": image,
+        "stdin": true,
+        "tty": true,
+        "command": ["/bin/sh"]
+    });
+    if let Some(target) = target_container {
+        container["targetContainerName"] = target.into();
+    }
+    serde_json::json!({ "spec": { "ephemeralContainers": [container] } })
+}
+
+async fn dial_kube_debug(
+    config: &ContainerConnectionConfig,
+    image: Option<&str>,
+    initial_cols: u16,
+    initial_rows: u16,
+) -> Result<ContainerExecTransport, ContainerError> {
+    let EngineTarget::Kube { context, namespace } = &config.engine else {
+        return Err(ContainerError::Exec(
+            "Ephemeral debug containers are only supported for Kubernetes pods".to_string(),
+        ));
+    };
+    let (client, _) = crate::engine::kube_client_for(context.as_deref()).await?;
+    let pods = kube::Api::<Pod>::namespaced(client, namespace);
+    let target_container = match &config.pod_container {
+        Some(target) => Some(target.clone()),
+        None => first_pod_container(&pods, &config.container_id).await,
+    };
+    let image = image
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_KUBE_DEBUG_IMAGE);
+    let debug_name = debug_container_name();
+    let patch = build_ephemeral_debug_patch(&debug_name, image, target_container.as_deref());
+    pods.patch_ephemeral_containers(
+        &config.container_id,
+        &kube::api::PatchParams::default(),
+        &kube::api::Patch::Strategic(patch),
+    )
+    .await
+    .map_err(|error| ContainerError::Exec(error.to_string()))?;
+
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        wait_for_debug_container(&pods, &config.container_id, &debug_name),
+    )
+    .await
+    .map_err(|_| {
+        ContainerError::Exec(format!("Debug container {debug_name} did not start in 30s"))
+    })??;
+    let attached = pods
+        .attach(&config.container_id, &kube_tty_params(Some(&debug_name)))
+        .await
+        .map_err(|error| ContainerError::Exec(error.to_string()))?;
+    kube_attach_transport(attached, initial_cols, initial_rows).await
+}
+
+async fn wait_for_debug_container(
+    pods: &kube::Api<Pod>,
+    pod: &str,
+    debug_name: &str,
+) -> Result<(), ContainerError> {
+    loop {
+        let pod = pods
+            .get(pod)
+            .await
+            .map_err(|error| ContainerError::Exec(error.to_string()))?;
+        if let Some(state) = pod
+            .status
+            .and_then(|s| s.ephemeral_container_statuses)
+            .and_then(|statuses| statuses.into_iter().find(|s| s.name == debug_name))
+            .and_then(|s| s.state)
+        {
+            if let Some(terminated) = state.terminated {
+                return Err(ContainerError::Exec(format!(
+                    "Debug container {debug_name} terminated with exit code {}",
+                    terminated.exit_code
+                )));
+            }
+            if let Some(reason) = state.waiting.and_then(|s| s.reason)
+                && matches!(
+                    reason.as_str(),
+                    "ImagePullBackOff"
+                        | "ErrImagePull"
+                        | "InvalidImageName"
+                        | "CreateContainerConfigError"
+                        | "CreateContainerError"
+                )
+            {
+                return Err(ContainerError::Exec(format!(
+                    "Debug container {debug_name} failed to start: {reason}"
+                )));
+            }
+            if state.running.is_some() {
+                return Ok(());
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+async fn kube_attach_transport(
+    mut attached: kube::api::AttachedProcess,
+    initial_cols: u16,
+    initial_rows: u16,
+) -> Result<ContainerExecTransport, ContainerError> {
     let input = attached
         .stdin()
         .ok_or_else(|| ContainerError::Exec("stdin unavailable".to_string()))?;
@@ -643,6 +782,125 @@ async fn dial_kube_attach(
         input: Box::pin(input),
         output,
         resize: Some(resize),
+    })
+}
+
+/// Normalizes bare LF line endings to CRLF so non-TTY container/pod log streams
+/// align cleanly at column 0 in the terminal emulator without doubling CRLF.
+fn normalize_log_newlines(chunk: &[u8], prev_was_cr: &mut bool) -> Vec<u8> {
+    let mut normalized = Vec::with_capacity(chunk.len());
+    for &byte in chunk {
+        if byte == b'\n' && !*prev_was_cr {
+            normalized.push(b'\r');
+        }
+        normalized.push(byte);
+        *prev_was_cr = byte == b'\r';
+    }
+    normalized
+}
+
+async fn dial_logs(
+    config: &ContainerConnectionConfig,
+) -> Result<ContainerExecTransport, ContainerError> {
+    match &config.engine {
+        EngineTarget::DockerSocket { socket_path } => dial_docker_logs(socket_path, config).await,
+        EngineTarget::Kube { context, namespace } => {
+            dial_kube_logs(context.as_deref(), namespace, config).await
+        }
+    }
+}
+
+async fn dial_docker_logs(
+    socket_path: &str,
+    config: &ContainerConnectionConfig,
+) -> Result<ContainerExecTransport, ContainerError> {
+    let docker = crate::engine::connect_daemon(socket_path)?;
+    // Validate the container exists up front so missing-target errors surface
+    // before the terminal marks the session connected.
+    docker
+        .inspect_container(&config.container_id, None)
+        .await
+        .map_err(|error| ContainerError::Exec(error.to_string()))?;
+    let options = bollard::query_parameters::LogsOptions {
+        follow: true,
+        stdout: true,
+        stderr: true,
+        tail: DEFAULT_LOG_TAIL_LINES.to_string(),
+        ..Default::default()
+    };
+    let stream = docker.logs(&config.container_id, Some(options));
+    let byte_stream =
+        futures_util::stream::unfold((stream, false), |(mut stream, mut prev_cr)| async move {
+            match stream.next().await {
+                Some(Ok(output)) => {
+                    let normalized = normalize_log_newlines(&output.into_bytes(), &mut prev_cr);
+                    Some((Ok(std::io::Cursor::new(normalized)), (stream, prev_cr)))
+                }
+                Some(Err(error)) => Some((
+                    Err(std::io::Error::other(error.to_string())),
+                    (stream, prev_cr),
+                )),
+                None => None,
+            }
+        });
+    let reader = tokio_util::io::StreamReader::new(Box::pin(byte_stream));
+    Ok(ContainerExecTransport {
+        input: Box::pin(tokio::io::sink()),
+        output: Box::pin(reader),
+        resize: None,
+    })
+}
+
+async fn dial_kube_logs(
+    context: Option<&str>,
+    namespace: &str,
+    config: &ContainerConnectionConfig,
+) -> Result<ContainerExecTransport, ContainerError> {
+    use futures_util::AsyncReadExt as _;
+
+    let (kube_client_handle, _) = crate::engine::kube_client_for(context).await?;
+    let pods: kube::Api<Pod> = kube::Api::namespaced(kube_client_handle, namespace);
+    let mut params = kube::api::LogParams {
+        container: config.pod_container.clone(),
+        follow: true,
+        tail_lines: Some(DEFAULT_LOG_TAIL_LINES),
+        ..Default::default()
+    };
+    let log_reader = match pods.log_stream(&config.container_id, &params).await {
+        Ok(reader) => reader,
+        Err(error) if config.pod_container.is_none() && needs_default_container(&error) => {
+            let Some(container) = first_pod_container(&pods, &config.container_id).await else {
+                return Err(ContainerError::Exec(error.to_string()));
+            };
+            params.container = Some(container);
+            pods.log_stream(&config.container_id, &params)
+                .await
+                .map_err(|error| ContainerError::Exec(error.to_string()))?
+        }
+        Err(error) => return Err(ContainerError::Exec(error.to_string())),
+    };
+    let byte_stream = futures_util::stream::unfold(
+        (
+            Box::pin(log_reader),
+            vec![0_u8; LOG_READ_CHUNK_BYTES],
+            false,
+        ),
+        |(mut reader, mut buf, mut prev_cr)| async move {
+            match reader.read(&mut buf).await {
+                Ok(0) => None,
+                Ok(read_count) => {
+                    let normalized = normalize_log_newlines(&buf[..read_count], &mut prev_cr);
+                    Some((Ok(std::io::Cursor::new(normalized)), (reader, buf, prev_cr)))
+                }
+                Err(error) => Some((Err(error), (reader, buf, prev_cr))),
+            }
+        },
+    );
+    let reader = tokio_util::io::StreamReader::new(Box::pin(byte_stream));
+    Ok(ContainerExecTransport {
+        input: Box::pin(tokio::io::sink()),
+        output: Box::pin(reader),
+        resize: None,
     })
 }
 
@@ -711,6 +969,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ephemeral_debug_patch_only_includes_a_target_when_requested() {
+        let expected = serde_json::json!({ "spec": { "ephemeralContainers": [{
+            "name": "debug-1", "image": "example:v2", "stdin": true,
+            "tty": true, "command": ["/bin/sh"]
+        }] } });
+        assert_eq!(
+            build_ephemeral_debug_patch("debug-1", "example:v2", None),
+            expected
+        );
+        let mut targeted = expected;
+        targeted["spec"]["ephemeralContainers"][0]["targetContainerName"] = "worker".into();
+        assert_eq!(
+            build_ephemeral_debug_patch("debug-1", "example:v2", Some("worker")),
+            targeted
+        );
+    }
+
+    #[test]
+    fn normalize_log_newlines_converts_bare_lf_across_chunk_boundaries() {
+        let mut prev_cr = false;
+        assert_eq!(
+            normalize_log_newlines(b"line1\nline2\r\nline3\r", &mut prev_cr),
+            b"line1\r\nline2\r\nline3\r"
+        );
+        assert!(prev_cr);
+        assert_eq!(
+            normalize_log_newlines(b"\nline4\n", &mut prev_cr),
+            b"\nline4\r\n"
+        );
+        assert!(!prev_cr);
+    }
+
+    #[test]
     fn explicit_shell_takes_priority_over_candidates() {
         // Candidate ordering drives the fallback loop; explicit configuration
         // must not grow the candidate list.
@@ -722,6 +1013,8 @@ mod tests {
             label: "web".into(),
             namespace: None,
             pod_container: None,
+            user: None,
+            working_dir: None,
             launch: ContainerLaunchMode::Shell {
                 shell: Some("/usr/bin/zsh".into()),
             },

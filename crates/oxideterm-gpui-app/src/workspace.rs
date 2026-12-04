@@ -599,6 +599,7 @@ pub(crate) struct WorkspaceApp {
     standalone_sftp_tabs: HashMap<TabId, sftp::StandaloneSftpTabBinding>,
     standalone_sftp_sessions: HashMap<String, sftp::StandaloneSftpRuntime>,
     ftp_sessions: HashMap<String, Arc<sftp::ftp::FtpRuntime>>,
+    container_file_sessions: HashMap<String, Arc<oxideterm_sftp::ContainerRuntime>>,
     dedicated_sftp_connections:
         Arc<parking_lot::Mutex<HashMap<NodeId, sftp::DedicatedSftpRouteSlot>>>,
     ssh_consumer_prompt_handler: Arc<dyn SshPromptHandler>,

@@ -147,16 +147,52 @@ fn default_icon_for_transport(transport: NewConnectionTransport) -> LucideIcon {
 fn container_listing_target(
     engine: &oxideterm_docker::EngineInfo,
 ) -> oxideterm_docker::EngineTarget {
+    container_listing_target_with_namespace(engine, None)
+}
+
+fn container_listing_target_with_namespace(
+    engine: &oxideterm_docker::EngineInfo,
+    namespace_override: Option<&str>,
+) -> oxideterm_docker::EngineTarget {
     match engine.kind {
         oxideterm_docker::EngineKind::Kube => oxideterm_docker::EngineTarget::Kube {
             context: engine.kube_context.clone(),
             // A context-declared namespace scopes the listing like kubectl;
-            // empty resolves to the "default" namespace in the list call.
-            namespace: engine.kube_context_namespace.clone().unwrap_or_default(),
+            // an explicit form selection overrides it (including "*").
+            namespace: namespace_override
+                .filter(|namespace| !namespace.is_empty())
+                .map(str::to_owned)
+                .or_else(|| engine.kube_context_namespace.clone())
+                .unwrap_or_default(),
         },
         _ => oxideterm_docker::EngineTarget::DockerSocket {
             socket_path: engine.socket_path.clone().unwrap_or_default(),
         },
+    }
+}
+
+fn same_container_engine_transport(
+    left: &oxideterm_docker::EngineTarget,
+    right: &oxideterm_docker::EngineTarget,
+) -> bool {
+    match (left, right) {
+        (
+            oxideterm_docker::EngineTarget::DockerSocket {
+                socket_path: listed,
+            },
+            oxideterm_docker::EngineTarget::DockerSocket {
+                socket_path: pending,
+            },
+        ) => listed == pending,
+        (
+            oxideterm_docker::EngineTarget::Kube {
+                context: listed, ..
+            },
+            oxideterm_docker::EngineTarget::Kube {
+                context: pending, ..
+            },
+        ) => listed == pending,
+        _ => false,
     }
 }
 
@@ -1419,6 +1455,7 @@ impl ConnectionFormView {
                     | NewConnectionSelect::LocalShell
                     | NewConnectionSelect::SerialPort
                     | NewConnectionSelect::ContainerEngine
+                    | NewConnectionSelect::ContainerNamespace
                     | NewConnectionSelect::ContainerPodContainer
                     | NewConnectionSelect::BleAdapter
                     | NewConnectionSelect::SerialDataBits
@@ -5344,6 +5381,7 @@ impl ConnectionFormView {
                 .unwrap_or_default();
             let _ = weak.update(cx, |this, cx| {
                 let mut listing_target = None;
+                let mut kube_namespace_context = None;
                 this.update_connection_form_state(cx, |state| {
                     let Some(form) = state.form.as_mut() else {
                         return;
@@ -5361,28 +5399,10 @@ impl ConnectionFormView {
                                 // Kube profiles persist the pod namespace in
                                 // the target, so identity compares the
                                 // transport only (socket path or context).
-                                let target = container_listing_target(engine);
-                                match (&target, &pending_engine) {
-                                    (
-                                        oxideterm_docker::EngineTarget::DockerSocket {
-                                            socket_path: listed,
-                                        },
-                                        oxideterm_docker::EngineTarget::DockerSocket {
-                                            socket_path: pending,
-                                        },
-                                    ) => listed == pending,
-                                    (
-                                        oxideterm_docker::EngineTarget::Kube {
-                                            context: listed,
-                                            ..
-                                        },
-                                        oxideterm_docker::EngineTarget::Kube {
-                                            context: pending,
-                                            ..
-                                        },
-                                    ) => listed == pending,
-                                    _ => false,
-                                }
+                                same_container_engine_transport(
+                                    &container_listing_target(engine),
+                                    &pending_engine,
+                                )
                             });
                             form.container.selected_engine_index = matched;
                             if matched.is_some() {
@@ -5398,6 +5418,20 @@ impl ConnectionFormView {
                             .and_then(|i| form.container.engines.get(i))
                         {
                             listing_target.get_or_insert_with(|| container_listing_target(engine));
+                        }
+                        if let Some(oxideterm_docker::EngineTarget::Kube { context, namespace }) =
+                            listing_target.as_ref()
+                        {
+                            form.container.kube_namespace = if namespace.is_empty() {
+                                "default".to_string()
+                            } else {
+                                namespace.clone()
+                            };
+                            form.container.kube_namespaces.clear();
+                            kube_namespace_context = Some(context.clone());
+                        } else {
+                            form.container.kube_namespace.clear();
+                            form.container.kube_namespaces.clear();
                         }
                     } else {
                         // Popup-triggered rediscovery keeps the user's engine
@@ -5421,9 +5455,13 @@ impl ConnectionFormView {
                                     form.container.selected_engine_index = None;
                                     form.container.generation += 1;
                                     form.container.details_generation += 1;
+                                    form.container.kube_namespaces_generation += 1;
                                     form.container.containers_loading = false;
                                     form.container.details_loading = false;
+                                    form.container.kube_namespaces_loading = false;
                                     form.container.containers.clear();
+                                    form.container.kube_namespaces.clear();
+                                    form.container.kube_namespace.clear();
                                     form.container.selected_container_index = None;
                                     form.container.pod_container = None;
                                     form.container.details = None;
@@ -5431,13 +5469,30 @@ impl ConnectionFormView {
                                         && let Some(engine) = form.container.engines.first()
                                     {
                                         form.container.selected_engine_index = Some(0);
-                                        listing_target = Some(container_listing_target(engine));
+                                        let target = container_listing_target(engine);
+                                        if let oxideterm_docker::EngineTarget::Kube {
+                                            context,
+                                            namespace,
+                                        } = &target
+                                        {
+                                            form.container.kube_namespace = if namespace.is_empty()
+                                            {
+                                                "default".to_string()
+                                            } else {
+                                                namespace.clone()
+                                            };
+                                            kube_namespace_context = Some(context.clone());
+                                        }
+                                        listing_target = Some(target);
                                     }
                                 }
                             }
                         }
                     }
                 });
+                if let Some(context) = kube_namespace_context {
+                    this.load_kube_namespaces(context, cx);
+                }
                 if let Some(target) = listing_target {
                     this.load_container_list(target, true, cx);
                 } else {
@@ -5448,22 +5503,81 @@ impl ConnectionFormView {
         .detach();
     }
 
-    /// Reloads the container list for the selected engine; the engine-row
-    /// refresh button uses this instead of a full rediscovery.
-    pub(super) fn refresh_selected_engine_container_list(&mut self, cx: &mut Context<Self>) {
-        let Some(target) = self.update_connection_form_state(cx, |state| {
-            state.form.as_mut().and_then(|form| {
-                if form.container.containers_loading {
-                    return None;
-                }
-                form.container
-                    .selected_engine_index
-                    .and_then(|i| form.container.engines.get(i))
-                    .map(container_listing_target)
+    /// Loads cluster namespaces for the selected Kubernetes context. RBAC errors
+    /// stay silent because many users have pod permissions in one namespace
+    /// without cluster-wide namespace listing privileges.
+    pub(super) fn load_kube_namespaces(&mut self, context: Option<String>, cx: &mut Context<Self>) {
+        let Some(generation) = self.update_connection_form_state(cx, |state| {
+            state.form.as_mut().map(|form| {
+                form.container.kube_namespaces_generation += 1;
+                form.container.kube_namespaces_loading = true;
+                form.container.kube_namespaces_generation
             })
         }) else {
             return;
         };
+        let Some(runtime) = self.runtime.clone() else {
+            return;
+        };
+        cx.spawn(async move |weak, cx| {
+            let result = runtime
+                .spawn(
+                    async move { oxideterm_docker::list_kube_namespaces(context.as_deref()).await },
+                )
+                .await
+                .unwrap_or_else(|error| {
+                    Err(oxideterm_docker::ContainerError::Engine(error.to_string()))
+                });
+            let _ = weak.update(cx, |this, cx| {
+                let applied = this.update_connection_form_state(cx, |state| {
+                    let Some(form) = state.form.as_mut() else {
+                        return false;
+                    };
+                    if form.container.kube_namespaces_generation != generation {
+                        return false;
+                    }
+                    form.container.kube_namespaces_loading = false;
+                    if let Ok(namespaces) = result {
+                        form.container.kube_namespaces = namespaces;
+                    }
+                    true
+                });
+                if applied {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Reloads the container list for the selected engine; the engine-row
+    /// refresh button uses this instead of a full rediscovery.
+    pub(super) fn refresh_selected_engine_container_list(&mut self, cx: &mut Context<Self>) {
+        let Some((target, reload_namespaces)) = self.update_connection_form_state(cx, |state| {
+            state.form.as_mut().and_then(|form| {
+                if form.container.containers_loading {
+                    return None;
+                }
+                let engine = form
+                    .container
+                    .selected_engine_index
+                    .and_then(|i| form.container.engines.get(i))?;
+                let target = container_listing_target_with_namespace(
+                    engine,
+                    Some(&form.container.kube_namespace),
+                );
+                let reload_namespaces = (engine.kind == oxideterm_docker::EngineKind::Kube
+                    && form.container.kube_namespaces.is_empty()
+                    && !form.container.kube_namespaces_loading)
+                    .then(|| engine.kube_context.clone());
+                Some((target, reload_namespaces))
+            })
+        }) else {
+            return;
+        };
+        if let Some(context) = reload_namespaces {
+            self.load_kube_namespaces(context, cx);
+        }
         self.load_container_list(target, false, cx);
     }
 
@@ -5596,13 +5710,13 @@ impl ConnectionFormView {
         index: usize,
         cx: &mut Context<Self>,
     ) {
-        let Some(target) = self.update_connection_form_state(cx, |state| {
+        let Some((target, kube_context)) = self.update_connection_form_state(cx, |state| {
             let form = state.form.as_mut()?;
             if index >= form.container.engines.len() {
                 return None;
             }
             // Popup-triggered rediscovery reflows indexes, so identity is the
-            // listing target, not the row position; re-picking the current
+            // engine transport, not the row position; re-picking the current
             // engine must not re-pay a container list round trip.
             let target = container_listing_target(&form.container.engines[index]);
             if form
@@ -5611,22 +5725,89 @@ impl ConnectionFormView {
                 .and_then(|i| form.container.engines.get(i))
                 .map(container_listing_target)
                 .as_ref()
-                == Some(&target)
+                .is_some_and(|current| same_container_engine_transport(current, &target))
             {
                 return None;
             }
             form.container.selected_engine_index = Some(index);
             form.container.selected_container_index = None;
             form.container.pod_container = None;
-            // Invalidate any in-flight inspect: its reply describes the
-            // previous engine's container and must not land on this list.
+            // Invalidate any in-flight inspect and namespace queries: their
+            // replies describe the previous engine and must not land here.
             form.container.details_generation += 1;
             form.container.details = None;
             form.container.details_loading = false;
+            form.container.kube_namespaces_generation += 1;
+            form.container.kube_namespaces.clear();
+            form.container.kube_namespaces_loading = false;
+            let kube_context = match &target {
+                oxideterm_docker::EngineTarget::Kube { context, namespace } => {
+                    form.container.kube_namespace = if namespace.is_empty() {
+                        "default".to_string()
+                    } else {
+                        namespace.clone()
+                    };
+                    Some(context.clone())
+                }
+                oxideterm_docker::EngineTarget::DockerSocket { .. } => {
+                    form.container.kube_namespace.clear();
+                    if form.container.launch_mode
+                        == crate::form_state::ContainerFormLaunchMode::Debug
+                    {
+                        form.container.launch_mode =
+                            crate::form_state::ContainerFormLaunchMode::Shell;
+                    }
+                    None
+                }
+            };
             // An explicit engine switch abandons the catalog backfill; leaving
             // these set would let a dropped edit-open reply apply the saved
             // name to this engine's list later.
             form.container.pending_engine = None;
+            form.container.pending_container_name = None;
+            form.container.pending_pod_container = None;
+            form.field_focused = false;
+            clear_connection_selection(form);
+            form.error = None;
+            Some((target, kube_context))
+        }) else {
+            return;
+        };
+        if let Some(context) = kube_context {
+            self.load_kube_namespaces(context, cx);
+        }
+        self.load_container_list(target, true, cx);
+    }
+
+    pub(super) fn set_new_connection_container_namespace(
+        &mut self,
+        namespace: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = self.update_connection_form_state(cx, |state| {
+            let form = state.form.as_mut()?;
+            let engine = form
+                .container
+                .selected_engine_index
+                .and_then(|i| form.container.engines.get(i))?;
+            if engine.kind != oxideterm_docker::EngineKind::Kube {
+                return None;
+            }
+            let target = container_listing_target_with_namespace(engine, Some(&namespace));
+            let current = if form.container.kube_namespace.is_empty() {
+                "default"
+            } else {
+                form.container.kube_namespace.as_str()
+            };
+            if current == namespace {
+                return None;
+            }
+            form.container.kube_namespace = namespace;
+            form.container.selected_container_index = None;
+            form.container.pod_container = None;
+            form.container.details_generation += 1;
+            form.container.details = None;
+            form.container.details_loading = false;
             form.container.pending_container_name = None;
             form.container.pending_pod_container = None;
             form.field_focused = false;
@@ -5637,6 +5818,70 @@ impl ConnectionFormView {
             return;
         };
         self.load_container_list(target, true, cx);
+    }
+
+    pub(super) fn start_selected_container(&mut self, cx: &mut Context<Self>) {
+        let Some((target, container_id)) = self.update_connection_form_state(cx, |state| {
+            let form = state.form.as_mut()?;
+            if form.container.starting_container {
+                return None;
+            }
+            let entry = form
+                .container
+                .selected_container_index
+                .and_then(|i| form.container.containers.get(i))?;
+            if entry.engine.kind == oxideterm_docker::EngineKind::Kube
+                || entry.state.eq_ignore_ascii_case("running")
+            {
+                return None;
+            }
+            let target = entry.launch_target();
+            let id = entry.id.clone();
+            form.container.starting_container = true;
+            form.error = None;
+            Some((target, id))
+        }) else {
+            return;
+        };
+        cx.notify();
+
+        let Some(runtime) = self.runtime.clone() else {
+            return;
+        };
+        cx.spawn(async move |weak, cx| {
+            let result = runtime
+                .spawn(
+                    async move { oxideterm_docker::start_container(&target, &container_id).await },
+                )
+                .await
+                .unwrap_or_else(|error| {
+                    Err(oxideterm_docker::ContainerError::Engine(error.to_string()))
+                });
+            let _ = weak.update(cx, |this, cx| {
+                let mut should_refresh = false;
+                this.update_connection_form_state(cx, |state| {
+                    let Some(form) = state.form.as_mut() else {
+                        return;
+                    };
+                    form.container.starting_container = false;
+                    match result {
+                        Ok(()) => should_refresh = true,
+                        Err(error) => {
+                            form.error = Some(format!(
+                                "{}: {error}",
+                                this.i18n.t("modals.new_connection.container_start_failed")
+                            ));
+                        }
+                    }
+                });
+                if should_refresh {
+                    this.refresh_selected_engine_container_list(cx);
+                } else {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn set_new_connection_container(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -5721,6 +5966,89 @@ impl ConnectionFormView {
             }
         });
         cx.notify();
+    }
+
+    pub(super) fn toggle_kube_pod_port_forward(
+        &mut self,
+        key: crate::entity::KubePortForwardKey,
+        cx: &mut Context<Self>,
+    ) {
+        let FormOwner::Desktop(flow) = &self.flow else {
+            return;
+        };
+        let stopped = flow.update(cx, |flow, cx| {
+            let stopped = flow.stop_kube_port_forward(&key);
+            if stopped {
+                cx.notify();
+            }
+            stopped
+        });
+        if stopped {
+            cx.notify();
+            return;
+        }
+        let started = flow.update(cx, |flow, cx| {
+            let started = flow.begin_kube_port_forward(key.clone());
+            if started {
+                if let Some(form) = flow.form.form.as_mut() {
+                    form.error = None;
+                }
+                cx.notify();
+            }
+            started
+        });
+        if !started {
+            return;
+        }
+        cx.notify();
+
+        let Some(runtime) = self.runtime.clone() else {
+            flow.update(cx, |flow, cx| {
+                flow.finish_kube_port_forward(&key, None);
+                cx.notify();
+            });
+            cx.notify();
+            return;
+        };
+        let spec = oxideterm_docker::KubePortForwardSpec {
+            context: key.context.clone(),
+            namespace: key.namespace.clone(),
+            pod_name: key.pod_name.clone(),
+            local_bind: "127.0.0.1".to_string(),
+            local_port: 0,
+            remote_port: key.remote_port,
+        };
+        cx.spawn(async move |weak, cx| {
+            let result = runtime
+                .spawn(async move { oxideterm_docker::start_kube_port_forward(spec).await })
+                .await
+                .unwrap_or_else(|error| {
+                    Err(oxideterm_docker::ContainerError::Engine(error.to_string()))
+                });
+            let _ = weak.update(cx, |this, cx| {
+                if let FormOwner::Desktop(flow) = &this.flow {
+                    let error_prefix = this
+                        .i18n
+                        .t("modals.new_connection.container_port_forward_failed");
+                    flow.update(cx, |flow, cx| {
+                        match result {
+                            Ok(handle) => {
+                                flow.finish_kube_port_forward(&key, Some(handle));
+                            }
+                            Err(error) => {
+                                flow.finish_kube_port_forward(&key, None);
+                                if let Some(form) = flow.form.form.as_mut() {
+                                    form.error = Some(format!("{error_prefix}: {error}"));
+                                }
+                            }
+                        }
+                        cx.notify();
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Fetches the selected container's feature parameters on the background
@@ -5815,11 +6143,23 @@ impl ConnectionFormView {
             shell,
             launch_mode,
             custom_command,
+            debug_image,
             details,
             details_loading,
             is_kube,
+            selected_kube_pod,
             notes,
         )) = self.connection_form_state(cx).form.as_ref().map(|form| {
+            let selected_entry = form
+                .container
+                .selected_container_index
+                .and_then(|index| form.container.containers.get(index));
+            let selected_kube_pod = selected_entry.and_then(|entry| match entry.launch_target() {
+                oxideterm_docker::EngineTarget::Kube { context, namespace } => {
+                    Some((context, namespace, entry.id.clone()))
+                }
+                oxideterm_docker::EngineTarget::DockerSocket { .. } => None,
+            });
             (
                 form.serial_profile_name.clone(),
                 form.group.clone(),
@@ -5833,25 +6173,19 @@ impl ConnectionFormView {
                 form.container.shell.clone(),
                 form.container.launch_mode,
                 form.container.custom_command.clone(),
+                form.container.debug_image.clone(),
                 form.container.details.clone(),
                 form.container.details_loading,
-                form.container
-                    .selected_container_index
-                    .and_then(|index| form.container.containers.get(index))
+                selected_entry
                     .map(|entry| entry.engine.kind == oxideterm_docker::EngineKind::Kube)
                     .unwrap_or(false),
+                selected_kube_pod,
                 form.notes.clone(),
             )
         })
         else {
             return div().into_any_element();
         };
-        let engine_field = self.render_container_engine_field(
-            &engines,
-            engines_loading,
-            selected_engine_index,
-            cx,
-        );
         // The title follows the selected engine (not the rows): an empty or
         // loading kube list must already say "Pods", and switching engines
         // flips the label with the next render.
@@ -5859,6 +6193,17 @@ impl ConnectionFormView {
             .and_then(|i| engines.get(i))
             .map(|engine| engine.kind == oxideterm_docker::EngineKind::Kube)
             .unwrap_or(false);
+        let kube_namespace_field = engine_is_kube
+            .then(|| self.render_container_namespace_field(cx))
+            .flatten();
+        let engine_field = self.render_container_engine_field(
+            &engines,
+            engines_loading,
+            selected_engine_index,
+            kube_namespace_field,
+            layout.narrow_content,
+            cx,
+        );
         let container_field = self.render_container_list_field(
             &containers,
             containers_loading,
@@ -5879,7 +6224,12 @@ impl ConnectionFormView {
             .child(engine_field)
             .child(container_field)
             .when_some(pod_container_field, |section, field| section.child(field))
-            .child(self.render_container_launch_mode_field(launch_mode, cx));
+            .child(self.render_container_launch_mode_field(
+                launch_mode,
+                engine_is_kube,
+                layout.narrow_content,
+                cx,
+            ));
         parameters = match launch_mode {
             crate::form_state::ContainerFormLaunchMode::Shell => parameters.child(
                 self.render_connection_field(
@@ -5908,14 +6258,59 @@ impl ConnectionFormView {
                     self.i18n.t("modals.new_connection.container_attach_hint"),
                 ))
             }
+            crate::form_state::ContainerFormLaunchMode::Logs => {
+                parameters.child(self.render_connection_hint(
+                    self.i18n.t("modals.new_connection.container_logs_hint"),
+                ))
+            }
+            crate::form_state::ContainerFormLaunchMode::Files => {
+                parameters.child(self.render_connection_hint(
+                    self.i18n.t("modals.new_connection.container_files_hint"),
+                ))
+            }
+            crate::form_state::ContainerFormLaunchMode::Debug => {
+                parameters.child(self.render_connection_field(
+                    self.i18n.t("modals.new_connection.container_debug_image"),
+                    &debug_image,
+                    oxideterm_docker::DEFAULT_KUBE_DEBUG_IMAGE.to_string(),
+                    NewConnectionField::ContainerDebugImage,
+                    false,
+                    cx,
+                ))
+            }
         };
+        if !engine_is_kube
+            && matches!(
+                launch_mode,
+                crate::form_state::ContainerFormLaunchMode::Shell
+                    | crate::form_state::ContainerFormLaunchMode::Command
+            )
+            && let Some(exec_options) =
+                self.render_container_exec_options_row(layout.narrow_content, cx)
+        {
+            parameters = parameters.child(exec_options);
+        }
+        let active_kube_forwards = engine_is_kube
+            .then(|| {
+                self.render_active_kube_port_forwards(
+                    selected_kube_pod.as_ref(),
+                    details.as_ref(),
+                    cx,
+                )
+            })
+            .flatten();
         let parameters = parameters
             .when_some(selected_container_index, |section, _| {
                 section.child(self.render_container_details_field(
                     is_kube,
+                    selected_kube_pod,
                     details,
                     details_loading,
+                    cx,
                 ))
+            })
+            .when_some(active_kube_forwards, |section, forwards| {
+                section.child(forwards)
             })
             .into_any_element();
         let name_field = self.render_connection_field(
@@ -5975,15 +6370,66 @@ impl ConnectionFormView {
         }
     }
 
-    /// Launch mode selector reusing the segmented tab primitives; the static
-    /// selected fill is enough for three options, so no motion indicator is
-    /// wired here.
+    /// Docker/Podman optional exec overrides (`-u` user and `-w` working directory).
+    fn render_container_exec_options_row(
+        &self,
+        narrow_content: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (exec_user, exec_workdir) =
+            self.connection_form_state(cx).form.as_ref().map(|form| {
+                (
+                    form.container.exec_user.clone(),
+                    form.container.exec_workdir.clone(),
+                )
+            })?;
+        let user_field = self.render_connection_field(
+            self.i18n.t("modals.new_connection.container_exec_user"),
+            &exec_user,
+            self.i18n
+                .t("modals.new_connection.container_exec_user_placeholder"),
+            NewConnectionField::ContainerUser,
+            false,
+            cx,
+        );
+        let workdir_field = self.render_connection_field(
+            self.i18n.t("modals.new_connection.container_exec_workdir"),
+            &exec_workdir,
+            self.i18n
+                .t("modals.new_connection.container_exec_workdir_placeholder"),
+            NewConnectionField::ContainerWorkdir,
+            false,
+            cx,
+        );
+        let row = if narrow_content {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(user_field)
+                .child(workdir_field)
+        } else {
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(12.0))
+                .child(div().flex_1().min_w_0().child(user_field))
+                .child(div().flex_1().min_w_0().child(workdir_field))
+        };
+        Some(row.into_any_element())
+    }
+
+    /// Launch mode selector reusing the segmented tab primitives.
+    /// Splits cleanly into two balanced rows on narrow panes so 5–6 localized
+    /// labels never clip or crowd each other.
     fn render_container_launch_mode_field(
         &self,
         active_mode: crate::form_state::ContainerFormLaunchMode,
+        engine_is_kube: bool,
+        narrow_content: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let choices = [
+        let mut choices = vec![
             (
                 crate::form_state::ContainerFormLaunchMode::Shell,
                 "modals.new_connection.container_launch_mode_shell",
@@ -5996,26 +6442,251 @@ impl ConnectionFormView {
                 crate::form_state::ContainerFormLaunchMode::Attach,
                 "modals.new_connection.container_launch_mode_attach",
             ),
+            (
+                crate::form_state::ContainerFormLaunchMode::Logs,
+                "modals.new_connection.container_launch_mode_logs",
+            ),
+            (
+                crate::form_state::ContainerFormLaunchMode::Files,
+                "modals.new_connection.container_launch_mode_files",
+            ),
         ];
-        let mut row = segmented_tabs(&self.tokens);
-        for (mode, label_key) in choices {
-            row = row.child(
-                segmented_tab(&self.tokens, self.i18n.t(label_key), mode == active_mode)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _event, _window, cx| {
-                            this.set_new_connection_container_launch_mode(mode, cx);
-                            cx.stop_propagation();
-                        }),
-                    ),
-            );
+        if engine_is_kube {
+            choices.push((
+                crate::form_state::ContainerFormLaunchMode::Debug,
+                "modals.new_connection.container_launch_mode_debug",
+            ));
         }
+        let build_row = |items: &[(crate::form_state::ContainerFormLaunchMode, &str)],
+                         cx: &mut Context<Self>| {
+            let mut row = segmented_tabs(&self.tokens);
+            for &(mode, label_key) in items {
+                row = row.child(
+                    segmented_tab(&self.tokens, self.i18n.t(label_key), mode == active_mode)
+                        .min_w_0()
+                        .overflow_hidden()
+                        .px(px(6.0))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event, _window, cx| {
+                                this.set_new_connection_container_launch_mode(mode, cx);
+                                cx.stop_propagation();
+                            }),
+                        ),
+                );
+            }
+            row
+        };
+        let selector: AnyElement = if narrow_content && choices.len() > 4 {
+            let split = choices.len().div_ceil(2);
+            let top = build_row(&choices[..split], cx);
+            let bottom = build_row(&choices[split..], cx);
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(self.tokens.spacing.one))
+                .child(top)
+                .child(bottom)
+                .into_any_element()
+        } else {
+            build_row(&choices, cx).into_any_element()
+        };
         form_field(
             &self.tokens,
             self.i18n.t("modals.new_connection.container_launch_mode"),
-            row,
+            selector,
         )
         .into_any_element()
+    }
+
+    fn render_kube_port_forward_action(
+        &self,
+        key: crate::entity::KubePortForwardKey,
+        active: bool,
+        pending: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let label = if active {
+            self.i18n
+                .t("modals.new_connection.container_port_forward_stop")
+        } else {
+            self.i18n
+                .t("modals.new_connection.container_port_forward_start")
+        };
+        let options = ActionChipOptions::new()
+            .active(active)
+            .disabled(pending)
+            .height(22.0)
+            .padding_x(8.0)
+            .font_size(self.tokens.metrics.ui_text_xs)
+            .radius(ButtonRadius::Sm)
+            .icon_gap(4.0)
+            .idle_text_tone(ActionChipTextTone::Primary)
+            .hover_border_accent(true);
+        let icon_color = action_chip_foreground(&self.tokens, options);
+        let icon = if pending {
+            self.render_loading_icon("kube-port-forward-loading", 11.0, icon_color)
+        } else if active {
+            Self::render_lucide_icon(LucideIcon::Square, 9.0, icon_color)
+        } else {
+            Self::render_lucide_icon(LucideIcon::Cable, 11.0, icon_color)
+        };
+        action_chip(&self.tokens, label, Some(icon), options)
+            .when(!pending, |chip| {
+                chip.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.toggle_kube_pod_port_forward(key.clone(), cx);
+                        cx.stop_propagation();
+                    }),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_copyable_forward_addr(
+        &self,
+        addr: std::net::SocketAddr,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let addr_text = addr.to_string();
+        let copy_value = addr_text.clone();
+        let hover_bg = rgb(self.tokens.ui.bg_hover);
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(self.tokens.spacing.one))
+            .px(px(self.tokens.spacing.one))
+            .py(px(1.0))
+            .rounded(px(self.tokens.radii.xs))
+            .cursor_pointer()
+            .hover(move |item| item.bg(hover_bg))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_this, _event, _window, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy_value.clone()));
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
+                div()
+                    .size(px(6.0))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(rgb(self.tokens.ui.success)),
+            )
+            .child(
+                div()
+                    .font_family(SharedString::from(self.tokens.metrics.font_family))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(self.tokens.ui.text))
+                    .child(addr_text),
+            )
+            .child(Self::render_lucide_icon(
+                LucideIcon::Copy,
+                10.0,
+                rgb(self.tokens.ui.text_muted),
+            ))
+            .into_any_element()
+    }
+
+    fn render_active_kube_port_forwards(
+        &self,
+        selected_kube_pod: Option<&(Option<String>, String, String)>,
+        details: Option<&oxideterm_docker::ContainerDetails>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let FormOwner::Desktop(flow) = &self.flow else {
+            return None;
+        };
+        let active: Vec<_> = flow
+            .read(cx)
+            .active_kube_port_forwards()
+            .into_iter()
+            .filter(|(key, _)| {
+                // Skip forwards already surfaced inline inside the selected
+                // pod's Details card to avoid duplicate rows and layout shift.
+                let rendered_inline = selected_kube_pod.is_some_and(|(ctx, ns, pod)| {
+                    &key.context == ctx
+                        && &key.namespace == ns
+                        && &key.pod_name == pod
+                        && details.is_some_and(|d| {
+                            d.ports.iter().any(|p| {
+                                p.protocol.eq_ignore_ascii_case("tcp")
+                                    && p.container_port == key.remote_port
+                            })
+                        })
+                });
+                !rendered_inline
+            })
+            .collect();
+        if active.is_empty() {
+            return None;
+        }
+        let rows = active.into_iter().map(|(key, addr)| {
+            let target_label = format!("{}/{}:{}", key.namespace, key.pod_name, key.remote_port);
+            let stop_action = self.render_kube_port_forward_action(key, true, false, cx);
+            let addr_badge = self.render_copyable_forward_addr(addr, cx);
+            div()
+                .min_h(px(22.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(self.tokens.spacing.two))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .gap(px(self.tokens.spacing.one))
+                        .child(addr_badge)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .font_family(SharedString::from(self.tokens.metrics.font_family))
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_color(rgb(self.tokens.ui.text_muted))
+                                .child(format!("→ {target_label}")),
+                        ),
+                )
+                .child(stop_action)
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(self.tokens.spacing.two))
+                .child(
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(self.tokens.ui.text))
+                        .child(
+                            self.i18n
+                                .t("modals.new_connection.container_active_port_forwards"),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .rounded(px(self.tokens.radii.md))
+                        .border_1()
+                        .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
+                        .bg(rgb(self.tokens.ui.bg_sunken))
+                        .px(px(self.tokens.spacing.three))
+                        .py(px(self.tokens.spacing.two))
+                        .flex()
+                        .flex_col()
+                        .gap(px(self.tokens.spacing.one))
+                        .children(rows),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Feature parameters of the selected container (mounts, ports, networks,
@@ -6023,15 +6694,28 @@ impl ConnectionFormView {
     fn render_container_details_field(
         &self,
         is_kube: bool,
+        selected_kube_pod: Option<(Option<String>, String, String)>,
         details: Option<oxideterm_docker::ContainerDetails>,
         loading: bool,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let dash = "—";
         // Rows are grouped: each category shows its label only on the first
         // row of that group while the fixed label column keeps every value
         // column aligned. Order: networks (with the kube pod IP) → ports →
         // mounts.
-        let mut rows: Vec<(String, String)> = Vec::new();
+        let mut rows: Vec<(String, AnyElement, Option<AnyElement>)> = Vec::new();
+        let make_text_value = |value: String| {
+            div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .font_family(SharedString::from(self.tokens.metrics.font_family))
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .text_color(rgb(self.tokens.ui.text))
+                .child(value)
+                .into_any_element()
+        };
         if let Some(details) = details.as_ref() {
             let networks_label = self
                 .i18n
@@ -6043,10 +6727,11 @@ impl ConnectionFormView {
                     } else {
                         String::new()
                     },
-                    match &network.ip {
+                    make_text_value(match &network.ip {
                         Some(ip) => format!("{} ({ip})", network.name),
                         None => network.name.clone(),
-                    },
+                    }),
+                    None,
                 ));
             }
             if is_kube {
@@ -6058,7 +6743,8 @@ impl ConnectionFormView {
                     } else {
                         String::new()
                     },
-                    pod_ip,
+                    make_text_value(pod_ip),
+                    None,
                 ));
             }
             let ports_label = self.i18n.t("modals.new_connection.container_details_ports");
@@ -6071,13 +6757,68 @@ impl ConnectionFormView {
                     (Some(host_ip), None) => host_ip.clone(),
                     (None, None) => dash.to_string(),
                 };
+                let remote_port = port.container_port;
+                let mut active_forward_addr = None;
+                let forward_action = if is_kube
+                    && port.protocol.eq_ignore_ascii_case("tcp")
+                    && remote_port > 0
+                    && let Some((context, namespace, pod_name)) = selected_kube_pod.as_ref()
+                    && let FormOwner::Desktop(flow) = &self.flow
+                {
+                    let key = crate::entity::KubePortForwardKey {
+                        context: context.clone(),
+                        namespace: namespace.clone(),
+                        pod_name: pod_name.clone(),
+                        remote_port,
+                    };
+                    let flow_ref = flow.read(cx);
+                    active_forward_addr = flow_ref.kube_port_forward_addr(&key);
+                    let pending = flow_ref.is_kube_port_forward_pending(&key);
+                    Some(self.render_kube_port_forward_action(
+                        key,
+                        active_forward_addr.is_some(),
+                        pending,
+                        cx,
+                    ))
+                } else {
+                    None
+                };
+                // When a native Kube port forward is live, surface its bound
+                // loopback address inline instead of a bare dash so data stays
+                // in the value column and the right button stays compact.
+                let value_el = if let Some(addr) = active_forward_addr {
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .gap(px(self.tokens.spacing.one))
+                        .child(self.render_copyable_forward_addr(addr, cx))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .font_family(SharedString::from(self.tokens.metrics.font_family))
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_color(rgb(self.tokens.ui.text_muted))
+                                .child(format!("→ {}/{}", port.container_port, port.protocol)),
+                        )
+                        .into_any_element()
+                } else {
+                    make_text_value(format!(
+                        "{} → {}/{}",
+                        host, port.container_port, port.protocol
+                    ))
+                };
                 rows.push((
                     if index == 0 {
                         ports_label.clone()
                     } else {
                         String::new()
                     },
-                    format!("{} → {}/{}", host, port.container_port, port.protocol),
+                    value_el,
+                    forward_action,
                 ));
             }
             let mounts_label = self
@@ -6090,7 +6831,8 @@ impl ConnectionFormView {
                     } else {
                         String::new()
                     },
-                    format!("{} → {}", mount.source, mount.destination),
+                    make_text_value(format!("{} → {}", mount.source, mount.destination)),
+                    None,
                 ));
             }
         }
@@ -6098,9 +6840,10 @@ impl ConnectionFormView {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(self.tokens.spacing.one + 1.0))
-                .children(rows.into_iter().map(|(label, value)| {
+                .gap(px(self.tokens.spacing.one))
+                .children(rows.into_iter().map(|(label, value, action)| {
                     div()
+                        .min_h(px(22.0))
                         .flex()
                         .items_center()
                         .gap(px(self.tokens.spacing.two))
@@ -6113,16 +6856,8 @@ impl ConnectionFormView {
                                 .text_color(rgb(self.tokens.ui.text_muted))
                                 .child(label),
                         )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .truncate()
-                                .font_family(SharedString::from(self.tokens.metrics.font_family))
-                                .text_size(px(self.tokens.metrics.ui_text_xs))
-                                .text_color(rgb(self.tokens.ui.text))
-                                .child(value),
-                        )
+                        .child(value)
+                        .when_some(action, |row, action| row.child(action))
                 }))
                 .into_any_element()
         } else if loading {
@@ -6165,8 +6900,8 @@ impl ConnectionFormView {
                     .border_1()
                     .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
                     .bg(rgb(self.tokens.ui.bg_sunken))
-                    .px(px(12.0))
-                    .py(px(8.0))
+                    .px(px(self.tokens.spacing.three))
+                    .py(px(self.tokens.spacing.two))
                     .child(details_content),
             )
             .into_any_element()
@@ -6202,119 +6937,199 @@ impl ConnectionFormView {
         )
     }
 
-    /// Engine row: a narrowed select next to the container-list refresh
-    /// button. Opening the select re-runs engine discovery, so the only
-    /// purpose of a dedicated refresh is reloading containers.
+    /// Engine row: a narrowed select paired with the optional Kubernetes
+    /// namespace picker and the container-list refresh button. Opening the
+    /// engine select re-runs discovery, so the refresh button reloads targets.
     fn render_container_engine_field(
         &self,
         engines: &[oxideterm_docker::EngineInfo],
         loading: bool,
         selected_index: Option<usize>,
+        namespace_field: Option<AnyElement>,
+        narrow_content: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let selector = if engines.is_empty() {
-            div()
+        if engines.is_empty() {
+            return div()
                 .flex()
-                .flex_1()
-                .items_center()
-                .justify_between()
+                .flex_col()
                 .gap(px(self.tokens.spacing.two))
-                .child(self.render_connection_hint(if loading {
-                    self.i18n
-                        .t("modals.new_connection.container_loading_engines")
-                } else {
-                    self.i18n.t("modals.new_connection.container_no_engines")
-                }))
-                // With no dropdown to reopen, rediscovery needs its own
-                // affordance; keep the engine-refresh button for this edge.
                 .child(
-                    self.workspace_toolbar_action_button(
-                        self.i18n
-                            .t("modals.new_connection.container_refresh_engines"),
-                        Some(if loading {
-                            self.render_loading_icon(
-                                "container-engines-loading",
-                                14.0,
-                                rgb(self.tokens.ui.text),
-                            )
-                        } else {
-                            Self::render_lucide_icon(
-                                LucideIcon::RefreshCw,
-                                14.0,
-                                rgb(self.tokens.ui.text),
-                            )
-                        }),
-                        ToolbarButtonOptions {
-                            button: ButtonOptions {
-                                variant: ButtonVariant::Outline,
-                                size: ButtonSize::Sm,
-                                disabled: loading,
-                                ..ButtonOptions::default()
-                            },
-                            ..ToolbarButtonOptions::default()
-                        },
-                        cx.listener(|this, _event, _window, cx| {
-                            this.refresh_container_engines(false, cx);
-                            cx.stop_propagation();
-                        }),
-                    ),
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(self.tokens.ui.text))
+                        .child(self.i18n.t("modals.new_connection.container_engine")),
                 )
-                .into_any_element()
-        } else {
-            let selected_label = selected_index
-                .and_then(|i| engines.get(i))
-                .map(|engine| engine.label.clone())
-                .unwrap_or_else(|| self.i18n.t("modals.new_connection.container_select_engine"));
-            div()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(self.tokens.spacing.two))
+                        .child(self.render_connection_hint(if loading {
+                            self.i18n
+                                .t("modals.new_connection.container_loading_engines")
+                        } else {
+                            self.i18n.t("modals.new_connection.container_no_engines")
+                        }))
+                        // With no dropdown to reopen, rediscovery needs its own
+                        // affordance; keep the engine-refresh button for this edge.
+                        .child(
+                            self.workspace_toolbar_action_button(
+                                self.i18n
+                                    .t("modals.new_connection.container_refresh_engines"),
+                                Some(if loading {
+                                    self.render_loading_icon(
+                                        "container-engines-loading",
+                                        14.0,
+                                        rgb(self.tokens.ui.text),
+                                    )
+                                } else {
+                                    Self::render_lucide_icon(
+                                        LucideIcon::RefreshCw,
+                                        14.0,
+                                        rgb(self.tokens.ui.text),
+                                    )
+                                }),
+                                ToolbarButtonOptions {
+                                    button: ButtonOptions {
+                                        variant: ButtonVariant::Outline,
+                                        size: ButtonSize::Sm,
+                                        disabled: loading,
+                                        ..ButtonOptions::default()
+                                    },
+                                    ..ToolbarButtonOptions::default()
+                                },
+                                cx.listener(|this, _event, _window, cx| {
+                                    this.refresh_container_engines(false, cx);
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                        ),
+                )
+                .into_any_element();
+        }
+        let selected_label = selected_index
+            .and_then(|i| engines.get(i))
+            .map(|engine| engine.label.clone())
+            .unwrap_or_else(|| self.i18n.t("modals.new_connection.container_select_engine"));
+        let refresh_button = self.render_container_refresh_button(
+            self.i18n
+                .t("modals.new_connection.container_refresh_containers"),
+            self.containers_loading_state(cx),
+            "container-list-loading",
+            cx,
+        );
+        let engine_select = self.render_new_connection_select_control(
+            NewConnectionSelect::ContainerEngine,
+            selected_label,
+            false,
+            false,
+            cx,
+        );
+        match (namespace_field, narrow_content) {
+            // Pair Engine + Namespace on one horizontal row on wide panes so
+            // Kubernetes contexts never push the pod table below the fold.
+            (Some(namespace_field), false) => div()
                 .flex()
-                .items_center()
-                .gap(px(self.tokens.spacing.two))
-                // The select absorbs the free row width; the refresh button
-                // stays pinned to the right edge. Opening the picker re-runs
-                // the cheap filesystem discovery via the shared trigger hook;
-                // containers reload only when a different engine is picked.
+                .flex_row()
+                .items_end()
+                .gap(px(self.tokens.spacing.three))
                 .child(
                     div()
                         .min_w_0()
                         .flex_1()
-                        .child(self.render_new_connection_select_control(
-                            NewConnectionSelect::ContainerEngine,
-                            selected_label,
-                            false,
-                            false,
-                            cx,
-                        )),
+                        .flex()
+                        .flex_col()
+                        .gap(px(self.tokens.spacing.two))
+                        .child(
+                            div()
+                                .text_size(px(self.tokens.metrics.ui_text_sm))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(self.tokens.ui.text))
+                                .child(self.i18n.t("modals.new_connection.container_engine")),
+                        )
+                        .child(engine_select),
                 )
+                .child(div().w(px(176.0)).flex_none().child(namespace_field))
                 .child(
-                    self.render_container_refresh_button(
-                        self.i18n
-                            .t("modals.new_connection.container_refresh_containers"),
-                        self.containers_loading_state(cx),
-                        "container-list-loading",
-                        cx,
-                    ),
+                    div()
+                        .flex_none()
+                        .h(px(self.tokens.metrics.ui_control_height))
+                        .flex()
+                        .items_center()
+                        .child(refresh_button),
                 )
-                .into_any_element()
+                .into_any_element(),
+            (namespace_field, _) => div()
+                .flex()
+                .flex_col()
+                .gap(px(self.tokens.spacing.three))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(self.tokens.spacing.two))
+                        .child(
+                            div()
+                                .text_size(px(self.tokens.metrics.ui_text_sm))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(self.tokens.ui.text))
+                                .child(self.i18n.t("modals.new_connection.container_engine")),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(self.tokens.spacing.two))
+                                .child(div().min_w_0().flex_1().child(engine_select))
+                                .child(refresh_button),
+                        ),
+                )
+                .when_some(namespace_field, |container, field| container.child(field))
+                .into_any_element(),
+        }
+    }
+
+    /// Namespace selector shown only when a Kubernetes context is active.
+    fn render_container_namespace_field(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let form = self.connection_form_state(cx).form.as_ref()?;
+        let engine = form
+            .container
+            .selected_engine_index
+            .and_then(|i| form.container.engines.get(i))?;
+        if engine.kind != oxideterm_docker::EngineKind::Kube {
+            return None;
+        }
+        let label = match form.container.kube_namespace.as_str() {
+            oxideterm_docker::KUBE_ALL_NAMESPACES => self
+                .i18n
+                .t("modals.new_connection.container_all_namespaces"),
+            "" => "default".to_string(),
+            namespace => namespace.to_string(),
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(self.tokens.spacing.two))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(self.tokens.spacing.three))
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_sm))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(self.tokens.ui.text))
-                            .child(self.i18n.t("modals.new_connection.container_engine")),
-                    ),
-            )
-            .child(selector)
-            .into_any_element()
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(self.tokens.spacing.two))
+                .child(
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(self.tokens.ui.text))
+                        .child(self.i18n.t("modals.new_connection.container_namespace")),
+                )
+                .child(self.render_new_connection_select_control(
+                    NewConnectionSelect::ContainerNamespace,
+                    label,
+                    false,
+                    false,
+                    cx,
+                ))
+                .into_any_element(),
+        )
     }
 
     /// Pod container picker shown only for multi-container pods. The value
@@ -6612,12 +7427,22 @@ impl ConnectionFormView {
             },
         )
         .into_any_element();
+        let selected_stopped_docker = !engine_is_kube
+            && selected_index
+                .and_then(|i| containers.get(i))
+                .is_some_and(|entry| !entry.state.eq_ignore_ascii_case("running"));
+        let starting_container = self
+            .connection_form_state(cx)
+            .form
+            .as_ref()
+            .is_some_and(|form| form.container.starting_container);
         div()
             .flex()
             .flex_col()
             .gap(px(self.tokens.spacing.two))
             .child(
                 div()
+                    .min_h(px(24.0))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -6637,31 +7462,76 @@ impl ConnectionFormView {
                             })),
                     )
                     .child(
-                        // The filter is a plain toggle: it re-renders the rows
-                        // in place and never resets the selection.
                         div()
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _event, _window, cx| {
-                                    this.update_connection_form_state(cx, |state| {
-                                        if let Some(form) = state.form.as_mut() {
-                                            form.container.running_only =
-                                                !form.container.running_only;
-                                        }
-                                    });
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }),
-                            )
-                            .child(checkbox_with(
-                                &self.tokens,
-                                "container-running-filter",
-                                self.i18n
-                                    .t("modals.new_connection.container_running_filter"),
-                                running_only,
-                                CheckboxOptions::default(),
-                            )),
+                            .flex()
+                            .items_center()
+                            .gap(px(self.tokens.spacing.three))
+                            .when(selected_stopped_docker, |controls| {
+                                let disabled = starting_container || loading;
+                                let options = ActionChipOptions::new()
+                                    .disabled(disabled)
+                                    .height(22.0)
+                                    .padding_x(8.0)
+                                    .font_size(self.tokens.metrics.ui_text_xs)
+                                    .radius(ButtonRadius::Sm)
+                                    .icon_gap(4.0)
+                                    .idle_text_tone(ActionChipTextTone::Primary)
+                                    .hover_border_accent(true);
+                                let icon_color = action_chip_foreground(&self.tokens, options);
+                                let icon = if starting_container {
+                                    self.render_loading_icon(
+                                        "container-start-loading",
+                                        11.0,
+                                        icon_color,
+                                    )
+                                } else {
+                                    Self::render_lucide_icon(LucideIcon::Play, 11.0, icon_color)
+                                };
+                                controls.child(
+                                    action_chip(
+                                        &self.tokens,
+                                        self.i18n.t("modals.new_connection.container_start_action"),
+                                        Some(icon),
+                                        options,
+                                    )
+                                    .when(!disabled, |chip| {
+                                        chip.on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _event, _window, cx| {
+                                                this.start_selected_container(cx);
+                                                cx.stop_propagation();
+                                            }),
+                                        )
+                                    }),
+                                )
+                            })
+                            .child(
+                                // The filter is a plain toggle: it re-renders the rows
+                                // in place and never resets the selection.
+                                div()
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _event, _window, cx| {
+                                            this.update_connection_form_state(cx, |state| {
+                                                if let Some(form) = state.form.as_mut() {
+                                                    form.container.running_only =
+                                                        !form.container.running_only;
+                                                }
+                                            });
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(checkbox_with(
+                                        &self.tokens,
+                                        "container-running-filter",
+                                        self.i18n
+                                            .t("modals.new_connection.container_running_filter"),
+                                        running_only,
+                                        CheckboxOptions::default(),
+                                    )),
+                            ),
                     ),
             )
             .child(table)

@@ -1526,6 +1526,8 @@ impl ConnectionStore {
             profile.container_name = request.container_name.trim().to_string();
             profile.namespace = request.namespace;
             profile.pod_container = request.pod_container;
+            profile.user = normalize_optional_text(request.user);
+            profile.working_dir = normalize_optional_text(request.working_dir);
             profile.launch = request.launch;
             profile.terminal = request.terminal;
             if !self

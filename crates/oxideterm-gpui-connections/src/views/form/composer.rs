@@ -307,7 +307,9 @@ impl ConnectionFormView {
                 if transport != NewConnectionTransport::Container {
                     form.container.generation += 1;
                     form.container.engines_generation += 1;
+                    form.container.kube_namespaces_generation += 1;
                     form.container.engines_loading = false;
+                    form.container.kube_namespaces_loading = false;
                     form.container.containers_loading = false;
                     // The cached engine list and rows are reused when the user
                     // returns to this transport, so keep the engine index they
@@ -315,6 +317,10 @@ impl ConnectionFormView {
                     form.container.selected_container_index = None;
                     form.container.launch_mode = ContainerFormLaunchMode::default();
                     form.container.custom_command.clear();
+                    form.container.debug_image.clear();
+                    form.container.exec_user.clear();
+                    form.container.exec_workdir.clear();
+                    form.container.starting_container = false;
                     form.container.details = None;
                     form.container.details_loading = false;
                     form.container.details_generation += 1;

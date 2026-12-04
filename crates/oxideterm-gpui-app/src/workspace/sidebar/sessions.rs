@@ -1711,7 +1711,15 @@ impl WorkspaceApp {
             .values()
             .filter(|runtime| !runtime.cancel.is_cancelled())
             .count();
-        let count = active_connection_count(&rows) + standalone_sftp_count + ftp_count;
+        let container_files_count = self
+            .container_file_sessions
+            .values()
+            .filter(|runtime| !runtime.cancel.is_cancelled())
+            .count();
+        let count = active_connection_count(&rows)
+            + standalone_sftp_count
+            + ftp_count
+            + container_files_count;
         // Deletion outcome takes over the footer label until the next
         // selection action resets it; otherwise both live counts are shown.
         let label = if let Some(outcome) = self.active_session_selection_summary {

@@ -335,6 +335,12 @@ fn container_launch_label(launch: &oxideterm_docker::ContainerLaunchMode) -> Str
             format!("command:{command}")
         }
         oxideterm_docker::ContainerLaunchMode::Attach => "attach".to_string(),
+        oxideterm_docker::ContainerLaunchMode::Logs => "logs".to_string(),
+        oxideterm_docker::ContainerLaunchMode::Files => "files".to_string(),
+        oxideterm_docker::ContainerLaunchMode::Debug { image } => match image {
+            Some(image) => format!("debug:{image}"),
+            None => "debug".to_string(),
+        },
     }
 }
 
