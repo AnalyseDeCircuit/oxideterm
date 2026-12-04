@@ -1085,6 +1085,173 @@ mod tests {
         (format!("http://{addr}"), requests, task)
     }
 
+    #[test]
+    fn windows_mcp_command_resolution_prefers_pathext_over_extensionless_shim() {
+        let root = tempfile::tempdir().unwrap();
+        let shadowed_dir = root.path().join("shadowed");
+        let npm_dir = root.path().join("npm");
+        std::fs::create_dir_all(shadowed_dir.join("mcp-server.cmd")).unwrap();
+        std::fs::create_dir_all(&npm_dir).unwrap();
+
+        // Simulate an npm global shim directory with extensionless POSIX script,
+        // PowerShell shim, and Windows batch shim side by side.
+        std::fs::write(npm_dir.join("mcp-server"), "#!/bin/sh\n").unwrap();
+        std::fs::write(npm_dir.join("mcp-server.ps1"), "# ps1\n").unwrap();
+        std::fs::write(npm_dir.join("mcp-server.cmd"), "@echo off\r\n").unwrap();
+        std::fs::write(npm_dir.join("python3.12.exe"), "mz").unwrap();
+        std::fs::write(npm_dir.join("dual.exe"), "mz").unwrap();
+        std::fs::write(npm_dir.join("dual.cmd"), "@echo off\r\n").unwrap();
+
+        let paths = vec![shadowed_dir, npm_dir.clone()];
+        let default_pathext = std::ffi::OsStr::new(".COM;.EXE;.BAT;.CMD;.VBS;.JS;.PS1");
+
+        // Directory named `mcp-server.cmd` in earlier PATH entry must be skipped,
+        // and `mcp-server.cmd` must beat the extensionless POSIX shim and `.ps1`.
+        assert_eq!(
+            resolve_windows_command_in_paths("mcp-server", &paths, Some(default_pathext)),
+            npm_dir.join("mcp-server.cmd")
+        );
+        // Dotted command name without a Windows executable suffix still appends PATHEXT.
+        assert_eq!(
+            resolve_windows_command_in_paths("python3.12", &paths, Some(default_pathext)),
+            npm_dir.join("python3.12.exe")
+        );
+        // Custom PATHEXT order is respected among launchable extensions.
+        assert_eq!(
+            resolve_windows_command_in_paths(
+                "dual",
+                &paths,
+                Some(std::ffi::OsStr::new(".PS1;.CMD;.EXE"))
+            ),
+            npm_dir.join("dual.cmd")
+        );
+        // Path-qualified extensionless npm shim also resolves to `.cmd`.
+        let qualified = npm_dir.join("mcp-server");
+        assert_eq!(
+            resolve_windows_command_in_paths(
+                qualified.to_str().unwrap(),
+                &[],
+                Some(default_pathext)
+            ),
+            npm_dir.join("mcp-server.cmd")
+        );
+    }
+
+    #[test]
+    fn mcp_stdio_env_preserves_windows_system_vars_filters_secrets_and_respects_user_overrides() {
+        let host_windows = vec![
+            (
+                std::ffi::OsString::from("SystemRoot"),
+                std::ffi::OsString::from(r"C:\Windows"),
+            ),
+            (
+                std::ffi::OsString::from("ComSpec"),
+                std::ffi::OsString::from(r"C:\Windows\System32\cmd.exe"),
+            ),
+            (
+                std::ffi::OsString::from("APPDATA"),
+                std::ffi::OsString::from(r"C:\Users\dev\AppData\Roaming"),
+            ),
+            (
+                std::ffi::OsString::from("TEMP"),
+                std::ffi::OsString::from(r"C:\Users\dev\AppData\Local\Temp"),
+            ),
+            (
+                std::ffi::OsString::from("Path"),
+                std::ffi::OsString::from(r"C:\Windows\System32"),
+            ),
+            (
+                std::ffi::OsString::from("PATHEXT"),
+                std::ffi::OsString::from(".COM;.EXE;.BAT;.CMD"),
+            ),
+            (
+                std::ffi::OsString::from("HTTPS_PROXY"),
+                std::ffi::OsString::from("http://127.0.0.1:7890"),
+            ),
+            (
+                std::ffi::OsString::from("OXIDETERM_SECRET_TOKEN"),
+                std::ffi::OsString::from("must-not-leak"),
+            ),
+            (
+                std::ffi::OsString::from("NODE_OPTIONS"),
+                std::ffi::OsString::from("--require evil.js"),
+            ),
+        ];
+        let user_env = HashMap::from([
+            (
+                "PATH".to_string(),
+                r"C:\custom\node;C:\Windows\System32".to_string(),
+            ),
+            ("MCP_CUSTOM_KEY".to_string(), "custom-value".to_string()),
+        ]);
+
+        let merged = build_mcp_stdio_env_from(host_windows, &user_env, true);
+        assert_eq!(
+            lookup_stdio_env(&merged, "SystemRoot", true),
+            Some(std::ffi::OsStr::new(r"C:\Windows"))
+        );
+        assert_eq!(
+            lookup_stdio_env(&merged, "COMSPEC", true),
+            Some(std::ffi::OsStr::new(r"C:\Windows\System32\cmd.exe"))
+        );
+        assert_eq!(
+            lookup_stdio_env(&merged, "APPDATA", true),
+            Some(std::ffi::OsStr::new(r"C:\Users\dev\AppData\Roaming"))
+        );
+        assert_eq!(
+            lookup_stdio_env(&merged, "TEMP", true),
+            Some(std::ffi::OsStr::new(r"C:\Users\dev\AppData\Local\Temp"))
+        );
+        assert_eq!(
+            lookup_stdio_env(&merged, "HTTPS_PROXY", true),
+            Some(std::ffi::OsStr::new("http://127.0.0.1:7890"))
+        );
+        assert_eq!(
+            lookup_stdio_env(&merged, "MCP_CUSTOM_KEY", true),
+            Some(std::ffi::OsStr::new("custom-value"))
+        );
+        // User PATH replaces host `Path` without leaving a duplicate case variant.
+        let path_entries: Vec<_> = merged
+            .iter()
+            .filter(|(k, _)| k.to_str().is_some_and(|s| s.eq_ignore_ascii_case("PATH")))
+            .collect();
+        assert_eq!(path_entries.len(), 1);
+        assert_eq!(
+            path_entries[0].1,
+            std::ffi::OsStr::new(r"C:\custom\node;C:\Windows\System32")
+        );
+        assert!(lookup_stdio_env(&merged, "OXIDETERM_SECRET_TOKEN", true).is_none());
+        assert!(lookup_stdio_env(&merged, "NODE_OPTIONS", true).is_none());
+
+        // Unix path: keeps standard runtime vars, drops unrelated secrets, and
+        // lets user overrides replace inherited HOME.
+        let host_unix = vec![
+            (
+                std::ffi::OsString::from("HOME"),
+                std::ffi::OsString::from("/Users/dev"),
+            ),
+            (
+                std::ffi::OsString::from("TMPDIR"),
+                std::ffi::OsString::from("/tmp/dev"),
+            ),
+            (
+                std::ffi::OsString::from("OXIDETERM_SECRET_TOKEN"),
+                std::ffi::OsString::from("must-not-leak"),
+            ),
+        ];
+        let unix_user = HashMap::from([("HOME".to_string(), "/custom/home".to_string())]);
+        let unix_merged = build_mcp_stdio_env_from(host_unix, &unix_user, false);
+        assert_eq!(
+            lookup_stdio_env(&unix_merged, "HOME", false),
+            Some(std::ffi::OsStr::new("/custom/home"))
+        );
+        assert_eq!(
+            lookup_stdio_env(&unix_merged, "TMPDIR", false),
+            Some(std::ffi::OsStr::new("/tmp/dev"))
+        );
+        assert!(lookup_stdio_env(&unix_merged, "OXIDETERM_SECRET_TOKEN", false).is_none());
+    }
+
     fn find_header_end(buffer: &[u8]) -> Option<usize> {
         buffer.windows(4).position(|window| window == b"\r\n\r\n")
     }

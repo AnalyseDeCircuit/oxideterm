@@ -950,7 +950,7 @@ pub fn acp_launch_command_available(
     config: &AcpLaunchConfig,
 ) -> Result<bool, AcpLaunchConfigError> {
     validate_launch_config(config)?;
-    Ok(resolve_acp_command(config.command.trim()).exists())
+    Ok(resolve_acp_command(config.command.trim()).is_file())
 }
 
 pub fn acp_auth_methods(methods: &[AuthMethod]) -> Vec<AcpAuthMethod> {
@@ -1773,6 +1773,19 @@ fn validate_launch_config(config: &AcpLaunchConfig) -> Result<(), AcpLaunchConfi
 fn resolve_acp_command(command: &str) -> PathBuf {
     let command_path = Path::new(command);
     if command_path.components().count() > 1 || command_path.is_absolute() {
+        #[cfg(windows)]
+        {
+            if !has_windows_acp_launchable_extension(command)
+                && let Some(parent) = command_path.parent()
+                && let Some(file_name) = command_path.file_name().and_then(|name| name.to_str())
+            {
+                for candidate in acp_command_candidates(parent, file_name) {
+                    if candidate.is_file() {
+                        return candidate;
+                    }
+                }
+            }
+        }
         return command_path.to_path_buf();
     }
 
@@ -1780,7 +1793,7 @@ fn resolve_acp_command(command: &str) -> PathBuf {
     if let Ok(current_exe) = env::current_exe() {
         if let Some(parent) = current_exe.parent() {
             for candidate in acp_command_candidates(parent, command) {
-                if candidate.exists() {
+                if candidate.is_file() {
                     return candidate;
                 }
             }
@@ -1790,7 +1803,7 @@ fn resolve_acp_command(command: &str) -> PathBuf {
     if let Some(path_var) = env::var_os("PATH") {
         for search_dir in env::split_paths(&path_var) {
             for candidate in acp_command_candidates(&search_dir, command) {
-                if candidate.exists() {
+                if candidate.is_file() {
                     return candidate;
                 }
             }
@@ -1800,32 +1813,63 @@ fn resolve_acp_command(command: &str) -> PathBuf {
     command_path.to_path_buf()
 }
 
+#[cfg(any(windows, test))]
+const ACP_WINDOWS_LAUNCHABLE_EXTS: &[&str] = &[".com", ".exe", ".bat", ".cmd"];
+
+#[cfg(any(windows, test))]
+fn has_windows_acp_launchable_extension(command: &str) -> bool {
+    let lower = command.to_ascii_lowercase();
+    ACP_WINDOWS_LAUNCHABLE_EXTS
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+#[cfg(any(windows, test))]
+fn windows_acp_command_candidates(
+    parent: &Path,
+    command: &str,
+    pathext: Option<&std::ffi::OsStr>,
+) -> Vec<PathBuf> {
+    if has_windows_acp_launchable_extension(command) {
+        return vec![parent.join(command)];
+    }
+    let mut extensions = Vec::new();
+    if let Some(value) = pathext {
+        for part in value.to_string_lossy().split(';') {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let lower = if trimmed.starts_with('.') {
+                trimmed.to_ascii_lowercase()
+            } else {
+                format!(".{}", trimmed.to_ascii_lowercase())
+            };
+            if ACP_WINDOWS_LAUNCHABLE_EXTS.contains(&lower.as_str()) && !extensions.contains(&lower)
+            {
+                extensions.push(lower);
+            }
+        }
+    }
+    if extensions.is_empty() {
+        extensions.extend(ACP_WINDOWS_LAUNCHABLE_EXTS.iter().map(|ext| (*ext).into()));
+    }
+    // Probe launchable Windows extensions before the extensionless name so npm
+    // shims resolve to `.cmd` rather than the POSIX shell script.
+    let mut candidates = Vec::with_capacity(extensions.len() + 1);
+    candidates.extend(
+        extensions
+            .into_iter()
+            .map(|extension| parent.join(format!("{command}{extension}"))),
+    );
+    candidates.push(parent.join(command));
+    candidates
+}
+
 fn acp_command_candidates(parent: &Path, command: &str) -> Vec<PathBuf> {
     #[cfg(windows)]
     {
-        let has_extension = Path::new(command).extension().is_some();
-        if has_extension {
-            return vec![parent.join(command)];
-        }
-        let pathext = env::var_os("PATHEXT")
-            .map(|value| {
-                value
-                    .to_string_lossy()
-                    .split(';')
-                    .filter(|extension| !extension.trim().is_empty())
-                    .map(|extension| extension.trim().to_ascii_lowercase())
-                    .collect::<Vec<_>>()
-            })
-            .filter(|extensions| !extensions.is_empty())
-            .unwrap_or_else(|| vec![".exe".to_string(), ".cmd".to_string(), ".bat".to_string()]);
-        let mut candidates = Vec::with_capacity(pathext.len() + 1);
-        candidates.push(parent.join(command));
-        candidates.extend(
-            pathext
-                .into_iter()
-                .map(|extension| parent.join(format!("{command}{extension}"))),
-        );
-        candidates
+        windows_acp_command_candidates(parent, command, env::var_os("PATHEXT").as_deref())
     }
     #[cfg(not(windows))]
     {
@@ -1904,6 +1948,29 @@ mod tests {
         stdout.read_to_string(&mut output).await.unwrap();
         assert!(child.status().await.unwrap().success());
         assert_eq!(output.trim_end(), "two words:handshake");
+    }
+
+    #[test]
+    fn windows_acp_command_candidates_prefer_launchable_pathext_before_extensionless_shim() {
+        let dir = Path::new("/npm");
+        let candidates = windows_acp_command_candidates(
+            dir,
+            "codex",
+            Some(std::ffi::OsStr::new(".EXE;.CMD;.BAT;.PS1")),
+        );
+        assert_eq!(
+            candidates,
+            vec![
+                dir.join("codex.exe"),
+                dir.join("codex.cmd"),
+                dir.join("codex.bat"),
+                dir.join("codex"),
+            ]
+        );
+        assert_eq!(
+            windows_acp_command_candidates(dir, "codex.cmd", Some(std::ffi::OsStr::new(".EXE"))),
+            vec![dir.join("codex.cmd")]
+        );
     }
 
     #[test]

@@ -119,20 +119,16 @@ impl McpProcessRegistry {
         validate_mcp_env(env)?;
         let server_id = format!("mcp-{}", uuid::Uuid::new_v4());
 
-        let mut cmd = Command::new(command);
+        let child_env = build_mcp_stdio_env(env);
+        let resolved_command = resolve_mcp_command(command, &child_env)?;
+        let mut cmd = Command::new(&resolved_command);
         configure_mcp_stdio_command(&mut cmd);
         cmd.args(args)
             .env_clear()
-            .envs(env)
+            .envs(child_env)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
-        if let Ok(path) = std::env::var("PATH") {
-            cmd.env("PATH", path);
-        }
-        if let Ok(home) = std::env::var("HOME") {
-            cmd.env("HOME", home);
-        }
 
         let mut child = cmd.spawn().map_err(|error| {
             McpError::Message(format!("Failed to spawn MCP server '{command}': {error}"))
@@ -446,6 +442,274 @@ impl McpProcessRegistry {
             let _ = tx.send(Err(McpError::Message("MCP server closed".to_string())));
         }
         Ok(())
+    }
+}
+
+// Only extensions that CreateProcessW or Rust's built-in batch launcher can
+// execute directly on Windows. Non-launchable PATHEXT entries such as .ps1 or
+// .vbs would fail with ERROR_BAD_EXE_FORMAT when passed to Command::new.
+#[cfg(any(windows, test))]
+const MCP_STDIO_WINDOWS_LAUNCHABLE_EXTS: &[&str] = &[".com", ".exe", ".bat", ".cmd"];
+
+// Keep env_clear() isolation from host credentials and injection variables
+// while preserving standard OS, user-profile, temp, TLS, and proxy variables
+// required by Node.js, npm, Python, and cmd.exe child processes.
+const MCP_STDIO_BASE_ENV_COMMON: &[&str] = &[
+    "PATH",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "all_proxy",
+];
+
+const MCP_STDIO_BASE_ENV_WINDOWS: &[&str] = &[
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "COMMONPROGRAMFILES",
+    "COMMONPROGRAMFILES(X86)",
+    "TEMP",
+    "TMP",
+    "OS",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_IDENTIFIER",
+];
+
+const MCP_STDIO_BASE_ENV_UNIX: &[&str] = &[
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+];
+
+fn is_allowed_base_mcp_env(key: &str, is_windows: bool) -> bool {
+    if is_windows {
+        MCP_STDIO_BASE_ENV_COMMON
+            .iter()
+            .chain(MCP_STDIO_BASE_ENV_WINDOWS)
+            .any(|allowed| allowed.eq_ignore_ascii_case(key))
+    } else {
+        MCP_STDIO_BASE_ENV_COMMON.contains(&key) || MCP_STDIO_BASE_ENV_UNIX.contains(&key)
+    }
+}
+
+fn build_mcp_stdio_env(
+    user_env: &HashMap<String, String>,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    build_mcp_stdio_env_from(std::env::vars_os(), user_env, cfg!(windows))
+}
+
+fn build_mcp_stdio_env_from(
+    host_env: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    user_env: &HashMap<String, String>,
+    is_windows: bool,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let mut entries: Vec<(std::ffi::OsString, std::ffi::OsString)> = Vec::new();
+    let mut index_by_key: HashMap<String, usize> = HashMap::new();
+    let normalize = |key: &str| {
+        if is_windows {
+            key.to_ascii_uppercase()
+        } else {
+            key.to_string()
+        }
+    };
+
+    for (key, value) in host_env {
+        let Some(key_str) = key.to_str() else {
+            continue;
+        };
+        if !is_allowed_base_mcp_env(key_str, is_windows) {
+            continue;
+        }
+        let normalized = normalize(key_str);
+        if let Some(&idx) = index_by_key.get(&normalized) {
+            entries[idx] = (key, value);
+        } else {
+            index_by_key.insert(normalized, entries.len());
+            entries.push((key, value));
+        }
+    }
+
+    // Apply user-configured variables after the base allowlist so explicit
+    // MCP server overrides (including custom PATH or HOME) always win.
+    for (key, value) in user_env {
+        let normalized = normalize(key);
+        let pair = (
+            std::ffi::OsString::from(key),
+            std::ffi::OsString::from(value),
+        );
+        if let Some(&idx) = index_by_key.get(&normalized) {
+            entries[idx] = pair;
+        } else {
+            index_by_key.insert(normalized, entries.len());
+            entries.push(pair);
+        }
+    }
+
+    entries
+}
+
+#[cfg(any(windows, test))]
+fn lookup_stdio_env<'a>(
+    entries: &'a [(std::ffi::OsString, std::ffi::OsString)],
+    name: &str,
+    case_insensitive: bool,
+) -> Option<&'a std::ffi::OsStr> {
+    entries.iter().find_map(|(key, value)| {
+        let matches = if case_insensitive {
+            key.to_str()
+                .is_some_and(|key| key.eq_ignore_ascii_case(name))
+        } else {
+            key == std::ffi::OsStr::new(name)
+        };
+        matches.then_some(value.as_os_str())
+    })
+}
+
+#[cfg(any(windows, test))]
+fn parse_windows_launchable_pathext(pathext: Option<&std::ffi::OsStr>) -> Vec<String> {
+    let mut extensions = Vec::new();
+    if let Some(raw) = pathext {
+        for part in raw.to_string_lossy().split(';') {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let lower = if trimmed.starts_with('.') {
+                trimmed.to_ascii_lowercase()
+            } else {
+                format!(".{}", trimmed.to_ascii_lowercase())
+            };
+            if MCP_STDIO_WINDOWS_LAUNCHABLE_EXTS.contains(&lower.as_str())
+                && !extensions.contains(&lower)
+            {
+                extensions.push(lower);
+            }
+        }
+    }
+    if extensions.is_empty() {
+        MCP_STDIO_WINDOWS_LAUNCHABLE_EXTS
+            .iter()
+            .map(|ext| (*ext).to_string())
+            .collect()
+    } else {
+        extensions
+    }
+}
+
+#[cfg(any(windows, test))]
+fn has_windows_launchable_extension(command: &str) -> bool {
+    let lower = command.to_ascii_lowercase();
+    MCP_STDIO_WINDOWS_LAUNCHABLE_EXTS
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+#[cfg(any(windows, test))]
+fn windows_command_candidates_in_dir(
+    dir: &std::path::Path,
+    command: &str,
+    pathext: &[String],
+) -> Vec<std::path::PathBuf> {
+    if has_windows_launchable_extension(command) {
+        return vec![dir.join(command)];
+    }
+    // Check launchable PATHEXT extensions before the extensionless name so npm
+    // global shims resolve to `foo.cmd` rather than the POSIX `foo` script.
+    let mut candidates = Vec::with_capacity(pathext.len() + 1);
+    candidates.extend(
+        pathext
+            .iter()
+            .map(|ext| dir.join(format!("{command}{ext}"))),
+    );
+    candidates.push(dir.join(command));
+    candidates
+}
+
+#[cfg(any(windows, test))]
+fn resolve_windows_command_in_paths(
+    command: &str,
+    path_dirs: &[std::path::PathBuf],
+    pathext: Option<&std::ffi::OsStr>,
+) -> std::path::PathBuf {
+    let command = command.trim();
+    let command_path = std::path::Path::new(command);
+    let launchable_exts = parse_windows_launchable_pathext(pathext);
+
+    if command_path.components().count() > 1 || command_path.is_absolute() {
+        if !has_windows_launchable_extension(command)
+            && let Some(parent) = command_path.parent()
+            && let Some(file_name) = command_path.file_name().and_then(|name| name.to_str())
+        {
+            for candidate in windows_command_candidates_in_dir(parent, file_name, &launchable_exts)
+            {
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+        return command_path.to_path_buf();
+    }
+
+    for search_dir in path_dirs {
+        for candidate in windows_command_candidates_in_dir(search_dir, command, &launchable_exts) {
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+
+    command_path.to_path_buf()
+}
+
+fn resolve_mcp_command(
+    command: &str,
+    child_env: &[(std::ffi::OsString, std::ffi::OsString)],
+) -> Result<std::path::PathBuf, McpError> {
+    let command = command.trim();
+    #[cfg(windows)]
+    {
+        let path_dirs = lookup_stdio_env(child_env, "PATH", true)
+            .map(|value| std::env::split_paths(value).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let pathext = lookup_stdio_env(child_env, "PATHEXT", true);
+        let resolved = resolve_windows_command_in_paths(command, &path_dirs, pathext);
+        oxideterm_local_command::windows_batch_launch_path(&resolved)
+            .map(|path| path.into_owned())
+            .map_err(|error| {
+                McpError::Message(format!("Failed to resolve MCP server '{command}': {error}"))
+            })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = child_env;
+        Ok(std::path::PathBuf::from(command))
     }
 }
 
