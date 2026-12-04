@@ -479,6 +479,14 @@ impl RemoteDesktopSessionEntity {
                             changed = true;
                         }
                         RemoteDesktopHelperEvent::ConnectionFailure { message, category } => {
+                            tracing::warn!(
+                                protocol = ?self.profile.protocol,
+                                host = %self.profile.endpoint.host,
+                                port = self.profile.endpoint.port,
+                                category = ?category,
+                                message = %message,
+                                "Remote desktop connection failed"
+                            );
                             self.audio_routing_lease.release();
                             self.finish_connection_audit(oxideterm_audit::AuditOutcome::Failed);
                             if self.has_connected
@@ -617,6 +625,13 @@ impl RemoteDesktopSessionEntity {
                     if self.worker_generation != generation {
                         continue;
                     }
+                    tracing::warn!(
+                        protocol = ?self.profile.protocol,
+                        host = %self.profile.endpoint.host,
+                        port = self.profile.endpoint.port,
+                        message = %message,
+                        "Remote desktop helper transport failed"
+                    );
                     self.finish_connection_audit(oxideterm_audit::AuditOutcome::Failed);
                     if self.has_connected
                         && self.automatic_reconnect_worker_generation != Some(generation)

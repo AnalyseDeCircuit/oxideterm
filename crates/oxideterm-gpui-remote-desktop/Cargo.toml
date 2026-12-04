@@ -19,6 +19,7 @@ oxideterm-remote-desktop = { path = "../oxideterm-remote-desktop" }
 oxideterm-theme = { path = "../oxideterm-theme" }
 oxideterm-workspace = { path = "../oxideterm-workspace" }
 tokio.workspace = true
+tracing.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 zeroize.workspace = true

@@ -670,16 +670,29 @@ impl DesktopChrome<'_> {
             NegotiatedCapabilityStatus::Unknown => self.i18n.t("remote_desktop.resize_unknown"),
         };
         let vnc_file_browser_available = session.vnc_file_browser_available();
-        let vnc_capability_presentation = match snapshot.protocol {
-            RemoteDesktopProtocol::Vnc => Some(self.remote_desktop_vnc_capability_presentation(
-                snapshot.negotiated_capabilities.as_ref(),
-            )),
-            RemoteDesktopProtocol::Spice => {
-                Some(self.remote_desktop_spice_capability_presentation(
-                    snapshot.negotiated_capabilities.as_ref(),
-                ))
+        let show_capability_presentation = snapshot.negotiated_capabilities.is_some()
+            || matches!(
+                status,
+                RemoteDesktopSessionStatus::Connecting
+                    | RemoteDesktopSessionStatus::Reconnecting
+                    | RemoteDesktopSessionStatus::Connected
+            );
+        let vnc_capability_presentation = if show_capability_presentation {
+            match snapshot.protocol {
+                RemoteDesktopProtocol::Vnc => {
+                    Some(self.remote_desktop_vnc_capability_presentation(
+                        snapshot.negotiated_capabilities.as_ref(),
+                    ))
+                }
+                RemoteDesktopProtocol::Spice => {
+                    Some(self.remote_desktop_spice_capability_presentation(
+                        snapshot.negotiated_capabilities.as_ref(),
+                    ))
+                }
+                _ => None,
             }
-            _ => None,
+        } else {
+            None
         };
         let label = format!(
             "{} · {}:{}",

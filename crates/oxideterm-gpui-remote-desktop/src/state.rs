@@ -644,6 +644,11 @@ impl RemoteDesktopViewState {
                 self.awaiting_graphics_epoch = None;
             }
             RemoteDesktopHelperEvent::Disconnected { reason } => {
+                if self.status == RemoteDesktopSessionStatus::Failed && self.message.is_some() {
+                    // Preserve a prior ConnectionFailure reason when a helper emits a
+                    // trailing Disconnected event while tearing down its session loop.
+                    return;
+                }
                 self.status = RemoteDesktopSessionStatus::Disconnected;
                 self.message = reason;
                 self.error_category = None;
@@ -2313,6 +2318,26 @@ mod tests {
         let snapshot = state.snapshot();
         assert_eq!(snapshot.status, RemoteDesktopSessionStatus::Failed);
         assert_eq!(snapshot.message.as_deref(), Some("RDP transport failed"));
+
+        let mut vnc_state = RemoteDesktopViewState::new("VNC", RemoteDesktopProtocol::Vnc);
+        vnc_state.apply_event(RemoteDesktopHelperEvent::ConnectionFailure {
+            message: "VNC policy rejected vnc-auth".to_string(),
+            category: Some(RemoteDesktopErrorCategory::LegacySecurity),
+        });
+        vnc_state.apply_event(RemoteDesktopHelperEvent::Disconnected {
+            reason: Some("VNC session closed.".to_string()),
+        });
+
+        let snapshot = vnc_state.snapshot();
+        assert_eq!(snapshot.status, RemoteDesktopSessionStatus::Failed);
+        assert_eq!(
+            snapshot.message.as_deref(),
+            Some("VNC policy rejected vnc-auth")
+        );
+        assert_eq!(
+            snapshot.error_category,
+            Some(RemoteDesktopErrorCategory::LegacySecurity)
+        );
     }
 
     #[test]
