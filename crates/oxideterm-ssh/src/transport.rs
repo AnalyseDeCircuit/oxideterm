@@ -1005,6 +1005,14 @@ mod transport_lost_tests {
                 russh::Error::InvalidConfig("synthetic-token=do-not-log".into()),
                 "invalid_configuration",
             ),
+            (
+                russh::Error::InvalidServerKeyLength {
+                    bits: 1000,
+                    min_bits: 1024,
+                    max_bits: 8192,
+                },
+                "Unsupported server RSA host key length (1000 bits; supported range is 1024..=8192 bits)",
+            ),
         ] {
             let super::SshTransportError::Protocol(source) = source.into() else {
                 panic!("disconnect diagnostics lost the typed protocol error");

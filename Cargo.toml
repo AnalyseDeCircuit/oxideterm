@@ -128,7 +128,7 @@ gpui-pre-linux = { path = "crates/gpui-pre/gpui_linux" }
 gpui-pre-web = { path = "crates/gpui-pre/gpui_web" }
 gpui-pre-wgpu = { path = "crates/gpui-pre/gpui_wgpu" }
 # Keep the SSH protocol fork independent from application lint and test targets.
-russh = { git = "https://github.com/AnalyseDeCircuit/russh", rev = "8daa445111d89e35fda56507e060c450d5347501" }
+russh = { git = "https://github.com/AnalyseDeCircuit/russh", rev = "4d4a23c54009c009ed716d8ebf7103eca8928508" }
 russh-sftp = { path = "crates/russh-sftp" }
 vte = { path = "crates/vte" }
 

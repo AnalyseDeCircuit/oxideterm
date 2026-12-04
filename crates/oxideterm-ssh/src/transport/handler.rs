@@ -402,6 +402,7 @@ fn ssh_protocol_diagnostic(error: &russh::Error) -> String {
         | russh::Error::IndexOutOfBounds
         | russh::Error::UnknownKey
         | russh::Error::WrongServerSig
+        | russh::Error::InvalidServerKeyLength { .. }
         | russh::Error::PacketSize(_)
         | russh::Error::WrongChannel
         | russh::Error::ChannelOpenFailure(_)
