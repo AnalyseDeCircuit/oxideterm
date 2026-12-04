@@ -396,51 +396,94 @@ lto = "thin"
 strip = true
 # Preserve unwinding so catch_unwind isolation in SSH/BLE/plugin workers and Tokio tasks remains active.
 panic = "unwind"
-opt-level = 3
+# Default non-hot-path UI, business, Wasmtime/Cranelift, and Tree-sitter crates to size optimization
+# (-Os) to curb monomorphization, inlining, and unwind-table bloat across the workspace; pin every
+# latency-, FPS-, and throughput-critical crate explicitly to opt-level = 3 below.
+opt-level = "s"
 
-# Optimize non-hot-path Wasmtime/Cranelift codegen and Tree-sitter grammar crates for binary size.
-# Cranelift dominates binary size via codegen tables and compiler passes, while Tree-sitter grammar
-# crates forward OPT_LEVEL="s" (-Os) to their bundled C parsers/scanners; keeping hot rendering and
-# terminal crates at opt-level = 3 preserves runtime responsiveness.
 [profile.release.package]
-cranelift-assembler-x64 = { opt-level = "s" }
-cranelift-bforest = { opt-level = "s" }
-cranelift-bitset = { opt-level = "s" }
-cranelift-codegen = { opt-level = "s" }
-cranelift-codegen-shared = { opt-level = "s" }
-cranelift-control = { opt-level = "s" }
-cranelift-entity = { opt-level = "s" }
-cranelift-frontend = { opt-level = "s" }
-cranelift-native = { opt-level = "s" }
-regalloc2 = { opt-level = "s" }
-wasmparser = { opt-level = "s" }
-wasmtime = { opt-level = "s" }
-wasmtime-c-api-impl = { opt-level = "s" }
-wasmtime-environ = { opt-level = "s" }
-wasmtime-internal-component-util = { opt-level = "s" }
-wasmtime-internal-core = { opt-level = "s" }
-wasmtime-internal-cranelift = { opt-level = "s" }
-wasmtime-internal-fiber = { opt-level = "s" }
-wasmtime-internal-jit-debug = { opt-level = "s" }
-wasmtime-internal-unwinder = { opt-level = "s" }
-wasmtime-wasi = { opt-level = "s" }
-wasmtime-wasi-io = { opt-level = "s" }
-tree-sitter = { opt-level = "s" }
-tree-sitter-bash = { opt-level = "s" }
-tree-sitter-cmake = { opt-level = "s" }
-tree-sitter-containerfile = { opt-level = "s" }
-tree-sitter-diff = { opt-level = "s" }
-tree-sitter-fish = { opt-level = "s" }
-tree-sitter-json = { opt-level = "s" }
-tree-sitter-lua = { opt-level = "s" }
-tree-sitter-make = { opt-level = "s" }
-tree-sitter-md = { opt-level = "s" }
-tree-sitter-powershell = { opt-level = "s" }
-tree-sitter-python = { opt-level = "s" }
-tree-sitter-sequel = { opt-level = "s" }
-tree-sitter-toml-ng = { opt-level = "s" }
-tree-sitter-yaml = { opt-level = "s" }
-tree-sitter-zsh = { opt-level = "s" }
+# Terminal parsing, grid state, unicode/encoding, triggers, and paint hot paths
+vte = { opt-level = 3 }
+alacritty_terminal = { opt-level = 3 }
+oxideterm-terminal = { opt-level = 3 }
+oxideterm-terminal-emulator = { opt-level = 3 }
+oxideterm-terminal-model = { opt-level = 3 }
+oxideterm-terminal-unicode = { opt-level = 3 }
+oxideterm-terminal-encoding = { opt-level = 3 }
+oxideterm-terminal-graphics = { opt-level = 3 }
+oxideterm-terminal-triggers = { opt-level = 3 }
+oxideterm-gpui-terminal-view = { opt-level = 3 }
+oxideterm-gpui-terminal = { opt-level = 3 }
+regex = { opt-level = 3 }
+regex-automata = { opt-level = 3 }
+memchr = { opt-level = 3 }
+aho-corasick = { opt-level = 3 }
+unicode-width = { opt-level = 3 }
+icy_sixel = { opt-level = 3 }
+
+# GPUI rendering, layout solver, text shaping, and vector rasterization
+gpui-pre = { opt-level = 3 }
+gpui-pre-apple = { opt-level = 3 }
+gpui-pre-macos = { opt-level = 3 }
+gpui-pre-linux = { opt-level = 3 }
+gpui-pre-windows = { opt-level = 3 }
+gpui-pre-wgpu = { opt-level = 3 }
+taffy = { opt-level = 3 }
+swash = { opt-level = 3 }
+rustybuzz = { opt-level = 3 }
+cosmic-text = { opt-level = 3 }
+etagere = { opt-level = 3 }
+pathfinder_geometry = { opt-level = 3 }
+resvg = { opt-level = 3 }
+tiny-skia = { opt-level = 3 }
+
+# Remote desktop frame pipeline, image/video decoding, and audio
+oxideterm-remote-desktop = { opt-level = 3 }
+oxideterm-gpui-remote-desktop = { opt-level = 3 }
+oxideterm-image-decoder = { opt-level = 3 }
+oxideterm-background-media = { opt-level = 3 }
+oxideterm-pcm-audio = { opt-level = 3 }
+fast_image_resize = { opt-level = 3 }
+image = { opt-level = 3 }
+gif = { opt-level = 3 }
+weezl = { opt-level = 3 }
+png = { opt-level = 3 }
+zune-jpeg = { opt-level = 3 }
+image-webp = { opt-level = 3 }
+
+# SSH, Mosh, SFTP, TRZSZ data planes, compression, and cryptography
+russh = { opt-level = 3 }
+russh-sftp = { opt-level = 3 }
+russh-cryptovec = { opt-level = 3 }
+oxideterm-sftp = { opt-level = 3 }
+oxideterm-trzsz = { opt-level = 3 }
+fernomade-crypto = { opt-level = 3 }
+fernomade-state = { opt-level = 3 }
+fernomade-predict = { opt-level = 3 }
+fernomade-wire = { opt-level = 3 }
+flate2 = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+zlib-rs = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+simd-adler32 = { opt-level = 3 }
+zstd = { opt-level = 3 }
+aes = { opt-level = 3 }
+aes-gcm = { opt-level = 3 }
+chacha20 = { opt-level = 3 }
+chacha20poly1305 = { opt-level = 3 }
+poly1305 = { opt-level = 3 }
+sha1 = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+aws-lc-rs = { opt-level = 3 }
+aws-lc-sys = { opt-level = 3 }
+ring = { opt-level = 3 }
+curve25519-dalek = { opt-level = 3 }
+ed25519-dalek = { opt-level = 3 }
+argon2 = { opt-level = 3 }
+
+# Native code editor buffer and paint hot paths
+oxideterm-editor-core = { opt-level = 3 }
+oxideterm-gpui-editor = { opt-level = 3 }
 
 [profile.dev]
 opt-level = 0
