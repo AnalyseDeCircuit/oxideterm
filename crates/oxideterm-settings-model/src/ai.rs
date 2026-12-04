@@ -340,6 +340,12 @@ pub fn ai_tool_policy_groups(settings: &PersistedSettings) -> Vec<AiToolPolicyGr
                     checked: true,
                     locked: true,
                 },
+                AiToolPolicyItem {
+                    key: Some("read_conversation_transcript"),
+                    label_key: "settings_view.ai.tool_policy_read_conversation_transcript",
+                    checked: true,
+                    locked: true,
+                },
             ],
         },
         AiToolPolicyGroup {
@@ -434,6 +440,18 @@ pub fn ai_tool_policy_groups(settings: &PersistedSettings) -> Vec<AiToolPolicyGr
                     key: Some("manage_memory_entry"),
                     label_key: "settings_view.ai.tool_policy_manage_memory_entry",
                     checked: checked("manage_memory_entry"),
+                    locked: false,
+                },
+                AiToolPolicyItem {
+                    key: Some("read_other_conversation"),
+                    label_key: "settings_view.ai.tool_policy_read_other_conversation",
+                    checked: checked("read_other_conversation"),
+                    locked: false,
+                },
+                AiToolPolicyItem {
+                    key: Some("send_conversation_message"),
+                    label_key: "settings_view.ai.tool_policy_send_conversation_message",
+                    checked: checked("send_conversation_message"),
                     locked: false,
                 },
             ],

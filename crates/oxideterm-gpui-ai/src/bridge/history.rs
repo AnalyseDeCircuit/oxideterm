@@ -99,6 +99,10 @@ pub(crate) async fn read_history<T: Send + 'static>(
 
 /// Readers belong to an open history session. Cursors retain their branch and revision.
 pub trait AiHistoryReader {
+    #[cfg(not(target_family = "wasm"))]
+    fn conversation_store(&self) -> Option<oxideterm_ai::ConversationStore> {
+        None
+    }
     fn conversation_head(&self, id: &str) -> Result<Option<ConversationHead>, HistoryReadFailed>;
     fn archive(
         &self,
@@ -228,6 +232,9 @@ impl DesktopHistoryReader {
 
 #[cfg(not(target_family = "wasm"))]
 impl AiHistoryReader for DesktopHistoryReader {
+    fn conversation_store(&self) -> Option<oxideterm_ai::ConversationStore> {
+        Some(self.store.clone())
+    }
     fn conversation_head(&self, id: &str) -> Result<Option<ConversationHead>, HistoryReadFailed> {
         self.store
             .conversation_head(id)

@@ -186,7 +186,9 @@
       "copy": "返答をコピー",
       "copied": "コピーしました",
       "expand_message": "すべて表示",
-      "collapse_message": "折りたたむ"
+      "collapse_message": "折りたたむ",
+      "from_conversation": "「{{title}}」より",
+      "cross_conversation_note": "メモ"
     },
     "thinking": {
       "thinking": "考え中...",
@@ -226,7 +228,11 @@
       "last_actual_input": "前回の実際の入力",
       "cache_last_request": "直近のリクエスト",
       "cache_session_total": "セッション合計",
-      "cache_write": "キャッシュ書き込み"
+      "cache_write": "キャッシュ書き込み",
+      "compaction_nothing_to_compact": "圧縮できる会話履歴がまだ十分ではありません。",
+      "view_compaction_summary": "要約を表示",
+      "in_turn_compacted": "コンテキストを圧縮しました",
+      "pruned_tool_outputs": "古いツール出力 {{count}} 件を整理しました"
     },
     "model_selector": {
       "ok": "OK",
@@ -407,7 +413,10 @@
         "open_transport_profile": "トランスポートプロファイルを開く",
         "read_skill_resource": "スキルリソースを読み取る",
         "wait_terminal_output": "ターミナル出力を待機",
-        "ask_user": "ユーザーに質問"
+        "ask_user": "ユーザーに質問",
+        "read_conversation_transcript": "現在の会話履歴を読む",
+        "read_other_conversation": "他の会話を読む",
+        "send_conversation_message": "他の会話へメッセージを送信"
       },
       "risk_labels": {
         "read": "読み取り",

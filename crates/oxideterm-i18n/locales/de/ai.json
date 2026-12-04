@@ -186,7 +186,9 @@
       "copy": "Antwort kopieren",
       "copied": "Kopiert!",
       "expand_message": "Mehr anzeigen",
-      "collapse_message": "Weniger anzeigen"
+      "collapse_message": "Weniger anzeigen",
+      "from_conversation": "Aus {{title}}",
+      "cross_conversation_note": "Notiz"
     },
     "thinking": {
       "thinking": "Denkt nach...",
@@ -226,7 +228,11 @@
       "last_actual_input": "Tatsächliche letzte Eingabe",
       "cache_last_request": "Letzte Anfrage",
       "cache_session_total": "Sitzung gesamt",
-      "cache_write": "Cache-Schreibvorgänge"
+      "cache_write": "Cache-Schreibvorgänge",
+      "compaction_nothing_to_compact": "Noch nicht genügend Verlauf zum Komprimieren.",
+      "view_compaction_summary": "Zusammenfassung",
+      "in_turn_compacted": "Kontext komprimiert",
+      "pruned_tool_outputs": "{{count}} ältere Tool-Ausgaben gekürzt"
     },
     "model_selector": {
       "ok": "OK",
@@ -407,7 +413,10 @@
         "open_transport_profile": "Transportprofil öffnen",
         "read_skill_resource": "Skill-Ressource lesen",
         "wait_terminal_output": "Auf Terminalausgabe warten",
-        "ask_user": "Benutzer fragen"
+        "ask_user": "Benutzer fragen",
+        "read_conversation_transcript": "Aktuellen Gesprächsverlauf lesen",
+        "read_other_conversation": "Andere Gespräche lesen",
+        "send_conversation_message": "Nachricht an anderes Gespräch senden"
       },
       "risk_labels": {
         "read": "Lesen",

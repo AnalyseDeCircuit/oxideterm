@@ -915,6 +915,23 @@ impl AiWorkspaceEntity {
         self.history_created(&id);
         id
     }
+    pub fn create_background_conversation(
+        &mut self,
+        id: String,
+        title: String,
+        now: i64,
+    ) -> String {
+        // Insert a new conversation without changing active_conversation_id so
+        // cross-conversation delivery never steals focus from the user's open chat.
+        let previous_active = self.conversation_state.active_conversation_id.clone();
+        let created_id = self
+            .conversation_state
+            .create_conversation(id, Some(title), now, None);
+        self.conversation_state.active_conversation_id = previous_active;
+        self.history_created(&created_id);
+        created_id
+    }
+
     pub fn ensure_conversation(
         &mut self,
         id: String,

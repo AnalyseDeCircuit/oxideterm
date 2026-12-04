@@ -1611,7 +1611,18 @@
       "resource_unknown": "Outcome unknown",
       "wait_until": "Until {{time}}",
       "dependency_failed": "A prerequisite failed; this operation was not executed.",
-      "provider_template_xai": "xAI (Grok)"
+      "provider_template_xai": "xAI (Grok)",
+      "compaction_title": "Context Compaction",
+      "compaction_hint": "Control how long conversations prune old tool output and summarize older turns.",
+      "compaction_auto": "Auto-compact conversation",
+      "compaction_auto_hint": "Automatically summarize earlier history before hitting the context window limit.",
+      "compaction_threshold": "Auto-compact threshold",
+      "compaction_threshold_hint": "Trigger compaction once prompt usage reaches this share of the model context window.",
+      "compaction_prune_tools": "Prune old tool outputs",
+      "compaction_prune_tools_hint": "Trim bulky earlier tool results in batches while preserving summaries and recent rounds.",
+      "tool_policy_read_conversation_transcript": "Read compacted history of current conversation",
+      "tool_policy_read_other_conversation": "List and read other conversations",
+      "tool_policy_send_conversation_message": "Send messages to other conversations"
     },
     "sftp": {
       "unlimited_placeholder": "0 = unlimited",

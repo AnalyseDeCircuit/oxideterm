@@ -756,7 +756,9 @@ fn checkpoint_retains_user_directions_and_complete_wire_rounds_across_compaction
     let mut result = progress_message("result", "tool", "saved");
     result.tool_call_id = Some("call".into());
     let mut history = vec![
-        progress_message("base", "system", "system rules"),
+        progress_message("base-system", "system", "system rules"),
+        progress_message("tool-policy", "system", "allowed tools"),
+        progress_message("current-terminal-context", "system", "current host"),
         progress_message("old", "user", "old task"),
         progress_message("old-result", "assistant", "old answer"),
         progress_message("task", "user", "fix deployment"),
@@ -771,21 +773,23 @@ fn checkpoint_retains_user_directions_and_complete_wire_rounds_across_compaction
             .map(|message| message.id.as_str())
             .collect::<Vec<_>>(),
         vec![
+            "base-system",
+            "tool-policy",
             "agent-checkpoint",
-            "base",
+            "current-terminal-context",
             "task",
             "live-round",
             "result",
             "steer"
         ]
     );
-    assert!(history[0].content.contains("port 9000"));
+    assert!(history[2].content.contains("port 9000"));
     assert_eq!(
-        crate::ai_provider_parts(&history[3], "responses:scope"),
+        crate::ai_provider_parts(&history[5], "responses:scope"),
         Some([native].as_slice())
     );
-    assert_eq!(history[4].tool_call_id.as_deref(), Some("call"));
-    assert_eq!(history[5].content, "Do not restart the database");
+    assert_eq!(history[6].tool_call_id.as_deref(), Some("call"));
+    assert_eq!(history[7].content, "Do not restart the database");
     let mut message = progress_message("response", "assistant", "partial answer");
     set_message_checkpoint(&mut message, &checkpoint);
     let restored: crate::AiChatMessage =

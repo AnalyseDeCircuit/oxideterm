@@ -168,6 +168,7 @@ impl AiWorkspaceEntity {
                 tool_policy,
                 tools,
                 tool_choice: oxideterm_ai::AiToolChoice::Auto,
+                compaction: oxideterm_ai::AiCompactionPolicy::default(),
             });
         }
 
@@ -261,6 +262,11 @@ impl AiWorkspaceEntity {
             tool_policy,
             tools,
             tool_choice: oxideterm_ai::AiToolChoice::Auto,
+            compaction: oxideterm_ai::AiCompactionPolicy {
+                auto_compact: settings.compaction.auto_compact,
+                threshold_percent: settings.compaction.normalized_threshold_percent(),
+                prune_old_tool_outputs: settings.compaction.prune_old_tool_outputs,
+            },
         })
     }
 
@@ -342,6 +348,11 @@ impl AiWorkspaceEntity {
             tool_policy: AiToolUsePolicy::default(),
             tools: Vec::new(),
             tool_choice: oxideterm_ai::AiToolChoice::Auto,
+            compaction: oxideterm_ai::AiCompactionPolicy {
+                auto_compact: settings.compaction.auto_compact,
+                threshold_percent: settings.compaction.normalized_threshold_percent(),
+                prune_old_tool_outputs: settings.compaction.prune_old_tool_outputs,
+            },
         })
     }
 }

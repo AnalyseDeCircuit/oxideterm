@@ -1611,7 +1611,18 @@
       "resource_unknown": "Resultado desconocido",
       "wait_until": "Hasta las {{time}}",
       "dependency_failed": "Falló un paso previo necesario; esta operación no se ejecutó.",
-      "provider_template_xai": "xAI (Grok)"
+      "provider_template_xai": "xAI (Grok)",
+      "compaction_title": "Compactación de contexto",
+      "compaction_hint": "Controla el recorte de salidas antiguas de herramientas y el resumen de conversaciones largas.",
+      "compaction_auto": "Compactar conversación automáticamente",
+      "compaction_auto_hint": "Resume automáticamente el historial anterior antes de alcanzar el límite de contexto.",
+      "compaction_threshold": "Umbral de compactación automática",
+      "compaction_threshold_hint": "Inicia la compactación cuando el uso alcanza este porcentaje de la ventana del modelo.",
+      "compaction_prune_tools": "Recortar salidas antiguas de herramientas",
+      "compaction_prune_tools_hint": "Reduce por lotes los resultados extensos antiguos conservando resúmenes y rondas recientes.",
+      "tool_policy_read_conversation_transcript": "Leer el historial compactado de la conversación actual",
+      "tool_policy_read_other_conversation": "Listar y leer otras conversaciones",
+      "tool_policy_send_conversation_message": "Enviar mensajes a otras conversaciones"
     },
     "sftp": {
       "unlimited_placeholder": "0 = sin límite",

@@ -3,8 +3,17 @@ use oxideterm_gpui_ai::state::compaction::{
 };
 
 impl WorkspaceApp {
-    pub(in crate::workspace) fn start_ai_compact_conversation(&mut self, cx: &mut Context<Self>) {
-        if let Some(request) = self.ai.state.read(cx).active_compaction_request(false) {
+    pub(in crate::workspace) fn start_ai_compact_conversation(
+        &mut self,
+        focus: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(request) = self
+            .ai
+            .state
+            .read(cx)
+            .active_compaction_request_with_focus(false, focus)
+        {
             let _ = self.request_ai_compaction(request, cx);
         }
     }
@@ -14,7 +23,12 @@ impl WorkspaceApp {
         conversation_id: &str,
         cx: &mut Context<Self>,
     ) {
-        if let Some(request) = self.ai.state.read(cx).auto_compaction_request(conversation_id) {
+        if let Some(request) = self
+            .ai
+            .state
+            .read(cx)
+            .auto_compaction_request(conversation_id)
+        {
             let _ = self.request_ai_compaction(request, cx);
         }
     }
@@ -27,7 +41,10 @@ impl WorkspaceApp {
         resume_after: Option<AiPendingChatStream>,
         cx: &mut Context<Self>,
     ) -> Result<(), Option<Box<AiPendingChatStream>>> {
-        self.request_ai_compaction(AiCompactionRequest::compact(conversation_id, silent, force, resume_after), cx)
+        self.request_ai_compaction(
+            AiCompactionRequest::compact(conversation_id, silent, force, resume_after),
+            cx,
+        )
     }
 
     pub(in crate::workspace) fn start_ai_summarize_conversation(&mut self, cx: &mut Context<Self>) {
@@ -59,10 +76,15 @@ impl WorkspaceApp {
         let effects = owner.clone();
         let meter = owner.clone();
         let bindings = AiCompactionBindings {
-            should_compact: Rc::new(move |conversation, cx| meter.upgrade().is_some_and(|entity| {
-                let app = entity.read(cx);
-                app.resolve_ai_stream_config(cx).is_ok_and(|config| app.ai_conversation_prompt(cx).should_auto_compact_history(conversation, config))
-            })),
+            should_compact: Rc::new(move |conversation, cx| {
+                meter.upgrade().is_some_and(|entity| {
+                    let app = entity.read(cx);
+                    app.resolve_ai_stream_config(cx).is_ok_and(|config| {
+                        app.ai_conversation_prompt(cx)
+                            .should_auto_compact_history(conversation, config)
+                    })
+                })
+            }),
             i18n: self.i18n.clone(),
             current_profile: Rc::new(move |compact, cx| {
                 Some(
@@ -85,6 +107,9 @@ impl WorkspaceApp {
         match effect {
             AiCompactionEffect::ShowError(message) => {
                 self.push_ai_settings_toast(message, TerminalNoticeVariant::Error, cx)
+            }
+            AiCompactionEffect::ShowNotice(message) => {
+                self.push_ai_settings_toast(message, TerminalNoticeVariant::Warning, cx)
             }
             AiCompactionEffect::Resume(pending) => {
                 if self.ai.state.read(cx).can_resume_compacted_turn(&pending) {

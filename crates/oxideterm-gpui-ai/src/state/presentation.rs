@@ -16,6 +16,8 @@ pub struct AiCompactionNotice {
     pub conversation_id: String,
     pub phase: AiCompactionNoticePhase,
     pub compacted_count: Option<usize>,
+    pub before_tokens: Option<usize>,
+    pub after_tokens: Option<usize>,
     pub timestamp_ms: i64,
 }
 

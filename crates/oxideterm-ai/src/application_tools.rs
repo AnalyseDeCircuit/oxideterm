@@ -10,9 +10,51 @@ const MAX_TASK_TITLE_CHARS: usize = 160;
 const MAX_TASK_ARGUMENT_NODES: usize = 4_096;
 const MAX_TASK_ARGUMENT_STRING_CHARS: usize = 65_536;
 const MAX_URL_CHARS: usize = 4_096;
+const MAX_CONVERSATION_MESSAGE_CHARS: usize = 16_384;
 
 pub(crate) fn extended_application_tool_definitions() -> Vec<AiToolDefinition> {
+    let transcript_schema = json!({
+        "type": "object",
+        "properties": {
+            "query": { "type": "string", "maxLength": 512 },
+            "include_archived": { "type": "boolean" },
+            "offset": { "type": "integer", "minimum": 0, "maximum": 100000 },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
+        },
+        "additionalProperties": false
+    });
+    let mut other_schema = transcript_schema.clone();
+    other_schema["properties"]["action"] = json!({ "type": "string", "enum": ["list", "read"] });
+    other_schema["properties"]["conversation_id"] =
+        json!({ "type": "string", "maxLength": MAX_IDENTIFIER_CHARS });
+    other_schema["required"] = json!(["action"]);
     vec![
+        tool(
+            "read_conversation_transcript",
+            "Read or search the current conversation, including compacted messages by default. Continue with nextOffset.",
+            transcript_schema,
+        ),
+        tool(
+            "read_other_conversation",
+            "List or search other conversations, or read a transcript by conversation_id.",
+            other_schema,
+        ),
+        tool(
+            "send_conversation_message",
+            "Send to an existing conversation_id or create a chat with create_title. Enqueue a turn (default) or leave a note.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "conversation_id": { "type": "string", "maxLength": MAX_IDENTIFIER_CHARS },
+                    "create_title": { "type": "string", "maxLength": MAX_TASK_TITLE_CHARS },
+                    "message": { "type": "string", "minLength": 1, "maxLength": MAX_CONVERSATION_MESSAGE_CHARS },
+                    "mode": { "type": "string", "enum": ["enqueue", "note"] }
+                },
+                "required": ["message"],
+                "oneOf": [{"required": ["conversation_id"]}, {"required": ["create_title"]}],
+                "additionalProperties": false
+            }),
+        ),
         tool(
             "create_background_task",
             "Create a one-shot or recurring monitor task (recurring tasks allow monitor-safe read tools with resource_ref only).",
@@ -441,9 +483,58 @@ pub(crate) fn validate_extended_application_tool_arguments(
             optional_bool(object, "include_expired")?;
         }
         "manage_memory_entry" => validate_manage_memory_entry(object)?,
+        "read_conversation_transcript" | "read_other_conversation" => {
+            if tool_name == "read_other_conversation" {
+                require_fields(
+                    object,
+                    &[
+                        "action",
+                        "conversation_id",
+                        "query",
+                        "include_archived",
+                        "offset",
+                        "limit",
+                    ],
+                    &["action"],
+                )?;
+                if required_enum(object, "action", &["list", "read"])? == "read" {
+                    required_string(object, "conversation_id", MAX_IDENTIFIER_CHARS)?;
+                } else if object.contains_key("conversation_id") {
+                    return Err(OrchestratorArgumentError::InvalidArguments);
+                }
+            } else {
+                require_fields(
+                    object,
+                    &["query", "include_archived", "offset", "limit"],
+                    &[],
+                )?;
+            }
+            optional_string_allow_empty(object, "query", 512)?;
+            optional_bool(object, "include_archived")?;
+            optional_integer(object, "offset", 0, 100_000)?;
+            optional_integer(object, "limit", 1, 50)?;
+        }
+        "send_conversation_message" => validate_send_conversation_message(object)?,
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+pub(crate) fn validate_send_conversation_message(
+    object: &Map<String, Value>,
+) -> Result<(), OrchestratorArgumentError> {
+    require_fields(
+        object,
+        &["conversation_id", "create_title", "message", "mode"],
+        &["message"],
+    )?;
+    if object.contains_key("conversation_id") == object.contains_key("create_title") {
+        return Err(OrchestratorArgumentError::InvalidArguments);
+    }
+    optional_string(object, "conversation_id", MAX_IDENTIFIER_CHARS)?;
+    optional_string(object, "create_title", MAX_TASK_TITLE_CHARS)?;
+    required_string(object, "message", MAX_CONVERSATION_MESSAGE_CHARS)?;
+    optional_enum(object, "mode", &["enqueue", "note"])
 }
 
 fn validate_configure_cloud_sync(

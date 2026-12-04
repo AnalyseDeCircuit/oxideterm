@@ -361,8 +361,15 @@ impl AiWorkspaceEntity {
         plan: AiCompactionPlan,
         summary: &str,
         anchor_id: &str,
+        before_tokens: Option<usize>,
         now_ms: i64,
-    ) -> Option<(serde_json::Value, Option<String>, Option<String>, usize)> {
+    ) -> Option<(
+        serde_json::Value,
+        Option<String>,
+        Option<String>,
+        usize,
+        usize,
+    )> {
         let through_message = plan.compact_messages.last()?.id.clone();
         let (source_branch, source) = self.history.compaction_sources.remove(conversation_id)?;
         if self
@@ -420,11 +427,25 @@ impl AiWorkspaceEntity {
             "conversationId": conversation_id,
             "endEntryId": summary_entry_id,
         });
-        let summary_ref = serde_json::json!({
+        let anchor_tokens = oxideterm_ai::stream_state::ai_estimated_tokens(summary);
+        let kept_tokens = plan
+            .keep_messages
+            .iter()
+            .chain(appended.iter())
+            .map(oxideterm_ai::stream_state::ai_message_estimated_tokens)
+            .sum::<usize>();
+        let after_tokens = anchor_tokens.saturating_add(kept_tokens);
+        let mut summary_ref = serde_json::json!({
             "kind": "compaction",
             "roundId": summary_round_id,
             "transcriptRef": summary_source_transcript_ref,
+            "afterTokens": after_tokens,
         });
+        if let Some(before) = before_tokens
+            && let Some(object) = summary_ref.as_object_mut()
+        {
+            object.insert("beforeTokens".to_string(), serde_json::json!(before));
+        }
         let anchor = AiChatMessage {
             id: anchor_id.to_string(),
             role: AiChatRole::System,
@@ -497,6 +518,7 @@ impl AiWorkspaceEntity {
             summary_round_id,
             compacted_until_entry_id,
             total_compacted,
+            after_tokens,
         ))
     }
 

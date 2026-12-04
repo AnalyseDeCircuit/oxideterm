@@ -1611,7 +1611,18 @@
       "resource_unknown": "结果未知",
       "wait_until": "等待至 {{time}}",
       "dependency_failed": "前置步骤失败，此操作未执行。",
-      "provider_template_xai": "xAI (Grok)"
+      "provider_template_xai": "xAI (Grok)",
+      "compaction_title": "上下文压缩",
+      "compaction_hint": "控制长对话中旧工具输出的渐进折叠与历史摘要压缩策略。",
+      "compaction_auto": "自动压缩对话",
+      "compaction_auto_hint": "接近模型上下文窗口上限前自动总结早期历史消息。",
+      "compaction_threshold": "自动压缩阈值",
+      "compaction_threshold_hint": "当提示词占用达到模型上下文窗口的该比例时触发自动压缩。",
+      "compaction_prune_tools": "折叠旧工具输出",
+      "compaction_prune_tools_hint": "批量裁剪早期大体积工具输出，同时保留摘要、证据与最新工具回合。",
+      "tool_policy_read_conversation_transcript": "读取当前对话被压缩前的历史原文",
+      "tool_policy_read_other_conversation": "检索并读取其他历史对话",
+      "tool_policy_send_conversation_message": "向其他对话发送消息"
     },
     "sftp": {
       "unlimited_placeholder": "0 = 不限速",

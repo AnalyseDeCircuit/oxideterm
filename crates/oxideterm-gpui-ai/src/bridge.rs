@@ -112,6 +112,20 @@ pub trait AiProviderHost {
         config: oxideterm_ai::AiChatStreamConfig,
         messages: Vec<oxideterm_ai::AiChatMessage>,
     ) -> HostFuture<Result<PreparedSummary, ProviderKeyError>>;
+    /// Runs chunked rolling compaction when supported by the host runtime.
+    fn prepare_compaction(
+        &self,
+        config: oxideterm_ai::AiChatStreamConfig,
+        source_messages: Vec<oxideterm_ai::AiChatMessage>,
+        _context_window: usize,
+        focus: Option<String>,
+    ) -> HostFuture<Result<PreparedSummary, ProviderKeyError>> {
+        let messages = oxideterm_ai::stream_state::ai_compaction_summary_messages_with_focus(
+            &source_messages,
+            focus.as_deref(),
+        );
+        self.prepare_summary(config, messages)
+    }
     fn inline(
         &self,
         config: oxideterm_ai::AiChatStreamConfig,

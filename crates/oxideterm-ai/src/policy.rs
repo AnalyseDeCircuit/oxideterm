@@ -100,6 +100,9 @@ pub const ORCHESTRATOR_TOOL_NAMES: &[&str] = &[
     "manage_credential",
     "list_memory_entries",
     "manage_memory_entry",
+    "read_conversation_transcript",
+    "read_other_conversation",
+    "send_conversation_message",
 ];
 
 pub fn resolve_ai_policy_decision(
@@ -132,6 +135,43 @@ pub fn resolve_ai_policy_decision(
             risk,
             "tool_disabled",
             "ai.tool_use.policy_reason_tool_disabled",
+            matched_policy_key,
+            safety_mode,
+            profile_id,
+        );
+    }
+
+    if tool_name == "read_other_conversation" {
+        // A read can cross the chat's privacy boundary without mutating either chat.
+        let (decision, code, key) = if safety_mode == AiPolicySafetyMode::Bypass {
+            (
+                AiPolicyDecisionKind::Allow,
+                "bypass_allowed",
+                "ai.tool_use.policy_reason_bypass",
+            )
+        } else if tool_use
+            .auto_approve_tools
+            .get(&matched_policy_key)
+            .copied()
+            == Some(true)
+        {
+            (
+                AiPolicyDecisionKind::Allow,
+                "auto_approved",
+                "ai.tool_use.policy_reason_auto_approved",
+            )
+        } else {
+            (
+                AiPolicyDecisionKind::RequireApproval,
+                "policy_requires_approval",
+                "ai.tool_use.policy_reason_requires_approval",
+            )
+        };
+        return policy_decision(
+            decision,
+            risk,
+            code,
+            key,
             matched_policy_key,
             safety_mode,
             profile_id,
@@ -257,7 +297,8 @@ pub fn orchestrator_risk_for_tool(name: &str, args: Option<&Value>) -> AiActionR
         "send_terminal_input" | "manage_serial_session" | "manage_telnet_session" => {
             AiActionRisk::Interactive
         }
-        "write_resource" | "transfer_resource" => AiActionRisk::Write,
+        "read_conversation_transcript" | "read_other_conversation" => AiActionRisk::Read,
+        "write_resource" | "transfer_resource" | "send_conversation_message" => AiActionRisk::Write,
         "connect_target"
         | "open_app_surface"
         | "open_transport_profile"

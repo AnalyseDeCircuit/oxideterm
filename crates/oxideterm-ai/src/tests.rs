@@ -31,6 +31,7 @@ fn test_stream_config(provider_type: &str) -> AiChatStreamConfig {
         memory_context: None,
         memory_entry_ids: Vec::new(),
         prompt_cache_key: None,
+        compaction: crate::AiCompactionPolicy::default(),
         input_usage: Default::default(),
         tool_policy: AiToolUsePolicy::default(),
         tools: Vec::new(),
@@ -545,6 +546,17 @@ fn orchestrator_v2_authority_inventory_covers_every_tool() {
             serde_json::json!({"authority":"global_search_configuration", "fields":[]}),
         );
     }
+    for (name, fields) in [
+        ("read_conversation_transcript", &[][..]),
+        ("read_other_conversation", &["conversation_id"][..]),
+        (
+            "send_conversation_message",
+            &["conversation_id", "create_title"][..],
+        ),
+    ] {
+        inventory[name] =
+            serde_json::json!({ "authority": "conversation_owner", "fields": fields });
+    }
     inventory
         .as_object_mut()
         .expect("the contract inventory is an object")
@@ -872,6 +884,282 @@ fn parses_provider_context_windows() {
             ("model-b".to_string(), 8192)
         ])
     );
+}
+
+#[test]
+fn conversation_tools_respect_chat_privacy_and_read_only_mode() {
+    use AiPolicyDecisionKind::{Allow, Deny, RequireApproval};
+    use AiPolicySafetyMode::{Auto, Bypass, Default, ReadOnly};
+
+    for (mode, approved, decisions) in [
+        (Default, None, [Allow, RequireApproval, RequireApproval]),
+        (Auto, Some(false), [Allow, RequireApproval, RequireApproval]),
+        (ReadOnly, None, [Allow, RequireApproval, Deny]),
+        (Bypass, None, [Allow, Allow, Allow]),
+        (Default, Some(true), [Allow, Allow, RequireApproval]),
+        (ReadOnly, Some(true), [Allow, Allow, Deny]),
+    ] {
+        let mut policy = AiToolUsePolicy::default();
+        if let Some(approved) = approved {
+            policy.auto_approve_tools = HashMap::from([
+                ("read_other_conversation".into(), approved),
+                ("send_conversation_message".into(), approved),
+            ]);
+        }
+        for ((tool, risk), expected) in [
+            ("read_conversation_transcript", AiActionRisk::Read),
+            ("read_other_conversation", AiActionRisk::Read),
+            ("send_conversation_message", AiActionRisk::Write),
+        ]
+        .into_iter()
+        .zip(decisions)
+        {
+            let actual = resolve_ai_policy_decision(tool, None, &policy, mode, None);
+            assert_eq!(
+                (actual.risk, actual.decision),
+                (risk, expected),
+                "{tool} {mode:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn conversation_arguments_bind_the_destination_to_the_requested_action() {
+    use serde_json::json;
+
+    for (name, args) in [
+        (
+            "read_conversation_transcript",
+            json!({"conversation_id": "other"}),
+        ),
+        (
+            "read_other_conversation",
+            json!({"action": "list", "conversation_id": "other"}),
+        ),
+        (
+            "read_other_conversation",
+            json!({"action": "read", "conversation_id": " "}),
+        ),
+        ("read_conversation_transcript", json!({"limit": 51})),
+        ("send_conversation_message", json!({"message": "hello"})),
+        (
+            "send_conversation_message",
+            json!({"conversation_id": "other", "create_title": "new", "message": "hello"}),
+        ),
+        (
+            "send_conversation_message",
+            json!({"conversation_id": "other", "message": "  "}),
+        ),
+        (
+            "send_conversation_message",
+            json!({"conversation_id": "other", "message": "hello", "mode": "run"}),
+        ),
+    ] {
+        assert_eq!(
+            canonicalize_orchestrator_tool_arguments(name, args),
+            Err(OrchestratorArgumentError::InvalidArguments),
+            "{name}"
+        );
+    }
+    let read = json!({"action": "read", "conversation_id": "other", "include_archived": true});
+    assert_eq!(
+        canonicalize_orchestrator_tool_arguments("read_other_conversation", read.clone()),
+        Ok(read)
+    );
+}
+
+#[test]
+fn transcript_pages_search_nested_originals_before_their_summaries() {
+    use serde_json::json;
+    use tool_resources::ai_format_conversation_transcript_page;
+
+    let compact = |summary: &str, originals: Vec<AiChatMessage>| {
+        let mut marker = chat_message("anchor", AiChatRole::System, summary);
+        marker.metadata = Some(
+            serde_json::from_value(json!({
+                "type": "compaction-anchor", "originalMessages": originals
+            }))
+            .unwrap(),
+        );
+        marker
+    };
+    let user = chat_message("old", AiChatRole::User, "Find PORT");
+    let mut reply = chat_message("reply", AiChatRole::Assistant, "");
+    reply.tool_calls.push(json!({
+        "name": "inspect", "arguments": "hidden-argument",
+        "result": { "summary": "Port busy", "error": {"message": "password=fake-password"}, "output": "hidden-output" }
+    }));
+    let history = [
+        compact(
+            "Outer summary",
+            vec![compact("Inner summary", vec![user]), reply],
+        ),
+        chat_message("boilerplate", AiChatRole::System, " "),
+        chat_message("now", AiChatRole::User, "Retry port"),
+    ];
+    let page = |query, archives, offset, limit| {
+        ai_format_conversation_transcript_page("a", "A", &history, query, archives, offset, limit)
+    };
+    let all = page(None, true, 0, 50);
+    assert_eq!(
+        all["messages"],
+        json!([
+            {"role":"user", "content":"Find PORT", "archived":true},
+            {"role":"summary", "content":"Inner summary", "archived":true},
+            {"role":"assistant", "content":"inspect\nPort busy\npassword=[REDACTED]", "archived":true},
+            {"role":"summary", "content":"Outer summary", "archived":false},
+            {"role":"user", "content":"Retry port", "archived":false}
+        ])
+    );
+    assert_eq!(
+        page(None, false, 0, 50)["messages"],
+        json!([all["messages"][3], all["messages"][4]])
+    );
+    let hit = page(Some("pOrT"), true, 1, 1);
+    assert_eq!(hit["messages"], json!([all["messages"][2]]));
+    assert_eq!(hit["totalMatches"], 3);
+    assert_eq!(hit["nextOffset"], 2);
+    assert_eq!(hit["truncated"], true);
+}
+
+#[test]
+fn transcript_budget_counts_json_escapes_and_resumes_at_the_first_omitted_message() {
+    use tool_resources::{AI_CONVERSATION_READ_MAX_CHARS, ai_format_conversation_transcript_page};
+
+    let history: Vec<_> = (0..6)
+        .map(|i| {
+            chat_message(
+                "entry",
+                AiChatRole::User,
+                &format!("{i}{}", "\"".repeat(2000)),
+            )
+        })
+        .collect();
+    let page =
+        |offset| ai_format_conversation_transcript_page("a", "A", &history, None, true, offset, 50);
+    let first = page(0);
+    assert!(first.to_string().chars().count() <= AI_CONVERSATION_READ_MAX_CHARS);
+    assert_eq!(first["returned"], 3);
+    assert_eq!(first["nextOffset"], 3);
+    assert_eq!(first["hasMore"], true);
+    let next = page(first["nextOffset"].as_u64().unwrap() as usize);
+    assert_eq!(
+        next["messages"][0]["content"],
+        format!("3{}", "\"".repeat(1499))
+    );
+    assert_eq!(next["nextOffset"], Value::Null);
+}
+
+#[test]
+fn other_chat_lookup_excludes_current_and_archived_chats_and_returns_matching_evidence() {
+    use serde_json::json;
+    use tool_resources::ai_list_other_conversations_from_store;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConversationStore::open(dir.path().join("chats.redb")).unwrap();
+    let mut state = AiChatState::default();
+    let mut changes = Vec::new();
+    for (id, title, text, archived) in [
+        ("current", "Port", "", false),
+        ("old", "Port", "", true),
+        ("topic", "Port settings", "", false),
+        (
+            "log",
+            "Diagnostics",
+            "Check PORT password=fake-password",
+            false,
+        ),
+        ("other", "Unrelated", "All clear", false),
+    ] {
+        state.create_conversation(id.into(), Some(title.into()), 1, None);
+        let mut chat = state.conversations.remove(0);
+        chat.archived = archived;
+        changes.push(HistoryMutation::Create {
+            conversation: chat,
+            revision: 1,
+        });
+        if !text.is_empty() {
+            changes.push(HistoryMutation::PutMessage {
+                conversation_id: id.into(),
+                branch_id: "main".into(),
+                message: chat_message("user", AiChatRole::User, text),
+                revision: 2,
+            });
+        }
+    }
+    store.apply(changes).unwrap();
+    let page = ai_list_other_conversations_from_store(&store, "current", &json!({"query":"port"}))
+        .unwrap();
+    let evidence: HashMap<_, _> = page["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["conversationId"].as_str().unwrap(),
+                row["snippet"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        evidence,
+        HashMap::from([
+            ("topic", None),
+            ("log", Some("Check PORT password=[REDACTED]"))
+        ])
+    );
+}
+
+#[test]
+fn cross_conversation_send_rejects_self_and_depth_resets_at_the_next_user_turn() {
+    use serde_json::json;
+    use tool_resources::*;
+
+    let mut args = json!({ "conversation_id": " source ", "message": " password=fake-password " });
+    assert_eq!(
+        ai_parse_send_conversation_message_args("source", &args)
+            .err()
+            .as_deref(),
+        Some("Cannot send a message to the current conversation.")
+    );
+    args["conversation_id"] = json!("dest");
+    let send = ai_parse_send_conversation_message_args("source", &args).unwrap();
+    assert_eq!(send.target_conversation_id.as_deref(), Some("dest"));
+    assert_eq!(send.message, "password=[REDACTED]");
+    assert!(send.enqueue);
+    let mut inbound = chat_message("in", AiChatRole::User, &send.message);
+    inbound.turn = Some(json!({"rounds": []}));
+    set_message_cross_conversation_meta(
+        &mut inbound,
+        &AiCrossConversationMeta {
+            source_conversation_id: "source".into(),
+            source_title: "Source".into(),
+            depth: 1,
+            mode: "enqueue".into(),
+        },
+    );
+    assert_eq!(
+        inbound.turn,
+        Some(json!({
+            "rounds": [],
+            "crossConversation": {
+                "sourceConversationId": "source", "sourceTitle": "Source", "depth": 1, "mode": "enqueue"
+            }
+        }))
+    );
+    let mut history = vec![
+        inbound,
+        chat_message("reply", AiChatRole::Assistant, "Received"),
+    ];
+    assert!(conversation_turn_cross_depth(&history) >= AI_CROSS_CONVERSATION_MAX_DEPTH);
+    history.push(chat_message("local", AiChatRole::User, "New request"));
+    assert_eq!(conversation_turn_cross_depth(&history), 0);
+
+    let note = json!({"create_title": " Notes ", "message": "save this", "mode": "note"});
+    let send = ai_parse_send_conversation_message_args("source", &note).unwrap();
+    assert_eq!(send.create_title.as_deref(), Some("Notes"));
+    assert!(!send.enqueue);
 }
 
 #[test]

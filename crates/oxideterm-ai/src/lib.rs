@@ -240,9 +240,9 @@ pub use tool_result_protocol::{
 };
 pub use types::{
     AiApiProtocol, AiChatMessage, AiChatMessageMetadata, AiChatRole, AiChatState,
-    AiChatStreamConfig, AiConversation, AiFollowUpSuggestion, AiHistoryRange, AiMessageBranches,
-    AiProviderTemplate, AiProviderView, AiStreamEvent, AiToolCall, AiToolChoice, AiToolDefinition,
-    ModelSelectorProviderGroup, ModelSelectorProviderProbe, ProviderModelRefresh,
+    AiChatStreamConfig, AiCompactionPolicy, AiConversation, AiFollowUpSuggestion, AiHistoryRange,
+    AiMessageBranches, AiProviderTemplate, AiProviderView, AiStreamEvent, AiToolCall, AiToolChoice,
+    AiToolDefinition, ModelSelectorProviderGroup, ModelSelectorProviderProbe, ProviderModelRefresh,
     SharedAiProviderKey, stream_error_http_status, stream_error_label,
 };
 

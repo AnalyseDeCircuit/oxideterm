@@ -230,6 +230,18 @@ impl AiAssistantSidebarView {
                 .i18n
                 .t("ai.context.compacted_messages")
                 .replace("{{count}}", &original_count.to_string());
+            let token_delta = message.summary_ref.as_ref().and_then(|summary_ref| {
+                let before = summary_ref
+                    .get("beforeTokens")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|v| usize::try_from(v).ok())?;
+                let after = summary_ref
+                    .get("afterTokens")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|v| usize::try_from(v).ok())?;
+                (before > after)
+                    .then(|| format!("{} → {}", ai_format_tokens(before), ai_format_tokens(after)))
+            });
             let conversation = self
                 .state
                 .read(cx)
@@ -241,6 +253,7 @@ impl AiAssistantSidebarView {
                 .metadata
                 .as_ref()
                 .and_then(|metadata| metadata.original_ref.clone());
+            let has_range = range.is_some();
             let expanded = self
                 .state
                 .read(cx)
@@ -258,7 +271,8 @@ impl AiAssistantSidebarView {
                         .overflow_hidden()
                         .rounded(px(self.tokens.radii.md))
                         .border_1()
-                        .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
+                        .border_color(rgba((self.tokens.ui.accent << 8) | 0x44))
+                        .bg(rgb(self.tokens.ui.bg_sunken))
                         .child(
                             div()
                                 .id(SharedString::from(format!(
@@ -284,53 +298,67 @@ impl AiAssistantSidebarView {
                                 .gap(px(self.tokens.spacing.two))
                                 .px(px(self.tokens.spacing.three))
                                 .py(px(self.tokens.spacing.two))
-                                .hover(|style| {
-                                    style.bg(rgba((self.tokens.ui.bg_hover << 8) | 0x4d))
-                                })
+                                .bg(rgba((self.tokens.ui.accent << 8) | 0x12))
+                                .border_b_1()
+                                .border_color(rgba((self.tokens.ui.border << 8) | 0x4d))
+                                .hover(|style| style.bg(rgba((self.tokens.ui.accent << 8) | 0x1f)))
                                 .child(Self::render_lucide_icon(
                                     LucideIcon::Archive,
-                                    14.0,
-                                    rgba((self.tokens.ui.text_muted << 8) | 0x80),
+                                    13.0,
+                                    rgb(self.tokens.ui.accent),
                                 ))
                                 .child(
                                     div()
                                         .flex_1()
+                                        .min_w_0()
                                         .text_size(px(11.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(rgba((self.tokens.ui.text_muted << 8) | 0x99))
-                                        .child(self.render_display_text_with_role_and_alpha(
+                                        .text_color(rgb(self.tokens.ui.text))
+                                        .child(self.render_display_text_with_role(
                                             SelectableTextRole::NonSelectable,
                                             "ai-condensed-context-label",
                                             label.clone(),
                                             label,
-                                            self.tokens.ui.text_muted,
-                                            0x99 as f32 / 255.0,
+                                            self.tokens.ui.text,
                                             cx,
                                         )),
                                 )
-                                .child(Self::render_lucide_icon(
-                                    if expanded {
-                                        LucideIcon::ChevronDown
-                                    } else {
-                                        LucideIcon::ChevronRight
-                                    },
-                                    12.0,
-                                    rgba((self.tokens.ui.text_muted << 8) | 0x66),
-                                )),
+                                .when_some(token_delta, |row, delta| {
+                                    row.child(
+                                        div()
+                                            .flex_none()
+                                            .px(px(6.0))
+                                            .py(px(1.0))
+                                            .rounded(px(self.tokens.radii.sm))
+                                            .bg(rgba((self.tokens.ui.success << 8) | 0x1a))
+                                            .font_family(SharedString::from(
+                                                self.tokens.metrics.font_family,
+                                            ))
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(self.tokens.ui.success))
+                                            .child(delta),
+                                    )
+                                })
+                                .when(has_range, |row| {
+                                    row.child(Self::render_lucide_icon(
+                                        if expanded {
+                                            LucideIcon::ChevronDown
+                                        } else {
+                                            LucideIcon::ChevronRight
+                                        },
+                                        12.0,
+                                        rgb(self.tokens.ui.text_muted),
+                                    ))
+                                }),
                         )
                         .child(
                             div()
                                 .px(px(self.tokens.spacing.three))
-                                .pb(px(self.tokens.spacing.two))
+                                .py(px(self.tokens.spacing.two))
                                 .text_size(px(12.0))
                                 .line_height(px(19.0))
-                                .text_color(rgba((self.tokens.ui.text_muted << 8) | 0xb3))
-                                .child(self.render_selectable_text(
-                                    selectable_text_id("ai-compaction-anchor", &message.id),
-                                    message.content.clone(),
-                                    self.tokens.ui.text_muted,
-                                    cx,
-                                )),
+                                .text_color(rgb(self.tokens.ui.text))
+                                .child(self.render_ai_message_content(message, viewport, cx)),
                         ),
                 )
                 .children(self.render_ai_archive_page(&conversation, &message.id, cx))
@@ -373,6 +401,40 @@ impl AiAssistantSidebarView {
             header = header.child(ai_message_model_label(&self.tokens, model_label));
         }
         if user {
+            if let Some(meta) =
+                oxideterm_ai::tool_resources::message_cross_conversation_meta(message)
+            {
+                let mut source_text = self
+                    .i18n
+                    .t("ai.message.from_conversation")
+                    .replace("{{title}}", &meta.source_title);
+                if meta.mode == "note" {
+                    source_text.push_str(&format!(
+                        " · {}",
+                        self.i18n.t("ai.message.cross_conversation_note")
+                    ));
+                }
+                header = header.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded(px(self.tokens.radii.sm))
+                        .border_1()
+                        .border_color(rgba((self.tokens.ui.accent << 8) | 0x33))
+                        .bg(rgba((self.tokens.ui.accent << 8) | 0x12))
+                        .text_size(px(10.0))
+                        .text_color(rgb(self.tokens.ui.accent))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::MessageSquare,
+                            10.0,
+                            rgb(self.tokens.ui.accent),
+                        ))
+                        .child(source_text),
+                );
+            }
             header = header.child(ai_message_time(
                 &self.tokens,
                 time_label(
@@ -546,6 +608,77 @@ impl AiAssistantSidebarView {
             // Structured turns may render several tool segments. Keep the
             // round-level transition at the message footer so it appears once.
             body = body.child(self.render_ai_tool_summary_indicator(message, cx));
+        }
+        if !user
+            && let Some(checkpoint) = oxideterm_ai::agent::message_checkpoint(message)
+            && (checkpoint.compaction_count > 0 || checkpoint.pruned_tool_outputs > 0)
+        {
+            let mut pills = div()
+                .mt(px(self.tokens.spacing.one))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(self.tokens.spacing.one));
+            if checkpoint.compaction_count > 0 {
+                let mut text = self.i18n.t("ai.context.in_turn_compacted");
+                if let (Some(before), Some(after)) = (
+                    checkpoint.last_compacted_before_tokens,
+                    checkpoint.last_compacted_after_tokens,
+                ) {
+                    text.push_str(&format!(
+                        " ({} → {})",
+                        ai_format_tokens(before),
+                        ai_format_tokens(after)
+                    ));
+                }
+                pills = pills.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(self.tokens.radii.sm))
+                        .border_1()
+                        .border_color(rgba((self.tokens.ui.accent << 8) | 0x33))
+                        .bg(rgba((self.tokens.ui.accent << 8) | 0x12))
+                        .text_size(px(10.0))
+                        .text_color(rgb(self.tokens.ui.accent))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::Archive,
+                            10.0,
+                            rgb(self.tokens.ui.accent),
+                        ))
+                        .child(text),
+                );
+            }
+            if checkpoint.pruned_tool_outputs > 0 {
+                let text = self
+                    .i18n
+                    .t("ai.context.pruned_tool_outputs")
+                    .replace("{{count}}", &checkpoint.pruned_tool_outputs.to_string());
+                pills = pills.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(self.tokens.radii.sm))
+                        .border_1()
+                        .border_color(rgba((self.tokens.ui.border << 8) | 0x4d))
+                        .bg(rgb(self.tokens.ui.bg_sunken))
+                        .text_size(px(10.0))
+                        .text_color(rgb(self.tokens.ui.text_muted))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::Scissors,
+                            10.0,
+                            rgb(self.tokens.ui.text_muted),
+                        ))
+                        .child(text),
+                );
+            }
+            body = body.child(pills);
         }
         if !read_only {
             if let Some(group) = self.render_ai_agent_group(&message.id, cx) {
@@ -912,7 +1045,9 @@ impl AiAssistantSidebarView {
                 // A fenced block's closing newline is Markdown syntax, not an Enter keystroke.
                 if command.ends_with('\n') {
                     command.pop();
-                    if command.ends_with('\r') { command.pop(); }
+                    if command.ends_with('\r') {
+                        command.pop();
+                    }
                 }
                 let workspace = workspace.clone();
                 // Markdown action callbacks are plain event callbacks, not

@@ -56,7 +56,7 @@ impl AiAssistantSidebarView {
     }
 
     pub fn render_ai_compaction_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (active_id, running, compacted_count) = {
+        let (active_id, running, compacted_count, before_tokens, after_tokens) = {
             let ai = self.state.read(cx);
             let active_id = ai.conversation_state().active_conversation_id.as_ref()?;
             let notice = ai.compaction_notice()?;
@@ -67,55 +67,129 @@ impl AiAssistantSidebarView {
                 active_id.clone(),
                 notice.phase == AiCompactionNoticePhase::Running,
                 notice.compacted_count,
+                notice.before_tokens,
+                notice.after_tokens,
             )
         };
         let label = if running {
             self.i18n.t("ai.context.compaction_running")
         } else {
-            self.i18n.t("ai.context.compaction_done").replace(
+            let base = self.i18n.t("ai.context.compaction_done").replace(
                 "{{count}}",
                 &compacted_count.unwrap_or_default().to_string(),
-            )
+            );
+            match (before_tokens, after_tokens) {
+                (Some(before), Some(after)) if before > after => {
+                    format!(
+                        "{base} ({} → {})",
+                        ai_format_tokens(before),
+                        ai_format_tokens(after)
+                    )
+                }
+                _ => base,
+            }
         };
+        let accent = if running {
+            self.tokens.ui.accent
+        } else {
+            self.tokens.ui.success
+        };
+        let dismiss_id = active_id.clone();
+        let jump_list_state = self.state.read(cx).chat_ui().message_list_state.clone();
+        let view_summary_label = self.i18n.t("ai.context.view_compaction_summary");
+        let hover_bg = rgba((accent << 8) | 0x26);
         Some(
             div()
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(8.0))
-                .px(px(12.0))
-                .py(px(8.0))
+                .gap(px(self.tokens.spacing.two))
+                .px(px(self.tokens.spacing.three))
+                .py(px(self.tokens.spacing.two))
                 .border_b_1()
-                .border_color(if running {
-                    rgba((self.tokens.ui.accent << 8) | 0x33)
+                .border_color(rgba((accent << 8) | 0x40))
+                .bg(rgba((accent << 8) | 0x14))
+                .child(if running {
+                    self.render_loading_icon("ai-compaction-running", 13.0, rgb(accent))
                 } else {
-                    rgba((self.tokens.ui.border << 8) | 0x33)
+                    Self::render_lucide_icon(LucideIcon::CheckCircle, 13.0, rgb(accent))
                 })
-                .bg(if running {
-                    rgba((self.tokens.ui.accent << 8) | 0x1a)
-                } else {
-                    rgba((self.tokens.ui.border << 8) | 0x1a)
-                })
-                .child(Self::render_lucide_icon(
-                    LucideIcon::Archive,
-                    14.0,
-                    rgb(self.tokens.ui.text_muted),
-                ))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .text_size(px(11.0))
-                        .text_color(rgb(self.tokens.ui.text_muted))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(self.tokens.ui.text))
                         .child(self.render_display_text_with_role(
                             SelectableTextRole::PlainDocument,
                             "ai-compaction-notice",
                             &active_id,
                             label,
-                            self.tokens.ui.text_muted,
+                            self.tokens.ui.text,
                             cx,
                         )),
                 )
+                .when(!running, |banner| {
+                    banner
+                        .child(
+                            div()
+                                .id("ai-compaction-notice-jump")
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(self.tokens.radii.sm))
+                                .text_size(px(10.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(rgb(accent))
+                                .cursor_pointer()
+                                .hover(move |btn| btn.bg(hover_bg))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |_this, _event, _window, cx| {
+                                        jump_list_state.scroll_to(gpui::ListOffset {
+                                            item_ix: 0,
+                                            offset_in_item: px(0.0),
+                                        });
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(Self::render_lucide_icon(
+                                    LucideIcon::ArrowUp,
+                                    10.0,
+                                    rgb(accent),
+                                ))
+                                .child(view_summary_label),
+                        )
+                        .child(
+                            div()
+                                .id("ai-compaction-notice-dismiss")
+                                .flex_none()
+                                .p(px(2.0))
+                                .rounded(px(self.tokens.radii.sm))
+                                .cursor_pointer()
+                                .hover(|btn| btn.bg(rgba((self.tokens.ui.border << 8) | 0x33)))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _event, _window, cx| {
+                                        this.state.update(cx, |ai, cx| {
+                                            ai.clear_compaction_notice_for(&dismiss_id, cx);
+                                        });
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(Self::render_lucide_icon(
+                                    LucideIcon::X,
+                                    12.0,
+                                    rgb(self.tokens.ui.text_muted),
+                                )),
+                        )
+                })
                 .into_any_element(),
         )
     }

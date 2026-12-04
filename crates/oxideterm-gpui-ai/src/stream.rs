@@ -26,6 +26,7 @@ pub struct AiCompactionDelivery {
     pub conversation_id: String,
     pub base_ids: Vec<String>,
     pub plan: Option<AiCompactionPlan>,
+    pub before_tokens: Option<usize>,
     pub summary: String,
     pub failed: bool,
     pub resume_after: Option<AiPendingChatStream>,

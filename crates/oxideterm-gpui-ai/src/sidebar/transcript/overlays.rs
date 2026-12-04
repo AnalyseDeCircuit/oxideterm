@@ -1184,6 +1184,114 @@ impl AiAssistantSidebarView {
                             }),
                     )
             })
+            .when_some(
+                {
+                    let ai = self.state.read(cx);
+                    ai.conversation_state()
+                        .active_conversation()
+                        .and_then(|conversation| {
+                            conversation.messages.iter().find_map(|message| {
+                                let metadata = message.metadata.as_ref()?;
+                                (metadata.kind == "compaction-anchor").then(|| {
+                                    let count = metadata.original_count.unwrap_or(0);
+                                    let delta = message.summary_ref.as_ref().and_then(|r| {
+                                        let before = r
+                                            .get("beforeTokens")
+                                            .and_then(serde_json::Value::as_u64)
+                                            .and_then(|v| usize::try_from(v).ok())?;
+                                        let after = r
+                                            .get("afterTokens")
+                                            .and_then(serde_json::Value::as_u64)
+                                            .and_then(|v| usize::try_from(v).ok())?;
+                                        (before > after).then(|| {
+                                            format!(
+                                                "{} → {}",
+                                                ai_format_tokens(before),
+                                                ai_format_tokens(after)
+                                            )
+                                        })
+                                    });
+                                    (count, delta)
+                                })
+                            })
+                        })
+                },
+                |popover, (compacted_count, delta)| {
+                    let jump_list_state = self.state.read(cx).chat_ui().message_list_state.clone();
+                    let status_text = self
+                        .i18n
+                        .t("ai.context.compacted_messages")
+                        .replace("{{count}}", &compacted_count.to_string());
+                    popover
+                        .child(
+                            div()
+                                .border_t_1()
+                                .border_color(rgba((self.tokens.ui.border << 8) | 0x1a)),
+                        )
+                        .child(
+                            div()
+                                .px(px(12.0))
+                                .py(px(8.0))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(Self::render_lucide_icon(
+                                            LucideIcon::Archive,
+                                            11.0,
+                                            rgb(self.tokens.ui.accent),
+                                        ))
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_size(px(11.0))
+                                                .text_color(rgb(self.tokens.ui.text_muted))
+                                                .child(match delta {
+                                                    Some(delta) => {
+                                                        format!("{status_text} · {delta}")
+                                                    }
+                                                    None => status_text,
+                                                }),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("ai-context-popover-jump-summary")
+                                        .flex_none()
+                                        .text_size(px(10.0))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(self.tokens.ui.accent))
+                                        .cursor_pointer()
+                                        .hover(|el| el.underline())
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _event, _window, cx| {
+                                                this.state.update(cx, |ai, _cx| {
+                                                    ai.set_chat_popover_open(
+                                                        AiChatPopover::Context,
+                                                        false,
+                                                    );
+                                                });
+                                                jump_list_state.scroll_to(gpui::ListOffset {
+                                                    item_ix: 0,
+                                                    offset_in_item: px(0.0),
+                                                });
+                                                cx.stop_propagation();
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(self.i18n.t("ai.context.view_compaction_summary")),
+                                ),
+                        )
+                },
+            )
             .when(
                 self.state
                     .read(cx)
@@ -1191,6 +1299,18 @@ impl AiAssistantSidebarView {
                     .active_conversation()
                     .is_some_and(|conversation| conversation.messages.len() >= 4),
                 |popover| {
+                    let compacting = {
+                        let ai = self.state.read(cx);
+                        ai.conversation_state()
+                            .active_conversation_id
+                            .as_deref()
+                            .is_some_and(|id| ai.compaction_in_progress(id))
+                    };
+                    let button_label = self.i18n.t(if compacting {
+                        "ai.context.compaction_running"
+                    } else {
+                        "ai.context.compress_dialog"
+                    });
                     popover
                         .child(
                             div()
@@ -1210,48 +1330,61 @@ impl AiAssistantSidebarView {
                                         .items_center()
                                         .justify_center()
                                         .gap(px(6.0))
-                                        .rounded_none()
+                                        .rounded(px(self.tokens.radii.sm))
                                         .px(px(12.0))
                                         .py(px(6.0))
                                         .text_size(px(11.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(rgb(self.tokens.ui.text))
-                                        .cursor_pointer()
-                                        .hover(|style| {
-                                            style.bg(rgba((self.tokens.ui.border << 8) | 0x33))
+                                        .opacity(if compacting { 0.55 } else { 1.0 })
+                                        .when(!compacting, |btn| {
+                                            btn.cursor_pointer()
+                                                .hover(|style| {
+                                                    style.bg(rgba(
+                                                        (self.tokens.ui.border << 8) | 0x33,
+                                                    ))
+                                                })
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(|this, _event, _window, cx| {
+                                                        this.state.update(cx, |ai, _cx| {
+                                                            ai.set_chat_popover_open(
+                                                                AiChatPopover::Context,
+                                                                false,
+                                                            );
+                                                        });
+                                                        (this.bindings.request)(
+                                                            AiTranscriptRequest::Compact,
+                                                            None,
+                                                            cx,
+                                                        );
+                                                        cx.stop_propagation();
+                                                        cx.notify();
+                                                    }),
+                                                )
                                         })
-                                        .child(Self::render_lucide_icon(
-                                            LucideIcon::Archive,
-                                            12.0,
-                                            rgb(self.tokens.ui.text),
-                                        ))
+                                        .child(if compacting {
+                                            self.render_loading_icon(
+                                                "ai-context-popover-compacting",
+                                                12.0,
+                                                rgb(self.tokens.ui.text),
+                                            )
+                                        } else {
+                                            Self::render_lucide_icon(
+                                                LucideIcon::Archive,
+                                                12.0,
+                                                rgb(self.tokens.ui.text),
+                                            )
+                                        })
                                         // Popover command label mirrors Tauri select-none button text.
                                         .child(self.render_display_text_with_role(
                                             SelectableTextRole::NonSelectable,
                                             "ai-context-popover-action",
                                             "compress",
-                                            self.i18n.t("ai.context.compress_dialog"),
+                                            button_label,
                                             self.tokens.ui.text,
                                             cx,
-                                        ))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _event, _window, cx| {
-                                                this.state.update(cx, |ai, _cx| {
-                                                    ai.set_chat_popover_open(
-                                                        AiChatPopover::Context,
-                                                        false,
-                                                    );
-                                                });
-                                                (this.bindings.request)(
-                                                    AiTranscriptRequest::Compact,
-                                                    None,
-                                                    cx,
-                                                );
-                                                cx.stop_propagation();
-                                                cx.notify();
-                                            }),
-                                        ),
+                                        )),
                                 ),
                         )
                 },
@@ -1363,9 +1496,7 @@ impl AiAssistantSidebarView {
                     ))
                     .into_any_element(),
                 description: None,
-                cancel_label: div()
-                    .child(self.i18n.t("common.cancel"))
-                    .into_any_element(),
+                cancel_label: div().child(self.i18n.t("common.cancel")).into_any_element(),
                 confirm_label: div()
                     .child(self.i18n.t("ai.context.summarize"))
                     .into_any_element(),

@@ -11,6 +11,7 @@ use oxideterm_gpui_ui::{
     button::{ButtonOptions, ButtonSize, ButtonVariant, ToolbarButtonOptions, toolbar_button},
     icons::LucideIcon,
     motion::animated_chevron,
+    segmented_tab, segmented_tabs,
     virtual_list::{
         TauriVirtualListSpec, VirtualListSignatureCache,
         sync_tauri_variable_list_state_by_signatures, tauri_virtual_list,
@@ -101,9 +102,78 @@ pub(crate) fn render(
         }
         controls.plain_settings_card(rows)
     });
+    let compaction_card = render_compaction_settings(controls, cx);
+    let model_windows = super::section(controls.tokens, header, body);
     available(
-        super::section(controls.tokens, header, body),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(controls.tokens.spacing.three))
+            .child(compaction_card)
+            .child(model_windows)
+            .into_any_element(),
         settings.ai.enabled,
+    )
+}
+
+fn render_compaction_settings(controls: &SettingsControls<'_>, cx: &App) -> AnyElement {
+    const THRESHOLD_PRESETS: [u8; 4] = [70, 80, 85, 90];
+    let compaction = controls.settings.ai.compaction;
+    let active_threshold = compaction.normalized_threshold_percent();
+    let mut threshold_tabs = segmented_tabs(controls.tokens).w(px(216.0));
+    if !compaction.auto_compact {
+        threshold_tabs = threshold_tabs.opacity(0.45);
+    }
+    for preset in THRESHOLD_PRESETS {
+        let dispatch = controls.dispatch.clone();
+        let enabled = compaction.auto_compact;
+        threshold_tabs = threshold_tabs.child(
+            segmented_tab(
+                controls.tokens,
+                format!("{preset}%"),
+                active_threshold == preset,
+            )
+            .min_w_0()
+            .px(px(6.0))
+            .when(enabled, |tab| {
+                tab.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    dispatch(
+                        SettingsWindowRequest::Edit(Box::new(move |settings| {
+                            settings.ai.compaction.auto_compact_threshold_percent = preset;
+                        })),
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                })
+            }),
+        );
+    }
+    controls.settings_card(
+        "settings_view.ai.compaction_title",
+        "settings_view.ai.compaction_hint",
+        vec![
+            controls.bool_row(
+                "settings_view.ai.compaction_auto",
+                "settings_view.ai.compaction_auto_hint",
+                compaction.auto_compact,
+                |settings, enabled| settings.ai.compaction.auto_compact = enabled,
+                cx,
+            ),
+            controls.setting_row(
+                "settings_view.ai.compaction_threshold",
+                "settings_view.ai.compaction_threshold_hint",
+                threshold_tabs.into_any_element(),
+                cx,
+            ),
+            controls.bool_row(
+                "settings_view.ai.compaction_prune_tools",
+                "settings_view.ai.compaction_prune_tools_hint",
+                compaction.prune_old_tool_outputs,
+                |settings, enabled| settings.ai.compaction.prune_old_tool_outputs = enabled,
+                cx,
+            ),
+        ],
     )
 }
 

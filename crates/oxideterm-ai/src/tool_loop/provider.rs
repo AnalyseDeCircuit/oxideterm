@@ -253,12 +253,17 @@ async fn execute_ai_chat_tool_loop(
         std::collections::HashMap::new();
 
     let mut awaiting_summary_round_id: Option<String> = None;
+    let mut reactive_compaction_retries = 0u8;
+    let mut retry_summary_only = None;
+    let mut next_round_index = 0usize;
 
-    for round_index in 0usize.. {
+    loop {
+        let retry = retry_summary_only.take();
+        let round_index = next_round_index;
         if execution.is_none() && round_index > max_rounds {
             break;
         }
-        let mut summary_only = false;
+        let mut summary_only = retry.unwrap_or(false);
         if let Some(agent) = execution.as_mut() {
             if agent.ready().await.is_err() {
                 return AiAgentLoopOutcome {
@@ -279,7 +284,13 @@ async fn execute_ai_chat_tool_loop(
                         .map(|message| AgentText::new(&message.content)),
                 );
             }
-            match agent.runtime.take_round(&agent.run) {
+            // Overflow recovery repeats the same logical round, including a final summary slot.
+            let round_budget = if retry.is_some() {
+                Ok(())
+            } else {
+                agent.runtime.take_round(&agent.run)
+            };
+            match round_budget {
                 Ok(()) => {}
                 Err(crate::agent::AgentError::BudgetExhausted) if !agent.is_child() => {
                     if agent.runtime.take_final_summary(&agent.run).is_err() {
@@ -359,10 +370,48 @@ async fn execute_ai_chat_tool_loop(
             // prefix cache instead of invalidating every preceding turn.
             provider_config.tool_choice = crate::AiToolChoice::None;
         }
-        if ai_input_needs_compaction(
-            ai_request_token_breakdown(history, &provider_config, response_reserve).prompt_tokens(),
-            model_runtime.context_window,
-        ) {
+        let emit_checkpoint = |checkpoint: &crate::agent::AgentCheckpoint| {
+            let _ = send_ai_stream_delivery(
+                &ui_tx,
+                generation,
+                &conversation_id,
+                &assistant_id,
+                AiStreamDeliveryEvent::Checkpoint(checkpoint.clone()),
+            );
+        };
+        let prune = |history: &mut [AiChatMessage],
+                     checkpoint: &mut crate::agent::AgentCheckpoint| {
+            if !config.compaction.prune_old_tool_outputs {
+                return false;
+            }
+            let stats = prune_old_tool_outputs(history, model_runtime.context_window);
+            if stats.pruned_count == 0 {
+                return false;
+            }
+            config.input_usage.clear();
+            checkpoint.pruned_tool_outputs = checkpoint
+                .pruned_tool_outputs
+                .saturating_add(stats.pruned_count as u32);
+            emit_checkpoint(checkpoint);
+            true
+        };
+        let prompt_tokens = |messages: &[AiChatMessage]| {
+            ai_request_token_breakdown(messages, &provider_config, response_reserve).prompt_tokens()
+        };
+        let mut tokens = prompt_tokens(history);
+        if ai_input_needs_compaction_with_threshold(tokens, model_runtime.context_window, 60)
+            && prune(history, &mut checkpoint)
+        {
+            tokens = prompt_tokens(history);
+        }
+        if retry.is_none()
+            && config.compaction.auto_compact
+            && ai_input_needs_compaction_with_threshold(
+                tokens,
+                model_runtime.context_window,
+                config.compaction.normalized_threshold_percent(),
+            )
+        {
             if let Err(error) = compact_running_ai_task(
                 history,
                 &config,
@@ -386,14 +435,7 @@ async fn execute_ai_chat_tool_loop(
                     status: AiAgentLoopStatus::Failed,
                 };
             }
-            let _ = send_ai_loop_delivery(
-                execution.is_some(),
-                &ui_tx,
-                generation,
-                &conversation_id,
-                &assistant_id,
-                AiStreamDeliveryEvent::Checkpoint(checkpoint.clone()),
-            );
+            emit_checkpoint(&checkpoint);
         }
         let dispatch = if let Some(agent) = execution.as_mut() {
             loop {
@@ -729,6 +771,30 @@ async fn execute_ai_chat_tool_loop(
         }
 
         if let Some(error) = stream_error {
+            if retry.is_none()
+                && reactive_compaction_retries < 2
+                && round_content.is_empty()
+                && completed_calls.is_empty()
+                && is_ai_context_overflow_error(&error)
+            {
+                prune(history, &mut checkpoint);
+                if compact_running_ai_task(
+                    history,
+                    &config,
+                    &mut checkpoint,
+                    &task_user_id,
+                    model_runtime.context_window,
+                    execution.as_ref(),
+                )
+                .await
+                .is_ok()
+                {
+                    reactive_compaction_retries += 1;
+                    emit_checkpoint(&checkpoint);
+                    retry_summary_only = Some(summary_only);
+                    continue;
+                }
+            }
             assistant_content = error.clone();
             let _ = send_ai_loop_delivery(
                 execution.is_some(),
@@ -744,6 +810,7 @@ async fn execute_ai_chat_tool_loop(
             };
         }
 
+        next_round_index += 1;
         let response_round = config
             .uses_responses()
             .then(|| crate::responses_round_state(&round_provider_parts, &call_ids, &[]))
@@ -1382,11 +1449,11 @@ async fn execute_ai_chat_tool_loop(
                 .saturating_sub(system_budget),
             trimmable_history_tokens: None,
             summary_eligible_tokens: Some(summary_eligible_tokens),
-            can_summarize: summary_eligible_tokens > 0,
+            can_summarize: config.compaction.auto_compact && summary_eligible_tokens > 0,
             can_lookup_transcript: transcript_lookup_prompt.is_some(),
             in_tool_loop: true,
             auto_compact_threshold: Some(ai_to_usable_budget_threshold(
-                AI_COMPACTION_TRIGGER_THRESHOLD,
+                config.compaction.threshold_ratio(),
                 model_runtime.context_window,
                 system_budget,
                 response_reserve,

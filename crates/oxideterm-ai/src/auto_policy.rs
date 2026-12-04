@@ -64,6 +64,7 @@ pub(crate) fn prompt_cache_key_for_auto_classifier(model: &str) -> String {
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn build_auto_classifier_config(base: &AiChatStreamConfig) -> AiChatStreamConfig {
     AiChatStreamConfig {
+        compaction: base.compaction,
         input_usage: Default::default(),
         image_input: Default::default(),
         omit_history_images: true,
@@ -774,6 +775,7 @@ mod tests {
     #[test]
     fn auto_policy_classifier_config_and_messages_isolate_prompt_cache() {
         let base = AiChatStreamConfig {
+            compaction: crate::AiCompactionPolicy::default(),
             input_usage: Default::default(),
             image_input: Default::default(),
             omit_history_images: false,

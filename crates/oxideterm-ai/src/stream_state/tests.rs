@@ -255,6 +255,118 @@ fn compaction_plan_preserves_recent_messages() {
 }
 
 #[test]
+fn pruning_commits_old_results_as_a_batch_and_preserves_the_recent_tool_tail() {
+    let mut live = message("live-call", AiChatRole::Assistant, "");
+    live.tool_calls
+        .push(serde_json::json!({"id":"live", "name":"read_resource"}));
+    let tail = vec![
+        message("previous-result", AiChatRole::Tool, &"t".repeat(56_000)),
+        live,
+        message("live", AiChatRole::Tool, &"x".repeat(65_000)),
+    ];
+    let small = message("older", AiChatRole::Tool, &"界".repeat(600));
+    let mut history = vec![small.clone()];
+    history.extend_from_slice(&tail);
+    assert_eq!(
+        prune_old_tool_outputs(&mut history, 32_000),
+        AiToolPruneStats::default()
+    );
+    assert_eq!(history[0], small);
+
+    let envelope = serde_json::json!({
+        "ok": false, "output": "x".repeat(13_000), "rawOutput": "discard",
+        "summary": "Port busy", "error": {"message": "EADDRINUSE"},
+        "evidenceFacts": [{"factId":"listen.1"}], "meta": {"toolName":"inspect"},
+    });
+    history.insert(
+        0,
+        message("oldest", AiChatRole::Tool, &envelope.to_string()),
+    );
+    let stats = prune_old_tool_outputs(&mut history, 32_000);
+    assert_eq!(stats.pruned_count, 2);
+    assert!(stats.saved_tokens >= 4_000);
+    let pruned: serde_json::Value = serde_json::from_str(&history[0].content).unwrap();
+    assert_eq!(
+        pruned,
+        serde_json::json!({
+            "ok": false, "output": "[Old tool output pruned; summary preserved]", "pruned": true,
+            "summary": "Port busy", "error": {"message": "EADDRINUSE"},
+            "evidenceFacts": [{"factId":"listen.1"}], "meta": {"toolName":"inspect"},
+        })
+    );
+    assert_eq!(
+        history[1].content,
+        format!("{}\n[Old tool output pruned]", "界".repeat(240))
+    );
+    assert_eq!(&history[2..], tail.as_slice());
+}
+
+#[test]
+fn focused_summary_keeps_tool_evidence_and_splits_multibyte_text_without_loss() {
+    let mut assistant = message("call", AiChatRole::Assistant, "检查服务");
+    assistant
+        .tool_calls
+        .push(serde_json::json!({"name":"inspect"}));
+    let handle = "rt_0123456789abcdef0123456789abcdef";
+    let envelope = serde_json::json!({
+        "meta":{"toolName":"inspect"}, "ok":false, "summary":"端口已占用",
+        "error":{"message":"EADDRINUSE"}, "evidenceFacts":[{"factId":"port.1"}],
+        "output":format!("{handle} {}omitted tail", "界".repeat(450))
+    });
+    let messages = [
+        assistant,
+        message("result", AiChatRole::Tool, &envelope.to_string()),
+    ];
+    let request = ai_compaction_summary_messages_with_focus(&messages, Some(" 保留端口 "));
+    let prompt = &request[1].content;
+    for evidence in [
+        "Focus instructions: 保留端口",
+        "Assistant: 检查服务 [Tools: inspect]",
+        "Tool: tool: inspect",
+        "端口已占用",
+        "EADDRINUSE",
+        "port.1",
+    ] {
+        assert!(prompt.contains(evidence), "{evidence}");
+    }
+    assert!(!prompt.contains(handle));
+    assert!(!prompt.contains("omitted tail"));
+    let transcript = build_ai_compaction_transcript(&messages);
+    let chunks = split_ai_compaction_chunks(&transcript, 16);
+    assert_eq!(chunks.concat(), transcript);
+    assert!(
+        chunks
+            .iter()
+            .all(|chunk| !chunk.is_empty() && ai_estimated_tokens(chunk) <= 16)
+    );
+    assert_eq!(split_ai_compaction_chunks("界🙂", 0), ["界", "🙂"]);
+}
+
+#[test]
+fn context_overflow_errors_exclude_unrelated_failures_and_longer_numbers() {
+    for (error, overflow) in [
+        ("responses_context_limit:400", true),
+        ("CHAT_CONTEXT_LIMIT", true),
+        ("context_length_exceeded", true),
+        ("Maximum Context Length is 8192", true),
+        ("Prompt is too long", true),
+        ("input is too long", true),
+        ("context window exceeded", true),
+        ("PAYLOAD TOO LARGE", true),
+        ("request too large", true),
+        ("exceeded token limit", true),
+        ("chat_rejected:413", true),
+        ("HTTP 413: rejected", true),
+        ("14132 tokens billed", false),
+        ("request 4130 failed", false),
+        ("chat_rate_limit:429", false),
+        ("responses_tool_context", false),
+    ] {
+        assert_eq!(is_ai_context_overflow_error(error), overflow, "{error}");
+    }
+}
+
+#[test]
 fn compaction_and_provider_history_scrub_runtime_handles() {
     let handle = "rt_0123456789abcdef0123456789abcdef";
     let mut source = message(

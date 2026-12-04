@@ -57,8 +57,8 @@ impl AiChatActions for WorkspaceApp {
     fn redraw_chat_chrome(&mut self, cx: &mut Self::Cx<'_>) {
         cx.notify();
     }
-    fn start_ai_compact_conversation(&mut self, cx: &mut Self::Cx<'_>) {
-        WorkspaceApp::start_ai_compact_conversation(self, cx);
+    fn start_ai_compact_conversation(&mut self, focus: Option<String>, cx: &mut Self::Cx<'_>) {
+        WorkspaceApp::start_ai_compact_conversation(self, focus, cx);
     }
     fn reset_ai_chat_input_after_submit(&mut self, cx: &mut App) {
         WorkspaceApp::reset_ai_chat_input_after_submit(self, cx);

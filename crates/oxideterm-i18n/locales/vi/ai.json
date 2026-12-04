@@ -186,7 +186,9 @@
       "copy": "Sao chép phản hồi",
       "copied": "Đã sao chép!",
       "expand_message": "Xem thêm",
-      "collapse_message": "Thu gọn"
+      "collapse_message": "Thu gọn",
+      "from_conversation": "Từ {{title}}",
+      "cross_conversation_note": "Ghi chú"
     },
     "thinking": {
       "thinking": "Đang suy nghĩ...",
@@ -226,7 +228,11 @@
       "last_actual_input": "Đầu vào thực tế lần trước",
       "cache_last_request": "Yêu cầu gần nhất",
       "cache_session_total": "Tổng phiên",
-      "cache_write": "Ghi vào bộ nhớ đệm"
+      "cache_write": "Ghi vào bộ nhớ đệm",
+      "compaction_nothing_to_compact": "Lịch sử hội thoại chưa đủ để nén.",
+      "view_compaction_summary": "Xem tóm tắt",
+      "in_turn_compacted": "Đã nén ngữ cảnh",
+      "pruned_tool_outputs": "Đã rút gọn {{count}} kết quả công cụ cũ"
     },
     "model_selector": {
       "ok": "OK",
@@ -407,7 +413,10 @@
         "open_transport_profile": "Mở cấu hình truyền tải",
         "read_skill_resource": "Đọc tài nguyên kỹ năng",
         "wait_terminal_output": "Chờ đầu ra đầu cuối",
-        "ask_user": "Hỏi người dùng"
+        "ask_user": "Hỏi người dùng",
+        "read_conversation_transcript": "Đọc lịch sử gốc của hội thoại hiện tại",
+        "read_other_conversation": "Đọc các hội thoại khác",
+        "send_conversation_message": "Gửi tin nhắn đến hội thoại khác"
       },
       "risk_labels": {
         "read": "Chỉ đọc",

@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 mod application;
 #[cfg(not(target_family = "wasm"))]
 pub use application::*;
+mod conversations;
+pub use conversations::*;
 #[cfg(not(target_family = "wasm"))]
 mod discovery;
 #[cfg(not(target_family = "wasm"))]

@@ -260,8 +260,37 @@ pub enum AiApiProtocol {
     Responses,
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AiCompactionPolicy {
+    pub auto_compact: bool,
+    pub threshold_percent: u8,
+    pub prune_old_tool_outputs: bool,
+}
+
+impl Default for AiCompactionPolicy {
+    fn default() -> Self {
+        Self {
+            auto_compact: true,
+            threshold_percent: 80,
+            prune_old_tool_outputs: true,
+        }
+    }
+}
+
+impl AiCompactionPolicy {
+    pub fn normalized_threshold_percent(self) -> u8 {
+        self.threshold_percent.clamp(50, 95)
+    }
+
+    pub fn threshold_ratio(self) -> f32 {
+        f32::from(self.normalized_threshold_percent()) / 100.0
+    }
+}
+
 #[derive(Clone)]
 pub struct AiChatStreamConfig {
+    pub compaction: AiCompactionPolicy,
     pub input_usage: crate::AiInputUsage,
     pub image_input: crate::AiImageInput,
     pub omit_history_images: bool,

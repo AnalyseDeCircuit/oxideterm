@@ -10,6 +10,14 @@ pub struct AgentCheckpoint {
     pub directives: Vec<AgentText>,
     pub actions: Vec<RecordedAction>,
     pub working_notes: AgentText,
+    #[serde(default)]
+    pub compaction_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_compacted_before_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_compacted_after_tokens: Option<usize>,
+    #[serde(default)]
+    pub pruned_tool_outputs: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -29,6 +37,10 @@ impl AgentCheckpoint {
             directives: Vec::new(),
             actions: Vec::new(),
             working_notes: AgentText::default(),
+            compaction_count: 0,
+            last_compacted_before_tokens: None,
+            last_compacted_after_tokens: None,
+            pruned_tool_outputs: 0,
         }
     }
 
@@ -121,8 +133,15 @@ pub fn compact_agent_history(
             retained.push(message);
         }
     }
+    let static_prefix = retained
+        .iter()
+        .take_while(|message| {
+            message.role == AiChatRole::System
+                && !crate::runtime_context::is_user_context_system_message(message)
+        })
+        .count();
     retained.insert(
-        0,
+        static_prefix,
         AiChatMessage {
             id: "agent-checkpoint".into(),
             role: AiChatRole::System,

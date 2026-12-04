@@ -186,7 +186,9 @@
       "copy": "Copier la réponse",
       "copied": "Copié !",
       "expand_message": "Afficher plus",
-      "collapse_message": "Réduire"
+      "collapse_message": "Réduire",
+      "from_conversation": "Depuis {{title}}",
+      "cross_conversation_note": "Note"
     },
     "thinking": {
       "thinking": "Réflexion...",
@@ -226,7 +228,11 @@
       "last_actual_input": "Dernière entrée mesurée",
       "cache_last_request": "Dernière requête",
       "cache_session_total": "Total de la session",
-      "cache_write": "Écriture en cache"
+      "cache_write": "Écriture en cache",
+      "compaction_nothing_to_compact": "Historique insuffisant pour effectuer une compaction.",
+      "view_compaction_summary": "Voir le résumé",
+      "in_turn_compacted": "Contexte compacté",
+      "pruned_tool_outputs": "{{count}} anciennes sorties d'outils élaguées"
     },
     "model_selector": {
       "ok": "OK",
@@ -407,7 +413,10 @@
         "open_transport_profile": "Ouvrir un profil de transport",
         "read_skill_resource": "Lire une ressource de compétence",
         "wait_terminal_output": "Attendre la sortie du terminal",
-        "ask_user": "Poser une question"
+        "ask_user": "Poser une question",
+        "read_conversation_transcript": "Lire l'historique de cette conversation",
+        "read_other_conversation": "Lire d'autres conversations",
+        "send_conversation_message": "Envoyer un message à une autre conversation"
       },
       "risk_labels": {
         "read": "Lecture",

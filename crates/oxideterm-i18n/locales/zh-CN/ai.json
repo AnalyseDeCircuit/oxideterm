@@ -186,7 +186,9 @@
       "copy": "复制回复",
       "copied": "已复制",
       "expand_message": "展开全部",
-      "collapse_message": "收起"
+      "collapse_message": "收起",
+      "from_conversation": "来自对话「{{title}}」",
+      "cross_conversation_note": "备忘"
     },
     "thinking": {
       "thinking": "思考中...",
@@ -226,7 +228,11 @@
       "last_actual_input": "上次实际输入",
       "cache_last_request": "最近请求",
       "cache_session_total": "本会话累计",
-      "cache_write": "缓存写入"
+      "cache_write": "缓存写入",
+      "compaction_nothing_to_compact": "当前对话历史较短，暂无需压缩。",
+      "view_compaction_summary": "查看摘要",
+      "in_turn_compacted": "已压缩上下文",
+      "pruned_tool_outputs": "已折叠 {{count}} 条旧工具输出"
     },
     "model_selector": {
       "ok": "OK",
@@ -407,7 +413,10 @@
         "open_transport_profile": "打开传输配置",
         "read_skill_resource": "读取技能资源",
         "wait_terminal_output": "等待终端输出",
-        "ask_user": "向用户提问"
+        "ask_user": "向用户提问",
+        "read_conversation_transcript": "读取当前对话源记录",
+        "read_other_conversation": "读取其他对话",
+        "send_conversation_message": "向其他对话发送消息"
       },
       "risk_labels": {
         "read": "只读",

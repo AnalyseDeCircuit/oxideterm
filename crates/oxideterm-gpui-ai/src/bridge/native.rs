@@ -75,6 +75,49 @@ impl AiProviderHost for DesktopProvider {
             Ok(start)
         })
     }
+    fn prepare_compaction(
+        &self,
+        mut config: oxideterm_ai::AiChatStreamConfig,
+        source_messages: Vec<oxideterm_ai::AiChatMessage>,
+        context_window: usize,
+        focus: Option<String>,
+    ) -> HostFuture<Result<super::PreparedSummary, super::ProviderKeyError>> {
+        let runtime = self.runtime.clone();
+        let keys = self.keys.clone();
+        Box::pin(async move {
+            let required = oxideterm_ai::provider_chat_requires_key(&config.provider_type);
+            let result = if let Some(id) = config.provider_id.clone() {
+                runtime
+                    .spawn_blocking(move || keys.get_provider_key(&id))
+                    .await
+                    .map_err(|_| ())
+                    .and_then(|r| r.map_err(|_| ()))
+            } else {
+                Ok(None)
+            };
+            match result {
+                Ok(None) if required => return Err(super::ProviderKeyError::Missing),
+                Err(()) if required => return Err(super::ProviderKeyError::Unavailable),
+                Ok(key) => config.api_key = key.map(oxideterm_ai::SharedAiProviderKey::new),
+                Err(()) => {}
+            }
+            let start: super::PreparedSummary = Box::new(move |reply| {
+                runtime
+                    .spawn(async move {
+                        let summary = oxideterm_ai::stream_state::run_ai_compaction_summary(
+                            config,
+                            source_messages,
+                            context_window,
+                            focus,
+                        )
+                        .await;
+                        reply(summary);
+                    })
+                    .into()
+            });
+            Ok(start)
+        })
+    }
     fn inline(
         &self,
         mut config: oxideterm_ai::AiChatStreamConfig,

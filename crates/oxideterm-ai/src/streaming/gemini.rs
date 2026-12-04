@@ -453,6 +453,7 @@ mod tests {
             memory_context: None,
             memory_entry_ids: Vec::new(),
             prompt_cache_key: None,
+            compaction: crate::AiCompactionPolicy::default(),
             input_usage: Default::default(),
             tool_policy: AiToolUsePolicy::default(),
             tools: Vec::new(),

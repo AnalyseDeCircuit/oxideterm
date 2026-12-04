@@ -24,6 +24,13 @@ pub(super) fn provider_error(code: Option<&str>, message: Option<&str>) -> Optio
         {
             Some("responses_tool_context")
         }
+        _ if code
+            .into_iter()
+            .chain(message)
+            .any(crate::is_ai_context_overflow_error) =>
+        {
+            Some("responses_context_limit")
+        }
         _ => None,
     }
 }

@@ -1611,7 +1611,18 @@
       "resource_unknown": "Ergebnis unbekannt",
       "wait_until": "Bis {{time}}",
       "dependency_failed": "Ein vorheriger erforderlicher Schritt ist fehlgeschlagen; dieser Vorgang wurde nicht ausgeführt.",
-      "provider_template_xai": "xAI (Grok)"
+      "provider_template_xai": "xAI (Grok)",
+      "compaction_title": "Kontextkomprimierung",
+      "compaction_hint": "Steuert das Kürzen älterer Tool-Ausgaben und automatisches Zusammenfassen langer Gespräche.",
+      "compaction_auto": "Gespräch automatisch komprimieren",
+      "compaction_auto_hint": "Fasst älteren Verlauf automatisch zusammen, bevor das Kontextlimit erreicht wird.",
+      "compaction_threshold": "Schwellenwert für Komprimierung",
+      "compaction_threshold_hint": "Startet die Komprimierung, sobald die Auslastung diesen Anteil des Kontextfensters erreicht.",
+      "compaction_prune_tools": "Ältere Tool-Ausgaben kürzen",
+      "compaction_prune_tools_hint": "Kürzt große ältere Tool-Ergebnisse schubweise und behält Zusammenfassungen sowie aktuelle Runden.",
+      "tool_policy_read_conversation_transcript": "Komprimierten Verlauf des aktuellen Gesprächs lesen",
+      "tool_policy_read_other_conversation": "Andere Gespräche auflisten und lesen",
+      "tool_policy_send_conversation_message": "Nachrichten an andere Gespräche senden"
     },
     "sftp": {
       "unlimited_placeholder": "0 = unbegrenzt",

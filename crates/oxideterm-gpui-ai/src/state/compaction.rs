@@ -12,6 +12,7 @@ pub struct AiCompactionRequest {
     pub summarize: bool,
     pub silent: bool,
     pub force: bool,
+    pub focus: Option<String>,
     pub resume_after: Option<AiPendingChatStream>,
 }
 
@@ -22,6 +23,7 @@ pub struct AiCompactionProfile {
 
 pub enum AiCompactionEffect {
     ShowError(String),
+    ShowNotice(String),
     Resume(AiPendingChatStream),
 }
 
@@ -42,11 +44,22 @@ impl AiCompactionBindings {
 
 impl AiWorkspaceEntity {
     pub fn active_compaction_request(&self, summarize: bool) -> Option<AiCompactionRequest> {
+        self.active_compaction_request_with_focus(summarize, None)
+    }
+
+    pub fn active_compaction_request_with_focus(
+        &self,
+        summarize: bool,
+        focus: Option<String>,
+    ) -> Option<AiCompactionRequest> {
         Some(AiCompactionRequest {
             conversation_id: self.conversation_state().active_conversation_id.clone()?,
             summarize,
             silent: false,
             force: true,
+            focus: focus
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
             resume_after: None,
         })
     }
@@ -175,7 +188,17 @@ impl AiWorkspaceEntity {
             Some((_, conversation)) if conversation.messages.len() >= 4 => {
                 conversation.messages.clone()
             }
-            _ => return Err(request.resume_after),
+            _ => {
+                if !request.silent && !request.summarize {
+                    bindings.emit(
+                        AiCompactionEffect::ShowNotice(
+                            bindings.i18n.t("ai.context.compaction_nothing_to_compact"),
+                        ),
+                        cx,
+                    );
+                }
+                return Err(request.resume_after);
+            }
         };
         if !self.begin_compaction(id) {
             return Err(request.resume_after);
@@ -191,16 +214,22 @@ impl AiWorkspaceEntity {
             }
         };
         let config = profile.config;
-        let (kind, plan, summary_messages) = if request.summarize {
+        let context_window = profile.context_window;
+        let (kind, plan, before_tokens, prepare) = if request.summarize {
             self.set_conversation_loading(id, true);
+            let summary_messages = ai_conversation_summary_messages(&messages);
             (
                 AiCompactionDeliveryKind::Summary,
                 None,
-                ai_conversation_summary_messages(&messages),
+                None,
+                self.host.provider.prepare_summary(config, summary_messages),
             )
         } else {
             scope_responses_history(&mut messages, &config);
-            let context_window = profile.context_window;
+            let before_tokens = messages
+                .iter()
+                .map(|message| ai_message_payload_estimated_tokens(message, &config.provider_type))
+                .sum::<usize>();
             let Some(plan) = ai_compaction_plan_for_provider(
                 &messages,
                 context_window,
@@ -208,16 +237,30 @@ impl AiWorkspaceEntity {
                 &config.provider_type,
             ) else {
                 self.finish_compaction(id);
+                if !request.silent {
+                    bindings.emit(
+                        AiCompactionEffect::ShowNotice(
+                            bindings.i18n.t("ai.context.compaction_nothing_to_compact"),
+                        ),
+                        cx,
+                    );
+                }
                 return Err(request.resume_after);
             };
-            if request.silent {
-                self.set_compaction_notice_running(id, cx);
-            }
-            let summary_messages = ai_compaction_summary_messages(&plan.compact_messages);
+            // Always surface the live compaction banner for both manual and
+            // automatic compaction so users get immediate visual progress.
+            self.set_compaction_notice_running(id, cx);
+            let prepare = self.host.provider.prepare_compaction(
+                config,
+                plan.compact_messages.clone(),
+                context_window,
+                request.focus.clone(),
+            );
             (
                 AiCompactionDeliveryKind::Compact,
                 Some(plan),
-                summary_messages,
+                Some(before_tokens),
+                prepare,
             )
         };
         let generation = self.history.compaction_runs[id].0;
@@ -227,26 +270,27 @@ impl AiWorkspaceEntity {
             conversation_id: id.clone(),
             base_ids: messages.iter().map(|message| message.id.clone()).collect(),
             plan,
+            before_tokens,
             summary: String::new(),
             failed: false,
             resume_after: request.resume_after,
             silent: request.silent,
         };
-        self.start_compaction_worker(config, summary_messages, delivery, bindings, cx);
+        self.start_compaction_worker(prepare, delivery, bindings, cx);
         cx.notify();
         Ok(())
     }
 
     fn start_compaction_worker(
         &mut self,
-        config: AiChatStreamConfig,
-        messages: Vec<oxideterm_ai::AiChatMessage>,
+        prepare: crate::bridge::HostFuture<
+            Result<crate::bridge::PreparedSummary, crate::bridge::ProviderKeyError>,
+        >,
         mut delivery: AiCompactionDelivery,
         bindings: AiCompactionBindings,
         cx: &mut Context<Self>,
     ) {
         let target = delivery.conversation_id.clone();
-        let prepare = self.host.provider.prepare_summary(config, messages);
         let ui_tx = self.compaction_sender();
         let task = cx.spawn(async move |weak, cx| {
             let prepared = prepare.await;
@@ -281,9 +325,8 @@ impl AiWorkspaceEntity {
                         ai.finish_compaction(id);
                         ai.history.compaction_sources.remove(id);
                         ai.set_conversation_loading(id, false);
-                        if delivery.silent {
-                            ai.clear_compaction_notice_for(id, cx);
-                        } else {
+                        ai.clear_compaction_notice_for(id, cx);
+                        if !delivery.silent {
                             bindings.emit(
                                 AiCompactionEffect::ShowError(bindings.i18n.t(error_key)),
                                 cx,
@@ -359,9 +402,8 @@ impl AiWorkspaceEntity {
         let mut effects = Vec::new();
         if delivery.failed || delivery.summary.trim().is_empty() {
             self.history.compaction_sources.remove(id);
-            if delivery.silent {
-                self.clear_compaction_notice_for(id, cx);
-            } else if delivery.failed {
+            self.clear_compaction_notice_for(id, cx);
+            if !delivery.silent && delivery.failed {
                 effects.push(AiCompactionEffect::ShowError(
                     i18n.t("settings_view.ai.acp_agent_error_unknown"),
                 ));
@@ -370,14 +412,17 @@ impl AiWorkspaceEntity {
             let now = ai_now_ms();
             let message_id = self.next_chat_id(now);
             if let Some(plan) = delivery.plan.take() {
-                if let Some((source, round_id, until_id, compacted)) = self.apply_compaction_result(
-                    id,
-                    &delivery.base_ids,
-                    plan,
-                    &delivery.summary,
-                    &message_id,
-                    now,
-                ) {
+                if let Some((source, round_id, until_id, compacted, after_tokens)) = self
+                    .apply_compaction_result(
+                        id,
+                        &delivery.base_ids,
+                        plan,
+                        &delivery.summary,
+                        &message_id,
+                        delivery.before_tokens,
+                        now,
+                    )
+                {
                     self.input_usage_for(id).clear();
                     self.persist_summary_created(
                         id,
@@ -396,10 +441,14 @@ impl AiWorkspaceEntity {
                         now,
                         &diagnostic,
                     );
-                    if delivery.silent {
-                        self.set_compaction_notice_done(id, compacted, cx);
-                    }
-                } else if delivery.silent {
+                    self.set_compaction_notice_done(
+                        id,
+                        compacted,
+                        delivery.before_tokens,
+                        Some(after_tokens),
+                        cx,
+                    );
+                } else {
                     self.clear_compaction_notice_for(id, cx);
                 }
             } else {
@@ -452,6 +501,7 @@ impl AiCompactionRequest {
             summarize: false,
             silent,
             force,
+            focus: None,
             resume_after,
         }
     }

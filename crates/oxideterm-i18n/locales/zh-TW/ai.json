@@ -186,7 +186,9 @@
       "copy": "複製回覆",
       "copied": "已複製",
       "expand_message": "展開全部",
-      "collapse_message": "收合"
+      "collapse_message": "收合",
+      "from_conversation": "來自對話「{{title}}」",
+      "cross_conversation_note": "備忘"
     },
     "thinking": {
       "thinking": "思考中...",
@@ -226,7 +228,11 @@
       "last_actual_input": "上次實際輸入",
       "cache_last_request": "最近請求",
       "cache_session_total": "本工作階段累計",
-      "cache_write": "快取寫入"
+      "cache_write": "快取寫入",
+      "compaction_nothing_to_compact": "目前對話歷程較短，暫時無需壓縮。",
+      "view_compaction_summary": "檢視摘要",
+      "in_turn_compacted": "已壓縮上下文",
+      "pruned_tool_outputs": "已精簡 {{count}} 筆舊工具輸出"
     },
     "model_selector": {
       "ok": "OK",
@@ -407,7 +413,10 @@
         "open_transport_profile": "開啟傳輸設定檔",
         "read_skill_resource": "讀取技能資源",
         "wait_terminal_output": "等待終端輸出",
-        "ask_user": "向使用者提問"
+        "ask_user": "向使用者提問",
+        "read_conversation_transcript": "讀取目前對話原始記錄",
+        "read_other_conversation": "讀取其他對話",
+        "send_conversation_message": "傳送訊息至其他對話"
       },
       "risk_labels": {
         "read": "唯讀",

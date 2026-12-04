@@ -186,7 +186,9 @@
       "copy": "Copy response",
       "copied": "Copied!",
       "expand_message": "Show more",
-      "collapse_message": "Show less"
+      "collapse_message": "Show less",
+      "from_conversation": "From {{title}}",
+      "cross_conversation_note": "Note"
     },
     "thinking": {
       "thinking": "Thinking...",
@@ -226,7 +228,11 @@
       "last_actual_input": "Last actual input",
       "cache_last_request": "Last request",
       "cache_session_total": "Session total",
-      "cache_write": "Cache write"
+      "cache_write": "Cache write",
+      "compaction_nothing_to_compact": "Not enough history to compact yet.",
+      "view_compaction_summary": "View summary",
+      "in_turn_compacted": "Context compacted",
+      "pruned_tool_outputs": "Pruned {{count}} old tool outputs"
     },
     "model_selector": {
       "ok": "OK",
@@ -407,7 +413,10 @@
         "open_transport_profile": "Open Transport Profile",
         "read_skill_resource": "Read Skill Resource",
         "wait_terminal_output": "Wait for Terminal Output",
-        "ask_user": "Ask user"
+        "ask_user": "Ask user",
+        "read_conversation_transcript": "Read Current Conversation History",
+        "read_other_conversation": "Read Other Conversations",
+        "send_conversation_message": "Send Message to Conversation"
       },
       "risk_labels": {
         "read": "Read",

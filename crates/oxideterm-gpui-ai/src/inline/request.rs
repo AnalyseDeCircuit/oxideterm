@@ -174,6 +174,7 @@ pub fn resolve_terminal_ai_inline_config(
         tool_policy: AiToolUsePolicy::default(),
         tools: Vec::new(),
         tool_choice: oxideterm_ai::AiToolChoice::Auto,
+        compaction: oxideterm_ai::AiCompactionPolicy::default(),
     })
 }
 fn terminal_ai_inline_messages(

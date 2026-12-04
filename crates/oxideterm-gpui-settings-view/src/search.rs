@@ -748,7 +748,13 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             AiSettingsPage::Context,
             SettingsSectionId::AiContextModelWindows,
             "settings_view.ai.model_context_windows",
-            &["settings_view.ai.model_context_windows_hint"],
+            &[
+                "settings_view.ai.model_context_windows_hint",
+                "settings_view.ai.compaction_title",
+                "settings_view.ai.compaction_auto",
+                "settings_view.ai.compaction_threshold",
+                "settings_view.ai.compaction_prune_tools",
+            ],
         ),
         ai_search_entry(
             AiSettingsPage::Tools,

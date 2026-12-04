@@ -86,6 +86,7 @@ pub struct AiQueuedChatTurn {
     pub task_system_prompt: Option<zeroize::Zeroizing<String>>,
     pub participant: Option<String>,
     pub skill: Option<(String, String)>,
+    pub cross_conversation: Option<oxideterm_ai::tool_resources::AiCrossConversationMeta>,
 }
 
 pub struct AiPendingChatStream {
@@ -1570,8 +1571,14 @@ impl AiWorkspaceEntity {
     pub fn active_conversation_safety_mode(&self) -> oxideterm_gpui_ui::ai::AiSafetyMode {
         self.conversation_state
             .active_conversation_id
-            .as_ref()
-            .and_then(|id| self.safety_modes_by_conversation.get(id))
+            .as_deref()
+            .map(|id| self.conversation_safety_mode(id))
+            .unwrap_or(oxideterm_gpui_ui::ai::AiSafetyMode::Default)
+    }
+
+    pub fn conversation_safety_mode(&self, id: &str) -> oxideterm_gpui_ui::ai::AiSafetyMode {
+        self.safety_modes_by_conversation
+            .get(id)
             .copied()
             .unwrap_or(oxideterm_gpui_ui::ai::AiSafetyMode::Default)
     }
@@ -3505,6 +3512,8 @@ impl AiWorkspaceEntity {
             conversation_id: conversation_id.to_string(),
             phase: AiCompactionNoticePhase::Running,
             compacted_count: None,
+            before_tokens: None,
+            after_tokens: None,
             timestamp_ms: ai_now_ms(),
         });
         cx.emit(AiWorkspaceEvent::CompactionStateChanged);
@@ -3515,6 +3524,8 @@ impl AiWorkspaceEntity {
         &mut self,
         conversation_id: &str,
         compacted_count: usize,
+        before_tokens: Option<usize>,
+        after_tokens: Option<usize>,
         cx: &mut Context<Self>,
     ) {
         let timestamp_ms = ai_now_ms();
@@ -3522,11 +3533,17 @@ impl AiWorkspaceEntity {
             conversation_id: conversation_id.to_string(),
             phase: AiCompactionNoticePhase::Done,
             compacted_count: Some(compacted_count),
+            before_tokens,
+            after_tokens,
             timestamp_ms,
         });
         let conversation_id = conversation_id.to_string();
         cx.spawn(async move |entity, cx| {
-            cx.background_executor().timer(Duration::from_secs(5)).await;
+            // Keep the post-compaction banner visible long enough for the user
+            // to read token savings or jump straight to the summary card.
+            cx.background_executor()
+                .timer(Duration::from_secs(12))
+                .await;
             let _ = entity.update(cx, |entity, cx| {
                 let should_clear = entity.compaction_notice.as_ref().is_some_and(|notice| {
                     notice.conversation_id == conversation_id
@@ -4448,11 +4465,13 @@ mod entity_tests {
                 tool_policy: Default::default(),
                 tools: Vec::new(),
                 tool_choice: oxideterm_ai::AiToolChoice::Auto,
+                compaction: Default::default(),
             },
             request_content: None,
             task_system_prompt: None,
             participant: None,
             skill: None,
+            cross_conversation: None,
         }
     }
 

@@ -289,6 +289,13 @@ pub(super) fn chat_provider_error(
         {
             Some("chat_thinking_context")
         }
+        _ if code
+            .into_iter()
+            .chain(message)
+            .any(crate::is_ai_context_overflow_error) =>
+        {
+            Some("chat_context_limit")
+        }
         _ => None,
     }
 }

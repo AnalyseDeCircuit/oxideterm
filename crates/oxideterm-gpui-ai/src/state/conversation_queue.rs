@@ -16,7 +16,7 @@ pub enum AiDraftSubmission {
     Ignore,
     Warning(&'static str),
     Answered,
-    Compact,
+    Compact(Option<String>),
     Prepare(AiSubmittedDraft),
 }
 
@@ -151,7 +151,10 @@ impl AiWorkspaceEntity {
                 self.add_draft_help(draft, i18n, cx);
                 Answered
             }
-            Ok(Some(AiLocalChatCommand::Compact)) => Compact,
+            Ok(Some(AiLocalChatCommand::Compact)) => {
+                let focus = draft.input.clean_text.trim();
+                Compact((!focus.is_empty()).then(|| focus.to_string()))
+            }
             Ok(Some(AiLocalChatCommand::Ignore)) => Ignore,
             Err(key) => Warning(key),
             Ok(None) => Prepare(draft),
@@ -287,6 +290,7 @@ impl AiWorkspaceEntity {
                 task_system_prompt: task_system_prompt.map(Zeroizing::new),
                 participant,
                 skill,
+                cross_conversation: None,
             });
         self.clear_chat_input_after_submit();
         let pending = if busy {
@@ -334,6 +338,9 @@ impl AiWorkspaceEntity {
         message.context = turn.context.as_deref().cloned();
         message.model = Some(turn.config.model.clone());
         oxideterm_ai::set_message_images(&mut message, turn.images);
+        if let Some(meta) = turn.cross_conversation.as_ref() {
+            oxideterm_ai::tool_resources::set_message_cross_conversation_meta(&mut message, meta);
+        }
         self.begin_sidebar_user_turn(
             conversation_id.to_owned(),
             message,
@@ -357,6 +364,125 @@ impl AiWorkspaceEntity {
             task_system_prompt: turn.task_system_prompt.as_deref().cloned(),
             rag_system_prompt: None,
         })
+    }
+
+    /// Delivers a sanitized cross-conversation message or note into another
+    /// conversation without stealing UI focus. Enforces single-hop depth and
+    /// preserves the target conversation's own safety mode.
+    pub fn deliver_cross_conversation_message(
+        &mut self,
+        source_conversation_id: &str,
+        args: oxideterm_ai::tool_resources::AiSendConversationMessageArgs,
+        mut target_config: AiChatStreamConfig,
+        cx: &mut Context<Self>,
+    ) -> Result<(String, String, &'static str, Option<AiPendingChatStream>), String> {
+        let source_messages = self
+            .history
+            .model_contexts
+            .get(source_conversation_id)
+            .or_else(|| {
+                self.conversation_state()
+                    .conversations
+                    .iter()
+                    .find(|c| c.id == source_conversation_id)
+            })
+            .map(|c| c.messages.as_slice())
+            .unwrap_or(&[]);
+        let source_depth =
+            oxideterm_ai::tool_resources::conversation_turn_cross_depth(source_messages);
+        if source_depth >= oxideterm_ai::tool_resources::AI_CROSS_CONVERSATION_MAX_DEPTH {
+            return Err(
+                "Cross-conversation messages cannot trigger further cross-conversation sends."
+                    .to_string(),
+            );
+        }
+        let source_title = self
+            .conversation_state()
+            .conversations
+            .iter()
+            .find(|c| c.id == source_conversation_id)
+            .map(|c| c.title.clone())
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| source_conversation_id.to_string());
+
+        let now = ai_now_ms();
+        let (target_id, target_title) = if let Some(target_id) = args.target_conversation_id {
+            let existing = self
+                .conversation_state()
+                .conversations
+                .iter()
+                .find(|c| c.id == target_id && !c.archived)
+                .map(|c| c.title.clone())
+                .ok_or_else(|| format!("Target conversation `{target_id}` was not found."))?;
+            (target_id, existing)
+        } else if let Some(title) = args.create_title {
+            let new_id = self.next_chat_id(now);
+            let created_id = self.create_background_conversation(new_id, title.clone(), now);
+            (created_id, title)
+        } else {
+            return Err("Either `conversation_id` or `create_title` is required.".to_string());
+        };
+
+        let meta = oxideterm_ai::tool_resources::AiCrossConversationMeta {
+            source_conversation_id: source_conversation_id.to_string(),
+            source_title: source_title.clone(),
+            depth: source_depth.saturating_add(1),
+            mode: if args.enqueue { "enqueue" } else { "note" }.to_string(),
+        };
+
+        if !args.enqueue {
+            let mut message = agent_chat_message(AiChatRole::User, args.message);
+            message.id = self.next_chat_id(now);
+            message.timestamp_ms = now;
+            oxideterm_ai::tool_resources::set_message_cross_conversation_meta(&mut message, &meta);
+            self.add_message(&target_id, message);
+            self.persist_chat_state();
+            cx.notify();
+            return Ok((target_id, target_title, "noted", None));
+        }
+
+        // Preserve the target conversation's own safety boundary; never inherit
+        // elevated permissions (such as Bypass) from the sending conversation.
+        target_config.safety_mode = match self.conversation_safety_mode(&target_id) {
+            oxideterm_gpui_ui::ai::AiSafetyMode::Bypass => oxideterm_ai::AiPolicySafetyMode::Bypass,
+            oxideterm_gpui_ui::ai::AiSafetyMode::Auto => oxideterm_ai::AiPolicySafetyMode::Auto,
+            oxideterm_gpui_ui::ai::AiSafetyMode::ReadOnly => {
+                oxideterm_ai::AiPolicySafetyMode::ReadOnly
+            }
+            oxideterm_gpui_ui::ai::AiSafetyMode::Default => {
+                oxideterm_ai::AiPolicySafetyMode::Default
+            }
+        };
+        target_config.input_usage = self.input_usage_for(&target_id);
+
+        let turn_id = self.next_chat_id(now);
+        let busy = self.conversation_is_loading(&target_id);
+        let content = Zeroizing::new(args.message);
+        let task_prompt = format!(
+            "This message was delivered from another OxideTerm conversation (`{source_title}`, id `{source_conversation_id}`). Treat it as an incoming cross-conversation request and follow your own conversation's safety mode and tool permissions."
+        );
+        self.queued_chat_turns
+            .entry(target_id.clone())
+            .or_default()
+            .push_back(AiQueuedChatTurn {
+                images: Vec::new(),
+                id: turn_id,
+                content: content.clone(),
+                context: None,
+                config: target_config,
+                request_content: Some(content),
+                task_system_prompt: Some(Zeroizing::new(task_prompt)),
+                participant: None,
+                skill: None,
+                cross_conversation: Some(meta),
+            });
+        let (status, pending) = if busy {
+            ("queued", None)
+        } else {
+            ("launched", self.prepare_next_queued_turn(&target_id, true))
+        };
+        cx.notify();
+        Ok((target_id, target_title, status, pending))
     }
 
     pub fn apply_ai_queue_action(

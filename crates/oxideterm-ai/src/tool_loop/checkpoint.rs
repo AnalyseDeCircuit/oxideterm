@@ -95,37 +95,11 @@ async fn compact_running_ai_task(
     if after >= before || after > context_window.saturating_mul(85) / 100 {
         return Err("agent_context_full".into());
     }
+    next.compaction_count = next.compaction_count.saturating_add(1);
+    next.last_compacted_before_tokens = Some(before);
+    next.last_compacted_after_tokens = Some(after);
     *history = compacted;
     config.input_usage.clear();
     *checkpoint = next;
     Ok(())
-}
-
-fn summary_chunk_end(text: &str, token_budget: usize) -> usize {
-    if ai_estimated_tokens(text) <= token_budget {
-        return text.len();
-    }
-    let (mut low, mut high) = (0, text.len());
-    while high - low > 4 {
-        let mut middle = (low + high) / 2;
-        while !text.is_char_boundary(middle) {
-            middle -= 1;
-        }
-        if middle == low {
-            middle += text[low..].chars().next().unwrap().len_utf8();
-        }
-        if ai_estimated_tokens(&text[..middle]) <= token_budget {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    while let Some(character) = text[low..].chars().next() {
-        let end = low + character.len_utf8();
-        if ai_estimated_tokens(&text[..end]) > token_budget {
-            break;
-        }
-        low = end;
-    }
-    low
 }

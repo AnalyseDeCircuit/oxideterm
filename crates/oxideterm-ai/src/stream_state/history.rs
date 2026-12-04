@@ -450,7 +450,37 @@ pub fn ai_response_reserve(context_window: usize) -> usize {
 pub const AI_HISTORY_BUDGET_RATIO: f32 = 0.7;
 pub const AI_COMPACTION_TRIGGER_THRESHOLD: f32 = 0.80;
 pub fn ai_input_needs_compaction(input_tokens: usize, context_window: usize) -> bool {
-    input_tokens >= context_window.saturating_mul(4).div_ceil(5)
+    ai_input_needs_compaction_with_threshold(input_tokens, context_window, 80)
+}
+
+pub fn ai_input_needs_compaction_with_threshold(
+    input_tokens: usize,
+    context_window: usize,
+    threshold_percent: u8,
+) -> bool {
+    let percent = usize::from(threshold_percent.clamp(50, 95));
+    context_window > 0 && input_tokens >= context_window.saturating_mul(percent).div_ceil(100)
+}
+
+pub fn is_ai_context_overflow_error(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    [
+        "responses_context_limit",
+        "chat_context_limit",
+        "context_length_exceeded",
+        "maximum context length",
+        "prompt is too long",
+        "input is too long",
+        "context window",
+        "payload too large",
+        "request too large",
+        "token limit",
+    ]
+    .iter()
+    .any(|phrase| error.contains(phrase))
+        || error
+            .split(|c: char| !c.is_ascii_digit())
+            .any(|n| n == "413")
 }
 
 pub const AI_TRANSCRIPT_LOOKUP_THRESHOLD: f32 = 0.92;
@@ -728,6 +758,7 @@ pub fn ai_orchestrator_system_prompt(tool_use_enabled: bool) -> String {
     let tool_use_policy = if tool_use_enabled {
         [
             "- High-level task tools only; never invent tool names or fake command output.",
+            "- Use `read_conversation_transcript` for this chat's compacted history, `read_other_conversation` to list or read other chats, and `send_conversation_message` to deliver a message or note to another chat.",
             "- Authority: live terminal/SFTP/IDE ops require a current `handle_id` from this turn's discovery or runtime context; durable ops use `resource_ref`. Never guess or substitute tab, session, node, or transcript IDs—rediscover stale handles.",
             "- Saved SSH, serial, Telnet, RDP, and VNC profiles are not live sessions: connect/open them (`connect_target` / `open_transport_profile`), then rediscover the live handle before running commands. Never open a local shell to type `ssh user@host` for a saved host unless explicitly requested.",
             "- For knowledge-base, docs, runbook, or SOP queries, call `read_resource` with `resource=\"rag\"`, `resource_ref={\"kind\":\"rag_index\",\"id\":\"default\"}`, and `query` instead of shell or connection discovery.",
@@ -941,12 +972,12 @@ pub fn ai_send_budget_decision(
         history_tokens: breakdown.prompt_tokens().saturating_sub(system),
         trimmable_history_tokens: Some(breakdown.history_tokens()),
         summary_eligible_tokens: Some(summary_eligible_tokens),
-        can_summarize: summary_eligible_tokens > 0,
+        can_summarize: config.compaction.auto_compact && summary_eligible_tokens > 0,
         can_lookup_transcript: ai_find_prompt_transcript_lookup_reference(&conversation.messages)
             .is_some(),
         in_tool_loop: false,
         auto_compact_threshold: Some(crate::ai_to_usable_budget_threshold(
-            AI_COMPACTION_TRIGGER_THRESHOLD,
+            config.compaction.threshold_ratio(),
             context_window,
             system,
             response_reserve,

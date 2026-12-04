@@ -31,7 +31,7 @@ pub trait AiChatActions {
     fn clear_chat_composition(&mut self);
     fn chat_notice(&mut self, message: String, error: bool, cx: &mut Self::Cx<'_>);
     fn redraw_chat_chrome(&mut self, cx: &mut Self::Cx<'_>);
-    fn start_ai_compact_conversation(&mut self, cx: &mut Self::Cx<'_>);
+    fn start_ai_compact_conversation(&mut self, focus: Option<String>, cx: &mut Self::Cx<'_>);
     fn reset_ai_chat_input_after_submit(&mut self, cx: &mut App);
     fn cancel_ai_chat_stream(&mut self, cx: &mut Self::Cx<'_>);
     fn launch_prepared_queued_turn(&mut self, pending: AiPendingChatStream, cx: &mut Self::Cx<'_>);
@@ -65,7 +65,7 @@ pub trait AiChatActions {
             Steer => self.steer_ai_chat_draft(cx),
             InterruptAndSend => self.interrupt_and_send_ai_chat_draft(cx),
             Send => self.send_ai_chat_draft(cx),
-            Compact => self.start_ai_compact_conversation(cx),
+            Compact => self.start_ai_compact_conversation(None, cx),
             QueueAction(conversation, id, action) => {
                 self.apply_ai_queue_action(&conversation, &id, action, cx)
             }
@@ -89,8 +89,8 @@ pub trait AiChatActions {
                 self.clear_chat_composition();
                 return;
             }
-            AiDraftSubmission::Compact => {
-                self.start_ai_compact_conversation(cx);
+            AiDraftSubmission::Compact(focus) => {
+                self.start_ai_compact_conversation(focus, cx);
                 self.reset_ai_chat_input_after_submit(cx);
                 return;
             }

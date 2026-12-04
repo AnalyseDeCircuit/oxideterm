@@ -1611,7 +1611,18 @@
       "resource_unknown": "結果不明",
       "wait_until": "{{time}} まで待機",
       "dependency_failed": "前提となる処理が失敗したため、この操作は実行されませんでした。",
-      "provider_template_xai": "xAI (Grok)"
+      "provider_template_xai": "xAI (Grok)",
+      "compaction_title": "コンテキスト圧縮",
+      "compaction_hint": "長い会話での古いツール出力の整理と履歴要約の動作を設定します。",
+      "compaction_auto": "会話を自動圧縮",
+      "compaction_auto_hint": "コンテキスト上限に近づく前に古い履歴を自動で要約します。",
+      "compaction_threshold": "自動圧縮のしきい値",
+      "compaction_threshold_hint": "プロンプト使用量がウィンドウのこの割合に達すると圧縮を開始します。",
+      "compaction_prune_tools": "古いツール出力を整理",
+      "compaction_prune_tools_hint": "要約と最新ラウンドを保持しつつ、古い大きなツール出力をまとめて削減します。",
+      "tool_policy_read_conversation_transcript": "現在の会話の圧縮前履歴を読む",
+      "tool_policy_read_other_conversation": "他の会話を検索・閲覧する",
+      "tool_policy_send_conversation_message": "他の会話にメッセージを送信する"
     },
     "sftp": {
       "unlimited_placeholder": "0 = 制限なし",

@@ -74,6 +74,9 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
         task_system_prompt: Option<&str>,
         rag_system_prompt: Option<&str>,
     ) -> bool {
+        if !self.settings.compaction.auto_compact {
+            return false;
+        }
         let Some(conversation) = self
             .state
             .history
@@ -97,17 +100,27 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
             task_system_prompt,
             rag_system_prompt,
         );
+        let context_window = self.context_window(config);
+        let threshold_percent = self.settings.compaction.normalized_threshold_percent();
         history
             .iter()
             .filter(|m| m.role != AiChatRole::System)
             .take(4)
             .count()
             == 4
-            && ai_input_needs_compaction(
+            && ai_input_needs_compaction_with_threshold(
                 ai_request_token_breakdown(&history, config, 0).prompt_tokens(),
-                self.context_window(config),
+                context_window,
+                threshold_percent,
             )
-            && ai_find_prompt_transcript_lookup_reference(&conversation.messages).is_none()
+            // Verify a compaction split exists so already-minimal histories skip a no-op round.
+            && ai_compaction_plan_for_provider(
+                &conversation.messages,
+                context_window,
+                true,
+                &config.provider_type,
+            )
+            .is_some()
     }
 
     pub fn should_auto_compact_history(
@@ -115,6 +128,9 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
         conversation: &AiConversation,
         mut config: AiChatStreamConfig,
     ) -> bool {
+        if !self.settings.compaction.auto_compact {
+            return false;
+        }
         config.input_usage = self.state.input_usage_for(&conversation.id);
         let history = self.compose_ai_stream_history_for_conversation(
             Some(&conversation.id),
@@ -136,7 +152,11 @@ impl<Skills: AiSkillCatalogHost + ?Sized> AiConversationPrompt<'_, Skills> {
         } else {
             0
         };
-        ai_input_needs_compaction(next.saturating_add(draft), self.context_window(&config))
+        ai_input_needs_compaction_with_threshold(
+            next.saturating_add(draft),
+            self.context_window(&config),
+            self.settings.compaction.normalized_threshold_percent(),
+        )
     }
 
     pub fn build_ai_stream_history(

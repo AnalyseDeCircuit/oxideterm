@@ -186,7 +186,9 @@
       "copy": "응답 복사",
       "copied": "복사됨",
       "expand_message": "더 보기",
-      "collapse_message": "접기"
+      "collapse_message": "접기",
+      "from_conversation": "{{title}}에서 보냄",
+      "cross_conversation_note": "메모"
     },
     "thinking": {
       "thinking": "생각 중...",
@@ -226,7 +228,11 @@
       "last_actual_input": "지난 실제 입력량",
       "cache_last_request": "최근 요청",
       "cache_session_total": "세션 누적",
-      "cache_write": "캐시 쓰기"
+      "cache_write": "캐시 쓰기",
+      "compaction_nothing_to_compact": "압축할 대화 기록이 아직 충분하지 않습니다.",
+      "view_compaction_summary": "요약 보기",
+      "in_turn_compacted": "컨텍스트 압축됨",
+      "pruned_tool_outputs": "이전 도구 출력 {{count}}개 정리됨"
     },
     "model_selector": {
       "ok": "OK",
@@ -407,7 +413,10 @@
         "open_transport_profile": "전송 프로필 열기",
         "read_skill_resource": "스킬 리소스 읽기",
         "wait_terminal_output": "터미널 출력 대기",
-        "ask_user": "사용자에게 질문"
+        "ask_user": "사용자에게 질문",
+        "read_conversation_transcript": "현재 대화 원본 기록 읽기",
+        "read_other_conversation": "다른 대화 읽기",
+        "send_conversation_message": "다른 대화로 메시지 보내기"
       },
       "risk_labels": {
         "read": "읽기",

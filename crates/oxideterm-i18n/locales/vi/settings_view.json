@@ -1611,7 +1611,18 @@
       "resource_unknown": "Chưa rõ kết quả",
       "wait_until": "Chờ đến {{time}}",
       "dependency_failed": "Một bước tiên quyết đã thất bại; thao tác này chưa được thực hiện.",
-      "provider_template_xai": "xAI (Grok)"
+      "provider_template_xai": "xAI (Grok)",
+      "compaction_title": "Nén ngữ cảnh",
+      "compaction_hint": "Kiểm soát việc rút gọn kết quả công cụ cũ và tóm tắt lịch sử trong hội thoại dài.",
+      "compaction_auto": "Tự động nén hội thoại",
+      "compaction_auto_hint": "Tự động tóm tắt lịch sử trước đó trước khi chạm giới hạn cửa sổ ngữ cảnh.",
+      "compaction_threshold": "Ngưỡng tự động nén",
+      "compaction_threshold_hint": "Kích hoạt nén khi mức sử dụng đạt tỷ lệ này của cửa sổ ngữ cảnh mô hình.",
+      "compaction_prune_tools": "Rút gọn kết quả công cụ cũ",
+      "compaction_prune_tools_hint": "Cắt gọn hàng loạt kết quả công cụ lớn cũ nhưng vẫn giữ tóm tắt và lượt gần nhất.",
+      "tool_policy_read_conversation_transcript": "Đọc lịch sử đã nén của hội thoại hiện tại",
+      "tool_policy_read_other_conversation": "Liệt kê và đọc các hội thoại khác",
+      "tool_policy_send_conversation_message": "Gửi tin nhắn đến các hội thoại khác"
     },
     "sftp": {
       "unlimited_placeholder": "0 = không giới hạn",

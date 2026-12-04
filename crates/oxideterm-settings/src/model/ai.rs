@@ -176,6 +176,7 @@ impl Default for AiToolUseSettings {
             ("get_state", true),
             ("recall_preferences", true),
             ("list_memory_entries", true),
+            ("read_conversation_transcript", true),
             (AI_TOOL_LIST_BACKGROUND_TASKS, true),
             (AI_TOOL_GET_BACKGROUND_TASK, true),
             (AI_TOOL_INSPECT_HOST_TOOLS, true),
@@ -198,6 +199,8 @@ impl Default for AiToolUseSettings {
             ("open_app_surface", false),
             ("remember_preference", false),
             ("manage_memory_entry", false),
+            ("read_other_conversation", false),
+            ("send_conversation_message", false),
             (AI_TOOL_CREATE_BACKGROUND_TASK, false),
             (AI_TOOL_CANCEL_BACKGROUND_TASK, false),
             (AI_TOOL_CONTROL_HOST_TOOL, false),
@@ -375,6 +378,8 @@ pub struct AiSettings {
     pub model_context_windows: Map<String, Value>,
     #[serde(default)]
     pub user_context_windows: Map<String, Value>,
+    #[serde(default)]
+    pub compaction: AiCompactionSettings,
     pub custom_system_prompt: String,
     pub memory: AiMemorySettings,
     #[serde(default)]
@@ -414,6 +419,7 @@ impl Default for AiSettings {
             thinking_default_expanded: false,
             model_context_windows: Map::new(),
             user_context_windows: Map::new(),
+            compaction: AiCompactionSettings::default(),
             custom_system_prompt: String::new(),
             memory: AiMemorySettings::default(),
             skills: AiSkillsSettings::default(),
@@ -434,6 +440,30 @@ impl Default for AiSettings {
 pub struct AiWebSearchSettings {
     pub enabled: bool,
     pub provider_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AiCompactionSettings {
+    pub auto_compact: bool,
+    pub auto_compact_threshold_percent: u8,
+    pub prune_old_tool_outputs: bool,
+}
+
+impl Default for AiCompactionSettings {
+    fn default() -> Self {
+        Self {
+            auto_compact: true,
+            auto_compact_threshold_percent: 80,
+            prune_old_tool_outputs: true,
+        }
+    }
+}
+
+impl AiCompactionSettings {
+    pub fn normalized_threshold_percent(self) -> u8 {
+        self.auto_compact_threshold_percent.clamp(50, 95)
+    }
 }
 
 #[cfg(test)]

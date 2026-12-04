@@ -508,11 +508,22 @@ mod agent_loop_tests {
         let last = completed(
             json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Finished"}]}]),
         );
-        let (url, server) = model_server(vec![(200, first), (503, json!({})), (200, last)]).await;
+        let notes = completed(
+            json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Files read; result created."}]}]),
+        );
+        let (url, server) = model_server(vec![
+            (200, first),
+            (413, json!({})),
+            (200, notes),
+            (503, json!({})),
+            (200, last),
+        ])
+        .await;
         let mut config = loop_test_chat_config();
         config.api_protocol = crate::AiApiProtocol::Responses;
         config.base_url = url;
         config.tool_policy.enabled = true;
+        config.tool_policy.max_rounds = Some(1);
         config.tools = crate::orchestrator_tool_definitions()
             .into_iter()
             .filter(|tool| matches!(tool.name.as_str(), "read_resource" | "run_command"))
@@ -598,6 +609,11 @@ mod agent_loop_tests {
                 }
             }
             let checkpoint = checkpoint.unwrap();
+            assert_eq!(checkpoint.compaction_count, 1);
+            assert!(
+                checkpoint.last_compacted_after_tokens.unwrap()
+                    < checkpoint.last_compacted_before_tokens.unwrap()
+            );
             assert_eq!(
                 checkpoint
                     .actions
@@ -610,10 +626,14 @@ mod agent_loop_tests {
             assert_eq!(writes, 1);
             assert_eq!(answer, "Finished");
         });
-        let history = vec![agent_chat_message(
-            AiChatRole::User,
-            "Read both files, then create the result".into(),
-        )];
+        let history = vec![
+            agent_chat_message(AiChatRole::User, "Earlier investigation".into()),
+            agent_chat_message(AiChatRole::Assistant, "older evidence ".repeat(1000)),
+            agent_chat_message(
+                AiChatRole::User,
+                "Read both files, then create the result".into(),
+            ),
+        ];
         tokio::time::timeout(
             Duration::from_secs(10),
             run_ai_chat_tool_loop(
@@ -636,7 +656,7 @@ mod agent_loop_tests {
         .unwrap();
         host.join().unwrap();
         let requests = server.await.unwrap();
-        let outputs=requests[1]["input"].as_array().unwrap().iter().filter(|item|item["type"]=="function_call_output")
+        let outputs=requests[3]["input"].as_array().unwrap().iter().filter(|item|item["type"]=="function_call_output")
             .map(|item|(item["call_id"].as_str().unwrap(),serde_json::from_str::<Value>(item["output"].as_str().unwrap()).unwrap()["summary"].as_str().unwrap().to_owned())).collect::<Vec<_>>();
         assert_eq!(
             outputs,
@@ -646,8 +666,48 @@ mod agent_loop_tests {
                 ("wire-write", "Created result".into())
             ]
         );
-        assert_eq!(requests[1], requests[2]);
+        assert_eq!(requests[3], requests[4]);
     }
+    #[tokio::test]
+    async fn rolling_summary_carries_the_first_finding_and_sends_images_only_at_the_end() {
+        let replies = ["Port 9000 is occupied.", "Check the service on port 9000."]
+            .map(|text| (200, completed(json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]))));
+        let (url, server) = model_server(replies.into()).await;
+        let mut config = loop_test_chat_config();
+        config.api_protocol = crate::AiApiProtocol::Responses;
+        config.base_url = url;
+        config.tools = crate::orchestrator_tool_definitions();
+        config.tool_choice = crate::AiToolChoice::Required;
+        let mut source =
+            agent_chat_message(AiChatRole::User, format!("{}最后一步", "界".repeat(550)));
+        let image = crate::AiImageAttachment::new(
+            "port.png".into(),
+            "image/png".into(),
+            8,
+            8,
+            b"image",
+            b"thumb",
+        )
+        .unwrap();
+        crate::set_message_images(&mut source, vec![image]);
+        let outcome =
+            run_ai_compaction_summary(config, vec![source], 1400, Some("Keep port numbers".into()))
+                .await;
+        assert_eq!(outcome, ("Check the service on port 9000.".into(), false));
+        let requests = server.await.unwrap();
+        let first = requests[0]["input"][1]["content"].as_str().unwrap();
+        assert!(first.contains("Focus instructions: Keep port numbers"));
+        let last = &requests[1]["input"][1]["content"];
+        let text = last[0]["text"].as_str().unwrap();
+        assert!(text.contains("[Previous Summary]: Port 9000 is occupied."));
+        assert!(text.contains("最后一步"));
+        assert_eq!(last[1]["type"], "input_image");
+        for request in requests {
+            assert_eq!(request["max_output_tokens"], 512);
+            assert_eq!(request.get("tools"), None);
+        }
+    }
+
     #[tokio::test]
     async fn running_compaction_keeps_middle_evidence_and_does_not_replace_history_on_failure() {
         for success in [true, false] {
@@ -990,6 +1050,7 @@ fn loop_test_chat_config() -> crate::AiChatStreamConfig {
         memory_context: None,
         memory_entry_ids: Vec::new(),
         prompt_cache_key: None,
+        compaction: crate::AiCompactionPolicy::default(),
         input_usage: Default::default(),
         tool_policy: Default::default(),
         tools: Vec::new(),
