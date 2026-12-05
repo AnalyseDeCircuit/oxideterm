@@ -17,6 +17,7 @@ pub(in crate::workspace) enum ActiveTabWindowModalKind {
     ManagedKey,
     PortablePassword,
     VaultPassword,
+    ReleaseHistory,
     SessionManagerGroupManager,
     SessionManagerDelete,
     ForwardEdit,
@@ -406,6 +407,15 @@ impl ActiveWindowModalOwner {
     }
 
     fn allows_modal_ime(self) -> bool {
+        if matches!(
+            self,
+            Self::ActiveTabWindowModal {
+                kind: ActiveTabWindowModalKind::ReleaseHistory,
+                ..
+            }
+        ) {
+            return false;
+        }
         if let Self::HostRedisDialog(kind) = self {
             // The value viewer and the delete confirmation have no text field.
             return kind.accepts_text_input();
@@ -1097,7 +1107,12 @@ impl WorkspaceApp {
             TabKind::Settings => {
                 let settings = &self.settings_views.window_chrome.read(cx).state;
                 let ai = self.knowledge_page(cx).read(cx);
-                if let Some(phase) = settings.vault_password {
+                if let Some(phase) = settings.release_history {
+                    Some(ActiveTabWindowModalSnapshot {
+                        kind: ActiveTabWindowModalKind::ReleaseHistory,
+                        phase,
+                    })
+                } else if let Some(phase) = settings.vault_password {
                     Some(ActiveTabWindowModalSnapshot {
                         kind: ActiveTabWindowModalKind::VaultPassword,
                         phase,
@@ -1735,6 +1750,19 @@ impl WorkspaceApp {
                         cx,
                     ),
                     _ => {}
+                }
+                true
+            }
+            ActiveTabWindowModalKind::ReleaseHistory => {
+                use oxideterm_gpui_settings_view::entity::ReleaseHistoryRequest;
+                let request = match event.keystroke.key.as_str() {
+                    "escape" => Some(ReleaseHistoryRequest::Close),
+                    "up" => Some(ReleaseHistoryRequest::SelectAdjacent { delta: -1 }),
+                    "down" => Some(ReleaseHistoryRequest::SelectAdjacent { delta: 1 }),
+                    _ => None,
+                };
+                if let Some(request) = request {
+                    self.handle_release_history_request(request, cx);
                 }
                 true
             }

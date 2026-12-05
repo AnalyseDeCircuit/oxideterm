@@ -11,6 +11,7 @@
 
 mod channel;
 mod download;
+mod history;
 mod install;
 mod integrity;
 mod manifest;
@@ -28,6 +29,10 @@ pub use channel::{
 pub use download::{
     DownloadProgress, NativeUpdateClient, NativeUpdateDownload, NativeUpdateError,
     NativeUpdateRequest, NativeUpdateStatus, prune_resumable_update_cache,
+};
+pub use history::{
+    ATOMGIT_RELEASE_TAG_PREFIX, ATOMGIT_RELEASES_API_URL, DEFAULT_RELEASE_HISTORY_PAGE_SIZE,
+    GITHUB_RELEASE_TAG_PREFIX, GITHUB_RELEASES_API_URL, ReleaseHistoryEntry, ReleaseHistoryPage,
 };
 pub use install::{
     InstallActionKind, InstallPackageKind, InstallStrategy, NativeInstallContext,

@@ -9,6 +9,7 @@ use crate::{
     command_specs::{CommandSpecsBindings, CommandSpecsDialog},
     connections_page::ConnectionDialog,
     entity::SettingsWorkspaceEntity,
+    help_page::{ReleaseHistoryDialog, ReleaseHistoryDialogFrame, ReleaseHistoryDispatch},
     highlight_page::HighlightEditor,
     mcp_page::McpClientDialog,
     navigation_editor::{SettingsNavigationEditor, SettingsNavigationEditorFrame},
@@ -37,6 +38,8 @@ pub struct SettingsViewBindings {
     pub portable_controls: crate::components::SettingsControlsSource,
     pub finish_portable: FinishDialog,
     pub vault_dispatch: crate::vault_page::VaultDispatch,
+    pub release_history_frame: Rc<dyn Fn(&App) -> Option<ReleaseHistoryDialogFrame>>,
+    pub release_history_dispatch: ReleaseHistoryDispatch,
     pub theme_picker_frame: Rc<dyn Fn(&Window, &App) -> Option<SettingsThemePickerFrame>>,
     pub apply_theme: Rc<dyn Fn(SettingsSelect, String, &mut App)>,
 }
@@ -65,6 +68,7 @@ pub struct SettingsViews {
     pub navigation_editor: Entity<SettingsNavigationEditor>,
     pub portable_password_dialog: Entity<PortablePasswordDialog>,
     pub vault_password_dialog: Entity<crate::vault_page::VaultPasswordDialog>,
+    pub release_history_dialog: Entity<ReleaseHistoryDialog>,
     pub theme_picker: Entity<SettingsThemePicker>,
 }
 
@@ -256,6 +260,14 @@ impl SettingsViews {
                     settings,
                     bindings.portable_controls.clone(),
                     bindings.vault_dispatch,
+                    cx,
+                )
+            }),
+            release_history_dialog: cx.new(|cx| {
+                ReleaseHistoryDialog::new(
+                    settings,
+                    bindings.release_history_frame,
+                    bindings.release_history_dispatch,
                     cx,
                 )
             }),

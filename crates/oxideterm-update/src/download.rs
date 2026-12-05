@@ -69,6 +69,18 @@ pub enum NativeUpdateError {
     #[error("Failed to parse update manifest: {0}")]
     ManifestJson(#[source] serde_json::Error),
 
+    #[error("Failed to fetch release history: {0}")]
+    ReleaseHistoryFetch(#[source] reqwest::Error),
+
+    #[error("Release history returned HTTP {status}: {url}")]
+    ReleaseHistoryStatus {
+        status: reqwest::StatusCode,
+        url: String,
+    },
+
+    #[error("Failed to parse release history: {0}")]
+    ReleaseHistoryJson(#[source] serde_json::Error),
+
     #[error("No update package found for platform {os}/{arch}")]
     UnsupportedPlatform {
         os: &'static str,
@@ -130,7 +142,7 @@ pub struct DownloadProgress {
 
 #[derive(Clone)]
 pub struct NativeUpdateClient {
-    http: reqwest::Client,
+    pub(super) http: reqwest::Client,
 }
 
 impl NativeUpdateClient {

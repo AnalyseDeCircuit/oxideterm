@@ -1204,7 +1204,8 @@ impl WorkspaceApp {
                 self.clear_ime_selection();
             }
             self.settings_workspace.update(cx, |settings, cx| {
-                settings.dismiss_vault_password_dialog(cx)
+                settings.dismiss_vault_password_dialog(cx);
+                settings.dismiss_release_history_dialog(cx);
             });
         }
         if tab.kind == TabKind::NotificationCenter {

@@ -111,6 +111,7 @@ impl HelpPage<'_> {
         let mut area = div().flex().flex_col().gap(px(12.0)).child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(12.0))
                 .child(page.help_outline_button_with_disabled(
@@ -118,6 +119,12 @@ impl HelpPage<'_> {
                     button_icon,
                     disabled,
                     HelpRequest::Check,
+                    cx,
+                ))
+                .child(page.help_outline_button(
+                    self.i18n.t("settings_view.help.version_history"),
+                    "lucide/history.svg",
+                    HelpRequest::ReleaseHistory,
                     cx,
                 ))
                 .children(self.help_update_status_inline(&update_state)),

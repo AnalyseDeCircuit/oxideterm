@@ -302,6 +302,35 @@ impl WorkspaceApp {
                             .update(cx, |app, cx| app.handle_vault_settings_request(request, cx));
                     }
                 }),
+                release_history_frame: Rc::new({
+                    let owner = cx.weak_entity();
+                    move |cx| {
+                        let owner = owner.upgrade()?;
+                        let app = owner.read(cx);
+                        Some(
+                            oxideterm_gpui_settings_view::help_page::ReleaseHistoryDialogFrame {
+                                tokens: app.tokens,
+                                i18n: app.i18n.clone(),
+                                markdown_options: app.localized_markdown_options(),
+                                markdown_actions: MarkdownCodeBlockActions {
+                                    on_run: None,
+                                    on_mermaid_zoom: Some(
+                                        Self::mermaid_zoom_handler_for_workspace(owner),
+                                    ),
+                                },
+                                current_version: oxideterm_environment::app_version(),
+                            },
+                        )
+                    }
+                }),
+                release_history_dispatch: Rc::new({
+                    let owner = cx.weak_entity();
+                    move |request, cx| {
+                        let _ = owner.update(cx, |app, cx| {
+                            app.handle_release_history_request(request, cx)
+                        });
+                    }
+                }),
                 theme_picker_frame,
                 apply_theme,
             },

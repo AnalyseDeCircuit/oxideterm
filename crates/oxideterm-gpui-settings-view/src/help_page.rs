@@ -5,6 +5,12 @@ pub use desktop::HelpPage;
 
 mod documents;
 pub use documents::SettingsMarkdownDialog;
+#[cfg(not(target_family = "wasm"))]
+mod release_history_dialog;
+#[cfg(not(target_family = "wasm"))]
+pub use release_history_dialog::{
+    ReleaseHistoryDialog, ReleaseHistoryDialogFrame, ReleaseHistoryDispatch,
+};
 
 use std::{ops::Deref, rc::Rc};
 
@@ -50,6 +56,7 @@ pub enum HelpRequest {
     Cancel,
     SkipVersion,
     ReleaseNotes,
+    ReleaseHistory,
     Legal,
     ThirdParty,
     Logs,

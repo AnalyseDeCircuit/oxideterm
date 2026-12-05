@@ -36,6 +36,8 @@ mod known_hosts;
 mod network;
 mod portable;
 mod privilege;
+#[cfg(not(target_family = "wasm"))]
+mod release_history;
 mod totp;
 mod vault;
 use vault::VaultSettingsAction;
@@ -43,6 +45,7 @@ pub use vault::{VaultPasswordDialogMode, VaultSettingsRequest};
 
 pub use connections::{ManagedKeyFileImportRequest, ManagedKeyPasteImportRequest};
 pub use known_hosts::KnownHostsState;
+pub use release_history::ReleaseHistoryRequest;
 pub use totp::TotpDraft;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -499,6 +502,7 @@ pub struct SettingsWorkspaceEntity {
     launch_at_login_generation: u64,
     launch_at_login_task: Option<Task<()>>,
     pub(crate) native_update: NativeUpdateRuntime,
+    pub(crate) release_history: release_history::ReleaseHistoryState,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -711,6 +715,7 @@ impl SettingsWorkspaceEntity {
             launch_at_login_generation: 0,
             launch_at_login_task: None,
             native_update: NativeUpdateRuntime::new(cx),
+            release_history: Default::default(),
         }
     }
 
@@ -723,6 +728,7 @@ impl SettingsWorkspaceEntity {
             return false;
         }
         self.dismiss_vault_password_dialog(cx);
+        self.dismiss_release_history_dialog(cx);
         self.totp_draft = None;
         self.totp_error = None;
         if tab != SettingsTab::Discovery {
