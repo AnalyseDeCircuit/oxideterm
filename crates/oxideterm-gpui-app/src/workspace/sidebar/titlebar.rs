@@ -88,9 +88,15 @@ pub(in crate::workspace) fn handle_window_drag_mouse_down(
 fn window_titlebar_visibility(
     is_linux: bool,
     is_fullscreen: bool,
+    decorations: gpui::Decorations,
     show_window_titlebar: bool,
 ) -> bool {
-    !is_fullscreen && (!is_linux || show_window_titlebar)
+    // On Linux, server-decorated windows (e.g. DDE/UOS, XFCE, or Wayland SSD
+    // compositors) already provide a native titlebar; hide client chrome to
+    // avoid stacked double titlebars and duplicate caption buttons.
+    !is_fullscreen
+        && (!is_linux
+            || (show_window_titlebar && matches!(decorations, gpui::Decorations::Client { .. })))
 }
 
 #[derive(Clone, Copy)]
@@ -165,6 +171,7 @@ impl WorkspaceApp {
         window_titlebar_visibility(
             cfg!(target_os = "linux"),
             window.is_fullscreen(),
+            window.window_decorations(),
             self.settings_store
                 .settings()
                 .appearance
@@ -774,6 +781,28 @@ mod tests {
     impl gpui::Render for CloseGuardView {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().size_full()
+        }
+    }
+
+    #[test]
+    fn linux_server_decorations_suppress_client_titlebar() {
+        let client = gpui::Decorations::Client {
+            tiling: gpui::Tiling::default(),
+        };
+        let server = gpui::Decorations::Server;
+        for (is_linux, is_fullscreen, decorations, show_setting, expected) in [
+            (true, false, client, true, true),
+            (true, false, server, true, false),
+            (true, false, client, false, false),
+            (true, true, client, true, false),
+            (false, false, server, false, true),
+            (false, true, server, true, false),
+        ] {
+            assert_eq!(
+                window_titlebar_visibility(is_linux, is_fullscreen, decorations, show_setting),
+                expected,
+                "is_linux={is_linux} fullscreen={is_fullscreen} decorations={decorations:?} show={show_setting}"
+            );
         }
     }
 

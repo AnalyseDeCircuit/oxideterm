@@ -376,6 +376,10 @@ impl WorkspaceWindowNativeStyle {
                     let _ = session.update(cx, |session, cx| {
                         session.sync_system_appearance(window.appearance(), cx)
                     });
+                    // Linux Wayland/X11 decoration mode transitions notify via
+                    // appearance_changed without toggling light/dark polarity.
+                    #[cfg(target_os = "linux")]
+                    window.refresh();
                 }));
         }
         let (vibrancy_mode, window_opacity, corner_style) =
