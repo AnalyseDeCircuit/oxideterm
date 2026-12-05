@@ -86,7 +86,7 @@ jobs:
               url = f"{api_base}{path}"
               data = None
               headers = {
-                  "PRIVATE-TOKEN": token,
+                  "Authorization": f"Bearer {token}",
                   "Accept": "application/json",
               }
               if payload is not None:
@@ -100,6 +100,24 @@ jobs:
               except urllib.error.HTTPError as exc:
                   err_body = exc.read().decode("utf-8", errors="replace")
                   return exc.code, err_body
+
+          # Verify token against AtomGit first so auth failures report clearly.
+          me_req = urllib.request.Request(
+              "https://api.atomgit.com/api/v5/user",
+              headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+              method="GET",
+          )
+          try:
+              with urllib.request.urlopen(me_req, timeout=30) as resp:
+                  me = json.loads(resp.read().decode("utf-8", errors="replace"))
+                  print(f"Authenticated on AtomGit as: {me.get('login') or me.get('username') or 'ok'}")
+          except urllib.error.HTTPError as exc:
+              err_body = exc.read().decode("utf-8", errors="replace")
+              raise SystemExit(
+                  f"ATOMGIT_TOKEN was rejected by AtomGit (HTTP {exc.code}): {err_body}\n"
+                  "Please verify the GitHub Actions secret ATOMGIT_TOKEN holds a valid AtomGit "
+                  "Personal Access Token (not a GitHub token) with repo/release write scope."
+              )
 
           # Check whether the release already exists on AtomGit so reruns stay idempotent.
           status, releases = atomgit_request("GET", "/releases?per_page=100")
@@ -115,8 +133,8 @@ jobs:
                   "tag_name": tag,
                   "target_commitish": gh_meta.get("targetCommitish") or "main",
                   "name": gh_meta.get("name") or tag,
-                  "body": gh_meta.get("body") or "",
-                  "prerelease": bool(gh_meta.get("isPrerelease", False)),
+                  "body": gh_meta.get("body") or tag,
+                  "release_status": "pre" if gh_meta.get("isPrerelease", False) else "latest",
               }
               status, created = atomgit_request("POST", "/releases", create_payload)
               if status not in (200, 201):
