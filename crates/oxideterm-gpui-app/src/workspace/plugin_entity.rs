@@ -1697,6 +1697,122 @@ impl PluginWorkspaceEntity {
         }
     }
 
+    pub(in crate::workspace) fn start_local_package_inspect(&mut self, path: PathBuf) -> bool {
+        if self.manager_operation_in_flight() || self.release_shutdown_started {
+            return false;
+        }
+        self.manager_operation_in_flight = true;
+        let source_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| path.display().to_string());
+        let delivery_tx = self.manager_delivery_tx.clone();
+        self.spawn_owned_task(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                plugin_host::NativePluginRegistry::read_and_inspect_plugin_package_file(&path)
+                    .map(|(bytes, preview)| (Zeroizing::new(bytes), preview))
+            })
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|result| result);
+            let _ = delivery_tx.send(
+                plugin_manager::NativePluginManagerDelivery::LocalPackageInspected {
+                    source_name,
+                    result,
+                },
+            );
+        });
+        true
+    }
+
+    pub(in crate::workspace) fn start_local_package_install(
+        &mut self,
+        settings_path: PathBuf,
+        expected_id: String,
+        sha256: String,
+        package_bytes: Zeroizing<Vec<u8>>,
+        overwrite: bool,
+        retired_desktops: Vec<std::thread::JoinHandle<()>>,
+    ) -> bool {
+        if self.manager_operation_in_flight() || self.release_shutdown_started {
+            return false;
+        }
+        self.manager_operation_in_flight = true;
+        self.remote_desktop_install_pending = self
+            .registry
+            .plugins()
+            .iter()
+            .filter(|plugin| plugin.manifest.id == expected_id)
+            .filter(|plugin| {
+                plugin.manifest.runtime.as_ref().is_some_and(|runtime| {
+                    runtime.kind == plugin_host::NativePluginRuntimeKind::RemoteDesktop
+                })
+            })
+            .map(|plugin| plugin.manifest.id.clone())
+            .collect();
+        if expected_id == "com.oxideterm.terminal.mosh" {
+            self.remote_desktop_install_pending
+                .insert("com.oxideterm.terminal.mosh".into());
+        }
+        let delivery_tx = self.manager_delivery_tx.clone();
+        let mut audit = plugin_management_audit(
+            Some(expected_id.as_str()),
+            if overwrite {
+                "plugin_local_upgrade"
+            } else {
+                "plugin_local_install"
+            },
+        );
+        self.spawn_owned_task(async move {
+            if !retired_desktops.is_empty() {
+                let _ = tokio::task::spawn_blocking(move || {
+                    for worker in retired_desktops {
+                        let _ = worker.join();
+                    }
+                })
+                .await;
+            }
+            let result = tokio::task::spawn_blocking(move || {
+                plugin_host::NativePluginRegistry::install_plugin_package_from_bytes(
+                    &settings_path,
+                    &package_bytes,
+                    Some(&sha256),
+                    overwrite,
+                )
+            })
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|result| result);
+            match &result {
+                Ok(installed) => {
+                    audit.summary(&installed.manifest.id);
+                    audit.finish(
+                        oxideterm_audit::AuditOutcome::Succeeded,
+                        oxideterm_audit::AuditEvidence::Protocol,
+                        None,
+                        None,
+                    );
+                }
+                Err(_) => {
+                    audit.finish(
+                        oxideterm_audit::AuditOutcome::Failed,
+                        oxideterm_audit::AuditEvidence::Protocol,
+                        None,
+                        None,
+                    );
+                }
+            }
+            let _ = delivery_tx.send(
+                plugin_manager::NativePluginManagerDelivery::LocalPackageInstalled {
+                    plugin_id: expected_id,
+                    result,
+                },
+            );
+        });
+        true
+    }
+
     pub(in crate::workspace) fn start_update_check(
         &mut self,
         registry_url: Zeroizing<String>,
@@ -1760,6 +1876,10 @@ impl PluginWorkspaceEntity {
         while let Some(delivery) = self.manager_deliveries.pop_front() {
             if let plugin_manager::NativePluginManagerDelivery::Install {
                 outcome: plugin_manager::NativePluginInstallOutcome::Installed(result),
+                ..
+            }
+            | plugin_manager::NativePluginManagerDelivery::LocalPackageInstalled {
+                result: Ok(result),
                 ..
             } = &delivery
             {
@@ -1876,6 +1996,77 @@ impl PluginWorkspaceEntity {
                             plugin_manager::NativePluginManagerOperationStatus::Error(
                                 i18n.t("plugin.install_error"),
                             );
+                        false
+                    }
+                }
+            }
+            plugin_manager::NativePluginManagerDelivery::LocalPackageInspected {
+                source_name,
+                result,
+            } => {
+                match result {
+                    Ok((package_bytes, preview)) => {
+                        let installed_version = self
+                            .registry
+                            .plugins()
+                            .iter()
+                            .find(|plugin| plugin.manifest.id == preview.manifest.id)
+                            .map(|plugin| plugin.manifest.version.clone());
+                        self.manager_state.pending_local_install =
+                            Some(plugin_manager::NativePluginPendingLocalInstall {
+                                source_name,
+                                package_bytes,
+                                preview,
+                                installed_version,
+                            });
+                        self.manager_state.operation_status =
+                            plugin_manager::NativePluginManagerOperationStatus::Idle;
+                    }
+                    Err(error) => {
+                        self.manager_state.pending_local_install = None;
+                        self.manager_state.operation_status =
+                            plugin_manager::NativePluginManagerOperationStatus::Error(
+                                i18n.t("plugin.local_import_error")
+                                    .replace("{{error}}", &error),
+                            );
+                    }
+                }
+                self.manager_state.section_list_state.splice(0..1, 1);
+                false
+            }
+            plugin_manager::NativePluginManagerDelivery::LocalPackageInstalled {
+                plugin_id,
+                result,
+            } => {
+                self.manager_state.active_install = None;
+                match result {
+                    Ok(installed) => {
+                        let installed_id = installed.manifest.id.clone();
+                        self.manager_state.failed_install_ids.remove(&installed_id);
+                        let message = i18n
+                            .t("plugin.url_install_success")
+                            .replace("{{name}}", &installed.manifest.name);
+                        self.replace_registry(
+                            plugin_host::NativePluginRegistry::discover(settings_path),
+                            cx,
+                        );
+                        self.manager_state
+                            .available_updates
+                            .retain(|entry| entry.id != installed_id);
+                        self.manager_state.pending_local_install = None;
+                        self.manager_state.operation_status =
+                            plugin_manager::NativePluginManagerOperationStatus::Success(message);
+                        self.manager_state.section_list_state.splice(0..1, 1);
+                        true
+                    }
+                    Err(error) => {
+                        self.manager_state.failed_install_ids.insert(plugin_id);
+                        self.manager_state.operation_status =
+                            plugin_manager::NativePluginManagerOperationStatus::Error(
+                                i18n.t("plugin.local_import_error")
+                                    .replace("{{error}}", &error),
+                            );
+                        self.manager_state.section_list_state.splice(0..1, 1);
                         false
                     }
                 }
@@ -2067,6 +2258,7 @@ impl PluginWorkspaceEntity {
         self.manager_state.install_queue.clear();
         self.manager_state.active_install = None;
         self.manager_state.pending_overwrite = None;
+        self.manager_state.pending_local_install = None;
         self.subscription_sampler_running = false;
         self.subscription_sampler_generation = self.subscription_sampler_generation.wrapping_add(1);
         self.subscription_sampler_task.take();
@@ -2986,6 +3178,8 @@ impl PluginWorkspaceEntity {
                 matches!(
                     delivery,
                     plugin_manager::NativePluginManagerDelivery::Install { .. }
+                        | plugin_manager::NativePluginManagerDelivery::LocalPackageInspected { .. }
+                        | plugin_manager::NativePluginManagerDelivery::LocalPackageInstalled { .. }
                         | plugin_manager::NativePluginManagerDelivery::CheckUpdates(_)
                 )
             }) {
@@ -2995,6 +3189,7 @@ impl PluginWorkspaceEntity {
                 matches!(
                     delivery,
                     plugin_manager::NativePluginManagerDelivery::Install { .. }
+                        | plugin_manager::NativePluginManagerDelivery::LocalPackageInstalled { .. }
                 )
             }) {
                 self.remote_desktop_install_pending.clear();

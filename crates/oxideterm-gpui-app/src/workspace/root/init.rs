@@ -824,7 +824,9 @@ impl WorkspaceApp {
                 workspace.enqueue_plugin_window_effect(event, cx);
             },
         );
-        plugin_entity.update(cx, |plugins, _cx| plugins.start_compatibility_refresh());
+        if !settings_store.settings().general.effective_offline_mode() {
+            plugin_entity.update(cx, |plugins, _cx| plugins.start_compatibility_refresh());
+        }
         let text_input_anchors = TextInputAnchorStore::default();
         quick_commands::mount(
             &terminal,

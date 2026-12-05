@@ -53,7 +53,7 @@ fn main() {
         eprintln!("failed to initialize OxideTerm portable runtime: {error}");
         std::process::exit(1);
     }
-    apply_startup_graphics_overrides(&native_launch_args.graphics);
+    apply_startup_graphics_overrides(&native_launch_args.graphics, native_launch_args.offline);
     let single_instance = single_instance::acquire_or_forward(
         native_launch_args.handoff_path.clone(),
         native_launch_args.connection_launch,
@@ -394,6 +394,7 @@ struct NativeLaunchArgs {
     handoff_path: Option<PathBuf>,
     connection_launch: Option<oxideterm_ssh_launch::NativeConnectionLaunch>,
     graphics: StartupGraphicsArgs,
+    offline: bool,
 }
 
 fn native_launch_args() -> Result<NativeLaunchArgs, String> {
@@ -406,6 +407,7 @@ fn parse_native_launch_args(
     let mut handoff_path = None;
     let mut connection_launch = None;
     let mut graphics = StartupGraphicsArgs::default();
+    let mut offline = false;
     let default_username = whoami::username();
     while let Some(arg) = args.next() {
         if arg == "--local-launch-stdin" {
@@ -441,6 +443,13 @@ fn parse_native_launch_args(
                     return Err("--safe-render does not take a value".into());
                 }
                 graphics.safe_render = true;
+                continue;
+            }
+            "--offline" => {
+                if value.is_some() {
+                    return Err("--offline does not take a value".into());
+                }
+                offline = true;
                 continue;
             }
             "--gpu-backend" => {
@@ -490,6 +499,7 @@ fn parse_native_launch_args(
         handoff_path,
         connection_launch,
         graphics,
+        offline,
     })
 }
 
@@ -583,7 +593,7 @@ fn resolve_startup_graphics(
     }
 }
 
-fn apply_startup_graphics_overrides(cli: &StartupGraphicsArgs) {
+fn apply_startup_graphics_overrides(cli: &StartupGraphicsArgs, offline_cli: bool) {
     let env = StartupGraphicsEnv {
         safe_render: std::env::var("OXIDETERM_SAFE_RENDER").is_ok_and(|value| {
             matches!(
@@ -610,6 +620,9 @@ fn apply_startup_graphics_overrides(cli: &StartupGraphicsArgs) {
     // SAFETY: This is called only during single-threaded startup, before instance
     // handling, logging, or GPUI can start threads that read the environment.
     unsafe {
+        if offline_cli {
+            std::env::set_var(oxideterm_settings::OFFLINE_MODE_ENV, "1");
+        }
         if graphics.gpu_backend != GpuBackendPreference::Auto || cli.gpu_backend.is_some() {
             std::env::set_var(GPU_BACKEND_ENV, graphics.gpu_backend.as_env_value());
         }
@@ -693,6 +706,7 @@ mod startup_graphics_tests {
         let parsed = parse_native_launch_args(
             [
                 "--safe-render",
+                "--offline",
                 "--gpu-backend=software",
                 "--display-protocol",
                 "x11",
@@ -704,6 +718,7 @@ mod startup_graphics_tests {
         )
         .unwrap();
         assert!(parsed.graphics.safe_render);
+        assert!(parsed.offline);
         assert_eq!(
             parsed.graphics.gpu_backend,
             Some(GpuBackendPreference::Software)
@@ -738,6 +753,7 @@ mod startup_graphics_tests {
                 &["--display-protocol="],
                 "--display-protocol requires a value: auto, wayland, x11",
             ),
+            (&["--offline=true"][..], "--offline does not take a value"),
             (
                 &["--render-profile"],
                 "--render-profile requires a value: auto, quality, low-power, compatibility",

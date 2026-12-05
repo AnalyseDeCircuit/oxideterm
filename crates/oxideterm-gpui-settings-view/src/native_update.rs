@@ -179,7 +179,11 @@ impl SettingsWorkspaceEntity {
                 .map(|parent| parent.join("updates"))
                 .unwrap_or_else(|| PathBuf::from("updates"))
         };
+        let offline_mode = environment.general.effective_offline_mode();
         match action {
+            NativeUpdateAction::Check(_) | NativeUpdateAction::Download if offline_mode => {
+                return;
+            }
             NativeUpdateAction::Check(kind) => {
                 let install_flavor = install_context().map(|context| context.install_flavor);
                 self.start_native_update_check(

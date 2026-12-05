@@ -19,6 +19,8 @@ pub struct GeneralSettings {
     pub external_connection_uris_enabled: bool,
     #[serde(rename = "autoCheckUpdates", default = "default_auto_check_updates")]
     pub auto_check_updates: bool,
+    #[serde(rename = "offlineMode", default)]
+    pub offline_mode: bool,
     #[serde(
         rename = "skippedUpdateVersion",
         default,
@@ -41,10 +43,36 @@ impl Default for GeneralSettings {
             wrap_tab_switching: default_wrap_tab_switching(),
             external_connection_uris_enabled: default_external_connection_uris_enabled(),
             auto_check_updates: default_auto_check_updates(),
+            offline_mode: false,
             skipped_update_version: None,
             update_proxy: UpdateProxySettings::default(),
             extra: ExtraFields::new(),
         }
+    }
+}
+
+pub const OFFLINE_MODE_ENV: &str = "OXIDETERM_OFFLINE";
+
+pub fn parse_offline_mode_env_token(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+pub fn offline_mode_env_override() -> Option<bool> {
+    std::env::var(OFFLINE_MODE_ENV)
+        .ok()
+        .as_deref()
+        .and_then(parse_offline_mode_env_token)
+}
+
+impl GeneralSettings {
+    /// Returns whether official public network requests (update checks, release
+    /// history, and plugin marketplace fetches) are disabled for this session.
+    pub fn effective_offline_mode(&self) -> bool {
+        offline_mode_env_override().unwrap_or(self.offline_mode)
     }
 }
 
@@ -796,6 +824,28 @@ impl Default for TerminalSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn general_offline_mode_defaults_off_and_preserves_explicit_opt_in() {
+        let mut general = serde_json::to_value(GeneralSettings::default()).unwrap();
+        assert_eq!(
+            general.as_object_mut().unwrap().remove("offlineMode"),
+            Some(false.into())
+        );
+        assert!(
+            !serde_json::from_value::<GeneralSettings>(general)
+                .unwrap()
+                .offline_mode
+        );
+
+        let settings = crate::sanitize_settings_value(serde_json::json!({
+            "general": { "offlineMode": true }
+        }))
+        .unwrap()
+        .settings;
+        assert!(settings.general.offline_mode);
+        assert_eq!(settings.to_value()["general"]["offlineMode"], true);
+    }
 
     #[test]
     fn missing_terminal_fields_preserve_legacy_and_safe_defaults() {

@@ -1,4 +1,5 @@
 use gpui::{AnyElement, App, div, prelude::*};
+use oxideterm_gpui_ui::switch::{SwitchOptions, switch_with};
 use oxideterm_settings_model::SettingsSectionId;
 
 use crate::{SettingsSelect, components::SettingsControls, select_menu::language_label};
@@ -33,6 +34,42 @@ impl SettingsControls<'_> {
                     cx,
                 )],
             ),
+            SettingsSectionId::GeneralOfflineMode => {
+                let forced = oxideterm_settings::offline_mode_env_override();
+                let effective = forced.unwrap_or(settings.general.offline_mode);
+                let hint_key = if forced.is_some() {
+                    "settings_view.general.offline_mode_env_hint"
+                } else {
+                    "settings_view.general.offline_mode_hint"
+                };
+                let row = if forced.is_some() {
+                    self.setting_row(
+                        "settings_view.general.offline_mode",
+                        hint_key,
+                        switch_with(
+                            &self.tokens,
+                            "settings-offline-mode",
+                            self.i18n.t("settings_view.general.offline_mode"),
+                            effective,
+                            SwitchOptions {
+                                disabled: true,
+                                ..SwitchOptions::default()
+                            },
+                        )
+                        .into_any_element(),
+                        cx,
+                    )
+                } else {
+                    self.bool_row(
+                        "settings_view.general.offline_mode",
+                        hint_key,
+                        effective,
+                        |settings, enabled| settings.general.offline_mode = enabled,
+                        cx,
+                    )
+                };
+                self.settings_card("settings_view.general.offline_mode", "", vec![row])
+            }
             SettingsSectionId::GeneralExternalConnectionUris => self.settings_card(
                 "settings_view.general.connection_uri_integration",
                 "settings_view.general.connection_uri_integration_hint",

@@ -156,10 +156,28 @@ impl WorkspaceApp {
         }
     }
 
+    pub(in crate::workspace) fn is_offline_mode(&self) -> bool {
+        self.settings_store
+            .settings()
+            .general
+            .effective_offline_mode()
+    }
+
+    pub(in crate::workspace) fn notify_offline_mode_blocked(&mut self, cx: &mut Context<Self>) {
+        self.send_settings_notice(
+            self.i18n.t("settings_view.general.offline_mode_blocked"),
+            TerminalNoticeVariant::Warning,
+            cx,
+        );
+    }
+
     pub(in crate::workspace) fn schedule_automatic_native_update_check(
         &mut self,
         cx: &mut Context<Self>,
     ) {
+        if self.is_offline_mode() {
+            return;
+        }
         self.settings_workspace.update(cx, |settings, cx| {
             settings.schedule_automatic_native_update_check(cx);
         });
@@ -170,6 +188,17 @@ impl WorkspaceApp {
         action: NativeUpdateAction,
         cx: &mut Context<Self>,
     ) {
+        if self.is_offline_mode() {
+            match action {
+                NativeUpdateAction::Check(NativeUpdateCheckKind::Automatic) => return,
+                NativeUpdateAction::Check(NativeUpdateCheckKind::Manual)
+                | NativeUpdateAction::Download => {
+                    self.notify_offline_mode_blocked(cx);
+                    return;
+                }
+                NativeUpdateAction::Install | NativeUpdateAction::Cancel => {}
+            }
+        }
         if matches!(action, NativeUpdateAction::Download)
             && self
                 .settings_store

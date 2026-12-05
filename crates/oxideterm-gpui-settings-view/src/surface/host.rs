@@ -231,6 +231,7 @@ impl<'a> SettingsPageFrame<'a> {
             GeneralStartup
             | GeneralWindowBehavior
             | GeneralLanguage
+            | GeneralOfflineMode
             | GeneralExternalConnectionUris
             | GeneralDataDirectory
             | GeneralCliCompanion

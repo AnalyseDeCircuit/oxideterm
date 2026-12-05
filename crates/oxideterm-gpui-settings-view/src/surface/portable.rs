@@ -111,7 +111,10 @@ fn supported(tab: SettingsTab, section: SettingsSectionId) -> bool {
     match tab {
         SettingsTab::General => matches!(
             section,
-            GeneralLanguage | GeneralExternalConnectionUris | GeneralWindowBehavior
+            GeneralLanguage
+                | GeneralOfflineMode
+                | GeneralExternalConnectionUris
+                | GeneralWindowBehavior
         ),
         SettingsTab::Portable => section == PortableRuntime,
         SettingsTab::Connections => section == ConnectionsKnownHosts,
@@ -197,6 +200,7 @@ fn browser_section(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | TerminalLoggingSession
                 | TerminalTransferInBand
                 | TerminalTransferXmodem
+                | GeneralOfflineMode
                 | GeneralExternalConnectionUris
                 | ConnectionsKnownHosts
                 | NetworkSharedProxy

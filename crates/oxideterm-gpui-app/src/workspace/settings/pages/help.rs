@@ -49,6 +49,11 @@ impl WorkspaceApp {
             return;
         }
 
+        if self.is_offline_mode() && !matches!(request, ReleaseHistoryRequest::Close) {
+            self.notify_offline_mode_blocked(cx);
+            return;
+        }
+
         if matches!(request, ReleaseHistoryRequest::Open) {
             self.ime_marked_text = None;
             self.clear_ime_selection();

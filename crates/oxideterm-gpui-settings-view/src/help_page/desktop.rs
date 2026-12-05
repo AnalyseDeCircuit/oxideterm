@@ -95,18 +95,40 @@ impl HelpPage<'_> {
 
     fn help_update_status_area(&self, page: &HelpPresentation<'_>, cx: &App) -> AnyElement {
         let update_state = self.state.read(cx).native_update_render_state();
+        let offline_mode = self.settings.general.effective_offline_mode();
         let button_icon = if matches!(update_state, NativeUpdateRenderState::Checking) {
             "lucide/loader-circle.svg"
         } else {
             "lucide/refresh-cw.svg"
         };
-        let disabled = matches!(
-            update_state,
-            NativeUpdateRenderState::Checking
-                | NativeUpdateRenderState::Downloading(_)
-                | NativeUpdateRenderState::Verifying(_)
-                | NativeUpdateRenderState::Installing(_)
-        );
+        let disabled = offline_mode
+            || matches!(
+                update_state,
+                NativeUpdateRenderState::Checking
+                    | NativeUpdateRenderState::Downloading(_)
+                    | NativeUpdateRenderState::Verifying(_)
+                    | NativeUpdateRenderState::Installing(_)
+            );
+
+        let inline_status = if offline_mode {
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .child(render_icon(
+                        "lucide/wifi-off.svg",
+                        14.0,
+                        rgb(self.tokens.ui.text_muted),
+                    ))
+                    .child(self.i18n.t("settings_view.help.offline_mode_status"))
+                    .into_any_element(),
+            )
+        } else {
+            self.help_update_status_inline(&update_state)
+        };
 
         let mut area = div().flex().flex_col().gap(px(12.0)).child(
             div()
@@ -121,13 +143,14 @@ impl HelpPage<'_> {
                     HelpRequest::Check,
                     cx,
                 ))
-                .child(page.help_outline_button(
+                .child(page.help_outline_button_with_disabled(
                     self.i18n.t("settings_view.help.version_history"),
                     "lucide/history.svg",
+                    offline_mode,
                     HelpRequest::ReleaseHistory,
                     cx,
                 ))
-                .children(self.help_update_status_inline(&update_state)),
+                .children(inline_status),
         );
 
         if let Some(detail) = self.help_update_detail(page, &update_state, cx) {

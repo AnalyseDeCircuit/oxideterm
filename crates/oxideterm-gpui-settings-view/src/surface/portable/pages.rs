@@ -86,7 +86,10 @@ pub(super) fn render_section(
     let state = owner.read(cx);
     let c = state.controls(tokens, dispatch);
     match section {
-        GeneralLanguage | GeneralWindowBehavior | GeneralExternalConnectionUris => {
+        GeneralLanguage
+        | GeneralWindowBehavior
+        | GeneralOfflineMode
+        | GeneralExternalConnectionUris => {
             c.general_preference_section(section, state.host != SettingsHost::Browser, cx)
         }
         AiGeneralSettings | AiGeneralPrivacy | AiToolsWebSearch => {

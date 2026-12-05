@@ -107,6 +107,15 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         ),
         settings_search_entry(
             SettingsTab::General,
+            SettingsSectionId::GeneralOfflineMode,
+            "settings_view.general.offline_mode",
+            &[
+                "settings_view.general.offline_mode_hint",
+                "settings_view.general.offline_mode_env_hint",
+            ],
+        ),
+        settings_search_entry(
+            SettingsTab::General,
             SettingsSectionId::GeneralExternalConnectionUris,
             "settings_view.general.connection_uri_integration",
             &[

@@ -211,6 +211,7 @@ impl GeneralPage<'_> {
     pub fn settings_general_section(&self, section: SettingsSectionId, cx: &App) -> AnyElement {
         match section {
             SettingsSectionId::GeneralLanguage
+            | SettingsSectionId::GeneralOfflineMode
             | SettingsSectionId::GeneralExternalConnectionUris => {
                 self.general_preference_section(section, false, cx)
             }
