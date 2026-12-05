@@ -4280,7 +4280,8 @@ mod tests {
         entity.update(cx, |entity, cx| {
             entity.start_active_ssh_probe(cx);
             assert!(!entity.ssh_active_probe_in_flight);
-            assert!(entity.active_probe_timer_generation > initial_generation);
+            assert!(entity.active_probe_timer_task.is_none());
+            assert_eq!(entity.active_probe_timer_generation, initial_generation);
 
             let mut reconnect_timing = ReconnectTiming::default();
             reconnect_timing.ssh_keepalive_interval = Duration::from_secs(37);

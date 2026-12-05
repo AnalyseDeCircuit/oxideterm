@@ -1977,14 +1977,16 @@ def create_linux_rpm(
 
     rpm_version, rpm_release = linux_rpm_version_release(version)
     payload_path = str(payload_root.resolve()).replace("%", "%%")
+    build_arch_line = (
+        f"BuildArch: {linux_rpm_arch(target)}\n" if target == host_triple() else ""
+    )
     spec = f"""Name: {identity.linux_package_name}
 Version: {rpm_version}
 Release: {rpm_release}
 Summary: OxideTerm SSH workspace
 License: GPL-3.0-only
 URL: https://oxideterm.app
-BuildArch: {linux_rpm_arch(target)}
-{linux_rpm_recommends()}
+{build_arch_line}{linux_rpm_recommends()}
 
 %description
 Local-first SSH workspace with terminal, SFTP, port forwarding, and AI context.
@@ -2012,7 +2014,7 @@ cp -a \"{payload_path}/.\" %{{buildroot}}/
         "debug_package %{nil}",
     ]
     if target != host_triple():
-        rpm_command.extend(["--target", linux_rpm_arch(target)])
+        rpm_command.extend(["--target", f"{linux_rpm_arch(target)}-linux"])
     rpm_command.extend(["-bb", str(spec_path)])
     run(rpm_command)
 
