@@ -415,777 +415,771 @@ impl WorkspaceApp {
             key_context.add(oxideterm_gpui_ui::modal::MODAL_KEY_CONTEXT);
         }
 
-        let root = div()
-            .id("workspace-root")
-            .bg(workspace_background(
-                &self.tokens,
-                vibrancy_mode,
-                has_window_background,
-            ))
-            .text_color(rgb(self.tokens.ui.text))
-            .font_family(settings_ui_font_family(
-                &self.settings_store.settings().appearance.ui_font_family,
-            ))
-            .when(sidebar_resize_cursor_active, |root| {
-                root.cursor(CursorStyle::ResizeColumn)
-            })
-            .when(embedded_sftp_resize_cursor_active, |root| {
-                root.cursor(CursorStyle::ResizeRow)
-            })
-            .track_focus(&self.focus_handle)
-            .key_context(key_context)
-            // Host Tools actions bubble here from both sidebar pages and portaled dialogs.
-            .on_action(
-                cx.listener(|this, request: &HostToolsWindowRequest, window, cx| {
-                    this.handle_host_tools_window_request(request, window, cx);
+        let root = oxideterm_gpui_ui::apply_ui_font(
+            div()
+                .id("workspace-root")
+                .bg(workspace_background(
+                    &self.tokens,
+                    vibrancy_mode,
+                    has_window_background,
+                ))
+                .text_color(rgb(self.tokens.ui.text)),
+            &self.settings_store.settings().appearance.ui_font_family,
+        )
+        .when(sidebar_resize_cursor_active, |root| {
+            root.cursor(CursorStyle::ResizeColumn)
+        })
+        .when(embedded_sftp_resize_cursor_active, |root| {
+            root.cursor(CursorStyle::ResizeRow)
+        })
+        .track_focus(&self.focus_handle)
+        .key_context(key_context)
+        // Host Tools actions bubble here from both sidebar pages and portaled dialogs.
+        .on_action(
+            cx.listener(|this, request: &HostToolsWindowRequest, window, cx| {
+                this.handle_host_tools_window_request(request, window, cx);
+                cx.stop_propagation();
+            }),
+        )
+        .on_action(cx.listener(|this, _: &Quit, _window, cx| {
+            this.request_application_quit(cx);
+            cx.stop_propagation();
+        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
+                // Popovers inside the command bar stop propagation. Any
+                // remaining workspace click is outside those overlays and
+                // should dismiss them without stealing the original click.
+                this.close_terminal_command_overlays(cx);
+            }),
+        )
+        .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+            let Some(target) = this.active_ime_target(cx) else {
+                return;
+            };
+            let owns_selection = matches!(
+                target,
+                ime::WorkspaceImeTarget::ActiveSessionSearch
+                    | ime::WorkspaceImeTarget::KnowledgeSearch
+            );
+            if owns_selection
+                && this
+                    .text_input_anchors
+                    .get(target.anchor_id())
+                    .is_none_or(|anchor| !anchor.bounds.contains(&event.position))
+            {
+                this.clear_ime_selection();
+                cx.notify();
+            }
+        }))
+        .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            let page = this.active_content_tab_id(cx);
+            let kind = page
+                .and_then(|id| this.tab_by_id(id, cx))
+                .map(|tab| tab.kind.clone());
+            let _sftp_scope = this.enter_sftp_surface(if kind == Some(TabKind::Sftp) {
+                sftp::SftpSurfaceId::Tab(page.unwrap())
+            } else {
+                sftp::SftpSurfaceId::Sidebar
+            });
+            let _forward_scope = (kind == Some(TabKind::Forwards))
+                .then(|| this.enter_forwarding_page(page.unwrap(), cx));
+            // The top rendered blocking portal owns every key before
+            // background IME, terminal, and shortcut routing can observe it.
+            if this.capture_active_window_modal_key(event, window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+            if this.tab_context_menu.is_some() {
+                return;
+            }
+            if this.active_window_modal_owner(cx).is_some() {
+                // Yield only to the modal's own input or editor, never background routing.
+                return;
+            }
+            if event.keystroke.key == "escape"
+                && this.cancel_file_manager_bookmarks_resize(window.window_handle().window_id(), cx)
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+            if event.keystroke.key == "escape" && this.cancel_tab_merge_drag(cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+            if this.audit.read(cx).owns_keyboard(window) {
+                return;
+            }
+            if this.search_editor_focused(window, cx) {
+                if this.handle_search_editor_key(event, window, cx) {
+                    window.prevent_default();
                     cx.stop_propagation();
-                }),
-            )
-            .on_action(cx.listener(|this, _: &Quit, _window, cx| {
-                this.request_application_quit(cx);
+                }
+                return;
+            }
+            if this
+                .plugin_ui_state(cx)
+                .focused_text_area_context(window, cx)
+                .is_some()
+                || this.quick_command_text_editor_focused(window, cx)
+                || this.batch_add_text_editor_focused(window, cx)
+                || this
+                    .tab_host
+                    .read(cx)
+                    .panes()
+                    .values()
+                    .any(|pane| pane.read(cx).paste_editor_focused(window, cx))
+            {
+                // Windows emits committed characters only after an unhandled
+                // keydown. Do not let pane-level capture override the modal
+                // route that gives document keys to the focused editor.
+                return;
+            }
+            let active_ime_target =
+                this.active_ime_target_for_window(window.window_handle().window_id(), cx);
+            let active_ime_should_receive_key = active_ime_target.is_some()
+                && this.defer_active_ime_key(&event.keystroke, window, cx);
+            if active_ime_should_receive_key {
+                // Tauri DOM inputs let printable keydown bubble while the
+                // browser performs the actual text mutation through the
+                // input/composition pipeline. GPUI follows the same shape:
+                // if we stop propagation here, the platform input handler
+                // may not receive the character or IME candidate control.
+                return;
+            }
+            if active_ime_target.is_some()
+                && this.handle_active_text_input_edit_shortcut(&event.keystroke, cx)
+            {
+                if active_ime_target == Some(WorkspaceImeTarget::TerminalCommandSenderCompact)
+                    && this.terminal_command_sender.read(cx).is_expanded()
+                {
+                    let sender_id = this.terminal_command_sender.read(cx).active_document_id();
+                    this.focus_terminal_command_sender_editor(sender_id, window, cx);
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if active_ime_target.is_some()
+                && this.handle_active_text_input_delete_selection(&event.keystroke, cx)
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if active_ime_target.is_some()
+                && this.handle_active_text_input_newline(&event.keystroke, cx)
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if active_ime_target.is_some()
+                && this.handle_active_text_input_transpose(&event.keystroke, cx)
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_privilege_credential_picker_key(event, window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_terminal_git_branch_picker_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_compact_terminal_command_sender_key(event, window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if active_ime_target.is_some()
+                && this.handle_active_text_input_navigation(&event.keystroke, cx)
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_host_process_search_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_host_docker_search_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_host_container_search_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_host_service_search_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_host_log_search_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_host_tmux_search_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_host_port_search_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_host_schedule_search_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_host_filesystem_search_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_host_redis_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_host_package_search_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_cloud_sync_select_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if !this.command_palette.read(cx).is_open()
+                && this
+                    .settings_workspace
+                    .read(cx)
+                    .keybinding_recording_action_id()
+                    .is_none()
+                && crate::keybindings::keystroke_matches_action(
+                    &event.keystroke,
+                    "app.commandPalette",
+                    &this.settings_store.settings().keybindings.overrides,
+                )
+            {
+                this.open_command_palette(window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this
+                .settings_workspace
+                .read(cx)
+                .keybinding_recording_action_id()
+                .is_some()
+                && this.active_surface == ActiveSurface::Settings
+                && this.settings_workspace.read(cx).route_snapshot().active_tab
+                    == SettingsTab::Keybindings
+            {
+                this.handle_keybinding_recording_key(event, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if {
+                let quick_commands = &this.terminal.read(cx).quick_commands;
+                quick_commands.is_open() && quick_commands.focused_input().is_some()
+            } {
+                this.handle_quick_commands_key(event, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_terminal_git_branch_picker_key(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_terminal_command_overlay_escape(event, window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_ai_inline_panel_key(event, window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_transient_workspace_overlay_escape(event, window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.handle_privilege_prompt_helper_key(event, window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.terminal_command_sender_editor_focused(window, cx)
+                || (window.context_stack().iter().any(|context| {
+                    context
+                        .primary()
+                        .is_some_and(|entry| entry.key == "TextEditor")
+                }) && cx
+                    .try_global::<oxideterm_gpui_editor::EditorKeybindings>()
+                    .is_some_and(|bindings| bindings.resolve(&event.keystroke).is_some()))
+            {
+                // The editor owns its complete key model, including Tab and
+                // navigation keys that otherwise fall through to the pane.
+            } else if this.handle_knowledge_workspace_key(event, window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.knowledge_text_editor_focused(window, cx) {
+                // Notes editors and menus own their keys instead of falling through
+                // to terminal shortcuts.
+            } else if this.forward_remote_desktop_key_from_capture(event, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this
+                .active_content_tab(cx)
+                .is_some_and(|tab| tab.kind == TabKind::Sftp)
+                && this.sftp_view().read(cx).dialog.is_none()
+                && this.sftp_view().read(cx).focused_input.is_none()
+                && crate::keybindings::ACTION_DEFINITIONS
+                    .iter()
+                    .any(|definition| {
+                        definition.scope == crate::keybindings::ActionScope::Sftp
+                            && crate::keybindings::keystroke_matches_action(
+                                &event.keystroke,
+                                &definition.id,
+                                &this.settings_store.settings().keybindings.overrides,
+                            )
+                    })
+                && this.handle_sftp_key(event, window, cx)
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this
+                .active_content_tab(cx)
+                .is_some_and(|tab| tab.kind == TabKind::FileManager)
+                && this.file_manager.read(cx).dialog.is_none()
+                && this.file_manager.read(cx).focused_input.is_none()
+                && crate::keybindings::matched_scoped_action(
+                    &event.keystroke,
+                    crate::keybindings::ActionScope::FileManager,
+                    &this.settings_store.settings().keybindings.overrides,
+                )
+                .is_some()
+                && this.handle_file_manager_key(event, cx)
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.dispatch_registered_keybinding(event, window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if !this.registered_keybinding_matches(event)
+                && this.dispatch_runtime_plugin_keybinding(event, cx)
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.forward_terminal_tab_from_capture(event, window, cx) {
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.active_session_manager_input(cx).is_some() {
+                let _ = this.handle_session_manager_key(event, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this
+                .active_content_tab(cx)
+                .is_some_and(|tab| tab.kind == TabKind::Forwards)
+                && this
+                    .forwarding
+                    .read(cx)
+                    .current_page(cx)
+                    .is_some_and(|page| page.focused_input().is_some())
+            {
+                let _ = this.handle_forwards_key(event, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this
+                .active_content_tab(cx)
+                .is_some_and(|tab| tab.kind == TabKind::Graphics)
+                && this.graphics.read(cx).focused_input().is_some()
+            {
+                let _ = this.handle_graphics_key(event, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.sftp_view().read(cx).focused_input().is_some()
+                || this
+                    .active_content_tab(cx)
+                    .is_some_and(|tab| tab.kind == TabKind::Sftp)
+            {
+                // Embedded SFTP inputs keep their keyboard model while a terminal tab is active.
+                let _ = this.handle_sftp_key(event, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this
+                .active_content_tab(cx)
+                .is_some_and(|tab| tab.kind == TabKind::FileManager)
+            {
+                let _ = this.handle_file_manager_key(event, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.focused_settings_input.is_some()
+                || this
+                    .settings_workspace
+                    .read(cx)
+                    .settings_entity_focused_input()
+                    .is_some()
+                || this
+                    .knowledge_page(cx)
+                    .read(cx)
+                    .focused_settings_input()
+                    .is_some()
+            {
+                let _ = this.handle_settings_input_key(event, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            } else if this.ai_sidebar_visible()
+                && this.ai.state.read(cx).sidebar_keyboard_target_focused()
+            {
+                let _ = this.handle_ai_sidebar_key(event, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        }))
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            this.handle_workspace_key(event, window, cx);
+        }))
+        .on_key_up(cx.listener(|this, event: &KeyUpEvent, _window, cx| {
+            if this.forward_remote_desktop_key_up(event, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .on_modifiers_changed(
+            cx.listener(|this, event: &ModifiersChangedEvent, _window, cx| {
+                let _ = this.forward_remote_desktop_modifiers_changed(event, cx);
+            }),
+        )
+        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+            this.update_rail_resize(event, window, cx);
+            this.update_file_manager_bookmarks_resize(event, window, cx);
+            this.update_embedded_sftp_sidebar_resize(event, window, cx);
+            this.update_sftp_resize(event, window, cx);
+            this.update_terminal_command_sender_resize(event, window, cx);
+            this.update_terminal_quick_commands_resize(event, cx);
+            this.update_split_drag(event, window, cx);
+            this.update_settings_slider_drag(event, cx);
+            this.update_terminal_cast_seek_drag(event, cx);
+            if this.read_only_selection_drag_active() && !event.dragging() {
+                // A platform capture loss can omit the matching mouse-up. The
+                // next buttonless move must release the logical text drag so
+                // it cannot keep swallowing unrelated workspace input.
+                this.finish_ime_selection_drag(cx);
+                this.stop_selectable_text_autoscroll();
+            }
+            this.update_ime_selection_drag(event.position, window, cx);
+            if this.read_only_selection_drag_active() {
+                this.update_selectable_text_autoscroll(event.position, cx);
+                cx.stop_propagation();
+            }
+            this.update_sftp_drag_capture(event.position, cx);
+            if let Some(drag) = this.detached_tab_return_drag {
+                this.update_detached_tab_return_drag(drag.tab_id, event, window, cx);
+            }
+            if this.browser_pointer_capture_owner(cx).is_some() {
+                cx.stop_propagation();
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                this.release_active_remote_desktop_inputs(cx);
+                this.dismiss_transient_workspace_overlays_from_outside_pointer(window, cx);
+                this.blur_text_inputs(cx);
+                this.clear_read_only_ime_selection(cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                this.release_active_remote_desktop_inputs(cx);
+                // Browser context menus and Radix popovers both treat
+                // outside pointer activity as a transient-layer dismiss.
+                // Right-click keeps input focus alone but must not leave an
+                // old menu/select open behind the next context action.
+                let _ = this.dismiss_transient_workspace_overlays_from_outside_pointer(window, cx);
+            }),
+        )
+        .on_scroll(cx.listener(|this, _event: &ScrollEvent, _window, cx| {
+            // Portal backdrops already occlude wheel input. This catches
+            // inline select/popover states that have no full-window layer,
+            // closing them before the same wheel event scrolls the page or
+            // terminal underneath.
+            if this.dismiss_transient_workspace_overlays(cx) {
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
+        .on_mouse_up_all(move |event, phase, hitbox, window, cx| {
+            if phase == gpui::DispatchPhase::Capture && event.button == MouseButton::Left {
+                read_only_selection_workspace.update(cx, |this, cx| {
+                    // The hit-tested capture listener below cannot receive a
+                    // sidebar release outside the workspace root.
+                    if !hitbox.is_hovered(window) {
+                        this.finish_rail_resize(cx);
+                    }
+                    if this.read_only_selection_drag_active() {
+                        // This listener deliberately ignores hit testing: a
+                        // release outside the window or behind an occluding
+                        // surface still owns the active text selection drag.
+                        this.finish_ime_selection_drag(cx);
+                        this.stop_selectable_text_autoscroll();
+                    }
+                });
+            }
+            if phase == gpui::DispatchPhase::Bubble && event.button == MouseButton::Left {
+                // File lists finish valid drops first. A release outside their hitboxes
+                // must still retire the SFTP drag, including releases outside the root.
+                read_only_selection_workspace.update(cx, |this, cx| {
+                    if this.cancel_sftp_drag_capture(cx) {
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, window, cx| {
+            if event.button == MouseButton::Left
+                && this.browser_pointer_capture_owner(cx).is_some_and(|owner| {
+                    // SFTP drop targets consume mouse-up during bubbling, after capture.
+                    owner != browser_behavior::BrowserPointerCaptureOwner::SftpFileDrag
+                })
+            {
+                this.finish_workspace_pointer_captures(event, window, cx);
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                this.finish_workspace_pointer_captures(event, window, cx);
+            }),
+        )
+        .on_action(cx.listener(|_this, _: &ToggleFullscreen, window, cx| {
+            // Full-screen transitions stay owned by the native window and
+            // must not fall through as terminal input.
+            window.toggle_fullscreen();
+            cx.stop_propagation();
+        }))
+        .on_action(cx.listener(|this, _: &SwitchLocaleEnglish, _window, cx| {
+            this.switch_locale(Locale::En, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SwitchLocaleChinese, _window, cx| {
+            this.switch_locale(Locale::ZhCn, cx);
+        }))
+        .on_action(
+            cx.listener(|this, _: &SwitchLocaleTraditionalChinese, _window, cx| {
+                this.switch_locale(Locale::ZhTw, cx);
+            }),
+        )
+        .on_action(cx.listener(|this, _: &SwitchLocaleGerman, _window, cx| {
+            this.switch_locale(Locale::De, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SwitchLocaleSpanish, _window, cx| {
+            this.switch_locale(Locale::EsEs, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SwitchLocaleFrench, _window, cx| {
+            this.switch_locale(Locale::FrFr, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SwitchLocaleItalian, _window, cx| {
+            this.switch_locale(Locale::It, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SwitchLocaleJapanese, _window, cx| {
+            this.switch_locale(Locale::Ja, cx);
+        }))
+        .on_action(cx.listener(|this, _: &SwitchLocaleKorean, _window, cx| {
+            this.switch_locale(Locale::Ko, cx);
+        }))
+        .on_action(
+            cx.listener(|this, _: &SwitchLocalePortugueseBrazil, _window, cx| {
+                this.switch_locale(Locale::PtBr, cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &SwitchLocaleVietnamese, _window, cx| {
+                this.switch_locale(Locale::Vi, cx);
+            }),
+        )
+        .when(!disclaimer_locked, |root| {
+            root.on_action(cx.listener(|this, _: &NewTerminal, window, cx| {
+                let _ = this.create_local_terminal_tab(window, cx);
+            }))
+            .on_action(cx.listener(
+                |this, action: &oxideterm_gpui_editor::ManageLanguagePlugin, window, cx| {
+                    this.open_language_plugin(&action.plugin_id, window, cx);
+                },
+            ))
+            .on_action(cx.listener(|this, _: &ShellLauncher, _window, cx| {
+                this.open_local_shell_launcher(cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                this.request_close_active_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
+                this.request_close_other_tabs_or_active_pane(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewConnection, window, cx| {
+                this.open_new_connection_form(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _window, cx| {
+                this.toggle_sidebar(cx);
+            }))
+            .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
+                this.open_command_palette(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZenMode, _window, cx| {
+                this.toggle_zen_mode(cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
+                this.next_tab(true, window, cx);
+                // GPUI dispatches the action before the raw key event. Stop here so the
+                // workspace keybinding capture does not advance the tab a second time.
                 cx.stop_propagation();
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
-                    // Popovers inside the command bar stop propagation. Any
-                    // remaining workspace click is outside those overlays and
-                    // should dismiss them without stealing the original click.
-                    this.close_terminal_command_overlays(cx);
-                }),
-            )
-            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                let Some(target) = this.active_ime_target(cx) else {
+            .on_action(cx.listener(|this, _: &PrevTab, window, cx| {
+                this.next_tab(false, window, cx);
+                // Keep previous-tab navigation on the same single-dispatch path.
+                cx.stop_propagation();
+            }))
+            .on_action(cx.listener(|this, _: &SplitHorizontal, window, cx| {
+                this.split_active_pane(SplitDirection::Horizontal, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SplitVertical, window, cx| {
+                this.split_active_pane(SplitDirection::Vertical, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ClosePane, window, cx| {
+                this.close_active_pane(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SplitNavLeft, window, cx| {
+                this.focus_adjacent_pane(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SplitNavRight, window, cx| {
+                this.focus_adjacent_pane(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Copy, window, cx| {
+                if this.handle_ide_modal_edit_action("c", window, cx) {
                     return;
-                };
-                let owns_selection = matches!(
-                    target,
-                    ime::WorkspaceImeTarget::ActiveSessionSearch
-                        | ime::WorkspaceImeTarget::KnowledgeSearch
-                );
-                if owns_selection
-                    && this
-                        .text_input_anchors
-                        .get(target.anchor_id())
-                        .is_none_or(|anchor| !anchor.bounds.contains(&event.position))
-                {
-                    this.clear_ime_selection();
-                    cx.notify();
+                }
+                if this.copy_active_text_input(cx) {
+                    return;
+                }
+                if this.copy_active_ide_selection(cx) {
+                    return;
+                }
+                if this.connection_form_state(cx).form.is_none() {
+                    this.copy(cx);
                 }
             }))
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let page = this.active_content_tab_id(cx);
-                let kind = page
-                    .and_then(|id| this.tab_by_id(id, cx))
-                    .map(|tab| tab.kind.clone());
-                let _sftp_scope = this.enter_sftp_surface(if kind == Some(TabKind::Sftp) {
-                    sftp::SftpSurfaceId::Tab(page.unwrap())
-                } else {
-                    sftp::SftpSurfaceId::Sidebar
-                });
-                let _forward_scope = (kind == Some(TabKind::Forwards))
-                    .then(|| this.enter_forwarding_page(page.unwrap(), cx));
-                // The top rendered blocking portal owns every key before
-                // background IME, terminal, and shortcut routing can observe it.
-                if this.capture_active_window_modal_key(event, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
+            .on_action(cx.listener(|this, _: &Cut, window, cx| {
+                if this.handle_ide_modal_edit_action("x", window, cx) {
                     return;
                 }
-                if this.tab_context_menu.is_some() {
+                if this.cut_active_text_input(cx) {
                     return;
                 }
-                if this.active_window_modal_owner(cx).is_some() {
-                    // Yield only to the modal's own input or editor, never background routing.
+                if this.cut_active_ide_selection(cx) {
                     return;
                 }
-                if event.keystroke.key == "escape"
-                    && this.cancel_file_manager_bookmarks_resize(
-                        window.window_handle().window_id(),
-                        cx,
-                    )
-                {
-                    window.prevent_default();
-                    cx.stop_propagation();
+                if this.connection_form_state(cx).form.is_none() {
+                    let _ = this.cut(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Paste, window, cx| {
+                if this.handle_ide_modal_edit_action("v", window, cx) {
                     return;
                 }
-                if event.keystroke.key == "escape" && this.cancel_tab_merge_drag(cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    return;
-                }
-                if this.audit.read(cx).owns_keyboard(window) {
-                    return;
-                }
-                if this.search_editor_focused(window, cx) {
-                    if this.handle_search_editor_key(event, window, cx) {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                    return;
-                }
-                if this
-                    .plugin_ui_state(cx)
-                    .focused_text_area_context(window, cx)
-                    .is_some()
-                    || this.quick_command_text_editor_focused(window, cx)
-                    || this.batch_add_text_editor_focused(window, cx)
-                    || this
-                        .tab_host
-                        .read(cx)
-                        .panes()
-                        .values()
-                        .any(|pane| pane.read(cx).paste_editor_focused(window, cx))
-                {
-                    // Windows emits committed characters only after an unhandled
-                    // keydown. Do not let pane-level capture override the modal
-                    // route that gives document keys to the focused editor.
-                    return;
-                }
-                let active_ime_target =
-                    this.active_ime_target_for_window(window.window_handle().window_id(), cx);
-                let active_ime_should_receive_key = active_ime_target.is_some()
-                    && this.defer_active_ime_key(&event.keystroke, window, cx);
-                if active_ime_should_receive_key {
-                    // Tauri DOM inputs let printable keydown bubble while the
-                    // browser performs the actual text mutation through the
-                    // input/composition pipeline. GPUI follows the same shape:
-                    // if we stop propagation here, the platform input handler
-                    // may not receive the character or IME candidate control.
-                    return;
-                }
-                if active_ime_target.is_some()
-                    && this.handle_active_text_input_edit_shortcut(&event.keystroke, cx)
-                {
+                let active_ime_target = this.active_ime_target(cx);
+                if this.paste_active_text_input(cx) {
                     if active_ime_target == Some(WorkspaceImeTarget::TerminalCommandSenderCompact)
                         && this.terminal_command_sender.read(cx).is_expanded()
                     {
                         let sender_id = this.terminal_command_sender.read(cx).active_document_id();
                         this.focus_terminal_command_sender_editor(sender_id, window, cx);
                     }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if active_ime_target.is_some()
-                    && this.handle_active_text_input_delete_selection(&event.keystroke, cx)
-                {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if active_ime_target.is_some()
-                    && this.handle_active_text_input_newline(&event.keystroke, cx)
-                {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if active_ime_target.is_some()
-                    && this.handle_active_text_input_transpose(&event.keystroke, cx)
-                {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_privilege_credential_picker_key(event, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_terminal_git_branch_picker_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_compact_terminal_command_sender_key(event, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if active_ime_target.is_some()
-                    && this.handle_active_text_input_navigation(&event.keystroke, cx)
-                {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_host_process_search_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_host_docker_search_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_host_container_search_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_host_service_search_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_host_log_search_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_host_tmux_search_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_host_port_search_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_host_schedule_search_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_host_filesystem_search_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_host_redis_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_host_package_search_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_cloud_sync_select_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if !this.command_palette.read(cx).is_open()
-                    && this
-                        .settings_workspace
-                        .read(cx)
-                        .keybinding_recording_action_id()
-                        .is_none()
-                    && crate::keybindings::keystroke_matches_action(
-                        &event.keystroke,
-                        "app.commandPalette",
-                        &this.settings_store.settings().keybindings.overrides,
-                    )
-                {
-                    this.open_command_palette(window, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this
-                    .settings_workspace
-                    .read(cx)
-                    .keybinding_recording_action_id()
-                    .is_some()
-                    && this.active_surface == ActiveSurface::Settings
-                    && this.settings_workspace.read(cx).route_snapshot().active_tab
-                        == SettingsTab::Keybindings
-                {
-                    this.handle_keybinding_recording_key(event, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if {
-                    let quick_commands = &this.terminal.read(cx).quick_commands;
-                    quick_commands.is_open() && quick_commands.focused_input().is_some()
-                } {
-                    this.handle_quick_commands_key(event, window, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_terminal_git_branch_picker_key(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_terminal_command_overlay_escape(event, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_ai_inline_panel_key(event, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_transient_workspace_overlay_escape(event, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.handle_privilege_prompt_helper_key(event, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.terminal_command_sender_editor_focused(window, cx)
-                    || (window.context_stack().iter().any(|context| {
-                        context
-                            .primary()
-                            .is_some_and(|entry| entry.key == "TextEditor")
-                    }) && cx
-                        .try_global::<oxideterm_gpui_editor::EditorKeybindings>()
-                        .is_some_and(|bindings| bindings.resolve(&event.keystroke).is_some()))
-                {
-                    // The editor owns its complete key model, including Tab and
-                    // navigation keys that otherwise fall through to the pane.
-                } else if this.handle_knowledge_workspace_key(event, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.knowledge_text_editor_focused(window, cx) {
-                    // Notes editors and menus own their keys instead of falling through
-                    // to terminal shortcuts.
-                } else if this.forward_remote_desktop_key_from_capture(event, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this
-                    .active_content_tab(cx)
-                    .is_some_and(|tab| tab.kind == TabKind::Sftp)
-                    && this.sftp_view().read(cx).dialog.is_none()
-                    && this.sftp_view().read(cx).focused_input.is_none()
-                    && crate::keybindings::ACTION_DEFINITIONS
-                        .iter()
-                        .any(|definition| {
-                            definition.scope == crate::keybindings::ActionScope::Sftp
-                                && crate::keybindings::keystroke_matches_action(
-                                    &event.keystroke,
-                                    &definition.id,
-                                    &this.settings_store.settings().keybindings.overrides,
-                                )
-                        })
-                    && this.handle_sftp_key(event, window, cx)
-                {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this
-                    .active_content_tab(cx)
-                    .is_some_and(|tab| tab.kind == TabKind::FileManager)
-                    && this.file_manager.read(cx).dialog.is_none()
-                    && this.file_manager.read(cx).focused_input.is_none()
-                    && crate::keybindings::matched_scoped_action(
-                        &event.keystroke,
-                        crate::keybindings::ActionScope::FileManager,
-                        &this.settings_store.settings().keybindings.overrides,
-                    )
-                    .is_some()
-                    && this.handle_file_manager_key(event, cx)
-                {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.dispatch_registered_keybinding(event, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if !this.registered_keybinding_matches(event)
-                    && this.dispatch_runtime_plugin_keybinding(event, cx)
-                {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.forward_terminal_tab_from_capture(event, window, cx) {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.active_session_manager_input(cx).is_some() {
-                    let _ = this.handle_session_manager_key(event, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this
-                    .active_content_tab(cx)
-                    .is_some_and(|tab| tab.kind == TabKind::Forwards)
-                    && this
-                        .forwarding
-                        .read(cx)
-                        .current_page(cx)
-                        .is_some_and(|page| page.focused_input().is_some())
-                {
-                    let _ = this.handle_forwards_key(event, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this
-                    .active_content_tab(cx)
-                    .is_some_and(|tab| tab.kind == TabKind::Graphics)
-                    && this.graphics.read(cx).focused_input().is_some()
-                {
-                    let _ = this.handle_graphics_key(event, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.sftp_view().read(cx).focused_input().is_some()
-                    || this
-                        .active_content_tab(cx)
-                        .is_some_and(|tab| tab.kind == TabKind::Sftp)
-                {
-                    // Embedded SFTP inputs keep their keyboard model while a terminal tab is active.
-                    let _ = this.handle_sftp_key(event, window, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this
-                    .active_content_tab(cx)
-                    .is_some_and(|tab| tab.kind == TabKind::FileManager)
-                {
-                    let _ = this.handle_file_manager_key(event, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.focused_settings_input.is_some()
-                    || this
-                        .settings_workspace
-                        .read(cx)
-                        .settings_entity_focused_input()
-                        .is_some()
-                    || this
-                        .knowledge_page(cx)
-                        .read(cx)
-                        .focused_settings_input()
-                        .is_some()
-                {
-                    let _ = this.handle_settings_input_key(event, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                } else if this.ai_sidebar_visible()
-                    && this.ai.state.read(cx).sidebar_keyboard_target_focused()
-                {
-                    let _ = this.handle_ai_sidebar_key(event, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
+                    return;
+                }
+                if this.paste_into_active_ide_editor(cx) {
+                    return;
+                }
+                if this.connection_form_state(cx).form.is_some() {
+                    this.paste_into_new_connection_field(cx);
+                } else {
+                    this.paste(cx);
                 }
             }))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                this.handle_workspace_key(event, window, cx);
+            .on_action(cx.listener(|this, _: &Find, window, cx| {
+                if this.open_active_ide_search(cx) {
+                    return;
+                }
+                this.open_search(window, cx);
             }))
-            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _window, cx| {
-                if this.forward_remote_desktop_key_up(event, cx) {
-                    cx.stop_propagation();
+            .on_action(cx.listener(|this, _: &FindNext, _window, cx| {
+                if this.select_next_active_ide_search_match(cx) {
+                    return;
                 }
+                this.search_next(true, cx);
             }))
-            .on_modifiers_changed(cx.listener(
-                |this, event: &ModifiersChangedEvent, _window, cx| {
-                    let _ = this.forward_remote_desktop_modifiers_changed(event, cx);
-                },
-            ))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                this.update_rail_resize(event, window, cx);
-                this.update_file_manager_bookmarks_resize(event, window, cx);
-                this.update_embedded_sftp_sidebar_resize(event, window, cx);
-                this.update_sftp_resize(event, window, cx);
-                this.update_terminal_command_sender_resize(event, window, cx);
-                this.update_terminal_quick_commands_resize(event, cx);
-                this.update_split_drag(event, window, cx);
-                this.update_settings_slider_drag(event, cx);
-                this.update_terminal_cast_seek_drag(event, cx);
-                if this.read_only_selection_drag_active() && !event.dragging() {
-                    // A platform capture loss can omit the matching mouse-up. The
-                    // next buttonless move must release the logical text drag so
-                    // it cannot keep swallowing unrelated workspace input.
-                    this.finish_ime_selection_drag(cx);
-                    this.stop_selectable_text_autoscroll();
+            .on_action(cx.listener(|this, _: &FindPrev, _window, cx| {
+                if this.select_previous_active_ide_search_match(cx) {
+                    return;
                 }
-                this.update_ime_selection_drag(event.position, window, cx);
-                if this.read_only_selection_drag_active() {
-                    this.update_selectable_text_autoscroll(event.position, cx);
-                    cx.stop_propagation();
-                }
-                this.update_sftp_drag_capture(event.position, cx);
-                if let Some(drag) = this.detached_tab_return_drag {
-                    this.update_detached_tab_return_drag(drag.tab_id, event, window, cx);
-                }
-                if this.browser_pointer_capture_owner(cx).is_some() {
-                    cx.stop_propagation();
-                }
+                this.search_next(false, cx);
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event: &MouseDownEvent, window, cx| {
-                    this.release_active_remote_desktop_inputs(cx);
-                    this.dismiss_transient_workspace_overlays_from_outside_pointer(window, cx);
-                    this.blur_text_inputs(cx);
-                    this.clear_read_only_ime_selection(cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, _event: &MouseDownEvent, window, cx| {
-                    this.release_active_remote_desktop_inputs(cx);
-                    // Browser context menus and Radix popovers both treat
-                    // outside pointer activity as a transient-layer dismiss.
-                    // Right-click keeps input focus alone but must not leave an
-                    // old menu/select open behind the next context action.
-                    let _ =
-                        this.dismiss_transient_workspace_overlays_from_outside_pointer(window, cx);
-                }),
-            )
-            .on_scroll(cx.listener(|this, _event: &ScrollEvent, _window, cx| {
-                // Portal backdrops already occlude wheel input. This catches
-                // inline select/popover states that have no full-window layer,
-                // closing them before the same wheel event scrolls the page or
-                // terminal underneath.
-                if this.dismiss_transient_workspace_overlays(cx) {
-                    cx.stop_propagation();
-                    cx.notify();
-                }
+            .on_action(cx.listener(|this, _: &CloseSearch, window, cx| {
+                this.close_search(window, cx);
             }))
-            .on_mouse_up_all(move |event, phase, hitbox, window, cx| {
-                if phase == gpui::DispatchPhase::Capture && event.button == MouseButton::Left {
-                    read_only_selection_workspace.update(cx, |this, cx| {
-                        // The hit-tested capture listener below cannot receive a
-                        // sidebar release outside the workspace root.
-                        if !hitbox.is_hovered(window) {
-                            this.finish_rail_resize(cx);
-                        }
-                        if this.read_only_selection_drag_active() {
-                            // This listener deliberately ignores hit testing: a
-                            // release outside the window or behind an occluding
-                            // surface still owns the active text selection drag.
-                            this.finish_ime_selection_drag(cx);
-                            this.stop_selectable_text_autoscroll();
-                        }
-                    });
-                }
-                if phase == gpui::DispatchPhase::Bubble && event.button == MouseButton::Left {
-                    // File lists finish valid drops first. A release outside their hitboxes
-                    // must still retire the SFTP drag, including releases outside the root.
-                    read_only_selection_workspace.update(cx, |this, cx| {
-                        if this.cancel_sftp_drag_capture(cx) {
-                            cx.notify();
-                        }
-                    });
-                }
-            })
-            .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                if event.button == MouseButton::Left
-                    && this.browser_pointer_capture_owner(cx).is_some_and(|owner| {
-                        // SFTP drop targets consume mouse-up during bubbling, after capture.
-                        owner != browser_behavior::BrowserPointerCaptureOwner::SftpFileDrag
-                    })
-                {
-                    this.finish_workspace_pointer_captures(event, window, cx);
-                }
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                this.open_settings(window, cx);
             }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                    this.finish_workspace_pointer_captures(event, window, cx);
-                }),
-            )
-            .on_action(cx.listener(|_this, _: &ToggleFullscreen, window, cx| {
-                // Full-screen transitions stay owned by the native window and
-                // must not fall through as terminal input.
-                window.toggle_fullscreen();
-                cx.stop_propagation();
+            .on_action(cx.listener(|this, _: &FontIncrease, _window, cx| {
+                this.adjust_terminal_font_size(1, cx);
             }))
-            .on_action(cx.listener(|this, _: &SwitchLocaleEnglish, _window, cx| {
-                this.switch_locale(Locale::En, cx);
+            .on_action(cx.listener(|this, _: &FontDecrease, _window, cx| {
+                this.adjust_terminal_font_size(-1, cx);
             }))
-            .on_action(cx.listener(|this, _: &SwitchLocaleChinese, _window, cx| {
-                this.switch_locale(Locale::ZhCn, cx);
+            .on_action(cx.listener(|this, _: &FontReset, _window, cx| {
+                this.reset_terminal_font_size(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, _window, cx| {
+                this.open_shortcuts_modal(cx);
+            }))
+            .on_action(cx.listener(|this, _: &TerminalAiPanel, _window, cx| {
+                this.toggle_terminal_ai_inline_panel(_window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TerminalClearScreen, _window, cx| {
+                this.clear_active_terminal_screen(cx);
+            }))
+            .on_action(cx.listener(|this, _: &TerminalRecording, _window, cx| {
+                this.toggle_active_terminal_recording(cx);
+            }))
+            .on_action(cx.listener(|this, _: &TerminalFreeTypeMode, _window, cx| {
+                this.toggle_free_type_mode(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PaletteEventLog, window, cx| {
+                this.open_notification_center_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PaletteAiSidebar, _window, cx| {
+                let _ = this.toggle_ai_sidebar(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PaletteBroadcast, _window, cx| {
+                this.toggle_terminal_broadcast(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PaletteDisconnectAll, window, cx| {
+                this.disconnect_all_ssh_nodes_from_palette(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PaletteReconnectAll, _window, cx| {
+                this.reconnect_all_link_down_nodes_from_palette(cx);
             }))
             .on_action(
-                cx.listener(|this, _: &SwitchLocaleTraditionalChinese, _window, cx| {
-                    this.switch_locale(Locale::ZhTw, cx);
+                cx.listener(|this, _: &PaletteCancelReconnect, _window, cx| {
+                    this.cancel_all_reconnects_from_palette(cx);
                 }),
             )
-            .on_action(cx.listener(|this, _: &SwitchLocaleGerman, _window, cx| {
-                this.switch_locale(Locale::De, cx);
+            .on_action(cx.listener(|this, _: &PaletteHealthCheck, _window, cx| {
+                this.run_connection_health_check_from_palette(cx);
             }))
-            .on_action(cx.listener(|this, _: &SwitchLocaleSpanish, _window, cx| {
-                this.switch_locale(Locale::EsEs, cx);
+            .on_action(cx.listener(|this, _: &PaletteResetPanes, window, cx| {
+                this.reset_active_tab_to_single_pane(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &SwitchLocaleFrench, _window, cx| {
-                this.switch_locale(Locale::FrFr, cx);
+            .on_action(cx.listener(|this, _: &PaletteDetachTerminal, window, cx| {
+                this.detach_active_local_terminal_from_palette(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &SwitchLocaleItalian, _window, cx| {
-                this.switch_locale(Locale::It, cx);
+            .on_action(cx.listener(|this, _: &PaletteCleanupDead, _window, cx| {
+                this.cleanup_dead_local_terminal_sessions_from_palette(cx);
             }))
-            .on_action(cx.listener(|this, _: &SwitchLocaleJapanese, _window, cx| {
-                this.switch_locale(Locale::Ja, cx);
+            .on_action(cx.listener(|this, _: &GoToTab1, window, cx| {
+                this.go_to_tab(0, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &SwitchLocaleKorean, _window, cx| {
-                this.switch_locale(Locale::Ko, cx);
+            .on_action(cx.listener(|this, _: &GoToTab2, window, cx| {
+                this.go_to_tab(1, window, cx);
             }))
-            .on_action(
-                cx.listener(|this, _: &SwitchLocalePortugueseBrazil, _window, cx| {
-                    this.switch_locale(Locale::PtBr, cx);
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &SwitchLocaleVietnamese, _window, cx| {
-                    this.switch_locale(Locale::Vi, cx);
-                }),
-            )
-            .when(!disclaimer_locked, |root| {
-                root.on_action(cx.listener(|this, _: &NewTerminal, window, cx| {
-                    let _ = this.create_local_terminal_tab(window, cx);
-                }))
-                .on_action(cx.listener(
-                    |this, action: &oxideterm_gpui_editor::ManageLanguagePlugin, window, cx| {
-                        this.open_language_plugin(&action.plugin_id, window, cx);
-                    },
-                ))
-                .on_action(cx.listener(|this, _: &ShellLauncher, _window, cx| {
-                    this.open_local_shell_launcher(cx);
-                }))
-                .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                    this.request_close_active_tab(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
-                    this.request_close_other_tabs_or_active_pane(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &NewConnection, window, cx| {
-                    this.open_new_connection_form(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &ToggleSidebar, _window, cx| {
-                    this.toggle_sidebar(cx);
-                }))
-                .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
-                    this.open_command_palette(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &ZenMode, _window, cx| {
-                    this.toggle_zen_mode(cx);
-                }))
-                .on_action(cx.listener(|this, _: &NextTab, window, cx| {
-                    this.next_tab(true, window, cx);
-                    // GPUI dispatches the action before the raw key event. Stop here so the
-                    // workspace keybinding capture does not advance the tab a second time.
-                    cx.stop_propagation();
-                }))
-                .on_action(cx.listener(|this, _: &PrevTab, window, cx| {
-                    this.next_tab(false, window, cx);
-                    // Keep previous-tab navigation on the same single-dispatch path.
-                    cx.stop_propagation();
-                }))
-                .on_action(cx.listener(|this, _: &SplitHorizontal, window, cx| {
-                    this.split_active_pane(SplitDirection::Horizontal, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &SplitVertical, window, cx| {
-                    this.split_active_pane(SplitDirection::Vertical, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &ClosePane, window, cx| {
-                    this.close_active_pane(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &SplitNavLeft, window, cx| {
-                    this.focus_adjacent_pane(false, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &SplitNavRight, window, cx| {
-                    this.focus_adjacent_pane(true, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &Copy, window, cx| {
-                    if this.handle_ide_modal_edit_action("c", window, cx) {
-                        return;
-                    }
-                    if this.copy_active_text_input(cx) {
-                        return;
-                    }
-                    if this.copy_active_ide_selection(cx) {
-                        return;
-                    }
-                    if this.connection_form_state(cx).form.is_none() {
-                        this.copy(cx);
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &Cut, window, cx| {
-                    if this.handle_ide_modal_edit_action("x", window, cx) {
-                        return;
-                    }
-                    if this.cut_active_text_input(cx) {
-                        return;
-                    }
-                    if this.cut_active_ide_selection(cx) {
-                        return;
-                    }
-                    if this.connection_form_state(cx).form.is_none() {
-                        let _ = this.cut(cx);
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &Paste, window, cx| {
-                    if this.handle_ide_modal_edit_action("v", window, cx) {
-                        return;
-                    }
-                    let active_ime_target = this.active_ime_target(cx);
-                    if this.paste_active_text_input(cx) {
-                        if active_ime_target
-                            == Some(WorkspaceImeTarget::TerminalCommandSenderCompact)
-                            && this.terminal_command_sender.read(cx).is_expanded()
-                        {
-                            let sender_id =
-                                this.terminal_command_sender.read(cx).active_document_id();
-                            this.focus_terminal_command_sender_editor(sender_id, window, cx);
-                        }
-                        return;
-                    }
-                    if this.paste_into_active_ide_editor(cx) {
-                        return;
-                    }
-                    if this.connection_form_state(cx).form.is_some() {
-                        this.paste_into_new_connection_field(cx);
-                    } else {
-                        this.paste(cx);
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &Find, window, cx| {
-                    if this.open_active_ide_search(cx) {
-                        return;
-                    }
-                    this.open_search(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &FindNext, _window, cx| {
-                    if this.select_next_active_ide_search_match(cx) {
-                        return;
-                    }
-                    this.search_next(true, cx);
-                }))
-                .on_action(cx.listener(|this, _: &FindPrev, _window, cx| {
-                    if this.select_previous_active_ide_search_match(cx) {
-                        return;
-                    }
-                    this.search_next(false, cx);
-                }))
-                .on_action(cx.listener(|this, _: &CloseSearch, window, cx| {
-                    this.close_search(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                    this.open_settings(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &FontIncrease, _window, cx| {
-                    this.adjust_terminal_font_size(1, cx);
-                }))
-                .on_action(cx.listener(|this, _: &FontDecrease, _window, cx| {
-                    this.adjust_terminal_font_size(-1, cx);
-                }))
-                .on_action(cx.listener(|this, _: &FontReset, _window, cx| {
-                    this.reset_terminal_font_size(cx);
-                }))
-                .on_action(cx.listener(|this, _: &ShowShortcuts, _window, cx| {
-                    this.open_shortcuts_modal(cx);
-                }))
-                .on_action(cx.listener(|this, _: &TerminalAiPanel, _window, cx| {
-                    this.toggle_terminal_ai_inline_panel(_window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &TerminalClearScreen, _window, cx| {
-                    this.clear_active_terminal_screen(cx);
-                }))
-                .on_action(cx.listener(|this, _: &TerminalRecording, _window, cx| {
-                    this.toggle_active_terminal_recording(cx);
-                }))
-                .on_action(cx.listener(|this, _: &TerminalFreeTypeMode, _window, cx| {
-                    this.toggle_free_type_mode(cx);
-                }))
-                .on_action(cx.listener(|this, _: &PaletteEventLog, window, cx| {
-                    this.open_notification_center_tab(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &PaletteAiSidebar, _window, cx| {
-                    let _ = this.toggle_ai_sidebar(cx);
-                }))
-                .on_action(cx.listener(|this, _: &PaletteBroadcast, _window, cx| {
-                    this.toggle_terminal_broadcast(cx);
-                }))
-                .on_action(cx.listener(|this, _: &PaletteDisconnectAll, window, cx| {
-                    this.disconnect_all_ssh_nodes_from_palette(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &PaletteReconnectAll, _window, cx| {
-                    this.reconnect_all_link_down_nodes_from_palette(cx);
-                }))
-                .on_action(
-                    cx.listener(|this, _: &PaletteCancelReconnect, _window, cx| {
-                        this.cancel_all_reconnects_from_palette(cx);
-                    }),
-                )
-                .on_action(cx.listener(|this, _: &PaletteHealthCheck, _window, cx| {
-                    this.run_connection_health_check_from_palette(cx);
-                }))
-                .on_action(cx.listener(|this, _: &PaletteResetPanes, window, cx| {
-                    this.reset_active_tab_to_single_pane(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &PaletteDetachTerminal, window, cx| {
-                    this.detach_active_local_terminal_from_palette(window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &PaletteCleanupDead, _window, cx| {
-                    this.cleanup_dead_local_terminal_sessions_from_palette(cx);
-                }))
-                .on_action(cx.listener(|this, _: &GoToTab1, window, cx| {
-                    this.go_to_tab(0, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &GoToTab2, window, cx| {
-                    this.go_to_tab(1, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &GoToTab3, window, cx| {
-                    this.go_to_tab(2, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &GoToTab4, window, cx| {
-                    this.go_to_tab(3, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &GoToTab5, window, cx| {
-                    this.go_to_tab(4, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &GoToTab6, window, cx| {
-                    this.go_to_tab(5, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &GoToTab7, window, cx| {
-                    this.go_to_tab(6, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &GoToTab8, window, cx| {
-                    this.go_to_tab(7, window, cx);
-                }))
-                .on_action(cx.listener(|this, _: &GoToTab9, window, cx| {
-                    this.go_to_tab(8, window, cx);
-                }))
-            });
+            .on_action(cx.listener(|this, _: &GoToTab3, window, cx| {
+                this.go_to_tab(2, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToTab4, window, cx| {
+                this.go_to_tab(3, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToTab5, window, cx| {
+                this.go_to_tab(4, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToTab6, window, cx| {
+                this.go_to_tab(5, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToTab7, window, cx| {
+                this.go_to_tab(6, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToTab8, window, cx| {
+                this.go_to_tab(7, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToTab9, window, cx| {
+                this.go_to_tab(8, window, cx);
+            }))
+        });
         let title_row = titlebar_visible.then(|| self.render_title_bar(window, cx));
         let left_rail = (!zen_mode).then(|| self.render_activity_bar(&environment, cx));
         let left_body = (!zen_mode && self.rails.left.mounted())

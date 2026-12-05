@@ -671,6 +671,21 @@ fallback or claim that a missing Wayland global is recovered through X11.
 Any future startup fallback is a separate behavioral change requiring native
 evidence and an explicit patch.
 
+### Linux file picker without a desktop portal
+
+`gpui_linux/src/linux/platform.rs` keeps the XDG FileChooser portal first. A
+missing portal or a D-Bus transport/activation failure falls back to Zenity,
+KDialog, then YAD, in the active graphical session. A cancelled or dismissed
+dialog ends the request. KDialog is skipped for multiple-folder selection
+because its directory picker returns only one path.
+
+### Linux fonts on minimal desktops
+
+`gpui/src/text_system.rs` tries Liberation Sans and locally available CJK
+families after the upstream Latin defaults. This lets GPUI resolve fonts on
+desktops that ship Noto Sans CJK SC, Source Han Sans, WenQuanYi, or Droid Sans
+Fallback but lack the upstream families.
+
 ### Wayland window-state restoration
 
 `gpui_linux/src/linux/wayland/window.rs` preserves the application's saved outer

@@ -1,7 +1,8 @@
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    Div, FontFeatures, FontWeight, ParentElement, SharedString, Styled, div, prelude::*, px, rgb,
+    Div, FontFallbacks, FontFeatures, FontWeight, ParentElement, SharedString, Styled, div,
+    prelude::*, px, rgb,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -140,6 +141,50 @@ pub fn tauri_ui_font_family(configured_family: &str) -> SharedString {
     css_font_family_head(configured_family).unwrap_or_else(tauri_default_ui_font_family)
 }
 
+pub fn apply_ui_font<E: Styled>(mut element: E, configured_family: &str) -> E {
+    element = element.font_family(tauri_ui_font_family(configured_family));
+    element.text_style().font_fallbacks = tauri_ui_font_fallbacks(configured_family);
+    element
+}
+
+pub fn tauri_ui_font_fallbacks(configured_family: &str) -> Option<FontFallbacks> {
+    tauri_ui_font_fallbacks_for_platform(configured_family, cfg!(target_os = "linux"))
+}
+
+fn tauri_ui_font_fallbacks_for_platform(
+    configured_family: &str,
+    linux: bool,
+) -> Option<FontFallbacks> {
+    let mut stack = css_font_family_stack(configured_family).into_iter();
+    let primary = stack.next();
+    let domestic = [
+        "Noto Sans CJK SC",
+        "Source Han Sans CN",
+        "Source Han Sans SC",
+        "WenQuanYi Micro Hei",
+        "WenQuanYi Zen Hei",
+        "Droid Sans Fallback",
+    ];
+    let mut fallbacks: Vec<String> = Vec::new();
+    for family in stack.chain(
+        domestic
+            .into_iter()
+            .filter(|_| linux)
+            .map(SharedString::from),
+    ) {
+        if !primary
+            .as_ref()
+            .is_some_and(|head| head.eq_ignore_ascii_case(&family))
+            && !fallbacks
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&family))
+        {
+            fallbacks.push(family.to_string());
+        }
+    }
+    (!fallbacks.is_empty()).then(|| FontFallbacks::from_fonts(fallbacks))
+}
+
 pub fn tauri_cjk_ui_font_family(configured_family: &str) -> SharedString {
     // CJK text follows the same user-selected UI family and platform fallback as other UI text.
     tauri_ui_font_family(configured_family)
@@ -172,6 +217,9 @@ fn normalize_font_family_name(family: &str) -> String {
         "黑体" => "SimHei".to_string(),
         "苹方" => "PingFang SC".to_string(),
         "思源黑体" => "Source Han Sans SC".to_string(),
+        "思源黑体 CN" => "Source Han Sans CN".to_string(),
+        "文泉驿微米黑" => "WenQuanYi Micro Hei".to_string(),
+        "文泉驿正黑" => "WenQuanYi Zen Hei".to_string(),
         trimmed => trimmed.to_string(),
     }
 }
@@ -179,4 +227,42 @@ fn normalize_font_family_name(family: &str) -> String {
 fn tauri_default_ui_font_family() -> SharedString {
     // GPUI resolves this virtual family to the current platform's system UI font.
     SharedString::from(".SystemUIFont")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_font_fallbacks_keep_secondary_order_and_append_distinct_linux_fonts() {
+        let configured = "文泉驿正黑, '思源黑体 CN', Arimo, arimo, WenQuanYi Zen Hei";
+        let other = tauri_ui_font_fallbacks_for_platform(configured, false).unwrap();
+        assert_eq!(other.fallback_list(), ["Source Han Sans CN", "Arimo"]);
+        let linux = tauri_ui_font_fallbacks_for_platform(configured, true).unwrap();
+        assert_eq!(
+            linux.fallback_list(),
+            [
+                "Source Han Sans CN",
+                "Arimo",
+                "Noto Sans CJK SC",
+                "Source Han Sans SC",
+                "WenQuanYi Micro Hei",
+                "Droid Sans Fallback",
+            ]
+        );
+        assert_eq!(tauri_ui_font_fallbacks_for_platform("Arimo", false), None);
+    }
+
+    #[test]
+    fn css_font_stack_resolves_chinese_family_names_to_canonical_names() {
+        assert_eq!(
+            css_font_family_stack("'文泉驿微米黑', 文泉驿正黑, 思源黑体 CN"),
+            [
+                "WenQuanYi Micro Hei",
+                "WenQuanYi Zen Hei",
+                "Source Han Sans CN"
+            ]
+            .map(SharedString::from)
+        );
+    }
 }

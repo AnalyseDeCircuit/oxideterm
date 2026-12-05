@@ -570,9 +570,12 @@ impl WorkspaceApp {
                 rgb(theme.bg)
             })
             .text_color(rgb(theme.text_muted))
-            .font_family(settings_ui_font_family(
-                &self.settings_store.settings().appearance.ui_font_family,
-            ))
+            .map(|el| {
+                oxideterm_gpui_ui::apply_ui_font(
+                    el,
+                    &self.settings_store.settings().appearance.ui_font_family,
+                )
+            })
             .child(
                 div()
                     .id("welcome-workspace-scroll")

@@ -7,10 +7,12 @@ use std::{
 };
 #[cfg(any(feature = "wayland", feature = "x11"))]
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs::File,
-    io::Read as _,
+    io::{ErrorKind, Read as _},
     os::fd::{AsFd, AsRawFd},
+    os::unix::ffi::OsStrExt as _,
+    process::Output,
     time::Duration,
 };
 
@@ -57,8 +59,7 @@ pub(crate) const DOUBLE_CLICK_DISTANCE: Pixels = px(5.0);
 pub(crate) const KEYRING_LABEL: &str = "gpui-ce";
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
-const FILE_PICKER_PORTAL_MISSING: &str =
-    "Couldn't open file picker due to missing xdg-desktop-portal implementation.";
+const FILE_PICKER_UNAVAILABLE: &str = "No compatible file picker is available. Install xdg-desktop-portal-gtk, zenity, kdialog, or yad.";
 
 #[derive(Default)]
 pub(crate) struct PlatformHandlers {
@@ -850,17 +851,19 @@ impl Platform for LinuxPlatform {
 
         #[cfg(any(feature = "wayland", feature = "x11"))]
         let identifier = self.connection.borrow().window_identifier();
+        #[cfg(any(feature = "wayland", feature = "x11"))]
+        let environment = self.graphical_environment();
 
         #[cfg(any(feature = "wayland", feature = "x11"))]
         self.foreground_executor()
-            .spawn(async move {
+            .spawn(complete_file_picker(done_tx, async move {
                 let title = if options.directories {
                     "Open Folder"
                 } else {
                     "Open File"
                 };
 
-                let request = match ashpd::desktop::file_chooser::OpenFileRequest::default()
+                let response = ashpd::desktop::file_chooser::OpenFileRequest::default()
                     .identifier(identifier.await)
                     .modal(true)
                     .title(title)
@@ -869,19 +872,9 @@ impl Platform for LinuxPlatform {
                     .directory(options.directories)
                     .send()
                     .await
-                {
-                    Ok(request) => request,
-                    Err(err) => {
-                        let result = match err {
-                            ashpd::Error::PortalNotFound(_) => anyhow!(FILE_PICKER_PORTAL_MISSING),
-                            err => err.into(),
-                        };
-                        let _ = done_tx.send(Err(result));
-                        return;
-                    }
-                };
+                    .and_then(|request| request.response());
 
-                let result = match request.response() {
+                match response {
                     Ok(response) => Ok(Some(
                         response
                             .uris()
@@ -891,10 +884,15 @@ impl Platform for LinuxPlatform {
                             .collect::<Vec<_>>(),
                     )),
                     Err(ashpd::Error::Response(_)) => Ok(None),
+                    Err(error) if file_picker_portal_unavailable(&error) => {
+                        run_file_picker_fallback(environment.as_ref(), |picker| {
+                            open_picker_args(picker, title, &options)
+                        })
+                        .await
+                    }
                     Err(e) => Err(e.into()),
-                };
-                let _ = done_tx.send(result);
-            })
+                }
+            }))
             .detach();
         done_rx
     }
@@ -911,51 +909,51 @@ impl Platform for LinuxPlatform {
 
         #[cfg(any(feature = "wayland", feature = "x11"))]
         let identifier = self.connection.borrow().window_identifier();
+        #[cfg(any(feature = "wayland", feature = "x11"))]
+        let environment = self.graphical_environment();
 
         #[cfg(any(feature = "wayland", feature = "x11"))]
         self.foreground_executor()
             .spawn({
                 let directory = directory.to_owned();
-                let suggested_name = suggested_name.map(|s| s.to_owned());
+                let suggested_name = suggested_name.map(str::to_owned);
 
-                async move {
+                complete_file_picker(done_tx, async move {
+                    let title = "Save File";
                     let mut request_builder =
                         ashpd::desktop::file_chooser::SaveFileRequest::default()
                             .identifier(identifier.await)
                             .modal(true)
-                            .title("Save File")
-                            .current_folder(directory)
-                            .expect("pathbuf should not be nul terminated");
+                            .title(title)
+                            .current_folder(directory.clone())?;
 
-                    if let Some(suggested_name) = suggested_name {
-                        request_builder = request_builder.current_name(suggested_name.as_str());
+                    if let Some(suggested_name) = suggested_name.as_deref() {
+                        request_builder = request_builder.current_name(suggested_name);
                     }
 
-                    let request = match request_builder.send().await {
-                        Ok(request) => request,
-                        Err(err) => {
-                            let result = match err {
-                                ashpd::Error::PortalNotFound(_) => {
-                                    anyhow!(FILE_PICKER_PORTAL_MISSING)
-                                }
-                                err => err.into(),
-                            };
-                            let _ = done_tx.send(Err(result));
-                            return;
-                        }
-                    };
-
-                    let result = match request.response() {
+                    match request_builder
+                        .send()
+                        .await
+                        .and_then(|request| request.response())
+                    {
                         Ok(response) => Ok(response
                             .uris()
                             .first()
                             .and_then(|uri: &ashpd::Uri| url::Url::parse(uri.as_str()).ok())
                             .and_then(|uri: url::Url| uri.to_file_path().ok())),
                         Err(ashpd::Error::Response(_)) => Ok(None),
+                        Err(error) if file_picker_portal_unavailable(&error) => {
+                            let initial =
+                                save_picker_initial_path(&directory, suggested_name.as_deref());
+                            run_file_picker_fallback(environment.as_ref(), |picker| {
+                                Some(save_picker_args(picker, title, &initial))
+                            })
+                            .await
+                            .map(|paths| paths.and_then(|paths| paths.into_iter().next()))
+                        }
                         Err(e) => Err(e.into()),
-                    };
-                    let _ = done_tx.send(result);
-                }
+                    }
+                })
             })
             .detach();
 
@@ -1200,6 +1198,359 @@ impl Platform for LinuxPlatform {
     }
 
     fn add_recent_document(&self, _path: &Path) {}
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+fn file_picker_portal_unavailable(error: &ashpd::Error) -> bool {
+    use ashpd::zbus::{DBusError as _, Error};
+
+    let name = match error {
+        ashpd::Error::PortalNotFound(_) | ashpd::Error::IO(_) => return true,
+        ashpd::Error::Zbus(error) | ashpd::Error::Portal(ashpd::PortalError::ZBus(error)) => {
+            match error {
+                Error::InputOutput(_) => return true,
+                Error::MethodError(name, _, _) => name.as_str(),
+                Error::FDO(error) => return file_picker_dbus_unavailable(error.name().as_str()),
+                _ => return false,
+            }
+        }
+        // A portal response means a dialog was already shown; cancellation stays final.
+        _ => return false,
+    };
+    file_picker_dbus_unavailable(name)
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+fn file_picker_dbus_unavailable(name: &str) -> bool {
+    name.strip_prefix("org.freedesktop.DBus.Error.")
+        .is_some_and(|name| {
+            matches!(
+                name,
+                "ServiceUnknown"
+                    | "NameHasNoOwner"
+                    | "IOError"
+                    | "TimedOut"
+                    | "Timeout"
+                    | "NoReply"
+            ) || name.starts_with("Spawn.")
+        })
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+#[derive(Clone, Copy)]
+enum FallbackFilePicker {
+    Zenity,
+    Kdialog,
+    Yad,
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+impl FallbackFilePicker {
+    fn program(self) -> &'static str {
+        match self {
+            Self::Zenity => "zenity",
+            Self::Kdialog => "kdialog",
+            Self::Yad => "yad",
+        }
+    }
+
+    fn gtk_file_arg(self) -> &'static str {
+        match self {
+            Self::Yad => "--file",
+            _ => "--file-selection",
+        }
+    }
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+fn open_picker_args(
+    picker: FallbackFilePicker,
+    title: &str,
+    options: &PathPromptOptions,
+) -> Option<Vec<OsString>> {
+    let prompt = options.prompt.as_ref().map(SharedString::as_str);
+    let mut args = Vec::new();
+    match picker {
+        FallbackFilePicker::Kdialog => {
+            // KDialog's directory mode returns only one folder even with --multiple.
+            if options.directories && options.multiple {
+                return None;
+            }
+            args.push(format!("--title={}", prompt.unwrap_or(title)).into());
+            args.push(
+                if options.directories {
+                    "--getexistingdirectory"
+                } else {
+                    "--getopenfilename"
+                }
+                .into(),
+            );
+            if options.multiple {
+                args.extend(["--multiple", "--separate-output"].map(OsString::from));
+            }
+        }
+        FallbackFilePicker::Zenity | FallbackFilePicker::Yad => {
+            let title = if matches!(picker, FallbackFilePicker::Yad) {
+                prompt.unwrap_or(title)
+            } else {
+                title
+            };
+            args.push(format!("--title={title}").into());
+            args.push(picker.gtk_file_arg().into());
+            if let (FallbackFilePicker::Zenity, Some(prompt)) = (picker, prompt) {
+                args.push(format!("--ok-label={prompt}").into());
+            }
+            if options.directories {
+                args.push("--directory".into());
+            }
+            if options.multiple {
+                args.extend(["--multiple", "--separator=\n"].map(OsString::from));
+            }
+        }
+    }
+    Some(args)
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+fn save_picker_initial_path(directory: &Path, suggested_name: Option<&str>) -> OsString {
+    if let Some(name) = suggested_name {
+        return directory.join(name).into_os_string();
+    }
+    let mut initial = directory.as_os_str().to_owned();
+    if !initial.as_bytes().ends_with(b"/") {
+        initial.push("/");
+    }
+    initial
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+fn save_picker_args(picker: FallbackFilePicker, title: &str, initial: &OsStr) -> Vec<OsString> {
+    let mut args = vec![format!("--title={title}").into()];
+    match picker {
+        FallbackFilePicker::Kdialog => {
+            args.extend(["--getsavefilename", "--"].map(OsString::from));
+            args.push(initial.to_owned());
+        }
+        FallbackFilePicker::Zenity | FallbackFilePicker::Yad => {
+            args.extend(
+                [picker.gtk_file_arg(), "--save", "--confirm-overwrite"].map(OsString::from),
+            );
+            let mut filename = OsString::from("--filename=");
+            filename.push(initial);
+            args.push(filename);
+        }
+    }
+    args
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+fn parse_file_picker_output(program: &str, output: Output) -> Result<Option<Vec<PathBuf>>> {
+    match output.status.code() {
+        Some(0) => {
+            let paths: Vec<_> = output
+                .stdout
+                .split(|byte| *byte == b'\n')
+                .filter(|line| !line.is_empty())
+                .map(|line| PathBuf::from(OsStr::from_bytes(line)))
+                .collect();
+            Ok((!paths.is_empty()).then_some(paths))
+        }
+        Some(1 | 5) => Ok(None),
+        _ => Err(anyhow!(
+            "{program} file picker exited with {}",
+            output.status
+        )),
+    }
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+async fn complete_file_picker<T>(
+    mut sender: oneshot::Sender<Result<Option<T>>>,
+    picker: impl Future<Output = Result<Option<T>>>,
+) {
+    use futures::future::{Either, select};
+    use std::{future::poll_fn, pin::pin};
+
+    // Dropping the result receiver also drops any running fallback dialog.
+    let result = match select(pin!(poll_fn(|cx| sender.poll_canceled(cx))), pin!(picker)).await {
+        Either::Left(_) => return,
+        Either::Right((result, _)) => result,
+    };
+    let _ = sender.send(result);
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+async fn run_file_picker_fallback(
+    environment: Option<&GraphicalEnvironment>,
+    args_for: impl Fn(FallbackFilePicker) -> Option<Vec<OsString>>,
+) -> Result<Option<Vec<PathBuf>>> {
+    let environment =
+        environment.context("No graphical session is available for the file picker")?;
+    for picker in [
+        FallbackFilePicker::Zenity,
+        FallbackFilePicker::Kdialog,
+        FallbackFilePicker::Yad,
+    ] {
+        let Some(args) = args_for(picker) else {
+            continue;
+        };
+        let program = picker.program();
+        let mut command = new_std_command(program);
+        command.args(args);
+        environment.apply_to(&mut command);
+        match smol::process::Command::from(command)
+            .kill_on_drop(true)
+            .output()
+            .await
+        {
+            Ok(output) => return parse_file_picker_output(program, output),
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(error).with_context(|| format!("Failed to run {program} file picker"));
+            }
+        }
+    }
+    Err(anyhow!(FILE_PICKER_UNAVAILABLE))
+}
+
+#[cfg(all(test, any(feature = "wayland", feature = "x11")))]
+mod file_picker_tests {
+    use super::*;
+    use ashpd::{Error, desktop::ResponseError, zbus::fdo};
+    use std::os::unix::process::ExitStatusExt as _;
+
+    #[test]
+    fn portal_cancellation_and_other_responses_do_not_open_another_dialog() {
+        for response in [ResponseError::Cancelled, ResponseError::Other] {
+            assert!(!file_picker_portal_unavailable(&Error::Response(response)));
+        }
+        assert!(!file_picker_portal_unavailable(
+            &fdo::Error::AccessDenied("".into()).into()
+        ));
+        for error in [
+            Error::PortalNotFound("org.freedesktop.portal.FileChooser".try_into().unwrap()),
+            fdo::Error::ServiceUnknown("".into()).into(),
+            fdo::Error::NameHasNoOwner("".into()).into(),
+            fdo::Error::SpawnExecFailed("".into()).into(),
+            fdo::Error::IOError("".into()).into(),
+            fdo::Error::TimedOut("".into()).into(),
+        ] {
+            assert!(file_picker_portal_unavailable(&error), "{error}");
+        }
+    }
+
+    #[test]
+    fn fallback_open_arguments_keep_prompt_and_selection_mode() {
+        let mut options = PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: Some("Choose folders".into()),
+        };
+        assert_eq!(
+            open_picker_args(FallbackFilePicker::Zenity, "Open Folder", &options).unwrap(),
+            [
+                "--title=Open Folder",
+                "--file-selection",
+                "--ok-label=Choose folders",
+                "--directory",
+                "--multiple",
+                "--separator=\n"
+            ]
+            .map(OsString::from)
+        );
+        assert_eq!(
+            open_picker_args(FallbackFilePicker::Yad, "Open Folder", &options).unwrap(),
+            [
+                "--title=Choose folders",
+                "--file",
+                "--directory",
+                "--multiple",
+                "--separator=\n"
+            ]
+            .map(OsString::from)
+        );
+        assert_eq!(
+            open_picker_args(FallbackFilePicker::Kdialog, "Open Folder", &options),
+            None
+        );
+        options.files = true;
+        options.directories = false;
+        options.prompt = None;
+        assert_eq!(
+            open_picker_args(FallbackFilePicker::Kdialog, "Open File", &options).unwrap(),
+            [
+                "--title=Open File",
+                "--getopenfilename",
+                "--multiple",
+                "--separate-output"
+            ]
+            .map(OsString::from)
+        );
+    }
+
+    #[test]
+    fn fallback_save_arguments_keep_initial_directory_and_filename() {
+        let directory = Path::new("/my themes");
+        let initial = save_picker_initial_path(directory, Some("new theme.json"));
+        for (picker, file_arg) in [
+            (FallbackFilePicker::Zenity, "--file-selection"),
+            (FallbackFilePicker::Yad, "--file"),
+        ] {
+            assert_eq!(
+                save_picker_args(picker, "Save File", &initial),
+                [
+                    "--title=Save File",
+                    file_arg,
+                    "--save",
+                    "--confirm-overwrite",
+                    "--filename=/my themes/new theme.json"
+                ]
+                .map(OsString::from)
+            );
+        }
+        assert_eq!(
+            save_picker_args(
+                FallbackFilePicker::Kdialog,
+                "Save File",
+                &save_picker_initial_path(directory, None)
+            ),
+            [
+                "--title=Save File",
+                "--getsavefilename",
+                "--",
+                "/my themes/"
+            ]
+            .map(OsString::from)
+        );
+    }
+
+    #[test]
+    fn fallback_output_preserves_path_bytes_and_treats_cancel_as_no_selection() {
+        let output = |code| Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: b"/tmp/folder one\n/tmp/\xff \n".to_vec(),
+            stderr: Vec::new(),
+        };
+        assert_eq!(
+            parse_file_picker_output("zenity", output(0))
+                .unwrap()
+                .unwrap(),
+            [
+                PathBuf::from("/tmp/folder one"),
+                PathBuf::from(OsStr::from_bytes(b"/tmp/\xff "))
+            ]
+        );
+        for code in [1, 5] {
+            assert_eq!(parse_file_picker_output("yad", output(code)).unwrap(), None);
+        }
+        assert!(
+            parse_file_picker_output("yad", output(2))
+                .unwrap_err()
+                .to_string()
+                .contains("exit status: 2")
+        );
+    }
 }
 
 /// Opens `target` with the first of the desktop's launchers that succeeds. Returns whether one

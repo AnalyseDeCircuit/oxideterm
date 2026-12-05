@@ -271,6 +271,13 @@ impl TextSystem {
                 font("Noto Sans"),    // KDE
                 font("DejaVu Sans"),
                 font("Arial"), // macOS, Windows
+                font("Liberation Sans"),
+                font("Noto Sans CJK SC"),
+                font("Source Han Sans CN"),
+                font("Source Han Sans SC"),
+                font("WenQuanYi Micro Hei"),
+                font("WenQuanYi Zen Hei"),
+                font("Droid Sans Fallback"),
             ],
             font_generation: Arc::default(),
             missing_glyph_reporter: Arc::new(MissingGlyphReporter {
