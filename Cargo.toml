@@ -129,6 +129,8 @@ gpui-pre-web = { path = "crates/gpui-pre/gpui_web" }
 gpui-pre-wgpu = { path = "crates/gpui-pre/gpui_wgpu" }
 # Keep the SSH protocol fork independent from application lint and test targets.
 russh = { git = "https://github.com/AnalyseDeCircuit/russh", rev = "4d4a23c54009c009ed716d8ebf7103eca8928508" }
+# `serialport` pins nix 0.26, which predates loongarch64 ioctl constants.
+nix = { git = "https://github.com/AnalyseDeCircuit/nix", rev = "429ae9ae96ddecfca671848dc73207835801b067" }
 russh-sftp = { path = "crates/russh-sftp" }
 vte = { path = "crates/vte" }
 
