@@ -21,7 +21,9 @@ mod version;
 mod windows_update_helper;
 
 pub use channel::{
-    BETA_UPDATE_ENDPOINT, STABLE_UPDATE_ENDPOINT, UpdateEndpoint, endpoint_for_channel,
+    ATOMGIT_BETA_UPDATE_ENDPOINT, ATOMGIT_LATEST_RELEASE_API_URL, ATOMGIT_RELEASE_DOWNLOAD_PREFIX,
+    BETA_UPDATE_ENDPOINT, GITHUB_RELEASE_DOWNLOAD_PREFIX, STABLE_UPDATE_ENDPOINT, UpdateEndpoint,
+    endpoint_for_channel, rewrite_download_url_for_source,
 };
 pub use download::{
     DownloadProgress, NativeUpdateClient, NativeUpdateDownload, NativeUpdateError,

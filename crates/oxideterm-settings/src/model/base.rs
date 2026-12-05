@@ -170,6 +170,14 @@ impl Default for UpdateChannel {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum UpdateSource {
+    #[default]
+    Github,
+    Atomgit,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum UpdateProxyMode {
     #[default]
     Direct,

@@ -85,6 +85,7 @@ pub enum SettingsSelect {
     PluginMarketplaceSort,
     Language,
     UpdateChannel,
+    UpdateSource,
     UpdateProxyMode,
     UpdateProxyProtocol,
     AppearanceTheme,

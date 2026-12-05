@@ -985,6 +985,13 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     );
     sanitize_enum(
         &mut settings,
+        &["general", "updateSource"],
+        &["github", "atomgit"],
+        "github",
+        &mut validation_warnings,
+    );
+    sanitize_enum(
+        &mut settings,
         &["terminal", "fontFamily"],
         &[
             "jetbrains",

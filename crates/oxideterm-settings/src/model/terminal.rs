@@ -2,6 +2,8 @@
 pub struct GeneralSettings {
     pub language: Language,
     pub update_channel: UpdateChannel,
+    #[serde(rename = "updateSource", default)]
+    pub update_source: UpdateSource,
     #[serde(
         rename = "minimizeToTrayOnClose",
         default = "default_minimize_to_tray_on_close"
@@ -34,6 +36,7 @@ impl Default for GeneralSettings {
         Self {
             language: Language::ZhCn,
             update_channel: UpdateChannel::default(),
+            update_source: UpdateSource::default(),
             minimize_to_tray_on_close: default_minimize_to_tray_on_close(),
             wrap_tab_switching: default_wrap_tab_switching(),
             external_connection_uris_enabled: default_external_connection_uris_enabled(),

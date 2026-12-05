@@ -11,7 +11,7 @@ use std::{
 };
 
 use futures_util::StreamExt as _;
-use oxideterm_settings::{UpdateChannel, UpdateProxySettings};
+use oxideterm_settings::{UpdateChannel, UpdateProxySettings, UpdateSource};
 use reqwest::{
     StatusCode,
     header::{
@@ -23,10 +23,12 @@ use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use crate::{
-    InstallFlavor, NativeUpdateManifest, NativeUpdatePackage, NativeUpdateStage,
-    PersistedUpdateState, PlatformTarget, ResumableUpdateStatus, TauriUpdaterEvent,
-    current_platform_target, endpoint_for_channel,
-    integrity::verify_minisign_signature_and_sha256_file, state::now_millis,
+    ATOMGIT_BETA_UPDATE_ENDPOINT, ATOMGIT_LATEST_RELEASE_API_URL, InstallFlavor,
+    NativeUpdateManifest, NativeUpdatePackage, NativeUpdateStage, PersistedUpdateState,
+    PlatformTarget, ResumableUpdateStatus, TauriUpdaterEvent,
+    channel::atomgit_manifest_url_from_latest_release, current_platform_target,
+    endpoint_for_channel, integrity::verify_minisign_signature_and_sha256_file,
+    rewrite_download_url_for_source, state::now_millis,
 };
 
 const STATE_FILE_NAME: &str = "state.json";
@@ -77,6 +79,7 @@ pub enum NativeUpdateError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeUpdateRequest {
     pub channel: UpdateChannel,
+    pub source: UpdateSource,
     pub current_version: String,
     pub target: PlatformTarget,
     pub install_flavor: InstallFlavor,
@@ -90,10 +93,16 @@ impl NativeUpdateRequest {
     ) -> Self {
         Self {
             channel,
+            source: UpdateSource::default(),
             current_version: current_version.into(),
             target: current_platform_target(),
             install_flavor,
         }
+    }
+
+    pub fn with_source(mut self, source: UpdateSource) -> Self {
+        self.source = source;
+        self
     }
 }
 
@@ -134,6 +143,39 @@ impl NativeUpdateClient {
         Ok(Self { http })
     }
 
+    async fn resolve_manifest_url(
+        &self,
+        channel: UpdateChannel,
+        source: UpdateSource,
+    ) -> Result<String, NativeUpdateError> {
+        match (source, channel) {
+            (UpdateSource::Github, _) => Ok(endpoint_for_channel(channel).url.to_string()),
+            (UpdateSource::Atomgit, UpdateChannel::Beta) => {
+                Ok(ATOMGIT_BETA_UPDATE_ENDPOINT.to_string())
+            }
+            (UpdateSource::Atomgit, UpdateChannel::Stable) => {
+                let response = self
+                    .http
+                    .get(ATOMGIT_LATEST_RELEASE_API_URL)
+                    .header(ACCEPT, "application/json")
+                    .send()
+                    .await
+                    .map_err(NativeUpdateError::ManifestFetch)?;
+                if !response.status().is_success() {
+                    return Err(NativeUpdateError::ManifestStatus {
+                        status: response.status(),
+                        url: ATOMGIT_LATEST_RELEASE_API_URL.to_string(),
+                    });
+                }
+                let bytes = response
+                    .bytes()
+                    .await
+                    .map_err(NativeUpdateError::ManifestFetch)?;
+                atomgit_manifest_url_from_latest_release(&bytes).map_err(NativeUpdateError::General)
+            }
+        }
+    }
+
     pub async fn check(
         &self,
         request: NativeUpdateRequest,
@@ -142,17 +184,19 @@ impl NativeUpdateClient {
             return Ok(NativeUpdateStatus::ManagedByNix);
         }
 
-        let endpoint = endpoint_for_channel(request.channel);
+        let manifest_url = self
+            .resolve_manifest_url(request.channel, request.source)
+            .await?;
         let response = self
             .http
-            .get(endpoint.url)
+            .get(&manifest_url)
             .send()
             .await
             .map_err(NativeUpdateError::ManifestFetch)?;
         if !response.status().is_success() {
             return Err(NativeUpdateError::ManifestStatus {
                 status: response.status(),
-                url: endpoint.url.to_string(),
+                url: manifest_url,
             });
         }
 
@@ -168,7 +212,10 @@ impl NativeUpdateClient {
             &request.target,
             request.install_flavor,
         ) {
-            Some(package) => Ok(NativeUpdateStatus::Available(package)),
+            Some(mut package) => {
+                package.url = rewrite_download_url_for_source(&package.url, request.source);
+                Ok(NativeUpdateStatus::Available(package))
+            }
             None if manifest.platforms.is_empty() => Ok(NativeUpdateStatus::UpToDate),
             None if crate::is_update_newer(&manifest.version, &request.current_version) => {
                 Err(NativeUpdateError::UnsupportedPlatform {
@@ -799,6 +846,7 @@ mod tests {
         let result = client
             .check(NativeUpdateRequest {
                 channel: oxideterm_settings::UpdateChannel::Stable,
+                source: oxideterm_settings::UpdateSource::Github,
                 current_version: "1.0.0".into(),
                 target: PlatformTarget::new("linux", "x86_64"),
                 install_flavor: InstallFlavor::LinuxNix,
@@ -822,6 +870,7 @@ mod tests {
             client_clone
                 .check(NativeUpdateRequest {
                     channel: oxideterm_settings::UpdateChannel::Stable,
+                    source: oxideterm_settings::UpdateSource::Github,
                     current_version: "1.0.0".into(),
                     target: PlatformTarget::new("linux", "x86_64"),
                     install_flavor: InstallFlavor::LinuxDeb,

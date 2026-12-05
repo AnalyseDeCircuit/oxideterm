@@ -269,6 +269,7 @@ fn hash_settings_section_layout(
         }
         SettingsTab::Help => {
             settings.general.update_channel.hash(hasher);
+            settings.general.update_source.hash(hasher);
             settings.general.auto_check_updates.hash(hasher);
             settings.general.skipped_update_version.hash(hasher);
         }

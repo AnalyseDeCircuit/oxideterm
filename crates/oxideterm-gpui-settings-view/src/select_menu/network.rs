@@ -1,7 +1,7 @@
 use super::*;
 use crate::proxy_page::{NetworkProxyAuthMode, network_proxy_auth_label};
 use oxideterm_settings::{
-    SettingsUpstreamProxyAuth, UpdateChannel, UpdateProxyMode, UpdateProxyProtocol,
+    SettingsUpstreamProxyAuth, UpdateChannel, UpdateProxyMode, UpdateProxyProtocol, UpdateSource,
 };
 
 impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
@@ -61,6 +61,33 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                             this.send(
                                 SelectMenuRequest::Edit(Box::new(move |settings| {
                                     settings.general.update_channel = channel
+                                })),
+                                _window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                Some(popup)
+            }
+            (SettingsTab::Help, SettingsSelect::UpdateSource) => {
+                let mut popup = select_overlay_popup(&self.tokens, width);
+                for source in [UpdateSource::Github, UpdateSource::Atomgit] {
+                    let label = update_source_label(source, &self.i18n);
+                    popup = popup.child(select_option_action(
+                        select_option(
+                            &self.tokens,
+                            label,
+                            source == settings.general.update_source,
+                        ),
+                        false,
+                        false,
+                        self.action(move |this, _event, _window, cx| {
+                            this.send(SelectMenuRequest::Close, _window, cx);
+                            this.send(
+                                SelectMenuRequest::Edit(Box::new(move |settings| {
+                                    settings.general.update_source = source
                                 })),
                                 _window,
                                 cx,

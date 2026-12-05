@@ -844,6 +844,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             if desktop_operations {
                 &[
                     "settings_view.help.update_channel_hint",
+                    "settings_view.help.update_source",
+                    "settings_view.help.update_source_hint",
                     "settings_view.help.auto_check_updates",
                     "settings_view.help.auto_check_updates_hint",
                     "settings_view.help.check_update",
@@ -855,6 +857,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             } else {
                 &[
                     "settings_view.help.update_channel_hint",
+                    "settings_view.help.update_source",
+                    "settings_view.help.update_source_hint",
                     "settings_view.help.auto_check_updates",
                     "settings_view.help.channel_stable",
                 ]

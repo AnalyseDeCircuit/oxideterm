@@ -30,7 +30,7 @@ jobs:
     name: Mirror GitHub Release assets to AtomGit
     if: github.repository == 'AnalyseDeCircuit/oxideterm'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Mirror release and assets to AtomGit
         env:
@@ -47,11 +47,14 @@ jobs:
             exit 1
           fi
 
-          python3 - <<'PY'
+          python3 -u - <<'PY'
+          import concurrent.futures
           import json
           import os
           import subprocess
           import tempfile
+          import threading
+          import time
           import urllib.error
           import urllib.parse
           import urllib.request
@@ -62,9 +65,15 @@ jobs:
           owner = os.environ["ATOMGIT_OWNER"]
           repo = os.environ["ATOMGIT_REPO"]
           api_base = f"https://api.atomgit.com/api/v5/repos/{owner}/{repo}"
+          max_workers = 4
 
           if not tag:
               raise SystemExit("RELEASE_TAG is empty.")
+
+          def render_bar(done, total, width=20):
+              ratio = (done / total) if total else 1.0
+              filled = int(round(ratio * width))
+              return f"[{'#' * filled}{'-' * (width - filled)}] {done}/{total} ({ratio * 100:5.1f}%)"
 
           gh_meta = json.loads(
               subprocess.check_output(
@@ -151,18 +160,39 @@ jobs:
                       existing_names.add(item["name"])
 
           assets = gh_meta.get("assets") or []
-          print(f"GitHub release {tag} has {len(assets)} assets ({len(existing_names)} already on AtomGit).")
-
+          total_count = len(assets)
+          total_bytes = sum(a.get("size", 0) for a in assets)
           encoded_tag = urllib.parse.quote(tag, safe="")
-          with tempfile.TemporaryDirectory(prefix="atomgit-assets-") as tmpdir:
-              for asset in assets:
-                  name = asset["name"]
-                  size_mb = asset.get("size", 0) / (1024 * 1024)
-                  if name in existing_names:
-                      print(f"Skipping existing asset: {name}")
-                      continue
 
-                  print(f"Downloading {name} ({size_mb:.1f} MiB) from GitHub Release {tag}...")
+          lock = threading.Lock()
+          completed_count = 0
+          completed_bytes = 0
+          summary_rows = {}
+          failures = []
+
+          print(
+              f"GitHub release {tag}: {total_count} assets ({total_bytes / (1024 * 1024):.1f} MiB total, "
+              f"{len(existing_names)} already on AtomGit, workers={max_workers})."
+          )
+
+          def sync_one(asset, tmpdir):
+              nonlocal completed_count, completed_bytes
+              name = asset["name"]
+              size_bytes = asset.get("size", 0)
+              size_mb = size_bytes / (1024 * 1024)
+
+              if name in existing_names:
+                  with lock:
+                      completed_count += 1
+                      completed_bytes += size_bytes
+                      print(f"{render_bar(completed_count, total_count)} SKIP {name} ({size_mb:.1f} MiB)")
+                      summary_rows[name] = (name, f"{size_mb:.1f} MiB", "skipped", "-")
+                  return
+
+              local_path = os.path.join(tmpdir, name)
+              try:
+                  with lock:
+                      print(f"  [GET] {name} ({size_mb:.1f} MiB)...")
                   subprocess.check_call(
                       [
                           "gh",
@@ -178,7 +208,6 @@ jobs:
                           "--clobber",
                       ]
                   )
-                  local_path = os.path.join(tmpdir, name)
 
                   encoded_name = urllib.parse.quote(name, safe="")
                   status, upload_info = atomgit_request(
@@ -186,24 +215,88 @@ jobs:
                       f"/releases/{encoded_tag}/upload_url?file_name={encoded_name}",
                   )
                   if status != 200 or not isinstance(upload_info, dict) or not upload_info.get("url"):
-                      raise SystemExit(
-                          f"Failed to obtain AtomGit upload URL for {name} (HTTP {status}): {upload_info}"
+                      raise RuntimeError(
+                          f"Failed to obtain upload URL (HTTP {status}): {upload_info}"
                       )
 
                   upload_url = upload_info["url"]
                   upload_headers = upload_info.get("headers") or {}
-                  curl_cmd = ["curl", "-fsS", "--retry", "3", "-X", "PUT", "-T", local_path]
+                  curl_cmd = [
+                      "curl",
+                      "-fsS",
+                      "--connect-timeout",
+                      "30",
+                      "--max-time",
+                      "600",
+                      "--retry",
+                      "2",
+                      "--retry-delay",
+                      "5",
+                      "-X",
+                      "PUT",
+                      "-T",
+                      local_path,
+                  ]
                   for header_name, header_val in upload_headers.items():
                       curl_cmd.extend(["-H", f"{header_name}: {header_val}"])
                   curl_cmd.append(upload_url)
 
-                  print(f"Uploading {name} ({size_mb:.1f} MiB) to AtomGit...")
+                  started = time.monotonic()
                   # Avoid echoing curl_cmd because upload_url carries pre-signed OBS query params.
                   proc = subprocess.run(curl_cmd, capture_output=True, text=True)
-                  os.remove(local_path)
+                  elapsed = max(time.monotonic() - started, 0.001)
                   if proc.returncode != 0:
-                      raise SystemExit(
-                          f"Failed to upload {name} to AtomGit (exit {proc.returncode}): {proc.stderr.strip()}"
+                      raise RuntimeError(
+                          f"OBS upload failed (exit {proc.returncode}): {proc.stderr.strip()}"
                       )
-                  print(f"Uploaded {name}.")
+
+                  speed = size_mb / elapsed
+                  with lock:
+                      completed_count += 1
+                      completed_bytes += size_bytes
+                      print(
+                          f"{render_bar(completed_count, total_count)} [OK]  {name} "
+                          f"({size_mb:.1f} MiB in {elapsed:.1f}s, {speed:.1f} MiB/s | "
+                          f"{completed_bytes / (1024 * 1024):.1f}/{total_bytes / (1024 * 1024):.1f} MiB)"
+                      )
+                      summary_rows[name] = (
+                          name,
+                          f"{size_mb:.1f} MiB",
+                          "uploaded",
+                          f"{elapsed:.1f}s ({speed:.1f} MiB/s)",
+                      )
+              except Exception as exc:
+                  with lock:
+                      completed_count += 1
+                      print(f"{render_bar(completed_count, total_count)} [ERR] {name}: {exc}")
+                      summary_rows[name] = (name, f"{size_mb:.1f} MiB", "failed", str(exc)[:80])
+                      failures.append((name, str(exc)))
+              finally:
+                  if os.path.exists(local_path):
+                      os.remove(local_path)
+
+          # Upload smaller installers first so Windows/macOS packages land quickly,
+          # while large AppImages run in parallel across workers.
+          ordered_assets = sorted(assets, key=lambda a: a.get("size", 0))
+          with tempfile.TemporaryDirectory(prefix="atomgit-assets-") as tmpdir:
+              with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+                  futures = [pool.submit(sync_one, asset, tmpdir) for asset in ordered_assets]
+                  for fut in concurrent.futures.as_completed(futures):
+                      fut.result()
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(f"## AtomGit Release Mirror: `{tag}`\n\n")
+                  fh.write(f"Target: https://atomgit.com/{owner}/{repo}/releases\n\n")
+                  fh.write("| Asset | Size | Status | Transfer |\n")
+                  fh.write("|---|---:|---|---|\n")
+                  for asset in assets:
+                      row = summary_rows.get(asset["name"])
+                      if row:
+                          fh.write(f"| `{row[0]}` | {row[1]} | {row[2]} | {row[3]} |\n")
+
+          if failures:
+              details = "; ".join(f"{name}: {err}" for name, err in failures)
+              raise SystemExit(f"{len(failures)} asset(s) failed to mirror to AtomGit: {details}")
           PY

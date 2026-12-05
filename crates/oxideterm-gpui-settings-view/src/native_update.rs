@@ -1,6 +1,6 @@
 use crate::entity::{SettingsWorkspaceEntity, SettingsWorkspaceEvent, SettingsWorkspaceToast};
 use gpui::{Context, Task};
-use oxideterm_settings::{GeneralSettings, UpdateChannel};
+use oxideterm_settings::{GeneralSettings, UpdateChannel, UpdateSource};
 use oxideterm_workspace::delivery;
 use std::{
     path::{Path, PathBuf},
@@ -100,6 +100,7 @@ pub struct NativeUpdateEnvironment<'a> {
 pub struct NativeUpdateCheckRequest {
     pub kind: NativeUpdateCheckKind,
     pub channel: UpdateChannel,
+    pub source: UpdateSource,
     pub current_version: String,
     pub auto_check_updates: bool,
     pub skipped_version: Option<String>,
@@ -185,6 +186,7 @@ impl SettingsWorkspaceEntity {
                     NativeUpdateCheckRequest {
                         kind,
                         channel: environment.general.update_channel,
+                        source: environment.general.update_source,
                         current_version: environment.current_version.to_owned(),
                         auto_check_updates: environment.general.auto_check_updates,
                         skipped_version: environment.general.skipped_update_version.clone(),
@@ -198,6 +200,7 @@ impl SettingsWorkspaceEntity {
             NativeUpdateAction::Download => {
                 self.start_native_update_download(
                     download_directory(),
+                    environment.general.update_source,
                     environment.general.update_proxy.clone(),
                     environment.runtime,
                     i18n.t("settings_view.help.update_error"),
@@ -410,11 +413,14 @@ impl SettingsWorkspaceEntity {
                             &request.update_proxy,
                         )?;
                         client
-                            .check(oxideterm_update::NativeUpdateRequest::current(
-                                request.channel,
-                                request.current_version,
-                                install_flavor,
-                            ))
+                            .check(
+                                oxideterm_update::NativeUpdateRequest::current(
+                                    request.channel,
+                                    request.current_version,
+                                    install_flavor,
+                                )
+                                .with_source(request.source),
+                            )
                             .await
                     }
                     .await;
@@ -482,6 +488,7 @@ impl SettingsWorkspaceEntity {
     pub fn start_native_update_download(
         &mut self,
         directory: std::path::PathBuf,
+        update_source: UpdateSource,
         update_proxy: oxideterm_settings::UpdateProxySettings,
         runtime: Arc<tokio::runtime::Runtime>,
         error_fallback: String,
@@ -490,10 +497,14 @@ impl SettingsWorkspaceEntity {
         if self.native_update.receiver.is_some() {
             return false;
         }
-        let package = match &self.native_update.state {
+        let mut package = match &self.native_update.state {
             NativeUpdateUiState::Available(package) => package.clone(),
             _ => return false,
         };
+        // Re-apply the active download source so switching mirrors after an update check takes
+        // effect immediately without requiring another manifest fetch.
+        package.url =
+            oxideterm_update::rewrite_download_url_for_source(&package.url, update_source);
 
         let (sender, receiver) =
             delivery::ActiveDeliverySender::channel_with_wake(self.native_update.wake.clone());

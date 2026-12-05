@@ -20,7 +20,7 @@ use crate::{
     components::{SettingsControls, settings_mono_font_family},
     set_auto_check_updates, set_diagnostics_debug_logging, set_show_terminal_performance_overlay,
     surface::nav::render_icon,
-    update_channel_label,
+    update_channel_label, update_source_label,
 };
 
 const HELP_WEBSITE_URL: &str = "https://oxideterm.app";
@@ -171,6 +171,7 @@ impl HelpPresentation<'_> {
         cx: &App,
     ) -> AnyElement {
         let channel_label = update_channel_label(self.settings.general.update_channel, &self.i18n);
+        let source_label = update_source_label(self.settings.general.update_source, &self.i18n);
         let version_rows = div()
             .flex()
             .flex_col()
@@ -187,7 +188,8 @@ impl HelpPresentation<'_> {
                 true,
                 cx,
             ))
-            .child(self.help_portable_or_channel_row(is_portable, channel_label, cx));
+            .child(self.help_portable_or_channel_row(is_portable, channel_label, cx))
+            .child(self.help_update_source_row(source_label, cx));
 
         let mut rows = vec![
             version_rows.into_any_element(),
@@ -410,6 +412,21 @@ impl HelpPresentation<'_> {
             self.settings_select_control(
                 SettingsSelect::UpdateChannel,
                 channel_label,
+                false,
+                Some(self.tokens.metrics.settings_select_width),
+                cx,
+            ),
+            cx,
+        )
+    }
+
+    fn help_update_source_row(&self, source_label: String, cx: &App) -> AnyElement {
+        self.setting_row(
+            "settings_view.help.update_source",
+            "settings_view.help.update_source_hint",
+            self.settings_select_control(
+                SettingsSelect::UpdateSource,
+                source_label,
                 false,
                 Some(self.tokens.metrics.settings_select_width),
                 cx,

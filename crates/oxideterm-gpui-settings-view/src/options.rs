@@ -7,6 +7,7 @@ use oxideterm_settings::{
     CursorStyle as SettingsCursorStyle, FontFamily, IdeAgentMode, Language, PersistedSettings,
     TerminalBackspaceSequence, TerminalDeleteSequence, TerminalEncoding, TerminalRightClickAction,
     TerminalSessionLogFileMode, UiDensity, UpdateChannel, UpdateProxyMode, UpdateProxyProtocol,
+    UpdateSource,
 };
 pub use oxideterm_settings_model::{background_tab_options, theme_display_name};
 use oxideterm_theme::BUILT_IN_THEMES;
@@ -625,6 +626,13 @@ pub fn update_channel_label(channel: UpdateChannel, i18n: &I18n) -> String {
     match channel {
         UpdateChannel::Stable => i18n.t("settings_view.help.channel_stable"),
         UpdateChannel::Beta => i18n.t("settings_view.help.channel_beta"),
+    }
+}
+
+pub fn update_source_label(source: UpdateSource, i18n: &I18n) -> String {
+    match source {
+        UpdateSource::Github => i18n.t("settings_view.help.source_github"),
+        UpdateSource::Atomgit => i18n.t("settings_view.help.source_atomgit"),
     }
 }
 
