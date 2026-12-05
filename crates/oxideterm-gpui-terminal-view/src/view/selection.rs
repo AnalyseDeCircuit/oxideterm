@@ -73,8 +73,9 @@ impl TerminalView {
             self.pointer.selecting = false;
             return;
         };
-        // The grid tracks scroll and erase, but normalizes the ends. Restore the
-        // user's drag direction (independently on each axis for rectangular selection).
+        // The grid tracks scroll, erase, and content overwrites, but
+        // normalizes the ends. Restore the user's drag direction
+        // (independently on each axis for rectangular selection).
         let (mut a, mut b) = (
             TerminalGridPoint {
                 line: range.start_line,

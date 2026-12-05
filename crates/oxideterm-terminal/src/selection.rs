@@ -54,6 +54,13 @@ mod tests {
         }));
     }
 
+    // Consume the fixture feed's damage through the real incremental path so the
+    // cursor bookkeeping matches what production wakeups see.
+    fn damage_baseline(session: &TerminalSession) -> crate::TerminalSnapshot {
+        let seed = session.snapshot();
+        session.snapshot_incremental(&seed)
+    }
+
     #[test]
     fn selection_tracks_scrolling_when_history_is_full_and_expires_on_eviction() {
         let mut session = TerminalSession::recording_playback(12, 3, Default::default(), 2);
@@ -95,5 +102,182 @@ mod tests {
         assert!(session.selection().is_none());
         session.feed_recording_output(b"\x1b[?1049l");
         assert!(session.selection().is_none());
+    }
+
+    #[test]
+    fn selection_is_cleared_when_output_overwrites_selected_cells() {
+        let mut session = TerminalSession::recording_playback(12, 3, Default::default(), 100);
+        session.feed_recording_output(b"zero\r\none\r\ntwo");
+        let previous = damage_baseline(&session);
+        select_line(&session, 1);
+        session.feed_recording_output(b"\x1b[2;1HXXXX");
+        session.snapshot_incremental(&previous);
+        assert!(session.selection().is_none());
+    }
+
+    #[test]
+    fn selection_survives_output_that_rewrites_other_rows() {
+        let mut session = TerminalSession::recording_playback(12, 3, Default::default(), 100);
+        session.feed_recording_output(b"zero\r\none\r\ntwo");
+        let previous = damage_baseline(&session);
+        select_line(&session, 1);
+        session.feed_recording_output(b"\x1b[3;1HZZ");
+        session.snapshot_incremental(&previous);
+        let range = session.selection().unwrap();
+        assert_eq!(range.start_line, 1);
+        assert_eq!(range.end_line, 1);
+    }
+
+    #[test]
+    fn selection_survives_output_that_only_moves_the_cursor() {
+        let mut session = TerminalSession::recording_playback(12, 3, Default::default(), 100);
+        session.feed_recording_output(b"zero\r\none\r\ntwo");
+        let previous = damage_baseline(&session);
+        // The selection covers the cursor's own cell, so only the cursor
+        // repaint entry distinguishes this batch from a real overwrite.
+        select_line(&session, 2);
+        session.feed_recording_output(b"\x1b[1;1H");
+        session.snapshot_incremental(&previous);
+        assert_eq!(session.selection().unwrap().start_line, 2);
+    }
+
+    #[test]
+    fn block_selection_survives_writes_outside_its_columns() {
+        let mut session = TerminalSession::recording_playback(12, 3, Default::default(), 100);
+        session.feed_recording_output(b"zero\r\none\r\ntwo");
+        let mut previous = damage_baseline(&session);
+        session.set_selection(Some(TerminalSelectionRange {
+            start_line: 1,
+            start_col: 0,
+            end_line: 1,
+            end_col: 3,
+            is_block: true,
+        }));
+        session.feed_recording_output(b"\x1b[2;10HZZ");
+        previous = session.snapshot_incremental(&previous);
+        assert!(session.selection().is_some());
+        session.feed_recording_output(b"\x1b[2;2HZ");
+        session.snapshot_incremental(&previous);
+        assert!(session.selection().is_none());
+    }
+
+    #[test]
+    fn selection_tracks_streaming_output_without_being_cleared() {
+        let mut session = TerminalSession::recording_playback(12, 3, Default::default(), 100);
+        session.feed_recording_output(b"zero\r\none\r\ntwo");
+        let previous = damage_baseline(&session);
+        select_line(&session, 0);
+        // One scroll plus one bottom-row write: the rotated selection keeps its
+        // text, so the ambiguous ScrollUp damage must not prune it.
+        session.feed_recording_output(b"\r\nnext");
+        session.snapshot_incremental(&previous);
+        let range = session.selection().unwrap();
+        assert_eq!(range.start_line, -1);
+        assert_eq!(range.end_line, -1);
+    }
+
+    #[test]
+    fn scrolled_viewport_selection_is_cleared_by_overwrites() {
+        let mut session = TerminalSession::recording_playback(12, 3, Default::default(), 100);
+        session.feed_recording_output(b"zero\r\none\r\ntwo\r\nthree\r\nfour\r\nfive");
+        session.scroll_to_display_offset(1);
+        let previous = damage_baseline(&session);
+        // Visible rows are grid lines -1..=1. CUP 2;1 below writes to live
+        // row 1 = grid line 1, the bottom visible row, so select that one.
+        select_line(&session, 1);
+        session.feed_recording_output(b"\x1b[2;1HX");
+        session.snapshot_incremental(&previous);
+        assert!(session.selection().is_none());
+    }
+
+    #[test]
+    fn selection_survives_backspace_echo_moves_cursor() {
+        let mut session = TerminalSession::recording_playback(12, 3, Default::default(), 100);
+        session.feed_recording_output(b"abc");
+        let previous = damage_baseline(&session);
+        select_line(&session, 0);
+        // Readline echoes an in-line left arrow as BS; the term repaint-marks
+        // the two cells around the moved cursor without rewriting any text.
+        session.feed_recording_output(b"\x08");
+        session.snapshot_incremental(&previous);
+        let range = session.selection().unwrap();
+        assert_eq!(
+            (range.start_line, range.start_col, range.end_line, range.end_col),
+            (0, 0, 0, 3)
+        );
+    }
+
+    #[test]
+    fn selection_survives_style_only_rewrite_of_selected_cells() {
+        let mut session = TerminalSession::recording_playback(12, 3, Default::default(), 100);
+        session.feed_recording_output(b"abc");
+        let previous = damage_baseline(&session);
+        select_line(&session, 0);
+        // A repaint that rewrites identical text in a new color changed no
+        // text, so the highlight must stay.
+        session.feed_recording_output(b"\x1b[1;1H\x1b[31mabc\x1b[0m");
+        session.snapshot_incremental(&previous);
+        let range = session.selection().unwrap();
+        assert_eq!(
+            (range.start_line, range.start_col, range.end_line, range.end_col),
+            (0, 0, 0, 3)
+        );
+    }
+
+    #[test]
+    fn selection_survives_damage_pending_across_a_full_snapshot() {
+        let mut session = TerminalSession::recording_playback(12, 3, Default::default(), 100);
+        session.feed_recording_output(b"zero\r\none\r\ntwo");
+        // Consume the initial full damage so the next batch accumulates
+        // precise entries, like a terminal between two render ticks.
+        let _ = damage_baseline(&session);
+        // This batch's damage stays pending across the full snapshot below,
+        // the way scroll-wheel and reveal paths publish without consuming it.
+        session.feed_recording_output(b"\x1b[2;1Hbeta");
+        let published = session.snapshot();
+        select_line(&session, 1);
+        session.feed_recording_output(b"\x1b[3;1Hzz");
+        session.snapshot_incremental(&published);
+        let range = session.selection().unwrap();
+        assert_eq!(
+            (range.start_line, range.start_col, range.end_line, range.end_col),
+            (1, 0, 1, 3)
+        );
+    }
+
+    #[test]
+    fn multiline_selection_column_boundaries_decide_pruning() {
+        // A three-line selection so every clamp branch is exercised: the
+        // first line selects right of start_col, the middle line fully, the
+        // last line left of end_col.
+        for (write, expected_kept) in [
+            (&b"\x1b[1;1HX"[..], true),  // line 0, left of the start column
+            (b"\x1b[1;3HX", false),      // line 0, inside the start column span
+            (b"\x1b[2;1HX", false),      // middle line is selected across all columns
+            (b"\x1b[3;8HX", true),       // line 2, right of the end column
+            (b"\x1b[3;5HX", false),      // line 2, inside the end column span
+        ] {
+            let mut session = TerminalSession::recording_playback(12, 3, Default::default(), 100);
+            session.feed_recording_output(b"zero\r\none\r\ntwo");
+            let previous = damage_baseline(&session);
+            session.set_selection(Some(TerminalSelectionRange {
+                start_line: 0,
+                start_col: 2,
+                end_line: 2,
+                end_col: 5,
+                is_block: false,
+            }));
+            session.feed_recording_output(write);
+            session.snapshot_incremental(&previous);
+            match (session.selection(), expected_kept) {
+                (Some(range), true) => assert_eq!(
+                    (range.start_line, range.start_col, range.end_line, range.end_col),
+                    (0, 2, 2, 5),
+                    "write {write:?} must keep the selection intact"
+                ),
+                (None, false) => {}
+                (_, kept) => panic!("write {write:?} pruning mismatch, kept={kept}"),
+            }
+        }
     }
 }

@@ -49,6 +49,9 @@ pub fn incremental_snapshot_from_term<T: EventListener>(
         && previous.display_offset == display_offset
         && previous.lines.len() == size.rows;
 
+    // Prune the selection when pending damage overwrote its text, before the
+    // same damage is consumed for row reuse.
+    crate::selection::prune_term_selection_on_damage(term, previous);
     let (dirty_rows, scroll_up) = match term.damage() {
         TermDamage::Full => (None, None),
         TermDamage::ScrollUp { lines, damage } => (
@@ -173,6 +176,8 @@ pub fn scroll_snapshot_from_term<T: EventListener>(
     delta: i32,
     previous: &TerminalSnapshot,
 ) -> TerminalSnapshot {
+    // Pruning must see pending output damage before the scroll repaints.
+    crate::selection::prune_term_selection_on_damage(term, previous);
     // The parser can advance before the UI observes its wakeup. Capture damage
     // under the same terminal lock, before scrolling adds full-viewport damage.
     let previous_offset = term.grid().display_offset();
