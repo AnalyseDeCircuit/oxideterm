@@ -572,11 +572,13 @@ jobs:
           CC_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-gcc
           CXX_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-g++
           AR_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-ar
+          LIBGSSAPI_IMPL: mit
           PKG_CONFIG_ALLOW_CROSS: '1'
           PKG_CONFIG_LIBDIR: /usr/lib/loongarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
           BINDGEN_EXTRA_CLANG_ARGS_loongarch64_unknown_linux_gnu: >-
             --target=loongarch64-linux-gnu
             -I/usr/include/loongarch64-linux-gnu
+            -I/usr/include/mit-krb5
             -I/usr/include
         run: python3 scripts/release/package_native.py loongarch64-unknown-linux-gnu
 
@@ -675,11 +677,13 @@ jobs:
           CC_riscv64gc_unknown_linux_gnu: riscv64-linux-gnu-gcc
           CXX_riscv64gc_unknown_linux_gnu: riscv64-linux-gnu-g++
           AR_riscv64gc_unknown_linux_gnu: riscv64-linux-gnu-ar
+          LIBGSSAPI_IMPL: mit
           PKG_CONFIG_ALLOW_CROSS: '1'
           PKG_CONFIG_LIBDIR: /usr/lib/riscv64-linux-gnu/pkgconfig:/usr/share/pkgconfig
           BINDGEN_EXTRA_CLANG_ARGS_riscv64gc_unknown_linux_gnu: >-
             --target=riscv64-linux-gnu
             -I/usr/include/riscv64-linux-gnu
+            -I/usr/include/mit-krb5
             -I/usr/include
         run: python3 scripts/release/package_native.py riscv64gc-unknown-linux-gnu
 

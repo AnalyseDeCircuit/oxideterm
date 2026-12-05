@@ -85,6 +85,7 @@ PACKAGES=(
   gstreamer1.0-pulseaudio
   libkrb5-dev
   libssl-dev
+  libudev-dev
   libunwind-dev
   libx11-dev
   libxcb-cursor-dev
