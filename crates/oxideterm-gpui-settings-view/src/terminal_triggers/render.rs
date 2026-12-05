@@ -1291,7 +1291,7 @@ impl TerminalTriggerPage<'_> {
                                                 {
                                                     connections.remove(index);
                                                 } else {
-                                                    connections.push(toggled.clone());
+                                                    connections.push(toggled);
                                                 }
                                             }),
                                         }

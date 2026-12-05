@@ -617,7 +617,7 @@ fn ble_encode_hex(data: &[u8]) -> String {
 fn ble_decode_hex(raw: &str) -> Result<Vec<u8>, String> {
     // Strict digit check first: it rejects sign prefixes that
     // from_str_radix would otherwise accept.
-    if !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) || raw.len() % 2 != 0 {
+    if !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) || !raw.len().is_multiple_of(2) {
         return Err("ble args.data is not valid hex".to_string());
     }
     (0..raw.len() / 2)

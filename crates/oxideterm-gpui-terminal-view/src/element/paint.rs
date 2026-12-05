@@ -365,10 +365,7 @@ fn command_gutter_geometry(
     let bend_span = (elbow_right_x - spine_x).max(0.0);
     let vertical_span = (rail_bottom - rail_top).max(0.0);
     let bend_radius = if finished && vertical_span > 1.0 {
-        (bend_span * 0.72)
-            .min(vertical_span * 0.45)
-            .min(4.0)
-            .max(0.0)
+        (bend_span * 0.72).min(vertical_span * 0.45).clamp(0.0, 4.0)
     } else {
         0.0
     };

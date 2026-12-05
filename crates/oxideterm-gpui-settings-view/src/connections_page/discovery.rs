@@ -474,7 +474,7 @@ impl SourceEditor {
         let changed = field
             .options
             .get(option_index)
-            .is_some_and(|(_, v)| v.to_string() != field.value);
+            .is_some_and(|(_, v)| *v != field.value);
         field.select(option_index);
         if changed {
             self.clear_dependent_secrets(field_index);
@@ -504,12 +504,7 @@ impl SourceEditor {
                     let value = match field.kind.as_str() {
                         "checkbox" => Value::Bool(text == "true"),
                         "select" if text.is_empty() => continue,
-                        "select" => field
-                            .options
-                            .iter()
-                            .find(|(_, v)| v.to_string() == text)?
-                            .1
-                            .clone(),
+                        "select" => field.options.iter().find(|(_, v)| v == text)?.1.clone(),
                         "number" if text.is_empty() => {
                             source.config.as_object_mut()?.remove(key);
                             continue;
@@ -535,7 +530,7 @@ impl SourceEditor {
                 }
                 Slot::SshAuth => source.ssh_preferences.auth = self.ssh_auth()?,
                 Slot::Totp => {
-                    let value = &field.options.iter().find(|(_, v)| v.to_string() == text)?.1;
+                    let value = &field.options.iter().find(|(_, v)| v == text)?.1;
                     source.ssh_preferences.totp_credential_id = value.as_str().map(str::to_owned);
                 }
                 Slot::Passphrase => {
@@ -787,7 +782,7 @@ impl ConnectionPage<'_> {
                         field
                             .options
                             .iter()
-                            .find(|(_, v)| v.to_string() == field.value)
+                            .find(|(_, v)| *v == field.value)
                             .map(|o| o.0.clone())
                             .unwrap_or_else(|| match field.slot {
                                 Slot::Totp => self.i18n.t("settings_view.totp.unavailable"),

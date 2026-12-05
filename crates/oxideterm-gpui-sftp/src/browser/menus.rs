@@ -322,7 +322,7 @@ impl SftpBrowserView {
                     icon,
                     ui.size(SFTP_ICON_SM),
                     if danger {
-                        rgb(color).into()
+                        rgb(color)
                     } else {
                         rgba((color << 8) | 0xd9)
                     },
@@ -544,7 +544,7 @@ impl SftpBrowserView {
         };
         let row_bookmark = bookmark.clone();
         let edit_bookmark = bookmark.clone();
-        let delete_id = bookmark.id.clone();
+        let delete_id = bookmark.id;
 
         let pencil = div()
             .flex_none()

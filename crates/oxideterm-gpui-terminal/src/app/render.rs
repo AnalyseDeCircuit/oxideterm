@@ -1065,7 +1065,7 @@ impl TerminalPane {
                         cx.stop_propagation();
                     }
                 });
-                let up_owner = owner.clone();
+                let up_owner = owner;
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                     if phase != gpui::DispatchPhase::Capture || event.button != MouseButton::Left {
                         return;

@@ -560,7 +560,7 @@ impl AgentTransport {
                     match CommandOperation::new(&method, request["params"].take()) {
                         Err(e) => Err(e),
                         Ok(operation) => {
-                            let execution = context.execute(&&*operation.script);
+                            let execution = context.execute(&&operation.script);
                             tokio::pin!(execution);
                             let output = tokio::select! {
                                 result=tokio::time::timeout(Duration::from_secs(300),&mut execution)=>result,

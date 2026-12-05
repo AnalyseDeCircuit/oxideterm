@@ -145,7 +145,7 @@ pub(crate) fn action_button(
         },
     )
     .id(id)
-    .debug_selector(move || selector.clone())
+    .debug_selector(move || selector)
     .when_some(icon, |button, (icon_path, leading)| {
         button
             .when(leading, |button| button.flex_row_reverse())
@@ -259,7 +259,7 @@ pub(crate) fn compact_pill_item(
     let selector = id.to_string();
     div()
         .id(id)
-        .debug_selector(move || selector.clone())
+        .debug_selector(move || selector)
         .relative()
         .w_full()
         .min_w(px(0.0))

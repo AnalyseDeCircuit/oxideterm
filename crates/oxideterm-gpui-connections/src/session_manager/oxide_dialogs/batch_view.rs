@@ -309,7 +309,6 @@ impl OxideDialogs {
                     size: ButtonSize::Sm,
                     radius: ButtonRadius::Sm,
                     disabled,
-                    ..ButtonOptions::default()
                 },
                 height: Some(26.0),
                 padding_x: Some(8.0),

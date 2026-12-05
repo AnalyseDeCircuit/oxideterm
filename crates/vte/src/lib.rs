@@ -102,11 +102,7 @@ fn printable_utf8_prefix(bytes: &[u8]) -> usize {
         if byte < 0x20 || byte == 0x7f {
             break;
         }
-        if byte == 0xc2
-            && bytes
-                .get(offset + 1)
-                .is_some_and(|next| (0x80..=0x9f).contains(next))
-        {
+        if byte == 0xc2 && matches!(bytes.get(offset + 1), Some(0x80..=0x9f)) {
             break;
         }
         offset += 1;
@@ -746,10 +742,7 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
     fn enter_escape_from_ground(&mut self, bytes: &[u8], esc_pos: usize) -> usize {
         self.reset_params();
         if bytes.get(esc_pos + 1) == Some(&b'[') {
-            if bytes
-                .get(esc_pos + 2)
-                .is_some_and(|&next| matches!(next, b'0'..=b'9' | b';' | b':'))
-            {
+            if matches!(bytes.get(esc_pos + 2), Some(b'0'..=b'9' | b';' | b':')) {
                 self.state = State::CsiParam;
             } else {
                 self.state = State::CsiEntry;

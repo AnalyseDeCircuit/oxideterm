@@ -203,7 +203,7 @@ impl PcmResampler {
         T: Sample + FromSample<i16>,
     {
         let frac = self.phase;
-        let used_in = in_channels.min(MAX_RESAMPLER_CHANNELS).max(1);
+        let used_in = in_channels.clamp(1, MAX_RESAMPLER_CHANNELS);
         let mut interp = [0_i16; MAX_RESAMPLER_CHANNELS];
         for ch in 0..used_in {
             let a = f64::from(self.prev[ch]);

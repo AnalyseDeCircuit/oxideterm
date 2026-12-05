@@ -1667,7 +1667,7 @@ impl HostToolsEntity {
                 {
                     let id = container.id.clone();
                     let connection_id = connection_id_owned.clone();
-                    let title = logs_title.clone();
+                    let title = logs_title;
                     let instance = instance.clone();
                     self.render_row_action(
                         &mut actions,
@@ -1973,7 +1973,6 @@ impl HostToolsEntity {
                             &container.state,
                         ),
                     )
-                    .to_string()
                 } else {
                     container.status.clone()
                 };
@@ -2060,7 +2059,7 @@ impl HostToolsEntity {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .font_family(mono_font_family.clone())
+                                    .font_family(mono_font_family)
                                     .text_size(px(10.0))
                                     .text_color(rgb(theme.text_muted))
                                     .child(container.image.clone()),
@@ -2309,7 +2308,6 @@ impl HostToolsEntity {
                         reference.clone()
                     };
                     let label = target.clone();
-                    let instance = instance.clone();
                     let connection_id = connection_id_owned.clone();
                     self.render_row_action(
                         &mut actions,
@@ -2382,7 +2380,7 @@ impl HostToolsEntity {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .font_family(mono_font_family.clone())
+                                    .font_family(mono_font_family)
                                     .text_size(px(10.0))
                                     .text_color(rgb(theme.text_muted))
                                     .child(image.id.clone()),
@@ -2399,7 +2397,7 @@ impl HostToolsEntity {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener({
-                            let row_id = row_identity.clone();
+                            let row_id = row_identity;
                             move |host_tools, _event, _window, cx| {
                                 host_tools.toggle_container_row_selection(row_id.clone(), cx);
                                 cx.stop_propagation();
@@ -2471,7 +2469,6 @@ impl HostToolsEntity {
                 {
                     let target = volume.name.clone();
                     let label = volume.name.clone();
-                    let instance = instance.clone();
                     let connection_id = connection_id_owned.clone();
                     self.render_row_action(
                         &mut actions,
@@ -2532,7 +2529,7 @@ impl HostToolsEntity {
                             .truncate()
                             .text_size(px(10.0))
                             .text_color(rgb(theme.text_muted))
-                            .child(volume.driver.clone()),
+                            .child(volume.driver),
                     )
                     .child(actions)
                     .into_any_element()
@@ -2573,7 +2570,6 @@ impl HostToolsEntity {
                 {
                     let target = network.name.clone();
                     let label = network.name.clone();
-                    let instance = instance.clone();
                     let connection_id = connection_id_owned.clone();
                     self.render_row_action(
                         &mut actions,
@@ -2642,7 +2638,7 @@ impl HostToolsEntity {
                             .truncate()
                             .text_size(px(10.0))
                             .text_color(rgb(theme.text_muted))
-                            .child(network.scope.clone()),
+                            .child(network.scope),
                     )
                     .child(actions)
                     .into_any_element()
@@ -2836,7 +2832,7 @@ impl HostToolsEntity {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .font_family(mono_font_family.clone())
+                                    .font_family(mono_font_family)
                                     .text_size(px(10.0))
                                     .text_color(rgb(theme.text_muted))
                                     .child(pod.id.clone()),
@@ -3060,7 +3056,7 @@ impl HostToolsEntity {
             return;
         };
         let request = HostContainerCaptureRequest {
-            connection_id: connection_id.clone(),
+            connection_id: connection_id,
             kind: HostContainerCaptureKind::Snapshot(instance.clone()),
             instance_id: Some(instance.id()),
             failure_fallback: self
@@ -3142,7 +3138,7 @@ impl HostToolsEntity {
             Err(_) => {
                 if let Some(dialog) = self.host_container.text_dialog.as_mut() {
                     dialog.loading = false;
-                    dialog.error = Some(request.failure_fallback.clone());
+                    dialog.error = Some(request.failure_fallback);
                 }
                 cx.notify();
                 return;

@@ -379,7 +379,7 @@ impl<Node: Clone + Eq + std::hash::Hash + 'static, Terminal: Clone + 'static>
         diagnostic: impl Fn(serde_json::Value) -> serde_json::Value,
         file_review: super::acp_file_review::AcpFileReviewBindings,
         cx: &mut App,
-    ) -> Result<bool, oxideterm_ai::AcpClientEvent> {
+    ) -> Result<bool, Box<oxideterm_ai::AcpClientEvent>> {
         match event {
             oxideterm_ai::AcpClientEvent::RequestPermission {
                 request,
@@ -479,7 +479,7 @@ impl<Node: Clone + Eq + std::hash::Hash + 'static, Terminal: Clone + 'static>
                 );
                 Ok(false)
             }
-            event => Err(event),
+            event => Err(Box::new(event)),
         }
     }
 }

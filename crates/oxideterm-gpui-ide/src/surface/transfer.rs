@@ -39,7 +39,7 @@ impl IdeSurface {
             Box::pin(async move { Ok(picker.await??.and_then(|paths| paths.into_iter().next())) })
         } else {
             let picker = cx.prompt_for_new_path(Path::new("."), Some(&menu.name));
-            Box::pin(async move { Ok(picker.await??) })
+            Box::pin(async move { picker.await? })
         };
         let generation = self.generation;
         let fs = self.fs.clone();

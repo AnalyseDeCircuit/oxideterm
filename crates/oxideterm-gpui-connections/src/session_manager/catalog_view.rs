@@ -643,7 +643,7 @@ impl CatalogView {
                 .border_color(if focused {
                     rgb(theme.accent)
                 } else if search {
-                    self.workspace_chrome_divider().into()
+                    self.workspace_chrome_divider()
                 } else {
                     theme_border_half(theme.border, self.environment.has_background)
                 })

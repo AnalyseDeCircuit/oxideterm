@@ -320,7 +320,7 @@ impl ConnectionFormView {
     ) -> Self {
         let changed = cx.observe(&state, |_, _, cx| cx.notify());
         let tokens = theme.tokens;
-        let i18n = theme.i18n.clone();
+        let i18n = theme.i18n;
         Self {
             mount,
             flow: FormOwner::Portable(state, anchors),

@@ -491,7 +491,7 @@ impl SettingsPageFrame<'_> {
                     )
                 };
                 KeybindingPage {
-                    components: controls.components.clone(),
+                    components: controls.components,
                     state,
                     catalog: &catalog,
                     search: &search,

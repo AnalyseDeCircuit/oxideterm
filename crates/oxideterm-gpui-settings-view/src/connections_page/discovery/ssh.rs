@@ -106,7 +106,7 @@ impl SourceEditor {
         field
             .options
             .iter()
-            .find(|(_, value)| value.to_string() == field.value)?
+            .find(|(_, value)| *value == field.value)?
             .1
             .as_str()
     }

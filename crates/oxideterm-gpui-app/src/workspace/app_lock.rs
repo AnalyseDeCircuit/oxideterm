@@ -991,8 +991,8 @@ impl WorkspaceApp {
                     height: Some(action_height),
                     padding_x: Some(14.0),
                     font_size: Some(self.tokens.metrics.ui_text_sm),
-                    text_color: Some(rgb(idle_color).into()),
-                    hover_text_color: (!self.app_lock.pending).then(|| rgb(hover_color).into()),
+                    text_color: Some(rgb(idle_color)),
+                    hover_text_color: (!self.app_lock.pending).then(|| rgb(hover_color)),
                     ..ToolbarButtonOptions::default()
                 },
                 cx.listener(|this, _event, window, cx| {

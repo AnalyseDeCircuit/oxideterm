@@ -50,7 +50,7 @@ pub(crate) fn host_tools_scoped_tooltip_icon_button(
     listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let actionable = !(options.disabled || options.loading);
-    let tooltip_label = tooltip.clone();
+    let tooltip_label = tooltip;
     let tooltip_tokens = *tokens;
 
     oxideterm_gpui_ui::button::icon_button(

@@ -103,11 +103,11 @@ impl WorkspaceApp {
                 self.reset_standard_confirm_focus();
             }
             KnowledgeSettingsRequest::ImportFiles(import_collection_id) => {
-                self.knowledge_import_files(import_collection_id.clone(), window, cx);
+                self.knowledge_import_files(import_collection_id, window, cx);
             }
             KnowledgeSettingsRequest::NewDocument(create_document_collection_id) => {
                 self.open_knowledge_document_dialog(
-                    create_document_collection_id.clone(),
+                    create_document_collection_id,
                     false,
                     window,
                     cx,
@@ -115,7 +115,7 @@ impl WorkspaceApp {
                 self.reset_standard_confirm_focus();
             }
             KnowledgeSettingsRequest::Generate(embedding_collection_id) => {
-                self.knowledge_generate_embeddings(embedding_collection_id.clone(), cx);
+                self.knowledge_generate_embeddings(embedding_collection_id, cx);
             }
             KnowledgeSettingsRequest::ToggleReindex(reindex_collection_id) => {
                 if self
@@ -126,7 +126,7 @@ impl WorkspaceApp {
                 {
                     self.knowledge_cancel_reindex(cx);
                 } else {
-                    self.knowledge_reindex(reindex_collection_id.clone(), cx);
+                    self.knowledge_reindex(reindex_collection_id, cx);
                 }
             }
             KnowledgeSettingsRequest::ShowPage(collection, page) => {
@@ -157,7 +157,7 @@ impl WorkspaceApp {
                 self.knowledge_sync_external_edit(true, cx);
             }
             KnowledgeSettingsRequest::OpenExternal(edit_id) => {
-                self.knowledge_open_external(edit_id.clone(), cx);
+                self.knowledge_open_external(edit_id, cx);
             }
             KnowledgeSettingsRequest::DeleteDocument(delete_id, delete_name) => {
                 self.knowledge_page(cx).update(cx, |entity, cx| {

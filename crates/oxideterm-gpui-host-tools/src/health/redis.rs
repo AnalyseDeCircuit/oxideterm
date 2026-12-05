@@ -157,7 +157,7 @@ impl HostToolsEntity {
             cx.notify();
             return;
         };
-        let command = redis_discovery_command(&os_type).to_string();
+        let command = redis_discovery_command(&os_type);
         if self.host_redis.snapshot_connection_id.as_deref() != Some(request.connection_id.as_str())
         {
             self.host_redis.snapshot = None;
@@ -629,7 +629,7 @@ impl HostToolsEntity {
         self.sync_redis_render_rows(&rows, &selected_connection_id);
         let body = self.render_host_redis_body(
             snapshot.keys.as_ref(),
-            rows.clone(),
+            rows,
             snapshot
                 .snapshot
                 .as_ref()
@@ -670,7 +670,7 @@ impl HostToolsEntity {
                         &selected_connection_id,
                         snapshot.snapshot.is_some(),
                         tokens,
-                        mono_font_family.clone(),
+                        mono_font_family,
                         selectable_text,
                         cx,
                     ))
@@ -1285,7 +1285,7 @@ impl HostToolsEntity {
         if let Some(key) = row_key {
             let copy_key = key.clone();
             let copy_value = key.clone();
-            let delete_key = key.clone();
+            let delete_key = key;
             element = element
                 .child(host_tools_tooltip_icon_button(
                     tokens,
@@ -1350,7 +1350,7 @@ impl HostToolsEntity {
             && !row.is_database
             && let Some(prefix) = row.prefix.clone()
         {
-            let delete_prefix = prefix.clone();
+            let delete_prefix = prefix;
             element = element.child(host_tools_tooltip_icon_button(
                 tokens,
                 "lucide/trash-2.svg",
@@ -2215,7 +2215,7 @@ impl HostToolsEntity {
         let Some(command) = command else {
             if let Some(dialog) = self.ui.host_redis_create_key_dialog.as_mut() {
                 dialog.loading = false;
-                dialog.error = Some(request.failure_fallback.clone());
+                dialog.error = Some(request.failure_fallback);
             }
             cx.notify();
             return;
@@ -2232,7 +2232,7 @@ impl HostToolsEntity {
             self.host_redis.create_key_running = None;
             if let Some(dialog) = self.ui.host_redis_create_key_dialog.as_mut() {
                 dialog.loading = false;
-                dialog.error = Some(request.failure_fallback.clone());
+                dialog.error = Some(request.failure_fallback);
             }
         }
         cx.notify();
@@ -2269,7 +2269,7 @@ impl HostToolsEntity {
                     ResourceRedisStatus::Error { message } => (
                         false,
                         if message == REDIS_KEY_EXISTS_SENTINEL {
-                            exists_message.clone().unwrap_or_else(|| message.clone())
+                            exists_message.unwrap_or_else(|| message.clone())
                         } else {
                             message
                         },
@@ -2555,7 +2555,7 @@ impl HostToolsEntity {
         let Some(runtime) = self.lifecycle_runtime.clone() else {
             if let Some(dialog) = self.ui.host_redis_set_value_dialog.as_mut() {
                 dialog.loading = false;
-                dialog.error = Some(request.failure_fallback.clone());
+                dialog.error = Some(request.failure_fallback);
             }
             cx.notify();
             return;
@@ -2567,7 +2567,7 @@ impl HostToolsEntity {
         let Some(command) = command else {
             if let Some(dialog) = self.ui.host_redis_set_value_dialog.as_mut() {
                 dialog.loading = false;
-                dialog.error = Some(request.failure_fallback.clone());
+                dialog.error = Some(request.failure_fallback);
             }
             cx.notify();
             return;
@@ -2584,7 +2584,7 @@ impl HostToolsEntity {
             self.host_redis.set_value_running = None;
             if let Some(dialog) = self.ui.host_redis_set_value_dialog.as_mut() {
                 dialog.loading = false;
-                dialog.error = Some(request.failure_fallback.clone());
+                dialog.error = Some(request.failure_fallback);
             }
         }
         cx.notify();

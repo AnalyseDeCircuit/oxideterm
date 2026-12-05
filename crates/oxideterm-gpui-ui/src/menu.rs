@@ -211,7 +211,7 @@ pub fn menu_item_with_icon(
             .size(px(tokens.metrics.ui_menu_indicator_size))
             .flex_none()
             .text_color(if danger {
-                rgb(text_color).into()
+                rgb(text_color)
             } else {
                 color_with_alpha(text_color, MENU_ITEM_ICON_ALPHA)
             }),

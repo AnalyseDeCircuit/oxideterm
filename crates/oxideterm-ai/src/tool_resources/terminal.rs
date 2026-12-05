@@ -532,18 +532,18 @@ impl AiOrchestratorRuntimeSnapshot {
     pub fn plan_terminal_command<'a>(
         &self,
         args: &'a Value,
-    ) -> Result<AiTerminalCommandPlan<'a>, AiActionResultLite> {
+    ) -> Result<AiTerminalCommandPlan<'a>, Box<AiActionResultLite>> {
         let text = args
             .get("command")
             .and_then(Value::as_str)
             .filter(|text| !text.trim().is_empty())
             .ok_or_else(|| {
-                self.fail(
+                Box::new(self.fail(
                     "Command is required.",
                     "missing_command",
                     "run_command requires a command.",
                     super::ai_run_command_preflight_risk(),
-                )
+                ))
             })?;
         Ok(AiTerminalCommandPlan {
             text: zeroize::Zeroizing::new(text.to_owned()),
@@ -584,17 +584,17 @@ impl AiOrchestratorRuntimeSnapshot {
     pub fn prepare_terminal_input(
         &self,
         args: &Value,
-    ) -> Result<zeroize::Zeroizing<Vec<u8>>, AiActionResultLite> {
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>, Box<AiActionResultLite>> {
         // Input may contain passwords even when it is not marked as a secret.
         let payload =
             zeroize::Zeroizing::new(crate::terminal_observation::ai_terminal_input_payload(args));
         if payload.is_empty() {
-            return Err(self.fail(
+            return Err(Box::new(self.fail(
                 "No terminal input specified.",
                 "missing_terminal_input",
                 "Provide text or request Enter with append_enter.",
                 "interactive",
-            ));
+            )));
         }
         Ok(payload)
     }

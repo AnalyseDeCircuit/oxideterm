@@ -55,7 +55,7 @@ impl WorkspaceApp {
         use oxideterm_gpui_shell::notifications::*;
         let host = cx.weak_entity();
         let frame = NotificationFrame {
-            tokens: self.tokens.clone(),
+            tokens: self.tokens,
             i18n: self.i18n.clone(),
             notifications: self.notification_center.notifications.clone(),
             active_view: self.notification_center.active_view,

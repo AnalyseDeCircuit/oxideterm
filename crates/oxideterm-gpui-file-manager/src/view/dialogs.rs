@@ -504,7 +504,7 @@ impl FileManagerView {
                     icon,
                     FILE_MANAGER_ICON_SM,
                     if danger {
-                        rgb(color).into()
+                        rgb(color)
                     } else {
                         rgba((color << 8) | 0xd9)
                     },

@@ -587,7 +587,7 @@ impl SftpBrowserView {
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> Entity<SftpFileListView> {
-        let source = self.sftp_view().clone();
+        let source = self.sftp_view();
         source.update(cx, |sftp, _| {
             sftp.file_row_height = self.sftp_ui_metrics().size(SFTP_ROW_HEIGHT);
         });
@@ -818,7 +818,7 @@ impl SftpBrowserView {
         let selectable = self.selectable.clone();
         let frame = SftpQueueFrame {
             presentation,
-            tokens: self.tokens.clone(),
+            tokens: self.tokens,
             i18n: self.i18n.clone(),
             mono_font: self.mono_font.clone(),
             selectable_text: Rc::new(move |scope, key, text, color| {
@@ -833,7 +833,7 @@ impl SftpBrowserView {
                 selectable(SelectionRole::Document, None, id, 0, text, color)
             }),
         };
-        let source = self.sftp_view().clone();
+        let source = self.sftp_view();
         if let Some(view) = source.read(cx).feature_views.queue.clone() {
             view.update(cx, |view, cx| view.configure(frame, cx));
             return view;

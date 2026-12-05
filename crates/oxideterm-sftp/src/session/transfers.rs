@@ -281,7 +281,7 @@ impl SftpSession {
                 check_transfer_control(&manager, id).await?;
                 if self
                     .sftp
-                    .posix_rename(&*stage, &*target)
+                    .posix_rename(&stage, &target)
                     .await
                     .map_err(|error| self.map_sftp_error(error, &target))?
                 {

@@ -178,7 +178,7 @@ impl OxideWorkspaceEffects {
                     child_context,
                 } => {
                     let still_current = manager
-                        .read(&**cx)
+                        .read(cx)
                         .oxide_import_dialog
                         .as_ref()
                         .is_some_and(|dialog| dialog.operation_generation == generation);
@@ -206,7 +206,7 @@ impl OxideWorkspaceEffects {
                     exported_count,
                 } => {
                     if manager
-                        .read(&**cx)
+                        .read(cx)
                         .oxide_export_dialog
                         .as_ref()
                         .is_some_and(|dialog| dialog.operation_generation == generation)

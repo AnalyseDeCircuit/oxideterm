@@ -749,9 +749,9 @@ impl HostToolsEntity {
                 "host-port-kill-process",
                 true,
                 cx.listener({
-                    let connection_id = kill_connection_id.clone();
-                    let pid = kill_pid.clone();
-                    let display_command = kill_display.clone();
+                    let connection_id = kill_connection_id;
+                    let pid = kill_pid;
+                    let display_command = kill_display;
                     move |host_tools, _event, _window, cx| {
                         if !pid.trim().is_empty() {
                             host_tools.request_host_process_action(
@@ -784,8 +784,8 @@ impl HostToolsEntity {
                 "host-port-copy-kill-command",
                 true,
                 cx.listener({
-                    let connection_id = copy_kill_connection_id.clone();
-                    let pid = copy_kill_pid.clone();
+                    let connection_id = copy_kill_connection_id;
+                    let pid = copy_kill_pid;
                     move |host_tools, _event, _window, cx| {
                         if !pid.trim().is_empty() {
                             host_tools.copy_host_port_kill_command(

@@ -272,7 +272,7 @@ impl TerminalView {
                     .flex_1()
                     .min_w(px(100.))
                     .h(px(search_input_height(
-                        editor.buffer().line_count() as usize,
+                        editor.buffer().line_count(),
                         editor.line_height(),
                     )))
                     .child(s.editor.clone()),

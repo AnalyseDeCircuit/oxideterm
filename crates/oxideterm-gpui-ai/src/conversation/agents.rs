@@ -499,17 +499,21 @@ impl<Node: Clone + Eq + std::hash::Hash + 'static, Terminal: Clone + 'static>
         leases: Vec<oxideterm_ai::agent::AgentToolLease>,
         receiver_closed: impl FnOnce() -> bool,
         cx: &mut gpui::App,
-    ) -> Result<crate::state::local_command::AiToolRunContext, oxideterm_ai::AiExecutedToolResult>
-    {
+    ) -> Result<
+        crate::state::local_command::AiToolRunContext,
+        Box<oxideterm_ai::AiExecutedToolResult>,
+    > {
         if dispatch
             .as_ref()
             .is_some_and(|guard| guard.check().is_err())
         {
-            return Err(oxideterm_ai::tool_result_protocol::rejected_ai_tool_result(
-                call.to_owned(),
-                name.to_owned(),
-                "agent_direction_changed",
-                "Task direction changed before dispatch.",
+            return Err(Box::new(
+                oxideterm_ai::tool_result_protocol::rejected_ai_tool_result(
+                    call.to_owned(),
+                    name.to_owned(),
+                    "agent_direction_changed",
+                    "Task direction changed before dispatch.",
+                ),
             ));
         }
         let active = self
@@ -521,7 +525,10 @@ impl<Node: Clone + Eq + std::hash::Hash + 'static, Terminal: Clone + 'static>
             || leases.iter().any(|lease| !lease.is_current())
             || receiver_closed()
         {
-            return Err(inactive_tool_result(call.to_owned(), name.to_owned()));
+            return Err(Box::new(inactive_tool_result(
+                call.to_owned(),
+                name.to_owned(),
+            )));
         }
         if name != "run_command" {
             for lease in &leases {

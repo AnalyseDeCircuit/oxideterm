@@ -46,7 +46,7 @@ impl SftpBrowserView {
                     self.i18n.t("sftp.preview.close"),
                     cx.listener(|this, _event, _window, cx| {
                         if let Some(node) = this.sidebar_open.clone() {
-                            this.send(SftpBrowserRequest::CloseSidebar(node.clone()), None, cx);
+                            this.send(SftpBrowserRequest::CloseSidebar(node), None, cx);
                         }
                         cx.stop_propagation();
                     }),
@@ -368,7 +368,7 @@ impl SftpBrowserView {
         let remote_drag_over = drag_over_pane == Some(SftpPane::Remote);
         let remote_title = self.remote_title.clone();
         let pair_primary_title = self.pair_primary_title.clone();
-        let surface = self.sftp_view().clone();
+        let surface = self.sftp_view();
         let mut root = div()
             .id("sftp-view")
             .size_full()

@@ -613,19 +613,17 @@ fi"#
 }
 
 fn zsh_prompt_hook() -> String {
-    format!(
-        r#"function __oxideterm_pct_path() {{
+    r#"function __oxideterm_pct_path() {
     command printf '%s' "$1" | command od -An -tx1 -v | command tr -d ' \n' | command sed 's/../%&/g; s|%2f|/|g'
-}}
-function __oxideterm_emit_cwd() {{
-    local __oxideterm_cwd="${{PWD:A}}"
+}
+function __oxideterm_emit_cwd() {
+    local __oxideterm_cwd="${PWD:A}"
     command printf '\033]7;file://%s\007' "$(__oxideterm_pct_path "$__oxideterm_cwd")"
-}}
+}
 autoload -Uz add-zsh-hook
 autoload +X add-zsh-hook
 add-zsh-hook precmd __oxideterm_emit_cwd
-__oxideterm_emit_cwd"#
-    )
+__oxideterm_emit_cwd"#.to_string()
 }
 
 fn fish_prompt_hook() -> String {

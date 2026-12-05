@@ -1674,7 +1674,7 @@ async fn ble_direct_session_config(
         .as_ref()
         .map(|device| device.address.clone())
         .unwrap_or_else(|| identity_label.to_owned());
-    let device_name = name.clone();
+    let device_name = name;
     let device_label = device_name.clone().unwrap_or_else(|| address.clone());
     BleSessionConfig {
         adapter_index,

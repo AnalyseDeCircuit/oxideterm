@@ -126,7 +126,7 @@ impl SettingsSurfaceHost for WorkspaceApp {
                 }
             }),
             enabled: Rc::new({
-                let weak = owner.clone();
+                let weak = owner;
                 move |pane, trigger, cx| {
                     weak.upgrade().is_some_and(|app| {
                         app.read(cx)

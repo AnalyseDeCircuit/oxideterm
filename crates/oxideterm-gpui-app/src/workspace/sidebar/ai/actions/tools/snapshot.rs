@@ -340,7 +340,7 @@ impl WorkspaceApp {
             ReadResource => return self.execute_ai_read_stable_resource(args, cx),
             WriteResource => return self.execute_ai_write_settings_resource(args, window, cx),
             OpenAppSurface => {
-                return { self.execute_ai_open_app_surface(tool_session_id, args, window, cx) };
+                return self.execute_ai_open_app_surface(tool_session_id, args, window, cx);
             }
             GetState => return self.execute_ai_get_state(tool_session_id, args, cx),
             InspectHostTools => self.execute_ai_inspect_host_tools(tool_session_id, args, cx),
@@ -849,7 +849,7 @@ impl WorkspaceApp {
         let snapshot = self.ai_orchestrator_snapshot(cx);
         let resource_ref = match snapshot.plan_saved_connection(args) {
             Ok(resource) => resource,
-            Err(result) => return result,
+            Err(result) => return *result,
         };
         let Some(connection) = self.connection_store.get(resource_ref.id()).cloned() else {
             return snapshot.saved_connection_removed();
@@ -957,7 +957,7 @@ impl WorkspaceApp {
         let request = if run {
             match reply.snapshot.plan_terminal_command(&args) {
                 Ok(command) => AiTerminalRequest::Run(command),
-                Err(error) => return reply.complete(error),
+                Err(error) => return reply.complete(*error),
             }
         } else {
             AiTerminalRequest::Wait(args)
@@ -1219,7 +1219,7 @@ impl WorkspaceApp {
         let snapshot = self.ai_orchestrator_snapshot(cx);
         let write = match plan_ai_settings_write(&snapshot, self.settings_store.settings(), args) {
             Ok(write) => write,
-            Err(result) => return result,
+            Err(result) => return *result,
         };
         self.edit_settings(|settings| *settings = write.settings, cx);
         self.open_ai_settings_section(Some(write.section), window, cx);
@@ -1234,7 +1234,7 @@ impl WorkspaceApp {
         let snapshot = self.ai_orchestrator_snapshot(cx);
         let preference = match ai_remember_preference_payload(&snapshot, args) {
             Ok(preference) => preference.to_owned(),
-            Err(result) => return result,
+            Err(result) => return *result,
         };
         self.edit_settings(
             move |settings| save_ai_user_preference(&mut settings.ai.memory, preference),
@@ -1294,7 +1294,7 @@ impl WorkspaceApp {
         }
         let planned = match snapshot.plan_open_surface(args, self.active_ssh_node_id.clone()) {
             Ok(surface) => surface,
-            Err(result) => return result,
+            Err(result) => return *result,
         };
         match &planned {
             AiAppSurface::LocalTerminal(_) => {

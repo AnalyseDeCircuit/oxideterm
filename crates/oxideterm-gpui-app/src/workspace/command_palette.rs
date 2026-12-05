@@ -1609,7 +1609,7 @@ impl WorkspaceApp {
             )
         });
         palette::PaletteFrame {
-            tokens: self.tokens.clone(),
+            tokens: self.tokens,
             i18n: self.i18n.clone(),
             mono_font: settings_mono_font_family(self.settings_store.settings()),
             selected: self.command_palette.read(cx).selected_index(),

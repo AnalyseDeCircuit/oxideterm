@@ -67,7 +67,7 @@ impl AiTerminalTool {
                 };
                 let payload = match snapshot.prepare_terminal_input(args) {
                     Ok(payload) => payload,
-                    Err(result) => return result.with_optional_target(target),
+                    Err(result) => return (*result).with_optional_target(target),
                 };
                 if !super::pane::send_input(pane, &payload, cx) {
                     return snapshot

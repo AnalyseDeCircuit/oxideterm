@@ -120,7 +120,7 @@ impl WorkspaceApp {
                 }
             }),
             radius_slider: Rc::new({
-                let owner = owner.clone();
+                let owner = owner;
                 move |radius, cx| {
                     let Some(owner) = owner.upgrade() else {
                         return div().into_any_element();

@@ -599,12 +599,10 @@ fn parse_timestamp_seconds(raw: &str) -> Option<i64> {
     let (year, month, day) = parse_date(date)?;
     let (hour, minute, second) = parse_clock(rest)?;
     let offset = parse_offset(rest)?;
-    Some(
-        days_from_civil(year, month, day)?
-            .checked_mul(86_400)?
-            .checked_add(hour * 3600 + minute * 60 + second)?
-            .checked_sub(offset)?,
-    )
+    days_from_civil(year, month, day)?
+        .checked_mul(86_400)?
+        .checked_add(hour * 3600 + minute * 60 + second)?
+        .checked_sub(offset)
 }
 
 fn parse_date(date: &str) -> Option<(i64, i64, i64)> {

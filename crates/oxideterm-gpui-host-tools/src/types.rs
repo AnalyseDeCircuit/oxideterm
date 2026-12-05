@@ -1776,7 +1776,7 @@ impl HostToolsVisibility {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct HostToolsMessages {
     pub service_connection_missing: String,
     pub service_action_failed: String,
@@ -1808,41 +1808,6 @@ pub struct HostToolsMessages {
     pub container_capture_failed: String,
     pub container_terminal_opened: String,
     pub container_terminal_missing: String,
-}
-
-impl Default for HostToolsMessages {
-    fn default() -> Self {
-        Self {
-            service_connection_missing: String::new(),
-            service_action_failed: String::new(),
-            log_unknown_error: String::new(),
-            port_unknown_error: String::new(),
-            filesystem_unknown_error: String::new(),
-            package_unknown_error: String::new(),
-            schedule_unknown_error: String::new(),
-            tmux_unknown_error: String::new(),
-            tmux_unavailable: String::new(),
-            local_connection_label: String::new(),
-            redis_connection_missing: String::new(),
-            redis_probe_failed: String::new(),
-            redis_key_action_failed: String::new(),
-            redis_rename_invalid: String::new(),
-            redis_auth_required: String::new(),
-            redis_key_missing: String::new(),
-            redis_value_set_invalid_json: String::new(),
-            redis_value_edit_unsupported: String::new(),
-            redis_value_edit_conflict: String::new(),
-            redis_create_key_exists: String::new(),
-            redis_create_key_invalid_name: String::new(),
-            redis_create_key_invalid_ttl: String::new(),
-            redis_create_key_empty_entries: String::new(),
-            redis_create_key_invalid_field: String::new(),
-            redis_create_key_invalid_score: String::new(),
-            container_capture_failed: String::new(),
-            container_terminal_opened: String::new(),
-            container_terminal_missing: String::new(),
-        }
-    }
 }
 
 impl HostToolsMessages {
@@ -2273,13 +2238,11 @@ impl HostToolsUiState {
     }
 
     pub fn host_redis_ttl_value_mut(&mut self) -> Option<&mut String> {
-        self.host_redis_ttl_value.as_mut().map(|value| &mut **value)
+        self.host_redis_ttl_value.as_deref_mut()
     }
 
     pub fn host_redis_rename_value_mut(&mut self) -> Option<&mut String> {
-        self.host_redis_rename_value
-            .as_mut()
-            .map(|value| &mut **value)
+        self.host_redis_rename_value.as_deref_mut()
     }
 
     pub fn input_value_mut(&mut self, input: HostToolsTextInput) -> Option<&mut String> {

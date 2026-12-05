@@ -76,7 +76,7 @@ impl FileSystemBridge for DesktopFileSystem {
     }
 
     fn extract(&self, archive: &str, destination: &str) -> FileIo<Result<(), String>> {
-        FileIo::Ready((|| extract_local_archive_audited(archive, destination))())
+        FileIo::Ready(extract_local_archive_audited(archive, destination))
     }
 
     fn properties(&self, entry: &LocalFileEntry) -> LocalFileProperties {

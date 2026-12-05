@@ -677,7 +677,7 @@ impl KnowledgeDocumentEditor {
                         }
                     }
                     Err(error) => {
-                        surface.save_state = KnowledgeDocumentSaveState::Failed(error.to_string());
+                        surface.save_state = KnowledgeDocumentSaveState::Failed(error);
                     }
                 }
                 cx.notify();

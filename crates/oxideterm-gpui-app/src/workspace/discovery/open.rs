@@ -386,7 +386,7 @@ impl WorkspaceApp {
             self.pending_discovery_opens.insert(
                 key.clone(),
                 PendingDiscoveryOpen {
-                    target_generation: target_generation.clone(),
+                    target_generation: target_generation,
                     owner: Arc::downgrade(&request),
                     node: original.clone(),
                 },

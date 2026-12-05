@@ -68,7 +68,7 @@ pub fn host_row(
                                         .text_size(px(tokens.metrics.ui_text_sm))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(rgb(theme.text))
-                                        .child(alias.clone()),
+                                        .child(alias),
                                 )
                                 .when(disabled, |row| row.child(imported_badge(tokens, i18n))),
                         )

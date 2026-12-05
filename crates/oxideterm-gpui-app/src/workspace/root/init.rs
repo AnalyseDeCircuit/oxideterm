@@ -114,7 +114,7 @@ impl WorkspaceApp {
             .collect();
         let skill_registry = oxideterm_gpui_ai::state::skills::AiSkillCatalog::discover(
             oxideterm_skills::SkillDiscoveryOptions {
-                workspace_root: skill_workspace_root.clone(),
+                workspace_root: skill_workspace_root,
                 settings_path: Some(settings_store.path().to_path_buf()),
                 plugin_roots,
                 disabled_paths,

@@ -2682,7 +2682,7 @@ impl WorkspaceApp {
                 node_id.clone(),
                 expanded,
                 default_expanded,
-                chevron_label.clone(),
+                chevron_label,
                 cx,
             ))
             .child(
@@ -2693,7 +2693,7 @@ impl WorkspaceApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .debug_selector(move || icon_selector.clone())
+                    .debug_selector(move || icon_selector)
                     // Tab ownership lights the host/user group icon too.
                     .child(Self::render_lucide_icon(
                         if group.user_level {
@@ -2720,7 +2720,7 @@ impl WorkspaceApp {
                         .text_size(px(text_size))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgb(theme.text))
-                        .debug_selector(move || title_selector.clone())
+                        .debug_selector(move || title_selector)
                         .child(group.label.clone()),
                 )
                 .when_some(group.connection_name.as_ref(), |header, connection_name| {
@@ -2746,13 +2746,13 @@ impl WorkspaceApp {
                     .text_size(px(text_size))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(host_color))
-                    .debug_selector(move || title_selector.clone())
+                    .debug_selector(move || title_selector)
                     .child(group.label.clone()),
             )
         };
-        let toggle_id = node_id.clone();
+        let toggle_id = node_id;
         let expanded_target = !expanded;
-        let selection_target = member_target.clone();
+        let selection_target = member_target;
         let header = header
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 let gpui::ClickEvent::Mouse(click) = event else {
@@ -2964,7 +2964,7 @@ impl WorkspaceApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .debug_selector(move || icon_selector.clone())
+                            .debug_selector(move || icon_selector)
                             .child(Self::render_lucide_icon(
                                 lead_icon,
                                 SESSION_TREE_CHILD_ICON_SIZE,
@@ -2979,13 +2979,13 @@ impl WorkspaceApp {
                             .text_size(px(text_size))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(theme.text))
-                            .debug_selector(move || title_selector.clone())
+                            .debug_selector(move || title_selector)
                             .child(member.title.clone()),
                     )
                     .child(
                         div()
                             .flex_none()
-                            .debug_selector(move || port_selector.clone())
+                            .debug_selector(move || port_selector)
                             .child(oxideterm_gpui_ui::monospace_datum(
                                 &self.tokens,
                                 format!(":{}", member.port),
@@ -3029,7 +3029,7 @@ impl WorkspaceApp {
                                 .truncate()
                                 .text_size(px(meta_text_size))
                                 .text_color(rgb(theme.text_muted))
-                                .debug_selector(move || route_selector.clone())
+                                .debug_selector(move || route_selector)
                                 .child(route),
                         ),
                 )
@@ -3440,7 +3440,7 @@ impl WorkspaceApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .debug_selector(move || icon_selector.clone())
+                    .debug_selector(move || icon_selector)
                     // Tab ownership lights the standalone record's icon too.
                     .child(Self::render_lucide_icon(
                         session.kind.icon(),
@@ -3459,7 +3459,7 @@ impl WorkspaceApp {
                     .flex_1()
                     .flex()
                     .flex_col()
-                    .debug_selector(move || title_selector.clone())
+                    .debug_selector(move || title_selector)
                     .child(
                         div()
                             .truncate()
@@ -3709,7 +3709,7 @@ impl WorkspaceApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .debug_selector(move || icon_selector.clone())
+                .debug_selector(move || icon_selector)
                 .child(leading_icon),
         )
         .child(
@@ -3721,7 +3721,7 @@ impl WorkspaceApp {
                 .text_size(px(text_size))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(row_text)
-                .debug_selector(move || title_selector.clone())
+                .debug_selector(move || title_selector)
                 .child(node.title),
         )
         .when(!local_group && node.port != 22, |row| {
@@ -3961,7 +3961,7 @@ impl WorkspaceApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .debug_selector(move || icon_selector.clone())
+                        .debug_selector(move || icon_selector)
                         .child(icon.render(SESSION_TREE_CHILD_ICON_SIZE, icon_color, active)),
                 )
                 .child(
@@ -3976,7 +3976,7 @@ impl WorkspaceApp {
                             gpui::FontWeight::NORMAL
                         })
                         .text_color(rgb(theme.text))
-                        .debug_selector(move || label_selector.clone())
+                        .debug_selector(move || label_selector)
                         .child(text),
                 )
                 .child(
@@ -4086,7 +4086,7 @@ impl WorkspaceApp {
                     row.bg(rgba((theme.accent << 8) | SESSION_ROW_SELECTED_BG_ALPHA))
                 })
                 .hover(move |row| row.bg(rgb(hover_bg)).text_color(rgb(hover_fg)))
-                .debug_selector(move || row_selector.clone())
+                .debug_selector(move || row_selector)
                 .child(
                     div()
                         .w(px(14.0))
@@ -4094,7 +4094,7 @@ impl WorkspaceApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .debug_selector(move || icon_selector.clone())
+                        .debug_selector(move || icon_selector)
                         .child(
                             svg()
                                 .path(icon.path())
@@ -4116,7 +4116,7 @@ impl WorkspaceApp {
                         .min_w(px(0.0))
                         .flex_1()
                         .truncate()
-                        .debug_selector(move || label_selector.clone())
+                        .debug_selector(move || label_selector)
                         .child(label),
                 )
                 // Modifier clicks on the expanded rows must neither fire the

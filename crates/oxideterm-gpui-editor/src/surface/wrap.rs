@@ -428,7 +428,9 @@ impl TextEditorView {
             let line_wrap_width = if folded.is_some() { None } else { wrap_width };
             self.buffer
                 .with_line_text(line, |text| {
-                    if line_wrap_width.is_none() {
+                    if let Some(width) = line_wrap_width {
+                        rows.extend(self.wrapped_line_rows(line, width));
+                    } else {
                         rows.push(DisplayRow {
                             line,
                             start_col: 0,
@@ -436,8 +438,6 @@ impl TextEditorView {
                             is_first: true,
                             is_folded_header: folded.is_some(),
                         });
-                    } else {
-                        rows.extend(self.wrapped_line_rows(line, line_wrap_width.unwrap()));
                     }
                 })
                 .unwrap_or_else(|| {

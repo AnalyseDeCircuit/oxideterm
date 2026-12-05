@@ -1916,17 +1916,11 @@ impl CatalogView {
                         has_background,
                         move |this, _, window, cx| {
                             if running {
-                                this.action(
-                                    CatalogAction::StopTunnel(id.to_owned().into()),
-                                    None,
-                                    cx,
-                                );
+                                this.action(CatalogAction::StopTunnel(id.to_owned()), None, cx);
                             } else {
                                 this.action(
                                     CatalogAction::Open {
-                                        target: SessionManagerOpenTarget::Tunnel(
-                                            id.to_owned().into(),
-                                        ),
+                                        target: SessionManagerOpenTarget::Tunnel(id.to_owned()),
                                         open_sftp: false,
                                     },
                                     Some(window),

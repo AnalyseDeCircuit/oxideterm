@@ -398,27 +398,27 @@ pub fn ai_manage_memory_entry(
 pub fn ai_remember_preference_payload<'a>(
     snapshot: &super::AiOrchestratorRuntimeSnapshot,
     args: &'a serde_json::Value,
-) -> Result<&'a str, super::AiActionResultLite> {
+) -> Result<&'a str, Box<super::AiActionResultLite>> {
     let Some(preference) = args
         .get("preference")
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
     else {
-        return Err(snapshot.fail(
+        return Err(Box::new(snapshot.fail(
             "Preference is required.",
             "missing_preference",
             "remember_preference requires preference text.",
             "write",
-        ));
+        )));
     };
     if !crate::preference_is_safe_to_persist(preference) {
-        return Err(snapshot.fail(
+        return Err(Box::new(snapshot.fail(
             "Preference was not saved.",
             "memory_content_rejected",
             "Long-term memory cannot store credentials or one-time task instructions.",
             "write",
-        ));
+        )));
     }
 
     Ok(preference)

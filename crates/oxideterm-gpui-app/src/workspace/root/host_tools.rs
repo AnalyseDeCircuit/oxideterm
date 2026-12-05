@@ -903,15 +903,11 @@ impl WorkspaceApp {
                 (text, TerminalNoticeVariant::Error)
             }
             HostToolsNotice::RedisValueEditCapped => (
-                self.i18n
-                    .t("sidebar.host_redis.value.edit_capped")
-                    .to_string(),
+                self.i18n.t("sidebar.host_redis.value.edit_capped"),
                 TerminalNoticeVariant::Error,
             ),
             HostToolsNotice::RedisValueEditUnsupported => (
-                self.i18n
-                    .t("sidebar.host_redis.value.edit_unsupported")
-                    .to_string(),
+                self.i18n.t("sidebar.host_redis.value.edit_unsupported"),
                 TerminalNoticeVariant::Error,
             ),
         };

@@ -843,7 +843,7 @@ impl HostToolsEntity {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener({
-                    let id = service.id.clone();
+                    let id = service.id;
                     move |host_tools, _event, _window, cx| {
                         let expanded_id = &mut host_tools.ui.host_service_expanded_id;
                         if expanded_id.as_deref() == Some(id.as_str()) {

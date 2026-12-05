@@ -187,10 +187,10 @@ impl PublicMcpBackground {
         &self,
         request: DomainRequest,
         recording_ref: RecordingRef,
-    ) -> Result<(), DomainRequest> {
+    ) -> Result<(), Box<DomainRequest>> {
         let status = recording_status(&self.recordings.lock(), &request.client_ref, &recording_ref);
         match status {
-            Ok(PublicMcpRecordingStatus::Live(_)) => Err(request),
+            Ok(PublicMcpRecordingStatus::Live(_)) => Err(Box::new(request)),
             Ok(PublicMcpRecordingStatus::Stopped(value)) => {
                 finish_serialized(request, json!({ "recording": value }));
                 Ok(())

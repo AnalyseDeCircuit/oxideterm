@@ -385,7 +385,7 @@ impl AiLiveToolServices {
                 let execution = async {
                     let request = match snapshot.decode_live_resource(operation, &args) {
                         Ok(request) => request,
-                        Err(result) => return result,
+                        Err(result) => return *result,
                     };
                     execute_live_resource(&snapshot, &self, owner, request, post_user_approval)
                         .await

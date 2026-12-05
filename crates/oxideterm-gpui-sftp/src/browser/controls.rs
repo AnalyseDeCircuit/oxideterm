@@ -64,11 +64,7 @@ impl SftpBrowserView {
                             {
                                 // Retry asks the node owner to rebuild SFTP; SCP remains an
                                 // explicit compatibility action beside this control.
-                                this.send(
-                                    SftpBrowserRequest::EnsureConnection(node_id.clone()),
-                                    None,
-                                    cx,
-                                );
+                                this.send(SftpBrowserRequest::EnsureConnection(node_id), None, cx);
                             }
                             this.send(SftpBrowserRequest::LoadRemote, None, cx);
                             cx.stop_propagation();

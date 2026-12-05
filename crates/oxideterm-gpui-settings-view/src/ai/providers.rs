@@ -258,7 +258,7 @@ impl AiProviderSettingsView {
 
     fn settings_panel_background(&self, color: u32, cx: &App) -> gpui::Rgba {
         (self.bindings.controls)(cx).map_or_else(
-            || rgb(color).into(),
+            || rgb(color),
             |controls| controls.settings_panel_background(color),
         )
     }

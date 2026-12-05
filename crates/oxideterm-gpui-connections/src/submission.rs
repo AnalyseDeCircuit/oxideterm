@@ -713,7 +713,7 @@ impl ConnectionFlowEntity {
             let is_docker_engine =
                 matches!(engine, oxideterm_docker::EngineTarget::DockerSocket { .. });
             let request = SaveContainerProfileRequest {
-                id: profile_id.clone(),
+                id: profile_id,
                 name: if requested_name.is_empty() {
                     selection
                         .as_ref()

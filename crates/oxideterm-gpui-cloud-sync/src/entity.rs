@@ -318,7 +318,7 @@ impl CloudSyncWorkspaceEntity {
             let message = error.to_string();
             let state = self.controller.store.state_mut();
             state.settings = current_settings.clone();
-            state.sync_scope = current_scope.clone();
+            state.sync_scope = current_scope;
             state.last_error = Some(message.clone());
             return Err(format!(
                 "Failed to save Cloud Sync configuration: {message}"

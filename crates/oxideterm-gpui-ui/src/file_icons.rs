@@ -206,7 +206,7 @@ pub fn file_icon(filename: &str) -> FileIcon {
             return generated::EXTENSIONS[index].1.clone();
         }
     }
-    generated::DEFAULT.clone()
+    generated::DEFAULT
 }
 
 pub fn folder_icon(name: &str, expanded: bool) -> FileIcon {
@@ -225,9 +225,9 @@ pub fn folder_icon(name: &str, expanded: bool) -> FileIcon {
         };
     }
     if expanded {
-        generated::FOLDER_OPEN.clone()
+        generated::FOLDER_OPEN
     } else {
-        generated::FOLDER.clone()
+        generated::FOLDER
     }
 }
 

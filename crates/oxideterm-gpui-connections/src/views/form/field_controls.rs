@@ -3774,7 +3774,7 @@ impl ConnectionFormView {
         };
         let vnc_preferences_only = oxideterm_remote_desktop::RemoteDesktopVncOptions {
             disable_extended_clipboard: false,
-            ..vnc_options.clone()
+            ..vnc_options
         };
         let vnc_customized = vnc_preferences_only != Default::default();
         let vnc_summary = if vnc_customized {

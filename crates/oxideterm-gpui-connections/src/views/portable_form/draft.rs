@@ -380,7 +380,7 @@ impl PortableConnectionDraft {
                                     || !f.password_loaded && f.password.is_empty())
                         ),
                         PortableSshOptions {
-                            x11: f.x11_forwarding.clone(),
+                            x11: f.x11_forwarding,
                             dedicated_new_terminal_connection: f.dedicated_new_terminal_connection,
                             open_sftp_on_connect: f.open_sftp_on_connect,
                             channel_strategy: f.ssh_channel_strategy,

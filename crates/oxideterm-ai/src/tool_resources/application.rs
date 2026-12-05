@@ -570,16 +570,16 @@ impl AiOrchestratorRuntimeSnapshot {
         &self,
         args: &Value,
         active_node: Option<N>,
-    ) -> Result<AiAppSurface<N>, AiActionResultLite> {
+    ) -> Result<AiAppSurface<N>, Box<AiActionResultLite>> {
         let Ok(AiStableResourceOperation::AppSurface(surface)) =
             ai_stable_resource_operation("open_app_surface", args)
         else {
-            return Err(self.fail(
+            return Err(Box::new(self.fail(
                 "Application surface is unavailable.",
                 "resource_not_found",
                 "Rediscover the application surface before opening it.",
                 "write",
-            ));
+            )));
         };
         match (surface.as_str(), active_node) {
             ("local_terminal" | "terminal", _) => Ok(AiAppSurface::LocalTerminal(surface)),
@@ -592,19 +592,25 @@ impl AiOrchestratorRuntimeSnapshot {
             ("ide", Some(node)) => Ok(AiAppSurface::Ide(node)),
             ("sftp" | "ide", None) => {
                 let label = if surface == "sftp" { "SFTP" } else { "IDE" };
-                Err(self.fail(format!("{label} requires a connected SSH target."), "missing_node_context",
-                    format!("Connect an SSH target first, then rediscover the current {label} surface."),
-                    "write").with_next_actions(vec![serde_json::json!({
+                Err(Box::new(
+                    self.fail(
+                        format!("{label} requires a connected SSH target."),
+                        "missing_node_context",
+                        format!("Connect an SSH target first, then rediscover the current {label} surface."),
+                        "write",
+                    )
+                    .with_next_actions(vec![serde_json::json!({
                         "action": "list_targets", "args": { "view": "files" },
                         "reason": format!("Find a connected {label} or SSH target before opening {label}.")
-                    })]))
+                    })]),
+                ))
             }
-            _ => Err(self.fail(
+            _ => Err(Box::new(self.fail(
                 "Unknown app surface.",
                 "unknown_app_surface",
                 format!("Unknown app surface: {surface}"),
                 "write",
-            )),
+            ))),
         }
     }
 
@@ -912,17 +918,17 @@ pub fn plan_ai_settings_write<'a>(
     snapshot: &AiOrchestratorRuntimeSnapshot,
     current: &oxideterm_settings::PersistedSettings,
     args: &'a Value,
-) -> Result<AiSettingsWrite<'a>, AiActionResultLite> {
+) -> Result<AiSettingsWrite<'a>, Box<AiActionResultLite>> {
     if !matches!(
         ai_stable_resource_operation("write_resource", args),
         Ok(AiStableResourceOperation::Settings)
     ) {
-        return Err(snapshot.fail(
+        return Err(Box::new(snapshot.fail(
             "Settings resource is unavailable.",
             "resource_not_found",
             "Rediscover the application settings resource before updating it.",
             "write",
-        ));
+        )));
     }
     let Some(target) = snapshot
         .targets
@@ -930,28 +936,28 @@ pub fn plan_ai_settings_write<'a>(
         .find(|target| target.kind == "settings")
         .cloned()
     else {
-        return Err(snapshot.fail(
+        return Err(Box::new(snapshot.fail(
             "Settings resource is unavailable.",
             "resource_not_found",
             "Rediscover the application settings resource before updating it.",
             "write",
-        ));
+        )));
     };
     let Some(section) = args.get("section").and_then(serde_json::Value::as_str) else {
-        return Err(snapshot.fail(
+        return Err(Box::new(snapshot.fail(
             "Settings section and key are required.",
             "missing_settings_key",
             "write_resource(settings) requires section and key.",
             "write",
-        ));
+        )));
     };
     let Some(key) = args.get("key").and_then(serde_json::Value::as_str) else {
-        return Err(snapshot.fail(
+        return Err(Box::new(snapshot.fail(
             "Settings section and key are required.",
             "missing_settings_key",
             "write_resource(settings) requires section and key.",
             "write",
-        ));
+        )));
     };
     let value = args
         .get("value")
@@ -962,26 +968,30 @@ pub fn plan_ai_settings_write<'a>(
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false)
     {
-        return Err(snapshot
-            .ok(
-                format!("Dry-run settings write {section}.{key}."),
-                "Dry-run only; settings were not changed.",
-                serde_json::json!({ "section": section, "key": key, "value": value }),
-                "write",
-            )
-            .with_target(target)
-            .with_verified(false));
+        return Err(Box::new(
+            snapshot
+                .ok(
+                    format!("Dry-run settings write {section}.{key}."),
+                    "Dry-run only; settings were not changed.",
+                    serde_json::json!({ "section": section, "key": key, "value": value }),
+                    "write",
+                )
+                .with_target(target)
+                .with_verified(false),
+        ));
     }
     let settings =
         settings_with_json_patch(current, section, key, value.clone()).map_err(|error| {
-            snapshot
-                .fail(
-                    "Settings section cannot be updated.",
-                    "unsupported_settings_section",
-                    error,
-                    "write",
-                )
-                .with_target(target.clone())
+            Box::new(
+                snapshot
+                    .fail(
+                        "Settings section cannot be updated.",
+                        "unsupported_settings_section",
+                        error,
+                        "write",
+                    )
+                    .with_target(target.clone()),
+            )
         })?;
     let result = snapshot.ok(
             format!("Updated settings {section}.{key}."), format!("{section}.{key} updated."),
@@ -1090,15 +1100,15 @@ impl AiOrchestratorRuntimeSnapshot {
     pub fn plan_saved_connection(
         &self,
         args: &Value,
-    ) -> Result<crate::StableResourceRef, AiActionResultLite> {
+    ) -> Result<crate::StableResourceRef, Box<AiActionResultLite>> {
         match ai_stable_resource_operation("connect_target", args) {
             Ok(AiStableResourceOperation::SavedConnection(resource)) => Ok(resource),
-            _ => Err(self.fail(
+            _ => Err(Box::new(self.fail(
                 "Saved connection is unavailable.",
                 "resource_not_found",
                 "Rediscover the saved connection before connecting.",
                 "write",
-            )),
+            ))),
         }
     }
 

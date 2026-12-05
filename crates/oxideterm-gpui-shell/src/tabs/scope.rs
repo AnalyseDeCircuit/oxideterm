@@ -66,7 +66,7 @@ impl ScopeTrigger {
             .replace("{{scope}}", &label);
 
         if !filtered {
-            let max_width = available_width.max(0.0).min(280.0);
+            let max_width = available_width.clamp(0.0, 280.0);
             let hover_text = theme.text;
             let count_color = rgba((text_color << 8) | 0xc8);
             let trigger = div()
@@ -113,7 +113,7 @@ impl ScopeTrigger {
             return Some(bind(trigger, ScopeButton::Pick, tooltip).into_any_element());
         }
 
-        let max_width = available_width.max(0.0).min(320.0);
+        let max_width = available_width.clamp(0.0, 320.0);
         let count = format!("{visible}/{total}");
         let show_all_label = i18n.t("sidebar.tab_scope.show_all");
         let show_all_tooltip = show_all_label.clone();

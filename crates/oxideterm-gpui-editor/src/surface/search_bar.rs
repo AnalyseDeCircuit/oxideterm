@@ -645,7 +645,7 @@ impl TextEditorView {
     ) -> AnyElement {
         let input = self.search_input(replacement).unwrap();
         let height = search_input_height(
-            input.read(cx).buffer.line_count() as usize,
+            input.read(cx).buffer.line_count(),
             input.read(cx).line_height(),
         );
         let labels = self.search_labels.as_ref().unwrap();

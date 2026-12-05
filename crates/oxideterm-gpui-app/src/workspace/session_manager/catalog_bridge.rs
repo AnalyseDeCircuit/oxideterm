@@ -38,7 +38,7 @@ impl WorkspaceApp {
             horizontal_chrome_width,
             chrome_divider: self.workspace_chrome_divider(),
             has_background: self.background_surface_active("session_manager"),
-            ui_font: settings_ui_font_family(&settings.appearance.ui_font_family).into(),
+            ui_font: settings_ui_font_family(&settings.appearance.ui_font_family),
             sidebar_background: self.workspace_sidebar_background(self.tokens.ui.shell_bg()),
             sidebar_sort_anchor: self
                 .select_anchors

@@ -167,7 +167,7 @@ impl Element for InlinePresence {
         };
 
         let show_child = self.visible || running;
-        let measured = state.clone();
+        let measured = state;
         let child = if show_child {
             self.content.take().map(|content| {
                 div()
@@ -442,7 +442,7 @@ impl Element for StatusCrossfade {
                 .child(render_label(&prev))
         });
 
-        let measured = state.clone();
+        let measured = state;
         let mut container = div()
             .relative()
             .flex_none()

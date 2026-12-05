@@ -57,7 +57,7 @@ impl SftpTransferManager {
         let direction_for_task = direction.to_string();
         let local_path_for_task = local_path.to_string();
         let remote_path_for_task = remote_path.to_string();
-        let strategy_for_task = strategy.clone();
+        let strategy_for_task = strategy;
         // The manager owns cancellation and progress independently of the requesting tool.
         runtime.spawn(async move {
             let result = async {

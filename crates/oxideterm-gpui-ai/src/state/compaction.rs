@@ -166,13 +166,15 @@ impl AiWorkspaceEntity {
                     ai.begin_loaded_compaction(request, profile, bindings.clone(), cx)
                 {
                     ai.history.compaction_sources.remove(&target);
-                    if let Some(pending) = ai.valid_compaction_resume(resume) {
+                    if let Some(pending) =
+                        ai.valid_compaction_resume(resume.map(|pending| *pending))
+                    {
                         bindings.emit(AiCompactionEffect::Resume(pending), cx);
                     }
                 }
             });
         });
-        self.history.compaction_loads.insert(id.clone(), task);
+        self.history.compaction_loads.insert(id, task);
         Ok(())
     }
 
@@ -182,7 +184,7 @@ impl AiWorkspaceEntity {
         profile: Result<AiCompactionProfile, String>,
         bindings: AiCompactionBindings,
         cx: &mut Context<Self>,
-    ) -> Result<(), Option<AiPendingChatStream>> {
+    ) -> Result<(), Option<Box<AiPendingChatStream>>> {
         let id = &request.conversation_id;
         let mut messages = match self.history.compaction_sources.get(id) {
             Some((_, conversation)) if conversation.messages.len() >= 4 => {
@@ -197,11 +199,11 @@ impl AiWorkspaceEntity {
                         cx,
                     );
                 }
-                return Err(request.resume_after);
+                return Err(request.resume_after.map(Box::new));
             }
         };
         if !self.begin_compaction(id) {
-            return Err(request.resume_after);
+            return Err(request.resume_after.map(Box::new));
         }
         let profile = match profile {
             Ok(profile) => profile,
@@ -210,7 +212,7 @@ impl AiWorkspaceEntity {
                 if !request.silent {
                     bindings.emit(AiCompactionEffect::ShowError(error), cx);
                 }
-                return Err(request.resume_after);
+                return Err(request.resume_after.map(Box::new));
             }
         };
         let config = profile.config;
@@ -245,7 +247,7 @@ impl AiWorkspaceEntity {
                         cx,
                     );
                 }
-                return Err(request.resume_after);
+                return Err(request.resume_after.map(Box::new));
             };
             // Always surface the live compaction banner for both manual and
             // automatic compaction so users get immediate visual progress.

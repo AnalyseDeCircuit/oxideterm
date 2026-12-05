@@ -79,22 +79,22 @@ impl HostToolsDialogs {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(
-                    div().flex_1().min_w_0().child(
-                        self.input(
-                            HostToolsTextInput::RedisRename,
-                            self.host_tools
-                                .read(cx)
-                                .ui
-                                .input_value(HostToolsTextInput::RedisRename)
-                                .unwrap_or_default()
-                                .to_string(),
-                            i18n.t("sidebar.host_redis.rename.placeholder"),
-                            22.0,
-                            cx,
-                        ),
-                    ),
-                )
+                .child({
+                    let value = String::from(
+                        self.host_tools
+                            .read(cx)
+                            .ui
+                            .input_value(HostToolsTextInput::RedisRename)
+                            .unwrap_or_default(),
+                    );
+                    div().flex_1().min_w_0().child(self.input(
+                        HostToolsTextInput::RedisRename,
+                        value,
+                        i18n.t("sidebar.host_redis.rename.placeholder"),
+                        22.0,
+                        cx,
+                    ))
+                })
                 .child(self.render_redis_inline_chip(
                     "host-redis-rename-confirm",
                     i18n.t("sidebar.host_redis.value.confirm"),
@@ -177,22 +177,22 @@ impl HostToolsDialogs {
                         .text_color(rgb(theme.text_muted))
                         .child(i18n.t("sidebar.host_redis.value.ttl")),
                 )
-                .child(
-                    div().w(px(64.0)).child(
-                        self.input(
-                            HostToolsTextInput::RedisTtl,
-                            self.host_tools
-                                .read(cx)
-                                .ui
-                                .input_value(HostToolsTextInput::RedisTtl)
-                                .unwrap_or_default()
-                                .to_string(),
-                            i18n.t("sidebar.host_redis.value.ttl_placeholder"),
-                            22.0,
-                            cx,
-                        ),
-                    ),
-                )
+                .child({
+                    let value = String::from(
+                        self.host_tools
+                            .read(cx)
+                            .ui
+                            .input_value(HostToolsTextInput::RedisTtl)
+                            .unwrap_or_default(),
+                    );
+                    div().w(px(64.0)).child(self.input(
+                        HostToolsTextInput::RedisTtl,
+                        value,
+                        i18n.t("sidebar.host_redis.value.ttl_placeholder"),
+                        22.0,
+                        cx,
+                    ))
+                })
                 .child(self.render_redis_inline_chip(
                     "host-redis-ttl-save",
                     i18n.t("sidebar.host_redis.value.confirm"),
@@ -915,7 +915,7 @@ impl HostToolsDialogs {
                             editor_open,
                             &self.tokens,
                             i18n,
-                            mono_font_family.clone(),
+                            mono_font_family,
                             cx,
                         ))
                         .child(body)

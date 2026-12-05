@@ -46,18 +46,18 @@ impl AiOrchestratorRuntimeSnapshot {
     pub fn decode_file_read<'a>(
         &self,
         args: &'a Value,
-    ) -> Result<AiFileRead<'a>, AiActionResultLite> {
+    ) -> Result<AiFileRead<'a>, Box<AiActionResultLite>> {
         let resource = args
             .get("resource")
             .and_then(Value::as_str)
             .unwrap_or_default();
         let Some(path) = resource_path(args, "path") else {
-            return Err(self.fail(
+            return Err(Box::new(self.fail(
                 "Resource path is required.",
                 "missing_path",
                 "read_resource requires path for file or directory resources.",
                 "read",
-            ));
+            )));
         };
         Ok(AiFileRead {
             path,
@@ -69,31 +69,32 @@ impl AiOrchestratorRuntimeSnapshot {
     pub fn decode_file_write<'a>(
         &self,
         args: &'a Value,
-    ) -> Result<AiFileWrite<'a>, AiActionResultLite> {
+    ) -> Result<AiFileWrite<'a>, Box<AiActionResultLite>> {
         let (Some(path), Some(content)) = (
             resource_path(args, "path"),
             args.get("content").and_then(Value::as_str),
         ) else {
-            return Err(self.fail(
+            return Err(Box::new(self.fail(
                 "Path and content are required.",
                 "missing_file_write_args",
                 "write_resource(file) requires path and content.",
                 "write",
-            ));
+            )));
         };
         if args
             .get("dry_run")
             .and_then(Value::as_bool)
             .unwrap_or(false)
         {
-            return Err(self
-                .ok(
+            return Err(Box::new(
+                self.ok(
                     format!("Dry-run file write {path}."),
                     "Dry-run only; file was not changed.",
                     Value::Null,
                     "write",
                 )
-                .with_verified(false));
+                .with_verified(false),
+            ));
         }
         Ok(AiFileWrite {
             path,
@@ -106,29 +107,29 @@ impl AiOrchestratorRuntimeSnapshot {
     pub fn decode_file_transfer<'a>(
         &self,
         args: &'a Value,
-    ) -> Result<AiFileTransfer<'a>, AiActionResultLite> {
+    ) -> Result<AiFileTransfer<'a>, Box<AiActionResultLite>> {
         let direction = match args.get("direction").and_then(Value::as_str) {
             Some("upload") => AiTransferDirection::Upload,
             Some("download") => AiTransferDirection::Download,
             _ => {
-                return Err(self.fail(
+                return Err(Box::new(self.fail(
                     "Transfer direction is required.",
                     "missing_transfer_direction",
                     "direction must be upload or download.",
                     "write",
-                ));
+                )));
             }
         };
         let (Some(source), Some(destination)) = (
             resource_path(args, "source_path"),
             resource_path(args, "destination_path"),
         ) else {
-            return Err(self.fail(
+            return Err(Box::new(self.fail(
                 "Transfer paths are required.",
                 "missing_transfer_path",
                 "transfer_resource requires source_path and destination_path.",
                 "write",
-            ));
+            )));
         };
         Ok(AiFileTransfer {
             direction,
@@ -421,7 +422,7 @@ impl AiOrchestratorRuntimeSnapshot {
         &self,
         operation: super::AiLiveResourceOperation,
         args: &'a Value,
-    ) -> Result<AiLiveResourceRequest<'a>, AiActionResultLite> {
+    ) -> Result<AiLiveResourceRequest<'a>, Box<AiActionResultLite>> {
         use super::AiLiveResourceOperation::*;
         match operation {
             SftpRead | IdeRead => self.decode_file_read(args).map(AiLiveResourceRequest::Read),

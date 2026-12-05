@@ -143,7 +143,7 @@ impl SettingsSelectMenu<'_> {
                 for (index, (label, value)) in field.options.iter().enumerate() {
                     let editor_id = editor_id.clone();
                     popup = popup.child(select_option_action(
-                        select_option(self.tokens, label.clone(), field.value == value.to_string()),
+                        select_option(self.tokens, label.clone(), field.value == *value),
                         false,
                         false,
                         self.action(move |this, _, window, cx| {
@@ -555,7 +555,7 @@ impl SettingsSelectMenu<'_> {
                                 let id = id.clone();
                                 this.send(
                                     SelectMenuRequest::Edit(Box::new(move |settings| {
-                                        settings.terminal.semantic_custom_scheme = Some(id.clone());
+                                        settings.terminal.semantic_custom_scheme = Some(id);
                                     })),
                                     _window,
                                     cx,
@@ -607,8 +607,7 @@ impl SettingsSelectMenu<'_> {
                                 let id = id.clone();
                                 this.send(
                                     SelectMenuRequest::Edit(Box::new(move |settings| {
-                                        settings.terminal.default_highlight_rule_set =
-                                            Some(id.clone());
+                                        settings.terminal.default_highlight_rule_set = Some(id);
                                     })),
                                     _window,
                                     cx,
@@ -807,8 +806,7 @@ impl SettingsSelectMenu<'_> {
                             let shell_id = shell_id.clone();
                             this.send(
                                 SelectMenuRequest::Edit(Box::new(move |settings| {
-                                    settings.local_terminal.default_shell_id =
-                                        Some(shell_id.clone())
+                                    settings.local_terminal.default_shell_id = Some(shell_id)
                                 })),
                                 _window,
                                 cx,
@@ -884,7 +882,7 @@ impl SettingsSelectMenu<'_> {
                                         settings
                                             .local_terminal
                                             .semantic_scheme_by_shell
-                                            .insert(shell_id.clone(), scheme_id.clone());
+                                            .insert(shell_id.clone(), scheme_id);
                                     })),
                                     _window,
                                     cx,
@@ -923,7 +921,7 @@ impl SettingsSelectMenu<'_> {
                                             settings
                                                 .local_terminal
                                                 .semantic_scheme_by_shell
-                                                .insert(shell_id.clone(), scheme_id.clone());
+                                                .insert(shell_id.clone(), scheme_id);
                                         })),
                                         _window,
                                         cx,

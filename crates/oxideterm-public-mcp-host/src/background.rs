@@ -321,7 +321,7 @@ impl PublicMcpBackground {
                     if let RecordingStatusTarget::Recording { recording_ref } = &args.target {
                         let recording_ref = recording_ref.clone();
                         self.stopped_recording_status(request, recording_ref)
-                            .map_err(|request| PublicMcpWindowRequest::Call(Box::new(request)))?;
+                            .map_err(PublicMcpWindowRequest::Call)?;
                     } else {
                         return Err(PublicMcpWindowRequest::Call(Box::new(request)));
                     }

@@ -1075,7 +1075,7 @@ impl KnowledgeWorkspaceView {
         let navigator_error = if let Some(error) = self.state.read(cx).metadata_error.clone() {
             Some(error)
         } else if let Some(error) = self.status(cx).error {
-            Some(error.to_owned())
+            Some(error)
         } else if navigator_snapshot.error.is_some() {
             Some(labels.navigator_load_failed.clone())
         } else {

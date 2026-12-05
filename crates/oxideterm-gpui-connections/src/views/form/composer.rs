@@ -560,7 +560,7 @@ impl ConnectionFormView {
 
                 let row = div()
                     .id(id)
-                    .debug_selector(move || debug_name.clone())
+                    .debug_selector(move || debug_name)
                     .relative()
                     .flex_none()
                     .w_full()
