@@ -28,7 +28,7 @@ use super::plugin_lifecycle::{NativePluginSyncAction, NativePluginTerminalAction
 
 // Plugin-owned workers use bounded waits without involving the workspace heartbeat.
 const NATIVE_PLUGIN_LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(5);
-const NATIVE_PLUGIN_DELIVERY_POLL_INTERVAL: Duration = Duration::from_millis(80);
+const NATIVE_PLUGIN_DELIVERY_COALESCE_INTERVAL: Duration = Duration::from_millis(80);
 const NATIVE_PLUGIN_RELEASE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const NATIVE_PLUGIN_WORKSPACE_RELEASED_CODE: &str = "plugin_workspace_released";
 const NATIVE_PLUGIN_MANAGED_INSTALL_CANCELLED_CODE: &str = "managed_plugin_install_cancelled";
@@ -230,6 +230,7 @@ pub(in crate::workspace) struct PluginWorkspaceEntity {
     runtime_services_started: bool,
     subscription_samples: Vec<PluginSubscriptionSample>,
     subscription_snapshots: HashMap<PluginSubscriptionSample, serde_json::Value>,
+    subscription_wake: delivery::ActiveDeliveryWake,
     subscription_sampler_generation: u64,
     subscription_sampler_running: bool,
     subscription_sampler_task: Option<Task<()>>,
@@ -310,6 +311,7 @@ impl PluginWorkspaceEntity {
             runtime_services_started: false,
             subscription_samples: Vec::new(),
             subscription_snapshots: HashMap::new(),
+            subscription_wake: delivery::ActiveDeliveryWake::default(),
             subscription_sampler_generation: 0,
             subscription_sampler_running: false,
             subscription_sampler_task: None,
@@ -2076,6 +2078,7 @@ impl PluginWorkspaceEntity {
         self.runtime_delivery_tx.wake().stop();
         self.runtime_request_wake.stop();
         self.oxide_import_delivery_tx.wake().stop();
+        self.subscription_wake.stop();
         self.reject_pending_runtime_requests();
 
         let abort_handles = self
@@ -2202,19 +2205,46 @@ impl PluginWorkspaceEntity {
             self.subscription_sampler_running = false;
             self.subscription_sampler_generation =
                 self.subscription_sampler_generation.wrapping_add(1);
+            self.subscription_wake.stop();
             self.subscription_sampler_task.take();
             return;
         }
         if self.subscription_sampler_running {
+            self.subscription_wake.mark();
             return;
         }
 
         self.subscription_sampler_running = true;
         self.subscription_sampler_generation = self.subscription_sampler_generation.wrapping_add(1);
+        self.subscription_wake = delivery::ActiveDeliveryWake::default();
         let generation = self.subscription_sampler_generation;
+        let wake = self.subscription_wake.clone();
         self.subscription_sampler_task = Some(cx.spawn(async move |entity, cx| {
+            // Event-driven delivery: sleep indefinitely on `Notify` while idle
+            // and coalesce bursts within one 80ms window.
+            let mut last_sampled_at: Option<Instant> = None;
             loop {
-                Timer::after(NATIVE_PLUGIN_DELIVERY_POLL_INTERVAL).await;
+                if !wake.take() {
+                    if wake.is_stopped() {
+                        break;
+                    }
+                    wake.wait().await;
+                    if wake.is_stopped() && !wake.take() {
+                        break;
+                    }
+                }
+                if let Some(last) = last_sampled_at {
+                    let remaining =
+                        NATIVE_PLUGIN_DELIVERY_COALESCE_INTERVAL.saturating_sub(last.elapsed());
+                    if !remaining.is_zero() {
+                        Timer::after(remaining).await;
+                        if wake.is_stopped() {
+                            break;
+                        }
+                        // Absorb any edges marked while coalescing.
+                        let _ = wake.take();
+                    }
+                }
                 let keep_running = entity
                     .update(cx, |entity, cx| {
                         if !entity.subscription_sampler_running
@@ -2229,8 +2259,15 @@ impl PluginWorkspaceEntity {
                 if !keep_running {
                     break;
                 }
+                last_sampled_at = Some(Instant::now());
             }
         }));
+    }
+
+    pub(in crate::workspace) fn request_subscription_sample(&self) {
+        if self.subscription_sampler_running {
+            self.subscription_wake.mark();
+        }
     }
 
     pub(in crate::workspace) fn subscription_samples(&self) -> Vec<PluginSubscriptionSample> {

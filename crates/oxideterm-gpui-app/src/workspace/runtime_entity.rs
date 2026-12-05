@@ -501,8 +501,7 @@ impl WorkspaceRuntimeEntity {
             remote_shell_maintenance_task: None,
         };
         entity.schedule_worker_delivery(cx);
-        entity.schedule_active_probe_after(ACTIVE_PROBE_START_DELAY, cx);
-        entity.schedule_latency_sampling(cx);
+        entity.sync_background_timers(cx);
         entity
     }
 
@@ -2930,9 +2929,53 @@ impl WorkspaceRuntimeEntity {
         &mut self,
         enabled: bool,
         interval_secs: u16,
+        cx: &mut Context<Self>,
     ) {
         self.latency_monitor.set_interval_secs(interval_secs);
         self.latency_monitor.set_enabled(enabled);
+        self.sync_latency_sampling(cx);
+    }
+
+    pub(in crate::workspace) fn set_window_visible(
+        &mut self,
+        visible: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.latency_monitor.set_paused(!visible);
+        self.sync_latency_sampling(cx);
+    }
+
+    pub(in crate::workspace) fn sync_background_timers(&mut self, cx: &mut Context<Self>) {
+        self.sync_latency_sampling(cx);
+        self.sync_active_probe_timer(cx);
+    }
+
+    pub(in crate::workspace) fn sync_latency_sampling(&mut self, cx: &mut Context<Self>) {
+        if self.lifecycle != WorkspaceRuntimeLifecycle::Running
+            || !self.latency_monitor.has_pending_work(&self.ssh_registry)
+        {
+            self.latency_timer = None;
+            return;
+        }
+        if self.latency_timer.is_none() {
+            self.schedule_latency_sampling(cx);
+        }
+    }
+
+    fn sync_active_probe_timer(&mut self, cx: &mut Context<Self>) {
+        if self.lifecycle != WorkspaceRuntimeLifecycle::Running {
+            self.active_probe_timer_task = None;
+            return;
+        }
+        let registry_stats = self.ssh_registry.stats();
+        if registry_stats.active == 0 && registry_stats.idle == 0 {
+            self.active_probe_timer_task = None;
+            self.active_probe_immediate_scheduled = false;
+            return;
+        }
+        if !self.ssh_active_probe_in_flight && self.active_probe_timer_task.is_none() {
+            self.schedule_active_probe_after(ACTIVE_PROBE_START_DELAY, cx);
+        }
     }
 
     pub(in crate::workspace) fn ssh_latency(
@@ -2956,7 +2999,7 @@ impl WorkspaceRuntimeEntity {
         self.latency_timer = Some(cx.spawn(async move |entity, cx| {
             loop {
                 Timer::after(Duration::from_secs(5)).await;
-                if entity
+                let keep_running = entity
                     .update(cx, |entity, cx| {
                         let changed = entity
                             .latency_monitor
@@ -2964,9 +3007,17 @@ impl WorkspaceRuntimeEntity {
                         if changed {
                             cx.emit(WorkspaceRuntimeEvent::LatencyUpdated);
                         }
+                        let still_needed = entity.lifecycle == WorkspaceRuntimeLifecycle::Running
+                            && entity
+                                .latency_monitor
+                                .has_pending_work(&entity.ssh_registry);
+                        if !still_needed {
+                            entity.latency_timer = None;
+                        }
+                        still_needed
                     })
-                    .is_err()
-                {
+                    .unwrap_or(false);
+                if !keep_running {
                     break;
                 }
             }
@@ -3037,7 +3088,9 @@ impl WorkspaceRuntimeEntity {
         }
         let registry_stats = self.ssh_registry.stats();
         if registry_stats.active == 0 && registry_stats.idle == 0 {
-            self.schedule_active_probe_after(self.reconnect_timing.ssh_keepalive_interval, cx);
+            // Avoid waking periodically when no SSH transports exist; connection
+            // registration restarts probing via `sync_background_timers`.
+            self.active_probe_timer_task = None;
             return;
         }
 
@@ -3078,12 +3131,14 @@ impl WorkspaceRuntimeEntity {
                 if let Some(node_id) = connected_node_id {
                     self.publish_ssh_terminal_opens_for_connected_node(&node_id, cx);
                 }
+                self.sync_background_timers(cx);
             }
         }
         for event in node_event_items {
             if let Some(effect) = self.reduce_node_event(event) {
                 self.push_runtime_effect(WorkspaceRuntimeEffect::Node(effect), cx);
             }
+            self.sync_background_timers(cx);
         }
         let active_probe_completed = !active_probe_batch.items.is_empty();
         let active_connections_changed = active_probe_batch
@@ -4812,7 +4867,7 @@ mod tests {
             )
         });
 
-        entity.update(cx, |entity, _cx| {
+        entity.update(cx, |entity, cx| {
             assert!(entity.register_ssh_terminal_session(TerminalSessionId(9), node_id.clone()));
             let attempt_id =
                 register_test_node_transport_attempt(entity, &pending_id, &connection_id);
@@ -4836,6 +4891,9 @@ mod tests {
                 node_id.clone(),
                 ("grace-job".to_string(), grace_probe_task.abort_handle()),
             );
+            // Arm background timers so shutdown verifies canceling active timers.
+            entity.schedule_active_probe_after(ACTIVE_PROBE_START_DELAY, cx);
+            entity.schedule_latency_sampling(cx);
             assert!(entity.active_probe_timer_task.is_some());
             assert!(entity.latency_timer.is_some());
             entity.shutdown_workspace_runtime();

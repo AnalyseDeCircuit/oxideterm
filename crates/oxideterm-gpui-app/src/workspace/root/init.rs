@@ -335,10 +335,11 @@ impl WorkspaceApp {
                 cx,
             )
         });
-        workspace_runtime.update(cx, |runtime, _cx| {
+        workspace_runtime.update(cx, |runtime, cx| {
             runtime.configure_ssh_latency(
                 settings.terminal.command_bar.enabled && settings.terminal.command_bar.ssh_latency,
                 settings.terminal.command_bar.ssh_latency_interval_secs,
+                cx,
             );
             runtime.configure_remote_shell_integration(
                 settings.terminal.remote_shell_integration_mode,
@@ -1206,6 +1207,11 @@ impl WorkspaceApp {
         });
         let workspace_window_activation =
             cx.observe_window_activation(window, |this, window, cx| {
+                this.handle_window_activation_change(
+                    window.is_window_active(),
+                    window.is_visible(),
+                    cx,
+                );
                 if window.is_window_active() {
                     this.knowledge_sync_external_edit(false, cx);
                 } else {
@@ -1213,9 +1219,45 @@ impl WorkspaceApp {
                     this.finish_rail_resize(cx);
                 }
             });
+        cx.observe_window_visibility(window, |this, visibility, window, cx| {
+            let window_id = window.window_handle().window_id();
+            let visible = visibility.is_visible();
+            this.handle_window_visibility_change(window_id, visible, cx);
+            this.handle_window_activation_change(window.is_window_active(), visible, cx);
+        })
+        .detach();
+        // Wake event-driven plugin subscription sampling whenever core workspace
+        // entities notify, avoiding periodic background polling while idle.
+        cx.observe(&cx.entity(), |this, _, cx| {
+            this.plugin_entity.read(cx).request_subscription_sample();
+        })
+        .detach();
+        cx.observe(&workspace.tab_host, |this, _, cx| {
+            this.plugin_entity.read(cx).request_subscription_sample();
+        })
+        .detach();
+        cx.observe(&workspace.workspace_runtime, |this, _, cx| {
+            this.plugin_entity.read(cx).request_subscription_sample();
+        })
+        .detach();
+        cx.observe(&workspace.host_tools, |this, _, cx| {
+            this.plugin_entity.read(cx).request_subscription_sample();
+        })
+        .detach();
+        cx.observe(&workspace.ai.state, |this, _, cx| {
+            this.plugin_entity.read(cx).request_subscription_sample();
+        })
+        .detach();
         workspace.ai.state.update(cx, |ai, _cx| {
             ai.retain_window_observers(workspace_window_bounds, workspace_window_activation);
         });
+        let main_window_id = window.window_handle().window_id();
+        workspace.handle_window_visibility_change(main_window_id, window.is_visible(), cx);
+        workspace.handle_window_activation_change(
+            window.is_window_active(),
+            window.is_visible(),
+            cx,
+        );
         if workspace.app_lock.locked {
             workspace.focus_app_lock_screen(window, cx);
         }

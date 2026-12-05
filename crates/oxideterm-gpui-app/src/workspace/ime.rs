@@ -218,6 +218,7 @@ struct WorkspaceCaretState {
     active_target: Option<WorkspaceImeTarget>,
     visibility: WorkspaceCaretVisibility,
     pause: Option<CaretBlinkPause>,
+    window_active_and_visible: bool,
 }
 
 impl WorkspaceCaretState {
@@ -227,7 +228,17 @@ impl WorkspaceCaretState {
             active_target: None,
             visibility,
             pause: None,
+            window_active_and_visible: true,
         }
+    }
+
+    fn set_window_active_and_visible(&mut self, active_and_visible: bool) -> bool {
+        if self.window_active_and_visible == active_and_visible {
+            return false;
+        }
+        self.window_active_and_visible = active_and_visible;
+        self.visibility.set_visible(true);
+        true
     }
 
     fn sync_active_target(&mut self, target: Option<WorkspaceImeTarget>) -> bool {
@@ -256,6 +267,9 @@ impl WorkspaceCaretState {
     }
 
     fn next_tick_delay(&self, now: Instant) -> Option<std::time::Duration> {
+        if !self.window_active_and_visible {
+            return None;
+        }
         let target = self
             .active_target
             .filter(|target| ime_target_should_blink_caret(*target))?;
@@ -324,6 +338,17 @@ impl WorkspaceInputEntity {
     pub(super) fn pause_settings_caret_until(&mut self, until: Instant, cx: &mut Context<Self>) {
         if self.caret.pause_settings_caret(until) {
             self.restart_blink_task(cx);
+        }
+    }
+
+    pub(super) fn set_window_active_and_visible(
+        &mut self,
+        active_and_visible: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.caret.set_window_active_and_visible(active_and_visible) {
+            self.restart_blink_task(cx);
+            cx.notify();
         }
     }
 

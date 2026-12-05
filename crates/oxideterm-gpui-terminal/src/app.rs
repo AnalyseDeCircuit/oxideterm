@@ -642,6 +642,8 @@ pub struct TerminalPane {
     selection_autoscroll_scheduled: bool,
     copy_on_select_generation: u64,
     focused: bool,
+    window_active: bool,
+    window_visible: bool,
     cursor_visible: bool,
     cursor_blink_terminal_enabled: bool,
     last_cursor_blink: Instant,
@@ -1227,16 +1229,17 @@ impl TerminalPane {
             this.handle_focus_change(false, cx);
         });
 
-        // End the drag selection when the window loses activation. Releasing the
-        // left button outside the window never delivers `mouse_up`, so the drag
-        // autoscroll keeps running and only stops once the user comes back.
+        // Stop drag selection and pause cursor blink / active process polling
+        // whenever the host window loses focus, minimizes, or is occluded.
         let window_activation = cx.observe_window_activation(window, |this, window, cx| {
-            if !window.is_window_active() && this.selecting {
-                this.selecting = false;
-                this.selection_autoscroll_position = None;
-                cx.notify();
-            }
+            this.sync_window_state(window.is_window_active(), window.is_visible(), cx);
         });
+        let window_visibility =
+            cx.observe_window_visibility(window, |this, visibility, window, cx| {
+                this.sync_window_state(window.is_window_active(), visibility.is_visible(), cx);
+            });
+        let initial_window_active = window.is_window_active();
+        let initial_window_visible = window.is_visible();
 
         // GPUI unit tests use a deterministic single-thread scheduler, so real PTY threads must
         // not wake its local executor directly. Production builds keep the activity-driven path.
@@ -1496,6 +1499,8 @@ impl TerminalPane {
             selection_autoscroll_scheduled: false,
             copy_on_select_generation: 0,
             focused: true,
+            window_active: initial_window_active,
+            window_visible: initial_window_visible,
             cursor_visible: true,
             cursor_blink_terminal_enabled: false,
             last_cursor_blink: Instant::now(),
@@ -1557,7 +1562,7 @@ impl TerminalPane {
             modem_progress: None,
             modem_transfer: None,
             modem_worker: None,
-            _subscriptions: vec![focus_in, focus_out, window_activation],
+            _subscriptions: vec![focus_in, focus_out, window_activation, window_visibility],
         };
         pane.sync_terminal_output_events_enabled();
         Ok(pane)
@@ -4040,6 +4045,8 @@ impl TerminalPane {
             || (self.settings.current_directory_awareness_enabled
                 && self.cwd_shell_integration_status != TerminalCwdShellIntegrationStatus::Active);
         let process_refresh_remaining = (self.focused
+            && self.window_active
+            && self.window_visible
             && needs_process_refresh
             && process_refresh_supported
             && !self.process_info_refresh_in_flight)
@@ -4078,7 +4085,7 @@ impl TerminalPane {
     }
 
     fn request_active_process_info_refresh(&mut self, cx: &mut Context<Self>) {
-        if !self.focused {
+        if !self.focused || !self.window_active || !self.window_visible {
             return;
         }
         let mode = self.terminal.lock().mode();
@@ -5196,7 +5203,30 @@ impl TerminalPane {
             .map(|text| 0..text.encode_utf16().count())
     }
 
+    fn sync_window_state(&mut self, active: bool, visible: bool, cx: &mut Context<Self>) {
+        let mut changed = false;
+        if !active && self.selecting {
+            self.selecting = false;
+            self.selection_autoscroll_position = None;
+            changed = true;
+        }
+        if self.window_active == active && self.window_visible == visible {
+            if changed {
+                cx.notify();
+            }
+            return;
+        }
+        self.window_active = active;
+        self.window_visible = visible;
+        self.reset_cursor_blink();
+        self.wake_terminal_scheduler();
+        cx.notify();
+    }
+
     fn should_blink_cursor(&self) -> bool {
+        if !self.window_active || !self.window_visible {
+            return false;
+        }
         let alt_screen = self.terminal.lock().mode().contains(TermMode::ALT_SCREEN);
         should_blink_cursor_for_mode(
             self.settings.blink_mode,

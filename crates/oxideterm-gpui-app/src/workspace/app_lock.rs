@@ -187,6 +187,10 @@ impl WorkspaceApp {
         self.terminal_command_sender
             .update(cx, |sender, cx| sender.stop_all(cx));
         self.suspend_public_mcp_runtime(cx);
+        self.sync_host_tools_lifecycle(false, cx);
+        self.workspace_runtime.update(cx, |runtime, cx| {
+            runtime.set_window_visible(false, cx);
+        });
         self.finish_split_drag(cx);
         self.close_terminal_command_overlays(cx);
         self.clear_workspace_tooltip("activity-app-lock", cx);
@@ -616,6 +620,11 @@ impl WorkspaceApp {
         self.app_lock.retry_at = None;
         self.app_lock.lock_anim_started = None;
         self.clear_app_lock_input_state();
+        self.sync_host_tools_lifecycle(false, cx);
+        let runtime_visible = self.window_registry.any_window_visible();
+        self.workspace_runtime.update(cx, |runtime, cx| {
+            runtime.set_window_visible(runtime_visible, cx);
+        });
         self.needs_active_pane_focus = true;
         if self.tokens.motion.enabled
             && let Some(generation) = self.app_lock.unlock_presence.begin_exit()

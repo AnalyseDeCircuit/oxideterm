@@ -150,6 +150,7 @@ impl WorkspaceApp {
             runtime.configure_ssh_latency(
                 settings.terminal.command_bar.enabled && settings.terminal.command_bar.ssh_latency,
                 settings.terminal.command_bar.ssh_latency_interval_secs,
+                cx,
             );
             runtime.configure_reconnect(
                 settings.reconnect.enabled,

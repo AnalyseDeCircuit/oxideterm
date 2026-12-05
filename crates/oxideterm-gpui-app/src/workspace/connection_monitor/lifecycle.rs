@@ -17,20 +17,59 @@ fn host_tools_visibility(
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn host_tools_visibility(&self, cx: &App) -> HostToolsVisibility {
+        if self.app_lock.locked {
+            return HostToolsVisibility::Hidden;
+        }
+        let main_visible = self.window_registry.is_main_window_visible();
         let tab_host = self.tab_host.read(cx);
-        let main_tab_visible = self.tabs(cx).iter().any(|tab| {
+        let main_tab_visible = main_visible
+            && self.tabs(cx).iter().any(|tab| {
+                is_host_tools_tab_kind(&tab.kind)
+                    && tab_host.surface_is_visible(tab.id)
+                    && !tab_host.is_detached(tab.id)
+            });
+        let detached_tab_visible = self.tabs(cx).iter().any(|tab| {
             is_host_tools_tab_kind(&tab.kind)
-                && tab_host.surface_is_visible(tab.id)
-                && !tab_host.is_detached(tab.id)
+                && tab_host.is_detached(tab.id)
+                && self.window_registry.is_detached_tab_visible(tab.id)
         });
-        let detached_tab_visible = self
-            .tabs(cx)
-            .iter()
-            .any(|tab| is_host_tools_tab_kind(&tab.kind) && tab_host.is_detached(tab.id));
-        let sidebar_visible = self.context_sidebar_visible()
+        let sidebar_visible = main_visible
+            && self.context_sidebar_visible()
             && self.rails.context_panel == ContextSidebarPanel::HostTools;
 
         host_tools_visibility(main_tab_visible, detached_tab_visible, sidebar_visible)
+    }
+
+    pub(in crate::workspace) fn handle_window_visibility_change(
+        &mut self,
+        window_id: gpui::WindowId,
+        visible: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = self.window_registry.set_window_visible(window_id, visible);
+        if !changed {
+            return;
+        }
+        self.sync_host_tools_lifecycle(false, cx);
+        let runtime_visible = self.window_registry.any_window_visible() && !self.app_lock.locked;
+        self.workspace_runtime.update(cx, |runtime, cx| {
+            runtime.set_window_visible(runtime_visible, cx);
+        });
+    }
+
+    pub(in crate::workspace) fn handle_window_activation_change(
+        &mut self,
+        active: bool,
+        visible: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let unlocked = !self.app_lock.locked;
+        self.host_tools.update(cx, |host_tools, _cx| {
+            host_tools.set_window_active(active && unlocked);
+        });
+        self.workspace_input.update(cx, |input, cx| {
+            input.set_window_active_and_visible(active && visible, cx);
+        });
     }
 
     pub(in crate::workspace) fn set_connection_runtime_section(

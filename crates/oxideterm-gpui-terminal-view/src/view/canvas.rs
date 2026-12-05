@@ -99,13 +99,17 @@ impl TerminalView {
                 cx.on_focus(&self.focus, window, Self::sync_focus),
                 cx.on_blur(&self.focus, window, Self::sync_focus),
                 cx.observe_window_activation(window, Self::sync_focus),
+                cx.observe_window_visibility(window, |view, _, window, cx| {
+                    view.sync_focus(window, cx);
+                }),
             ]);
             self.sync_focus(window, cx);
         }
     }
 
     fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focused = self.focus.is_focused(window) && window.is_window_active();
+        let focused =
+            self.focus.is_focused(window) && window.is_window_active() && window.is_visible();
         if self.focused == focused {
             return;
         }

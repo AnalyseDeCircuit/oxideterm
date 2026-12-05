@@ -51,16 +51,31 @@ impl HostToolsEntity {
         cx.notify();
     }
 
+    pub(crate) fn sync_lifecycle_refresh_task(&mut self, cx: &mut Context<Self>) {
+        if !self.visibility.is_visible() {
+            // Hidden or occluded Host Tools must not wake on a background timer.
+            self.lifecycle_refresh_task = None;
+            return;
+        }
+        if self.lifecycle_refresh_task.is_none() {
+            self.schedule_lifecycle_refresh(cx);
+        }
+    }
+
     pub(crate) fn schedule_lifecycle_refresh(&mut self, cx: &mut Context<Self>) {
-        // Pool/topology freshness belongs to Host Tools and stops with the Entity.
+        // Pool/topology freshness belongs to Host Tools and runs only while visible.
         let executor = cx.background_executor().clone();
         self.lifecycle_refresh_task = Some(cx.spawn(async move |host_tools, cx| {
             loop {
                 executor.timer(MONITOR_POOL_REFRESH_INTERVAL).await;
                 let should_continue = host_tools
                     .update(cx, |host_tools, cx| {
+                        if !host_tools.visibility.is_visible() {
+                            host_tools.lifecycle_refresh_task = None;
+                            return false;
+                        }
                         host_tools.refresh_lifecycle_tick(cx);
-                        true
+                        host_tools.visibility.is_visible()
                     })
                     .unwrap_or(false);
                 if !should_continue {
@@ -106,6 +121,7 @@ impl HostToolsEntity {
         self.monitoring = monitoring;
         self.sampling_config = sampling_config;
         self.lifecycle_runtime = Some(runtime.clone());
+        self.sync_lifecycle_refresh_task(cx);
         self.retire_foreign_container_state(cx);
         let gpu_visible = self.monitoring.gpu_enabled
             && visibility.sidebar_is_visible()

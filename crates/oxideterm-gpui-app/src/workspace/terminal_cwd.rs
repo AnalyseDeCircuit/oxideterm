@@ -23,8 +23,7 @@ use oxideterm_ssh::NodeId;
 use super::*;
 
 const TERMINAL_CWD_REMOTE_LIST_TIMEOUT: Duration = Duration::from_secs(15);
-const TERMINAL_CWD_REPORT_POLL_INTERVAL: Duration = Duration::from_millis(40);
-const TERMINAL_CWD_REPORT_POLL_ATTEMPTS: usize = 30;
+const TERMINAL_CWD_REPORT_TIMEOUT: Duration = Duration::from_millis(1_200);
 use oxideterm_gpui_command_sender::cwd::MAX_ENTRIES as TERMINAL_CWD_MAX_ENTRIES;
 const TERMINAL_CWD_LIST_ESTIMATED_HEIGHT: f32 = 42.0;
 const TERMINAL_CWD_LIST_OVERSCAN: usize = 8;
@@ -88,6 +87,8 @@ pub(in crate::workspace) struct TerminalCwdPickerState {
     list_state: ListState,
     list_cache: RefCell<VirtualListSignatureCache>,
     probe_scope: Option<CurrentDirectoryScope>,
+    probe_subscription: Option<gpui::Subscription>,
+    probe_timeout_task: Option<Task<()>>,
     generation: u64,
 }
 
@@ -108,14 +109,22 @@ impl Default for TerminalCwdPickerState {
             list_state: tauri_virtual_list_state(0, ListAlignment::Top, terminal_cwd_list_spec()),
             list_cache: RefCell::new(VirtualListSignatureCache::default()),
             probe_scope: None,
+            probe_subscription: None,
+            probe_timeout_task: None,
             generation: 0,
         }
     }
 }
 
 impl TerminalCwdPickerState {
+    fn clear_probe_wait(&mut self) {
+        self.probe_subscription = None;
+        self.probe_timeout_task = None;
+    }
+
     fn next_generation(&mut self) -> u64 {
         self.local_list_task = None;
+        self.clear_probe_wait();
         self.generation = self.generation.saturating_add(1);
         self.generation
     }
@@ -233,6 +242,7 @@ impl WorkspaceTerminalEntity {
         if !self.cwd_picker.open || self.cwd_picker.generation != generation {
             return;
         }
+        self.cwd_picker.clear_probe_wait();
         self.cwd_picker.loading = false;
         self.cwd_picker.error = Some(TerminalCwdError::Unavailable);
         self.cwd_picker.probe_scope = None;
@@ -264,6 +274,7 @@ impl WorkspaceTerminalEntity {
         self.cwd_picker.snapshot = Some(snapshot);
         self.cwd_picker.error = None;
         self.cwd_picker.probe_scope = None;
+        self.cwd_picker.clear_probe_wait();
 
         match scope {
             CurrentDirectoryScope::Local => {
@@ -277,28 +288,33 @@ impl WorkspaceTerminalEntity {
         }
     }
 
-    pub(in crate::workspace) fn spawn_cwd_report_poll(
+    pub(in crate::workspace) fn begin_cwd_report_wait(
         &mut self,
         generation: u64,
-        pane: gpui::WeakEntity<TerminalPane>,
+        pane: &Entity<TerminalPane>,
         cx: &mut Context<Self>,
     ) {
-        cx.spawn(async move |terminal, cx| {
-            for _ in 0..TERMINAL_CWD_REPORT_POLL_ATTEMPTS {
-                gpui::Timer::after(TERMINAL_CWD_REPORT_POLL_INTERVAL).await;
-                match terminal.update(cx, |terminal, cx| {
-                    terminal.apply_cwd_report_if_ready(generation, &pane, cx)
-                }) {
-                    Ok(true) | Err(_) => return,
-                    Ok(false) => {}
+        let weak_pane = pane.downgrade();
+        if self.apply_cwd_report_if_ready(generation, &weak_pane, cx) {
+            return;
+        }
+        // Wake directly on the pane's OSC 7 / CWD change event instead of
+        // polling on a short interval, bounded by one single-shot timeout.
+        self.cwd_picker.probe_subscription = Some(cx.subscribe(
+            pane,
+            move |terminal, pane, event: &TerminalPaneEvent, cx| {
+                if matches!(event, TerminalPaneEvent::CurrentDirectoryChanged) {
+                    terminal.apply_cwd_report_if_ready(generation, &pane.downgrade(), cx);
                 }
-            }
+            },
+        ));
+        self.cwd_picker.probe_timeout_task = Some(cx.spawn(async move |terminal, cx| {
+            gpui::Timer::after(TERMINAL_CWD_REPORT_TIMEOUT).await;
             let _ = terminal.update(cx, |terminal, cx| {
                 terminal.finish_cwd_report_timeout(generation);
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn apply_cwd_report_if_ready(
@@ -334,6 +350,7 @@ impl WorkspaceTerminalEntity {
         {
             return;
         }
+        self.cwd_picker.clear_probe_wait();
         self.cwd_picker.loading = false;
         self.cwd_picker.error = Some(TerminalCwdError::Unavailable);
     }
@@ -826,9 +843,9 @@ impl WorkspaceApp {
             pane.send_internal_control_command_line(command, cx)
         }) {
             self.terminal.update(cx, |terminal, cx| {
-                // The report task observes the pane weakly so closing the pane
-                // never delays terminal consumer release or shared-node cleanup.
-                terminal.spawn_cwd_report_poll(generation, pane.downgrade(), cx);
+                // Subscribe to the pane's CWD change event with one bounded timeout
+                // so idle probes never wake on a 40ms timer loop.
+                terminal.begin_cwd_report_wait(generation, &pane, cx);
             });
         } else {
             self.terminal.update(cx, |terminal, _cx| {

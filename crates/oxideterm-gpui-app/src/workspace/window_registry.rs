@@ -33,6 +33,7 @@ struct RegisteredWindow<Handle> {
     role: WindowRole,
     window_id: WindowId,
     handle: Handle,
+    visible: bool,
 }
 
 /// Carries one effect and the concrete window selected for this attempt.
@@ -106,6 +107,7 @@ where
                 role,
                 window_id,
                 handle,
+                visible: true,
             },
         );
         true
@@ -219,6 +221,45 @@ where
                 .values()
                 .next()
                 .is_some_and(|window| window.role == role)
+    }
+
+    pub(in crate::workspace) fn set_window_visible(
+        &mut self,
+        window_id: WindowId,
+        visible: bool,
+    ) -> bool {
+        let Some(window) = self
+            .windows
+            .values_mut()
+            .find(|window| window.window_id == window_id)
+        else {
+            return false;
+        };
+        if window.visible == visible {
+            return false;
+        }
+        window.visible = visible;
+        true
+    }
+
+    pub(in crate::workspace) fn is_main_window_visible(&self) -> bool {
+        self.windows
+            .values()
+            .find(|window| window.role == WindowRole::Main)
+            .map(|window| window.visible)
+            .unwrap_or(true)
+    }
+
+    pub(in crate::workspace) fn is_detached_tab_visible(&self, tab_id: TabId) -> bool {
+        self.windows
+            .values()
+            .find(|window| window.role == WindowRole::Detached { tab_id })
+            .map(|window| window.visible)
+            .unwrap_or(false)
+    }
+
+    pub(in crate::workspace) fn any_window_visible(&self) -> bool {
+        self.windows.is_empty() || self.windows.values().any(|window| window.visible)
     }
 
     #[cfg(test)]

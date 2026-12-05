@@ -145,15 +145,17 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
     let sampling_config = oxideterm_connection_monitor::ResourceSamplingConfig::default();
 
     entity.update(cx, |entity, cx| {
-        assert!(entity.lifecycle_refresh_task.is_some());
+        assert!(entity.lifecycle_refresh_task.is_none());
         entity.lifecycle_runtime = Some(runtime.handle().clone());
         entity.last_pool_refresh = None;
         entity.visibility = HostToolsVisibility::Hidden;
         entity.refresh_lifecycle_tick(cx);
         assert!(entity.last_pool_refresh.is_none());
+        assert!(entity.lifecycle_refresh_task.is_none());
         entity.visibility = HostToolsVisibility::VisibleMainTab;
         entity.refresh_lifecycle_tick(cx);
         assert!(entity.last_pool_refresh.is_some());
+        assert!(entity.lifecycle_refresh_task.is_some());
         entity.test_resource_sampler = Some(test_sampler);
         entity.test_snapshot_dispatches = Some(Vec::new());
         entity.messages = Some(HostToolsMessages {

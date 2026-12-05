@@ -39,6 +39,7 @@ pub struct SshLatencyMonitor {
     entries: HashMap<String, LatencyEntry>,
     visible: HashMap<String, Instant>,
     suspended: bool,
+    paused: bool,
 }
 
 impl Default for SshLatencyMonitor {
@@ -47,6 +48,7 @@ impl Default for SshLatencyMonitor {
             entries: HashMap::new(),
             visible: HashMap::new(),
             suspended: false,
+            paused: false,
             interval: DEFAULT_INTERVAL,
         }
     }
@@ -68,6 +70,48 @@ impl SshLatencyMonitor {
         // probe, even across rapid off/on toggles, to keep reply slots bounded.
         self.entries
             .retain(|_, entry| entry.task.as_ref().is_some_and(|task| !task.is_finished()));
+    }
+
+    /// Pauses launching new probes (e.g. when all windows are hidden or occluded)
+    /// while preserving cached snapshots and draining already in-flight replies.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    pub fn has_pending_work(&self, registry: &SshConnectionRegistry) -> bool {
+        if self
+            .entries
+            .values()
+            .any(|entry| entry.task.as_ref().is_some_and(|task| !task.is_finished()))
+        {
+            return true;
+        }
+        if self.suspended || self.paused {
+            return false;
+        }
+        registry.list().into_iter().any(|info| {
+            if !matches!(info.state, ConnectionState::Active | ConnectionState::Idle)
+                || !info
+                    .consumers
+                    .iter()
+                    .any(|c| matches!(c, ConnectionConsumer::Terminal(_)))
+            {
+                return false;
+            }
+            let Some(handle) = registry.get(&info.connection_id) else {
+                return false;
+            };
+            if handle
+                .config()
+                .ssh_channel_strategy
+                .requires_dedicated_consumers()
+            {
+                return false;
+            }
+            handle
+                .physical::<PooledSshConnection>()
+                .is_some_and(|transport| !transport.target.is_closed())
+        })
     }
 
     pub fn mark_visible(&mut self, connection_id: &str) {
@@ -165,6 +209,16 @@ impl SshLatencyMonitor {
                 changed = true;
             }
             if self.suspended {
+                continue;
+            }
+            if self.paused {
+                if let Some(entry) = self.entries.get_mut(&info.connection_id) {
+                    let sample = *entry.sample.read();
+                    if sample != entry.published {
+                        entry.published = sample;
+                        changed = true;
+                    }
+                }
                 continue;
             }
             let entry = self

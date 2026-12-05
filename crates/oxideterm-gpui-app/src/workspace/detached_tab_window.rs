@@ -12,6 +12,7 @@ pub(super) struct DetachedTabWindow {
     _session_observation: Subscription,
     _background_observation: Subscription,
     _close_subscription: Subscription,
+    _visibility_subscription: Subscription,
 }
 
 impl DetachedTabWindow {
@@ -73,6 +74,15 @@ impl DetachedTabWindow {
                 });
             });
 
+        let session_on_visibility = session.clone();
+        let visibility_subscription =
+            window.observe_window_visibility(move |visibility, window, cx| {
+                let window_id = window.window_handle().window_id();
+                session_on_visibility.update(cx, |session, cx| {
+                    session.handle_window_visibility_change(window_id, visibility.is_visible(), cx);
+                });
+            });
+
         Self {
             session,
             tab_id,
@@ -85,6 +95,7 @@ impl DetachedTabWindow {
             _session_observation: session_observation,
             _background_observation: background_observation,
             _close_subscription: close_subscription,
+            _visibility_subscription: visibility_subscription,
         }
     }
 }

@@ -106,6 +106,7 @@ pub struct HostToolsEntity {
     pub monitoring: oxideterm_settings::HostToolsSettings,
     pub(crate) messages: Option<HostToolsMessages>,
     pub(crate) lifecycle_refresh_task: Option<Task<()>>,
+    window_active: bool,
     #[cfg(all(test, not(target_family = "wasm")))]
     test_resource_sampler: Option<Arc<dyn ResourceSampler>>,
     #[cfg(test)]
@@ -315,7 +316,7 @@ impl HostToolsEntity {
             oxideterm_workspace::delivery::ActiveDeliverySender::channel_with_wake(
                 reliable_delivery_wake.clone(),
             );
-        let mut entity = Self {
+        let entity = Self {
             backend,
             updates: HostSamplerUpdates(sampler_delivery_tx),
             bridge_gpu: None,
@@ -355,6 +356,7 @@ impl HostToolsEntity {
             monitoring: oxideterm_settings::HostToolsSettings::default(),
             messages: None,
             lifecycle_refresh_task: None,
+            window_active: true,
             #[cfg(all(test, not(target_family = "wasm")))]
             test_resource_sampler: None,
             #[cfg(test)]
@@ -383,7 +385,6 @@ impl HostToolsEntity {
         }
         entity.schedule_sampler_delivery(cx);
         entity.schedule_reliable_delivery(cx);
-        entity.schedule_lifecycle_refresh(cx);
         entity
     }
 
@@ -474,6 +475,21 @@ impl HostToolsEntity {
     }
 
     #[cfg(not(target_family = "wasm"))]
+    pub fn set_window_active(&mut self, active: bool) {
+        if self.window_active == active {
+            return;
+        }
+        self.window_active = active;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let throttled = !active;
+            self.profiler_registry.set_background_throttled(throttled);
+            if let Some(task) = self.host_gpu.sampling_task.as_ref() {
+                task.set_background_throttled(throttled);
+            }
+        }
+    }
+
     pub fn profiler_registry(&self) -> &ProfilerRegistry {
         &self.profiler_registry
     }
@@ -1546,13 +1562,17 @@ impl HostToolsEntity {
                 self.host_gpu.snapshot = None;
                 self.host_gpu.expanded_uuid = None;
                 // The Entity owns only the page sampler shell; the registry retains the shared node.
-                self.host_gpu.sampling_task = Some(start_gpu_sampling_on(
+                let task = start_gpu_sampling_on(
                     connection_id,
                     sampler,
                     os_type,
                     self.host_gpu.update_tx.clone(),
                     runtime,
-                ));
+                );
+                if !self.window_active {
+                    task.set_background_throttled(true);
+                }
+                self.host_gpu.sampling_task = Some(task);
                 cx.notify();
             }
         }

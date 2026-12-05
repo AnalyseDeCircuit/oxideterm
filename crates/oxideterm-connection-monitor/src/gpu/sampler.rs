@@ -1,11 +1,17 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::sync::Arc;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
 use tokio::{
     runtime::Handle,
-    sync::{mpsc, oneshot},
+    sync::{Notify, mpsc, oneshot},
     task::JoinHandle,
 };
 
@@ -22,6 +28,8 @@ use super::{
 pub struct GpuSamplingTask {
     connection_id: String,
     stop_tx: Option<oneshot::Sender<()>>,
+    background_throttled: Arc<AtomicBool>,
+    cadence_wake: Arc<Notify>,
     // Retain the worker handle for exactly as long as the page owns sampling.
     _task: JoinHandle<()>,
 }
@@ -33,6 +41,13 @@ impl GpuSamplingTask {
 
     pub fn is_finished(&self) -> bool {
         self._task.is_finished()
+    }
+
+    pub fn set_background_throttled(&self, throttled: bool) {
+        let previous = self.background_throttled.swap(throttled, Ordering::AcqRel);
+        if previous && !throttled {
+            self.cadence_wake.notify_waiters();
+        }
     }
 
     pub fn stop(mut self) {
@@ -62,13 +77,28 @@ pub fn start_gpu_sampling_on(
     runtime: Handle,
 ) -> GpuSamplingTask {
     let (stop_tx, stop_rx) = oneshot::channel();
+    let background_throttled = Arc::new(AtomicBool::new(false));
+    let cadence_wake = Arc::new(Notify::new());
     let task_connection_id = connection_id.clone();
+    let task_throttled = background_throttled.clone();
+    let task_cadence_wake = cadence_wake.clone();
     let task = runtime.spawn(async move {
-        sample_loop(task_connection_id, sampler, os_type, update_tx, stop_rx).await;
+        sample_loop(
+            task_connection_id,
+            sampler,
+            os_type,
+            update_tx,
+            stop_rx,
+            task_throttled,
+            task_cadence_wake,
+        )
+        .await;
     });
     GpuSamplingTask {
         connection_id,
         stop_tx: Some(stop_tx),
+        background_throttled,
+        cadence_wake,
         _task: task,
     }
 }
@@ -79,6 +109,8 @@ async fn sample_loop(
     os_type: String,
     update_tx: mpsc::UnboundedSender<GpuUpdate>,
     mut stop_rx: oneshot::Receiver<()>,
+    background_throttled: Arc<AtomicBool>,
+    cadence_wake: Arc<Notify>,
 ) {
     if !gpu_os_supported(&os_type) {
         emit_snapshot(
@@ -102,58 +134,79 @@ async fn sample_loop(
         }
     };
     let command = build_gpu_sample_command(&os_type);
-    let mut interval = tokio::time::interval(GPU_SAMPLE_INTERVAL);
-    // Vendor tools run serially in one registry-owned shell. Skip missed ticks
-    // so a slow provider never causes back-to-back catch-up samples.
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last_sample_started: Option<Instant> = None;
 
     loop {
-        tokio::select! {
+        if let Some(last_started) = last_sample_started {
+            let mut stopped = false;
+            loop {
+                let target = if background_throttled.load(Ordering::Acquire) {
+                    GPU_SAMPLE_INTERVAL.saturating_mul(3)
+                } else {
+                    GPU_SAMPLE_INTERVAL
+                };
+                let remaining = target.saturating_sub(last_started.elapsed());
+                if remaining.is_zero() {
+                    break;
+                }
+                tokio::select! {
+                    biased;
+                    _ = &mut stop_rx => {
+                        let _ = shell.close().await;
+                        stopped = true;
+                        break;
+                    }
+                    _ = cadence_wake.notified() => {}
+                    _ = tokio::time::sleep(remaining) => break,
+                }
+            }
+            if stopped {
+                break;
+            }
+        }
+        if stop_rx.try_recv().is_ok() {
+            let _ = shell.close().await;
+            break;
+        }
+        last_sample_started = Some(Instant::now());
+        // A provider read can take most of the sample timeout, so stop
+        // must close the shell without waiting for it.
+        let sampled = tokio::select! {
+            biased;
             _ = &mut stop_rx => {
                 let _ = shell.close().await;
                 break;
             }
-            _ = interval.tick() => {
-                // A provider read can take most of the sample timeout, so stop
-                // must close the shell without waiting for it.
-                let sampled = tokio::select! {
-                    biased;
-                    _ = &mut stop_rx => {
-                        let _ = shell.close().await;
+            sampled = shell.sample_until(
+                &command,
+                GPU_END_MARKER,
+                GPU_SAMPLE_TIMEOUT,
+                GPU_MAX_OUTPUT_SIZE,
+            ) => sampled,
+        };
+        match sampled {
+            Ok(output) => {
+                let snapshot = parse_gpu_snapshot(&output, now_ms());
+                let sampling_complete = matches!(
+                    snapshot.status,
+                    GpuSnapshotStatus::Unavailable | GpuSnapshotStatus::NoDevices
+                );
+                emit_snapshot(&update_tx, &connection_id, snapshot);
+                if sampling_complete {
+                    // Capability absence is stable until the user
+                    // explicitly refreshes, so release this shell now.
+                    let _ = shell.close().await;
+                    break;
+                }
+            }
+            Err(error) => {
+                emit_error(&update_tx, &connection_id, &error.to_string());
+                let _ = shell.close().await;
+                match open_gpu_shell(sampler.as_ref(), &os_type).await {
+                    Ok(reopened) => shell = reopened,
+                    Err(open_error) => {
+                        emit_error(&update_tx, &connection_id, &open_error);
                         break;
-                    }
-                    sampled = shell.sample_until(
-                        &command,
-                        GPU_END_MARKER,
-                        GPU_SAMPLE_TIMEOUT,
-                        GPU_MAX_OUTPUT_SIZE,
-                    ) => sampled,
-                };
-                match sampled {
-                    Ok(output) => {
-                        let snapshot = parse_gpu_snapshot(&output, now_ms());
-                        let sampling_complete = matches!(
-                            snapshot.status,
-                            GpuSnapshotStatus::Unavailable | GpuSnapshotStatus::NoDevices
-                        );
-                        emit_snapshot(&update_tx, &connection_id, snapshot);
-                        if sampling_complete {
-                            // Capability absence is stable until the user
-                            // explicitly refreshes, so release this shell now.
-                            let _ = shell.close().await;
-                            break;
-                        }
-                    }
-                    Err(error) => {
-                        emit_error(&update_tx, &connection_id, &error.to_string());
-                        let _ = shell.close().await;
-                        match open_gpu_shell(sampler.as_ref(), &os_type).await {
-                            Ok(reopened) => shell = reopened,
-                            Err(open_error) => {
-                                emit_error(&update_tx, &connection_id, &open_error);
-                                break;
-                            }
-                        }
                     }
                 }
             }

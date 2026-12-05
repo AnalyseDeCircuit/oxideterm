@@ -54,7 +54,7 @@ pub struct TerminalView {
     size: TerminalSize,
     focus: FocusHandle,
     focused: bool,
-    focus_subscriptions: Option<[Subscription; 3]>,
+    focus_subscriptions: Option<[Subscription; 4]>,
     theme: TerminalUiTheme,
     metrics: TerminalMetrics,
     layout: Rc<RefCell<TerminalLayoutCache>>,

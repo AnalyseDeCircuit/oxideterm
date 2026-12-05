@@ -384,8 +384,12 @@ impl WorkspaceApp {
 
         // Existing terminals register only their consumer identity. The node
         // and registry keep owning the authentication config and transport.
-        let registered = self.workspace_runtime.update(cx, |runtime, _cx| {
-            runtime.register_ssh_terminal_session(session_id, node_id.clone())
+        let registered = self.workspace_runtime.update(cx, |runtime, cx| {
+            let ok = runtime.register_ssh_terminal_session(session_id, node_id.clone());
+            if ok {
+                runtime.sync_background_timers(cx);
+            }
+            ok
         });
         if !registered {
             return Err(anyhow::anyhow!("workspace runtime is shutting down"));
@@ -424,8 +428,10 @@ impl WorkspaceApp {
             let _ = forwarding_registry.remove(&forwarding_session_id).await;
         });
 
-        let node_id = self.workspace_runtime.update(cx, |runtime, _cx| {
-            runtime.unregister_ssh_terminal_session(session_id)
+        let node_id = self.workspace_runtime.update(cx, |runtime, cx| {
+            let removed = runtime.unregister_ssh_terminal_session(session_id);
+            runtime.sync_background_timers(cx);
+            removed
         });
         // Tauri terminal close only removes the terminal/session mapping.
         // Do not health-probe here: a closed shell channel is not evidence
