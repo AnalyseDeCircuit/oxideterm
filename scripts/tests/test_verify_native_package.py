@@ -309,5 +309,33 @@ class LinuxCompatibilityTests(unittest.TestCase):
             },
         )
 
+    def test_loongarch64_allows_new_world_glibc_baseline(self) -> None:
+        with (
+            patch.object(
+                verify_native_package.shutil,
+                "which",
+                return_value="/usr/bin/readelf",
+            ),
+            patch.object(
+                verify_native_package,
+                "run_checked",
+                return_value="Name: GLIBC_2.41",
+            ),
+        ):
+            verify_native_package.verify_linux_glibc_compatibility(
+                Path("oxideterm-native"),
+                "loongarch64-unknown-linux-gnu",
+            )
+
+    def test_parse_elf_needed_libraries_extracts_shared_objects(self) -> None:
+        dynamic_section = """
+         0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+         0x0000000000000001 (NEEDED)             Shared library: [libgstreamer-1.0.so.0]
+        """
+        self.assertEqual(
+            verify_native_package.parse_elf_needed_libraries(dynamic_section),
+            ["libc.so.6", "libgstreamer-1.0.so.0"],
+        )
+
 if __name__ == "__main__":
     unittest.main()

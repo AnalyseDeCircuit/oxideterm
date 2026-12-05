@@ -16,6 +16,8 @@ from pathlib import Path
 
 from conpty_runtime import runtime_files as conpty_runtime_files, verify_digest
 from package_native import (
+    host_triple,
+    linux_gnu_multiarch_triplet,
     macos_binary_paths,
     macos_bundle_version_fields,
     macos_signing_identity,
@@ -56,6 +58,14 @@ LINUX_RPM_MEDIA_RECOMMENDS = {
     "openh264",
 }
 LINUX_GLIBC_MAX_VERSION = (2, 31)
+LINUX_GLIBC_MAX_VERSIONS = {
+    "x86_64-unknown-linux-gnu": (2, 31),
+    "aarch64-unknown-linux-gnu": (2, 31),
+    # Upstream glibc introduced LoongArch64 New World in 2.36; Debian testing
+    # (forky) cross-builds target modern New World distributions.
+    "loongarch64-unknown-linux-gnu": (2, 42),
+    "riscv64gc-unknown-linux-gnu": (2, 42),
+}
 MACOS_MIN_SDK_VERSION = (26, 0, 0)
 MACOS_MAX_DEPLOYMENT_TARGET = (13, 0, 0)
 PACKAGE_VERSION_FILENAME = "VERSION"
@@ -326,7 +336,37 @@ def extract_portable_binary(path: Path, target: str, destination: Path) -> Path:
     return matches[0]
 
 
-def verify_linux_dynamic_libraries(binary: Path) -> None:
+def parse_elf_needed_libraries(dynamic_section: str) -> list[str]:
+    """Extract DT_NEEDED shared library filenames from `readelf -d` output."""
+    return re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dynamic_section)
+
+
+def verify_linux_dynamic_libraries(binary: Path, target: str | None = None) -> None:
+    if target and target != host_triple():
+        readelf = shutil.which("readelf")
+        if not readelf:
+            raise RuntimeError("readelf is required for cross-target Linux library verification")
+        needed = parse_elf_needed_libraries(run_checked([readelf, "-d", str(binary)]))
+        if not needed:
+            raise RuntimeError(f"{binary.name} does not declare any DT_NEEDED shared libraries")
+        triplet = linux_gnu_multiarch_triplet(target)
+        search_dirs = [
+            Path("/usr/lib") / triplet,
+            Path("/lib") / triplet,
+            Path("/usr") / triplet / "lib",
+            Path("/lib64"),
+        ]
+        missing = [
+            library
+            for library in needed
+            if not any((directory / library).exists() for directory in search_dirs)
+        ]
+        if missing:
+            raise RuntimeError(
+                f"Cross-compiled Linux binary has unresolved libraries in {triplet}: {', '.join(missing)}"
+            )
+        return
+
     ldd = shutil.which("ldd")
     if not ldd:
         raise RuntimeError("ldd is required for Linux release verification")
@@ -346,7 +386,7 @@ def parse_glibc_versions(version_info: str) -> set[tuple[int, int]]:
     }
 
 
-def verify_linux_glibc_compatibility(binary: Path) -> None:
+def verify_linux_glibc_compatibility(binary: Path, target: str | None = None) -> None:
     """Reject release binaries that exceed the supported glibc baseline."""
     readelf = shutil.which("readelf")
     if not readelf:
@@ -359,9 +399,14 @@ def verify_linux_glibc_compatibility(binary: Path) -> None:
     if not versions:
         raise RuntimeError(f"{binary.name} does not declare any glibc symbol versions")
     required_version = max(versions)
-    if required_version > LINUX_GLIBC_MAX_VERSION:
+    max_version = (
+        LINUX_GLIBC_MAX_VERSIONS.get(target, LINUX_GLIBC_MAX_VERSION)
+        if target
+        else LINUX_GLIBC_MAX_VERSION
+    )
+    if required_version > max_version:
         required = ".".join(str(component) for component in required_version)
-        supported = ".".join(str(component) for component in LINUX_GLIBC_MAX_VERSION)
+        supported = ".".join(str(component) for component in max_version)
         raise RuntimeError(
             f"{binary.name} requires glibc {required}, "
             f"exceeding the supported {supported} baseline"
@@ -531,8 +576,8 @@ def verify_release(
         binary = extract_portable_binary(portable_path, target, Path(directory))
         verify_binary_architecture(binary, target)
         if "linux" in target:
-            verify_linux_dynamic_libraries(binary)
-            verify_linux_glibc_compatibility(binary)
+            verify_linux_dynamic_libraries(binary, target)
+            verify_linux_glibc_compatibility(binary, target)
         elif macos:
             verify_macos_build_version(binary)
             if macos_signed:
@@ -557,7 +602,8 @@ def verify_release(
                 legacy_archive, version, signed=macos_signed, notarized=macos_notarized
             )
     elif "linux" in target:
-        verify_appimage(dist / f"OxideTerm_{version}_{label}.AppImage", version)
+        if target in {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"}:
+            verify_appimage(dist / f"OxideTerm_{version}_{label}.AppImage", version)
         verify_deb(dist / f"OxideTerm_{version}_{label}.deb", version)
         verify_rpm(dist / f"OxideTerm_{version}_{label}.rpm", target, version)
 

@@ -1572,7 +1572,20 @@ def parse_dpkg_shlibdeps_output(output: str) -> str:
     raise RuntimeError("dpkg-shlibdeps did not report shlibs:Depends")
 
 
-def linux_deb_dependencies(binary: Path, scratch_dir: Path) -> str:
+def linux_gnu_multiarch_triplet(target: str) -> str:
+    """Map Rust Linux GNU targets to Debian multiarch library directory names."""
+    mapping = {
+        "x86_64-unknown-linux-gnu": "x86_64-linux-gnu",
+        "aarch64-unknown-linux-gnu": "aarch64-linux-gnu",
+        "loongarch64-unknown-linux-gnu": "loongarch64-linux-gnu",
+        "riscv64gc-unknown-linux-gnu": "riscv64-linux-gnu",
+    }
+    if target not in mapping:
+        raise RuntimeError(f"unsupported Linux GNU target: {target}")
+    return mapping[target]
+
+
+def linux_deb_dependencies(binary: Path, scratch_dir: Path, target: str | None = None) -> str:
     """Resolve Debian runtime dependencies from the final linked executable."""
     dpkg_shlibdeps = require_tool("dpkg-shlibdeps")
     debian_dir = scratch_dir / "debian"
@@ -1581,9 +1594,18 @@ def linux_deb_dependencies(binary: Path, scratch_dir: Path) -> str:
         "Source: oxideterm\nPackage: oxideterm\nArchitecture: any\nDescription: OxideTerm\n",
         encoding="utf-8",
     )
+    command = [dpkg_shlibdeps, "-O"]
+    env = os.environ.copy()
+    if target and target != host_triple():
+        env["DEB_HOST_ARCH"] = linux_deb_arch(target)
+        multiarch_dir = Path("/usr/lib") / linux_gnu_multiarch_triplet(target)
+        if multiarch_dir.is_dir():
+            command.append(f"-l{multiarch_dir}")
+    command.extend(["-e", str(binary)])
     output = subprocess.check_output(
-        [dpkg_shlibdeps, "-O", "-e", str(binary)],
+        command,
         cwd=scratch_dir,
+        env=env,
         text=True,
     )
     return parse_dpkg_shlibdeps_output(output)
@@ -1927,7 +1949,7 @@ def create_linux_deb(
     control_dir = deb_root / "DEBIAN"
     control_dir.mkdir(parents=True)
     shlibdeps_dir = deb_root / "shlibdeps"
-    dependencies = linux_deb_dependencies(app_binary, shlibdeps_dir)
+    dependencies = linux_deb_dependencies(app_binary, shlibdeps_dir, target)
     shutil.rmtree(shlibdeps_dir)
     control = f"""Package: {identity.linux_package_name}
 Version: {linux_deb_version(version)}
@@ -2009,19 +2031,19 @@ cp -a \"{payload_path}/.\" %{{buildroot}}/
 """
     spec_path = top_dir / "SPECS" / f"{identity.linux_package_name}.spec"
     spec_path.write_text(spec, encoding="utf-8")
-    run(
-        [
-            rpmbuild,
-            "--define",
-            f"_topdir {top_dir.resolve()}",
-            "--define",
-            "_build_id_links none",
-            "--define",
-            "debug_package %{nil}",
-            "-bb",
-            str(spec_path),
-        ]
-    )
+    rpm_command = [
+        rpmbuild,
+        "--define",
+        f"_topdir {top_dir.resolve()}",
+        "--define",
+        "_build_id_links none",
+        "--define",
+        "debug_package %{nil}",
+    ]
+    if target != host_triple():
+        rpm_command.extend(["--target", linux_rpm_arch(target)])
+    rpm_command.extend(["-bb", str(spec_path)])
+    run(rpm_command)
 
     built = list((top_dir / "RPMS" / linux_rpm_arch(target)).glob("*.rpm"))
     if len(built) != 1:

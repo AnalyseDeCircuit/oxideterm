@@ -522,12 +522,116 @@ jobs:
               });
             }
 
+  # ── Linux LoongArch64 (New World) cross-build in Debian testing (forky) ─
+  package-linux-loong64:
+    name: Package linux-loong64
+    needs: validate-release-request
+    runs-on: ubuntu-latest
+    container:
+      image: debian:testing
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-release-request.outputs.release_commit }}
+
+      - name: Install Linux loong64 cross-compilation dependencies
+        shell: bash
+        run: bash scripts/ci/install-linux-loong64-deps.sh
+
+      - name: Bootstrap rustup
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --default-toolchain none --profile minimal
+            echo "${HOME}/.cargo/bin" >> "${GITHUB_PATH}"
+          fi
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+        with:
+          toolchain: 1.97.0
+          targets: loongarch64-unknown-linux-gnu
+
+      - name: Rust cache
+        id: rust_cache
+        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: native-package-forky-loongarch64-unknown-linux-gnu
+          cache-on-failure: true
+
+      - name: Package native app (loongarch64)
+        env:
+          OXIDETERM_VERSION: ${{ needs.validate-release-request.outputs.raw_version }}
+          CARGO_TARGET_LOONGARCH64_UNKNOWN_LINUX_GNU_LINKER: loongarch64-linux-gnu-gcc
+          CC_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-gcc
+          CXX_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-g++
+          AR_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-ar
+          PKG_CONFIG_ALLOW_CROSS: '1'
+          PKG_CONFIG_LIBDIR: /usr/lib/loongarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+          BINDGEN_EXTRA_CLANG_ARGS_loongarch64_unknown_linux_gnu: >-
+            --target=loongarch64-linux-gnu
+            -I/usr/include/loongarch64-linux-gnu
+            -I/usr/include
+        run: python3 scripts/release/package_native.py loongarch64-unknown-linux-gnu
+
+      - name: Verify native package contents (loongarch64)
+        run: >-
+          python3 scripts/release/verify_native_package.py
+          --target loongarch64-unknown-linux-gnu
+          --version ${{ needs.validate-release-request.outputs.raw_version }}
+          --dist dist
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: OxideTerm-linux-loong64
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+
+      - name: Retire superseded package caches for this target
+        if: success() && github.ref == 'refs/heads/main' && steps.rust_cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CACHE_KEY_FRAGMENT: native-package-forky-loongarch64-unknown-linux-gnu
+        with:
+          script: |
+            const caches = await github.paginate(
+              github.rest.actions.getActionsCacheList,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                per_page: 100,
+              },
+            );
+            const matchingCaches = caches.filter((cache) =>
+              cache.key.includes(process.env.CACHE_KEY_FRAGMENT),
+            );
+            for (const cache of matchingCaches) {
+              core.info(`Deleting superseded cache ${cache.key} (${cache.id}).`);
+              await github.rest.actions.deleteActionsCacheById({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                cache_id: cache.id,
+              });
+            }
+
   release:
     name: Publish release assets
     needs:
       - validate-release-request
       - package
       - package-linux
+      - package-linux-loong64
     runs-on: ubuntu-latest
     if: inputs.upload_release
     permissions:
@@ -810,6 +914,18 @@ jobs:
             await addAsset(
               ['linux-x86_64-rpm'],
               `OxideTerm_${version}_linux_x64.rpm`,
+            );
+            await addAsset(
+              ['linux-loongarch64-portable', 'loongarch64-unknown-linux-gnu-portable'],
+              `OxideTerm_${version}_linux_loong64_portable.tar.gz`,
+            );
+            await addAsset(
+              ['linux-loongarch64-deb', 'loongarch64-unknown-linux-gnu-deb'],
+              `OxideTerm_${version}_linux_loong64.deb`,
+            );
+            await addAsset(
+              ['linux-loongarch64-rpm', 'loongarch64-unknown-linux-gnu-rpm'],
+              `OxideTerm_${version}_linux_loong64.rpm`,
             );
             await addAsset(
               ['windows-aarch64', 'windows-aarch64-nsis', 'aarch64-pc-windows-msvc', 'aarch64-pc-windows-msvc-nsis'],
