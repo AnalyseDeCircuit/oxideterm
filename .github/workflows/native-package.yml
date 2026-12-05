@@ -114,7 +114,7 @@ jobs:
           echo "release_tag=${release_tag}" >> "${GITHUB_OUTPUT}"
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
-  # ── Six-platform matrix (macOS / Linux / Windows, arm64 + x64) ─────────
+  # ── macOS / Windows package matrix (arm64 + x64) ────────────────────────
   package:
     name: Package ${{ matrix.label }}
     needs: validate-release-request
@@ -136,14 +136,6 @@ jobs:
             os: macos-15
             target: x86_64-apple-darwin
             xcode: '26.3'
-          - label: linux-x64
-            os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-          - label: linux-arm64
-            # Keep the Linux release baseline at glibc 2.35 for distributions
-            # such as Kylin V11, matching the existing x64 package baseline.
-            os: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
           - label: windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -194,36 +186,7 @@ jobs:
           # retry resumes incrementally instead of rebuilding from scratch.
           cache-on-failure: true
 
-      - name: Install Linux system dependencies
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/install-linux-deps
-        with:
-          extra_packages: 'curl file patchelf desktop-file-utils dpkg-dev rpm freerdp2-dev'
-
-      - name: Install Linux AppImage tooling
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          case "${{ matrix.target }}" in
-            x86_64-unknown-linux-gnu)
-              appimage_arch="x86_64"
-              appimage_sha256="b90f4a8b18967545fda78a445b27680a1642f1ef9488ced28b65398f2be7add2"
-              ;;
-            aarch64-unknown-linux-gnu)
-              appimage_arch="aarch64"
-              appimage_sha256="a48972e5ae91c944c5a7c80214e7e0a42dd6aa3ae979d8756203512a74ff574d"
-              ;;
-            *) echo "Unsupported AppImage target: ${{ matrix.target }}" >&2; exit 1 ;;
-          esac
-          curl -L --retry 3 \
-            -o appimagetool \
-            "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-${appimage_arch}.AppImage"
-          echo "${appimage_sha256}  appimagetool" | sha256sum --check --strict
-          chmod +x appimagetool
-          sudo mv appimagetool /usr/local/bin/appimagetool
-
-      - name: Install Windows system dependencies
+      - name: Import Windows signing certificate
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -366,7 +329,6 @@ jobs:
       - name: Package native app
         env:
           OXIDETERM_VERSION: ${{ needs.validate-release-request.outputs.raw_version }}
-          APPIMAGE_EXTRACT_AND_RUN: ${{ runner.os == 'Linux' && '1' || '' }}
         run: python scripts/release/package_native.py ${{ matrix.target }}
 
       - name: Remove temporary signing material
@@ -396,9 +358,6 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/*.exe
-            dist/*.AppImage
-            dist/*.deb
-            dist/*.rpm
           if-no-files-found: error
 
       - name: Retire superseded package caches for this target
@@ -432,11 +391,143 @@ jobs:
               });
             }
 
+  # ── Linux package matrix in Debian 11 (glibc 2.31 / GStreamer 1.18) ─────
+  package-linux:
+    name: Package ${{ matrix.label }}
+    needs: validate-release-request
+    runs-on: ${{ matrix.os }}
+    container:
+      image: python:3.12-bullseye
+    permissions:
+      actions: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - label: linux-arm64
+            # Build inside Debian 11 so both x64 and arm64 packages stay within
+            # glibc 2.31 for Kylin V10 SP1/V11, UOS, openEuler, and Debian 11+.
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-release-request.outputs.release_commit }}
+
+      - name: Bootstrap rustup
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --default-toolchain none --profile minimal
+            echo "${HOME}/.cargo/bin" >> "${GITHUB_PATH}"
+          fi
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+        with:
+          toolchain: 1.97.0
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        id: rust_cache
+        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: native-package-bullseye-${{ matrix.target }}
+          cache-on-failure: true
+
+      - name: Install Linux system dependencies
+        uses: ./.github/actions/install-linux-deps
+        with:
+          extra_packages: 'curl file patchelf desktop-file-utils dpkg-dev rpm freerdp2-dev'
+
+      - name: Install Linux AppImage tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.target }}" in
+            x86_64-unknown-linux-gnu)
+              appimage_arch="x86_64"
+              appimage_sha256="b90f4a8b18967545fda78a445b27680a1642f1ef9488ced28b65398f2be7add2"
+              ;;
+            aarch64-unknown-linux-gnu)
+              appimage_arch="aarch64"
+              appimage_sha256="a48972e5ae91c944c5a7c80214e7e0a42dd6aa3ae979d8756203512a74ff574d"
+              ;;
+            *) echo "Unsupported AppImage target: ${{ matrix.target }}" >&2; exit 1 ;;
+          esac
+          curl -L --retry 3 \
+            -o appimagetool \
+            "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-${appimage_arch}.AppImage"
+          echo "${appimage_sha256}  appimagetool" | sha256sum --check --strict
+          chmod +x appimagetool
+          mv appimagetool /usr/local/bin/appimagetool
+
+      - name: Package native app
+        env:
+          OXIDETERM_VERSION: ${{ needs.validate-release-request.outputs.raw_version }}
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: python scripts/release/package_native.py ${{ matrix.target }}
+
+      - name: Verify native package contents
+        run: >-
+          python scripts/release/verify_native_package.py
+          --target ${{ matrix.target }}
+          --version ${{ needs.validate-release-request.outputs.raw_version }}
+          --dist dist
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: OxideTerm-${{ matrix.label }}
+          path: |
+            dist/*.tar.gz
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+
+      - name: Retire superseded package caches for this target
+        if: success() && github.ref == 'refs/heads/main' && steps.rust_cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CACHE_KEY_FRAGMENT: native-package-bullseye-${{ matrix.target }}
+        with:
+          script: |
+            const caches = await github.paginate(
+              github.rest.actions.getActionsCacheList,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                per_page: 100,
+              },
+            );
+            const matchingCaches = caches.filter((cache) =>
+              cache.key.includes(process.env.CACHE_KEY_FRAGMENT),
+            );
+            for (const cache of matchingCaches) {
+              core.info(`Deleting superseded cache ${cache.key} (${cache.id}).`);
+              await github.rest.actions.deleteActionsCacheById({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                cache_id: cache.id,
+              });
+            }
+
   release:
     name: Publish release assets
     needs:
       - validate-release-request
       - package
+      - package-linux
     runs-on: ubuntu-latest
     if: inputs.upload_release
     permissions:

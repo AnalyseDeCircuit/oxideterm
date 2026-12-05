@@ -325,6 +325,7 @@ mod tests {
                 ).as_bytes()).await.unwrap();
             }
         });
+        oxideterm_network_proxy::ensure_rustls_crypto_provider();
         let client = reqwest::Client::builder()
             .no_proxy()
             .timeout(std::time::Duration::from_secs(5))

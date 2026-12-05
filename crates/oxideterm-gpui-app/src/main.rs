@@ -31,6 +31,7 @@ use oxideterm_gpui_shell::shortcuts::*;
 
 fn main() {
     oxideterm_environment::init_app_version(env!("CARGO_PKG_VERSION"));
+    oxideterm_network_proxy::ensure_rustls_crypto_provider();
 
     let native_launch_args = native_launch_args().unwrap_or_else(|error| {
         eprintln!("failed to read native connection launch argument: {error}");

@@ -10,6 +10,11 @@ set -euo pipefail
 
 echo "::group::Install Linux system dependencies"
 
+SUDO=()
+if [[ "$(id -u)" -ne 0 ]]; then
+  SUDO=(sudo)
+fi
+
 # GitHub ARM runners can advertise unreachable IPv6 mirrors. Prefer IPv4 and
 # let apt retry transient mirror failures before failing the job.
 readonly APT_RETRY_COUNT=3
@@ -28,24 +33,25 @@ APT_SOURCE_FILES=(
 )
 for apt_source_file in "${APT_SOURCE_FILES[@]}"; do
   if [[ -f "${apt_source_file}" ]]; then
-    sudo sed -i \
+    "${SUDO[@]}" sed -i \
       "s|${UBUNTU_PORTS_HTTP_URI}|${UBUNTU_PORTS_HTTPS_URI}|g" \
       "${apt_source_file}"
   fi
 done
 
 # Do not continue with stale package indexes when any configured source fails.
-sudo apt-get "${APT_GET_OPTIONS[@]}" -o APT::Update::Error-Mode=any update
+"${SUDO[@]}" apt-get "${APT_GET_OPTIONS[@]}" -o APT::Update::Error-Mode=any update
 
 # GitHub-hosted Ubuntu images may preinstall LLVM libunwind-*-dev packages
 # that conflict with libunwind-dev (required by GStreamer dev packages).
 # Remove ALL LLVM variants with a wildcard before letting apt solve.
 echo "Removing preinstalled LLVM libunwind-*-dev packages…"
-sudo apt-get remove -y 'libunwind-[0-9]*-dev' 2>/dev/null || true
+"${SUDO[@]}" apt-get remove -y 'libunwind-[0-9]*-dev' 2>/dev/null || true
 
 # Base set: GPUI + native Rust crate build requirements on Linux.
 PACKAGES=(
   build-essential
+  cmake
   libasound2-dev
   libclang-dev
   libdbus-1-dev
@@ -86,6 +92,6 @@ if [[ -n "${EXTRA_PACKAGES:-}" ]]; then
 fi
 
 echo "Installing packages: ${PACKAGES[*]}"
-sudo apt-get "${APT_GET_OPTIONS[@]}" install -y "${PACKAGES[@]}"
+"${SUDO[@]}" apt-get "${APT_GET_OPTIONS[@]}" install -y "${PACKAGES[@]}"
 
 echo "::endgroup::"

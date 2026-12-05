@@ -28,6 +28,7 @@ oxideterm-settings = { path = "../oxideterm-settings" }
 oxideterm-ssh = { path = "../oxideterm-ssh" }
 oxideterm-ssh-launch = { path = "../oxideterm-ssh-launch" }
 reqwest.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true }

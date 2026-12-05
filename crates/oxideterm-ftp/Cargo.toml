@@ -10,12 +10,12 @@ workspace = true
 oxideterm-audit = { path = "../oxideterm-audit" }
 oxideterm-atomic-file = { path = "../oxideterm-atomic-file" }
 oxideterm-network-proxy = { path = "../oxideterm-network-proxy" }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls.workspace = true
 rustls-native-certs = "0.8"
-suppaftp = { version = "12", default-features = false, features = ["tokio", "tokio-rustls-ring", "no-log"] }
+suppaftp = { version = "12", default-features = false, features = ["tokio", "tokio-rustls-aws-lc-rs", "no-log"] }
 thiserror.workspace = true
 tokio.workspace = true
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
 tokio-util.workspace = true
 tracing.workspace = true
 uuid.workspace = true
@@ -23,4 +23,4 @@ zeroize.workspace = true
 tempfile = "3"
 
 [dev-dependencies]
-rcgen = "0.14"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }

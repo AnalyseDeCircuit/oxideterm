@@ -18,6 +18,8 @@ pub mod tcp;
 #[cfg(feature = "app")]
 pub use credentials::ApplicationProxyCredentialProvider;
 #[cfg(feature = "app")]
+pub use http::ensure_rustls_crypto_provider;
+#[cfg(feature = "app")]
 pub use policy::{
     ApplicationProxyAuth, ApplicationProxyError, ApplicationProxyPolicy, ApplicationProxyProtocol,
     CustomApplicationProxy,

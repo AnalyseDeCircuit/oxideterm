@@ -528,6 +528,7 @@ mod tests {
                 socket.write_all(format!("HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
             }
         });
+        oxideterm_network_proxy::ensure_rustls_crypto_provider();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         assert_eq!(
             read_response(client.get(&url)).await.unwrap(),

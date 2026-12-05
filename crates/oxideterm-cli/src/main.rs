@@ -44,6 +44,7 @@ use crate::{
 
 fn main() {
     oxideterm_environment::init_app_version(env!("CARGO_PKG_VERSION"));
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let mut cli = Cli::parse();
     cli.normalize_output_format();

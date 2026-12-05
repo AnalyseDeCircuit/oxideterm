@@ -67,12 +67,15 @@ LINUX_PACKAGE_KIND_FILENAME = "PACKAGE_KIND"
 THIRD_PARTY_LICENSE_DIR = ROOT_DIR / "licenses" / "third-party"
 LINUX_DEB_GRAPHICS_RECOMMENDS = ("libegl1", "libvulkan1")
 LINUX_RPM_GRAPHICS_RECOMMENDS = ("libglvnd-egl", "vulkan-loader")
-LINUX_DEB_MEDIA_DEPENDENCIES = (
+# Optional GStreamer plugin packages stay in Recommends so offline or domestic
+# Linux distributions without full multimedia repositories (such as openEuler,
+# Kylin, and UOS) can still install OxideTerm cleanly.
+LINUX_DEB_MEDIA_RECOMMENDS = (
     "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good",
     "gstreamer1.0-plugins-bad", "gstreamer1.0-libav",
     "gstreamer1.0-x", "gstreamer1.0-pulseaudio",
 )
-LINUX_RPM_MEDIA_DEPENDENCIES = (
+LINUX_RPM_MEDIA_RECOMMENDS = (
     "gstreamer1-plugins-base", "gstreamer1-plugins-good",
     "gstreamer1-plugins-bad-free", "gstreamer1-plugin-openh264", "openh264",
 )
@@ -369,6 +372,8 @@ def target_label(triple: str) -> str:
         "aarch64-pc-windows-msvc": "windows_arm64",
         "x86_64-unknown-linux-gnu": "linux_x64",
         "aarch64-unknown-linux-gnu": "linux_arm64",
+        "loongarch64-unknown-linux-gnu": "linux_loong64",
+        "riscv64gc-unknown-linux-gnu": "linux_riscv64",
     }
     return labels.get(triple, triple.replace("-", "_"))
 
@@ -1524,6 +1529,8 @@ def linux_deb_arch(target: str) -> str:
     mapping = {
         "x86_64-unknown-linux-gnu": "amd64",
         "aarch64-unknown-linux-gnu": "arm64",
+        "loongarch64-unknown-linux-gnu": "loong64",
+        "riscv64gc-unknown-linux-gnu": "riscv64",
     }
     if target not in mapping:
         raise RuntimeError(f"unsupported Linux deb target: {target}")
@@ -1535,6 +1542,8 @@ def linux_rpm_arch(target: str) -> str:
     mapping = {
         "x86_64-unknown-linux-gnu": "x86_64",
         "aarch64-unknown-linux-gnu": "aarch64",
+        "loongarch64-unknown-linux-gnu": "loongarch64",
+        "riscv64gc-unknown-linux-gnu": "riscv64",
     }
     if target not in mapping:
         raise RuntimeError(f"unsupported Linux rpm target: {target}")
@@ -1580,16 +1589,16 @@ def linux_deb_dependencies(binary: Path, scratch_dir: Path) -> str:
     return parse_dpkg_shlibdeps_output(output)
 
 
-def linux_deb_graphics_recommends() -> str:
-    """Declare loaders that WGPU probes with dlopen instead of ELF linkage."""
-    return ", ".join(LINUX_DEB_GRAPHICS_RECOMMENDS)
+def linux_deb_recommends() -> str:
+    """Declare optional graphics loaders and media plugins for Debian packages."""
+    return ", ".join((*LINUX_DEB_GRAPHICS_RECOMMENDS, *LINUX_DEB_MEDIA_RECOMMENDS))
 
 
-def linux_rpm_graphics_recommends() -> str:
-    """Declare Fedora loader packages omitted by automatic RPM dependency scans."""
+def linux_rpm_recommends() -> str:
+    """Declare optional graphics loaders and media plugins for RPM packages."""
     return "\n".join(
         f"Recommends: {package_name}"
-        for package_name in LINUX_RPM_GRAPHICS_RECOMMENDS
+        for package_name in (*LINUX_RPM_GRAPHICS_RECOMMENDS, *LINUX_RPM_MEDIA_RECOMMENDS)
     )
 
 
@@ -1620,6 +1629,10 @@ def linux_appimage_arch(target: str) -> str:
     if target not in mapping:
         raise RuntimeError(f"unsupported Linux AppImage target: {target}")
     return mapping[target]
+
+
+def linux_supports_appimage(target: str) -> bool:
+    return target in {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"}
 
 
 def write_linux_desktop_file(path: Path, identity: ReleaseIdentity, exec_value: str) -> None:
@@ -1908,7 +1921,6 @@ def create_linux_deb(
     control_dir.mkdir(parents=True)
     shlibdeps_dir = deb_root / "shlibdeps"
     dependencies = linux_deb_dependencies(app_binary, shlibdeps_dir)
-    dependencies = ", ".join([dependencies, *LINUX_DEB_MEDIA_DEPENDENCIES])
     shutil.rmtree(shlibdeps_dir)
     control = f"""Package: {identity.linux_package_name}
 Version: {linux_deb_version(version)}
@@ -1917,7 +1929,7 @@ Priority: optional
 Architecture: {linux_deb_arch(target)}
 Maintainer: AnalyseDeCircuit <noreply@oxideterm.app>
 Depends: {dependencies}
-Recommends: {linux_deb_graphics_recommends()}
+Recommends: {linux_deb_recommends()}
 Description: OxideTerm native SSH workspace
  Local-first SSH workspace with terminal, SFTP, port forwarding, and AI context.
 """
@@ -1972,8 +1984,7 @@ Summary: OxideTerm SSH workspace
 License: GPL-3.0-only
 URL: https://oxideterm.app
 BuildArch: {linux_rpm_arch(target)}
-Requires: {', '.join(LINUX_RPM_MEDIA_DEPENDENCIES)}
-{linux_rpm_graphics_recommends()}
+{linux_rpm_recommends()}
 
 %description
 Local-first SSH workspace with terminal, SFTP, port forwarding, and AI context.
@@ -2042,7 +2053,8 @@ def main() -> None:
     else:
         create_portable_package(app_binary, update_helper, target, version, label)
     if "linux" in target:
-        create_linux_appimage(app_binary, target, version, label, identity)
+        if linux_supports_appimage(target):
+            create_linux_appimage(app_binary, target, version, label, identity)
         create_linux_deb(app_binary, target, version, label, identity)
         create_linux_rpm(app_binary, target, version, label, identity)
 

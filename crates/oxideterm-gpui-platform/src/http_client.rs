@@ -16,6 +16,7 @@ pub struct AssetHttpClient {
 
 impl AssetHttpClient {
     pub fn new(runtime: Arc<tokio::runtime::Runtime>) -> anyhow::Result<Self> {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = |redirect| {
             reqwest::Client::builder()
                 .redirect(redirect)
@@ -182,6 +183,7 @@ mod tests {
             }
         });
         let runtime = Arc::new(tokio::runtime::Runtime::new().unwrap());
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         // Ambient proxies can rewrite headers and retain origin sockets after client cancellation.
         let direct_client = |policy| {
             reqwest::Client::builder()

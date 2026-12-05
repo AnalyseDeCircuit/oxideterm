@@ -807,22 +807,41 @@ class LinuxPackagingTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     verify_background_package.verify_frames(output(broken))
 
-    def test_dynamic_graphics_loaders_are_declared_as_recommendations(self) -> None:
-        # Vulkan and EGL are loaded with dlopen, so ELF dependency discovery
-        # cannot add these runtime packages automatically.
-        self.assertEqual(
-            package_native.linux_deb_graphics_recommends(),
-            "libegl1, libvulkan1",
-        )
-        self.assertEqual(
-            package_native.linux_rpm_graphics_recommends(),
-            "Recommends: libglvnd-egl\nRecommends: vulkan-loader",
-        )
+    def test_optional_graphics_and_media_packages_are_declared_as_recommendations(self) -> None:
+        # Vulkan/EGL loaders and optional GStreamer plugins must not block
+        # installation on offline or domestic Linux distributions.
+        deb_recommends = package_native.linux_deb_recommends()
+        for pkg in (
+            *package_native.LINUX_DEB_GRAPHICS_RECOMMENDS,
+            *package_native.LINUX_DEB_MEDIA_RECOMMENDS,
+        ):
+            self.assertIn(pkg, deb_recommends)
+        rpm_recommends = package_native.linux_rpm_recommends()
+        for pkg in (
+            *package_native.LINUX_RPM_GRAPHICS_RECOMMENDS,
+            *package_native.LINUX_RPM_MEDIA_RECOMMENDS,
+        ):
+            self.assertIn(f"Recommends: {pkg}", rpm_recommends)
 
     def test_rpm_arch_and_prerelease_version_are_normalized(self) -> None:
         self.assertEqual(
             package_native.linux_rpm_arch("aarch64-unknown-linux-gnu"),
             "aarch64",
+        )
+        self.assertEqual(
+            package_native.linux_rpm_arch("loongarch64-unknown-linux-gnu"),
+            "loongarch64",
+        )
+        self.assertEqual(
+            package_native.linux_deb_arch("loongarch64-unknown-linux-gnu"),
+            "loong64",
+        )
+        self.assertEqual(
+            package_native.target_label("loongarch64-unknown-linux-gnu"),
+            "linux_loong64",
+        )
+        self.assertFalse(
+            package_native.linux_supports_appimage("loongarch64-unknown-linux-gnu")
         )
         self.assertEqual(
             package_native.linux_rpm_version_release("2.0.0-gpui-preview.16"),
@@ -934,13 +953,16 @@ class LinuxPackagingTests(unittest.TestCase):
                 ["rpm", "-qp", "--recommends", str(artifact)],
                 text=True,
             )
-            for package_name in package_native.LINUX_RPM_GRAPHICS_RECOMMENDS:
+            for package_name in (
+                *package_native.LINUX_RPM_GRAPHICS_RECOMMENDS,
+                *package_native.LINUX_RPM_MEDIA_RECOMMENDS,
+            ):
                 self.assertIn(package_name, recommendations)
             dependencies = subprocess.check_output(
                 ["rpm", "-qp", "--requires", str(artifact)], text=True,
             ).splitlines()
-            self.assertIn("gstreamer1-plugin-openh264", dependencies)
-            self.assertIn("openh264", dependencies)
+            self.assertNotIn("gstreamer1-plugin-openh264", dependencies)
+            self.assertNotIn("openh264", dependencies)
 
     def test_dpkg_shlibdeps_output_requires_dependency_expression(self) -> None:
         dependencies = package_native.parse_dpkg_shlibdeps_output(

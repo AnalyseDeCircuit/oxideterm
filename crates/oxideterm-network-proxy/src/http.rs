@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::net::IpAddr;
+use std::sync::Once;
 
 use reqwest::{ClientBuilder, NoProxy, Proxy};
 
@@ -10,10 +11,22 @@ use crate::{
     CustomApplicationProxy,
 };
 
+/// Installs `aws-lc-rs` as the process-wide `rustls` crypto provider once.
+///
+/// `reqwest` uses `rustls-tls-native-roots-no-provider` so the workspace avoids
+/// pulling in `ring` (which does not support targets such as `loongarch64`).
+pub fn ensure_rustls_crypto_provider() {
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    });
+}
+
 pub(crate) fn configure_http_client_builder(
     mut builder: ClientBuilder,
     policy: &ApplicationProxyPolicy,
 ) -> Result<ClientBuilder, ApplicationProxyError> {
+    ensure_rustls_crypto_provider();
     match policy {
         ApplicationProxyPolicy::Direct => Ok(builder.no_proxy()),
         ApplicationProxyPolicy::System => Ok(builder),

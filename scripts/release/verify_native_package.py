@@ -40,7 +40,22 @@ REQUIRED_DOCUMENTS = {
 }
 LINUX_DEB_GRAPHICS_RECOMMENDS = {"libegl1", "libvulkan1"}
 LINUX_RPM_GRAPHICS_RECOMMENDS = {"libglvnd-egl", "vulkan-loader"}
-LINUX_GLIBC_MAX_VERSION = (2, 35)
+LINUX_DEB_MEDIA_RECOMMENDS = {
+    "gstreamer1.0-plugins-base",
+    "gstreamer1.0-plugins-good",
+    "gstreamer1.0-plugins-bad",
+    "gstreamer1.0-libav",
+    "gstreamer1.0-x",
+    "gstreamer1.0-pulseaudio",
+}
+LINUX_RPM_MEDIA_RECOMMENDS = {
+    "gstreamer1-plugins-base",
+    "gstreamer1-plugins-good",
+    "gstreamer1-plugins-bad-free",
+    "gstreamer1-plugin-openh264",
+    "openh264",
+}
+LINUX_GLIBC_MAX_VERSION = (2, 31)
 MACOS_MIN_SDK_VERSION = (26, 0, 0)
 MACOS_MAX_DEPLOYMENT_TARGET = (13, 0, 0)
 PACKAGE_VERSION_FILENAME = "VERSION"
@@ -65,6 +80,8 @@ def target_label(target: str) -> str:
         "aarch64-pc-windows-msvc": "windows_arm64",
         "x86_64-unknown-linux-gnu": "linux_x64",
         "aarch64-unknown-linux-gnu": "linux_arm64",
+        "loongarch64-unknown-linux-gnu": "linux_loong64",
+        "riscv64gc-unknown-linux-gnu": "linux_riscv64",
     }
     if target not in labels:
         raise ValueError(f"unsupported release target: {target}")
@@ -92,11 +109,12 @@ def expected_artifact_names(target: str, version: str) -> set[str]:
     if "linux" in target:
         names.update(
             {
-                f"OxideTerm_{version}_{label}.AppImage",
                 f"OxideTerm_{version}_{label}.deb",
                 f"OxideTerm_{version}_{label}.rpm",
             }
         )
+        if target in {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"}:
+            names.add(f"OxideTerm_{version}_{label}.AppImage")
     return names
 
 
@@ -257,7 +275,16 @@ def verify_binary_architecture(path: Path, target: str) -> None:
     if not file_tool:
         raise RuntimeError("file is required for release architecture verification")
     description = run_checked([file_tool, str(path)]).lower()
-    expected = ("x86-64", "x86_64") if target.startswith("x86_64") else ("arm64", "aarch64")
+    if target.startswith("x86_64"):
+        expected = ("x86-64", "x86_64")
+    elif target.startswith("aarch64"):
+        expected = ("arm64", "aarch64")
+    elif target.startswith("loongarch64"):
+        expected = ("loongarch",)
+    elif target.startswith("riscv64"):
+        expected = ("risc-v", "riscv")
+    else:
+        raise RuntimeError(f"unsupported architecture verification target: {target}")
     if not any(marker in description for marker in expected):
         raise RuntimeError(f"{path.name} does not match {target}: {description.strip()}")
 
@@ -367,10 +394,15 @@ def verify_deb(path: Path, expected_version: str) -> None:
     info = run_checked([dpkg_deb, "--field", str(path), "Depends"])
     if not info.strip():
         raise RuntimeError(f"{path.name} has an empty Depends field")
+    for forbidden in sorted(LINUX_DEB_MEDIA_RECOMMENDS):
+        if forbidden in re.findall(r"[A-Za-z0-9][A-Za-z0-9+.-]*", info):
+            raise RuntimeError(
+                f"{path.name} Depends field must not hard-require optional media plugin {forbidden}"
+            )
     recommendations = run_checked([dpkg_deb, "--field", str(path), "Recommends"])
     require_metadata_values(
         recommendations,
-        LINUX_DEB_GRAPHICS_RECOMMENDS,
+        LINUX_DEB_GRAPHICS_RECOMMENDS | LINUX_DEB_MEDIA_RECOMMENDS,
         path,
         "Recommends field",
     )
@@ -391,12 +423,18 @@ def verify_rpm(path: Path, target: str, expected_version: str) -> None:
         if name not in listing:
             raise RuntimeError(f"{path.name} does not contain {name}")
     requirements = run_checked([rpm, "-qpR", str(path)])
-    if not any(".so" in requirement for requirement in requirements.splitlines()):
+    requirement_lines = requirements.splitlines()
+    if not any(".so" in requirement for requirement in requirement_lines):
         raise RuntimeError(f"{path.name} has no shared-library runtime requirements")
+    for forbidden in sorted(LINUX_RPM_MEDIA_RECOMMENDS):
+        if forbidden in requirement_lines:
+            raise RuntimeError(
+                f"{path.name} Requires must not hard-require optional media package {forbidden}"
+            )
     recommendations = run_checked([rpm, "-qp", "--recommends", str(path)])
     require_metadata_values(
         recommendations,
-        LINUX_RPM_GRAPHICS_RECOMMENDS,
+        LINUX_RPM_GRAPHICS_RECOMMENDS | LINUX_RPM_MEDIA_RECOMMENDS,
         path,
         "recommended packages",
     )
@@ -411,7 +449,13 @@ def verify_rpm(path: Path, target: str, expected_version: str) -> None:
         raise RuntimeError(
             f"{path.name} contains RPM version {actual_version!r}, expected {expected_rpm_version!r}"
         )
-    expected_arch = "x86_64" if target.startswith("x86_64") else "aarch64"
+    rpm_arch_map = {
+        "x86_64-unknown-linux-gnu": "x86_64",
+        "aarch64-unknown-linux-gnu": "aarch64",
+        "loongarch64-unknown-linux-gnu": "loongarch64",
+        "riscv64gc-unknown-linux-gnu": "riscv64",
+    }
+    expected_arch = rpm_arch_map[target]
     actual_arch = run_checked([rpm, "-qp", "--qf", "%{ARCH}", str(path)]).strip()
     if actual_arch != expected_arch:
         raise RuntimeError(f"{path.name} contains RPM arch {actual_arch!r}, expected {expected_arch!r}")

@@ -8,6 +8,7 @@ use serde_json::json;
 
 #[tokio::test]
 async fn server_requires_authorization_and_lists_tools() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (server, _calls) =
         start_acp_host_tools_server(&tokio::runtime::Handle::current(), vec![test_definition()])
             .expect("host tools server");
@@ -49,6 +50,7 @@ async fn server_requires_authorization_and_lists_tools() {
 
 #[tokio::test]
 async fn tool_calls_are_forwarded_and_completed() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (server, mut calls) = start_acp_host_tools_server(
         &tokio::runtime::Handle::current(),
         vec![aliased_definition()],

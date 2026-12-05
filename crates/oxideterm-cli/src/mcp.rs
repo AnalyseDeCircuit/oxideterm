@@ -87,6 +87,7 @@ async fn run_bridge(args: McpBridgeArgs) -> CliResult<()> {
         )
     })?;
     authorization.set_sensitive(true);
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = reqwest::Client::builder()
         // The bridge is intentionally loopback-only and must never inherit a proxy.
         .no_proxy()

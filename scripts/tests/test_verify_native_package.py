@@ -289,13 +289,25 @@ class LinuxCompatibilityTests(unittest.TestCase):
             patch.object(
                 verify_native_package,
                 "run_checked",
-                return_value="Name: GLIBC_2.39",
+                return_value="Name: GLIBC_2.35",
             ),
-            self.assertRaisesRegex(RuntimeError, "exceeding the supported 2.35"),
+            self.assertRaisesRegex(RuntimeError, "exceeding the supported 2.31"),
         ):
             verify_native_package.verify_linux_glibc_compatibility(
                 Path("oxideterm-native")
             )
+
+    def test_loongarch64_artifact_set_omits_appimage(self) -> None:
+        self.assertEqual(
+            verify_native_package.expected_artifact_names(
+                "loongarch64-unknown-linux-gnu", "2.5.1"
+            ),
+            {
+                "OxideTerm_2.5.1_linux_loong64_portable.tar.gz",
+                "OxideTerm_2.5.1_linux_loong64.deb",
+                "OxideTerm_2.5.1_linux_loong64.rpm",
+            },
+        )
 
 if __name__ == "__main__":
     unittest.main()

@@ -200,7 +200,7 @@ http-body-util = "0.1"
 hyper = { version = "1.9", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["server", "tokio"] }
 icy_sixel = "0.5.0"
-gstreamer-video = { version = "0.24.5", features = ["v1_20"] }
+gstreamer-video = { version = "0.24.5", features = ["v1_18"] }
 image = "0.25.10"
 inventory = "0.3.19"
 itertools = "0.14.0"
@@ -240,7 +240,8 @@ rand = "0.8"
 rand10 = { package = "rand", version = "0.10" }
 # `system-proxy` lets the updater's explicit System proxy mode read OS proxy
 # settings instead of only inheriting environment variables.
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "socks", "stream", "system-proxy"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots-no-provider", "socks", "stream", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rmcp = { version = "3.1.2", default-features = false, features = ["server", "transport-streamable-http-server"] }
 rmp-serde = "1"
 russh = { version = "=0.65.4", features = ["des"] }
@@ -477,7 +478,6 @@ sha1 = { opt-level = 3 }
 sha2 = { opt-level = 3 }
 aws-lc-rs = { opt-level = 3 }
 aws-lc-sys = { opt-level = 3 }
-ring = { opt-level = 3 }
 curve25519-dalek = { opt-level = 3 }
 ed25519-dalek = { opt-level = 3 }
 argon2 = { opt-level = 3 }
