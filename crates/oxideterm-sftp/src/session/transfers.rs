@@ -127,19 +127,21 @@ impl SftpSession {
         );
         let result = {
             use tracing::Instrument as _;
-            async {
-                tracing::debug!(remote_path, "starting SFTP file download");
-                let info = self.stat(remote_path).await?;
-                self.download_file_inner(
-                    info,
-                    local_path,
-                    transfer_id,
-                    &progress_tx,
-                    &transfer_manager,
-                )
-                .await
-            }
-            .instrument(span.clone())
+            Box::pin(
+                async {
+                    tracing::debug!(remote_path, "starting SFTP file download");
+                    let info = self.stat(remote_path).await?;
+                    self.download_file_inner(
+                        info,
+                        local_path,
+                        transfer_id,
+                        &progress_tx,
+                        &transfer_manager,
+                    )
+                    .await
+                }
+                .instrument(span.clone()),
+            )
             .await
         };
         {
@@ -367,30 +369,32 @@ impl SftpSession {
         );
         let result = {
             use tracing::Instrument as _;
-            async {
-                tracing::debug!(remote_path, "starting SFTP file upload");
-                let _control = transfer_manager
-                    .as_ref()
-                    .map(|manager| manager.register(transfer_id));
-                let _guard = SftpTransferGuard::new(transfer_manager.as_ref(), transfer_id);
-                let metadata = tokio::fs::metadata(local_path)
-                    .await
-                    .map_err(SftpError::IoError)?;
-                let canonical_remote = self.resolve_new_file_path(remote_path).await?;
-                self.upload_file_inner(
-                    &UploadFileJob {
-                        local_path: local_path.to_string(),
-                        remote_path: canonical_remote,
-                        total_bytes: metadata.len(),
-                    },
-                    transfer_id,
-                    &progress_tx,
-                    &transfer_manager,
-                )
-                .await?;
-                Ok(metadata.len())
-            }
-            .instrument(span.clone())
+            Box::pin(
+                async {
+                    tracing::debug!(remote_path, "starting SFTP file upload");
+                    let _control = transfer_manager
+                        .as_ref()
+                        .map(|manager| manager.register(transfer_id));
+                    let _guard = SftpTransferGuard::new(transfer_manager.as_ref(), transfer_id);
+                    let metadata = tokio::fs::metadata(local_path)
+                        .await
+                        .map_err(SftpError::IoError)?;
+                    let canonical_remote = self.resolve_new_file_path(remote_path).await?;
+                    self.upload_file_inner(
+                        &UploadFileJob {
+                            local_path: local_path.to_string(),
+                            remote_path: canonical_remote,
+                            total_bytes: metadata.len(),
+                        },
+                        transfer_id,
+                        &progress_tx,
+                        &transfer_manager,
+                    )
+                    .await?;
+                    Ok(metadata.len())
+                }
+                .instrument(span.clone()),
+            )
             .await
         };
         {

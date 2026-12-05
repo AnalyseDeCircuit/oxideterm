@@ -225,36 +225,37 @@ impl ForwardingManager {
         );
         let audit_result = {
             use tracing::Instrument as _;
-            async {
-                rule.normalize_hosts_for_runtime();
-                if self.has_rule(&rule.id) {
-                    return Err(ForwardingError::AlreadyExists(rule.id));
-                }
+            Box::pin(
+                async {
+                    rule.normalize_hosts_for_runtime();
+                    if self.has_rule(&rule.id) {
+                        return Err(ForwardingError::AlreadyExists(rule.id));
+                    }
 
-                let connection = self.current_ssh_connection();
-                // A listener owns its transport through startup, rollback and stop.
-                // The cached manager and its stopped rules do not pin the physical connection.
-                let lease = self
-                    .ssh_registry
-                    .as_ref()
-                    .map(|registry| {
-                        registry
-                            .lease_consumer(
-                                connection.connection_id(),
-                                ConnectionConsumer::PortForward(format!(
-                                    "{}:{}",
-                                    self.session_id, rule.id
-                                )),
-                            )
-                            .ok_or_else(|| {
-                                ForwardingError::ConnectionFailed(
-                                    "Forwarding connection or rule is no longer available".into(),
+                    let connection = self.current_ssh_connection();
+                    // A listener owns its transport through startup, rollback and stop.
+                    // The cached manager and its stopped rules do not pin the physical connection.
+                    let lease = self
+                        .ssh_registry
+                        .as_ref()
+                        .map(|registry| {
+                            registry
+                                .lease_consumer(
+                                    connection.connection_id(),
+                                    ConnectionConsumer::PortForward(format!(
+                                        "{}:{}",
+                                        self.session_id, rule.id
+                                    )),
                                 )
-                            })
-                    })
-                    .transpose()?;
-                let result =
-                    match rule.forward_type {
+                                .ok_or_else(|| {
+                                    ForwardingError::ConnectionFailed(
+                                        "Forwarding connection or rule is no longer available"
+                                            .into(),
+                                    )
+                                })
+                        })
+                        .transpose()?;
+                    let result = match rule.forward_type {
                         ForwardType::Local => LocalForward::start(rule, connection, lease)
                             .await
                             .map(|forward| {
@@ -279,32 +280,37 @@ impl ForwardingManager {
                             }),
                     };
 
-                match &result {
-                    Ok(active_rule) => {
-                        tracing::info!(
-                            session_id = %self.session_id,
-                            rule_id = %active_rule.id,
-                            forward_type = ?active_rule.forward_type,
-                            bind_port = active_rule.bind_port,
-                            target_port = active_rule.target_port,
-                            automatic,
-                            "Started port forward"
-                        );
-                        self.emit_status_changed(&active_rule.id, active_rule.status.clone(), None);
+                    match &result {
+                        Ok(active_rule) => {
+                            tracing::info!(
+                                session_id = %self.session_id,
+                                rule_id = %active_rule.id,
+                                forward_type = ?active_rule.forward_type,
+                                bind_port = active_rule.bind_port,
+                                target_port = active_rule.target_port,
+                                automatic,
+                                "Started port forward"
+                            );
+                            self.emit_status_changed(
+                                &active_rule.id,
+                                active_rule.status.clone(),
+                                None,
+                            );
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                session_id = %self.session_id,
+                                action,
+                                automatic,
+                                error = %error,
+                                "Failed to start port forward"
+                            );
+                        }
                     }
-                    Err(error) => {
-                        tracing::warn!(
-                            session_id = %self.session_id,
-                            action,
-                            automatic,
-                            error = %error,
-                            "Failed to start port forward"
-                        );
-                    }
+                    result
                 }
-                result
-            }
-            .instrument(span)
+                .instrument(span),
+            )
             .await
         };
         audit.result(&audit_result);

@@ -59,7 +59,8 @@ pub async fn stream_chat_completion(
         protocol = ?config.api_protocol
     );
     use tracing::Instrument as _;
-    async move {
+    Box::pin(
+        async move {
         crate::prepare_image_history(&mut messages, &config);
         if messages
             .iter()
@@ -140,7 +141,8 @@ pub async fn stream_chat_completion(
             }
         }
     }
-    .instrument(span)
+    .instrument(span),
+    )
     .await
 }
 

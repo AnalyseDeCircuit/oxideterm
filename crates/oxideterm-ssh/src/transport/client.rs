@@ -992,9 +992,11 @@ impl SshTransportClient {
             RegistryConsumerGuard::new(registry.clone(), connection_id.clone(), consumer.clone());
         let result = {
             use tracing::Instrument as _;
-            self.establish_node_transport(&registry, &consumer, &connection, parent)
-                .instrument(span.clone())
-                .await
+            Box::pin(
+                self.establish_node_transport(&registry, &consumer, &connection, parent)
+                    .instrument(span.clone()),
+            )
+            .await
         };
         owner.disarm();
         match result {
@@ -1027,10 +1029,13 @@ impl SshTransportClient {
             connection.connection_id(),
         );
         if let Some((parent, parent_consumer)) = parent {
-            self.establish_child_transport(registry, connection, parent, parent_consumer)
+            // Box the large transport setup state machines so nested callers
+            // (including debug-mode tests on 2 MiB stacks) do not inline both
+            // direct and tunneled handshake futures into one stack frame.
+            Box::pin(self.establish_child_transport(registry, connection, parent, parent_consumer))
                 .await
         } else {
-            self.connect_direct_transport(registry, connection).await?;
+            Box::pin(self.connect_direct_transport(registry, connection)).await?;
             Ok(())
         }
     }
@@ -1045,7 +1050,7 @@ impl SshTransportClient {
             return Ok(existing);
         }
         let (signal, disconnected) = self.discovery_disconnect_signal();
-        let pooled = self.connect_authenticated_connection(signal).await?;
+        let pooled = Box::pin(self.connect_authenticated_connection(signal)).await?;
         connection.set_physical_with_audit(pooled.clone(), pooled.audit.clone());
         if let Some(origin) = &self.config.discovery_origin {
             origin.connected();
