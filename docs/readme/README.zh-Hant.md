@@ -6,9 +6,9 @@
 
 **免費、原生的 SSH 用戶端，專為遠端伺服器工作打造。**
 
-SSH · Mosh · Telnet · 序列埠 · RDP/VNC · SFTP · 連接埠轉發 · 程式碼編輯器
+SSH · Mosh · SFTP · Docker · 序列埠 · Telnet · BLE · RDP/VNC/SPICE · SSH 通道 · 內建 IDE · AI/MCP
 
-無需帳號。無需訂閱。沒有遙測。沒有 Electron。
+Rust + GPUI 原生建構。無 GC。無 WebView。無需帳號。無需訂閱。沒有遙測。
 
 [![最新版本](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![下載量](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)

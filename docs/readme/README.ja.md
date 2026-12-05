@@ -6,9 +6,9 @@
 
 **リモートサーバーでの作業に使える、無料のネイティブ SSH クライアント。**
 
-SSH · Mosh · Telnet · シリアル · RDP/VNC · SFTP · ポート転送 · コードエディター
+SSH · Mosh · SFTP · Docker · シリアル · Telnet · BLE · RDP/VNC/SPICE · SSH トンネル · 内蔵 IDE · AI/MCP
 
-アカウント不要。サブスクリプションなし。テレメトリーなし。Electron 不使用。
+Rust + GPUI。GC なし。WebView 不使用。アカウント不要。サブスクリプションなし。テレメトリーなし。
 
 [![最新リリース](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![ダウンロード数](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)

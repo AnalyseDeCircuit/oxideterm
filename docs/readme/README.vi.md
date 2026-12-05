@@ -6,9 +6,9 @@
 
 **Ứng dụng SSH gốc, miễn phí để làm việc với máy chủ từ xa.**
 
-SSH · Mosh · Telnet · cổng nối tiếp · RDP/VNC · SFTP · chuyển tiếp cổng · trình soạn thảo mã
+SSH · Mosh · SFTP · Docker · cổng nối tiếp · Telnet · BLE · RDP/VNC/SPICE · đường hầm SSH · IDE tích hợp · AI/MCP
 
-Không cần tài khoản. Không cần đăng ký thuê bao. Không thu thập dữ liệu đo từ xa. Không dùng Electron.
+Rust + GPUI. Không GC. Không WebView. Không cần tài khoản. Không cần đăng ký thuê bao. Không thu thập dữ liệu đo từ xa.
 
 [![Bản phát hành mới nhất](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![Lượt tải xuống](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)

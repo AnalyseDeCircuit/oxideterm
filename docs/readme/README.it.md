@@ -6,9 +6,9 @@
 
 **Un client SSH nativo e gratuito per lavorare sui server remoti.**
 
-SSH · Mosh · Telnet · seriale · RDP/VNC · SFTP · inoltro porte · editor di codice
+SSH · Mosh · SFTP · Docker · seriale · Telnet · BLE · RDP/VNC/SPICE · tunnel SSH · IDE integrato · AI/MCP
 
-Nessun account. Nessun abbonamento. Nessuna telemetria. Niente Electron.
+Rust + GPUI. Niente GC. Niente WebView. Nessun account. Nessun abbonamento. Nessuna telemetria.
 
 [![Ultima versione](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![Download](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)

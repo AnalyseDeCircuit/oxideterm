@@ -6,9 +6,9 @@
 
 **免费、原生的 SSH 客户端，专为远程服务器工作打造。**
 
-SSH · Mosh · Telnet · 串口 · RDP/VNC · SFTP · 端口转发 · 代码编辑器
+SSH · Mosh · SFTP · Docker · 串口 · Telnet · BLE · RDP/VNC/SPICE · SSH 隧道 · 内置 IDE · AI/MCP
 
-无需账号。无需订阅。没有遥测。没有 Electron。
+Rust + GPUI 原生构建。无 GC。无 WebView。无需账号。无需订阅。没有遥测。
 
 [![最新版本](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![下载量](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)

@@ -6,9 +6,9 @@
 
 **원격 서버 작업을 위한 무료 네이티브 SSH 클라이언트.**
 
-SSH · Mosh · Telnet · 시리얼 · RDP/VNC · SFTP · 포트 포워딩 · 코드 편집기
+SSH · Mosh · SFTP · Docker · 시리얼 · Telnet · BLE · RDP/VNC/SPICE · SSH 터널 · 내장 IDE · AI/MCP
 
-계정도, 구독도 필요 없습니다. 텔레메트리와 Electron을 사용하지 않습니다.
+Rust + GPUI 기반. GC 없음. WebView 없음. 계정도, 구독도, 텔레메트리도 필요 없습니다.
 
 [![최신 릴리스](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![다운로드 수](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
