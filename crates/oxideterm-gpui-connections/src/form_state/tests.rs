@@ -457,7 +457,12 @@ fn remote_desktop_form_uses_privacy_preserving_session_defaults() {
         form.remote_desktop_session_options.vnc.compression,
         RemoteDesktopVncCompression::Balanced
     );
-    assert!(!form.remote_desktop_session_options.vnc.disable_extended_clipboard);
+    assert!(
+        !form
+            .remote_desktop_session_options
+            .vnc
+            .disable_extended_clipboard
+    );
     super::toggle_remote_desktop_feature(
         &mut form.remote_desktop_session_options,
         super::RemoteDesktopSessionFeature::DisableVncExtendedClipboard,

@@ -4346,14 +4346,14 @@ impl ConnectionFormView {
             .when(
                 protocol == oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc,
                 |features| {
-                    features
-                        .child(self.form_hairline())
-                        .child(self.render_remote_desktop_feature_group(
+                    features.child(self.form_hairline()).child(
+                        self.render_remote_desktop_feature_group(
                             "modals.new_connection.remote_desktop_compatibility_group",
                             VNC_COMPATIBILITY_FEATURES,
                             capabilities,
                             cx,
-                        ))
+                        ),
+                    )
                 },
             )
             .when(
