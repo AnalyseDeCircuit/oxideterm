@@ -87,7 +87,10 @@ pub use contributions::{
     NativePluginContributionStore, is_native_plugin_ai_tool_name, native_plugin_ai_tool_name,
 };
 pub use discovery::{load_native_plugin_config, save_native_plugin_config};
-pub use install::{NATIVE_PLUGIN_LANGUAGE_ICON_MAX_BYTES, load_verified_language_icon_bytes};
+pub use install::{
+    NATIVE_PLUGIN_LANGUAGE_ICON_MAX_BYTES, NativePluginArchiveFormat, NativePluginPackagePreview,
+    load_verified_language_icon_bytes,
+};
 pub use oxideterm_plugin_manifest::catalog as catalog_browser;
 pub use oxideterm_plugin_manifest::discovery::{
     DiscoveryConfigUse, DiscoveryLaunchKind, NativePluginDiscoveryProviderDef,

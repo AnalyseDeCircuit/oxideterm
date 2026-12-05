@@ -8547,6 +8547,7 @@ dependencies = [
 name = "oxideterm-plugin-registry"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "futures-util",
  "oxideterm-ai",
  "oxideterm-atomic-file",
@@ -8560,6 +8561,8 @@ dependencies = [
  "semver",
  "serde_json",
  "sha2 0.10.9",
+ "tar",
+ "tempfile",
  "tokio",
  "tracing",
  "zip",

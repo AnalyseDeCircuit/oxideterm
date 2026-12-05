@@ -4,6 +4,7 @@
 //! Registry state, lifecycle transitions, and host-facing mutations.
 
 use super::*;
+use std::io::Read;
 
 /// Official catalog endpoint shipped with OxideTerm builds.
 pub const OFFICIAL_NATIVE_PLUGIN_REGISTRY_URL: &str = "https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm-plugins/main/registry/v1/index.json";
@@ -499,7 +500,45 @@ impl NativePluginRegistry {
         )
     }
 
-    #[allow(dead_code)]
+    /// Validates an archive without installing it or applying local catalog policy.
+    pub fn inspect_plugin_package_bytes(
+        package_bytes: &[u8],
+    ) -> Result<NativePluginPackagePreview, String> {
+        let archive_size_bytes = package_bytes.len() as u64;
+        validate_native_plugin_package_size(archive_size_bytes)?;
+        let archive_format = native_plugin_archive_format(package_bytes)?;
+        let staging_dir = tempfile::tempdir()
+            .map_err(|error| format!("Failed to create plugin inspection staging dir: {error}"))?;
+        extract_native_plugin_archive(package_bytes, staging_dir.path())?;
+        let (_, manifest) = validate_native_plugin_staged_package(staging_dir.path())?;
+        Ok(NativePluginPackagePreview {
+            manifest,
+            sha256: native_plugin_sha256_hex(package_bytes),
+            archive_size_bytes,
+            archive_format,
+        })
+    }
+
+    /// Reads a local package once so installation can use the exact bytes inspected.
+    pub fn read_and_inspect_plugin_package_file(
+        path: &Path,
+    ) -> Result<(Vec<u8>, NativePluginPackagePreview), String> {
+        let file = fs::File::open(path)
+            .map_err(|error| format!("Failed to open plugin package: {error}"))?;
+        let size = file
+            .metadata()
+            .map_err(|error| format!("Failed to inspect plugin package file: {error}"))?
+            .len();
+        validate_native_plugin_package_size(size)?;
+        let mut bytes = Vec::new();
+        file.take(PLUGIN_PACKAGE_MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("Failed to read plugin package: {error}"))?;
+        let preview = Self::inspect_plugin_package_bytes(&bytes)?;
+        Ok((bytes, preview))
+    }
+
+    /// Installs local package bytes, replacing an existing plugin only when requested.
     pub fn install_plugin_package_from_bytes(
         settings_path: &Path,
         package_bytes: &[u8],

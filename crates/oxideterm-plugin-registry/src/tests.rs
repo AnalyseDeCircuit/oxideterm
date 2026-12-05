@@ -268,6 +268,25 @@ fn plugin_package(entries: &[(&str, String)]) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+fn plugin_tarball(entries: &[(&str, tar::EntryType, u32, &[u8])]) -> Vec<u8> {
+    let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut archive = tar::Builder::new(encoder);
+    for &(name, kind, mode, contents) in entries {
+        let mut header = tar::Header::new_gnu();
+        // Write names as supplied so malformed paths reach the registry validator.
+        header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_entry_type(kind);
+        header.set_mode(mode);
+        if matches!(kind, tar::EntryType::Symlink | tar::EntryType::Link) {
+            header.set_link_name("plugin.json").unwrap();
+        }
+        header.set_size(contents.len() as u64);
+        header.set_cksum();
+        archive.append(&header, contents).unwrap();
+    }
+    archive.into_inner().unwrap().finish().unwrap()
+}
+
 #[cfg(unix)]
 fn executable_plugin_package() -> Vec<u8> {
     let cursor = Cursor::new(Vec::new());
@@ -1213,6 +1232,9 @@ fn plugin_package_install_supports_flat_nested_conflict_and_updates() {
         ("plugin.json", manifest_json("com.example.demo", "1.0.0")),
         ("README.md", "demo".to_string()),
     ]);
+    let preview = NativePluginRegistry::inspect_plugin_package_bytes(&flat_package).unwrap();
+    assert_eq!(preview.archive_format, NativePluginArchiveFormat::Zip);
+    assert_eq!(preview.manifest.id, "com.example.demo");
     let result = NativePluginRegistry::install_plugin_package_from_bytes(
         &settings_path,
         &flat_package,
@@ -1356,6 +1378,119 @@ fn plugin_package_install_supports_flat_nested_conflict_and_updates() {
     .unwrap();
     assert_eq!(expected_manifest.id, "com.example.expected");
     let _ = fs::remove_dir_all(temp_dir);
+}
+
+#[test]
+fn local_tarball_preview_leaves_installation_unchanged_until_overwrite() {
+    let profile = tempfile::tempdir().unwrap();
+    let settings = profile.path().join("settings.json");
+    let archive_path = profile.path().join("example.tgz");
+    let installed_entry = native_plugins_dir(&settings).join("com.example.demo/bin/plugin");
+    for (version, asset, overwrite) in [
+        ("1.0.0", b"first".as_slice(), false),
+        ("2.0.0", b"replacement".as_slice(), true),
+    ] {
+        let mut manifest: Value =
+            serde_json::from_str(&manifest_json("com.example.demo", version)).unwrap();
+        manifest["runtime"] = serde_json::json!({"kind": "process", "entry": "bin/plugin"});
+        let manifest = manifest.to_string();
+        let tarball = plugin_tarball(&[
+            ("demo/", tar::EntryType::Directory, 0o755, b""),
+            (
+                "demo/plugin.json",
+                tar::EntryType::Regular,
+                0o644,
+                manifest.as_bytes(),
+            ),
+            ("demo/bin/plugin", tar::EntryType::Regular, 0o7777, asset),
+        ]);
+        fs::write(&archive_path, &tarball).unwrap();
+        let (bytes, preview) =
+            NativePluginRegistry::read_and_inspect_plugin_package_file(&archive_path).unwrap();
+        assert_eq!(bytes, tarball);
+        assert_eq!(preview.archive_format, NativePluginArchiveFormat::TarGz);
+        assert_eq!(preview.archive_size_bytes, tarball.len() as u64);
+        assert_eq!(preview.manifest.id, "com.example.demo");
+        assert_eq!(preview.manifest.version, version);
+        if overwrite {
+            assert_eq!(fs::read(&installed_entry).unwrap(), b"first".as_slice());
+            let error = NativePluginRegistry::install_plugin_package_from_bytes(
+                &settings, &bytes, None, false,
+            )
+            .unwrap_err();
+            assert_eq!(
+                native_plugin_conflict_id(&error).as_deref(),
+                Some("com.example.demo")
+            );
+        } else {
+            assert!(!native_plugins_dir(&settings).exists());
+        }
+        let result = NativePluginRegistry::install_plugin_package_from_bytes(
+            &settings,
+            &bytes,
+            Some(&preview.sha256),
+            overwrite,
+        )
+        .unwrap();
+        assert_eq!(result.replaced_existing, overwrite);
+        assert_eq!(result.manifest.version, version);
+        assert_eq!(fs::read(&installed_entry).unwrap(), asset);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&installed_entry).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7111, 0o111);
+    }
+}
+
+#[test]
+fn tarball_preview_rejects_unsafe_paths_and_non_regular_entries() {
+    let manifest = manifest_json("com.example.demo", "1.0.0");
+    for (name, kind, message) in [
+        (
+            "nested/../asset",
+            tar::EntryType::Regular,
+            "escapes target dir",
+        ),
+        ("/asset", tar::EntryType::Regular, "escapes target dir"),
+        ("C:asset", tar::EntryType::Regular, "invalid path"),
+        ("nested\\asset", tar::EntryType::Regular, "invalid path"),
+        ("asset", tar::EntryType::Symlink, "unsupported tar entry"),
+        ("asset", tar::EntryType::Link, "unsupported tar entry"),
+        ("asset", tar::EntryType::Fifo, "unsupported tar entry"),
+    ] {
+        let tarball = plugin_tarball(&[
+            (
+                "plugin.json",
+                tar::EntryType::Regular,
+                0o644,
+                manifest.as_bytes(),
+            ),
+            (name, kind, 0o644, b""),
+        ]);
+        let error = NativePluginRegistry::inspect_plugin_package_bytes(&tarball).unwrap_err();
+        assert!(error.contains(message), "{name} ({kind:?}): {error}");
+    }
+}
+
+#[test]
+fn local_plugin_preview_rejects_non_archive_and_oversized_files() {
+    let error =
+        NativePluginRegistry::inspect_plugin_package_bytes(b"{\"id\":\"demo\"}").unwrap_err();
+    assert!(
+        error.contains("expected ZIP or gzip-compressed tar"),
+        "{error}"
+    );
+
+    let archive = tempfile::NamedTempFile::new().unwrap();
+    archive
+        .as_file()
+        .set_len(PLUGIN_PACKAGE_MAX_BYTES + 1)
+        .unwrap();
+    let error =
+        NativePluginRegistry::read_and_inspect_plugin_package_file(archive.path()).unwrap_err();
+    assert!(error.contains("Plugin package too large"), "{error}");
 }
 
 #[test]

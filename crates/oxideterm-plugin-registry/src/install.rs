@@ -4,6 +4,22 @@
 //! Package install, extraction, checksum, and update helpers.
 
 use super::*;
+use flate2::read::MultiGzDecoder;
+use std::io::{self, Read};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativePluginArchiveFormat {
+    Zip,
+    TarGz,
+}
+
+#[derive(Clone, Debug)]
+pub struct NativePluginPackagePreview {
+    pub manifest: NativePluginManifest,
+    pub sha256: String,
+    pub archive_size_bytes: u64,
+    pub archive_format: NativePluginArchiveFormat,
+}
 
 pub(crate) fn install_native_plugin_package_bytes(
     settings_path: &Path,
@@ -12,13 +28,7 @@ pub(crate) fn install_native_plugin_package_bytes(
     overwrite: bool,
     expected_id: Option<&str>,
 ) -> Result<NativePluginUrlInstallResult, String> {
-    if package_bytes.len() as u64 > PLUGIN_PACKAGE_MAX_BYTES {
-        return Err(format!(
-            "Plugin package too large: {} bytes (max {} bytes)",
-            package_bytes.len(),
-            PLUGIN_PACKAGE_MAX_BYTES
-        ));
-    }
+    validate_native_plugin_package_size(package_bytes.len() as u64)?;
     let actual_checksum = native_plugin_sha256_hex(package_bytes);
     if let Some(expected_checksum) = checksum {
         verify_native_plugin_checksum(package_bytes, expected_checksum)?;
@@ -27,100 +37,14 @@ pub(crate) fn install_native_plugin_package_bytes(
     let plugins_dir = native_plugins_dir(settings_path);
     fs::create_dir_all(&plugins_dir)
         .map_err(|error| format!("Failed to create plugins directory: {error}"))?;
-    let staging_dir = plugins_dir.join(native_plugin_staging_dir_name("url-install"));
-    if staging_dir.exists() {
-        fs::remove_dir_all(&staging_dir)
-            .map_err(|error| format!("Failed to clean staging dir: {error}"))?;
-    }
-    fs::create_dir_all(&staging_dir)
+    let staging_dir = tempfile::Builder::new()
+        .prefix(".url-install-")
+        .tempdir_in(&plugins_dir)
         .map_err(|error| format!("Failed to create staging dir: {error}"))?;
 
     let install_result = (|| {
-        extract_native_plugin_zip(package_bytes, &staging_dir)?;
-        let source_dir = native_plugin_package_root(&staging_dir)?;
-        let manifest = read_native_plugin_manifest_from_dir(&source_dir)?;
-        validate_native_plugin_id(&manifest.id)
-            .map_err(|error| format!("Invalid plugin ID in manifest: {error}"))?;
-        validate_native_plugin_manifest(&manifest)?;
-        let background_sources = manifest
-            .contributes
-            .as_ref()
-            .and_then(|value| value.backgrounds.as_ref())
-            .into_iter()
-            .flatten()
-            .map(|path| source_dir.join(path))
-            .collect::<Vec<_>>();
-        if background_sources.iter().any(|path| !path.is_file()) {
-            return Err("Background pack media is missing".into());
-        }
-        if let Some(language) = manifest
-            .contributes
-            .as_ref()
-            .and_then(|value| value.language.as_ref())
-        {
-            let parser = &manifest
-                .runtime
-                .as_ref()
-                .expect("validated language runtime")
-                .entry;
-            let mut assets = vec![
-                (parser, &language.parser_sha256, 16 * 1024 * 1024, true),
-                (
-                    &language.highlights,
-                    &language.highlights_sha256,
-                    1024 * 1024,
-                    false,
-                ),
-            ];
-            for injection in &language.injections {
-                assets.extend([
-                    (
-                        &injection.parser,
-                        &injection.parser_sha256,
-                        16 * 1024 * 1024,
-                        true,
-                    ),
-                    (
-                        &injection.highlights,
-                        &injection.highlights_sha256,
-                        1024 * 1024,
-                        false,
-                    ),
-                    (
-                        &injection.query,
-                        &injection.query_sha256,
-                        1024 * 1024,
-                        false,
-                    ),
-                ]);
-            }
-            for (file, checksum, maximum, is_parser) in assets {
-                use std::io::Read as _;
-                let mut bytes = Vec::new();
-                fs::File::open(source_dir.join(file))
-                    .map_err(|error| error.to_string())?
-                    .take(maximum + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|error| error.to_string())?;
-                if bytes.len() as u64 > maximum || native_plugin_sha256_hex(&bytes) != *checksum {
-                    return Err("Language asset size or checksum mismatch".into());
-                }
-                if is_parser && !bytes.starts_with(b"\0asm") {
-                    return Err("Language parser is not a WebAssembly module".into());
-                }
-            }
-            if let (Some(icon), Some(checksum)) =
-                (language.icon.as_deref(), language.icon_sha256.as_deref())
-            {
-                load_verified_language_icon_bytes(&source_dir, icon, checksum)?;
-            }
-            if let (Some(icon_light), Some(checksum)) = (
-                language.icon_light.as_deref(),
-                language.icon_light_sha256.as_deref(),
-            ) {
-                load_verified_language_icon_bytes(&source_dir, icon_light, checksum)?;
-            }
-        }
+        extract_native_plugin_archive(package_bytes, staging_dir.path())?;
+        let (source_dir, manifest) = validate_native_plugin_staged_package(staging_dir.path())?;
         let mut effective_manifest = manifest.clone();
         if let Some(catalog) = load_catalog_cache(settings_path, &[&manifest.id])? {
             apply_catalog_compatibility(&mut effective_manifest, &catalog);
@@ -209,9 +133,6 @@ pub(crate) fn install_native_plugin_package_bytes(
         })
     })();
 
-    if staging_dir.exists() {
-        let _ = fs::remove_dir_all(&staging_dir);
-    }
     match &install_result {
         Ok(installed) => tracing::info!(
             plugin_id = %installed.manifest.id,
@@ -228,8 +149,134 @@ pub(crate) fn install_native_plugin_package_bytes(
     install_result
 }
 
-#[allow(dead_code)]
-pub(crate) fn extract_native_plugin_zip(package_bytes: &[u8], dest: &Path) -> Result<(), String> {
+pub(crate) fn validate_native_plugin_staged_package(
+    staging_dir: &Path,
+) -> Result<(PathBuf, NativePluginManifest), String> {
+    let source_dir = native_plugin_package_root(staging_dir)?;
+    let manifest = read_native_plugin_manifest_from_dir(&source_dir)?;
+    validate_native_plugin_id(&manifest.id)
+        .map_err(|error| format!("Invalid plugin ID in manifest: {error}"))?;
+    validate_native_plugin_manifest(&manifest)?;
+    let runtime_plan = native_runtime_plan_for_manifest(&manifest)?;
+    if let Some(runtime) = &manifest.runtime {
+        validate_archive_path(runtime.entry.as_bytes())?;
+    }
+    validate_runtime_entry_exists(&source_dir, &runtime_plan)?;
+    let background_sources = manifest
+        .contributes
+        .as_ref()
+        .and_then(|value| value.backgrounds.as_ref())
+        .into_iter()
+        .flatten()
+        .map(|path| source_dir.join(path))
+        .collect::<Vec<_>>();
+    if background_sources.iter().any(|path| !path.is_file()) {
+        return Err("Background pack media is missing".into());
+    }
+    if let Some(language) = manifest
+        .contributes
+        .as_ref()
+        .and_then(|value| value.language.as_ref())
+    {
+        let parser = &manifest
+            .runtime
+            .as_ref()
+            .expect("validated language runtime")
+            .entry;
+        let mut assets = vec![
+            (parser, &language.parser_sha256, 16 * 1024 * 1024, true),
+            (
+                &language.highlights,
+                &language.highlights_sha256,
+                1024 * 1024,
+                false,
+            ),
+        ];
+        for injection in &language.injections {
+            assets.extend([
+                (
+                    &injection.parser,
+                    &injection.parser_sha256,
+                    16 * 1024 * 1024,
+                    true,
+                ),
+                (
+                    &injection.highlights,
+                    &injection.highlights_sha256,
+                    1024 * 1024,
+                    false,
+                ),
+                (
+                    &injection.query,
+                    &injection.query_sha256,
+                    1024 * 1024,
+                    false,
+                ),
+            ]);
+        }
+        for (file, checksum, maximum, is_parser) in assets {
+            validate_archive_path(file.as_bytes())?;
+            let mut bytes = Vec::new();
+            fs::File::open(source_dir.join(file))
+                .map_err(|error| error.to_string())?
+                .take(maximum + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|error| error.to_string())?;
+            if bytes.len() as u64 > maximum || native_plugin_sha256_hex(&bytes) != *checksum {
+                return Err("Language asset size or checksum mismatch".into());
+            }
+            if is_parser && !bytes.starts_with(b"\0asm") {
+                return Err("Language parser is not a WebAssembly module".into());
+            }
+        }
+        if let (Some(icon), Some(checksum)) =
+            (language.icon.as_deref(), language.icon_sha256.as_deref())
+        {
+            load_verified_language_icon_bytes(&source_dir, icon, checksum)?;
+        }
+        if let (Some(icon_light), Some(checksum)) = (
+            language.icon_light.as_deref(),
+            language.icon_light_sha256.as_deref(),
+        ) {
+            load_verified_language_icon_bytes(&source_dir, icon_light, checksum)?;
+        }
+    }
+    Ok((source_dir, manifest))
+}
+
+pub(crate) fn validate_native_plugin_package_size(size: u64) -> Result<(), String> {
+    if size > PLUGIN_PACKAGE_MAX_BYTES {
+        return Err(format!(
+            "Plugin package too large: {size} bytes (max {PLUGIN_PACKAGE_MAX_BYTES} bytes)"
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn native_plugin_archive_format(
+    bytes: &[u8],
+) -> Result<NativePluginArchiveFormat, String> {
+    if bytes.starts_with(b"PK") {
+        Ok(NativePluginArchiveFormat::Zip)
+    } else if bytes.starts_with(&[0x1f, 0x8b]) {
+        Ok(NativePluginArchiveFormat::TarGz)
+    } else {
+        Err("Unsupported plugin archive format: expected ZIP or gzip-compressed tar".into())
+    }
+}
+
+pub(crate) fn extract_native_plugin_archive(
+    package_bytes: &[u8],
+    dest: &Path,
+) -> Result<(), String> {
+    validate_native_plugin_package_size(package_bytes.len() as u64)?;
+    match native_plugin_archive_format(package_bytes)? {
+        NativePluginArchiveFormat::Zip => extract_native_plugin_zip(package_bytes, dest),
+        NativePluginArchiveFormat::TarGz => extract_native_plugin_tar_gz(package_bytes, dest),
+    }
+}
+
+fn extract_native_plugin_zip(package_bytes: &[u8], dest: &Path) -> Result<(), String> {
     let cursor = Cursor::new(package_bytes);
     let mut archive =
         ZipArchive::new(cursor).map_err(|error| format!("Invalid ZIP archive: {error}"))?;
@@ -241,66 +288,155 @@ pub(crate) fn extract_native_plugin_zip(package_bytes: &[u8], dest: &Path) -> Re
         ));
     }
 
-    let mut extracted_bytes = 0_u64;
+    let mut extracted_bytes = 0;
     for index in 0..archive.len() {
         let mut file = archive
             .by_index(index)
             .map_err(|error| format!("Failed to read ZIP entry {index}: {error}"))?;
-        if native_plugin_zip_entry_is_symlink(file.unix_mode()) {
-            return Err(format!(
-                "Plugin archive contains unsupported symlink entry: {}",
-                file.name()
-            ));
-        }
-        let relative_path = file
-            .enclosed_name()
-            .ok_or_else(|| format!("Plugin archive entry escapes target dir: {}", file.name()))?
-            .to_path_buf();
-        let out_path = dest.join(relative_path);
-        if file.is_dir() {
-            fs::create_dir_all(&out_path)
-                .map_err(|error| format!("Failed to create dir {:?}: {error}", out_path))?;
-            continue;
-        }
-        extracted_bytes = extracted_bytes
-            .checked_add(file.size())
-            .ok_or_else(|| "Plugin archive extracted size overflowed".to_string())?;
-        if extracted_bytes > PLUGIN_PACKAGE_MAX_EXTRACTED_BYTES {
-            return Err(format!(
-                "Plugin archive expands to {} bytes (max {} bytes)",
-                extracted_bytes, PLUGIN_PACKAGE_MAX_EXTRACTED_BYTES
-            ));
-        }
-        if let Some(parent) = out_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("Failed to create parent dir {:?}: {error}", parent))?;
-        }
-        let mut out_file = fs::File::create(&out_path)
-            .map_err(|error| format!("Failed to create file {:?}: {error}", out_path))?;
-        std::io::copy(&mut file, &mut out_file)
-            .map_err(|error| format!("Failed to write file {:?}: {error}", out_path))?;
-        #[cfg(unix)]
-        if let Some(archive_mode) = file.unix_mode() {
-            use std::os::unix::fs::PermissionsExt as _;
-
-            // Preserve only executable bits from the archive. Read and write
-            // permissions remain controlled by the application's umask.
-            let executable_bits = archive_mode & 0o111;
-            if executable_bits != 0 {
-                let mut permissions = out_file
-                    .metadata()
-                    .map_err(|error| format!("Failed to inspect file {:?}: {error}", out_path))?
-                    .permissions();
-                permissions.set_mode(permissions.mode() | executable_bits);
-                fs::set_permissions(&out_path, permissions).map_err(|error| {
-                    format!(
-                        "Failed to mark plugin entry executable {:?}: {error}",
-                        out_path
-                    )
-                })?;
+        validate_archive_path(file.name_raw())?;
+        validate_archive_path(file.name().as_bytes())?;
+        let mode = file.unix_mode().unwrap_or_default();
+        let kind = mode & 0o170000;
+        match kind {
+            0 | 0o040000 | 0o100000 => {}
+            _ => {
+                return Err(format!(
+                    "Plugin archive contains unsupported ZIP entry: {}",
+                    file.name()
+                ));
             }
         }
+        extract_archive_entry(
+            &dest.join(file.name()),
+            file.is_dir() || kind == 0o040000,
+            mode,
+            file.size(),
+            &mut extracted_bytes,
+            &mut file,
+        )?;
     }
+    Ok(())
+}
+
+fn extract_native_plugin_tar_gz(package_bytes: &[u8], dest: &Path) -> Result<(), String> {
+    // Bound the entire gzip stream, including tar headers, padding, and extension records.
+    let decoder = MultiGzDecoder::new(package_bytes).take(PLUGIN_PACKAGE_MAX_EXTRACTED_BYTES + 1);
+    let mut archive = tar::Archive::new(decoder);
+    let entries = archive
+        .entries()
+        .map_err(|error| format!("Invalid tar archive: {error}"))?;
+    let mut extracted_bytes = 0;
+    for (index, entry) in entries.enumerate() {
+        if index >= PLUGIN_PACKAGE_MAX_ENTRIES {
+            return Err(format!(
+                "Plugin archive contains too many entries (max {PLUGIN_PACKAGE_MAX_ENTRIES})"
+            ));
+        }
+        let mut entry = entry.map_err(|error| format!("Invalid tar entry: {error}"))?;
+        let directory = match entry.header().entry_type() {
+            tar::EntryType::Directory => true,
+            tar::EntryType::Regular => false,
+            kind => {
+                return Err(format!(
+                    "Plugin archive contains unsupported tar entry type: {kind:?}"
+                ));
+            }
+        };
+        validate_archive_path(&entry.path_bytes())?;
+        let path = entry
+            .path()
+            .map_err(|error| format!("Invalid tar entry path: {error}"))?;
+        let out_path = dest.join(path.as_ref());
+        let mode = entry
+            .header()
+            .mode()
+            .map_err(|error| format!("Invalid tar entry mode: {error}"))?;
+        extract_archive_entry(
+            &out_path,
+            directory,
+            mode,
+            entry.size(),
+            &mut extracted_bytes,
+            &mut entry,
+        )?;
+    }
+
+    // Tar stops at the first end marker; drain the bounded reader to check gzip CRCs and padding.
+    let mut decoder = archive.into_inner();
+    io::copy(&mut decoder, &mut io::sink())
+        .map_err(|error| format!("Invalid gzip stream: {error}"))?;
+    if decoder.limit() == 0 {
+        return Err(format!(
+            "Plugin archive expands past {PLUGIN_PACKAGE_MAX_EXTRACTED_BYTES} bytes"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_archive_path(path: &[u8]) -> Result<(), String> {
+    if path.is_empty()
+        || path.starts_with(b"/")
+        || path.iter().any(|byte| matches!(byte, b'\\' | b'\0' | b':'))
+        || path.split(|byte| *byte == b'/').any(|component| {
+            component == b".."
+                || cfg!(windows) && component != b"." && component.ends_with(b".")
+                || cfg!(windows) && component.ends_with(b" ")
+        })
+    {
+        return Err(format!(
+            "Plugin archive entry escapes target dir or uses an invalid path: {:?}",
+            String::from_utf8_lossy(path)
+        ));
+    }
+    Ok(())
+}
+
+fn extract_archive_entry(
+    out_path: &Path,
+    directory: bool,
+    mode: u32,
+    size: u64,
+    extracted_bytes: &mut u64,
+    reader: &mut impl Read,
+) -> Result<(), String> {
+    if directory {
+        return fs::create_dir_all(out_path)
+            .map_err(|error| format!("Failed to create dir {out_path:?}: {error}"));
+    }
+    if size > PLUGIN_PACKAGE_MAX_EXTRACTED_BYTES - *extracted_bytes {
+        return Err(format!(
+            "Plugin archive expands past {PLUGIN_PACKAGE_MAX_EXTRACTED_BYTES} bytes"
+        ));
+    }
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Failed to create parent dir {parent:?}: {error}"))?;
+    }
+    let mut out_file = fs::File::create(out_path)
+        .map_err(|error| format!("Failed to create file {out_path:?}: {error}"))?;
+    let written = io::copy(&mut reader.take(size + 1), &mut out_file)
+        .map_err(|error| format!("Failed to write file {out_path:?}: {error}"))?;
+    if written != size {
+        return Err(format!("Plugin archive entry size mismatch: {out_path:?}"));
+    }
+    *extracted_bytes += written;
+
+    #[cfg(unix)]
+    if mode & 0o111 != 0 {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        // Keep umask-controlled permissions and never copy privileged mode bits.
+        let mut permissions = out_file
+            .metadata()
+            .map_err(|error| error.to_string())?
+            .permissions();
+        permissions.set_mode(permissions.mode() | (mode & 0o111));
+        out_file.set_permissions(permissions).map_err(|error| {
+            format!("Failed to mark plugin entry executable {out_path:?}: {error}")
+        })?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
     Ok(())
 }
 
@@ -368,20 +504,6 @@ pub(crate) fn native_plugin_sha256_hex(package_bytes: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-#[allow(dead_code)]
-pub(crate) fn native_plugin_zip_entry_is_symlink(unix_mode: Option<u32>) -> bool {
-    unix_mode.is_some_and(|mode| (mode & 0o170000) == 0o120000)
-}
-
-#[allow(dead_code)]
-pub(crate) fn native_plugin_staging_dir_name(prefix: &str) -> String {
-    let timestamp_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis())
-        .unwrap_or_default();
-    format!(".{prefix}-{timestamp_ms}")
 }
 
 #[allow(dead_code)]

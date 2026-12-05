@@ -9,6 +9,7 @@ version = "0.1.0"
 [dependencies]
 oxideterm-environment = { path = "../oxideterm-environment" }
 oxideterm-settings = { path = "../oxideterm-settings" }
+flate2 = { workspace = true }
 futures-util.workspace = true
 oxideterm-remote-desktop = { path = "../oxideterm-remote-desktop" }
 oxideterm-atomic-file = { path = "../oxideterm-atomic-file" }
@@ -20,6 +21,8 @@ reqwest.workspace = true
 semver.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tar = "0.4"
+tempfile = "3.23"
 tracing.workspace = true
 zip.workspace = true
 
