@@ -717,7 +717,8 @@ fn administer<T>(work: impl FnOnce(&mut VaultManager) -> Result<T>) -> Result<T>
 }
 
 pub fn initialize_for_settings(settings_path: &Path) -> Result<VaultBootstrapStatus> {
-    let path = settings_path.with_file_name("vault.enc");
+    let data_dir = settings_path.parent().unwrap_or(Path::new("."));
+    let path = data_dir.join("security").join("vault.enc");
     let mut legacy = false;
     if !path.try_exists()? {
         legacy = settings_path.try_exists()?;
@@ -728,7 +729,7 @@ pub fn initialize_for_settings(settings_path: &Path) -> Result<VaultBootstrapSta
             "audit.sqlite3",
             "cloud_sync.json",
         ] {
-            legacy = legacy || path.with_file_name(name).try_exists()?;
+            legacy = legacy || data_dir.join(name).try_exists()?;
         }
     }
     initialize_default_vault(path, legacy)

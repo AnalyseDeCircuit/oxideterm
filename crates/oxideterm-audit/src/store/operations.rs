@@ -53,8 +53,8 @@ impl AuditStore {
             };
             if id != current_id && uuid::Uuid::parse_str(id).is_ok() {
                 // A new writer creates its file before it can lock it. Only
-                // touch owners already seen in committed database records;
-                // otherwise cleanup could unlink that startup file mid-acquire.
+                // touch owners already seen in committed database records, or
+                // lock files old enough to be past the open-to-flock window.
                 let registered: bool = self
                     .db
                     .query_row(
@@ -63,7 +63,16 @@ impl AuditStore {
                         |row| row.get(0),
                     )
                     .map_err(|_| AuditError::Storage)?;
-                if registered {
+                let stale_unregistered = !registered
+                    && entry
+                        .metadata()
+                        .and_then(|meta| meta.modified())
+                        .ok()
+                        .and_then(|modified| {
+                            std::time::SystemTime::now().duration_since(modified).ok()
+                        })
+                        .is_some_and(|age| age >= std::time::Duration::from_secs(60));
+                if registered || stale_unregistered {
                     let _ = InstanceLease::try_acquire(path, id)?;
                 }
             }
