@@ -625,6 +625,109 @@ jobs:
               });
             }
 
+  # ── Linux RISC-V 64 cross-build in Ubuntu 22.04 (Jammy, glibc 2.35) ───
+  package-linux-riscv64:
+    name: Package linux-riscv64
+    needs: validate-release-request
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-release-request.outputs.release_commit }}
+
+      - name: Install Linux riscv64 cross-compilation dependencies
+        shell: bash
+        run: bash scripts/ci/install-linux-riscv64-deps.sh
+
+      - name: Bootstrap rustup
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --default-toolchain none --profile minimal
+            echo "${HOME}/.cargo/bin" >> "${GITHUB_PATH}"
+          fi
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+        with:
+          toolchain: 1.97.0
+          targets: riscv64gc-unknown-linux-gnu
+
+      - name: Rust cache
+        id: rust_cache
+        uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: native-package-jammy-riscv64gc-unknown-linux-gnu
+          cache-on-failure: true
+
+      - name: Package native app (riscv64)
+        env:
+          OXIDETERM_VERSION: ${{ needs.validate-release-request.outputs.raw_version }}
+          CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_GNU_LINKER: riscv64-linux-gnu-gcc
+          CC_riscv64gc_unknown_linux_gnu: riscv64-linux-gnu-gcc
+          CXX_riscv64gc_unknown_linux_gnu: riscv64-linux-gnu-g++
+          AR_riscv64gc_unknown_linux_gnu: riscv64-linux-gnu-ar
+          PKG_CONFIG_ALLOW_CROSS: '1'
+          PKG_CONFIG_LIBDIR: /usr/lib/riscv64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+          BINDGEN_EXTRA_CLANG_ARGS_riscv64gc_unknown_linux_gnu: >-
+            --target=riscv64-linux-gnu
+            -I/usr/include/riscv64-linux-gnu
+            -I/usr/include
+        run: python3 scripts/release/package_native.py riscv64gc-unknown-linux-gnu
+
+      - name: Verify native package contents (riscv64)
+        run: >-
+          python3 scripts/release/verify_native_package.py
+          --target riscv64gc-unknown-linux-gnu
+          --version ${{ needs.validate-release-request.outputs.raw_version }}
+          --dist dist
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: OxideTerm-linux-riscv64
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+
+      - name: Retire superseded package caches for this target
+        if: success() && github.ref == 'refs/heads/main' && steps.rust_cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CACHE_KEY_FRAGMENT: native-package-jammy-riscv64gc-unknown-linux-gnu
+        with:
+          script: |
+            const caches = await github.paginate(
+              github.rest.actions.getActionsCacheList,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                per_page: 100,
+              },
+            );
+            const matchingCaches = caches.filter((cache) =>
+              cache.key.includes(process.env.CACHE_KEY_FRAGMENT),
+            );
+            for (const cache of matchingCaches) {
+              core.info(`Deleting superseded cache ${cache.key} (${cache.id}).`);
+              await github.rest.actions.deleteActionsCacheById({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                cache_id: cache.id,
+              });
+            }
+
   release:
     name: Publish release assets
     needs:
@@ -632,6 +735,7 @@ jobs:
       - package
       - package-linux
       - package-linux-loong64
+      - package-linux-riscv64
     runs-on: ubuntu-latest
     if: inputs.upload_release
     permissions:
@@ -926,6 +1030,18 @@ jobs:
             await addAsset(
               ['linux-loongarch64-rpm', 'loongarch64-unknown-linux-gnu-rpm'],
               `OxideTerm_${version}_linux_loong64.rpm`,
+            );
+            await addAsset(
+              ['linux-riscv64-portable', 'riscv64gc-unknown-linux-gnu-portable'],
+              `OxideTerm_${version}_linux_riscv64_portable.tar.gz`,
+            );
+            await addAsset(
+              ['linux-riscv64-deb', 'riscv64gc-unknown-linux-gnu-deb'],
+              `OxideTerm_${version}_linux_riscv64.deb`,
+            );
+            await addAsset(
+              ['linux-riscv64-rpm', 'riscv64gc-unknown-linux-gnu-rpm'],
+              `OxideTerm_${version}_linux_riscv64.rpm`,
             );
             await addAsset(
               ['windows-aarch64', 'windows-aarch64-nsis', 'aarch64-pc-windows-msvc', 'aarch64-pc-windows-msvc-nsis'],

@@ -327,6 +327,51 @@ class LinuxCompatibilityTests(unittest.TestCase):
                 "loongarch64-unknown-linux-gnu",
             )
 
+    def test_riscv64_artifact_set_omits_appimage_and_enforces_glibc_2_35(self) -> None:
+        self.assertEqual(
+            verify_native_package.expected_artifact_names(
+                "riscv64gc-unknown-linux-gnu", "2.5.1"
+            ),
+            {
+                "OxideTerm_2.5.1_linux_riscv64_portable.tar.gz",
+                "OxideTerm_2.5.1_linux_riscv64.deb",
+                "OxideTerm_2.5.1_linux_riscv64.rpm",
+            },
+        )
+        with (
+            patch.object(
+                verify_native_package.shutil,
+                "which",
+                return_value="/usr/bin/readelf",
+            ),
+            patch.object(
+                verify_native_package,
+                "run_checked",
+                return_value="Name: GLIBC_2.35",
+            ),
+        ):
+            verify_native_package.verify_linux_glibc_compatibility(
+                Path("oxideterm-native"),
+                "riscv64gc-unknown-linux-gnu",
+            )
+        with (
+            patch.object(
+                verify_native_package.shutil,
+                "which",
+                return_value="/usr/bin/readelf",
+            ),
+            patch.object(
+                verify_native_package,
+                "run_checked",
+                return_value="Name: GLIBC_2.36",
+            ),
+            self.assertRaisesRegex(RuntimeError, "2.35"),
+        ):
+            verify_native_package.verify_linux_glibc_compatibility(
+                Path("oxideterm-native"),
+                "riscv64gc-unknown-linux-gnu",
+            )
+
     def test_parse_elf_needed_libraries_extracts_shared_objects(self) -> None:
         dynamic_section = """
          0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]

@@ -1421,6 +1421,8 @@ fn native_plugin_host_target() -> Option<&'static str> {
         ("macos", "aarch64") => Some("aarch64-apple-darwin"),
         ("macos", "x86_64") => Some("x86_64-apple-darwin"),
         ("linux", "aarch64") => Some("aarch64-unknown-linux-gnu"),
+        ("linux", "loongarch64") => Some("loongarch64-unknown-linux-gnu"),
+        ("linux", "riscv64") => Some("riscv64gc-unknown-linux-gnu"),
         ("linux", "x86_64") => Some("x86_64-unknown-linux-gnu"),
         ("windows", "aarch64") => Some("aarch64-pc-windows-msvc"),
         ("windows", "x86_64") => Some("x86_64-pc-windows-msvc"),
