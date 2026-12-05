@@ -1,8 +1,172 @@
 use std::path::PathBuf;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use russh::keys::PublicKeyBase64;
 use zeroize::Zeroizing;
 
 use crate::ssh_paths::default_ssh_dir;
+
+const OPENSSH_PRIVATE_KEY_HEADER: &str = "-----BEGIN OPENSSH PRIVATE KEY-----";
+const OPENSSH_PRIVATE_KEY_FOOTER: &str = "-----END OPENSSH PRIVATE KEY-----";
+const OPENSSH_KEY_MAGIC: &[u8] = b"openssh-key-v1\0";
+const OPENSSH_BLOCK_SIZE: usize = 8;
+const OPENSSH_PADDING: [u8; OPENSSH_BLOCK_SIZE] = [1, 2, 3, 4, 5, 6, 7, 8];
+const ED25519_KEY_TYPE: &[u8] = b"ssh-ed25519";
+const ED25519_PUBLIC_KEY_LEN: usize = 32;
+const ED25519_PRIVATE_KEY_LEN: usize = 64;
+
+struct OpenSshReader<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> OpenSshReader<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, offset: 0 }
+    }
+
+    fn read_bytes(&mut self, len: usize) -> Option<&'a [u8]> {
+        let end = self.offset.checked_add(len)?;
+        let bytes = self.bytes.get(self.offset..end)?;
+        self.offset = end;
+        Some(bytes)
+    }
+
+    fn read_u32(&mut self) -> Option<u32> {
+        Some(u32::from_be_bytes(self.read_bytes(4)?.try_into().ok()?))
+    }
+
+    fn read_string(&mut self) -> Option<&'a [u8]> {
+        let len = usize::try_from(self.read_u32()?).ok()?;
+        self.read_bytes(len)
+    }
+
+    fn remaining(&self) -> &'a [u8] {
+        self.bytes.get(self.offset..).unwrap_or_default()
+    }
+
+    fn is_finished(&self) -> bool {
+        self.offset == self.bytes.len()
+    }
+}
+
+fn openssh_private_key_body(private_key: &str) -> Option<Zeroizing<String>> {
+    let mut lines = private_key
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    if lines.next()? != OPENSSH_PRIVATE_KEY_HEADER {
+        return None;
+    }
+
+    let mut body = Zeroizing::new(String::new());
+    for line in lines {
+        if line == OPENSSH_PRIVATE_KEY_FOOTER {
+            return (!body.is_empty()).then_some(body);
+        }
+        body.push_str(line);
+    }
+    None
+}
+
+fn parse_ed25519_public_key(blob: &[u8]) -> Option<&[u8]> {
+    let mut reader = OpenSshReader::new(blob);
+    if reader.read_string()? != ED25519_KEY_TYPE {
+        return None;
+    }
+    let key = reader.read_string()?;
+    (key.len() == ED25519_PUBLIC_KEY_LEN && reader.is_finished()).then_some(key)
+}
+
+fn xshell_ed25519_private_prefix<'a>(
+    private_section: &'a [u8],
+    outer_public_key: &[u8],
+) -> Option<&'a [u8]> {
+    let mut reader = OpenSshReader::new(private_section);
+    let checkint = reader.read_u32()?;
+    if checkint != reader.read_u32()? {
+        return None;
+    }
+    if reader.read_string()? != ED25519_KEY_TYPE
+        || reader.read_string()? != outer_public_key
+        || reader.read_string()?.len() != ED25519_PRIVATE_KEY_LEN
+    {
+        return None;
+    }
+
+    let prefix_end = reader.offset;
+    // Xshell omits the mandatory empty comment string and writes one padding
+    // byte directly after the private key. Require that exact remainder so a
+    // different corruption cannot be rewritten as if it were this bug.
+    if reader.remaining() != [OPENSSH_PADDING[0]].as_slice() {
+        return None;
+    }
+    Some(&private_section[..prefix_end])
+}
+
+/// Xshell exports unencrypted OpenSSH Ed25519 private keys without the mandatory
+/// empty comment string. The key material is intact, but OpenSSH and `ssh-key`
+/// reject the file because the private section ends after a single padding byte.
+/// Rebuild only that exact structure and verify the result before returning it.
+pub fn repair_xshell_openssh_ed25519_private_key(private_key: &str) -> Option<Zeroizing<String>> {
+    let body = openssh_private_key_body(private_key)?;
+    let decoded = Zeroizing::new(BASE64.decode(body.as_bytes()).ok()?);
+    let raw = decoded.as_slice();
+
+    let mut reader = OpenSshReader::new(raw);
+    if reader.read_bytes(OPENSSH_KEY_MAGIC.len())? != OPENSSH_KEY_MAGIC
+        || reader.read_string()? != b"none".as_slice()
+        || reader.read_string()? != b"none".as_slice()
+        || !reader.read_string()?.is_empty()
+        || reader.read_u32()? != 1
+    {
+        return None;
+    }
+
+    let outer_public_blob = reader.read_string()?;
+    let outer_public_key = parse_ed25519_public_key(outer_public_blob)?;
+    let private_length_offset = reader.offset;
+    let private_length = usize::try_from(reader.read_u32()?).ok()?;
+    let private_section = reader.read_bytes(private_length)?;
+    if !reader.is_finished() {
+        return None;
+    }
+
+    let private_prefix = xshell_ed25519_private_prefix(private_section, outer_public_key)?;
+    let mut repaired_private = Zeroizing::new(Vec::with_capacity(
+        private_prefix.len() + 4 + OPENSSH_BLOCK_SIZE,
+    ));
+    repaired_private.extend_from_slice(private_prefix);
+    repaired_private.extend_from_slice(&[0; 4]);
+    let padding_len = OPENSSH_BLOCK_SIZE - (repaired_private.len() % OPENSSH_BLOCK_SIZE);
+    repaired_private.extend_from_slice(&OPENSSH_PADDING[..padding_len]);
+
+    let mut repaired_raw = Zeroizing::new(Vec::with_capacity(
+        raw.len() - private_section.len() + repaired_private.len(),
+    ));
+    repaired_raw.extend_from_slice(&raw[..private_length_offset]);
+    repaired_raw.extend_from_slice(&u32::try_from(repaired_private.len()).ok()?.to_be_bytes());
+    repaired_raw.extend_from_slice(&repaired_private);
+
+    let encoded = Zeroizing::new(BASE64.encode(repaired_raw.as_slice()));
+    let mut repaired = String::with_capacity(encoded.len() + 128);
+    repaired.push_str(OPENSSH_PRIVATE_KEY_HEADER);
+    repaired.push('\n');
+    for line in encoded.as_bytes().chunks(70) {
+        repaired.push_str(std::str::from_utf8(line).ok()?);
+        repaired.push('\n');
+    }
+    repaired.push_str(OPENSSH_PRIVATE_KEY_FOOTER);
+    repaired.push('\n');
+    let repaired = Zeroizing::new(repaired);
+
+    // Do not publish a best-effort rewrite: the repaired text must decode and
+    // preserve the same public key before it can replace the stored secret.
+    let decoded = russh::keys::decode_secret_key(repaired.as_str(), None).ok()?;
+    (decoded.algorithm() == russh::keys::Algorithm::Ed25519
+        && decoded.public_key().public_key_bytes().as_slice() == outer_public_blob)
+        .then_some(repaired)
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SshKeyInfo {
@@ -71,10 +235,15 @@ pub(crate) fn default_private_key_status(
         return None;
     }
     let key_data = Zeroizing::new(std::fs::read_to_string(path).ok()?);
-    if private_key_text_looks_unsupported_direct_key(&key_data) {
+    let repaired = repair_xshell_openssh_ed25519_private_key(key_data.as_str());
+    let key_data = repaired
+        .as_deref()
+        .map(String::as_str)
+        .unwrap_or(key_data.as_str());
+    if private_key_text_looks_unsupported_direct_key(key_data) {
         return None;
     }
-    match russh::keys::decode_secret_key(&key_data, passphrase) {
+    match russh::keys::decode_secret_key(key_data, passphrase) {
         Ok(_) => Some(DefaultPrivateKeyStatus::Loadable),
         Err(error) if private_key_error_is_passphrase_related(&error) => {
             Some(DefaultPrivateKeyStatus::RequiresPassphrase)
@@ -127,13 +296,149 @@ fn ssh_key_type_from_name(name: &str) -> &'static str {
 }
 
 #[cfg(test)]
+pub(crate) struct XshellEd25519KeyFixture {
+    pub valid: String,
+    pub malformed: String,
+    pub public_key: Vec<u8>,
+}
+
+#[cfg(test)]
+fn fixture_read_u32(bytes: &[u8], offset: &mut usize) -> u32 {
+    let value = u32::from_be_bytes(
+        bytes[*offset..*offset + 4]
+            .try_into()
+            .expect("fixture integer"),
+    );
+    *offset += 4;
+    value
+}
+
+#[cfg(test)]
+fn fixture_read_string<'a>(bytes: &'a [u8], offset: &mut usize) -> &'a [u8] {
+    let len = usize::try_from(fixture_read_u32(bytes, offset)).expect("fixture string length");
+    let value = &bytes[*offset..*offset + len];
+    *offset += len;
+    value
+}
+
+#[cfg(test)]
+fn fixture_encode_openssh_private_key(raw: &[u8]) -> String {
+    let encoded = BASE64.encode(raw);
+    let mut text = String::new();
+    text.push_str(OPENSSH_PRIVATE_KEY_HEADER);
+    text.push('\n');
+    for line in encoded.as_bytes().chunks(70) {
+        text.push_str(std::str::from_utf8(line).expect("fixture base64"));
+        text.push('\n');
+    }
+    text.push_str(OPENSSH_PRIVATE_KEY_FOOTER);
+    text.push('\n');
+    text
+}
+
+#[cfg(test)]
+pub(crate) fn xshell_ed25519_key_fixture() -> XshellEd25519KeyFixture {
+    let mut rng = rand10::rand_core::UnwrapErr(rand10::rngs::SysRng);
+    let key = russh::keys::PrivateKey::random(&mut rng, russh::keys::Algorithm::Ed25519)
+        .expect("fixture key");
+    let public_key = key.public_key().public_key_bytes();
+    let valid = key
+        .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+        .expect("fixture openssh key")
+        .to_string();
+    let body = valid
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect::<String>();
+    let raw = BASE64.decode(body).expect("fixture base64 body");
+
+    let mut offset = OPENSSH_KEY_MAGIC.len();
+    assert_eq!(&raw[..offset], OPENSSH_KEY_MAGIC);
+    assert_eq!(
+        fixture_read_string(&raw, &mut offset),
+        b"none".as_slice(),
+        "fixture key must be unencrypted"
+    );
+    assert_eq!(
+        fixture_read_string(&raw, &mut offset),
+        b"none".as_slice(),
+        "fixture key must not use a KDF"
+    );
+    assert!(fixture_read_string(&raw, &mut offset).is_empty());
+    assert_eq!(fixture_read_u32(&raw, &mut offset), 1);
+    let outer_public_blob = fixture_read_string(&raw, &mut offset);
+    let mut public_offset = 0;
+    assert_eq!(
+        fixture_read_string(outer_public_blob, &mut public_offset),
+        ED25519_KEY_TYPE
+    );
+    let outer_public_key = fixture_read_string(outer_public_blob, &mut public_offset);
+    assert_eq!(public_offset, outer_public_blob.len());
+    let private_length_offset = offset;
+    let private_length = usize::try_from(fixture_read_u32(&raw, &mut offset))
+        .expect("fixture private section length");
+    let private_section = &raw[offset..offset + private_length];
+    assert_eq!(offset + private_length, raw.len());
+
+    let mut private_offset = 0;
+    let checkint = fixture_read_u32(private_section, &mut private_offset);
+    assert_eq!(
+        checkint,
+        fixture_read_u32(private_section, &mut private_offset)
+    );
+    assert_eq!(
+        fixture_read_string(private_section, &mut private_offset),
+        ED25519_KEY_TYPE
+    );
+    assert_eq!(
+        fixture_read_string(private_section, &mut private_offset),
+        outer_public_key
+    );
+    assert_eq!(
+        fixture_read_string(private_section, &mut private_offset).len(),
+        ED25519_PRIVATE_KEY_LEN
+    );
+    assert_eq!(
+        fixture_read_u32(private_section, &mut private_offset),
+        0,
+        "fixture comment must be empty"
+    );
+    let padding_len = OPENSSH_BLOCK_SIZE - (private_offset % OPENSSH_BLOCK_SIZE);
+    assert_eq!(
+        &private_section[private_offset..],
+        &OPENSSH_PADDING[..padding_len]
+    );
+
+    // Xshell exports the same key without the four-byte empty comment field.
+    let mut malformed_private = private_section[..private_offset - 4].to_vec();
+    let padding_len = OPENSSH_BLOCK_SIZE - (malformed_private.len() % OPENSSH_BLOCK_SIZE);
+    malformed_private.extend_from_slice(&OPENSSH_PADDING[..padding_len]);
+    let mut malformed_raw = raw[..private_length_offset].to_vec();
+    malformed_raw.extend_from_slice(
+        &u32::try_from(malformed_private.len())
+            .expect("malformed private section length")
+            .to_be_bytes(),
+    );
+    malformed_raw.extend_from_slice(&malformed_private);
+
+    XshellEd25519KeyFixture {
+        valid,
+        malformed: fixture_encode_openssh_private_key(&malformed_raw),
+        public_key,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use rand10::{rand_core::UnwrapErr, rngs::SysRng};
-    use russh::keys::{Algorithm, PrivateKey, ssh_key::LineEnding};
+    use russh::keys::{Algorithm, PrivateKey, PublicKeyBase64, ssh_key::LineEnding};
 
-    use super::{DefaultPrivateKeyStatus, default_private_key_status};
+    use super::{
+        DefaultPrivateKeyStatus, default_private_key_status,
+        repair_xshell_openssh_ed25519_private_key, xshell_ed25519_key_fixture,
+    };
 
     fn unique_temp_dir(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
@@ -193,5 +498,26 @@ mod tests {
         );
         assert_eq!(super::ssh_key_type_from_name("id_ed25519_sk"), "ED25519-SK");
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn repairs_xshell_ed25519_private_key_missing_comment_field() {
+        let fixture = xshell_ed25519_key_fixture();
+        assert!(russh::keys::decode_secret_key(&fixture.valid, None).is_ok());
+        assert!(
+            russh::keys::decode_secret_key(&fixture.malformed, None).is_err(),
+            "fixture must reproduce the Xshell parse failure"
+        );
+
+        let repaired = repair_xshell_openssh_ed25519_private_key(&fixture.malformed)
+            .expect("Xshell Ed25519 export should be repairable");
+        let key = russh::keys::decode_secret_key(&repaired, None)
+            .expect("repaired Xshell Ed25519 key should parse");
+        assert_eq!(key.algorithm(), Algorithm::Ed25519);
+        assert_eq!(key.public_key().public_key_bytes(), fixture.public_key);
+        assert!(
+            repair_xshell_openssh_ed25519_private_key(&fixture.valid).is_none(),
+            "well-formed keys must not be rewritten"
+        );
     }
 }

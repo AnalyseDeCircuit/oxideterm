@@ -51,7 +51,9 @@ pub use ssh_config_export::{
 pub use ssh_config_sync::{
     SshConfigSyncOutcome, SshConfigSyncService, sync_ssh_config_path_into_store,
 };
-pub use ssh_keys::{SshKeyInfo, list_available_ssh_keys};
+pub use ssh_keys::{
+    SshKeyInfo, list_available_ssh_keys, repair_xshell_openssh_ed25519_private_key,
+};
 pub use store::{
     ApplySavedConnectionsSyncOutcome, ApplySavedConnectionsSyncSnapshotResult, AuthType,
     BLE_ATT_MTU_MAX, BLE_ATT_MTU_MIN, BleProfile, BleProfilesSyncSnapshot,
