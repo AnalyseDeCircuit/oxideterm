@@ -1,0 +1,191 @@
+# Mirrors GitHub Release notes and binary installers to AtomGit Releases
+# (https://atomgit.com/furontea/oxideterm). Git commits and tags are already
+# mirrored by AtomGit's built-in sync, so this workflow only runs on release
+# publication or manual dispatch.
+#
+# Required repository secret:
+#   ATOMGIT_TOKEN  AtomGit personal access token with Release write access
+name: Sync AtomGit Release
+
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing GitHub Release tag to mirror to AtomGit (e.g. v2.5.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-atomgit-release-${{ inputs.release_tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  mirror-release:
+    name: Mirror GitHub Release assets to AtomGit
+    if: github.repository == 'AnalyseDeCircuit/oxideterm'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Mirror release and assets to AtomGit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+          ATOMGIT_OWNER: furontea
+          ATOMGIT_REPO: oxideterm
+          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ATOMGIT_TOKEN}" ]]; then
+            echo "::error::ATOMGIT_TOKEN secret is not configured in GitHub repository secrets."
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import tempfile
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          tag = os.environ["RELEASE_TAG"].strip()
+          token = os.environ["ATOMGIT_TOKEN"].strip()
+          gh_repo = os.environ["GH_REPO"]
+          owner = os.environ["ATOMGIT_OWNER"]
+          repo = os.environ["ATOMGIT_REPO"]
+          api_base = f"https://api.atomgit.com/api/v5/repos/{owner}/{repo}"
+
+          if not tag:
+              raise SystemExit("RELEASE_TAG is empty.")
+
+          gh_meta = json.loads(
+              subprocess.check_output(
+                  [
+                      "gh",
+                      "release",
+                      "view",
+                      tag,
+                      "-R",
+                      gh_repo,
+                      "--json",
+                      "tagName,name,body,isPrerelease,targetCommitish,assets",
+                  ],
+                  text=True,
+              )
+          )
+
+          def atomgit_request(method, path, payload=None):
+              url = f"{api_base}{path}"
+              data = None
+              headers = {
+                  "PRIVATE-TOKEN": token,
+                  "Accept": "application/json",
+              }
+              if payload is not None:
+                  data = json.dumps(payload).encode("utf-8")
+                  headers["Content-Type"] = "application/json"
+              req = urllib.request.Request(url, data=data, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as resp:
+                      raw = resp.read().decode("utf-8", errors="replace")
+                      return resp.status, json.loads(raw) if raw.strip() else {}
+              except urllib.error.HTTPError as exc:
+                  err_body = exc.read().decode("utf-8", errors="replace")
+                  return exc.code, err_body
+
+          # Check whether the release already exists on AtomGit so reruns stay idempotent.
+          status, releases = atomgit_request("GET", "/releases?per_page=100")
+          if status != 200 or not isinstance(releases, list):
+              raise SystemExit(f"Failed to list AtomGit releases (HTTP {status}): {releases}")
+
+          existing = next(
+              (item for item in releases if isinstance(item, dict) and item.get("tag_name") == tag),
+              None,
+          )
+          if existing is None:
+              create_payload = {
+                  "tag_name": tag,
+                  "target_commitish": gh_meta.get("targetCommitish") or "main",
+                  "name": gh_meta.get("name") or tag,
+                  "body": gh_meta.get("body") or "",
+                  "prerelease": bool(gh_meta.get("isPrerelease", False)),
+              }
+              status, created = atomgit_request("POST", "/releases", create_payload)
+              if status not in (200, 201):
+                  raise SystemExit(f"Failed to create AtomGit release {tag} (HTTP {status}): {created}")
+              existing = created if isinstance(created, dict) else {}
+              print(f"Created AtomGit release for {tag}.")
+          else:
+              print(f"AtomGit release {tag} already exists; syncing missing assets.")
+
+          existing_names = set()
+          for key in ("assets", "attach_files"):
+              for item in existing.get(key) or []:
+                  if isinstance(item, dict) and item.get("name"):
+                      existing_names.add(item["name"])
+
+          assets = gh_meta.get("assets") or []
+          print(f"GitHub release {tag} has {len(assets)} assets ({len(existing_names)} already on AtomGit).")
+
+          encoded_tag = urllib.parse.quote(tag, safe="")
+          with tempfile.TemporaryDirectory(prefix="atomgit-assets-") as tmpdir:
+              for asset in assets:
+                  name = asset["name"]
+                  size_mb = asset.get("size", 0) / (1024 * 1024)
+                  if name in existing_names:
+                      print(f"Skipping existing asset: {name}")
+                      continue
+
+                  print(f"Downloading {name} ({size_mb:.1f} MiB) from GitHub Release {tag}...")
+                  subprocess.check_call(
+                      [
+                          "gh",
+                          "release",
+                          "download",
+                          tag,
+                          "-R",
+                          gh_repo,
+                          "-p",
+                          name,
+                          "-D",
+                          tmpdir,
+                          "--clobber",
+                      ]
+                  )
+                  local_path = os.path.join(tmpdir, name)
+
+                  encoded_name = urllib.parse.quote(name, safe="")
+                  status, upload_info = atomgit_request(
+                      "GET",
+                      f"/releases/{encoded_tag}/upload_url?file_name={encoded_name}",
+                  )
+                  if status != 200 or not isinstance(upload_info, dict) or not upload_info.get("url"):
+                      raise SystemExit(
+                          f"Failed to obtain AtomGit upload URL for {name} (HTTP {status}): {upload_info}"
+                      )
+
+                  upload_url = upload_info["url"]
+                  upload_headers = upload_info.get("headers") or {}
+                  curl_cmd = ["curl", "-fsS", "--retry", "3", "-X", "PUT", "-T", local_path]
+                  for header_name, header_val in upload_headers.items():
+                      curl_cmd.extend(["-H", f"{header_name}: {header_val}"])
+                  curl_cmd.append(upload_url)
+
+                  print(f"Uploading {name} ({size_mb:.1f} MiB) to AtomGit...")
+                  # Avoid echoing curl_cmd because upload_url carries pre-signed OBS query params.
+                  proc = subprocess.run(curl_cmd, capture_output=True, text=True)
+                  os.remove(local_path)
+                  if proc.returncode != 0:
+                      raise SystemExit(
+                          f"Failed to upload {name} to AtomGit (exit {proc.returncode}): {proc.stderr.strip()}"
+                      )
+                  print(f"Uploaded {name}.")
+          PY
