@@ -176,7 +176,7 @@ jobs:
           )
 
           def sync_one(asset, tmpdir):
-              nonlocal completed_count, completed_bytes
+              global completed_count, completed_bytes
               name = asset["name"]
               size_bytes = asset.get("size", 0)
               size_mb = size_bytes / (1024 * 1024)
