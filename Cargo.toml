@@ -393,6 +393,7 @@ nonminimal_bool = "allow"
 
 [profile.release]
 lto = "thin"
+codegen-units = 1
 strip = true
 # Preserve unwinding so catch_unwind isolation in SSH/BLE/plugin workers and Tokio tasks remains active.
 panic = "unwind"
@@ -484,6 +485,10 @@ argon2 = { opt-level = 3 }
 # Native code editor buffer and paint hot paths
 oxideterm-editor-core = { opt-level = 3 }
 oxideterm-gpui-editor = { opt-level = 3 }
+
+# Keep the leaf binary crate parallelized so final codegen/ThinLTO does not single-thread CI,
+# while all library/dependency crates keep codegen-units = 1 for smaller and tighter codegen.
+oxideterm-gpui-app = { codegen-units = 16 }
 
 [profile.dev]
 opt-level = 0
