@@ -287,18 +287,24 @@ fn viewport_resize_recovers_after_ssh_queue_backpressure(cx: &mut TestAppContext
         "the control queue must actually apply backpressure"
     );
     assert_eq!(pending_after_failure, Some(target));
-    peer.runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while terminal.lock().set_focused(false).is_err() {
-                assert!(activity.notified().await);
-            }
-        })
-        .await
-        .unwrap();
-    });
-    cx.run_until_parked();
-    cx.executor().advance_clock(PTY_RESIZE_DEBOUNCE);
-    cx.run_until_parked();
+    // Drive the real retry loop while the SSH worker drains backpressure.
+    // Probing with another control message can immediately refill the single
+    // freed slot before the simulated debounce timer runs.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while pane.read_with(cx, |pane, _| pane.last_pty_resize != Some(target)) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "pending PTY resize was not accepted after backpressure cleared"
+        );
+        cx.executor().advance_clock(PTY_RESIZE_DEBOUNCE);
+        cx.run_until_parked();
+        if pane.read_with(cx, |pane, _| pane.last_pty_resize == Some(target)) {
+            break;
+        }
+        peer.runtime.block_on(async {
+            let _ = tokio::time::timeout(Duration::from_millis(50), activity.notified()).await;
+        });
+    }
     peer.runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(5), async {
             while terminal.lock().snapshot().rows != 8 {
@@ -308,8 +314,15 @@ fn viewport_resize_recovers_after_ssh_queue_backpressure(cx: &mut TestAppContext
         .await
         .unwrap();
     });
-    cx.executor().advance_clock(PTY_RESIZE_DEBOUNCE);
-    cx.run_until_parked();
+    let ack_deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while pane.read_with(cx, |pane, _| pane.pending_pty_resize.is_some()) {
+        assert!(
+            std::time::Instant::now() < ack_deadline,
+            "pending PTY resize was not acknowledged after backend resized"
+        );
+        cx.executor().advance_clock(PTY_RESIZE_DEBOUNCE);
+        cx.run_until_parked();
+    }
     pane.read_with(cx, |pane, _| {
         assert_eq!((pane.snapshot.cols, pane.snapshot.rows), (target.0, 8));
         assert_eq!(pane.pending_pty_resize, None);
