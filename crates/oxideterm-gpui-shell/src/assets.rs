@@ -168,6 +168,11 @@ impl AssetSource for PortableAssets {
             "icons/oxide-mark.svg" => {
                 Some(include_bytes!("../resources/icons/oxide-mark.svg").as_slice())
             }
+            // Badge-sized marks: thicker strokes and rounder caps than the
+            // generic lucide glyphs so they stay legible at 16.5px inside a
+            // 24px tile.
+            "status/error-x.svg" => Some(STATUS_ERROR_X.as_bytes()),
+            "status/info-i.svg" => Some(STATUS_INFO_I.as_bytes()),
             _ => lucide(path)
                 .map(str::as_bytes)
                 .or_else(|| oxideterm_gpui_ui::file_icons::load_asset(path)),
@@ -337,6 +342,11 @@ const USER_ROUND: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" h
 
 const WIFI: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></svg>"#;
 const WIFI_OFF: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/></svg>"#;
+const STATUS_ERROR_X: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><path d="m3.2 3.2 9.6 9.6M12.8 3.2l-9.6 9.6"/></svg>"#;
+/// Counterpart to the cross: a filled dot plus a round-capped stem. The stem
+/// keeps at least the cross stroke weight, and the dot-to-stem span sums to
+/// ~13.6 units so the mark's total length matches the cross's diagonal.
+const STATUS_INFO_I: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"><circle cx="8" cy="2.9" r="1.7" fill="currentColor" stroke="none"/><path d="M8 7.3v5.9"/></svg>"#;
 const X: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
 const ZAP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>"#;
 const ARCHIVE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>"#;

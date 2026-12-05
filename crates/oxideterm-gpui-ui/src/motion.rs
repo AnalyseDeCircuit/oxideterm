@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, Div, Element, ElementId, GlobalElementId,
@@ -25,6 +25,9 @@ pub enum MotionDuration {
     Micro,
     Control,
     Overlay,
+    /// Long ambient drifts (for example a notice floating away) need to stay
+    /// readable instead of snapping off screen.
+    Drift,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,6 +45,16 @@ pub enum ExitPhase {
 const FORM_ENTER_OFFSET_Y: f32 = 12.0;
 // Six time constants distribute acceleration and deceleration cleanly over the tier window.
 const SETTLE_RESPONSE: f32 = 6.0;
+/// Time constant for absorbing a column reflow into a notice row. Removing a
+/// row above shifts every row below it in a single frame; without this glide a
+/// notice still mid-flight would snap by a whole row height.
+const ROW_REFLOW_TAU_SECONDS: f32 = 0.22;
+
+/// Share of one frame's reflow a row should cover, derived from the frame's
+/// active time so a paused drive also freezes the glide.
+pub(crate) fn reflow_blend(dt_seconds: f32) -> f32 {
+    1.0 - (-dt_seconds.max(0.0) / ROW_REFLOW_TAU_SECONDS).exp()
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExitPresence {
@@ -85,6 +98,9 @@ pub fn duration(tokens: &ThemeTokens, tier: MotionDuration) -> Duration {
         MotionDuration::Micro => tokens.motion.short_duration_ms,
         MotionDuration::Control => tokens.motion.normal_duration_ms,
         MotionDuration::Overlay => tokens.motion.long_duration_ms,
+        // A fixed multiple keeps ambient drift slow without introducing another
+        // theme token that every preset would have to maintain.
+        MotionDuration::Drift => tokens.motion.long_duration_ms.saturating_mul(24),
     };
     Duration::from_millis(millis)
 }
@@ -133,6 +149,63 @@ pub fn ease_in_out_cubic(progress: f32) -> f32 {
     }
 }
 
+/// Wall-clock state for a fixed-duration motion. The transient exit and the
+/// dock rise both advance through this, so their pacing cannot drift apart.
+#[derive(Clone, Copy)]
+pub(crate) struct MotionClock {
+    started_at: std::time::Instant,
+    paused_for: f32,
+    paused_since: Option<std::time::Instant>,
+}
+
+impl MotionClock {
+    pub(crate) fn started(now: std::time::Instant) -> Self {
+        Self {
+            started_at: now,
+            paused_for: 0.0,
+            paused_since: None,
+        }
+    }
+
+    /// Progress in 0..=1 for a fixed duration. Pausing freezes it and resuming
+    /// subtracts the pause, so the motion tracks real elapsed time instead of
+    /// accumulating per-frame deltas: a low frame rate or a stall cannot stretch
+    /// it past the nominal duration. Disabled or reduced motion reports the
+    /// settled end state without scheduling another frame.
+    pub(crate) fn advance(
+        &mut self,
+        window: &mut Window,
+        now: std::time::Instant,
+        duration_seconds: f32,
+        animate: bool,
+        paused: bool,
+    ) -> f32 {
+        if !animate {
+            return 1.0;
+        }
+        let progress = (self.active_elapsed(now, paused) / duration_seconds).clamp(0.0, 1.0);
+        if !paused && progress < 1.0 {
+            window.request_animation_frame();
+        }
+        progress
+    }
+
+    fn active_elapsed(&mut self, now: std::time::Instant, paused: bool) -> f32 {
+        if paused {
+            self.paused_since.get_or_insert(now);
+        } else if let Some(since) = self.paused_since.take() {
+            self.paused_for += now.saturating_duration_since(since).as_secs_f32();
+        }
+        let current_pause = self.paused_since.map_or(0.0, |since| {
+            now.saturating_duration_since(since).as_secs_f32()
+        });
+        (now.saturating_duration_since(self.started_at).as_secs_f32()
+            - self.paused_for
+            - current_pause)
+            .max(0.0)
+    }
+}
+
 /// The response follows the existing duration tiers. Critical damping keeps
 /// opacity and clipped geometry bounded while preserving velocity on reversal.
 pub fn spring_config(tokens: &ThemeTokens, tier: MotionDuration) -> SpringConfig {
@@ -144,6 +217,7 @@ pub fn phase_spring_config(
     tier: MotionDuration,
     phase: MotionPhase,
 ) -> SpringConfig {
+    // Critically damped profile tuned to settle within the tier duration.
     let seconds = phase_duration(tokens, tier, phase).as_secs_f32().max(0.001);
     let frequency = SETTLE_RESPONSE / seconds;
     SpringConfig::new(frequency * frequency, 2.0 * frequency, 1.0)
@@ -340,6 +414,128 @@ struct VisualSlideSurface {
     rendered: Option<AnyElement>,
 }
 
+/// Time-driven exit surface: an ease-out ascent with a fade starting partway
+/// up. Split from the spring-driven [`VisualSlideSurface`] so the two motion
+/// models own separate element types and state shapes instead of branching on
+/// an `Option` inside one element.
+struct TimeExit {
+    /// Element-state key for the motion clock; suffixed so it never collides
+    /// with the enter spring's state at the same tree position.
+    state_id: ElementId,
+    element: Option<Div>,
+    duration: Duration,
+    exit_offset_y: f32,
+    paused: bool,
+    /// The theme allows the motion; `App::reduce_motion` wins at run time.
+    animate: bool,
+    /// Receives the current offset each frame so a later enter phase can
+    /// resume from the visible position instead of teleporting.
+    offset_report: Option<Rc<Cell<f32>>>,
+    opacity: f32,
+    offset_y: f32,
+    rendered: Option<AnyElement>,
+}
+
+impl IntoElement for TimeExit {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for TimeExit {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.state_id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        if let Some(global_id) = global_id {
+            // The OS preference outranks the theme: reduced motion renders the
+            // settled end state and schedules no frames.
+            let animate = self.animate && !cx.reduce_motion();
+            let progress =
+                window.with_element_state(global_id, |clock: Option<MotionClock>, window| {
+                    let now = std::time::Instant::now();
+                    let mut clock = clock.unwrap_or_else(|| MotionClock::started(now));
+                    let progress = clock.advance(
+                        window,
+                        now,
+                        self.duration.as_secs_f32(),
+                        animate,
+                        self.paused,
+                    );
+                    (progress, clock)
+                });
+            // Ease-out front-loads the travel, matching the dock rise.
+            let eased = ease_out_cubic(progress);
+            // Fade tracks the eased distance fraction so the hold-then-fade
+            // window keeps the same meaning it had under the spring exit.
+            let fade = ((eased - 0.45) / 0.55).clamp(0.0, 1.0);
+            self.opacity = 1.0 - ease_in_out_cubic(fade);
+            self.offset_y = if animate {
+                self.exit_offset_y * eased
+            } else {
+                0.0
+            };
+            if let Some(offset_report) = &self.offset_report {
+                offset_report.set(self.offset_y);
+            }
+        }
+        let div = surface_opacity(
+            self.element.take().expect("time exit element"),
+            self.opacity,
+        );
+        let mut rendered = div.into_any_element();
+        let layout = rendered.request_layout(window, cx);
+        self.rendered = Some(rendered);
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let rendered = self.rendered.as_mut().expect("rendered time exit");
+        window.with_element_offset(point(px(0.0), px(self.offset_y)), |window| {
+            rendered.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.rendered
+            .as_mut()
+            .expect("rendered time exit")
+            .paint(window, cx);
+    }
+}
+
 impl IntoElement for VisualSlideSurface {
     type Element = Self;
     fn into_element(self) -> Self {
@@ -352,6 +548,7 @@ impl Element for VisualSlideSurface {
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
+        // Spring-driven callers attach their own ids via `with_spring`.
         None
     }
 
@@ -555,6 +752,115 @@ pub fn slide_fade_y(
         tier,
         visible,
     )
+}
+
+/// Motion parameters for [`rise_fade_y`], keeping call sites readable instead
+/// of threading a row of adjacent booleans positionally.
+pub struct RiseFadeY {
+    /// Enter phase: signed distance the surface starts below its resting row.
+    pub enter_offset: f32,
+    /// Exit phase: signed distance the surface travels from its resting row.
+    pub exit_offset: f32,
+    /// Duration tier shared by both phases; exits typically use the slower
+    /// ambient drift tier.
+    pub tier: MotionDuration,
+    /// Whether the surface is in its enter (visible) or exit phase.
+    pub visible: bool,
+    /// Freezes the motion in place; the caller resumes it by re-rendering with
+    /// `false`, so hovering a notice keeps it readable instead of drifting on.
+    pub paused: bool,
+    /// Per-frame feedback of the surface's vertical offset: the exit phase
+    /// writes it, and a re-entering surface reads it to start its spring from
+    /// the position the exit left off at instead of teleporting to the enter
+    /// line. Pre-seed with `f32::NAN` for a first arrival.
+    pub offset_feedback: Rc<Cell<f32>>,
+}
+
+/// Distinct element-state key for an exit-phase element, so the enter spring's
+/// state never lingers under the same key once the phase flips.
+fn exit_state_id(id: &ElementId) -> ElementId {
+    ElementId::Name(format!("{id:?}-exit").into())
+}
+
+/// Rises a surface into its resting row and lets it keep travelling upward
+/// while fading out. The enter phase is a spring, while the exit is a
+/// time-driven ease-out over the exit tier so it can share one curve and one
+/// clock with the dock rise. `slide_fade_y` shares one signed offset between
+/// both phases, so an entering surface would start above its resting position.
+pub fn rise_fade_y(
+    tokens: &ThemeTokens,
+    id: impl Into<ElementId>,
+    element: Div,
+    params: RiseFadeY,
+) -> AnyElement {
+    let RiseFadeY {
+        enter_offset,
+        exit_offset,
+        tier,
+        visible,
+        paused,
+        offset_feedback,
+    } = params;
+    let spatial = tokens.motion.spatial_enabled;
+    let id = id.into();
+    if !visible {
+        // The transient exit shares the dock rise's time-driven ease-out over
+        // the exit-tier duration so both ascents read as the same motion; the
+        // fade is the only difference.
+        return TimeExit {
+            // Suffixed so the enter spring's state never lingers under the
+            // same element-state key once the phase flips.
+            state_id: exit_state_id(&id),
+            element: Some(element),
+            duration: phase_duration(tokens, tier, MotionPhase::Exit),
+            exit_offset_y: exit_offset,
+            paused,
+            animate: tokens.motion.enabled && spatial,
+            offset_report: Some(offset_feedback),
+            opacity: 1.0,
+            offset_y: 0.0,
+            rendered: None,
+        }
+        .into_any_element();
+    }
+    // A re-entering surface resumes from the offset the exit left behind: the
+    // enter maps progress -> `enter_offset * (1 - progress)`, so resuming at
+    // `last` px means starting the spring at `1 - last/enter_offset` (a value
+    // above 1 for an offset carried above the resting row).
+    let last = offset_feedback.get();
+    let from = if spatial && last.is_finite() && last != 0.0 {
+        (1.0 - last / enter_offset).max(0.0)
+    } else {
+        0.0
+    };
+    let travel = phase_spatial_spring(tokens, tier, MotionPhase::Enter, 1.0).from(from);
+    let travel = if paused {
+        travel.playback(SpringPlayback::Paused)
+    } else {
+        travel
+    };
+    VisualSlideSurface {
+        element: Some(element),
+        opacity: 0.0,
+        offset: point(px(0.0), px(0.0)),
+        scale: 1.0,
+        transform_origin: point(0.5, 0.5),
+        rendered: None,
+    }
+    .with_spring(id, travel, move |mut surface, travel| {
+        let progress = travel.clamp(0.0, 1.0);
+        surface.offset = if spatial {
+            // Unclamped: a resumed spring starts above 1 (the exit offset the
+            // surface carried), and clamping would snap it to the resting row.
+            point(px(0.0), px(enter_offset * (1.0 - travel)))
+        } else {
+            // Reduced motion keeps the surface in place and only fades it.
+            point(px(0.0), px(0.0))
+        };
+        surface.opacity = progress;
+        surface
+    })
+    .into_any_element()
 }
 
 pub fn zoom_fade_in_y(

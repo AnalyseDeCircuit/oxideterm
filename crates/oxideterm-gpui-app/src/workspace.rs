@@ -417,6 +417,9 @@ pub(crate) struct WorkspaceApp {
     main_window_tabs: Entity<MeasuredTabStrip>,
     tab_context_menu: Option<(TabId, Entity<oxideterm_gpui_shell::tabs::menu::TabMenu>)>,
     tab_rename_dialog: Option<TabRenameDialog>,
+    /// Shared motion registry for rising notices (flow-row positions and the
+    /// dock glide pace); owned here and handed to the render call each frame.
+    rising_notice_motion: oxideterm_gpui_ui::RisingNoticeMotion,
     detached_tab_return_drag: Option<DetachedTabReturnDrag>,
     detached_tab_return_handoff: Option<DetachedTabReturnHandoff>,
     next_tab_window_handoff_generation: u64,
