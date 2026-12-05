@@ -173,6 +173,38 @@ pub(crate) fn validate_native_plugin_staged_package(
     if background_sources.iter().any(|path| !path.is_file()) {
         return Err("Background pack media is missing".into());
     }
+    if let Some(remote_agents) = manifest
+        .contributes
+        .as_ref()
+        .and_then(|value| value.remote_agents.as_ref())
+    {
+        const MAX_REMOTE_AGENT_BINARY_BYTES: u64 = 32 * 1024 * 1024;
+        for (target, binary) in &remote_agents.targets {
+            validate_archive_path(binary.path.as_bytes())?;
+            let path = source_dir.join(&binary.path);
+            if !path.is_file() {
+                return Err(format!("Remote agent binary for {target} is missing"));
+            }
+            let mut bytes = Vec::new();
+            fs::File::open(&path)
+                .map_err(|error| error.to_string())?
+                .take(MAX_REMOTE_AGENT_BINARY_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|error| error.to_string())?;
+            if bytes.len() as u64 > MAX_REMOTE_AGENT_BINARY_BYTES
+                || native_plugin_sha256_hex(&bytes) != binary.sha256
+            {
+                return Err(format!(
+                    "Remote agent binary for {target} failed size or checksum verification"
+                ));
+            }
+            if !bytes.starts_with(b"\x7fELF") {
+                return Err(format!(
+                    "Remote agent binary for {target} is not a Linux ELF executable"
+                ));
+            }
+        }
+    }
     if let Some(language) = manifest
         .contributes
         .as_ref()

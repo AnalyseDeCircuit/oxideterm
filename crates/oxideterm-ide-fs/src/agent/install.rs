@@ -59,10 +59,82 @@ fn parse_remote_version_output(output: &str) -> RemoteAgentInstallState {
 }
 
 const ENCODED_AGENT_SUFFIX: &str = ".b64";
+const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
 
-fn resolve_agent_binary(target: &str) -> Result<PathBuf, AgentError> {
+/// Verified remote-agent binary contributed by an enabled `manifest-only` plugin.
+///
+/// The host never executes this binary locally; it is only hashed, validated as
+/// a Linux ELF executable, and uploaded to the remote SSH target on demand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginRemoteAgentBinary {
+    pub plugin_id: String,
+    pub target: String,
+    pub compatibility_version: u32,
+    pub path: PathBuf,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone)]
+struct ResolvedAgentBinary {
+    path: PathBuf,
+    expected_sha256: Option<String>,
+}
+
+static PLUGIN_REMOTE_AGENTS: LazyLock<StdRwLock<Vec<PluginRemoteAgentBinary>>> =
+    LazyLock::new(|| StdRwLock::new(Vec::new()));
+
+/// Replace the active set of plugin-provided remote agent binaries.
+pub fn set_plugin_remote_agents(binaries: Vec<PluginRemoteAgentBinary>) {
+    let mut guard = PLUGIN_REMOTE_AGENTS
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = binaries;
+}
+
+fn resolve_agent_binary(target: &str) -> Result<ResolvedAgentBinary, AgentError> {
     let file_name = format!("oxideterm-agent-{target}");
-    resolve_agent_binary_in_dirs(&file_name, agent_resource_dirs())
+    if let Some(dir) = std::env::var_os("OXIDETERM_AGENT_DIR")
+        && let Ok(path) = resolve_agent_binary_in_dirs(&file_name, [PathBuf::from(dir)])
+    {
+        return Ok(ResolvedAgentBinary {
+            path,
+            expected_sha256: None,
+        });
+    }
+
+    if let Some(plugin_binary) = resolve_plugin_remote_agent_binary(target) {
+        return Ok(plugin_binary);
+    }
+
+    if let Ok(path) = resolve_agent_binary_in_dirs(&file_name, fallback_agent_resource_dirs()) {
+        return Ok(ResolvedAgentBinary {
+            path,
+            expected_sha256: None,
+        });
+    }
+
+    Err(AgentError::BinaryNotFound(format!(
+        "agents/{file_name}; install the OxideTerm Remote Agent plugin, or set OXIDETERM_AGENT_DIR"
+    )))
+}
+
+fn resolve_plugin_remote_agent_binary(target: &str) -> Option<ResolvedAgentBinary> {
+    let guard = PLUGIN_REMOTE_AGENTS
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.iter().find_map(|entry| {
+        if entry.target == target
+            && entry.compatibility_version == CURRENT_AGENT_COMPATIBILITY_VERSION
+            && entry.path.is_file()
+        {
+            Some(ResolvedAgentBinary {
+                path: entry.path.clone(),
+                expected_sha256: Some(entry.sha256.clone()),
+            })
+        } else {
+            None
+        }
+    })
 }
 
 fn resolve_agent_binary_in_dirs(
@@ -80,21 +152,17 @@ fn resolve_agent_binary_in_dirs(
         }
     }
     Err(AgentError::BinaryNotFound(format!(
-        "agents/{file_name}; set OXIDETERM_AGENT_DIR or package it in app resources"
+        "agents/{file_name}; install the OxideTerm Remote Agent plugin, or set OXIDETERM_AGENT_DIR"
     )))
 }
 
-fn agent_resource_dirs() -> Vec<PathBuf> {
+fn fallback_agent_resource_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(dir) = std::env::var_os("OXIDETERM_AGENT_DIR") {
-        dirs.push(PathBuf::from(dir));
-    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(exe_dir) = exe.parent()
     {
-        // Tauri resolves from app resources. Native keeps the same contract:
-        // package the prebuilt remote-agent binaries under `agents/`, and only
-        // use source-tree locations as developer fallbacks.
+        // Legacy app-bundle and developer fallback locations when no plugin
+        // provides the remote-agent binary.
         dirs.push(exe_dir.join("../Resources/agents"));
         dirs.push(exe_dir.join("resources/agents"));
         dirs.push(exe_dir.join("agents"));
@@ -111,7 +179,7 @@ async fn upload_agent(
     router: &NodeRouter,
     node_id: &NodeId,
     remote_path: &str,
-    binary_path: &PathBuf,
+    binary: &ResolvedAgentBinary,
 ) -> Result<(), AgentError> {
     let remote_dir = remote_path
         .rsplit_once('/')
@@ -128,8 +196,8 @@ async fn upload_agent(
 
     let sftp = router.acquire_sftp(node_id).await?;
     let sftp = sftp.lock().await;
-    let binary = read_agent_binary_payload(binary_path).await?;
-    sftp.write_content(remote_path, &binary)
+    let payload = read_agent_binary_payload(binary).await?;
+    sftp.write_content(remote_path, &payload)
         .await
         .map_err(|error| AgentError::Upload(error.to_string()))?;
     handle
@@ -143,7 +211,27 @@ async fn upload_agent(
     Ok(())
 }
 
-async fn read_agent_binary_payload(binary_path: &PathBuf) -> Result<Vec<u8>, AgentError> {
+async fn read_agent_binary_payload(binary: &ResolvedAgentBinary) -> Result<Vec<u8>, AgentError> {
+    let payload = read_agent_binary_payload_from_path(&binary.path).await?;
+    if let Some(expected_sha256) = &binary.expected_sha256 {
+        if !payload.starts_with(ELF_MAGIC) {
+            return Err(AgentError::LocalIo(format!(
+                "remote agent plugin binary is not a valid Linux ELF executable: {}",
+                binary.path.display()
+            )));
+        }
+        let actual_sha256 = sha256_hex(&payload);
+        if !actual_sha256.eq_ignore_ascii_case(expected_sha256) {
+            return Err(AgentError::LocalIo(format!(
+                "remote agent plugin binary checksum mismatch for {}",
+                binary.path.display()
+            )));
+        }
+    }
+    Ok(payload)
+}
+
+async fn read_agent_binary_payload_from_path(binary_path: &PathBuf) -> Result<Vec<u8>, AgentError> {
     let payload = tokio::fs::read(binary_path)
         .await
         .map_err(|error| AgentError::LocalIo(error.to_string()))?;
@@ -152,15 +240,27 @@ async fn read_agent_binary_payload(binary_path: &PathBuf) -> Result<Vec<u8>, Age
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.ends_with(ENCODED_AGENT_SUFFIX))
     {
-        // Linux AppImages store remote agents as base64 text so appimagetool
-        // does not reject the package for containing foreign-architecture ELF files.
+        // Legacy AppImages stored remote agents as base64 text so appimagetool
+        // would not reject foreign-architecture ELF files.
         let encoded = String::from_utf8(payload)
             .map_err(|error| AgentError::LocalIo(format!("decode bundled agent text: {error}")))?;
         return base64::engine::general_purpose::STANDARD
             .decode(encoded.trim())
-            .map_err(|error| AgentError::LocalIo(format!("decode bundled agent payload: {error}")));
+            .map_err(|error| {
+                AgentError::LocalIo(format!("decode bundled agent payload: {error}"))
+            });
     }
     Ok(payload)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(bytes);
+    let mut output = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        let _ = std::fmt::Write::write_fmt(&mut output, format_args!("{byte:02x}"));
+    }
+    output
 }
 
 fn shell_single_quote(value: &str) -> String {

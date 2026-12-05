@@ -3765,6 +3765,7 @@ fn sample_contributes() -> NativePluginContributes {
         terminal_transport: None,
         file_previews: None,
         language: None,
+        remote_agents: None,
         remote_desktop: None,
         tabs: Some(vec![NativePluginTabDef {
             id: "demo-tab".to_string(),
@@ -3838,6 +3839,118 @@ fn sample_contributes() -> NativePluginContributes {
             overlay_tab: None,
         }]),
     }
+}
+
+#[test]
+fn remote_agent_packages_stay_manifest_only_and_reject_invalid_payloads() {
+    let build_zip = |manifest: serde_json::Value, payload: &[u8]| -> Vec<u8> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default();
+        writer.start_file("plugin.json", options).unwrap();
+        writer
+            .write_all(&serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
+        writer
+            .start_file("agents/oxideterm-agent-x86_64-linux-musl", options)
+            .unwrap();
+        writer.write_all(payload).unwrap();
+        writer.finish().unwrap().into_inner()
+    };
+
+    let elf_payload = b"\x7fELF\x02\x01\x01\x00synthetic-remote-agent";
+    let elf_sha256 = format!("{:x}", Sha256::digest(elf_payload));
+    let id = "com.oxideterm.ide.agent";
+    let valid_manifest = serde_json::json!({
+        "id": id,
+        "name": "OxideTerm Remote Agent",
+        "version": "1.0.0",
+        "engines": { "oxideterm": ">=2.5.0" },
+        "contributes": {
+            "remoteAgents": {
+                "compatibilityVersion": 7,
+                "targets": {
+                    "x86_64-linux-musl": {
+                        "path": "agents/oxideterm-agent-x86_64-linux-musl",
+                        "sha256": elf_sha256,
+                    }
+                }
+            }
+        }
+    });
+
+    let directory = unique_temp_dir("remote-agent-package");
+    let settings = directory.join("settings.json");
+    let valid_zip = build_zip(valid_manifest.clone(), elf_payload);
+    NativePluginRegistry::install_managed_plugin_package(&settings, id, None, &valid_zip, false)
+        .unwrap();
+
+    let registry = NativePluginRegistry::discover(&settings);
+    let installed = registry
+        .plugins()
+        .iter()
+        .find(|p| p.manifest.id == id)
+        .unwrap();
+    assert_eq!(installed.state, NativePluginState::ReadyManifestOnly);
+    assert_eq!(
+        installed.runtime_plan,
+        NativePluginRuntimePlan::ManifestOnly
+    );
+
+    // Reject executable runtime kinds: remote-agent packs must never run locally.
+    let mut executable_manifest = valid_manifest.clone();
+    executable_manifest["runtime"] = serde_json::json!({
+        "kind": "process",
+        "entry": "agents/oxideterm-agent-x86_64-linux-musl"
+    });
+    let executable_zip = build_zip(executable_manifest, elf_payload);
+    let error = NativePluginRegistry::install_managed_plugin_package(
+        &settings,
+        id,
+        None,
+        &executable_zip,
+        true,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("manifest-only"),
+        "expected manifest-only rejection, got: {error}"
+    );
+
+    // Reject non-ELF payloads even when their SHA-256 matches the manifest.
+    let non_elf_payload = b"#!/bin/sh\necho not-an-elf\n";
+    let mut non_elf_manifest = valid_manifest.clone();
+    non_elf_manifest["contributes"]["remoteAgents"]["targets"]["x86_64-linux-musl"]["sha256"] =
+        serde_json::json!(format!("{:x}", Sha256::digest(non_elf_payload)));
+    let non_elf_zip = build_zip(non_elf_manifest, non_elf_payload);
+    let error = NativePluginRegistry::install_managed_plugin_package(
+        &settings,
+        id,
+        None,
+        &non_elf_zip,
+        true,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("Linux ELF"),
+        "expected ELF validation rejection, got: {error}"
+    );
+
+    // Reject checksum mismatches.
+    let tampered_zip = build_zip(valid_manifest, b"\x7fELF\x02\x01\x01\x00tampered");
+    let error = NativePluginRegistry::install_managed_plugin_package(
+        &settings,
+        id,
+        None,
+        &tampered_zip,
+        true,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("checksum verification"),
+        "expected checksum mismatch rejection, got: {error}"
+    );
+
+    let _ = fs::remove_dir_all(&directory);
 }
 
 pub(super) fn unique_temp_dir(label: &str) -> PathBuf {

@@ -37,9 +37,12 @@ mod tests {
     fn installed_agent_without_single_file_transfer_requires_update() {
         for compatibility_version in [4, 5, 6] {
             assert_eq!(
-                parse_remote_version_output(&format!("oxideterm-agent 2.2.4 compat {compatibility_version}")),
+                parse_remote_version_output(&format!(
+                    "oxideterm-agent 2.2.4 compat {compatibility_version}"
+                )),
                 RemoteAgentInstallState::Incompatible(RemoteAgentVersionInfo {
-                    version: "2.2.4".into(), compatibility_version,
+                    version: "2.2.4".into(),
+                    compatibility_version,
                 })
             );
         }
@@ -137,8 +140,6 @@ mod tests {
         drop(registry);
     }
 
-
-
     #[tokio::test]
     async fn resolves_and_reads_encoded_appimage_payloads_for_supported_architectures() {
         use base64::Engine as _;
@@ -158,10 +159,78 @@ mod tests {
                     .unwrap();
             assert_eq!(resolved, encoded_path);
             assert_eq!(
-                read_agent_binary_payload(&resolved).await.unwrap(),
+                read_agent_binary_payload_from_path(&resolved)
+                    .await
+                    .unwrap(),
                 agent_bytes
             );
         }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn plugin_remote_agents_resolve_verify_checksum_and_reject_tampered_or_incompatible_entries()
+     {
+        let directory = unique_agent_test_dir("plugin-remote-agent");
+        std::fs::create_dir_all(&directory).unwrap();
+        let binary_path = directory.join("oxideterm-agent-x86_64-linux-musl");
+        let elf_bytes = b"\x7fELF\x02\x01\x01\x00plugin-agent-payload";
+        std::fs::write(&binary_path, elf_bytes).unwrap();
+        let expected_sha256 = sha256_hex(elf_bytes);
+
+        set_plugin_remote_agents(vec![PluginRemoteAgentBinary {
+            plugin_id: "com.oxideterm.ide.agent".to_string(),
+            target: "x86_64-linux-musl".to_string(),
+            compatibility_version: CURRENT_REMOTE_AGENT_COMPATIBILITY_VERSION,
+            path: binary_path.clone(),
+            sha256: expected_sha256.clone(),
+        }]);
+
+        let resolved = resolve_plugin_remote_agent_binary("x86_64-linux-musl").unwrap();
+        assert_eq!(resolved.path, binary_path);
+        assert_eq!(
+            read_agent_binary_payload(&resolved).await.unwrap(),
+            elf_bytes
+        );
+
+        // Tampering with the installed file on disk must be caught before upload.
+        std::fs::write(&binary_path, b"\x7fELF\x02\x01\x01\x00tampered-payload").unwrap();
+        let tampered_err = read_agent_binary_payload(&resolved).await.unwrap_err();
+        assert!(
+            tampered_err.to_string().contains("checksum mismatch"),
+            "expected checksum mismatch, got: {tampered_err}"
+        );
+
+        // Non-ELF payloads must be rejected even if the checksum matches.
+        let non_elf = b"#!/bin/sh\necho bad\n";
+        std::fs::write(&binary_path, non_elf).unwrap();
+        set_plugin_remote_agents(vec![PluginRemoteAgentBinary {
+            plugin_id: "com.oxideterm.ide.agent".to_string(),
+            target: "x86_64-linux-musl".to_string(),
+            compatibility_version: CURRENT_REMOTE_AGENT_COMPATIBILITY_VERSION,
+            path: binary_path.clone(),
+            sha256: sha256_hex(non_elf),
+        }]);
+        let non_elf_resolved = resolve_plugin_remote_agent_binary("x86_64-linux-musl").unwrap();
+        let non_elf_err = read_agent_binary_payload(&non_elf_resolved)
+            .await
+            .unwrap_err();
+        assert!(
+            non_elf_err.to_string().contains("Linux ELF"),
+            "expected ELF rejection, got: {non_elf_err}"
+        );
+
+        // Incompatible protocol versions must not be selected.
+        set_plugin_remote_agents(vec![PluginRemoteAgentBinary {
+            plugin_id: "com.oxideterm.ide.agent".to_string(),
+            target: "x86_64-linux-musl".to_string(),
+            compatibility_version: CURRENT_REMOTE_AGENT_COMPATIBILITY_VERSION.saturating_sub(1),
+            path: binary_path,
+            sha256: expected_sha256,
+        }]);
+        assert!(resolve_plugin_remote_agent_binary("x86_64-linux-musl").is_none());
+
+        set_plugin_remote_agents(Vec::new());
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -294,10 +363,7 @@ mod tests {
         let node_id = NodeId::new("node-watch-stop");
         let config = oxideterm_ssh::SshConfig::password("watch-host", 22, "me", "pw");
         router.upsert_node(node_id.clone(), config.clone());
-        let handle = registry.acquire(
-            config,
-            ConnectionConsumer::NodeRouter(node_id.0.clone()),
-        );
+        let handle = registry.acquire(config, ConnectionConsumer::NodeRouter(node_id.0.clone()));
         handle.set_physical(Arc::new(()));
         registry.mark_state(
             handle.connection_id(),
@@ -426,8 +492,6 @@ mod tests {
         assert!(!fs.watch_subscriptions.contains_key(&second_owned_key));
     }
 
-
-
     fn has_ide_consumer(handle: &SshConnectionHandle, node_id: &str) -> bool {
         ide_consumer_count(handle, node_id) > 0
     }
@@ -456,10 +520,7 @@ mod tests {
         let config = oxideterm_ssh::SshConfig::password("late-host", 22, "me", "pw");
         router.upsert_node(node_id.clone(), config.clone());
 
-        let handle = registry.acquire(
-            config,
-            ConnectionConsumer::NodeRouter(node_id.0.clone()),
-        );
+        let handle = registry.acquire(config, ConnectionConsumer::NodeRouter(node_id.0.clone()));
         handle.set_physical(Arc::new(()));
         registry.mark_state(
             handle.connection_id(),
@@ -510,10 +571,7 @@ mod tests {
         let node_id = NodeId::new("node-shared-owner");
         let config = oxideterm_ssh::SshConfig::password("shared-host", 22, "me", "pw");
         router.upsert_node(node_id.clone(), config.clone());
-        let handle = registry.acquire(
-            config,
-            ConnectionConsumer::NodeRouter(node_id.0.clone()),
-        );
+        let handle = registry.acquire(config, ConnectionConsumer::NodeRouter(node_id.0.clone()));
         handle.set_physical(Arc::new(()));
         registry.mark_state(
             handle.connection_id(),
@@ -525,7 +583,10 @@ mod tests {
 
         let ai_owner = NodeAgentIdeFileSystem::new(router, NodeAgentMode::Disabled);
         let surface_owner = ai_owner.scoped_owner();
-        ai_owner.ensure_ide_session_for_node(&node_id).await.unwrap();
+        ai_owner
+            .ensure_ide_session_for_node(&node_id)
+            .await
+            .unwrap();
         surface_owner
             .ensure_ide_session_for_node(&node_id)
             .await
@@ -561,12 +622,7 @@ mod tests {
                 .expect("IDE watch dispatcher task poisoned")
                 .is_some()
         );
-        assert!(
-            ai_owner
-                .ensure_ide_session_for_node(&node_id)
-                .await
-                .is_ok()
-        );
+        assert!(ai_owner.ensure_ide_session_for_node(&node_id).await.is_ok());
 
         ai_owner.release_ide_session_for_node(&node_id.0);
         assert_eq!(ide_consumer_count(&handle, &node_id.0), 0);
@@ -586,8 +642,7 @@ mod tests {
         let router = NodeRouter::new(registry.clone());
         let first_node = NodeId::new("node-ide-first");
         let second_node = NodeId::new("node-ide-second");
-        let first_config =
-            oxideterm_ssh::SshConfig::password("first-host", 22, "first-user", "pw");
+        let first_config = oxideterm_ssh::SshConfig::password("first-host", 22, "first-user", "pw");
         let second_config =
             oxideterm_ssh::SshConfig::password("second-host", 22, "second-user", "pw");
         router.upsert_node(first_node.clone(), first_config.clone());
@@ -642,7 +697,10 @@ mod tests {
             oxideterm_ssh::ConnectionConsumer::NodeRouter(node_id.0.clone()),
         );
         handle.set_physical(Arc::new(()));
-        registry.mark_state(handle.connection_id(), oxideterm_ssh::ConnectionState::Active);
+        registry.mark_state(
+            handle.connection_id(),
+            oxideterm_ssh::ConnectionState::Active,
+        );
         router
             .bind_connection(&node_id, handle.connection_id().to_string())
             .unwrap();
@@ -694,7 +752,10 @@ mod tests {
             oxideterm_ssh::ConnectionConsumer::NodeRouter("node-ide".to_string()),
         );
         first.set_physical(Arc::new(()));
-        registry.mark_state(first.connection_id(), oxideterm_ssh::ConnectionState::Active);
+        registry.mark_state(
+            first.connection_id(),
+            oxideterm_ssh::ConnectionState::Active,
+        );
         router
             .bind_connection(&node_id, first.connection_id().to_string())
             .unwrap();
@@ -703,7 +764,10 @@ mod tests {
         fs.ensure_ide_session_for_node(&node_id).await.unwrap();
         assert!(has_ide_consumer(&first, "node-ide"));
 
-        registry.mark_state(first.connection_id(), oxideterm_ssh::ConnectionState::LinkDown);
+        registry.mark_state(
+            first.connection_id(),
+            oxideterm_ssh::ConnectionState::LinkDown,
+        );
         let second_config = oxideterm_ssh::SshConfig::password("host2", 22, "me", "pw");
         router.upsert_node(node_id.clone(), second_config.clone());
         let second = registry.acquire(
@@ -711,7 +775,10 @@ mod tests {
             oxideterm_ssh::ConnectionConsumer::NodeRouter("node-ide".to_string()),
         );
         second.set_physical(Arc::new(()));
-        registry.mark_state(second.connection_id(), oxideterm_ssh::ConnectionState::Active);
+        registry.mark_state(
+            second.connection_id(),
+            oxideterm_ssh::ConnectionState::Active,
+        );
         router
             .bind_connection(&node_id, second.connection_id().to_string())
             .unwrap();
@@ -782,7 +849,10 @@ mod tests {
             oxideterm_ssh::ConnectionConsumer::NodeRouter("node-ide".to_string()),
         );
         handle.set_physical(Arc::new(()));
-        registry.mark_state(handle.connection_id(), oxideterm_ssh::ConnectionState::Active);
+        registry.mark_state(
+            handle.connection_id(),
+            oxideterm_ssh::ConnectionState::Active,
+        );
         router
             .bind_connection(&node_id, handle.connection_id().to_string())
             .unwrap();
@@ -820,7 +890,10 @@ mod tests {
             oxideterm_ssh::ConnectionConsumer::NodeRouter("jump".to_string()),
         );
         parent.set_physical(Arc::new(()));
-        registry.mark_state(parent.connection_id(), oxideterm_ssh::ConnectionState::Active);
+        registry.mark_state(
+            parent.connection_id(),
+            oxideterm_ssh::ConnectionState::Active,
+        );
         router
             .bind_connection(&parent_id, parent.connection_id().to_string())
             .unwrap();
@@ -830,7 +903,10 @@ mod tests {
             oxideterm_ssh::ConnectionConsumer::NodeRouter("target".to_string()),
         );
         child.set_physical(Arc::new(()));
-        registry.mark_state(child.connection_id(), oxideterm_ssh::ConnectionState::Active);
+        registry.mark_state(
+            child.connection_id(),
+            oxideterm_ssh::ConnectionState::Active,
+        );
         registry.set_parent_connection_id(
             child.connection_id(),
             Some(parent.connection_id().to_string()),
@@ -854,10 +930,12 @@ mod tests {
             ),
             Err(RouteError::NotConnected(_))
         ));
-        assert!(!child
-            .info()
-            .consumers
-            .contains(&ConnectionConsumer::Ide("target-reopen".to_string())));
+        assert!(
+            !child
+                .info()
+                .consumers
+                .contains(&ConnectionConsumer::Ide("target-reopen".to_string()))
+        );
 
         fs.release_ide_consumer("target");
         assert!(!has_ide_consumer(&child, "target"));
@@ -876,7 +954,10 @@ mod tests {
             oxideterm_ssh::ConnectionConsumer::NodeRouter("node-ide".to_string()),
         );
         handle.set_physical(Arc::new(()));
-        registry.mark_state(handle.connection_id(), oxideterm_ssh::ConnectionState::Active);
+        registry.mark_state(
+            handle.connection_id(),
+            oxideterm_ssh::ConnectionState::Active,
+        );
         router
             .bind_connection(&node_id, handle.connection_id().to_string())
             .unwrap();

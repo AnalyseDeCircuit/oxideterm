@@ -330,6 +330,7 @@ impl PluginWorkspaceEntity {
         entity.schedule_oxide_import_delivery(cx);
         entity.schedule_release_shutdown(cx);
         entity.sync_language_plugins(cx);
+        entity.sync_remote_agent_plugins();
         entity
     }
 
@@ -574,6 +575,7 @@ impl PluginWorkspaceEntity {
             .collect::<Vec<_>>();
         self.registry = Arc::new(registry);
         self.sync_language_plugins(cx);
+        self.sync_remote_agent_plugins();
         for plugin_id in stale_runtime_plugin_ids {
             self.start_runtime_deactivation(plugin_id, RuntimeStop::Disabled);
         }
@@ -601,6 +603,7 @@ impl PluginWorkspaceEntity {
         }
         if result.is_ok() {
             self.sync_language_plugins(cx);
+            self.sync_remote_agent_plugins();
         }
         if result.is_ok() && !enabled {
             self.retire_security_key(Some(plugin_id));
@@ -671,6 +674,7 @@ impl PluginWorkspaceEntity {
         self.remote_desktop_removals.remove(plugin_id);
         if result.is_ok() {
             self.sync_language_plugins(cx);
+            self.sync_remote_agent_plugins();
             self.start_runtime_deactivation(plugin_id.to_string(), RuntimeStop::Disabled);
         }
         audit.finish(
@@ -684,6 +688,56 @@ impl PluginWorkspaceEntity {
             None,
         );
         result
+    }
+
+    fn sync_remote_agent_plugins(&self) {
+        let mut installed = self
+            .registry
+            .plugins()
+            .iter()
+            .filter(|plugin| {
+                matches!(
+                    plugin.state,
+                    plugin_host::NativePluginState::ReadyManifestOnly
+                )
+            })
+            .collect::<Vec<_>>();
+        installed.sort_by(|left, right| left.manifest.id.cmp(&right.manifest.id));
+
+        let mut binaries = Vec::new();
+        for plugin in installed {
+            let Some(remote_agents) = plugin
+                .manifest
+                .contributes
+                .as_ref()
+                .and_then(|contributes| contributes.remote_agents.as_ref())
+            else {
+                continue;
+            };
+            let Ok(install_root) = plugin.install_dir.canonicalize() else {
+                continue;
+            };
+            let mut targets = remote_agents.targets.iter().collect::<Vec<_>>();
+            targets.sort_by(|left, right| left.0.cmp(right.0));
+            for (target, entry) in targets {
+                let candidate = plugin.install_dir.join(&entry.path);
+                let Ok(canonical_candidate) = candidate.canonicalize() else {
+                    continue;
+                };
+                if !canonical_candidate.starts_with(&install_root) || !canonical_candidate.is_file()
+                {
+                    continue;
+                }
+                binaries.push(oxideterm_ide_fs::PluginRemoteAgentBinary {
+                    plugin_id: plugin.manifest.id.clone(),
+                    target: target.clone(),
+                    compatibility_version: remote_agents.compatibility_version,
+                    path: canonical_candidate,
+                    sha256: entry.sha256.clone(),
+                });
+            }
+        }
+        oxideterm_ide_fs::set_plugin_remote_agents(binaries);
     }
 
     fn sync_language_plugins(&self, cx: &mut gpui::App) {
@@ -2098,6 +2152,7 @@ impl PluginWorkspaceEntity {
                         self.manager_state.catalog_version = registry.version;
                         self.manager_state.marketplace_entries = registry.plugins;
                         self.sync_language_plugins(cx);
+                        self.sync_remote_agent_plugins();
                         self.manager_state.marketplace_load_state =
                             plugin_manager::NativePluginMarketplaceLoadState::Loaded;
                         self.manager_state.operation_status =

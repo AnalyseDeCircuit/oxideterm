@@ -12,7 +12,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc, Mutex as StdMutex,
+        Arc, LazyLock, Mutex as StdMutex, RwLock as StdRwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -47,6 +47,7 @@ const AGENT_RPC_TIMEOUT_SECS: u64 = 30;
 const AGENT_COMPRESS_THRESHOLD: usize = 32 * 1024;
 const LEGACY_AGENT_COMPATIBILITY_VERSION: u32 = 1;
 const CURRENT_AGENT_COMPATIBILITY_VERSION: u32 = 7;
+pub const CURRENT_REMOTE_AGENT_COMPATIBILITY_VERSION: u32 = CURRENT_AGENT_COMPATIBILITY_VERSION;
 const INVALID_AGENT_COMPATIBILITY_VERSION: u32 = 0;
 
 static NEXT_AGENT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);

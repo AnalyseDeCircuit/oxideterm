@@ -16,11 +16,12 @@ mod node_sftp;
 
 #[cfg(not(target_family = "wasm"))]
 pub use agent::{
-    AgentInstallProgress, AgentStatus, IdeSearchMatch, IdeWatchSubscription,
-    NodeAgentIdeFileSystem, NodeAgentMode, NodeAgentRpcError,
-    ReadFileResult as NodeAgentReadFileResult, RemoteAccess,
+    AgentInstallProgress, AgentStatus, CURRENT_REMOTE_AGENT_COMPATIBILITY_VERSION, IdeSearchMatch,
+    IdeWatchSubscription, NodeAgentIdeFileSystem, NodeAgentMode, NodeAgentRpcError,
+    PluginRemoteAgentBinary, ReadFileResult as NodeAgentReadFileResult, RemoteAccess,
     SymbolIndexResult as NodeAgentSymbolIndexResult, SymbolInfo as NodeAgentSymbolInfo,
     SymbolKind as NodeAgentSymbolKind, WriteFileResult as NodeAgentWriteFileResult,
+    set_plugin_remote_agents,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use local::LocalIdeFileSystem;
