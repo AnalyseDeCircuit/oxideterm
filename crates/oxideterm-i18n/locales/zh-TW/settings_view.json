@@ -1029,7 +1029,18 @@
       "render_profile_auto": "自動",
       "render_profile_quality": "高品質",
       "render_profile_low_power": "低功耗",
-      "render_profile_compatibility": "相容模式"
+      "render_profile_compatibility": "相容模式",
+      "gpu_backend": "圖形渲染後端",
+      "gpu_backend_hint": "選擇 Linux 圖形渲染後端，重新啟動後生效。",
+      "gpu_backend_auto": "自動",
+      "gpu_backend_vulkan": "Vulkan",
+      "gpu_backend_opengl": "OpenGL",
+      "gpu_backend_software": "軟體渲染（CPU）",
+      "display_protocol": "顯示協定",
+      "display_protocol_hint": "在 Linux 上選擇 Wayland 或 X11 顯示協定，重新啟動後生效。",
+      "display_protocol_auto": "自動",
+      "display_protocol_wayland": "Wayland",
+      "display_protocol_x11": "X11"
     },
     "custom_theme": {
       "create": "新增主題",

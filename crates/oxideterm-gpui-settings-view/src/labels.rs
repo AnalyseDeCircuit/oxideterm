@@ -2,8 +2,9 @@ use oxideterm_gpui_platform::vibrancy::NativeVibrancyMode;
 use oxideterm_i18n::I18n;
 use oxideterm_render_policy::RenderProfile;
 use oxideterm_settings::{
-    AiThinkingStyle, AnimationSpeed, ConflictAction, FileTransferProtocolPreference, FontFamily,
-    FrostedGlassMode, IdeAgentMode, RemoteShellIntegrationMode, UiDensity,
+    AiThinkingStyle, AnimationSpeed, ConflictAction, DisplayProtocolPreference,
+    FileTransferProtocolPreference, FontFamily, FrostedGlassMode, GpuBackendPreference,
+    IdeAgentMode, RemoteShellIntegrationMode, UiDensity,
 };
 use oxideterm_theme::{AppUiColors, BUILT_IN_THEMES};
 
@@ -156,6 +157,42 @@ pub fn render_profile_label(profile: RenderProfile, i18n: &I18n) -> String {
         RenderProfile::Compatibility => {
             i18n.t("settings_view.appearance.render_profile_compatibility")
         }
+    }
+}
+
+pub fn gpu_backend_options() -> &'static [GpuBackendPreference] {
+    &[
+        GpuBackendPreference::Auto,
+        GpuBackendPreference::Vulkan,
+        GpuBackendPreference::OpenGl,
+        GpuBackendPreference::Software,
+    ]
+}
+
+pub fn gpu_backend_label(backend: GpuBackendPreference, i18n: &I18n) -> String {
+    match backend {
+        GpuBackendPreference::Auto => i18n.t("settings_view.appearance.gpu_backend_auto"),
+        GpuBackendPreference::Vulkan => i18n.t("settings_view.appearance.gpu_backend_vulkan"),
+        GpuBackendPreference::OpenGl => i18n.t("settings_view.appearance.gpu_backend_opengl"),
+        GpuBackendPreference::Software => i18n.t("settings_view.appearance.gpu_backend_software"),
+    }
+}
+
+pub fn display_protocol_options() -> &'static [DisplayProtocolPreference] {
+    &[
+        DisplayProtocolPreference::Auto,
+        DisplayProtocolPreference::Wayland,
+        DisplayProtocolPreference::X11,
+    ]
+}
+
+pub fn display_protocol_label(protocol: DisplayProtocolPreference, i18n: &I18n) -> String {
+    match protocol {
+        DisplayProtocolPreference::Auto => i18n.t("settings_view.appearance.display_protocol_auto"),
+        DisplayProtocolPreference::Wayland => {
+            i18n.t("settings_view.appearance.display_protocol_wayland")
+        }
+        DisplayProtocolPreference::X11 => i18n.t("settings_view.appearance.display_protocol_x11"),
     }
 }
 

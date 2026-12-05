@@ -1029,7 +1029,18 @@
       "render_profile_auto": "Auto",
       "render_profile_quality": "High Quality",
       "render_profile_low_power": "Low Power",
-      "render_profile_compatibility": "Compatibility"
+      "render_profile_compatibility": "Compatibility",
+      "gpu_backend": "Graphics Backend",
+      "gpu_backend_hint": "Choose the Linux GPU rendering backend. Restart to apply.",
+      "gpu_backend_auto": "Auto",
+      "gpu_backend_vulkan": "Vulkan",
+      "gpu_backend_opengl": "OpenGL",
+      "gpu_backend_software": "Software (CPU)",
+      "display_protocol": "Display Protocol",
+      "display_protocol_hint": "Choose between Wayland and X11 on Linux. Restart to apply.",
+      "display_protocol_auto": "Auto",
+      "display_protocol_wayland": "Wayland",
+      "display_protocol_x11": "X11"
     },
     "custom_theme": {
       "create": "New Theme",

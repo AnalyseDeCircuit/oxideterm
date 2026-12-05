@@ -624,7 +624,7 @@ class ReleaseVersionTests(unittest.TestCase):
 
 
 class LinuxDesktopEntryTests(unittest.TestCase):
-    def test_desktop_entry_exposes_matching_startup_window_class(self) -> None:
+    def test_desktop_entry_registers_safe_render_action_and_window_class(self) -> None:
         identity = package_native.release_identity("v2.0.0", "2.0.0")
         with tempfile.TemporaryDirectory() as directory:
             desktop_file = Path(directory) / "com.oxideterm.app.desktop"
@@ -637,6 +637,18 @@ class LinuxDesktopEntryTests(unittest.TestCase):
             self.assertIn("StartupWMClass=com.oxideterm.app", desktop_entry)
             for scheme in package_native.CONNECTION_URI_SCHEMES:
                 self.assertIn(f"x-scheme-handler/{scheme}", desktop_entry)
+            main_entry, safe_render_action = desktop_entry.split("\n\n")
+            self.assertIn("Actions=safe-render;", main_entry.splitlines())
+            self.assertEqual(
+                safe_render_action.splitlines(),
+                [
+                    "[Desktop Action safe-render]",
+                    "Name=Launch in Safe Render Mode (OpenGL / X11)",
+                    "Name[zh_CN]=以安全渲染模式启动（OpenGL / X11）",
+                    "Name[zh_TW]=以安全渲染模式啟動（OpenGL / X11）",
+                    "Exec=/opt/oxideterm/oxideterm-native --safe-render %u",
+                ],
+            )
 
 
 class PlatformSigningTests(unittest.TestCase):

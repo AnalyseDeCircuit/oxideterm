@@ -73,6 +73,8 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::AppearanceDensity => SelectAnchorId::SettingsAppearanceDensity,
             Self::AppearanceAnimation => SelectAnchorId::SettingsAppearanceAnimation,
             Self::AppearanceRenderProfile => SelectAnchorId::SettingsAppearanceRenderProfile,
+            Self::AppearanceGpuBackend => SelectAnchorId::SettingsAppearanceGpuBackend,
+            Self::AppearanceDisplayProtocol => SelectAnchorId::SettingsAppearanceDisplayProtocol,
             Self::AppearanceFrostedGlass => SelectAnchorId::SettingsAppearanceFrostedGlass,
             Self::AppearanceBackgroundFit => SelectAnchorId::SettingsAppearanceBackgroundFit,
             Self::CustomThemeDuplicate => SelectAnchorId::SettingsCustomThemeDuplicate,

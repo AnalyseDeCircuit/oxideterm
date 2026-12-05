@@ -97,6 +97,11 @@ The renderer layout is now:
 - macOS: `gpui_macos` with the extracted `gpui_apple` Metal renderer;
 - Windows: `gpui_windows`, using Direct3D 11;
 
+The native WGPU path accepts `OXIDETERM_GPU_BACKEND=auto|vulkan|opengl|software`.
+Software mode selects CPU adapters. On Linux, `OXIDETERM_DISPLAY_PROTOCOL=auto|wayland|x11`
+selects the display protocol. If the requested protocol was not built in or its
+display environment variable is unset or empty, GPUI uses automatic selection.
+
 Backdrop and content filtering, extended color support, and the associated
 window capabilities originated in the prior GPUI-CE layer. They must remain
 available after moving to gpui-pre through the locally patched core and

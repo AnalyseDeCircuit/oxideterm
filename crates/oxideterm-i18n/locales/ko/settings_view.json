@@ -1029,7 +1029,18 @@
       "render_profile_auto": "자동",
       "render_profile_quality": "고품질",
       "render_profile_low_power": "저전력",
-      "render_profile_compatibility": "호환 모드"
+      "render_profile_compatibility": "호환 모드",
+      "gpu_backend": "그래픽 백엔드",
+      "gpu_backend_hint": "Linux에서 사용할 그래픽 렌더링 백엔드를 선택합니다. 다시 시작하면 적용됩니다.",
+      "gpu_backend_auto": "자동",
+      "gpu_backend_vulkan": "Vulkan",
+      "gpu_backend_opengl": "OpenGL",
+      "gpu_backend_software": "소프트웨어 렌더링(CPU)",
+      "display_protocol": "디스플레이 프로토콜",
+      "display_protocol_hint": "Linux에서 사용할 디스플레이 프로토콜을 Wayland와 X11 중에서 선택합니다. 다시 시작하면 적용됩니다.",
+      "display_protocol_auto": "자동",
+      "display_protocol_wayland": "Wayland",
+      "display_protocol_x11": "X11"
     },
     "custom_theme": {
       "create": "새 테마",

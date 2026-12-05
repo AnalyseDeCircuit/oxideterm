@@ -986,6 +986,31 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         "settings_view.appearance.layout",
         &["settings_view.appearance.show_window_titlebar"],
     ));
+    if cfg!(target_os = "linux") && desktop_operations {
+        specs.extend([
+            settings_search_entry(
+                SettingsTab::Appearance,
+                SettingsSectionId::AppearanceEffects,
+                "settings_view.appearance.gpu_backend",
+                &[
+                    "settings_view.appearance.gpu_backend_hint",
+                    "settings_view.appearance.gpu_backend_vulkan",
+                    "settings_view.appearance.gpu_backend_opengl",
+                    "settings_view.appearance.gpu_backend_software",
+                ],
+            ),
+            settings_search_entry(
+                SettingsTab::Appearance,
+                SettingsSectionId::AppearanceEffects,
+                "settings_view.appearance.display_protocol",
+                &[
+                    "settings_view.appearance.display_protocol_hint",
+                    "settings_view.appearance.display_protocol_wayland",
+                    "settings_view.appearance.display_protocol_x11",
+                ],
+            ),
+        ]);
+    }
     specs
 }
 

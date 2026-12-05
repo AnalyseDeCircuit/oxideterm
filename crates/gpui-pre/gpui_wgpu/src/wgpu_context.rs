@@ -104,13 +104,14 @@ enum BackendPreference {
     Auto,
     Vulkan,
     OpenGl,
+    Software,
 }
 
 #[cfg(not(target_family = "wasm"))]
 impl BackendPreference {
     fn enabled_backends(self) -> wgpu::Backends {
         match self {
-            Self::Auto => auto_backends(),
+            Self::Auto | Self::Software => auto_backends(),
             Self::Vulkan => wgpu::Backends::VULKAN,
             Self::OpenGl => wgpu::Backends::GL,
         }
@@ -134,7 +135,8 @@ fn parse_backend_preference(value: &str) -> anyhow::Result<BackendPreference> {
         "auto" => Ok(BackendPreference::Auto),
         "vulkan" => Ok(BackendPreference::Vulkan),
         "opengl" => Ok(BackendPreference::OpenGl),
-        _ => anyhow::bail!("expected one of: auto, vulkan, opengl"),
+        "software" => Ok(BackendPreference::Software),
+        _ => anyhow::bail!("expected one of: auto, vulkan, opengl, software"),
     }
 }
 
@@ -649,9 +651,27 @@ impl WgpuContext {
         bool,
         TextureFormat,
     )> {
+        let preference = configured_backend_preference();
         let mut adapters: Vec<_> = instance.enumerate_adapters(wgpu::Backends::all()).await;
 
-        if adapters.is_empty() {
+        if preference == BackendPreference::Software {
+            adapters.retain(|adapter| adapter.get_info().device_type == wgpu::DeviceType::Cpu);
+            if adapters.is_empty()
+                && let Ok(adapter) = instance
+                    .request_adapter(&wgpu::RequestAdapterOptions {
+                        power_preference: wgpu::PowerPreference::LowPower,
+                        force_fallback_adapter: true,
+                        compatible_surface: Some(surface),
+                        apply_limit_buckets: false,
+                    })
+                    .await
+            {
+                adapters.push(adapter);
+            }
+            if adapters.is_empty() {
+                anyhow::bail!("No software GPU adapter found");
+            }
+        } else if adapters.is_empty() {
             anyhow::bail!("No GPU adapters found");
         }
 
@@ -950,20 +970,26 @@ mod tests {
             parse_backend_preference("opengl").unwrap(),
             BackendPreference::OpenGl
         );
+        assert_eq!(
+            parse_backend_preference(" Software ").unwrap(),
+            BackendPreference::Software
+        );
         assert!(parse_backend_preference("dx12").is_err());
     }
 
     #[test]
     fn backend_preference_enables_the_expected_backends() {
         #[cfg(target_os = "windows")]
-        assert_eq!(
-            BackendPreference::Auto.enabled_backends(),
-            wgpu::Backends::DX12
-        );
+        let automatic_backends = wgpu::Backends::DX12;
         #[cfg(not(target_os = "windows"))]
+        let automatic_backends = wgpu::Backends::VULKAN | wgpu::Backends::GL;
         assert_eq!(
             BackendPreference::Auto.enabled_backends(),
-            wgpu::Backends::VULKAN | wgpu::Backends::GL
+            automatic_backends
+        );
+        assert_eq!(
+            BackendPreference::Software.enabled_backends(),
+            automatic_backends
         );
         assert_eq!(
             BackendPreference::Vulkan.enabled_backends(),

@@ -1654,6 +1654,13 @@ def write_linux_desktop_file(path: Path, identity: ReleaseIdentity, exec_value: 
                 )
                 + ";",
                 "StartupNotify=true",
+                "Actions=safe-render;",
+                "",
+                "[Desktop Action safe-render]",
+                "Name=Launch in Safe Render Mode (OpenGL / X11)",
+                "Name[zh_CN]=以安全渲染模式启动（OpenGL / X11）",
+                "Name[zh_TW]=以安全渲染模式啟動（OpenGL / X11）",
+                f"Exec={exec_value} --safe-render %u",
                 "",
             ]
         ),

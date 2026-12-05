@@ -1029,7 +1029,18 @@
       "render_profile_auto": "Tự động",
       "render_profile_quality": "Chất lượng cao",
       "render_profile_low_power": "Tiết kiệm điện",
-      "render_profile_compatibility": "Tương thích"
+      "render_profile_compatibility": "Tương thích",
+      "gpu_backend": "Trình kết xuất đồ họa",
+      "gpu_backend_hint": "Chọn trình kết xuất đồ họa trên Linux. Khởi động lại ứng dụng để áp dụng.",
+      "gpu_backend_auto": "Tự động",
+      "gpu_backend_vulkan": "Vulkan",
+      "gpu_backend_opengl": "OpenGL",
+      "gpu_backend_software": "Kết xuất bằng phần mềm (CPU)",
+      "display_protocol": "Giao thức hiển thị",
+      "display_protocol_hint": "Chọn Wayland hoặc X11 trên Linux. Khởi động lại ứng dụng để áp dụng.",
+      "display_protocol_auto": "Tự động",
+      "display_protocol_wayland": "Wayland",
+      "display_protocol_x11": "X11"
     },
     "custom_theme": {
       "create": "Chủ đề mới",

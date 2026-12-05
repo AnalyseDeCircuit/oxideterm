@@ -1029,7 +1029,18 @@
       "render_profile_auto": "自動",
       "render_profile_quality": "高品質",
       "render_profile_low_power": "低電力",
-      "render_profile_compatibility": "互換モード"
+      "render_profile_compatibility": "互換モード",
+      "gpu_backend": "グラフィックスバックエンド",
+      "gpu_backend_hint": "Linux で使用する描画バックエンドを選択します。変更は再起動後に適用されます。",
+      "gpu_backend_auto": "自動",
+      "gpu_backend_vulkan": "Vulkan",
+      "gpu_backend_opengl": "OpenGL",
+      "gpu_backend_software": "ソフトウェア描画（CPU）",
+      "display_protocol": "ディスプレイプロトコル",
+      "display_protocol_hint": "Linux で使用するディスプレイプロトコルを Wayland と X11 から選択します。変更は再起動後に適用されます。",
+      "display_protocol_auto": "自動",
+      "display_protocol_wayland": "Wayland",
+      "display_protocol_x11": "X11"
     },
     "custom_theme": {
       "create": "新規テーマ",

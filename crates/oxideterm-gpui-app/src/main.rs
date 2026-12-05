@@ -15,11 +15,14 @@ mod single_instance;
 mod window_placement;
 mod workspace;
 
-use std::path::PathBuf;
+use std::{ffi::OsString, path::PathBuf};
 
 use gpui::{App, AppContext, actions};
 use oxideterm_i18n::I18n;
-use oxideterm_settings::{SettingsStore, WindowUiState};
+use oxideterm_settings::{
+    AppearanceSettings, DisplayProtocolPreference, GpuBackendPreference, PersistedSettings,
+    RenderProfile, SettingsStore, WindowUiState,
+};
 use zeroize::Zeroizing;
 
 use crate::assets::NativeAssets;
@@ -29,12 +32,18 @@ use crate::workspace::{WorkspaceApp, WorkspaceWindowShell, locale_from_settings}
 actions!(oxideterm, [Quit]);
 use oxideterm_gpui_shell::shortcuts::*;
 
+const GPU_BACKEND_ENV: &str = "OXIDETERM_GPU_BACKEND";
+const DISPLAY_PROTOCOL_ENV: &str = "OXIDETERM_DISPLAY_PROTOCOL";
+const RENDER_PROFILE_ENV: &str = "OXIDETERM_RENDER_PROFILE";
+const GRAPHICS_STARTUP_RETRY_HINT: &str = "Try relaunching with OXIDETERM_RENDER_PROFILE=compatibility. \
+     On Linux, try --safe-render or OXIDETERM_GPU_BACKEND=software.";
+
 fn main() {
     oxideterm_environment::init_app_version(env!("CARGO_PKG_VERSION"));
     oxideterm_network_proxy::ensure_rustls_crypto_provider();
 
     let native_launch_args = native_launch_args().unwrap_or_else(|error| {
-        eprintln!("failed to read native connection launch argument: {error}");
+        eprintln!("invalid OxideTerm launch arguments: {error}");
         std::process::exit(2);
     });
 
@@ -44,6 +53,7 @@ fn main() {
         eprintln!("failed to initialize OxideTerm portable runtime: {error}");
         std::process::exit(1);
     }
+    apply_startup_graphics_overrides(&native_launch_args.graphics);
     let single_instance = single_instance::acquire_or_forward(
         native_launch_args.handoff_path.clone(),
         native_launch_args.connection_launch,
@@ -197,9 +207,7 @@ fn main() {
         ) {
             tracing::error!(error = %format!("{error:#}"), "OxideTerm could not reopen a native GPUI window");
             eprintln!(
-                "OxideTerm could not reopen a native GPUI window: {error:#}\n\
-                 Try updating GPU drivers, disabling incompatible graphics layers, \
-                 or relaunching with OXIDETERM_RENDER_PROFILE=compatibility."
+                "OxideTerm could not reopen a native GPUI window: {error:#}\n{GRAPHICS_STARTUP_RETRY_HINT}"
             );
         }
     });
@@ -244,10 +252,7 @@ fn main() {
             Err(err) => {
                 tracing::error!(error = %format!("{err:#}"), "OxideTerm could not open a native GPUI window");
                 eprintln!(
-                    "OxideTerm could not open a native GPUI window: {err:#}\n\
-                     GPUI 0.2.2 does not expose a CPU renderer fallback. \
-                     Try updating GPU drivers, disabling incompatible graphics layers, \
-                     or relaunching with OXIDETERM_RENDER_PROFILE=compatibility."
+                    "OxideTerm could not open a native GPUI window: {err:#}\n{GRAPHICS_STARTUP_RETRY_HINT}"
                 );
                 cx.quit();
                 return;
@@ -313,10 +318,7 @@ fn open_main_workspace_window(
                 WorkspaceApp::new(window, cx, desktop_presence_rx, single_instance_rx)
                     .unwrap_or_else(|err| {
                         panic!(
-                            "failed to initialize OxideTerm workspace: {err:#}\n\
-                     OxideTerm native uses GPUI's GPU-backed renderer. \
-                     To retry with lightweight visual effects, launch with \
-                     OXIDETERM_RENDER_PROFILE=compatibility."
+                            "failed to initialize OxideTerm workspace: {err:#}\n{GRAPHICS_STARTUP_RETRY_HINT}"
                         )
                     })
             });
@@ -391,13 +393,19 @@ fn open_primary_window(
 struct NativeLaunchArgs {
     handoff_path: Option<PathBuf>,
     connection_launch: Option<oxideterm_ssh_launch::NativeConnectionLaunch>,
+    graphics: StartupGraphicsArgs,
 }
 
 fn native_launch_args() -> Result<NativeLaunchArgs, String> {
-    let mut args = std::env::args_os();
-    let _program = args.next();
+    parse_native_launch_args(std::env::args_os().skip(1))
+}
+
+fn parse_native_launch_args(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<NativeLaunchArgs, String> {
     let mut handoff_path = None;
     let mut connection_launch = None;
+    let mut graphics = StartupGraphicsArgs::default();
     let default_username = whoami::username();
     while let Some(arg) = args.next() {
         if arg == "--local-launch-stdin" {
@@ -423,13 +431,56 @@ fn native_launch_args() -> Result<NativeLaunchArgs, String> {
         let Ok(arg) = arg.into_string() else {
             continue;
         };
+        let arg = Zeroizing::new(arg);
+        let (flag, value) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(flag, value)| (flag, Some(value)));
+        match flag {
+            "--safe-render" => {
+                if value.is_some() {
+                    return Err("--safe-render does not take a value".into());
+                }
+                graphics.safe_render = true;
+                continue;
+            }
+            "--gpu-backend" => {
+                graphics.gpu_backend = Some(parse_graphics_option(
+                    &mut args,
+                    flag,
+                    value,
+                    "auto, vulkan, opengl, software",
+                    GpuBackendPreference::parse_token,
+                )?);
+                continue;
+            }
+            "--display-protocol" => {
+                graphics.display_protocol = Some(parse_graphics_option(
+                    &mut args,
+                    flag,
+                    value,
+                    "auto, wayland, x11",
+                    DisplayProtocolPreference::parse_token,
+                )?);
+                continue;
+            }
+            "--render-profile" => {
+                graphics.render_profile = Some(parse_graphics_option(
+                    &mut args,
+                    flag,
+                    value,
+                    "auto, quality, low-power, compatibility",
+                    parse_render_profile_token,
+                )?);
+                continue;
+            }
+            _ => {}
+        }
         if !looks_like_connection_uri(&arg) {
             continue;
         }
         if handoff_path.is_some() || connection_launch.is_some() {
             return Err("only one native connection launch may be supplied".to_string());
         }
-        let arg = Zeroizing::new(arg);
         connection_launch = Some(
             oxideterm_ssh_launch::parse_connection_uri(&arg, Some(&default_username))
                 .map_err(|error| error.to_string())?,
@@ -438,7 +489,154 @@ fn native_launch_args() -> Result<NativeLaunchArgs, String> {
     Ok(NativeLaunchArgs {
         handoff_path,
         connection_launch,
+        graphics,
     })
+}
+
+fn parse_graphics_option<T>(
+    args: &mut impl Iterator<Item = OsString>,
+    flag: &str,
+    value: Option<&str>,
+    allowed: &str,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Result<T, String> {
+    let missing = || format!("{flag} requires a value: {allowed}");
+    let invalid = || format!("invalid value for {flag}; expected one of: {allowed}");
+    let next;
+    let value = match value {
+        Some(value) => value,
+        None => {
+            next = Zeroizing::new(
+                args.next()
+                    .ok_or_else(missing)?
+                    .into_string()
+                    .map_err(|_| invalid())?,
+            );
+            if next.starts_with("--") {
+                return Err(missing());
+            }
+            next.as_str()
+        }
+    };
+    if value.trim().is_empty() {
+        return Err(missing());
+    }
+    parse(value).ok_or_else(invalid)
+}
+
+fn parse_render_profile_token(value: &str) -> Option<RenderProfile> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "auto" => Some(RenderProfile::Auto),
+        "quality" => Some(RenderProfile::Quality),
+        "low-power" => Some(RenderProfile::LowPower),
+        "compatibility" => Some(RenderProfile::Compatibility),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct StartupGraphicsArgs {
+    safe_render: bool,
+    gpu_backend: Option<GpuBackendPreference>,
+    display_protocol: Option<DisplayProtocolPreference>,
+    render_profile: Option<RenderProfile>,
+}
+
+#[derive(Default)]
+struct StartupGraphicsEnv {
+    safe_render: bool,
+    gpu_backend: Option<GpuBackendPreference>,
+    display_protocol: Option<DisplayProtocolPreference>,
+    render_profile: Option<RenderProfile>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ResolvedStartupGraphics {
+    gpu_backend: GpuBackendPreference,
+    display_protocol: DisplayProtocolPreference,
+    render_profile_override: Option<RenderProfile>,
+}
+
+fn resolve_startup_graphics(
+    cli: &StartupGraphicsArgs,
+    env: &StartupGraphicsEnv,
+    settings: &AppearanceSettings,
+) -> ResolvedStartupGraphics {
+    ResolvedStartupGraphics {
+        gpu_backend: cli
+            .gpu_backend
+            .or(cli.safe_render.then_some(GpuBackendPreference::OpenGl))
+            .or(env.gpu_backend)
+            .or(env.safe_render.then_some(GpuBackendPreference::OpenGl))
+            .unwrap_or(settings.gpu_backend),
+        display_protocol: cli
+            .display_protocol
+            .or(cli.safe_render.then_some(DisplayProtocolPreference::X11))
+            .or(env.display_protocol)
+            .or(env.safe_render.then_some(DisplayProtocolPreference::X11))
+            .unwrap_or(settings.display_protocol),
+        render_profile_override: cli
+            .render_profile
+            .or(cli.safe_render.then_some(RenderProfile::Compatibility))
+            .or(env.render_profile)
+            .or(env.safe_render.then_some(RenderProfile::Compatibility)),
+    }
+}
+
+fn apply_startup_graphics_overrides(cli: &StartupGraphicsArgs) {
+    let env = StartupGraphicsEnv {
+        safe_render: std::env::var("OXIDETERM_SAFE_RENDER").is_ok_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            )
+        }),
+        gpu_backend: std::env::var(GPU_BACKEND_ENV)
+            .ok()
+            .and_then(|value| GpuBackendPreference::parse_token(&value)),
+        display_protocol: std::env::var(DISPLAY_PROTOCOL_ENV)
+            .ok()
+            .and_then(|value| DisplayProtocolPreference::parse_token(&value)),
+        render_profile: workspace::render_profile_from_env(),
+    };
+    let appearance = std::fs::read_to_string(oxideterm_settings::default_settings_path())
+        .ok()
+        .map(Zeroizing::new)
+        .and_then(|json| serde_json::from_str::<PersistedSettings>(&json).ok())
+        .map(|settings| settings.appearance)
+        .unwrap_or_default();
+    let graphics = resolve_startup_graphics(cli, &env, &appearance);
+
+    // SAFETY: This is called only during single-threaded startup, before instance
+    // handling, logging, or GPUI can start threads that read the environment.
+    unsafe {
+        if graphics.gpu_backend != GpuBackendPreference::Auto || cli.gpu_backend.is_some() {
+            std::env::set_var(GPU_BACKEND_ENV, graphics.gpu_backend.as_env_value());
+        }
+        if graphics.display_protocol != DisplayProtocolPreference::Auto
+            || cli.display_protocol.is_some()
+        {
+            std::env::set_var(
+                DISPLAY_PROTOCOL_ENV,
+                graphics.display_protocol.as_env_value(),
+            );
+        }
+        if let Some(profile) = graphics.render_profile_override {
+            let value = match profile {
+                RenderProfile::Auto => "auto",
+                RenderProfile::Quality => "quality",
+                RenderProfile::LowPower => "low-power",
+                RenderProfile::Compatibility => "compatibility",
+            };
+            std::env::set_var(RENDER_PROFILE_ENV, value);
+        }
+        #[cfg(target_os = "linux")]
+        if graphics.gpu_backend == GpuBackendPreference::Software
+            && std::env::var_os("LIBGL_ALWAYS_SOFTWARE").is_none()
+        {
+            std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        }
+    }
 }
 
 fn looks_like_connection_uri(value: &str) -> bool {
@@ -484,4 +682,156 @@ fn desktop_presence_menu_from_settings() -> oxideterm_desktop_presence::DesktopP
         .map(|store| store.settings().clone())
         .unwrap_or_default();
     desktop_presence_menu(&I18n::new(locale_from_settings(settings.general.language)))
+}
+
+#[cfg(test)]
+mod startup_graphics_tests {
+    use super::*;
+
+    #[test]
+    fn native_launch_parses_graphics_flags_and_rejects_bad_values() {
+        let parsed = parse_native_launch_args(
+            [
+                "--safe-render",
+                "--gpu-backend=software",
+                "--display-protocol",
+                "x11",
+                "--render-profile",
+                "compatibility",
+            ]
+            .into_iter()
+            .map(OsString::from),
+        )
+        .unwrap();
+        assert!(parsed.graphics.safe_render);
+        assert_eq!(
+            parsed.graphics.gpu_backend,
+            Some(GpuBackendPreference::Software)
+        );
+        assert_eq!(
+            parsed.graphics.display_protocol,
+            Some(DisplayProtocolPreference::X11)
+        );
+        assert_eq!(
+            parsed.graphics.render_profile,
+            Some(RenderProfile::Compatibility)
+        );
+
+        for (args, expected) in [
+            (
+                &["--gpu-backend=gl"][..],
+                "invalid value for --gpu-backend; expected one of: auto, vulkan, opengl, software",
+            ),
+            (
+                &["--display-protocol", "invalid"],
+                "invalid value for --display-protocol; expected one of: auto, wayland, x11",
+            ),
+            (
+                &["--render-profile=compat"],
+                "invalid value for --render-profile; expected one of: auto, quality, low-power, compatibility",
+            ),
+            (
+                &["--gpu-backend", "--safe-render"],
+                "--gpu-backend requires a value: auto, vulkan, opengl, software",
+            ),
+            (
+                &["--display-protocol="],
+                "--display-protocol requires a value: auto, wayland, x11",
+            ),
+            (
+                &["--render-profile"],
+                "--render-profile requires a value: auto, quality, low-power, compatibility",
+            ),
+        ] {
+            let error = parse_native_launch_args(args.iter().copied().map(OsString::from)).err();
+            assert_eq!(error.as_deref(), Some(expected), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn startup_graphics_resolves_each_override_before_persisted_defaults() {
+        use DisplayProtocolPreference::{Wayland, X11};
+        use GpuBackendPreference::{OpenGl, Software, Vulkan};
+        use RenderProfile::{Compatibility, LowPower, Quality};
+
+        let mut saved = serde_json::to_value(PersistedSettings::default()).unwrap();
+        saved["appearance"]["gpuBackend"] = serde_json::json!("vulkan");
+        saved["appearance"]["displayProtocol"] = serde_json::json!("wayland");
+        saved["appearance"]["renderProfile"] = serde_json::json!("low-power");
+        let settings = serde_json::from_value::<PersistedSettings>(saved)
+            .unwrap()
+            .appearance;
+        assert_eq!(settings.render_profile, LowPower);
+
+        let mut cli = StartupGraphicsArgs {
+            safe_render: true,
+            gpu_backend: Some(GpuBackendPreference::Auto),
+            display_protocol: Some(DisplayProtocolPreference::Auto),
+            render_profile: Some(RenderProfile::Auto),
+        };
+        let mut env = StartupGraphicsEnv {
+            safe_render: true,
+            gpu_backend: Some(Software),
+            display_protocol: Some(Wayland),
+            render_profile: Some(Quality),
+        };
+        let safe_render = ResolvedStartupGraphics {
+            gpu_backend: OpenGl,
+            display_protocol: X11,
+            render_profile_override: Some(Compatibility),
+        };
+
+        assert_eq!(
+            resolve_startup_graphics(&cli, &env, &settings),
+            ResolvedStartupGraphics {
+                gpu_backend: GpuBackendPreference::Auto,
+                display_protocol: DisplayProtocolPreference::Auto,
+                render_profile_override: Some(RenderProfile::Auto),
+            }
+        );
+        cli.display_protocol = None;
+        cli.render_profile = None;
+        assert_eq!(
+            resolve_startup_graphics(&cli, &env, &settings),
+            ResolvedStartupGraphics {
+                gpu_backend: GpuBackendPreference::Auto,
+                display_protocol: X11,
+                render_profile_override: Some(Compatibility),
+            }
+        );
+        cli.gpu_backend = None;
+        assert_eq!(resolve_startup_graphics(&cli, &env, &settings), safe_render);
+
+        cli.safe_render = false;
+        assert_eq!(
+            resolve_startup_graphics(&cli, &env, &settings),
+            ResolvedStartupGraphics {
+                gpu_backend: Software,
+                display_protocol: Wayland,
+                render_profile_override: Some(Quality),
+            }
+        );
+        env.gpu_backend = None;
+        env.display_protocol = None;
+        env.render_profile = None;
+        assert_eq!(resolve_startup_graphics(&cli, &env, &settings), safe_render);
+
+        env.safe_render = false;
+        assert_eq!(
+            resolve_startup_graphics(&cli, &env, &settings),
+            ResolvedStartupGraphics {
+                gpu_backend: Vulkan,
+                display_protocol: Wayland,
+                render_profile_override: None,
+            }
+        );
+        assert_eq!(
+            resolve_startup_graphics(&cli, &env, &AppearanceSettings::default()),
+            ResolvedStartupGraphics {
+                gpu_backend: GpuBackendPreference::Auto,
+                display_protocol: DisplayProtocolPreference::Auto,
+                render_profile_override: None,
+            }
+        );
+    }
 }

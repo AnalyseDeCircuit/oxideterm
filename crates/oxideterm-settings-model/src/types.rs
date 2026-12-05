@@ -97,6 +97,8 @@ pub enum SettingsSelect {
     AppearanceDensity,
     AppearanceAnimation,
     AppearanceRenderProfile,
+    AppearanceGpuBackend,
+    AppearanceDisplayProtocol,
     AppearanceFrostedGlass,
     AppearanceBackgroundFit,
     CustomThemeDuplicate,

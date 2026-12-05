@@ -63,6 +63,68 @@ pub enum CornerStyle {
     Continuous,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum GpuBackendPreference {
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "vulkan")]
+    Vulkan,
+    #[serde(rename = "opengl")]
+    OpenGl,
+    #[serde(rename = "software")]
+    Software,
+}
+
+impl GpuBackendPreference {
+    pub fn as_env_value(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Vulkan => "vulkan",
+            Self::OpenGl => "opengl",
+            Self::Software => "software",
+        }
+    }
+
+    pub fn parse_token(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "vulkan" => Some(Self::Vulkan),
+            "opengl" => Some(Self::OpenGl),
+            "software" => Some(Self::Software),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DisplayProtocolPreference {
+    #[default]
+    Auto,
+    Wayland,
+    X11,
+}
+
+impl DisplayProtocolPreference {
+    pub fn as_env_value(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Wayland => "wayland",
+            Self::X11 => "x11",
+        }
+    }
+
+    pub fn parse_token(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "wayland" => Some(Self::Wayland),
+            "x11" => Some(Self::X11),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppearanceSettings {
@@ -92,6 +154,10 @@ pub struct AppearanceSettings {
     pub animation_speed: AnimationSpeed,
     pub frosted_glass: FrostedGlassMode,
     pub render_profile: RenderProfile,
+    #[serde(default)]
+    pub gpu_backend: GpuBackendPreference,
+    #[serde(default)]
+    pub display_protocol: DisplayProtocolPreference,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }
@@ -116,6 +182,8 @@ impl Default for AppearanceSettings {
             animation_speed: AnimationSpeed::Normal,
             frosted_glass: FrostedGlassMode::Off,
             render_profile: RenderProfile::Auto,
+            gpu_backend: GpuBackendPreference::Auto,
+            display_protocol: DisplayProtocolPreference::Auto,
             extra: ExtraFields::new(),
         }
     }

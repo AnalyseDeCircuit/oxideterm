@@ -1107,6 +1107,20 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     );
     sanitize_enum(
         &mut settings,
+        &["appearance", "gpuBackend"],
+        &["auto", "vulkan", "opengl", "software"],
+        "auto",
+        &mut validation_warnings,
+    );
+    sanitize_enum(
+        &mut settings,
+        &["appearance", "displayProtocol"],
+        &["auto", "wayland", "x11"],
+        "auto",
+        &mut validation_warnings,
+    );
+    sanitize_enum(
+        &mut settings,
         &["sftp", "conflictAction"],
         &["ask", "overwrite", "skip", "rename"],
         "ask",

@@ -95,7 +95,7 @@ impl AppearancePage<'_> {
     }
 
     pub fn appearance_effects_card(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
-        let mut rows = self.separated_settings_rows(vec![
+        let mut rows = vec![
             self.appearance_row(
                 "settings_view.appearance.window_opacity",
                 "settings_view.appearance.window_opacity_hint",
@@ -129,17 +129,42 @@ impl AppearancePage<'_> {
                     cx,
                 ),
             ),
-            self.appearance_row(
-                "settings_view.appearance.frosted_glass",
-                "settings_view.appearance.frosted_glass_hint",
-                self.appearance_select_control(
-                    SettingsSelect::AppearanceFrostedGlass,
-                    frosted_glass_label(settings.appearance.frosted_glass, &self.i18n),
-                    self.tokens.metrics.settings_select_width,
-                    cx,
+        ];
+        if cfg!(target_os = "linux") {
+            rows.extend([
+                self.appearance_row(
+                    "settings_view.appearance.gpu_backend",
+                    "settings_view.appearance.gpu_backend_hint",
+                    self.appearance_select_control(
+                        SettingsSelect::AppearanceGpuBackend,
+                        gpu_backend_label(settings.appearance.gpu_backend, &self.i18n),
+                        self.tokens.metrics.settings_select_width,
+                        cx,
+                    ),
                 ),
+                self.appearance_row(
+                    "settings_view.appearance.display_protocol",
+                    "settings_view.appearance.display_protocol_hint",
+                    self.appearance_select_control(
+                        SettingsSelect::AppearanceDisplayProtocol,
+                        display_protocol_label(settings.appearance.display_protocol, &self.i18n),
+                        self.tokens.metrics.settings_select_width,
+                        cx,
+                    ),
+                ),
+            ]);
+        }
+        rows.push(self.appearance_row(
+            "settings_view.appearance.frosted_glass",
+            "settings_view.appearance.frosted_glass_hint",
+            self.appearance_select_control(
+                SettingsSelect::AppearanceFrostedGlass,
+                frosted_glass_label(settings.appearance.frosted_glass, &self.i18n),
+                self.tokens.metrics.settings_select_width,
+                cx,
             ),
-        ]);
+        ));
+        let mut rows = self.separated_settings_rows(rows);
         rows.push(self.appearance_vibrancy_status());
         self.appearance_card(self.i18n.t("settings_view.appearance.effects"), None, rows)
     }

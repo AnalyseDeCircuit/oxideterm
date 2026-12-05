@@ -131,6 +131,8 @@ pub enum SelectAnchorId {
     VersionMigrationBorderRadiusSlider,
     SettingsAppearanceAnimation,
     SettingsAppearanceRenderProfile,
+    SettingsAppearanceGpuBackend,
+    SettingsAppearanceDisplayProtocol,
     SettingsAppearanceFrostedGlass,
     SettingsAppearanceBackgroundOpacitySlider,
     SettingsAppearanceBackgroundBlurSlider,
@@ -304,6 +306,8 @@ impl SelectAnchorId {
                 | Self::SettingsAppearanceDensity
                 | Self::SettingsAppearanceAnimation
                 | Self::SettingsAppearanceRenderProfile
+                | Self::SettingsAppearanceGpuBackend
+                | Self::SettingsAppearanceDisplayProtocol
                 | Self::SettingsAppearanceFrostedGlass
                 | Self::SettingsAppearanceBackgroundFit
                 | Self::SettingsCustomThemeDuplicate
