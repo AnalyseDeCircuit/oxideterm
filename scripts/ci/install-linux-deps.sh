@@ -39,6 +39,23 @@ for apt_source_file in "${APT_SOURCE_FILES[@]}"; do
   fi
 done
 
+# Debian 11 (Bullseye) moved to archive.debian.org after LTS EOL. Point
+# Bullseye containers at the archive mirror and disable Valid-Until checks so
+# x86_64/aarch64 release builds keep their glibc 2.31 baseline.
+if [[ -f /etc/os-release ]] && grep -q '^VERSION_CODENAME=bullseye$' /etc/os-release; then
+  for apt_file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+    if [[ -f "${apt_file}" ]]; then
+      "${SUDO[@]}" sed -i \
+        -e 's|http://deb\.debian\.org|http://archive.debian.org|g' \
+        -e 's|https://deb\.debian\.org|http://archive.debian.org|g' \
+        -e 's|http://security\.debian\.org|http://archive.debian.org|g' \
+        -e 's|https://security\.debian\.org|http://archive.debian.org|g' \
+        "${apt_file}"
+    fi
+  done
+  APT_GET_OPTIONS+=(-o Acquire::Check-Valid-Until=false)
+fi
+
 # Do not continue with stale package indexes when any configured source fails.
 "${SUDO[@]}" apt-get "${APT_GET_OPTIONS[@]}" -o APT::Update::Error-Mode=any update
 

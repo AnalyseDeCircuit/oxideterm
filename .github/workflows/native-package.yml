@@ -625,13 +625,13 @@ jobs:
               });
             }
 
-  # ── Linux RISC-V 64 cross-build in Ubuntu 22.04 (Jammy, glibc 2.35) ───
+  # ── Linux RISC-V 64 cross-build in Debian 13 (trixie) ─────────────────
   package-linux-riscv64:
     name: Package linux-riscv64
     needs: validate-release-request
     runs-on: ubuntu-latest
     container:
-      image: ubuntu:22.04
+      image: debian:trixie
     permissions:
       actions: write
       contents: read
@@ -665,7 +665,7 @@ jobs:
         id: rust_cache
         uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
-          key: native-package-jammy-riscv64gc-unknown-linux-gnu
+          key: native-package-trixie-riscv64gc-unknown-linux-gnu
           cache-on-failure: true
 
       - name: Package native app (riscv64)
@@ -705,7 +705,7 @@ jobs:
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          CACHE_KEY_FRAGMENT: native-package-jammy-riscv64gc-unknown-linux-gnu
+          CACHE_KEY_FRAGMENT: native-package-trixie-riscv64gc-unknown-linux-gnu
         with:
           script: |
             const caches = await github.paginate(

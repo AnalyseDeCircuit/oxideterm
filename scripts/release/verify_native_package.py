@@ -63,8 +63,8 @@ LINUX_GLIBC_MAX_VERSIONS = {
     # Upstream glibc introduced LoongArch64 New World in 2.36; Debian testing
     # (forky) cross-builds target modern New World distributions.
     "loongarch64-unknown-linux-gnu": (2, 42),
-    # Ubuntu 22.04 (Jammy) cross-builds keep RISC-V 64 on a glibc 2.35 baseline.
-    "riscv64gc-unknown-linux-gnu": (2, 35),
+    # Debian 13 (trixie) cross-builds target official riscv64 releases.
+    "riscv64gc-unknown-linux-gnu": (2, 41),
 }
 MACOS_MIN_SDK_VERSION = (26, 0, 0)
 MACOS_MAX_DEPLOYMENT_TARGET = (13, 0, 0)

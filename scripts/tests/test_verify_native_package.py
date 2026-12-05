@@ -327,7 +327,7 @@ class LinuxCompatibilityTests(unittest.TestCase):
                 "loongarch64-unknown-linux-gnu",
             )
 
-    def test_riscv64_artifact_set_omits_appimage_and_enforces_glibc_2_35(self) -> None:
+    def test_riscv64_artifact_set_omits_appimage_and_enforces_glibc_2_41(self) -> None:
         self.assertEqual(
             verify_native_package.expected_artifact_names(
                 "riscv64gc-unknown-linux-gnu", "2.5.1"
@@ -347,7 +347,7 @@ class LinuxCompatibilityTests(unittest.TestCase):
             patch.object(
                 verify_native_package,
                 "run_checked",
-                return_value="Name: GLIBC_2.35",
+                return_value="Name: GLIBC_2.41",
             ),
         ):
             verify_native_package.verify_linux_glibc_compatibility(
@@ -363,9 +363,9 @@ class LinuxCompatibilityTests(unittest.TestCase):
             patch.object(
                 verify_native_package,
                 "run_checked",
-                return_value="Name: GLIBC_2.36",
+                return_value="Name: GLIBC_2.42",
             ),
-            self.assertRaisesRegex(RuntimeError, "2.35"),
+            self.assertRaisesRegex(RuntimeError, "2.41"),
         ):
             verify_native_package.verify_linux_glibc_compatibility(
                 Path("oxideterm-native"),

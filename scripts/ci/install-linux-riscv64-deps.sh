@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# install-linux-riscv64-deps.sh — Install Ubuntu 22.04 (Jammy) multiarch
+# install-linux-riscv64-deps.sh — Install Debian 13 (trixie) multiarch
 # cross-compilation toolchain and riscv64 system libraries on an x86_64
-# container for OxideTerm Linux RISC-V 64 release builds (glibc 2.35 baseline).
+# container for OxideTerm Linux RISC-V 64 release builds.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -21,28 +21,13 @@ APT_GET_OPTIONS=(
   -o Acquire::ForceIPv4=true
 )
 
-# Pin default Ubuntu archive sources to amd64 so adding riscv64 does not query
-# archive.ubuntu.com for ports-only architectures.
-"${SUDO[@]}" sed -i \
-  -E 's|^deb (http://archive\.ubuntu\.com/ubuntu\|http://security\.ubuntu\.com/ubuntu)|deb [arch=amd64] \1|g' \
-  /etc/apt/sources.list
-
-# Install ca-certificates before adding the HTTPS Ubuntu Ports source.
-"${SUDO[@]}" apt-get "${APT_GET_OPTIONS[@]}" -o APT::Update::Error-Mode=any update
-"${SUDO[@]}" apt-get "${APT_GET_OPTIONS[@]}" install -y --no-install-recommends ca-certificates
-
-"${SUDO[@]}" tee /etc/apt/sources.list.d/riscv64-ports.list >/dev/null <<'EOF'
-deb [arch=riscv64] https://ports.ubuntu.com/ubuntu-ports jammy main universe
-deb [arch=riscv64] https://ports.ubuntu.com/ubuntu-ports jammy-updates main universe
-deb [arch=riscv64] https://ports.ubuntu.com/ubuntu-ports jammy-security main universe
-EOF
-
 "${SUDO[@]}" dpkg --add-architecture riscv64
 "${SUDO[@]}" apt-get "${APT_GET_OPTIONS[@]}" -o APT::Update::Error-Mode=any update
 
 HOST_PACKAGES=(
   build-essential
   binutils-riscv64-linux-gnu
+  ca-certificates
   cmake
   curl
   desktop-file-utils
