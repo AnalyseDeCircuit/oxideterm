@@ -40,9 +40,10 @@ pub fn load_sftp_path_bookmarks(settings_path: &std::path::Path) -> Vec<SftpPath
     match serde_json::from_slice::<Vec<SftpPathBookmark>>(&bytes) {
         Ok(bookmarks) => bookmarks,
         Err(error) => {
-            eprintln!(
-                "failed to parse SFTP path bookmarks {}: {error}",
-                path.display()
+            tracing::warn!(
+                path = %path.display(),
+                error = %error,
+                "failed to parse SFTP path bookmarks"
             );
             Vec::new()
         }

@@ -91,7 +91,14 @@ pub(crate) fn ensure_transport_accessible(transport_path: &str) -> Result<(), Co
 /// engine target's transport path: a unix socket on unix targets, Docker
 /// Desktop's named pipe on Windows.
 pub(crate) fn connect_daemon(transport_path: &str) -> Result<bollard::Docker, ContainerError> {
-    ensure_transport_accessible(transport_path)?;
+    if let Err(error) = ensure_transport_accessible(transport_path) {
+        tracing::warn!(
+            transport_path,
+            error = %error,
+            "container daemon transport is not accessible"
+        );
+        return Err(error);
+    }
     #[cfg(unix)]
     let handle = bollard::Docker::connect_with_unix(
         transport_path,
@@ -104,7 +111,14 @@ pub(crate) fn connect_daemon(transport_path: &str) -> Result<bollard::Docker, Co
         BOLLARD_CONNECT_TIMEOUT,
         bollard::API_DEFAULT_VERSION,
     );
-    handle.map_err(|error| ContainerError::Engine(error.to_string()))
+    handle.map_err(|error| {
+        tracing::warn!(
+            transport_path,
+            error = %error,
+            "failed to connect container daemon"
+        );
+        ContainerError::Engine(error.to_string())
+    })
 }
 
 /// Probe input kept crate-private so unit tests can assert candidate order.

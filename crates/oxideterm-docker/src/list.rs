@@ -16,12 +16,31 @@ use crate::types::{
 /// the kube surface. Kube scoping mirrors kubectl: contexts without a
 /// declared namespace address the "default" namespace only.
 pub async fn list_containers(target: &EngineTarget) -> Result<Vec<ContainerEntry>, ContainerError> {
-    match target {
+    let result = match target {
         EngineTarget::DockerSocket { socket_path } => list_docker_containers(socket_path).await,
         EngineTarget::Kube { context, namespace } => {
             list_kube_pods(context.as_deref(), namespace).await
         }
+    };
+    match &result {
+        Ok(entries) => tracing::debug!(
+            engine_kind = match target {
+                EngineTarget::DockerSocket { .. } => "docker",
+                EngineTarget::Kube { .. } => "kube",
+            },
+            count = entries.len(),
+            "listed containers"
+        ),
+        Err(error) => tracing::warn!(
+            engine_kind = match target {
+                EngineTarget::DockerSocket { .. } => "docker",
+                EngineTarget::Kube { .. } => "kube",
+            },
+            error = %error,
+            "failed to list containers"
+        ),
     }
+    result
 }
 
 /// Docker reports states in lowercase ("running", "exited") while kube

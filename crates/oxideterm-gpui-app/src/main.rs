@@ -139,7 +139,10 @@ fn main() {
             let url = Zeroizing::new(url);
             match oxideterm_ssh_launch::parse_connection_uri(&url, Some(&default_username)) {
                 Ok(launch) => launches.push(launch),
-                Err(error) => eprintln!("failed to open connection URI: {error}"),
+                Err(error) => {
+                    let redacted = oxideterm_audit::redact(&error.to_string());
+                    tracing::warn!(error = %redacted.as_str(), "failed to open connection URI");
+                }
             }
         }
         if cx.windows().is_empty()
@@ -154,7 +157,8 @@ fn main() {
                     .unwrap_or_default(),
             )
         {
-            eprintln!("failed to open a window for connection URI: {error:#}");
+            let redacted = oxideterm_audit::redact(&format!("{error:#}"));
+            tracing::error!(error = %redacted.as_str(), "failed to open a window for connection URI");
             return;
         }
         for launch in launches {
@@ -181,6 +185,7 @@ fn main() {
                 .map(|store| store.settings().clone())
                 .unwrap_or_default(),
         ) {
+            tracing::error!(error = %format!("{error:#}"), "OxideTerm could not reopen a native GPUI window");
             eprintln!(
                 "OxideTerm could not reopen a native GPUI window: {error:#}\n\
                  Try updating GPU drivers, disabling incompatible graphics layers, \
@@ -202,8 +207,9 @@ fn main() {
         if let Err(error) =
             bundled_fonts::load_terminal_font_open_critical(&startup_settings, &cx.text_system())
         {
-            eprintln!(
-                "failed to load selected bundled terminal font; falling back to system fonts: {error}"
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "failed to load selected bundled terminal font; falling back to system fonts"
             );
         }
         cx.activate(true);
@@ -226,6 +232,7 @@ fn main() {
         ) {
             Ok(workspace_opened) => workspace_opened,
             Err(err) => {
+                tracing::error!(error = %format!("{err:#}"), "OxideTerm could not open a native GPUI window");
                 eprintln!(
                     "OxideTerm could not open a native GPUI window: {err:#}\n\
                      GPUI 0.2.2 does not expose a CPU renderer fallback. \
@@ -238,7 +245,7 @@ fn main() {
         };
 
         if workspace_opened && let Err(error) = confirm_update_after_initial_workspace() {
-            eprintln!("failed to confirm the applied update: {error}");
+            tracing::warn!(error = %error, "failed to confirm the applied update");
         }
     });
 }
@@ -284,8 +291,9 @@ fn open_main_workspace_window(
             ) {
                 Ok(rx) => rx,
                 Err(error) => {
-                    eprintln!(
-                        "failed to install OxideTerm desktop presence integration: {error:#}"
+                    tracing::warn!(
+                        error = %format!("{error:#}"),
+                        "failed to install OxideTerm desktop presence integration"
                     );
                     None
                 }
@@ -307,7 +315,8 @@ fn open_main_workspace_window(
                     session.open_native_connection_handoff(launch, window, cx)
                 })
             {
-                eprintln!("failed to open native connection launch: {error}");
+                let redacted = oxideterm_audit::redact(&error.to_string());
+                tracing::warn!(error = %redacted.as_str(), "failed to open native connection launch");
             }
             let close_session = session.clone();
             oxideterm_desktop_presence::install_main_window_close_guard(

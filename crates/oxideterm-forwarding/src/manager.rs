@@ -214,7 +214,17 @@ impl ForwardingManager {
             action,
             Some(&detail),
         );
-        let audit_result =
+        let span = tracing::info_span!(
+            "port_forward",
+            session_id = %self.session_id,
+            rule_id = %rule.id,
+            forward_type = ?rule.forward_type,
+            bind = %format!("{}:{}", rule.bind_address, rule.bind_port),
+            target = %format!("{}:{}", rule.target_host, rule.target_port),
+            automatic
+        );
+        let audit_result = {
+            use tracing::Instrument as _;
             async {
                 rule.normalize_hosts_for_runtime();
                 if self.has_rule(&rule.id) {
@@ -294,7 +304,9 @@ impl ForwardingManager {
                 }
                 result
             }
-            .await;
+            .instrument(span)
+            .await
+        };
         audit.result(&audit_result);
         audit_result
     }

@@ -282,7 +282,10 @@ fn start_tray_thread_once() -> anyhow::Result<()> {
         .name("oxideterm-windows-tray".to_string())
         .spawn(|| {
             if let Err(error) = run_tray_message_loop() {
-                eprintln!("failed to start OxideTerm Windows tray icon: {error:#}");
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "failed to start OxideTerm Windows tray icon"
+                );
             }
         })
         .context("failed to spawn Windows tray thread")?;
@@ -352,7 +355,10 @@ unsafe extern "system" fn tray_window_proc(
         // Explorer removes notification icons when its taskbar restarts. Add
         // the existing icon again and restore the versioned callback contract.
         if let Err(error) = add_tray_icon(hwnd) {
-            eprintln!("failed to restore OxideTerm tray icon: {error:#}");
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "failed to restore OxideTerm tray icon"
+            );
         }
         return LRESULT(0);
     }

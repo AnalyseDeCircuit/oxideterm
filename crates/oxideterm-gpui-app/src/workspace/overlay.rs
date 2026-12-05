@@ -456,6 +456,7 @@ impl WorkspaceOverlayEntity {
     ) -> bool {
         let changed = match intent {
             WorkspaceOverlayIntent::Notice { notice, ttl } => {
+                log_ui_notice(&notice, "intent_notice");
                 self.transients
                     .push_notice(notice, ttl, None, cx.background_executor().now());
                 true
@@ -466,6 +467,7 @@ impl WorkspaceOverlayEntity {
                 label,
                 workspace,
             } => {
+                log_ui_notice(&notice, "plugin_required");
                 self.transients.push_notice(
                     notice,
                     PLUGIN_REQUIRED_NOTICE_TTL,
@@ -484,6 +486,7 @@ impl WorkspaceOverlayEntity {
                 label,
                 workspace,
             } => {
+                log_ui_notice(&notice, "shell_integration");
                 self.transients.push_notice(
                     notice,
                     Duration::from_secs(12),
@@ -502,6 +505,7 @@ impl WorkspaceOverlayEntity {
                 label,
                 workspace,
             } => {
+                log_ui_notice(&notice, "appearance_setup");
                 self.transients.push_notice(
                     notice,
                     Duration::from_secs(12),
@@ -515,6 +519,12 @@ impl WorkspaceOverlayEntity {
                 true
             }
             WorkspaceOverlayIntent::PluginProgress { key, notice, ttl } => {
+                if matches!(
+                    notice.variant,
+                    TerminalNoticeVariant::Error | TerminalNoticeVariant::Warning
+                ) {
+                    log_ui_notice(&notice, "plugin_progress");
+                }
                 self.transients.upsert_plugin_progress(
                     key,
                     notice,
@@ -745,6 +755,7 @@ impl WorkspaceOverlayEntity {
             delivery::drain_channel(&self.notice_rx, delivery::NOTIFICATION_DELIVERY_BUDGET);
         if !batch.items.is_empty() {
             for notice in batch.items {
+                log_ui_notice(&notice, "notice_channel");
                 self.transients.push_notice(
                     notice,
                     WORKSPACE_NOTICE_TTL,
@@ -2121,6 +2132,52 @@ fn connection_trace_status_text(i18n: &I18n, event: &ConnectionTraceEvent) -> St
         .detail
         .clone()
         .unwrap_or_else(|| i18n.t(connection_trace_stage_key(event.stage)))
+}
+
+fn log_ui_notice(notice: &TerminalNotice, source: &'static str) {
+    // Mirror every user-visible toast into the main log with secret redaction so
+    // reported UI errors always carry an exact timestamp in oxideterm-native.log.
+    let title = oxideterm_audit::redact(&notice.title);
+    let detail = notice.description.as_deref().map(oxideterm_audit::redact);
+    let detail_str = detail.as_deref().map_or("", String::as_str);
+    match notice.variant {
+        TerminalNoticeVariant::Error => {
+            tracing::warn!(
+                source,
+                variant = "error",
+                title = %title.as_str(),
+                detail = %detail_str,
+                "UI error notice"
+            );
+        }
+        TerminalNoticeVariant::Warning => {
+            tracing::warn!(
+                source,
+                variant = "warning",
+                title = %title.as_str(),
+                detail = %detail_str,
+                "UI warning notice"
+            );
+        }
+        TerminalNoticeVariant::Success => {
+            tracing::debug!(
+                source,
+                variant = "success",
+                title = %title.as_str(),
+                detail = %detail_str,
+                "UI notice"
+            );
+        }
+        TerminalNoticeVariant::Default => {
+            tracing::debug!(
+                source,
+                variant = "default",
+                title = %title.as_str(),
+                detail = %detail_str,
+                "UI notice"
+            );
+        }
+    }
 }
 
 pub(in crate::workspace) fn toast_variant_from_terminal(

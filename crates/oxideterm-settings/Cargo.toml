@@ -15,6 +15,7 @@ oxideterm-terminal-semantic = { path = "../oxideterm-terminal-semantic", default
 serde.workspace = true
 serde_json.workspace = true
 sys-locale.workspace = true
+tracing.workspace = true
 uuid.workspace = true
 web-time.workspace = true
 

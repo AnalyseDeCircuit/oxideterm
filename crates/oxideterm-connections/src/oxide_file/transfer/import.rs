@@ -79,18 +79,30 @@ fn apply_oxide_import_with_options_inner(
             callback(stage, current, APPLY_IMPORT_TOTAL_STEPS);
         }
     };
-    let file = OxideFile::from_bytes(bytes)?;
+    let file = OxideFile::from_bytes(bytes).inspect_err(|error| {
+        tracing::warn!(
+            bytes = bytes.len(),
+            error = %error,
+            "failed to parse .oxide archive for import"
+        );
+    })?;
     report_progress("parsing_file", current_step);
     let payload = if let Some(decryption_context) = decryption_context {
         decrypt_oxide_file_with_context_and_progress(&file, decryption_context, |stage| {
             current_step += 1;
             report_progress(stage, current_step);
+        })
+        .inspect_err(|error| {
+            tracing::warn!(error = %error, "failed to decrypt .oxide archive with batch context");
         })?
     } else {
         let password = password.ok_or(OxideFileError::CryptoError)?;
         decrypt_oxide_file_with_progress(&file, password, |stage| {
             current_step += 1;
             report_progress(stage, current_step);
+        })
+        .inspect_err(|error| {
+            tracing::warn!(error = %error, "failed to decrypt .oxide archive");
         })?
     };
     let EncryptedPayload {
@@ -134,13 +146,11 @@ fn apply_oxide_import_with_options_inner(
     let container_profiles_snapshot = container_profiles_json
         .as_deref()
         .map(|snapshot_json| {
-            serde_json::from_str::<ContainerProfilesSyncSnapshot>(snapshot_json).map_err(
-                |error| {
-                    OxideFileError::InvalidFormat(format!(
-                        "Invalid container profiles snapshot in .oxide payload: {error}"
-                    ))
-                },
-            )
+            serde_json::from_str::<ContainerProfilesSyncSnapshot>(snapshot_json).map_err(|error| {
+                OxideFileError::InvalidFormat(format!(
+                    "Invalid container profiles snapshot in .oxide payload: {error}"
+                ))
+            })
         })
         .transpose()?;
     if options.import_serial_profiles {
@@ -468,9 +478,8 @@ fn apply_oxide_import_with_options_inner(
             };
             // Archive-local relation ids are remapped to the imported saved
             // connection and are cleared when their dependency was omitted.
-            profile.ssh_gateway_connection_id = imported_connection_ids
-                .get(source_connection_id)
-                .cloned();
+            profile.ssh_gateway_connection_id =
+                imported_connection_ids.get(source_connection_id).cloned();
         }
     }
 
@@ -488,13 +497,20 @@ fn apply_oxide_import_with_options_inner(
         totp_ids: connections_to_save
             .iter()
             .flat_map(|p| {
-                p.options.totp_credential_id.iter().cloned().chain(
-                    p.proxy_chain.iter().filter_map(|h| h.totp_credential_id.clone()),
-                ).chain(
-                    p.privilege_credentials
-                        .iter()
-                        .filter_map(|credential| credential.totp_credential_id.clone()),
-                )
+                p.options
+                    .totp_credential_id
+                    .iter()
+                    .cloned()
+                    .chain(
+                        p.proxy_chain
+                            .iter()
+                            .filter_map(|h| h.totp_credential_id.clone()),
+                    )
+                    .chain(
+                        p.privilege_credentials
+                            .iter()
+                            .filter_map(|credential| credential.totp_credential_id.clone()),
+                    )
             })
             .collect(),
         connection_ids: connections_to_save.iter().map(|p| p.id.clone()).collect(),
@@ -560,8 +576,8 @@ fn apply_oxide_import_with_options_inner(
                             "Failed to import container profiles from .oxide payload: {error}"
                         ))
                     })?;
-                result.skipped_container_profiles = container_profiles_count
-                    .saturating_sub(result.imported_container_profiles);
+                result.skipped_container_profiles =
+                    container_profiles_count.saturating_sub(result.imported_container_profiles);
             } else {
                 result.skipped_container_profiles = container_profiles_count;
             }
@@ -608,8 +624,8 @@ fn apply_oxide_import_with_options_inner(
                             "Failed to import standalone SFTP profiles from .oxide payload: {error}"
                         ))
                     })?;
-                result.skipped_standalone_sftp_profiles = profile_count
-                    .saturating_sub(result.imported_standalone_sftp_profiles);
+                result.skipped_standalone_sftp_profiles =
+                    profile_count.saturating_sub(result.imported_standalone_sftp_profiles);
             } else {
                 result.skipped_standalone_sftp_profiles = profile_count;
             }
@@ -1109,10 +1125,28 @@ fn import_auth(
     imported_managed_keys: &mut Vec<ImportedManagedSshKey>,
     import_options: &OxideImportOptions,
 ) -> Result<SavedAuth, OxideFileError> {
-    if import_options.restore_managed_keys && matches!(&auth,EncryptedAuth::Certificate {embedded_key:Some(_),embedded_cert:Some(_),..}) {
-        prepare_sync_auth(&mut auth,&mut Vec::new(),&mut HashMap::new())?;
-        let options=OxideImportOptions {restore_managed_key_passphrases:true,..import_options.clone()};
-        return import_auth(store,auth,restored_managed_keys,imported_managed_keys,&options);
+    if import_options.restore_managed_keys
+        && matches!(
+            &auth,
+            EncryptedAuth::Certificate {
+                embedded_key: Some(_),
+                embedded_cert: Some(_),
+                ..
+            }
+        )
+    {
+        prepare_sync_auth(&mut auth, &mut Vec::new(), &mut HashMap::new())?;
+        let options = OxideImportOptions {
+            restore_managed_key_passphrases: true,
+            ..import_options.clone()
+        };
+        return import_auth(
+            store,
+            auth,
+            restored_managed_keys,
+            imported_managed_keys,
+            &options,
+        );
     }
     Ok(match auth {
         EncryptedAuth::Password {
@@ -1226,11 +1260,12 @@ fn prepare_managed_key_restore(
     }
 
     if let Some(fingerprint) = metadata.fingerprint.as_deref() {
-        if let Some(existing) = store
-            .managed_ssh_keys()
-            .into_iter()
-            .find(|key| key.fingerprint == fingerprint && store.managed_ssh_key_metadata(&key.id).is_ok_and(|key|key.certificate==metadata.certificate))
-        {
+        if let Some(existing) = store.managed_ssh_keys().into_iter().find(|key| {
+            key.fingerprint == fingerprint
+                && store
+                    .managed_ssh_key_metadata(&key.id)
+                    .is_ok_and(|key| key.certificate == metadata.certificate)
+        }) {
             restored_managed_keys.insert(metadata.key_id, existing.id.clone());
             return Ok(Some(SavedAuth::ManagedKey {
                 key_id: existing.id,
@@ -1239,10 +1274,9 @@ fn prepare_managed_key_restore(
             }));
         }
 
-        if let Some(pending) = imported_managed_keys
-            .iter()
-            .find(|entry| entry.key.fingerprint == fingerprint && entry.key.certificate==metadata.certificate)
-        {
+        if let Some(pending) = imported_managed_keys.iter().find(|entry| {
+            entry.key.fingerprint == fingerprint && entry.key.certificate == metadata.certificate
+        }) {
             restored_managed_keys.insert(metadata.key_id, pending.key.id.clone());
             return Ok(Some(SavedAuth::ManagedKey {
                 key_id: pending.key.id.clone(),
@@ -1288,8 +1322,12 @@ fn prepare_managed_key_restore(
         updated_at: now,
     };
     if key.certificate.is_some() {
-        crate::ManagedSshKeySyncRecord {metadata:key.clone(),private_key:SecretString::from(private_key.as_str())}
-            .validate_certificate().map_err(|error|OxideFileError::InvalidFormat(error.to_string()))?;
+        crate::ManagedSshKeySyncRecord {
+            metadata: key.clone(),
+            private_key: SecretString::from(private_key.as_str()),
+        }
+        .validate_certificate()
+        .map_err(|error| OxideFileError::InvalidFormat(error.to_string()))?;
     }
     let saved_auth = SavedAuth::ManagedKey {
         key_id: key_id.clone(),

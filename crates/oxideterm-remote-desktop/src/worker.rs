@@ -92,6 +92,13 @@ fn run_remote_desktop_worker_with_close_grace(
     delivery_tx: mpsc::Sender<RemoteDesktopWorkerDelivery>,
     close_grace_period: Duration,
 ) {
+    let _worker_span = tracing::info_span!(
+        "remote_desktop_worker",
+        provider_id = %config.provider.id,
+        protocol = ?config.profile.protocol,
+        request_id = config.worker_id.request_id,
+    )
+    .entered();
     let options = &config.profile.session_options;
     let missing = match config.profile.protocol {
         crate::RemoteDesktopProtocol::Rdp => {
@@ -120,6 +127,12 @@ fn run_remote_desktop_worker_with_close_grace(
         }
     };
     if missing {
+        tracing::warn!(
+            provider_id = %config.provider.id,
+            protocol = ?config.profile.protocol,
+            request_id = config.worker_id.request_id,
+            "remote desktop provider missing required capabilities for requested connection options"
+        );
         send_delivery(&delivery_tx,RemoteDesktopWorkerDelivery::TransportFailed{worker_id:config.worker_id,message:"The installed remote desktop plugin does not support the requested connection options.".into()});
         return;
     }

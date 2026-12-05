@@ -52,14 +52,22 @@ impl StandaloneConnectionRegistry {
         let snapshots = match fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<Vec<SessionSnapshot>>(&bytes) {
                 Ok(snapshots) => snapshots,
-                Err(_) => {
-                    eprintln!("failed to parse standalone session snapshot");
+                Err(error) => {
+                    tracing::warn!(
+                        path = %path.display(),
+                        error = %error,
+                        "failed to parse standalone session snapshot"
+                    );
                     Vec::new()
                 }
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => {
-                eprintln!("failed to read standalone session snapshot: {error}");
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %error,
+                    "failed to read standalone session snapshot"
+                );
                 Vec::new()
             }
         };
@@ -111,7 +119,11 @@ impl StandaloneConnectionRegistry {
             .map_err(std::io::Error::other)
             .and_then(|bytes| oxideterm_atomic_file::durable_write(path, &bytes));
         if let Err(error) = result {
-            eprintln!("failed to persist standalone session snapshot: {error}");
+            tracing::warn!(
+                path = %path.display(),
+                error = %error,
+                "failed to persist standalone session snapshot"
+            );
         }
     }
 

@@ -9,6 +9,7 @@ version = "0.1.0"
 [dependencies]
 anyhow.workspace = true
 keyring.workspace = true
+tracing.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]

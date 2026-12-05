@@ -182,6 +182,7 @@ impl TrzszTransfer {
     }
 
     pub fn client_error(&mut self, error: &TrzszError) -> Result<(), TrzszError> {
+        tracing::warn!(error = %error, "trzsz transfer failed");
         self.clean_input(self.clean_timeout);
         self.send_string("FAIL", &error.to_string())
     }
@@ -200,6 +201,12 @@ impl TrzszTransfer {
             .min(self.max_data_chunk_size);
         let escape_codes = self.config_escape_codes();
 
+        tracing::info!(
+            file_count = files.len(),
+            binary,
+            directory,
+            "starting trzsz upload"
+        );
         let mut progress = progress;
         self.send_file_num(files.len(), progress.as_deref_mut())?;
 
@@ -230,6 +237,11 @@ impl TrzszTransfer {
             self.completed_files = self.completed_files.saturating_add(1);
         }
 
+        tracing::info!(
+            completed_files = self.completed_files,
+            payload_bytes = self.payload_bytes,
+            "completed trzsz upload"
+        );
         Ok(remote_names)
     }
 
@@ -255,6 +267,13 @@ impl TrzszTransfer {
 
         let mut progress = progress;
         let num = self.recv_file_num(progress.as_deref_mut())?;
+        tracing::info!(
+            file_count = num,
+            binary,
+            directory,
+            overwrite,
+            "starting trzsz download"
+        );
         let mut local_names = Vec::new();
         let mut created_files: Vec<Box<dyn TrzszFileWriter>> = Vec::new();
 
@@ -302,6 +321,11 @@ impl TrzszTransfer {
             }
         }
 
+        tracing::info!(
+            completed_files = self.completed_files,
+            payload_bytes = self.payload_bytes,
+            "completed trzsz download"
+        );
         Ok(local_names)
     }
 

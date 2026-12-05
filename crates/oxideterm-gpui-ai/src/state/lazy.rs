@@ -39,12 +39,20 @@ impl LazyAiRagStore {
 
 fn open_rag_store_or_fallback(data_dir: &PathBuf) -> Arc<oxideterm_ai::RagStore> {
     if let Err(error) = std::fs::create_dir_all(data_dir) {
-        eprintln!("failed to create AI RAG data directory: {error}");
+        tracing::warn!(
+            path = %data_dir.display(),
+            error = %error,
+            "failed to create AI RAG data directory"
+        );
     }
     match oxideterm_ai::RagStore::new(data_dir) {
         Ok(store) => Arc::new(store),
         Err(error) => {
-            eprintln!("failed to load AI RAG store: {error}");
+            tracing::warn!(
+                path = %data_dir.display(),
+                error = %format!("{error:#}"),
+                "failed to load AI RAG store; falling back to temporary store"
+            );
             let fallback_dir = std::env::temp_dir().join(format!(
                 "oxideterm-rag-unavailable-{}",
                 uuid::Uuid::new_v4()

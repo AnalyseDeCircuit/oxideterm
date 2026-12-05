@@ -320,7 +320,7 @@ impl AudioPlaybackWorker {
         if let Some(handle) = self.handle.take()
             && let Err(error) = handle.join()
         {
-            eprintln!("[oxideterm:pcm-audio] playback worker panicked: {error:?}");
+            tracing::error!(error = ?error, "PCM audio playback worker panicked");
         }
     }
 }
@@ -352,7 +352,7 @@ fn run_pcm_output(
             stream
         }
         Err(error) => {
-            eprintln!("[oxideterm:pcm-audio] playback unavailable: {error}");
+            tracing::warn!(error = %error, "PCM audio playback unavailable");
             let _ = ready_tx.send(Err(error));
             return;
         }
@@ -511,8 +511,9 @@ fn apply_macos_routing_action(
                     controller.on_stream_opened();
                 }
                 Err(error) => {
-                    eprintln!(
-                        "[oxideterm:pcm-audio] failed to open default output stream: {error}"
+                    tracing::warn!(
+                        error = %error,
+                        "failed to open default PCM audio output stream"
                     );
                     controller.on_stream_open_failed(Instant::now());
                 }
@@ -948,7 +949,7 @@ where
                 }
             },
             move |error| {
-                eprintln!("[oxideterm:pcm-audio] output stream error: {error}");
+                tracing::warn!(error = %error, "PCM audio output stream error");
                 #[cfg(target_os = "macos")]
                 if let Some(notifier) = error_notifier.as_ref() {
                     let _ = notifier.try_send(WorkerEvent::StreamError);

@@ -277,6 +277,12 @@ impl SftpWorkspaceEntity {
                 } else {
                     self.remote_load_retry_count = 0;
                     self.remote_load_retry_task = None;
+                    tracing::warn!(
+                        remote_id = ?remote_id,
+                        path = %path,
+                        error = %error,
+                        "SFTP directory listing failed"
+                    );
                     if oxideterm_sftp::error_is_permission_denied(&error) {
                         if let Some(previous_path) =
                             self.remote_path_by_remote.get(&remote_id).cloned()
@@ -593,6 +599,11 @@ impl SftpWorkspaceEntity {
                         }
                     }
                     Err(error) => {
+                        tracing::warn!(
+                            remote_id = ?self.current_remote_id,
+                            error = %error,
+                            "SFTP remote operation failed"
+                        );
                         if let Some(toast) = toast {
                             effects.push_back(SftpWorkspaceEffect::Toast {
                                 title: toast.error_title,
@@ -637,6 +648,11 @@ impl SftpWorkspaceEntity {
                         }
                     }
                     Err(error) => {
+                        tracing::warn!(
+                            transfer_id = %transfer_id,
+                            error = %error,
+                            "failed to discard incomplete SFTP transfer"
+                        );
                         if let Some(progress) = self
                             .incomplete_transfers
                             .iter_mut()
@@ -659,6 +675,11 @@ impl SftpWorkspaceEntity {
                         }
                     }
                     Err(error) => {
+                        tracing::warn!(
+                            remote_id = ?remote_id,
+                            error = %error,
+                            "failed to load background SFTP transfers"
+                        );
                         self.init_error = Some(SftpViewError::Operation(error));
                     }
                 }
@@ -1021,7 +1042,14 @@ impl SftpWorkspaceEntity {
                 (true, true)
             }
             Err(error) => {
-                if sftp_preview_editor_is_network_error(&error) {
+                let network_error = sftp_preview_editor_is_network_error(&error);
+                tracing::warn!(
+                    path = %path,
+                    network_error,
+                    error = %error,
+                    "SFTP preview editor save failed"
+                );
+                if network_error {
                     self.preview_editor_network_error = true;
                     self.preview_editor_save_error = Some(network_error_message.to_string());
                 } else {

@@ -20,33 +20,79 @@ impl std::fmt::Display for MetadataError {
     }
 }
 
+fn format_reqwest_cause_chain(error: &reqwest::Error) -> String {
+    // Walk the underlying source chain (DNS, TLS, TCP, proxy) without echoing
+    // reqwest's top-level Display text, which embeds the full request URL.
+    let mut parts = Vec::new();
+    let mut current = std::error::Error::source(error);
+    while let Some(source) = current {
+        parts.push(source.to_string());
+        current = source.source();
+    }
+    if parts.is_empty() {
+        format!(
+            "timeout={}, connect={}, decode={}, status={:?}",
+            error.is_timeout(),
+            error.is_connect(),
+            error.is_decode(),
+            error.status().map(|status| status.as_u16()),
+        )
+    } else {
+        parts.join(": ")
+    }
+}
+
 pub(super) async fn download_metadata(url: &str, limit: u64) -> Result<Vec<u8>, MetadataError> {
     validate_native_plugin_package_url(url).map_err(|_| MetadataError::Invalid)?;
-    let client =
-        oxideterm_network_proxy::application_http_client().map_err(|_| MetadataError::Transport)?;
+    let host = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_string))
+        .unwrap_or_default();
+    let client = oxideterm_network_proxy::application_http_client().map_err(|error| {
+        tracing::warn!(host = %host, error = %format!("{error:#}"), "failed to build HTTP client for plugin catalog");
+        MetadataError::Transport
+    })?;
     let mut response = client
         .get(url)
         .timeout(std::time::Duration::from_secs(20))
         .send()
         .await
-        .map_err(|_| MetadataError::Transport)?;
+        .map_err(|error| {
+            tracing::warn!(
+                host = %host,
+                timeout = error.is_timeout(),
+                connect = error.is_connect(),
+                cause = %format_reqwest_cause_chain(&error),
+                "plugin catalog metadata request failed"
+            );
+            MetadataError::Transport
+        })?;
     if !response.status().is_success() {
-        return Err(MetadataError::Status(response.status().as_u16()));
+        let status = response.status().as_u16();
+        tracing::warn!(host = %host, status, "plugin catalog returned non-success HTTP status");
+        return Err(MetadataError::Status(status));
     }
     if response.content_length().is_some_and(|size| size > limit) {
+        tracing::warn!(host = %host, limit, "plugin catalog metadata exceeds size limit");
         return Err(MetadataError::TooLarge);
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| MetadataError::Transport)?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        tracing::warn!(
+            host = %host,
+            timeout = error.is_timeout(),
+            cause = %format_reqwest_cause_chain(&error),
+            "failed reading plugin catalog metadata stream"
+        );
+        MetadataError::Transport
+    })? {
         if bytes.len() as u64 + chunk.len() as u64 > limit {
+            tracing::warn!(host = %host, limit, "plugin catalog metadata stream exceeds size limit");
             return Err(MetadataError::TooLarge);
         }
         bytes.extend_from_slice(&chunk);
     }
+    tracing::debug!(host = %host, bytes = bytes.len(), "downloaded plugin catalog metadata");
     Ok(bytes)
 }
 

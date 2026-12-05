@@ -7349,6 +7349,7 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "tokio-util",
+ "tracing",
  "uuid",
 ]
 
@@ -7427,6 +7428,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
  "web-time",
  "zeroize",
 ]
@@ -7464,6 +7466,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.20",
  "totp-rs",
+ "tracing",
  "uuid",
  "whoami",
  "zeroize",
@@ -7482,6 +7485,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "raw-window-handle",
  "tokio",
+ "tracing",
  "windows 0.61.3",
 ]
 
@@ -7498,6 +7502,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "tracing",
  "uuid",
 ]
 
@@ -7518,6 +7523,7 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -7607,6 +7613,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
+ "tracing",
  "uuid",
  "zeroize",
 ]
@@ -8167,6 +8174,7 @@ dependencies = [
  "oxideterm-workspace",
  "raw-window-handle",
  "tokio",
+ "tracing",
  "web-time",
  "windows 0.61.3",
  "windows-core 0.61.2",
@@ -8230,6 +8238,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing",
  "unicode-segmentation",
  "unicode-width",
  "uuid",
@@ -8450,6 +8459,7 @@ dependencies = [
  "reqwest",
  "thiserror 2.0.20",
  "tokio",
+ "tracing",
  "zeroize",
 ]
 
@@ -8470,6 +8480,7 @@ dependencies = [
  "objc2-avf-audio",
  "objc2-core-audio",
  "objc2-foundation 0.3.2",
+ "tracing",
 ]
 
 [[package]]
@@ -8547,6 +8558,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "tracing",
  "zip",
 ]
 
@@ -8583,6 +8595,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
+ "tracing",
  "zeroize",
 ]
 
@@ -8674,6 +8687,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "tracing",
  "zeroize",
 ]
 
@@ -8724,6 +8738,7 @@ dependencies = [
  "keyring",
  "objc2 0.6.4",
  "objc2-foundation 0.3.2",
+ "tracing",
  "uuid",
  "zeroize",
 ]
@@ -8769,6 +8784,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tempfile",
+ "tracing",
  "uuid",
  "web-time",
  "zeroize",
@@ -9067,6 +9083,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
+ "tracing",
  "unicode-normalization",
  "uuid",
  "walkdir",
@@ -9130,6 +9147,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
+ "tracing",
  "zeroize",
 ]
 

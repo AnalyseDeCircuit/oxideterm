@@ -78,7 +78,22 @@ pub async fn open_container_exec(
     initial_cols: u16,
     initial_rows: u16,
 ) -> Result<ContainerExecTransport, ContainerError> {
-    match &config.launch {
+    let launch_kind = match &config.launch {
+        ContainerLaunchMode::Shell { .. } => "shell",
+        ContainerLaunchMode::Command { .. } => "command",
+        ContainerLaunchMode::Attach => "attach",
+        ContainerLaunchMode::Debug { .. } => "debug",
+        ContainerLaunchMode::Logs => "logs",
+        ContainerLaunchMode::Files => "files",
+    };
+    tracing::debug!(
+        container_id = %config.container_id,
+        launch_kind,
+        cols = initial_cols,
+        rows = initial_rows,
+        "opening container exec transport"
+    );
+    let result = match &config.launch {
         ContainerLaunchMode::Shell { shell } => {
             let candidates: Vec<Vec<String>> = match shell {
                 Some(shell) if !shell.trim().is_empty() => vec![vec![shell.trim().to_string()]],
@@ -98,16 +113,17 @@ pub async fn open_container_exec(
                     .iter()
                     .map(|shell| vec![shell.to_string()])
                     .collect();
-                return run_candidate_execs(config, &candidates, initial_cols, initial_rows).await;
+                run_candidate_execs(config, &candidates, initial_cols, initial_rows).await
+            } else {
+                // The command line is shell-interpreted, so quoting works like an
+                // interactive session; the candidate loop keeps the same missing
+                // shell fallthrough as the shell mode.
+                let candidates: Vec<Vec<String>> = DEFAULT_SHELL_CANDIDATES
+                    .iter()
+                    .map(|shell| vec![shell.to_string(), "-c".to_string(), command.to_string()])
+                    .collect();
+                run_candidate_execs(config, &candidates, initial_cols, initial_rows).await
             }
-            // The command line is shell-interpreted, so quoting works like an
-            // interactive session; the candidate loop keeps the same missing
-            // shell fallthrough as the shell mode.
-            let candidates: Vec<Vec<String>> = DEFAULT_SHELL_CANDIDATES
-                .iter()
-                .map(|shell| vec![shell.to_string(), "-c".to_string(), command.to_string()])
-                .collect();
-            run_candidate_execs(config, &candidates, initial_cols, initial_rows).await
         }
         ContainerLaunchMode::Attach => dial_attach(config, initial_cols, initial_rows).await,
         ContainerLaunchMode::Debug { image } => {
@@ -117,7 +133,21 @@ pub async fn open_container_exec(
         ContainerLaunchMode::Files => Err(ContainerError::Exec(
             "Container files launch mode opens in the file browser, not a terminal".to_string(),
         )),
+    };
+    match &result {
+        Ok(_) => tracing::info!(
+            container_id = %config.container_id,
+            launch_kind,
+            "container exec transport opened"
+        ),
+        Err(error) => tracing::warn!(
+            container_id = %config.container_id,
+            launch_kind,
+            error = %error,
+            "container exec transport failed"
+        ),
     }
+    result
 }
 
 /// Engine client built once for the whole candidate loop: kubeconfig loading

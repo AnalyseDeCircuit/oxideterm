@@ -1,6 +1,8 @@
 use std::{
     backtrace::Backtrace,
     cell::Cell,
+    collections::VecDeque,
+    fmt::Write as _,
     fs::{File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     panic::PanicHookInfo,
@@ -10,9 +12,18 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use oxideterm_settings::PersistedSettings;
+use tracing::{
+    Subscriber,
+    field::{Field, Visit},
+    span,
+};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{
-    EnvFilter, Registry, fmt, layer::SubscriberExt, reload, util::SubscriberInitExt,
+    EnvFilter, Layer, Registry, fmt,
+    layer::{Context as LayerContext, SubscriberExt},
+    registry::LookupSpan,
+    reload,
+    util::SubscriberInitExt,
 };
 
 const LOG_FILE_NAME: &str = "oxideterm-native.log";
@@ -20,8 +31,13 @@ const CRASH_LOG_FILE_NAME: &str = "oxideterm-native-crash.log";
 const LEGACY_LOG_FILE_PREFIX: &str = "oxideterm-native.";
 const MAX_LOG_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_CRASH_LOG_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_REDACT_LINE_BYTES: usize = 64 * 1024;
+const FLIGHT_RECORDER_CAPACITY: usize = 256;
+const FLIGHT_RECORDER_MAX_ENTRY_BYTES: usize = 512;
+const FLIGHT_RECORDER_DUMP_LIMIT: usize = 128;
 const OVERSIZED_LOG_ENTRY_MARKER: &[u8] = b"[oversized log entry omitted]\n";
 const DEFAULT_LOG_FILTER: &str = "warn,\
+oxideterm_flight_recorder_dump=info,\
 oxideterm_gpui_app=info,\
 oxideterm_ssh=info,\
 oxideterm_terminal=info,\
@@ -31,16 +47,31 @@ oxideterm_ftp=info,\
 oxideterm_mosh=info,\
 oxideterm_ble=info,\
 oxideterm_docker=info,\
+oxideterm_discovery=info,\
 oxideterm_remote_desktop=info,\
+oxideterm_connections=info,\
+oxideterm_settings=info,\
+oxideterm_secret_store=info,\
+oxideterm_portable_runtime=info,\
+oxideterm_connection_monitor=info,\
+oxideterm_network_proxy=info,\
+oxideterm_public_mcp_host=info,\
+oxideterm_x11_forwarding=info,\
+oxideterm_trzsz=info,\
+oxideterm_pcm_audio=info,\
+oxideterm_desktop_presence=info,\
 oxideterm_plugin_host_api=info,\
 oxideterm_plugin_registry=info,\
 oxideterm_plugin_wasm_runtime=info,\
 oxideterm_cloud_sync=info,\
+oxideterm_ai=info,\
 oxideterm_update=info,\
 oxideterm_gpui_connections=info,\
 oxideterm_gpui_remote_desktop=info,\
-oxideterm_gpui_sftp=info";
+oxideterm_gpui_sftp=info,\
+oxideterm_gpui_terminal=info";
 const DEBUG_LOG_FILTER: &str = "warn,\
+oxideterm_flight_recorder_dump=info,\
 oxideterm_gpui_app=debug,\
 oxideterm_gpui_platform=debug,\
 oxideterm_gpui_terminal=debug,\
@@ -69,6 +100,7 @@ oxideterm_ssh_launch=debug,\
 oxideterm_terminal=debug,\
 oxideterm_terminal_emulator=debug,\
 oxideterm_forwarding=debug,\
+oxideterm_x11_forwarding=debug,\
 oxideterm_wsl_graphics=debug,\
 oxideterm_sftp=debug,\
 oxideterm_ftp=debug,\
@@ -78,6 +110,7 @@ oxideterm_docker=debug,\
 oxideterm_discovery=debug,\
 oxideterm_remote_desktop=debug,\
 oxideterm_connections=debug,\
+oxideterm_connection_monitor=debug,\
 oxideterm_network_proxy=debug,\
 oxideterm_ai=debug,\
 oxideterm_public_mcp=debug,\
@@ -91,11 +124,16 @@ oxideterm_ide_core=debug,\
 oxideterm_ide_fs=debug,\
 oxideterm_local_files=debug,\
 oxideterm_modem_transfer=debug,\
+oxideterm_trzsz=debug,\
+oxideterm_tmux=debug,\
 oxideterm_quick_commands=debug,\
 oxideterm_audit=debug,\
 oxideterm_settings=debug,\
 oxideterm_portable_runtime=debug,\
 oxideterm_secret_store=debug,\
+oxideterm_security_key=debug,\
+oxideterm_pcm_audio=debug,\
+oxideterm_desktop_presence=debug,\
 oxideterm_background_media=debug,\
 oxideterm_image_decoder=debug,\
 oxideterm_cloud_sync=debug,\
@@ -125,6 +163,225 @@ static CRASH_LOG_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static PANIC_HOOK_INSTALLED: OnceLock<()> = OnceLock::new();
 static FILTER_RELOAD_HANDLE: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new();
 static ENV_FILTER_OVERRIDDEN: OnceLock<bool> = OnceLock::new();
+static FLIGHT_RECORDER: OnceLock<Mutex<FlightRecorderRing>> = OnceLock::new();
+
+#[derive(Default)]
+struct FlightRecorderRing {
+    entries: VecDeque<String>,
+    capacity: usize,
+}
+
+impl FlightRecorderRing {
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: VecDeque::with_capacity(capacity),
+            capacity,
+        }
+    }
+
+    fn push(&mut self, entry: String) {
+        if self.capacity == 0 {
+            return;
+        }
+        let redacted = oxideterm_audit::redact(&entry);
+        let bounded = truncate_utf8_bytes(redacted.as_str(), FLIGHT_RECORDER_MAX_ENTRY_BYTES);
+        if self.entries.len() >= self.capacity {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(bounded);
+    }
+
+    fn snapshot_tail(&self, limit: usize) -> Vec<String> {
+        let skip = self.entries.len().saturating_sub(limit);
+        self.entries.iter().skip(skip).cloned().collect()
+    }
+}
+
+fn flight_recorder() -> &'static Mutex<FlightRecorderRing> {
+    FLIGHT_RECORDER.get_or_init(|| Mutex::new(FlightRecorderRing::new(FLIGHT_RECORDER_CAPACITY)))
+}
+
+fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = text[..end].to_owned();
+    out.push_str("...[truncated]");
+    out
+}
+
+struct FlightSpanFields(String);
+
+#[derive(Default)]
+struct CompactFieldVisitor {
+    message: Option<String>,
+    fields: String,
+}
+
+impl Visit for CompactFieldVisitor {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            self.message = Some(value.to_owned());
+        } else {
+            if !self.fields.is_empty() {
+                self.fields.push(' ');
+            }
+            let _ = write!(self.fields, "{}={}", field.name(), value);
+        }
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.message = Some(format!("{value:?}"));
+        } else {
+            if !self.fields.is_empty() {
+                self.fields.push(' ');
+            }
+            let _ = write!(self.fields, "{}={:?}", field.name(), value);
+        }
+    }
+}
+
+/// Always-on in-memory ring buffer capturing recent OxideTerm events (including
+/// `debug!` breadcrumbs and active span context) even when file Debug logging is
+/// turned off, so crash reports and diagnostic snapshots retain pre-failure context.
+struct FlightRecorderLayer;
+
+impl<S> Layer<S> for FlightRecorderLayer
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+{
+    fn on_new_span(&self, attrs: &span::Attributes<'_>, id: &span::Id, ctx: LayerContext<'_, S>) {
+        if let Some(span) = ctx.span(id) {
+            let mut visitor = CompactFieldVisitor::default();
+            attrs.record(&mut visitor);
+            let mut formatted = span.name().to_owned();
+            if !visitor.fields.is_empty() {
+                formatted.push('{');
+                formatted.push_str(&visitor.fields);
+                formatted.push('}');
+            }
+            let redacted = oxideterm_audit::redact(&formatted);
+            span.extensions_mut()
+                .insert(FlightSpanFields(redacted.as_str().to_owned()));
+        }
+    }
+
+    fn on_event(&self, event: &tracing::Event<'_>, ctx: LayerContext<'_, S>) {
+        let meta = event.metadata();
+        let target = meta.target();
+        // Skip our own flight-recorder dump lines to prevent feedback loops.
+        if target == "oxideterm_flight_recorder_dump" {
+            return;
+        }
+        let timestamp = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false);
+        let thread = std::thread::current();
+        let thread_name = thread.name().unwrap_or("<unnamed>");
+
+        let mut spans = String::new();
+        if let Some(scope) = ctx.event_scope(event) {
+            for span in scope.from_root() {
+                if !spans.is_empty() {
+                    spans.push_str(" > ");
+                }
+                if let Some(fields) = span.extensions().get::<FlightSpanFields>() {
+                    spans.push_str(&fields.0);
+                } else {
+                    spans.push_str(span.name());
+                }
+            }
+        }
+
+        let mut visitor = CompactFieldVisitor::default();
+        event.record(&mut visitor);
+
+        let mut line = String::with_capacity(192);
+        let _ = write!(line, "{timestamp} {} [{thread_name}] ", meta.level());
+        if !spans.is_empty() {
+            let _ = write!(line, "[{spans}] ");
+        }
+        let _ = write!(line, "{target}:");
+        if let Some(message) = visitor.message {
+            let _ = write!(line, " {message}");
+        }
+        if !visitor.fields.is_empty() {
+            let _ = write!(line, " {}", visitor.fields);
+        }
+
+        if let Ok(mut ring) = flight_recorder().try_lock() {
+            ring.push(line);
+        }
+    }
+}
+
+/// Line-buffered sink wrapper that runs every formatted log line through
+/// `oxideterm_audit::redact` before it reaches disk, ensuring dependency errors
+/// or unexpected tokens never leak into `oxideterm-native.log`.
+struct RedactingLogWriter<W: Write> {
+    inner: W,
+    pending: Vec<u8>,
+}
+
+impl<W: Write> RedactingLogWriter<W> {
+    fn new(inner: W) -> Self {
+        Self {
+            inner,
+            pending: Vec::with_capacity(512),
+        }
+    }
+
+    fn flush_line(&mut self) -> io::Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let text = String::from_utf8_lossy(&self.pending);
+        let redacted = oxideterm_audit::redact(&text);
+        self.pending.clear();
+        self.inner.write_all(redacted.as_bytes())
+    }
+}
+
+impl<W: Write> Write for RedactingLogWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut cursor = bytes;
+        while !cursor.is_empty() {
+            if let Some(newline_pos) = cursor.iter().position(|&b| b == b'\n') {
+                let (head, tail) = cursor.split_at(newline_pos + 1);
+                self.pending.extend_from_slice(head);
+                self.flush_line()?;
+                cursor = tail;
+            } else {
+                let remaining_cap = MAX_REDACT_LINE_BYTES.saturating_sub(self.pending.len());
+                if remaining_cap == 0 {
+                    self.flush_line()?;
+                    continue;
+                }
+                let take = cursor.len().min(remaining_cap);
+                self.pending.extend_from_slice(&cursor[..take]);
+                cursor = &cursor[take..];
+                if self.pending.len() >= MAX_REDACT_LINE_BYTES {
+                    self.flush_line()?;
+                }
+            }
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.flush_line()?;
+        self.inner.flush()
+    }
+}
+
+impl<W: Write> Drop for RedactingLogWriter<W> {
+    fn drop(&mut self) {
+        let _ = self.flush();
+    }
+}
 
 thread_local! {
     static IN_PANIC_HOOK: Cell<bool> = const { Cell::new(false) };
@@ -239,25 +496,31 @@ pub(crate) fn init_file_logging(
     }
 
     let log_path = log_dir.join(LOG_FILE_NAME);
-    let file_writer = SizeLimitedLogWriter::open(&log_path, MAX_LOG_FILE_BYTES)
-        .with_context(|| format!("failed to open log file at {}", log_path.display()))?;
+    let file_writer = RedactingLogWriter::new(
+        SizeLimitedLogWriter::open(&log_path, MAX_LOG_FILE_BYTES)
+            .with_context(|| format!("failed to open log file at {}", log_path.display()))?,
+    );
     let (writer, guard) = tracing_appender::non_blocking(file_writer);
     let env_filter = EnvFilter::try_from_default_env().ok();
     let _ = ENV_FILTER_OVERRIDDEN.set(env_filter.is_some());
     let filter = env_filter.unwrap_or_else(|| build_log_filter(settings.diagnostics.debug_logging));
     let (filter_layer, reload_handle) = reload::Layer::new(filter);
 
-    let subscriber = tracing_subscriber::registry().with(filter_layer).with(
-        fmt::layer()
-            .with_timer(LocalRfc3339Timer)
-            .with_writer(writer)
-            .with_ansi(false)
-            .with_target(true)
-            .with_thread_names(true)
-            .with_thread_ids(true)
-            .with_file(true)
-            .with_line_number(true),
-    );
+    let file_layer = fmt::layer()
+        .with_timer(LocalRfc3339Timer)
+        .with_writer(writer)
+        .with_ansi(false)
+        .with_target(true)
+        .with_thread_names(true)
+        .with_thread_ids(true)
+        .with_file(true)
+        .with_line_number(true)
+        .with_filter(filter_layer);
+    let flight_recorder_layer = FlightRecorderLayer.with_filter(EnvFilter::new(DEBUG_LOG_FILTER));
+
+    let subscriber = tracing_subscriber::registry()
+        .with(file_layer)
+        .with(flight_recorder_layer);
 
     // Tests or embedding hosts may already have installed a global subscriber.
     // In that case OxideTerm should keep running and simply skip its file sink.
@@ -318,11 +581,50 @@ pub(crate) fn set_debug_logging_enabled(debug_logging: bool, settings: &Persiste
     if handle.reload(next_filter).is_ok() {
         tracing::info!(debug_logging, "Updated OxideTerm native log filter");
         if debug_logging {
-            // Re-emit the environment fingerprint when Debug logging is turned on
-            // mid-session so bug logs remain self-contained even after log compaction.
+            // Re-emit the environment fingerprint and recent pre-debug flight
+            // recorder breadcrumbs so mid-session bug logs stay self-contained.
             log_environment_summary(settings, "debug_enabled");
+            dump_flight_recorder_to_log("debug_enabled");
         }
     }
+}
+
+/// Flushes the environment summary and recent in-memory flight-recorder events
+/// into `oxideterm-native.log` when the user opens the logs directory while
+/// Debug logging was off, preserving pre-failure breadcrumbs without constant disk I/O.
+pub(crate) fn dump_diagnostic_snapshot_on_open_logs(settings: &PersistedSettings) {
+    log_environment_summary(settings, "open_logs");
+    if !settings.diagnostics.debug_logging {
+        dump_flight_recorder_to_log("open_logs");
+    }
+}
+
+fn dump_flight_recorder_to_log(trigger: &'static str) {
+    let entries = flight_recorder()
+        .try_lock()
+        .map(|ring| ring.snapshot_tail(FLIGHT_RECORDER_DUMP_LIMIT))
+        .unwrap_or_default();
+    if entries.is_empty() {
+        return;
+    }
+    tracing::info!(
+        target: "oxideterm_flight_recorder_dump",
+        trigger,
+        count = entries.len(),
+        "=== Recent in-memory flight recorder snapshot (begin) ==="
+    );
+    for entry in &entries {
+        tracing::info!(
+            target: "oxideterm_flight_recorder_dump",
+            "{entry}"
+        );
+    }
+    tracing::info!(
+        target: "oxideterm_flight_recorder_dump",
+        trigger,
+        count = entries.len(),
+        "=== Recent in-memory flight recorder snapshot (end) ==="
+    );
 }
 
 fn log_directory_from_settings_path(settings_path: Option<&Path>) -> PathBuf {
@@ -367,10 +669,11 @@ fn format_panic_report(
     location: &str,
     raw_payload: &str,
     raw_backtrace: &str,
+    recent_events: &[String],
 ) -> String {
     let redacted_payload = oxideterm_audit::redact(raw_payload);
     let redacted_backtrace = oxideterm_audit::redact(raw_backtrace);
-    format!(
+    let mut report = format!(
         "=== OxideTerm Panic Report ===\n\
          timestamp: {timestamp}\n\
          version: {}\n\
@@ -384,7 +687,19 @@ fn format_panic_report(
         std::env::consts::ARCH,
         redacted_payload.as_str(),
         redacted_backtrace.as_str().trim_end(),
-    )
+    );
+    if !recent_events.is_empty() {
+        let _ = writeln!(
+            report,
+            "recent_flight_recorder_events ({}):",
+            recent_events.len()
+        );
+        for event in recent_events {
+            let redacted_event = oxideterm_audit::redact(event);
+            let _ = writeln!(report, "  {}", redacted_event.as_str());
+        }
+    }
+    report
 }
 
 fn write_panic_report_to_dir(log_dir: &Path, report: &str, max_len: u64) -> io::Result<()> {
@@ -408,12 +723,17 @@ fn record_panic_to_logs(info: &PanicHookInfo<'_>) {
     let raw_payload = panic_payload_message(info);
     let redacted_payload = oxideterm_audit::redact(&raw_payload);
     let raw_backtrace = Backtrace::force_capture().to_string();
+    let recent_events = flight_recorder()
+        .try_lock()
+        .map(|ring| ring.snapshot_tail(FLIGHT_RECORDER_CAPACITY))
+        .unwrap_or_default();
     let report = format_panic_report(
         &timestamp,
         thread_name,
         &location,
         &raw_payload,
         &raw_backtrace,
+        &recent_events,
     );
 
     if let Some(log_dir) = CRASH_LOG_DIR.get() {
@@ -533,13 +853,19 @@ mod tests {
             "crates/example/src/lib.rs:42:9",
             "dial failed for ssh://alice:super-secret@host.example:22 with password=topsecret",
             "   0: std::panicking::begin_panic",
+            &[
+                "2026-11-20T21:19:59.500+08:00 DEBUG [main] [ssh_connect{node_id=n1}] oxideterm_ssh: auth failed password=breadcrumb-secret".to_string(),
+            ],
         );
 
         assert!(report.contains("thread: tokio-worker"));
         assert!(report.contains("location: crates/example/src/lib.rs:42:9"));
         assert!(!report.contains("super-secret"));
         assert!(!report.contains("topsecret"));
+        assert!(!report.contains("breadcrumb-secret"));
         assert!(report.contains("ssh://alice:[REDACTED]@host.example:22"));
+        assert!(report.contains("recent_flight_recorder_events (1):"));
+        assert!(report.contains("[ssh_connect{node_id=n1}]"));
 
         write_panic_report_to_dir(&directory.0, &report, MAX_CRASH_LOG_BYTES)
             .expect("write crash report");
@@ -547,6 +873,40 @@ mod tests {
         let written = std::fs::read_to_string(&crash_path).expect("read crash report");
         assert_eq!(written, report);
         assert!(written.len() as u64 <= MAX_CRASH_LOG_BYTES);
+    }
+
+    #[test]
+    fn redacting_log_writer_scrubs_credentials_across_chunked_writes() {
+        let mut sink = Vec::new();
+        {
+            let mut writer = RedactingLogWriter::new(&mut sink);
+            writer
+                .write_all(b"2026-12-05T19:00:00.000+08:00 WARN dial ssh://alice:chunk-")
+                .unwrap();
+            writer
+                .write_all(b"secret@host.example:22 token=ghp_1234567890abcdef\n")
+                .unwrap();
+            writer.flush().unwrap();
+        }
+        let written = String::from_utf8(sink).unwrap();
+        assert!(!written.contains("chunk-secret"));
+        assert!(!written.contains("ghp_1234567890abcdef"));
+        assert!(written.contains("ssh://alice:[REDACTED]@host.example:22"));
+    }
+
+    #[test]
+    fn flight_recorder_ring_bounds_capacity_and_redacts_entries() {
+        let mut ring = FlightRecorderRing::new(2);
+        ring.push("event-1 password=alpha".to_string());
+        ring.push("event-2 password=beta".to_string());
+        ring.push("event-3 ssh://bob:gamma@db.internal:22".to_string());
+
+        let snapshot = ring.snapshot_tail(5);
+        assert_eq!(snapshot.len(), 2);
+        assert!(snapshot[0].starts_with("event-2 "));
+        assert!(!snapshot[0].contains("beta"));
+        assert!(snapshot[1].contains("ssh://bob:[REDACTED]@db.internal:22"));
+        assert!(!snapshot[1].contains("gamma"));
     }
 
     #[test]

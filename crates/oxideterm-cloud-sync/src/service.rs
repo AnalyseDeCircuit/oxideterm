@@ -557,9 +557,9 @@ pub(crate) fn apply_structured_snapshots_with_credentials(
                     // The synchronized data is already committed, so housekeeping must
                     // not make the operation look failed and trigger a duplicate apply.
                     // A future cleanup queue should persist this retry state across runs.
-                    eprintln!(
-                        "warning: cloud sync committed, but {} stale keychain entries remain after cleanup retry",
-                        cleanup.pending_keychain_entries()
+                    tracing::warn!(
+                        pending_keychain_entries = cleanup.pending_keychain_entries(),
+                        "cloud sync committed, but stale keychain entries remain after cleanup retry"
                     );
                 }
             }
@@ -573,9 +573,9 @@ pub(crate) fn apply_structured_snapshots_with_credentials(
                         .is_err()
                 {
                     // Metadata is committed; cleanup can retry without replaying the import.
-                    eprintln!(
-                        "warning: cloud sync committed, but {} credential slots await cleanup",
-                        prepared.pending_cleanup_count()
+                    tracing::warn!(
+                        pending_cleanup_count = prepared.pending_cleanup_count(),
+                        "cloud sync committed, but credential slots await cleanup"
                     );
                 }
             }

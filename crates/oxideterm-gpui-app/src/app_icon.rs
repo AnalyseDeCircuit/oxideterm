@@ -281,7 +281,7 @@ pub(crate) fn install_runtime_app_icon(variant: AppIconVariant) {
     let bytes = app_icon_variant_png(variant);
     let data = unsafe { NSData::dataWithBytes_length(bytes.as_ptr().cast(), bytes.len()) };
     let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
-        eprintln!("failed to decode bundled OxideTerm application icon");
+        tracing::warn!(variant = ?variant, "failed to decode bundled OxideTerm application icon");
         return;
     };
 
@@ -294,7 +294,11 @@ pub(crate) fn install_runtime_app_icon(variant: AppIconVariant) {
 pub(crate) fn install_runtime_app_icon(variant: AppIconVariant) {
     let icon_path = app_icon_variant_ico_resource_path(variant);
     if let Err(error) = oxideterm_desktop_presence::set_application_icon(&icon_path) {
-        eprintln!("failed to apply Windows application icon: {error:#}");
+        tracing::warn!(
+            variant = ?variant,
+            error = %format!("{error:#}"),
+            "failed to apply Windows application icon"
+        );
     }
 }
 

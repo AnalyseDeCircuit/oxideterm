@@ -76,7 +76,7 @@ impl PcmS16LeCapture {
         if let Some(handle) = self.handle.take()
             && let Err(error) = handle.join()
         {
-            eprintln!("[oxideterm:pcm-audio] capture worker panicked: {error:?}");
+            tracing::error!(error = ?error, "PCM audio capture worker panicked");
         }
     }
 }
@@ -236,7 +236,7 @@ where
                     }
                 }
             },
-            |error| eprintln!("[oxideterm:pcm-audio] input stream error: {error}"),
+            |error| tracing::warn!(error = %error, "PCM audio input stream error"),
             None,
         )
         .map_err(|error| format!("build input stream: {error}"))

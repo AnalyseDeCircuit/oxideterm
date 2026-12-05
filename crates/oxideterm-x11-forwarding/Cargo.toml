@@ -12,5 +12,6 @@ serde.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 zeroize.workspace = true
 tempfile = "3.23"

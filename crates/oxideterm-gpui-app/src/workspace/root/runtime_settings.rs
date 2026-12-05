@@ -13,6 +13,14 @@ impl WorkspaceApp {
         if previous_settings.diagnostics.debug_logging != settings.diagnostics.debug_logging {
             crate::logging::set_debug_logging_enabled(settings.diagnostics.debug_logging, settings);
         }
+        tracing::debug!(
+            theme = %settings.appearance.theme,
+            language = ?settings.general.language,
+            update_channel = ?settings.general.update_channel,
+            update_source = ?settings.general.update_source,
+            debug_logging = settings.diagnostics.debug_logging,
+            "applied runtime settings"
+        );
         if previous_settings.sidebar_ui.zen_mode != settings.sidebar_ui.zen_mode
             || previous_settings.appearance.zen_mode_keep_tabbar
                 != settings.appearance.zen_mode_keep_tabbar
@@ -42,15 +50,17 @@ impl WorkspaceApp {
         if let Err(error) =
             bundled_fonts::load_terminal_font_open_critical(settings, &cx.text_system())
         {
-            eprintln!(
-                "failed to load selected bundled terminal font; falling back to system fonts: {error}"
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "failed to load selected bundled terminal font; falling back to system fonts"
             );
         }
         if let Err(error) =
             bundled_fonts::load_terminal_font_explicit_secondary_faces(settings, &cx.text_system())
         {
-            eprintln!(
-                "failed to load selected secondary bundled terminal fonts; falling back to system fonts: {error}"
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "failed to load selected secondary bundled terminal fonts; falling back to system fonts"
             );
         }
         self.i18n

@@ -726,6 +726,11 @@ impl DiscoveryService {
                         slot.snapshot.refreshed_at = Some(SystemTime::now());
                         slot.snapshot.failure = None;
                         slot.suspended = false;
+                        tracing::debug!(
+                            source_id = %slot.source.id,
+                            targets = slot.snapshot.targets.len(),
+                            "discovery catalog refreshed"
+                        );
                     }
                     Err(failure) => apply_failure(slot, failure),
                 }
@@ -751,7 +756,14 @@ fn current(
 }
 
 fn apply_failure(slot: &mut Slot, failure: DiscoveryFailure) {
-    if failure.suspends_source() {
+    let suspends = failure.suspends_source();
+    tracing::warn!(
+        source_id = %slot.source.id,
+        suspends,
+        failure = ?failure,
+        "discovery source failed"
+    );
+    if suspends {
         slot.snapshot = CatalogSnapshot::default();
         slot.directory_targets.clear();
         slot.suspended = true;

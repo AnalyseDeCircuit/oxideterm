@@ -142,6 +142,7 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn open_help_log_directory(&mut self, cx: &mut Context<Self>) {
+        crate::logging::dump_diagnostic_snapshot_on_open_logs(self.settings_store.settings());
         let log_dir = self.help_log_directory();
         let opened = std::fs::create_dir_all(&log_dir)
             .and_then(|()| open_path_external(&log_dir))

@@ -38,41 +38,61 @@ impl NativeSecretStore {
     }
 
     pub fn store(&self, account: &str, secret: &str) -> Result<()> {
-        #[cfg(target_os = "macos")]
-        {
-            macos::store(&self.service, account, secret)
-        }
+        let result = {
+            #[cfg(target_os = "macos")]
+            {
+                macos::store(&self.service, account, secret)
+            }
 
-        #[cfg(target_os = "windows")]
-        {
-            self.store_windows(account, secret)
-        }
+            #[cfg(target_os = "windows")]
+            {
+                self.store_windows(account, secret)
+            }
 
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        self.entry(account)?
-            .set_password(secret)
-            .context("failed to store secret in the OS credential manager")
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            self.entry(account)?
+                .set_password(secret)
+                .context("failed to store secret in the OS credential manager")
+        };
+        if let Err(error) = &result {
+            tracing::warn!(
+                service = %self.service,
+                error = %format!("{error:#}"),
+                "failed to store secret in OS credential manager"
+            );
+        }
+        result
     }
 
     pub fn get(&self, account: &str) -> Result<Option<Zeroizing<String>>> {
-        #[cfg(target_os = "macos")]
-        {
-            macos::get(&self.service, account)
-        }
-
-        #[cfg(target_os = "windows")]
-        {
-            self.get_windows(account)
-        }
-
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        match self.entry(account)?.get_password() {
-            Ok(secret) => Ok(Some(Zeroizing::new(secret))),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => {
-                Err(error).context("failed to load secret from the OS credential manager")
+        let result = {
+            #[cfg(target_os = "macos")]
+            {
+                macos::get(&self.service, account)
             }
+
+            #[cfg(target_os = "windows")]
+            {
+                self.get_windows(account)
+            }
+
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            match self.entry(account)?.get_password() {
+                Ok(secret) => Ok(Some(Zeroizing::new(secret))),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(error) => {
+                    Err(error).context("failed to load secret from the OS credential manager")
+                }
+            }
+        };
+        if let Err(error) = &result {
+            tracing::warn!(
+                service = %self.service,
+                error = %format!("{error:#}"),
+                "failed to load secret from OS credential manager"
+            );
         }
+        result
     }
 
     /// Loads text while recovering legacy macOS CLI representations when necessary.
@@ -105,23 +125,33 @@ impl NativeSecretStore {
     }
 
     pub fn delete(&self, account: &str) -> Result<()> {
-        #[cfg(target_os = "macos")]
-        {
-            macos::delete(&self.service, account)
-        }
-
-        #[cfg(target_os = "windows")]
-        {
-            self.delete_windows(account)
-        }
-
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        match self.entry(account)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(error) => {
-                Err(error).context("failed to delete secret from the OS credential manager")
+        let result = {
+            #[cfg(target_os = "macos")]
+            {
+                macos::delete(&self.service, account)
             }
+
+            #[cfg(target_os = "windows")]
+            {
+                self.delete_windows(account)
+            }
+
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            match self.entry(account)?.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(error) => {
+                    Err(error).context("failed to delete secret from the OS credential manager")
+                }
+            }
+        };
+        if let Err(error) = &result {
+            tracing::warn!(
+                service = %self.service,
+                error = %format!("{error:#}"),
+                "failed to delete secret from OS credential manager"
+            );
         }
+        result
     }
 
     pub fn exists(&self, account: &str) -> Result<bool> {

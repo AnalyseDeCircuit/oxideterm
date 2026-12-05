@@ -212,6 +212,19 @@ pub(crate) fn install_native_plugin_package_bytes(
     if staging_dir.exists() {
         let _ = fs::remove_dir_all(&staging_dir);
     }
+    match &install_result {
+        Ok(installed) => tracing::info!(
+            plugin_id = %installed.manifest.id,
+            version = %installed.manifest.version,
+            replaced_existing = installed.replaced_existing,
+            "installed native plugin package"
+        ),
+        Err(error) => tracing::warn!(
+            expected_id = expected_id.unwrap_or(""),
+            error = %error,
+            "failed to install native plugin package"
+        ),
+    }
     install_result
 }
 

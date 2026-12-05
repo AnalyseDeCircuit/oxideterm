@@ -382,12 +382,19 @@ fn write_settings(path: &Path, update: SettingsUpdate<'_>) -> Result<SettingsSav
             None,
             None,
         ),
-        Err(_) => audit.finish(
-            oxideterm_audit::AuditOutcome::Failed,
-            oxideterm_audit::AuditEvidence::Protocol,
-            None,
-            None,
-        ),
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %format!("{error:#}"),
+                "failed to save settings"
+            );
+            audit.finish(
+                oxideterm_audit::AuditOutcome::Failed,
+                oxideterm_audit::AuditEvidence::Protocol,
+                None,
+                None,
+            );
+        }
     }
     audit_result.map(|(saved, _)| saved)
 }
@@ -669,6 +676,11 @@ pub fn load_settings_from_path(path: &Path) -> Result<SettingsLoadResult> {
             (settings.to_value(), now_ms(), true)
         }
         Err(err) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %format!("{err:#}"),
+                "recovered from unreadable settings file using defaults"
+            );
             recovered_from_corrupt_file = true;
             migration_warnings.push(format!("Recovered from unreadable settings file: {}", err));
             (PersistedSettings::default().to_value(), now_ms(), false)
@@ -681,6 +693,13 @@ pub fn load_settings_from_path(path: &Path) -> Result<SettingsLoadResult> {
     if should_persist {
         write_envelope(path, &sanitized.settings, updated_at)?;
     }
+    tracing::debug!(
+        path = %path.display(),
+        recovered_from_corrupt_file,
+        migration_warnings = migration_warnings.len(),
+        validation_warnings = validation_warnings.len(),
+        "loaded settings"
+    );
 
     Ok(SettingsLoadResult {
         settings: sanitized.settings,

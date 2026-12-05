@@ -3,6 +3,7 @@ use super::*;
 impl WorkspaceApp {
     pub(in crate::workspace) fn insert_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         let tab_id = tab.id;
+        tracing::debug!(tab_id = ?tab_id, kind = ?tab.kind, "workspace tab opened");
         if tab.kind == TabKind::Sftp {
             self.ensure_sftp_page(tab_id, cx);
         }

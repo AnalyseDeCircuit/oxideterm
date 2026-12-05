@@ -443,7 +443,11 @@ impl WorkspaceApp {
             WindowIntentAction::OpenNativeConnection(launch) => {
                 oxideterm_desktop_presence::show_main_window();
                 if let Err(error) = self.open_native_connection_handoff(launch, window, cx) {
-                    eprintln!("failed to open forwarded connection launch: {error:#}");
+                    let redacted = oxideterm_audit::redact(&format!("{error:#}"));
+                    tracing::warn!(
+                        error = %redacted.as_str(),
+                        "failed to open forwarded connection launch"
+                    );
                 }
                 window.activate_window();
             }
@@ -458,7 +462,11 @@ impl WorkspaceApp {
                 }
                 oxideterm_desktop_presence::show_main_window();
                 if let Err(error) = self.open_native_connection_launch(launch, window, cx) {
-                    eprintln!("failed to open external connection URI: {error:#}");
+                    let redacted = oxideterm_audit::redact(&format!("{error:#}"));
+                    tracing::warn!(
+                        error = %redacted.as_str(),
+                        "failed to open external connection URI"
+                    );
                 }
                 window.activate_window();
             }

@@ -149,6 +149,13 @@ impl RemoteDesktopSessionEntity {
         if self.automatic_reconnect_worker_generation == Some(failed_generation) {
             return;
         }
+        tracing::info!(
+            protocol = ?self.profile.protocol,
+            host = %self.profile.endpoint.host,
+            port = self.profile.endpoint.port,
+            failed_generation,
+            "starting remote desktop automatic reconnect"
+        );
         if let Some(worker_wake) = self.worker_wake.take() {
             worker_wake.stop();
         }
@@ -450,6 +457,12 @@ impl RemoteDesktopSessionEntity {
                                     transfer_id,
                                     kind,
                                 } => {
+                                    tracing::warn!(
+                                        protocol = ?self.profile.protocol,
+                                        transfer_id = %transfer_id,
+                                        kind = ?kind,
+                                        "VNC file transfer failed"
+                                    );
                                     if let Some(audit) = self.file_audits.remove(transfer_id) {
                                         let bytes = self
                                             .vnc_files

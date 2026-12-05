@@ -276,6 +276,11 @@ impl WorkspaceApp {
         let Some(connection_attempt_id) = self.begin_standalone_reconnect(connection_id, cx) else {
             return;
         };
+        tracing::debug!(
+            connection_id,
+            attempt_id = %connection_attempt_id,
+            "reconnecting standalone connection"
+        );
         if let Some(surface) = surface {
             // A reconnect always receives a new pane or desktop tab identity.
             self.close_standalone_connection_surface(surface, window, cx);

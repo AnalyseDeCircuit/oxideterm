@@ -1755,6 +1755,13 @@ impl WorkspaceApp {
             return true;
         };
         let nodes_to_connect = path_node_ids[start_index..].to_vec();
+        tracing::debug!(
+            target_node_id = %node_id.0,
+            hops_to_connect = nodes_to_connect.len(),
+            total_hops = path_node_ids.len(),
+            trace_mode = ?trace_mode,
+            "starting SSH node connection"
+        );
         // A single node with no disconnected jump ancestors (e.g. independent split-pane
         // servers reconnecting after a network outage) owns its own per-node lock and must
         // not be blocked behind another server's global multi-hop connection chain.

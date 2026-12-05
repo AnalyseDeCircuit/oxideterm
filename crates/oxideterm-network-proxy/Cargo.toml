@@ -23,4 +23,5 @@ oxideterm-settings = { path = "../oxideterm-settings", optional = true }
 parking_lot = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 thiserror.workspace = true
+tracing.workspace = true
 zeroize.workspace = true

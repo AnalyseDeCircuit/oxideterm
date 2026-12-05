@@ -882,6 +882,12 @@ impl WorkspaceApp {
         let Some(target) = self.active_pane_split_target(cx) else {
             return;
         };
+        tracing::debug!(
+            tab_id = ?target.tab_id,
+            active_pane_id = ?target.active_pane_id,
+            direction = ?direction,
+            "splitting active pane"
+        );
         if let TerminalSplitSource::Ssh(node_id) = &target.source {
             let node_id = node_id.clone();
             self.split_ssh_terminal_pane(target, node_id, direction, window, cx);
@@ -1024,6 +1030,12 @@ impl WorkspaceApp {
         if pane_count <= 1 {
             return;
         }
+        tracing::debug!(
+            tab_id = ?tab_id,
+            pane_id = ?active_pane_id,
+            pane_count,
+            "closing active pane"
+        );
 
         if let Some(page) = self
             .tab_by_id(tab_id, cx)

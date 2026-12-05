@@ -52,62 +52,96 @@ pub async fn stream_chat_completion(
     mut messages: Vec<AiChatMessage>,
     events: tokio::sync::mpsc::UnboundedSender<AiStreamEvent>,
 ) {
-    crate::prepare_image_history(&mut messages, &config);
-    if messages
-        .iter()
-        .any(|message| !crate::message_images(message).is_empty())
-        && crate::model_image_input(&config.provider_type, &config.model, config.image_input)
-            == Some(false)
-    {
-        let _ = events.send(AiStreamEvent::Error("ai_image_model_unsupported".into()));
-        return;
-    }
-    for attempt in 0.. {
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-        let mut request = Box::pin(stream_once(config.clone(), messages.clone(), sender));
-        let mut delivered_output = false;
-        let result = loop {
-            tokio::select! {
-                result = &mut request => break result,
-                Some(event) = receiver.recv() => {
-                    delivered_output |= !matches!(event, AiStreamEvent::Usage { .. });
-                    let failed = matches!(event, AiStreamEvent::Error(_));
-                    if events.send(event).is_err() || failed { return; }
-                }
-            }
-        };
-        drop(request);
-        while let Ok(event) = receiver.try_recv() {
-            delivered_output |= !matches!(event, AiStreamEvent::Usage { .. });
-            let failed = matches!(event, AiStreamEvent::Error(_));
-            if events.send(event).is_err() || failed {
-                return;
-            }
+    let span = tracing::info_span!(
+        "ai_chat_stream",
+        provider = %config.provider_type,
+        model = %config.model,
+        protocol = ?config.api_protocol
+    );
+    use tracing::Instrument as _;
+    async move {
+        crate::prepare_image_history(&mut messages, &config);
+        if messages
+            .iter()
+            .any(|message| !crate::message_images(message).is_empty())
+            && crate::model_image_input(&config.provider_type, &config.model, config.image_input)
+                == Some(false)
+        {
+            tracing::warn!("rejected AI chat completion: model does not support image input");
+            let _ = events.send(AiStreamEvent::Error("ai_image_model_unsupported".into()));
+            return;
         }
-        match result {
-            Ok(()) => return,
-            Err(error) => {
-                if let Some(delay) = retry::retry_delay(&error, attempt, delivered_output) {
-                    // This sleep belongs to the same request future; cancellation drops it with the network stream.
-                    tokio::select! {
-                        _ = events.closed() => return,
-                        _ = tokio::time::sleep(delay) => continue,
+        tracing::debug!(message_count = messages.len(), "starting AI chat completion stream");
+        for attempt in 0.. {
+            let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+            let mut request = Box::pin(stream_once(config.clone(), messages.clone(), sender));
+            let mut delivered_output = false;
+            let result = loop {
+                tokio::select! {
+                    result = &mut request => break result,
+                    Some(event) = receiver.recv() => {
+                        delivered_output |= !matches!(event, AiStreamEvent::Usage { .. });
+                        let failed = matches!(event, AiStreamEvent::Error(_));
+                        if let AiStreamEvent::Error(message) = &event {
+                            tracing::warn!(attempt, delivered_output, error = %message, "AI stream emitted error event");
+                        }
+                        if events.send(event).is_err() || failed { return; }
                     }
                 }
-                let error = if config.api_protocol == crate::AiApiProtocol::Responses {
-                    responses_error::safe_error(&error)
-                } else if chat_stream_provider_family(&config.provider_type)
-                    == ChatStreamProviderFamily::OpenAiCompatible
-                {
-                    openai::safe_chat_error(&error)
-                } else {
-                    error.to_string()
-                };
-                let _ = events.send(AiStreamEvent::Error(error));
-                return;
+            };
+            drop(request);
+            while let Ok(event) = receiver.try_recv() {
+                delivered_output |= !matches!(event, AiStreamEvent::Usage { .. });
+                let failed = matches!(event, AiStreamEvent::Error(_));
+                if let AiStreamEvent::Error(message) = &event {
+                    tracing::warn!(attempt, delivered_output, error = %message, "AI stream emitted trailing error event");
+                }
+                if events.send(event).is_err() || failed {
+                    return;
+                }
+            }
+            match result {
+                Ok(()) => {
+                    tracing::debug!(attempt, delivered_output, "AI chat completion stream finished");
+                    return;
+                }
+                Err(error) => {
+                    if let Some(delay) = retry::retry_delay(&error, attempt, delivered_output) {
+                        tracing::warn!(
+                            attempt,
+                            delay_ms = delay.as_millis() as u64,
+                            error = %format!("{error:#}"),
+                            "AI chat completion attempt failed; scheduling retry"
+                        );
+                        // This sleep belongs to the same request future; cancellation drops it with the network stream.
+                        tokio::select! {
+                            _ = events.closed() => return,
+                            _ = tokio::time::sleep(delay) => continue,
+                        }
+                    }
+                    tracing::warn!(
+                        attempt,
+                        delivered_output,
+                        error = %format!("{error:#}"),
+                        "AI chat completion stream failed"
+                    );
+                    let error = if config.api_protocol == crate::AiApiProtocol::Responses {
+                        responses_error::safe_error(&error)
+                    } else if chat_stream_provider_family(&config.provider_type)
+                        == ChatStreamProviderFamily::OpenAiCompatible
+                    {
+                        openai::safe_chat_error(&error)
+                    } else {
+                        error.to_string()
+                    };
+                    let _ = events.send(AiStreamEvent::Error(error));
+                    return;
+                }
             }
         }
     }
+    .instrument(span)
+    .await
 }
 
 async fn stream_once(

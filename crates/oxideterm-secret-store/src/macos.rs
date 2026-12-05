@@ -38,6 +38,12 @@ fn store_password_with_security_tool(service: &str, account: &str, secret: &str)
     if output.status.success() {
         Ok(())
     } else {
+        tracing::warn!(
+            service,
+            operation = "add-generic-password",
+            exit_code = ?output.status.code(),
+            "macOS keychain CLI command failed"
+        );
         anyhow::bail!("failed to store a secret in the macOS keychain")
     }
 }
@@ -103,6 +109,12 @@ fn delete_password_with_security_tool(service: &str, account: &str) -> Result<()
     if output.status.success() || output.status.code() == Some(SECURITY_ITEM_NOT_FOUND_EXIT_CODE) {
         Ok(())
     } else {
+        tracing::warn!(
+            service,
+            operation = "delete-generic-password",
+            exit_code = ?output.status.code(),
+            "macOS keychain CLI command failed"
+        );
         anyhow::bail!("failed to delete a secret from the macOS keychain")
     }
 }
@@ -125,6 +137,12 @@ fn password_exists_with_security_tool(service: &str, account: &str) -> Result<bo
     if output.status.code() == Some(SECURITY_ITEM_NOT_FOUND_EXIT_CODE) {
         return Ok(false);
     }
+    tracing::warn!(
+        service,
+        operation = "find-generic-password-exists",
+        exit_code = ?output.status.code(),
+        "macOS keychain CLI command failed"
+    );
     anyhow::bail!("failed to inspect a macOS keychain entry")
 }
 
@@ -184,6 +202,12 @@ fn read_password_with_security_tool(
     if output.status.code() == Some(SECURITY_ITEM_NOT_FOUND_EXIT_CODE) {
         Ok(None)
     } else {
+        tracing::warn!(
+            service,
+            operation = "find-generic-password",
+            exit_code = ?output.status.code(),
+            "macOS keychain CLI command failed"
+        );
         anyhow::bail!("failed to load a secret from the macOS keychain")
     }
 }

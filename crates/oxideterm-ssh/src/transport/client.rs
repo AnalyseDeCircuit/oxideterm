@@ -978,17 +978,38 @@ impl SshTransportClient {
         parent: Option<(SshConnectionHandle, ConnectionConsumer)>,
     ) -> Result<SshConnectionHandle, SshTransportError> {
         let connection_id = connection.connection_id().to_owned();
+        let host = self.config.host.clone();
+        let port = self.config.port;
+        let is_jump_child = parent.is_some();
+        let span = tracing::info_span!(
+            "ssh_connect",
+            connection_id = %connection_id,
+            host = %host,
+            port,
+            is_jump_child
+        );
         let mut owner =
             RegistryConsumerGuard::new(registry.clone(), connection_id.clone(), consumer.clone());
-        let result = self
-            .establish_node_transport(&registry, &consumer, &connection, parent)
-            .await;
+        let result = {
+            use tracing::Instrument as _;
+            self.establish_node_transport(&registry, &consumer, &connection, parent)
+                .instrument(span.clone())
+                .await
+        };
         owner.disarm();
-        if let Err(error) = result {
-            registry.release_failed_attempt(&connection_id, &consumer, &error.to_string());
-            return Err(error);
+        match result {
+            Ok(()) => {
+                let _entered = span.enter();
+                tracing::info!("SSH node transport established");
+                Ok(connection)
+            }
+            Err(error) => {
+                let _entered = span.enter();
+                tracing::warn!(error = %error, "SSH node transport establishment failed");
+                registry.release_failed_attempt(&connection_id, &consumer, &error.to_string());
+                Err(error)
+            }
         }
-        Ok(connection)
     }
 
     /// The caller owns the node consumer across cancellation and completion.
@@ -1269,6 +1290,19 @@ impl SshTransportClient {
                 Ok(pooled)
             });
         operation.result(&result);
+        match &result {
+            Ok(_) => tracing::info!(
+                host = %self.config.host,
+                port = self.config.port,
+                "SSH connection authenticated"
+            ),
+            Err(error) => tracing::warn!(
+                host = %self.config.host,
+                port = self.config.port,
+                error = %error,
+                "SSH connection handshake or authentication failed"
+            ),
+        }
         result
     }
 

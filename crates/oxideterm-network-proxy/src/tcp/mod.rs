@@ -182,7 +182,19 @@ pub async fn dial_initial_tcp(
     upstream_proxy: Option<&UpstreamProxyConfig>,
 ) -> Result<TcpStream, TcpProxyError> {
     let timeout = Duration::from_secs(timeout_secs);
-    let stream = match upstream_proxy {
+    let via_proxy = upstream_proxy.is_some();
+    if let Some(proxy) = upstream_proxy {
+        tracing::debug!(
+            target_host,
+            target_port,
+            proxy_protocol = ?proxy.protocol,
+            proxy_host = %proxy.host,
+            proxy_port = proxy.port,
+            remote_dns = proxy.remote_dns,
+            "dialing TCP target via upstream proxy"
+        );
+    }
+    let result = match upstream_proxy {
         Some(proxy) => tokio::time::timeout(
             timeout,
             dial_via_upstream_proxy_or_direct(target_host, target_port, proxy),
@@ -192,7 +204,21 @@ pub async fn dial_initial_tcp(
         None => tokio::time::timeout(timeout, dial_direct_tcp(target_host, target_port))
             .await
             .map_err(|_| TcpProxyError::Timeout)?,
-    }?;
+    };
+    let stream = match result {
+        Ok(stream) => stream,
+        Err(error) => {
+            tracing::warn!(
+                target_host,
+                target_port,
+                via_proxy,
+                timeout_secs,
+                error = %error,
+                "initial TCP dial failed"
+            );
+            return Err(error);
+        }
+    };
 
     // Interactive protocols require latency-sensitive control packets to leave promptly.
     stream.set_nodelay(true).map_err(|error| {

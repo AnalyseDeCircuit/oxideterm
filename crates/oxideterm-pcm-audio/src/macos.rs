@@ -89,9 +89,7 @@ impl DefaultOutputDeviceListener {
             unsafe {
                 drop(Box::from_raw(client_data));
             }
-            eprintln!(
-                "[oxideterm:pcm-audio] failed to watch macOS default output device (status={status})"
-            );
+            tracing::warn!(status, "failed to watch macOS default output device");
             return None;
         }
         Some(Self { client_data })
@@ -224,8 +222,9 @@ pub(crate) fn begin_host_playback_arbitration(on_complete: impl FnOnce() + Send 
             if !error.is_null() {
                 // SAFETY: CoreAudio/AVFAudio passes a valid NSError pointer when non-null.
                 let error_ref = unsafe { &*error };
-                eprintln!(
-                    "[oxideterm:pcm-audio] AVAudioRoutingArbiter playback arbitration returned error: {error_ref:?}"
+                tracing::warn!(
+                    error = ?error_ref,
+                    "AVAudioRoutingArbiter playback arbitration returned error"
                 );
             }
             let callback = on_complete
@@ -263,8 +262,9 @@ pub(crate) fn begin_playback_arbitration(sender: SyncSender<WorkerEvent>, genera
             if !error.is_null() {
                 // SAFETY: CoreAudio/AVFAudio passes a valid NSError pointer when non-null.
                 let error_ref = unsafe { &*error };
-                eprintln!(
-                    "[oxideterm:pcm-audio] AVAudioRoutingArbiter playback arbitration returned error: {error_ref:?}"
+                tracing::warn!(
+                    error = ?error_ref,
+                    "AVAudioRoutingArbiter playback arbitration returned error"
                 );
             }
             let _ = sender.try_send(WorkerEvent::ArbitrationComplete {

@@ -390,7 +390,13 @@ fn events_from_stream(
         match read_connection_launch_file(Some(path)) {
             Ok(Some(launch)) => events.push(SingleInstanceEvent::OpenNativeConnection(launch)),
             Ok(None) => {}
-            Err(error) => eprintln!("failed to read forwarded connection launch request: {error}"),
+            Err(error) => {
+                let redacted = oxideterm_audit::redact(&error.to_string());
+                tracing::warn!(
+                    error = %redacted.as_str(),
+                    "failed to read forwarded connection launch request"
+                );
+            }
         }
     }
     if let Some(launch) = request.connection_launch {

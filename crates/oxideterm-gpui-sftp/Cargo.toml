@@ -24,6 +24,7 @@ oxideterm-i18n = { path = "../oxideterm-i18n" }
 oxideterm-preview = { path = "../oxideterm-preview" }
 oxideterm-sftp = { path = "../oxideterm-sftp" }
 oxideterm-theme = { path = "../oxideterm-theme" }
+tracing.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio.workspace = true

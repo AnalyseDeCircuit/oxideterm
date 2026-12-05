@@ -116,6 +116,19 @@ impl WorkspaceApp {
                     .read(cx)
                     .is_outside_main_window(self.tab_host.read(cx).container_tab_id(tab.id))
         }) {
+            if self.active_tab_id(cx) != Some(tab_id) {
+                let kind = self
+                    .tabs(cx)
+                    .iter()
+                    .find(|tab| tab.id == tab_id)
+                    .map(|tab| tab.kind.clone());
+                tracing::debug!(
+                    previous_tab_id = ?self.active_tab_id(cx),
+                    tab_id = ?tab_id,
+                    kind = ?kind,
+                    "workspace tab activated"
+                );
+            }
             if self.active_tab_id(cx) != Some(tab_id)
                 && let Some(previous_tab_id) = self.active_tab_id(cx)
             {
@@ -573,6 +586,11 @@ impl WorkspaceApp {
         if nodes_to_disconnect.is_empty() {
             nodes_to_disconnect.push(node_id.clone());
         }
+        tracing::info!(
+            node_id = %node_id.0,
+            subtree_count = nodes_to_disconnect.len(),
+            "disconnecting SSH node"
+        );
         for affected_node_id in &nodes_to_disconnect {
             self.cancel_discovery_open_for_node(affected_node_id);
             // A later connection must not reuse an in-flight operation's old browsing slot.
@@ -1085,6 +1103,9 @@ impl WorkspaceApp {
     }
 
     fn close_tab_at_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs(cx).get(index) {
+            tracing::debug!(tab_id = ?tab.id, kind = ?tab.kind, index, "closing workspace tab");
+        }
         if let Some(tab) = self.tabs(cx).get(index)
             && tab.kind == TabKind::Onboarding
         {

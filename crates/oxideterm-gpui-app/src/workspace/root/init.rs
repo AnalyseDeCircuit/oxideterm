@@ -37,7 +37,10 @@ impl WorkspaceApp {
         settings_store.settings_mut().sidebar_ui.zen_mode = false;
         if let Err(error) = ensure_bundled_workspace_backgrounds(settings_store.path()) {
             // A background-gallery failure must not prevent the workspace from opening.
-            eprintln!("failed to install built-in workspace backgrounds: {error}");
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "failed to install built-in workspace backgrounds"
+            );
         }
         let version_migration = VersionMigrationState::from_settings_path(
             settings_store.path(),
@@ -218,7 +221,10 @@ impl WorkspaceApp {
                 ForwardingRegistry::new_with_event_delivery_and_store(forwarding_event_tx, store)
             }
             Err(error) => {
-                eprintln!("failed to load saved forwards store: {error}");
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "failed to load saved forwards store"
+                );
                 ForwardingRegistry::new_with_event_delivery(forwarding_event_tx)
             }
         };
@@ -507,7 +513,10 @@ impl WorkspaceApp {
                 .map(|path| path.to_string_lossy().to_string())
                 .collect::<Vec<_>>(),
             Err(error) => {
-                eprintln!("failed to load background image gallery: {error}");
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "failed to load background image gallery"
+                );
                 Vec::new()
             }
         };
@@ -1284,8 +1293,9 @@ impl WorkspaceApp {
         if let Err(error) =
             bundled_fonts::load_terminal_cjk_fallback_regular(&cx.text_system(), cjk_font_family)
         {
-            eprintln!(
-                "failed to load bundled CJK terminal fallback; falling back to system fonts: {error}"
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "failed to load bundled CJK terminal fallback; falling back to system fonts"
             );
         }
         self.terminal_preferences_for_background_key(tab_background_key(kind), cx)

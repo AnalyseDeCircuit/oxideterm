@@ -35,7 +35,10 @@ impl PublicMcpHost {
         let endpoint_state_path = public_mcp_endpoint_state_path(settings_path);
         let (clients, registry_error) = match ClientRegistry::open(clients_path) {
             Ok(clients) => (Arc::new(clients), None),
-            Err(error) => (Arc::new(ClientRegistry::default()), Some(error.to_string())),
+            Err(error) => {
+                tracing::warn!(error = %error, "failed to open Public MCP client registry");
+                (Arc::new(ClientRegistry::default()), Some(error.to_string()))
+            }
         };
         let client_registry_ready = registry_error.is_none();
         let (broker, receiver) = DomainBroker::channel(PUBLIC_MCP_BROKER_CAPACITY);
@@ -69,12 +72,25 @@ impl PublicMcpHost {
             match started {
                 Ok(server) => {
                     let endpoint_url = Some(server.endpoint_url());
+                    tracing::info!(
+                        endpoint_url = endpoint_url.as_deref().unwrap_or(""),
+                        port = server.port(),
+                        "Public MCP HTTP server started"
+                    );
                     // A persistence failure must not hide a healthy live endpoint.
                     let _ =
                         persist_endpoint_state(&endpoint_state_path, server.port(), preferred_port);
                     (Some(server), endpoint_url, None)
                 }
-                Err(error) => (None, None, Some(error.to_string())),
+                Err(error) => {
+                    tracing::warn!(
+                        initial_port,
+                        preferred_port,
+                        error = %error,
+                        "failed to start Public MCP HTTP server"
+                    );
+                    (None, None, Some(error.to_string()))
+                }
             }
         } else {
             (None, None, None)

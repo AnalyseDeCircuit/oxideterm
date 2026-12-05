@@ -2645,9 +2645,22 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         self.stop_line_paste();
-        self.terminal.lock().reconnect_ssh(config)?;
+        if let Err(error) = self.terminal.lock().reconnect_ssh(config) {
+            tracing::warn!(
+                session_kind = ?self.session_kind,
+                reconnect_generation = self.ssh_reconnect_generation,
+                error = %format!("{error:#}"),
+                "failed to reconnect SSH terminal pane"
+            );
+            return Err(error);
+        }
         self.ssh_reconnect_generation = self.ssh_reconnect_generation.wrapping_add(1);
         self.ssh_reconnect_state = SshReconnectState::StartingShell;
+        tracing::info!(
+            session_kind = ?self.session_kind,
+            reconnect_generation = self.ssh_reconnect_generation,
+            "reconnecting SSH terminal pane"
+        );
         let _ = self.scheduler_wake_sender.try_send(());
         cx.notify();
         Ok(())
@@ -4310,6 +4323,10 @@ impl TerminalPane {
                     .as_mut()
                     .is_some_and(|log| log.write_output(bytes).is_err());
                 if session_log_failed {
+                    tracing::warn!(
+                        session_kind = ?self.session_kind,
+                        "terminal session log write failed; detaching file sink"
+                    );
                     // Failure drops only this pane's file sink and leaves the terminal session alive.
                     self.last_session_log_path =
                         self.session_log.as_ref().and_then(|log| log.status().path);
@@ -4409,6 +4426,11 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::SessionRestarted => {
+                tracing::info!(
+                    session_kind = ?self.session_kind,
+                    reconnect_generation = self.ssh_reconnect_generation,
+                    "terminal session restarted"
+                );
                 self.kitty_file_transmission_prompt = None;
                 self.terminal_exited = false;
                 self.ssh_reconnect_state = SshReconnectState::Idle;
@@ -4433,6 +4455,11 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::ProcessingFailed => {
+                tracing::error!(
+                    session_kind = ?self.session_kind,
+                    reconnect_generation = self.ssh_reconnect_generation,
+                    "terminal output processing failed"
+                );
                 self.kitty_file_transmission_prompt = None;
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.cancel_pending_tmux_mouse();
@@ -4452,6 +4479,11 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::StartupFailed => {
+                tracing::warn!(
+                    session_kind = ?self.session_kind,
+                    reconnect_generation = self.ssh_reconnect_generation,
+                    "terminal session startup failed"
+                );
                 self.kitty_file_transmission_prompt = None;
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.command_fact_ledger.interrupt_audit_commands();
@@ -4463,6 +4495,12 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::ChildExited(code) => {
+                tracing::info!(
+                    session_kind = ?self.session_kind,
+                    exit_code = ?code,
+                    already_exited = self.terminal_exited,
+                    "terminal child process exited"
+                );
                 self.kitty_file_transmission_prompt = None;
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.command_fact_ledger.interrupt_audit_commands();

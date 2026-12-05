@@ -915,6 +915,23 @@ fn hidden_rdp_and_vnc_sessions_apply_control_deliveries(cx: &mut TestAppContext)
         session.update(cx, |session, cx| {
             session
                 .delivery_tx
+                .send(RemoteDesktopWorkerDelivery::Event {
+                    tab_id,
+                    generation: 1,
+                    event: RemoteDesktopHelperEvent::Disconnected { reason: None },
+                })
+                .unwrap();
+            session.schedule_window_event(DesktopWindowDelivery::Mailbox(1), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| session.read(cx).state.snapshot().status),
+            RemoteDesktopSessionStatus::Disconnected
+        );
+
+        session.update(cx, |session, cx| {
+            session
+                .delivery_tx
                 .send(RemoteDesktopWorkerDelivery::TransportFailed {
                     tab_id,
                     generation: 1,
@@ -943,7 +960,8 @@ fn hidden_rdp_and_vnc_sessions_apply_control_deliveries(cx: &mut TestAppContext)
         cx.run_until_parked();
         assert_eq!(
             cx.read(|cx| session.read(cx).state.snapshot().status),
-            RemoteDesktopSessionStatus::Disconnected
+            RemoteDesktopSessionStatus::Failed,
+            "trailing Disconnected must preserve a prior hidden transport failure"
         );
 
         let clipboard_path =

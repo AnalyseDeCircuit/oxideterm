@@ -71,15 +71,22 @@ where
 
         match decision {
             X11SetupDecision::Forward(rewrite) => {
-                let mut local_stream = connect_local_x11_endpoint(endpoint).await?;
+                let mut local_stream =
+                    connect_local_x11_endpoint(endpoint)
+                        .await
+                        .inspect_err(|error| {
+                            tracing::warn!(error = %error, "failed to connect local X11 endpoint");
+                        })?;
                 local_stream.write_all(&rewrite.rewritten_setup).await?;
                 if !rewrite.trailing_data.is_empty() {
                     local_stream.write_all(&rewrite.trailing_data).await?;
                 }
+                tracing::debug!("X11 forwarding channel bridged to local display");
                 tokio::io::copy_bidirectional(&mut ssh_stream, &mut local_stream).await?;
                 return Ok(());
             }
             X11SetupDecision::Reject(reject) => {
+                tracing::warn!("rejected unauthorized X11 forwarding setup packet");
                 ssh_stream.write_all(&reject.failure_response).await?;
                 let _ = ssh_stream.shutdown().await;
                 return Ok(());

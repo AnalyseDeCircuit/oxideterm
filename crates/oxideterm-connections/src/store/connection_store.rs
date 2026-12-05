@@ -23,8 +23,14 @@ impl ConnectionStore {
         let generation = gate.lock();
         let loaded = match fs::read(&path) {
             Ok(bytes) => {
-                let loaded = decode_connection_store_data(&bytes)
-                    .with_context(|| format!("failed to parse {}", path.display()))?;
+                let loaded = decode_connection_store_data(&bytes).map_err(|error| {
+                    tracing::warn!(
+                        path = %path.display(),
+                        error = %format!("{error:#}"),
+                        "failed to parse connection store"
+                    );
+                    error.context(format!("failed to parse {}", path.display()))
+                })?;
                 generation.observe_file(Some(&bytes));
                 loaded
             }
@@ -36,6 +42,11 @@ impl ConnectionStore {
                 }
             }
             Err(error) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %format!("{error:#}"),
+                    "failed to read connection store"
+                );
                 return Err(error).with_context(|| format!("failed to read {}", path.display()));
             }
         };
@@ -59,6 +70,12 @@ impl ConnectionStore {
             privilege_keychain,
         };
         store.normalize();
+        tracing::debug!(
+            path = %store.path.display(),
+            connections = store.data.connections.len(),
+            remote_desktop_profiles = store.data.remote_desktop_profiles.len(),
+            "loaded connection store"
+        );
         Ok(store)
     }
 
@@ -145,6 +162,10 @@ impl ConnectionStore {
     pub fn save(&self) -> Result<()> {
         let generation = self.revision.gate.lock();
         if generation.get() != self.revision.observed() {
+            tracing::warn!(
+                path = %self.path.display(),
+                "connection store save rejected due to concurrent modification in another window"
+            );
             bail!("The connection store changed in another window; reload before saving");
         }
         if let Some(parent) = self.path.parent() {
@@ -152,10 +173,22 @@ impl ConnectionStore {
                 .with_context(|| format!("failed to create {}", parent.display()))?;
         }
         let data = encode_connection_store_data(&self.data, self.storage_format)?;
-        atomic_write_file(&self.path, &data)
-            .with_context(|| format!("failed to replace {}", self.path.display()))?;
+        if let Err(error) = atomic_write_file(&self.path, &data) {
+            tracing::warn!(
+                path = %self.path.display(),
+                error = %format!("{error:#}"),
+                "failed to replace connection store file"
+            );
+            return Err(error)
+                .with_context(|| format!("failed to replace {}", self.path.display()));
+        }
         generation.observe_file(Some(&data));
         self.revision.observe(generation.get());
+        tracing::debug!(
+            path = %self.path.display(),
+            connections = self.data.connections.len(),
+            "saved connection store"
+        );
         Ok(())
     }
 

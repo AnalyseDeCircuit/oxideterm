@@ -28,6 +28,13 @@ pub fn validate_native_plugin_host(manifest: &NativePluginManifest) -> Result<()
     if host_version_matches(requirement, &host) {
         Ok(())
     } else {
+        tracing::warn!(
+            plugin_id = %manifest.id,
+            plugin_version = %manifest.version,
+            required_host = requirement.unwrap_or(""),
+            current_host = %host,
+            "rejected plugin due to incompatible host version"
+        );
         Err(format!(
             "plugin_host_incompatible: requires OxideTerm {}, current {host}",
             requirement.unwrap_or_default()
@@ -47,10 +54,17 @@ pub(crate) fn load_catalog_cache(
     installed_ids: &[&str],
 ) -> Result<Option<NativePluginRegistryIndex>, String> {
     let path = catalog_cache_path(settings_path);
-    let file = match fs::File::open(path) {
+    let file = match fs::File::open(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("Cannot read plugin catalog cache: {error}")),
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %error,
+                "cannot read plugin catalog cache"
+            );
+            return Err(format!("Cannot read plugin catalog cache: {error}"));
+        }
     };
     use std::io::Read as _;
     let mut bytes = Vec::new();

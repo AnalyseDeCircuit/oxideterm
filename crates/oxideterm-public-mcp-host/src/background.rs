@@ -181,6 +181,10 @@ impl PublicMcpBackground {
             return Ok(());
         }
         if *suspended {
+            tracing::warn!(
+                tool = request.call.tool_name(),
+                "rejected Public MCP tool call because workspace is locked"
+            );
             request.finish(ToolEnvelope::failed("The OxideTerm workspace is locked"));
             return Ok(());
         }
@@ -198,6 +202,10 @@ impl PublicMcpBackground {
                     package,
                 }),
                 Err(error) => {
+                    tracing::warn!(
+                        error = %error,
+                        "Public MCP addon package preparation failed"
+                    );
                     request.finish(ToolEnvelope::failed(error));
                     Ok(())
                 }

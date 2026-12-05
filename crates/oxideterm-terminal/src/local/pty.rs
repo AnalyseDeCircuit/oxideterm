@@ -141,12 +141,19 @@ impl LocalPtySession {
                 .as_ref()
                 .is_some_and(|path| !path.as_os_str().is_empty() && !path.is_dir())
         {
+            tracing::warn!(
+                shell_id = %shell.id,
+                cwd = ?local_config.cwd,
+                "local terminal startup directory is unavailable"
+            );
             anyhow::bail!("local terminal startup directory is unavailable");
         }
-        if !direct_command
-            && shell.path.is_absolute()
-            && !crate::is_shell_executable(&shell.path)
-        {
+        if !direct_command && shell.path.is_absolute() && !crate::is_shell_executable(&shell.path) {
+            tracing::warn!(
+                shell_id = %shell.id,
+                shell_path = %shell.path.display(),
+                "local terminal shell executable is unavailable"
+            );
             anyhow::bail!("local terminal shell executable is unavailable");
         }
 
@@ -201,16 +208,16 @@ impl LocalPtySession {
             .or_else(|| env::var_os("USERPROFILE").map(PathBuf::from))
             .or_else(|| env::current_dir().ok());
         #[cfg(target_os = "windows")]
-        let working_directory =
-            if !direct_command
-                && (shell.id.starts_with("wsl") || matches!(shell.id.as_str(), "powershell" | "pwsh"))
-            {
-                None
-            } else {
-                cwd.clone()
-            };
+        let working_directory = if !direct_command
+            && (shell.id.starts_with("wsl") || matches!(shell.id.as_str(), "powershell" | "pwsh"))
+        {
+            None
+        } else {
+            cwd.clone()
+        };
         #[cfg(not(target_os = "windows"))]
         let working_directory = cwd.clone();
+        let shell_program_for_log = shell_program.clone();
         let pty = tty::new(
             &tty::Options {
                 shell: Some(Shell::new(shell_program, shell_args)),
@@ -225,6 +232,14 @@ impl LocalPtySession {
             0,
         )
         .map_err(|error| {
+            tracing::warn!(
+                shell_id = %shell.id,
+                program = %shell_program_for_log,
+                direct_command,
+                io_kind = ?error.kind(),
+                error = %error,
+                "failed to spawn local PTY"
+            );
             if direct_command {
                 anyhow::anyhow!("failed to spawn local terminal program: {}", error.kind())
             } else {
@@ -235,6 +250,15 @@ impl LocalPtySession {
         let shell_pid = windows_shell_pid(&pty);
         #[cfg(not(target_os = "windows"))]
         let shell_pid = Some(pty.child().id());
+        tracing::info!(
+            shell_id = %shell.id,
+            program = %shell_program_for_log,
+            pid = ?shell_pid,
+            cols = size.cols,
+            rows = size.rows,
+            direct_command,
+            "spawned local PTY"
+        );
         let process_tree = Arc::new(LocalPtyProcessTree::new(shell_pid));
         #[cfg(not(target_os = "windows"))]
         let pty_master = pty.file().try_clone().ok();

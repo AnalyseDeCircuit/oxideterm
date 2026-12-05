@@ -591,6 +591,12 @@ impl PluginWorkspaceEntity {
     ) -> Result<(), String> {
         let audit = plugin_management_audit(Some(plugin_id), "plugin_enabled_change");
         let result = self.registry_mut().set_plugin_enabled(plugin_id, enabled);
+        match &result {
+            Ok(()) => tracing::info!(plugin_id, enabled, "updated plugin enabled state"),
+            Err(error) => {
+                tracing::warn!(plugin_id, enabled, error = %error, "failed to update plugin enabled state")
+            }
+        }
         if result.is_ok() {
             self.sync_language_plugins(cx);
         }
@@ -654,6 +660,12 @@ impl PluginWorkspaceEntity {
         let result = self
             .registry_mut()
             .uninstall_plugin(plugin_id, remove_storage);
+        match &result {
+            Ok(()) => tracing::info!(plugin_id, remove_storage, "uninstalled plugin"),
+            Err(error) => {
+                tracing::warn!(plugin_id, remove_storage, error = %error, "failed to uninstall plugin")
+            }
+        }
         self.remote_desktop_removals.remove(plugin_id);
         if result.is_ok() {
             self.sync_language_plugins(cx);

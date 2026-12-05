@@ -427,6 +427,7 @@ impl ProfilerRegistry {
         } else {
             spawn_profiler_thread(task_future);
         }
+        tracing::debug!(connection_id = %connection_id, "connection monitor profiler started");
         true
     }
 
@@ -454,6 +455,7 @@ impl ProfilerRegistry {
         if let Some(stop_tx) = entry.stop_tx.take() {
             let _ = stop_tx.send(());
         }
+        tracing::debug!(connection_id, "connection monitor profiler stopped");
         true
     }
 
@@ -473,6 +475,9 @@ impl ProfilerRegistry {
         let Some(entry) = profilers.get_mut(connection_id) else {
             return false;
         };
+        if entry.snapshot.state != ProfilerState::Degraded {
+            tracing::warn!(connection_id, "connection monitor profiler marked degraded");
+        }
         entry.snapshot.state = ProfilerState::Degraded;
         true
     }
@@ -500,6 +505,11 @@ impl ProfilerRegistry {
     }
 
     fn record_failure(&self, connection_id: &str, failure: ProfilerFailure) {
+        tracing::warn!(
+            connection_id,
+            failure = ?failure,
+            "connection monitor probe failed"
+        );
         if let Some(entry) = lock(&self.profilers).get_mut(connection_id) {
             entry.snapshot.failure = Some(failure);
         }

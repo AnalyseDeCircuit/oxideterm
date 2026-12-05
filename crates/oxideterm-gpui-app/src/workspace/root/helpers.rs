@@ -554,6 +554,34 @@ impl WorkspaceApp {
         source: &'static str,
     ) {
         let title = title.into();
+        let redacted_title = oxideterm_audit::redact(&title);
+        let redacted_detail = detail.as_deref().map(oxideterm_audit::redact);
+        let detail_str = redacted_detail.as_deref().map_or("", String::as_str);
+        let node_id_str = node_id.as_ref().map(|id| id.0.as_str()).unwrap_or("");
+        match severity {
+            WorkspaceEventSeverity::Error | WorkspaceEventSeverity::Warn => {
+                tracing::warn!(
+                    source,
+                    severity = ?severity,
+                    category = ?category,
+                    node_id = %node_id_str,
+                    title = %redacted_title.as_str(),
+                    detail = %detail_str,
+                    "workspace event"
+                );
+            }
+            WorkspaceEventSeverity::Info => {
+                tracing::debug!(
+                    source,
+                    severity = ?severity,
+                    category = ?category,
+                    node_id = %node_id_str,
+                    title = %redacted_title.as_str(),
+                    detail = %detail_str,
+                    "workspace event"
+                );
+            }
+        }
         self.notification_center.event_log.push(
             severity,
             category,
@@ -574,6 +602,32 @@ impl WorkspaceApp {
         scope: WorkspaceNotificationScope,
         dedupe_key: Option<String>,
     ) {
+        let title = title.into();
+        let redacted_title = oxideterm_audit::redact(&title);
+        let redacted_body = body.as_deref().map(oxideterm_audit::redact);
+        let body_str = redacted_body.as_deref().map_or("", String::as_str);
+        match severity {
+            WorkspaceNotificationSeverity::Error
+            | WorkspaceNotificationSeverity::Critical
+            | WorkspaceNotificationSeverity::Warning => {
+                tracing::warn!(
+                    kind = ?kind,
+                    severity = ?severity,
+                    title = %redacted_title.as_str(),
+                    body = %body_str,
+                    "workspace notification"
+                );
+            }
+            WorkspaceNotificationSeverity::Info => {
+                tracing::debug!(
+                    kind = ?kind,
+                    severity = ?severity,
+                    title = %redacted_title.as_str(),
+                    body = %body_str,
+                    "workspace notification"
+                );
+            }
+        }
         self.notification_center
             .notifications
             .push(kind, severity, title, body, scope, dedupe_key);
@@ -744,8 +798,28 @@ impl WorkspaceApp {
         &mut self,
         node_id: &NodeId,
         phase: ReconnectPhase,
-        _detail: Option<String>,
+        detail: Option<String>,
     ) {
+        let phase_label = reconnect_phase_label(&phase);
+        let detail_str = detail.as_deref().unwrap_or("");
+        match phase {
+            ReconnectPhase::Failed | ReconnectPhase::Cancelled => {
+                tracing::warn!(
+                    node_id = %node_id.0,
+                    phase = phase_label,
+                    detail = %detail_str,
+                    "SSH reconnect phase transition"
+                );
+            }
+            _ => {
+                tracing::info!(
+                    node_id = %node_id.0,
+                    phase = phase_label,
+                    detail = %detail_str,
+                    "SSH reconnect phase transition"
+                );
+            }
+        }
         let severity = match phase {
             ReconnectPhase::Failed => WorkspaceEventSeverity::Error,
             ReconnectPhase::Cancelled => WorkspaceEventSeverity::Warn,
@@ -757,7 +831,7 @@ impl WorkspaceApp {
             Some(node_id.clone()),
             self.node_router.connection_id_for_node(node_id),
             "event_log.events.reconnect_phase",
-            Some(reconnect_phase_label(&phase).to_string()),
+            Some(phase_label.to_string()),
             "reconnect_orchestrator",
         );
     }
@@ -1083,7 +1157,7 @@ impl WorkspaceApp {
             return;
         };
         let Ok(persisted) = serde_json::from_slice::<NodeTreePersistenceSnapshot>(&bytes) else {
-            eprintln!("failed to parse session tree snapshot: {}", path.display());
+            tracing::warn!(path = %path.display(), "failed to parse session tree snapshot");
             return;
         };
         let mut restored_nodes = Vec::new();
@@ -1166,7 +1240,10 @@ impl WorkspaceApp {
         // Move the only reconstructed secret-bearing tree into NodeRouter after
         // deriving the display-safe projection; do not clone the full snapshot.
         if let Err(error) = self.node_router.apply_tree_snapshot(snapshot) {
-            eprintln!("failed to restore session tree snapshot: {error}");
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "failed to restore session tree snapshot"
+            );
             return;
         }
         for (node_id, node) in ui_nodes {
@@ -1184,7 +1261,11 @@ impl WorkspaceApp {
         let persisted = self.node_router.export_persistence_snapshot();
         let path = default_session_tree_path();
         if let Err(error) = write_session_tree_snapshot(&path, &persisted) {
-            eprintln!("failed to persist session tree snapshot: {error}");
+            tracing::warn!(
+                path = %path.display(),
+                error = %error,
+                "failed to persist session tree snapshot"
+            );
         }
     }
 }
