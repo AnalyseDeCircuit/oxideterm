@@ -43,6 +43,10 @@ For Kerberos, check the current OS credentials, the service identity for aliases
 2. If you must connect to a known legacy device, edit only its profile or affected jump hop. In **SSH Options → SSH Algorithms**, adjust the category named in the error, keeping at least one algorithm enabled. **Compatible with legacy SSH servers** is a per-connection preset that enables older algorithms across categories; use it when the device needs that preset. A custom category has its own negotiation order; return it to **Use Default** if you want the preset to control it. Verify the host fingerprint independently, and restore the modern settings after the server is upgraded.
 3. If the first shell works but additional terminals or SFTP/monitor channels are rejected, confirm the device's channel limit. **SSH Options → Single-channel server compatibility** opens a separate SSH connection per consumer and disables Agent, X11, and port forwarding for that profile. If only each additional terminal needs its own login or hardware-key approval, use **Authenticate each new terminal separately** instead.
 
+### "Wrong server signature" with a short RSA host key
+
+If negotiation succeeds but connection fails with `Wrong server signature`, an older server may have an RSA host key shorter than 1024 bits. Current SSH implementations reject such keys during host-key validation; enabling legacy algorithms or every host-key algorithm does not bypass that check. Have the server administrator regenerate the host key with at least 2048 bits, then verify the new fingerprint before reconnecting. The same error can also indicate a genuine signature failure or a machine-in-the-middle attempt, so never ignore an unexpected fingerprint change.
+
 ### Weak network: idle disconnects or repeated reconnects
 
 - **Works while typing, disconnects while idle:** the firewall or NAT may be expiring the mapping. In **SSH Options**, shorten **Keepalive interval** below the observed idle cutoff, then reconnect and leave the session idle long enough to check.
