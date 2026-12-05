@@ -40,7 +40,7 @@ OxideTerm 是一款适用于 macOS、Windows 和 Linux 的 SSH 客户端。你�
 - **扛得住短暂断网。** 连接失去响应时，OxideTerm 会先持续探测原连接 30 秒，再决定是否替换，vim、htop 等全屏程序因此能接着原来的状态运行。
 - **内存占用低。** 界面由 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)（Zed 编辑器背后的界面框架）直接在 GPU 上绘制。空闲时在 macOS 上约占 81 MB 内存，在 Windows 上约占 24 MB。
 - **AI 用你自己的。** OxideSens 助手使用你选择的服务商和 API 密钥，没有需要另外购买的 OxideTerm 额度。
-- **纯 Rust SSH。** SSH 协议栈基于 russh 和 ring，不依赖 OpenSSL 或 libssh2。
+- **纯 Rust SSH。** SSH 协议栈基于 russh 和 aws-lc-rs，不依赖 OpenSSL 或 libssh2。
 
 <details>
 <summary><b>与 OxideTerm 1.x 的内存对比</b></summary>
@@ -466,7 +466,7 @@ oxideterm report --bundle ./oxideterm-report.zip
 
 OxideTerm 基于以下开源项目构建：
 
-- [russh](https://github.com/warp-tech/russh) 和 [ring](https://github.com/briansmith/ring)：SSH 协议与加密
+- [russh](https://github.com/warp-tech/russh) 和 [aws-lc-rs](https://github.com/aws/aws-lc-rs)：SSH 协议与加密
 - [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)：来自 Zed 编辑器的 GPU 加速界面框架
 - [alacritty_terminal](https://github.com/alacritty/alacritty)：终端模拟（VT100–VT500）
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty)：本地 Shell，在 Windows 上使用 ConPTY

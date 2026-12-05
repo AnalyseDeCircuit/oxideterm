@@ -40,7 +40,7 @@ OxideTerm は macOS、Windows、Linux 向けの SSH クライアントです。�
 - **短い通信断にも対応。** 接続が応答しなくなると、置き換える前に 30 秒間元の接続を確認し続け、vim や htop などの全画面プログラムが元の状態から再開できるようにします。
 - **少ないメモリーで動作。** Zed の UI フレームワーク [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) で GPU に直接描画します。アイドル時は macOS で約 81 MB、Windows で約 24 MB です。
 - **AI は自分で選択。** OxideSens は選んだプロバイダーと API キーを使用します。OxideTerm 専用クレジットの購入は不要です。
-- **Rust 製の SSH。** russh と ring を使用し、OpenSSL や libssh2 に依存しません。
+- **Rust 製の SSH。** russh と aws-lc-rs を使用し、OpenSSL や libssh2 に依存しません。
 
 <details>
 <summary><b>OxideTerm 1.x とのメモリー比較</b></summary>
@@ -466,7 +466,7 @@ OxideTerm をより良くするために協力してくださる皆さんに感�
 
 OxideTerm は以下のオープンソースプロジェクトを利用しています：
 
-- [russh](https://github.com/warp-tech/russh) と [ring](https://github.com/briansmith/ring)：SSH と暗号
+- [russh](https://github.com/warp-tech/russh) と [aws-lc-rs](https://github.com/aws/aws-lc-rs)：SSH と暗号
 - [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)：Zed の GPU UI フレームワーク
 - [alacritty_terminal](https://github.com/alacritty/alacritty)：ターミナルエミュレーション（VT100–VT500）
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty)：ローカルシェル、Windows では ConPTY

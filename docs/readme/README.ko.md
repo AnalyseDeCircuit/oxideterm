@@ -40,7 +40,7 @@ OxideTerm은 macOS, Windows, Linux용 SSH 클라이언트입니다. 서버마다
 - **짧은 네트워크 단절에 대응.** 응답이 없는 연결을 교체하기 전에 30초간 계속 확인하여 vim, htop 같은 전체 화면 프로그램이 이전 상태에서 이어갈 수 있게 합니다.
 - **낮은 메모리 사용량.** Zed의 UI 프레임워크인 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)로 GPU에 직접 그립니다. 유휴 시 macOS에서 약 81 MB, Windows에서 약 24 MB를 사용합니다.
 - **원하는 AI 사용.** OxideSens는 직접 선택한 제공업체와 API 키를 사용합니다. 별도로 구매할 OxideTerm 크레딧은 없습니다.
-- **순수 Rust SSH.** russh와 ring 기반으로, OpenSSL이나 libssh2에 의존하지 않습니다.
+- **순수 Rust SSH.** russh와 aws-lc-rs 기반으로, OpenSSL이나 libssh2에 의존하지 않습니다.
 
 <details>
 <summary><b>OxideTerm 1.x와 메모리 비교</b></summary>
@@ -466,7 +466,7 @@ OxideTerm을 더 나은 앱으로 만드는 데 함께해 주시는 모든 분�
 
 OxideTerm은 다음 오픈 소스 프로젝트를 기반으로 합니다:
 
-- [russh](https://github.com/warp-tech/russh)와 [ring](https://github.com/briansmith/ring): SSH 및 암호화
+- [russh](https://github.com/warp-tech/russh)와 [aws-lc-rs](https://github.com/aws/aws-lc-rs): SSH 및 암호화
 - [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui): Zed의 GPU UI 프레임워크
 - [alacritty_terminal](https://github.com/alacritty/alacritty): 터미널 에뮬레이션(VT100–VT500)
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty): 로컬 셸, Windows에서는 ConPTY

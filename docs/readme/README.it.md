@@ -40,7 +40,7 @@ OxideTerm è un client SSH per macOS, Windows e Linux. Ogni server ha il proprio
 - **Resiste alle brevi interruzioni.** Prima di sostituire una connessione che non risponde, OxideTerm continua a verificarla per 30 secondi, permettendo a vim, htop e altri programmi a schermo intero di riprendere dallo stesso stato.
 - **Consuma poca memoria.** L’interfaccia è disegnata sulla GPU con [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), il framework di Zed. A riposo usa circa 81 MB su macOS e 24 MB su Windows.
 - **La tua IA.** OxideSens usa il fornitore e la chiave API scelti da te. Nessun credito OxideTerm da acquistare.
-- **SSH interamente in Rust.** Basato su russh e ring, senza OpenSSL o libssh2.
+- **SSH interamente in Rust.** Basato su russh e aws-lc-rs, senza OpenSSL o libssh2.
 
 <details>
 <summary><b>Memoria a confronto con OxideTerm 1.x</b></summary>
@@ -466,7 +466,7 @@ Grazie a tutte le persone che contribuiscono a migliorare OxideTerm.
 
 OxideTerm si basa su questi progetti open source:
 
-- [russh](https://github.com/warp-tech/russh) e [ring](https://github.com/briansmith/ring): SSH e crittografia
+- [russh](https://github.com/warp-tech/russh) e [aws-lc-rs](https://github.com/aws/aws-lc-rs): SSH e crittografia
 - [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui): framework grafico GPU di Zed
 - [alacritty_terminal](https://github.com/alacritty/alacritty): emulazione terminale (VT100–VT500)
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty): shell locali con ConPTY su Windows

@@ -1367,7 +1367,7 @@
     "internal_ownership_title": "Quyền sở hữu cấp nút",
     "internal_ownership_description": "Đóng một terminal không còn ngầm hủy những tác vụ SFTP, chuyển tiếp, chỉnh sửa hoặc Công cụ máy chủ không liên quan.",
     "internal_security_title": "SSH thuần Rust và bí mật an toàn hơn",
-    "internal_security_description": "russh cùng ring, khóa máy chủ nghiêm ngặt, lưu trữ bằng keychain của hệ điều hành và ranh giới bí mật rõ ràng thay thế các lớp truyền tải cũ.",
+    "internal_security_description": "russh cùng aws-lc-rs, khóa máy chủ nghiêm ngặt, lưu trữ bằng keychain của hệ điều hành và ranh giới bí mật rõ ràng thay thế các lớp truyền tải cũ.",
     "internal_plugins_title": "Kiến trúc plugin native",
     "internal_plugins_description": "Manifest native, Wasm và môi trường chạy theo tiến trình thay thế luồng thực thi plugin cũ dựa trên WebView.",
     "internal_sync_title": "Tích hợp đồng bộ đám mây",

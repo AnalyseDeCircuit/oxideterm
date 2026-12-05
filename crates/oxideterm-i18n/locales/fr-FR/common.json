@@ -1175,7 +1175,7 @@
     "internal_ownership_title": "Propriété au niveau du nœud",
     "internal_ownership_description": "Fermer un terminal ne détruit plus implicitement les tâches SFTP, de redirection, d'édition ou Host Tools qui n'en dépendent pas.",
     "internal_security_title": "SSH entièrement en Rust et secrets mieux protégés",
-    "internal_security_description": "russh avec ring, des clés d'hôte strictes, le stockage dans le trousseau du système et des limites explicites pour les secrets remplacent les anciennes couches de transport.",
+    "internal_security_description": "russh avec aws-lc-rs, des clés d'hôte strictes, le stockage dans le trousseau du système et des limites explicites pour les secrets remplacent les anciennes couches de transport.",
     "internal_plugins_title": "Architecture native des plugins",
     "internal_plugins_description": "Les manifestes natifs ainsi que les environnements Wasm et de processus remplacent l’ancienne chaîne d’exécution des plugins fondée sur WebView.",
     "internal_sync_title": "Synchronisation cloud intégrée",

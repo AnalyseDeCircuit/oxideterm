@@ -1175,7 +1175,7 @@
     "internal_ownership_title": "節點層級擁有權",
     "internal_ownership_description": "關閉單一終端時，不再連帶終止無關的 SFTP、轉發、編輯或 Host Tools 工作。",
     "internal_security_title": "Pure Rust SSH 與更安全的機密資料處理",
-    "internal_security_description": "russh 搭配 ring、嚴格的主機金鑰驗證、作業系統鑰匙圈儲存，以及明確的機密資料邊界，取代舊有傳輸層。",
+    "internal_security_description": "russh 搭配 aws-lc-rs、嚴格的主機金鑰驗證、作業系統鑰匙圈儲存，以及明確的機密資料邊界，取代舊有傳輸層。",
     "internal_plugins_title": "原生外掛程式架構",
     "internal_plugins_description": "原生資訊清單、Wasm 與程序執行環境，取代舊有的 WebView 外掛程式執行路徑。",
     "internal_sync_title": "內建雲端同步",

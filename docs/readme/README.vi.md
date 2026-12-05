@@ -40,7 +40,7 @@ OxideTerm là ứng dụng SSH cho macOS, Windows và Linux. Mỗi máy chủ c�
 - **Chịu được gián đoạn ngắn.** Khi kết nối ngừng phản hồi, OxideTerm tiếp tục kiểm tra trong 30 giây trước khi thay thế, giúp vim, htop và các chương trình toàn màn hình tiếp tục từ trạng thái cũ.
 - **Ít tốn bộ nhớ.** Giao diện được vẽ trên GPU bằng [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), framework của Zed. Khi rảnh dùng khoảng 81 MB trên macOS và 24 MB trên Windows.
 - **AI do bạn chọn.** OxideSens dùng nhà cung cấp và khóa API bạn chọn, không cần mua tín dụng OxideTerm.
-- **SSH thuần Rust.** Dựa trên russh và ring, không cần OpenSSL hay libssh2.
+- **SSH thuần Rust.** Dựa trên russh và aws-lc-rs, không cần OpenSSL hay libssh2.
 
 <details>
 <summary><b>So sánh bộ nhớ với OxideTerm 1.x</b></summary>
@@ -466,7 +466,7 @@ Cảm ơn tất cả những người giúp OxideTerm ngày càng tốt hơn.
 
 OxideTerm sử dụng các dự án mã nguồn mở sau:
 
-- [russh](https://github.com/warp-tech/russh) và [ring](https://github.com/briansmith/ring): SSH và mật mã
+- [russh](https://github.com/warp-tech/russh) và [aws-lc-rs](https://github.com/aws/aws-lc-rs): SSH và mật mã
 - [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui): framework giao diện GPU của Zed
 - [alacritty_terminal](https://github.com/alacritty/alacritty): mô phỏng terminal (VT100–VT500)
 - [portable-pty](https://github.com/wez/wezterm/tree/main/pty): shell cục bộ, dùng ConPTY trên Windows

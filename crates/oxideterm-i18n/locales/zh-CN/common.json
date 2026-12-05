@@ -1175,7 +1175,7 @@
     "internal_ownership_title": "节点级所有权",
     "internal_ownership_description": "关闭一个终端不再隐式销毁无关的 SFTP、端口转发、编辑或主机工具任务。",
     "internal_security_title": "纯 Rust SSH 与更安全的凭据",
-    "internal_security_description": "russh 与 ring、严格主机密钥、系统钥匙串和明确的敏感信息边界取代旧链路。",
+    "internal_security_description": "russh 与 aws-lc-rs、严格主机密钥、系统钥匙串和明确的敏感信息边界取代旧链路。",
     "internal_plugins_title": "原生插件架构",
     "internal_plugins_description": "原生清单、Wasm 与进程运行时取代基于 WebView 的旧插件执行链路。",
     "internal_sync_title": "内置云同步",
