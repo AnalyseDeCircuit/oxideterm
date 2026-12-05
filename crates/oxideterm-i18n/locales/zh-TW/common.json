@@ -1559,6 +1559,20 @@
     "unlock_submit": "解鎖並繼續",
     "unlock_pending": "正在解鎖可攜資料..."
   },
+  "vault_bootstrap": {
+    "title": "本機憑證庫",
+    "setup_description": "無法使用系統鑰匙圈。請設定至少 6 個字元的主密碼，以保護已儲存的憑證。",
+    "unlock_description": "輸入主密碼以解鎖已儲存的憑證。",
+    "retry_description": "本機憑證庫受到系統鑰匙圈保護。請解鎖鑰匙圈或恢復存取權限，再試一次。",
+    "password_label": "主密碼",
+    "confirm_password_label": "確認主密碼",
+    "setup_pending": "正在建立憑證庫...",
+    "unlock_pending": "正在解鎖憑證庫...",
+    "retry_submit": "重試系統鑰匙圈",
+    "retry_pending": "正在重試系統鑰匙圈...",
+    "retry_failed": "仍無法使用系統鑰匙圈。",
+    "restart_required": "請重新啟動 OxideTerm 以開啟工作區。"
+  },
   "local_session": {
     "directory": "啟動目錄",
     "inherit_directory": "留空使用設定中的預設目錄",

@@ -1559,6 +1559,20 @@
     "unlock_submit": "Sblocca e continua",
     "unlock_pending": "Sblocco dei dati portatili..."
   },
+  "vault_bootstrap": {
+    "title": "Cassaforte locale delle credenziali",
+    "setup_description": "Il portachiavi di sistema non è disponibile. Crea una password principale di almeno 6 caratteri per proteggere le tue credenziali.",
+    "unlock_description": "Inserisci la password principale per sbloccare le credenziali salvate.",
+    "retry_description": "Il portachiavi di sistema protegge la cassaforte locale. Sblocca il portachiavi o ripristina l’accesso, quindi riprova.",
+    "password_label": "Password principale",
+    "confirm_password_label": "Conferma password principale",
+    "setup_pending": "Creazione della cassaforte...",
+    "unlock_pending": "Sblocco della cassaforte...",
+    "retry_submit": "Riprova con il portachiavi di sistema",
+    "retry_pending": "Nuovo tentativo di accesso al portachiavi...",
+    "retry_failed": "Il portachiavi di sistema non è ancora disponibile.",
+    "restart_required": "Riavvia OxideTerm per aprire l’area di lavoro."
+  },
   "local_session": {
     "directory": "Directory iniziale",
     "inherit_directory": "Usa la directory predefinita delle impostazioni",

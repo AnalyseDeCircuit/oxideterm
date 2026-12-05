@@ -163,6 +163,20 @@
       "graphics": "Graphics",
       "network": "Network & Access"
     },
+    "vault": {
+      "title": "Credential Vault",
+      "os_keychain": "OS Keychain",
+      "master_password": "Master Password",
+      "password_with_os": "Master Password + OS Auto-Unlock",
+      "set_password": "Set Master Password",
+      "change_password": "Change Master Password",
+      "remove_password": "Remove Master Password",
+      "auto_unlock": "Auto-unlock with OS Keychain",
+      "stop_legacy_lookup": "Migrate & Stop Legacy OS Lookup",
+      "current_required": "Enter your current master password.",
+      "keychain_unavailable": "The OS keychain is unavailable. Check that it is unlocked and try again.",
+      "update_failed": "Could not update the credential vault."
+    },
     "general": {
       "portable_status_unlocked": "Unlocked",
       "portable_status_locked": "Locked",

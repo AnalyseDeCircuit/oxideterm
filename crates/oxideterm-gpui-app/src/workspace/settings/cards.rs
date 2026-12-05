@@ -300,7 +300,10 @@ impl WorkspaceApp {
             }
             SettingsInput::PortableCurrentPassword
             | SettingsInput::PortableNewPassword
-            | SettingsInput::PortableConfirmPassword => {}
+            | SettingsInput::PortableConfirmPassword
+            | SettingsInput::VaultCurrentPassword
+            | SettingsInput::VaultNewPassword
+            | SettingsInput::VaultConfirmPassword => {}
             SettingsInput::AppLockCurrentPassword
             | SettingsInput::AppLockNewPassword
             | SettingsInput::AppLockConfirmPassword => {}

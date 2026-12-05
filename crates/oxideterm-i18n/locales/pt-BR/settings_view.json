@@ -163,6 +163,20 @@
       "graphics": "Gráficos",
       "network": "Rede e acesso"
     },
+    "vault": {
+      "title": "Cofre de credenciais",
+      "os_keychain": "Chaveiro do sistema",
+      "master_password": "Senha mestra",
+      "password_with_os": "Senha mestra + desbloqueio automático pelo sistema",
+      "set_password": "Definir senha mestra",
+      "change_password": "Alterar senha mestra",
+      "remove_password": "Remover senha mestra",
+      "auto_unlock": "Desbloquear automaticamente com o chaveiro do sistema",
+      "stop_legacy_lookup": "Migrar e parar de consultar o chaveiro antigo",
+      "current_required": "Digite a senha mestra atual.",
+      "keychain_unavailable": "O chaveiro do sistema não está disponível. Verifique se está desbloqueado e tente novamente.",
+      "update_failed": "Não foi possível atualizar o cofre de credenciais."
+    },
     "general": {
       "portable_status_unlocked": "Desbloqueado",
       "portable_status_locked": "Bloqueado",

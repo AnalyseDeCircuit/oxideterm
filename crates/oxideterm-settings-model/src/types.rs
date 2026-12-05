@@ -334,6 +334,9 @@ pub enum SettingsInput {
     PortableCurrentPassword,
     PortableNewPassword,
     PortableConfirmPassword,
+    VaultCurrentPassword,
+    VaultNewPassword,
+    VaultConfirmPassword,
     AppLockCurrentPassword,
     AppLockNewPassword,
     AppLockConfirmPassword,
@@ -789,6 +792,9 @@ impl SettingsInput {
             Self::PortableCurrentPassword => 28_000,
             Self::PortableNewPassword => 28_001,
             Self::PortableConfirmPassword => 28_002,
+            Self::VaultCurrentPassword => 28_200,
+            Self::VaultNewPassword => 28_201,
+            Self::VaultConfirmPassword => 28_202,
             Self::AppLockCurrentPassword => 28_100,
             Self::AppLockNewPassword => 28_101,
             Self::AppLockConfirmPassword => 28_102,
@@ -814,6 +820,13 @@ impl SettingsInput {
         }
     }
 
+    pub fn is_vault_password(self) -> bool {
+        matches!(
+            self,
+            Self::VaultCurrentPassword | Self::VaultNewPassword | Self::VaultConfirmPassword
+        )
+    }
+
     pub fn is_secret(self) -> bool {
         matches!(
             self,
@@ -831,6 +844,9 @@ impl SettingsInput {
                 | Self::PortableCurrentPassword
                 | Self::PortableNewPassword
                 | Self::PortableConfirmPassword
+                | Self::VaultCurrentPassword
+                | Self::VaultNewPassword
+                | Self::VaultConfirmPassword
                 | Self::AppLockCurrentPassword
                 | Self::AppLockNewPassword
                 | Self::AppLockConfirmPassword

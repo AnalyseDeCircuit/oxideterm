@@ -163,6 +163,20 @@
       "graphics": "圖形",
       "network": "網路與外部存取"
     },
+    "vault": {
+      "title": "憑證保險庫",
+      "os_keychain": "系統鑰匙圈",
+      "master_password": "主密碼",
+      "password_with_os": "主密碼 + 系統自動解鎖",
+      "set_password": "設定主密碼",
+      "change_password": "變更主密碼",
+      "remove_password": "移除主密碼",
+      "auto_unlock": "使用系統鑰匙圈自動解鎖",
+      "stop_legacy_lookup": "移轉憑證並停止查詢舊鑰匙圈",
+      "current_required": "請輸入目前的主密碼。",
+      "keychain_unavailable": "無法使用系統鑰匙圈。請確認鑰匙圈已解鎖後再試一次。",
+      "update_failed": "無法更新憑證保險庫。"
+    },
     "general": {
       "portable_status_unlocked": "已解鎖",
       "portable_status_locked": "已鎖定",

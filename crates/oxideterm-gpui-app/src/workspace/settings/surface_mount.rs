@@ -12,6 +12,82 @@ use oxideterm_gpui_settings_view::{
 };
 
 impl WorkspaceApp {
+    fn legacy_vault_targets(
+        &self,
+        cx: &App,
+    ) -> Result<
+        Vec<oxideterm_secret_store::LegacyVaultTarget>,
+        oxideterm_secret_store::vault::VaultError,
+    > {
+        use oxideterm_secret_store::vault::VaultError;
+        let settings = self.settings_store.settings();
+        let global_proxy_id =
+            settings
+                .network
+                .upstream_proxy
+                .as_ref()
+                .and_then(|p| match &p.auth {
+                    oxideterm_settings::SettingsUpstreamProxyAuth::Password {
+                        keychain_id, ..
+                    } => keychain_id.as_deref(),
+                    _ => None,
+                });
+        let mut targets = self.connection_store.legacy_vault_targets(global_proxy_id);
+        let ai = self.ai.state.read(cx).key_store();
+        targets.extend(
+            oxideterm_ai::provider_views(&settings.ai.providers)
+                .iter()
+                .map(|p| ai.legacy_vault_target(&p.id)),
+        );
+        for source in &settings.discovery_sources {
+            for binding in source.deletion_bindings() {
+                let plugin = source
+                    .plugin_id
+                    .as_deref()
+                    .ok_or(VaultError::InvalidOperation("missing discovery provider"))?;
+                let id = crate::workspace::discovery::discovery_secret_account(plugin, &binding)
+                    .map_err(|_| {
+                        VaultError::InvalidOperation("invalid discovery credential reference")
+                    })?;
+                targets.push(ai.legacy_vault_target(&id));
+            }
+        }
+        targets.push(oxideterm_app_lock::AppLockStore::new().legacy_vault_target());
+        let cloud = self.cloud_sync.read(cx).controller.store.state();
+        targets.extend(
+            oxideterm_cloud_sync::secrets::CloudSyncKeychainSecretProvider::new(
+                cloud.secret_hints.clone(),
+            )
+            .legacy_vault_targets(cloud.settings.sync_password_ref.as_deref()),
+        );
+        Ok(targets)
+    }
+
+    pub(in crate::workspace) fn handle_vault_settings_request(
+        &mut self,
+        request: oxideterm_gpui_settings_view::entity::VaultSettingsRequest,
+        cx: &mut Context<Self>,
+    ) {
+        self.ime_marked_text = None;
+        self.clear_ime_selection();
+        self.clear_standard_confirm_focus();
+        let delay = oxideterm_gpui_ui::motion::duration(
+            &self.tokens,
+            oxideterm_gpui_ui::motion::MotionDuration::Overlay,
+        );
+        let runtime = self.forwarding_runtime.clone();
+        self.settings_workspace.update(cx, |settings, cx| {
+            settings.handle_vault_request(
+                request,
+                runtime,
+                delay,
+                |cx| self.legacy_vault_targets(cx),
+                &self.i18n,
+                cx,
+            )
+        });
+    }
+
     pub(in crate::workspace) fn settings_surface_bindings(
         cx: &Context<Self>,
     ) -> SettingsSurfaceBindings {
@@ -241,6 +317,7 @@ impl SettingsSurfaceHost for WorkspaceApp {
             SettingsPageAction::Portable(request) => {
                 self.handle_portable_settings_action(request, cx)
             }
+            SettingsPageAction::Vault(request) => self.handle_vault_settings_request(request, cx),
             SettingsPageAction::RemoteShell(request) => {
                 self.handle_remote_shell_request(request, cx)
             }

@@ -163,6 +163,20 @@
       "graphics": "그래픽",
       "network": "네트워크 및 외부 접근"
     },
+    "vault": {
+      "title": "자격 증명 보관함",
+      "os_keychain": "시스템 키체인",
+      "master_password": "마스터 암호",
+      "password_with_os": "마스터 암호 + 시스템 자동 잠금 해제",
+      "set_password": "마스터 암호 설정",
+      "change_password": "마스터 암호 변경",
+      "remove_password": "마스터 암호 제거",
+      "auto_unlock": "시스템 키체인으로 자동 잠금 해제",
+      "stop_legacy_lookup": "자격 증명을 옮기고 기존 키체인 조회 중지",
+      "current_required": "현재 마스터 암호를 입력하세요.",
+      "keychain_unavailable": "시스템 키체인을 사용할 수 없습니다. 잠금이 해제되어 있는지 확인하고 다시 시도하세요.",
+      "update_failed": "자격 증명 보관함을 업데이트할 수 없습니다."
+    },
     "general": {
       "portable_status_unlocked": "잠금 해제됨",
       "portable_status_locked": "잠김",

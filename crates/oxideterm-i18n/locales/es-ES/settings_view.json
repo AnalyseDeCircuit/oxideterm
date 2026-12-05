@@ -163,6 +163,20 @@
       "graphics": "Gráficos",
       "network": "Red y acceso"
     },
+    "vault": {
+      "title": "Bóveda de credenciales",
+      "os_keychain": "Llavero del sistema",
+      "master_password": "Contraseña maestra",
+      "password_with_os": "Contraseña maestra + desbloqueo automático del sistema",
+      "set_password": "Establecer contraseña maestra",
+      "change_password": "Cambiar contraseña maestra",
+      "remove_password": "Quitar contraseña maestra",
+      "auto_unlock": "Desbloquear automáticamente con el llavero del sistema",
+      "stop_legacy_lookup": "Migrar y dejar de consultar el llavero anterior",
+      "current_required": "Introduce tu contraseña maestra actual.",
+      "keychain_unavailable": "El llavero del sistema no está disponible. Comprueba que esté desbloqueado y vuelve a intentarlo.",
+      "update_failed": "No se ha podido actualizar la bóveda de credenciales."
+    },
     "general": {
       "portable_status_unlocked": "Desbloqueado",
       "portable_status_locked": "Bloqueado",

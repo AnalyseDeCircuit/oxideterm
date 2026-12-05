@@ -1559,6 +1559,20 @@
     "unlock_submit": "Desbloquear e continuar",
     "unlock_pending": "Desbloqueando os dados portáteis..."
   },
+  "vault_bootstrap": {
+    "title": "Cofre local de credenciais",
+    "setup_description": "O chaveiro do sistema está indisponível. Crie uma senha mestra de pelo menos 6 caracteres para proteger suas credenciais.",
+    "unlock_description": "Digite sua senha mestra para desbloquear as credenciais salvas.",
+    "retry_description": "O chaveiro do sistema protege seu cofre local. Desbloqueie o chaveiro ou restaure o acesso e tente novamente.",
+    "password_label": "Senha mestra",
+    "confirm_password_label": "Confirmar senha mestra",
+    "setup_pending": "Criando o cofre...",
+    "unlock_pending": "Desbloqueando o cofre...",
+    "retry_submit": "Tentar novamente com o chaveiro do sistema",
+    "retry_pending": "Tentando acessar o chaveiro...",
+    "retry_failed": "O chaveiro do sistema continua indisponível.",
+    "restart_required": "Reinicie o OxideTerm para abrir o espaço de trabalho."
+  },
   "local_session": {
     "directory": "Diretório inicial",
     "inherit_directory": "Usar o diretório padrão das configurações",

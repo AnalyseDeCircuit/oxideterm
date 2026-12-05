@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow};
 use oxideterm_portable_runtime::keystore::{self as portable_keystore, PortableKeystoreError};
-use oxideterm_secret_store::NativeSecretStore;
+use oxideterm_secret_store::{LegacyReadMode, LegacyVaultTarget, NativeSecretStore};
 use parking_lot::RwLock;
 use zeroize::Zeroizing;
 
@@ -18,8 +18,13 @@ const AI_KEYCHAIN_AUTHENTICATION_REASON: &str = "OxideTerm needs to access your 
 #[derive(Clone)]
 pub struct AiProviderKeyStore {
     service: String,
-    cache: Arc<RwLock<HashMap<String, Zeroizing<String>>>>,
+    cache: Arc<RwLock<HashMap<String, CachedProviderKey>>>,
     in_flight_reads: Arc<Mutex<HashMap<String, Arc<ProviderKeyReadSlot>>>>,
+}
+
+enum CachedProviderKey {
+    Vault,
+    External(Zeroizing<String>),
 }
 
 impl Default for AiProviderKeyStore {
@@ -48,26 +53,22 @@ impl AiProviderKeyStore {
         // receives the secret, and the session cache mirrors Tauri's post-save
         // cache so the next chat send does not immediately re-authenticate.
         self.store_provider_key_to_os(provider_id, api_key.as_str())?;
-        // Move the existing zeroizing allocation into the cache after the OS
-        // write instead of creating a second in-memory secret copy.
-        self.cache.write().insert(provider_id.to_string(), api_key);
+        self.remember_key(provider_id, || api_key);
         self.record_sync_account(provider_id, false)?;
         Ok(())
     }
 
     pub fn get_provider_key(&self, provider_id: &str) -> Result<Option<Zeroizing<String>>> {
         Self::validate_sync_account(provider_id)?;
-        if let Some(cached) = self.cache.read().get(provider_id) {
-            return Ok(Some(Zeroizing::new(cached.to_string())));
+        if let Some(cached) = self.cached_key(provider_id) {
+            return cached;
         }
 
         match self.begin_provider_key_read(provider_id) {
             ProviderKeyReadTicket::Owner { provider_id, slot } => {
                 let result = self.load_provider_key_from_os(&provider_id);
                 if let Ok(Some(secret)) = result.as_ref() {
-                    self.cache
-                        .write()
-                        .insert(provider_id.clone(), Zeroizing::new(secret.to_string()));
+                    self.remember_key(&provider_id, || secret.clone());
                 }
                 let shared_result = share_provider_key_read_result(&result);
                 slot.finish(shared_result);
@@ -90,14 +91,13 @@ impl AiProviderKeyStore {
         }
         let mut secrets = Vec::new();
         let mut missing = Vec::new();
-        {
-            let cache = self.cache.read();
-            for provider_id in provider_ids {
-                if let Some(cached) = cache.get(provider_id) {
-                    secrets.push((provider_id.clone(), Zeroizing::new(cached.to_string())));
-                } else {
-                    missing.push(provider_id.clone());
+        for provider_id in provider_ids {
+            if let Some(cached) = self.cached_key(provider_id) {
+                if let Some(value) = cached? {
+                    secrets.push((provider_id.clone(), value));
                 }
+            } else {
+                missing.push(provider_id.clone());
             }
         }
 
@@ -116,13 +116,16 @@ impl AiProviderKeyStore {
 
         #[cfg(target_os = "macos")]
         {
-            oxideterm_secret_store::authenticate_device_owner(AI_KEYCHAIN_AUTHENTICATION_REASON)
+            // OS auto-unlock still needs an explicit prompt; password-only unlock does not.
+            if !oxideterm_secret_store::vault::is_password_only_unlocked() {
+                oxideterm_secret_store::authenticate_device_owner(
+                    AI_KEYCHAIN_AUTHENTICATION_REASON,
+                )
                 .context("failed to authenticate AI provider key export")?;
+            }
             for provider_id in missing {
                 if let Some(secret) = self.load_provider_key_from_native(&provider_id)? {
-                    self.cache
-                        .write()
-                        .insert(provider_id.clone(), Zeroizing::new(secret.to_string()));
+                    self.remember_key(&provider_id, || secret.clone());
                     secrets.push((provider_id, secret));
                 }
             }
@@ -165,7 +168,9 @@ impl AiProviderKeyStore {
     }
 
     pub fn has_provider_key(&self, provider_id: &str) -> bool {
-        if self.cache.read().contains_key(provider_id) {
+        if !oxideterm_secret_store::vault::is_initialized()
+            && self.cache.read().contains_key(provider_id)
+        {
             return true;
         }
         match portable_keychain_enabled() {
@@ -205,10 +210,12 @@ impl AiProviderKeyStore {
         }
 
         #[cfg(target_os = "macos")]
-        oxideterm_secret_store::authenticate_device_owner(AI_KEYCHAIN_AUTHENTICATION_REASON)
-            .with_context(|| {
-                format!("failed to authenticate AI provider key access for {provider_id}")
-            })?;
+        if !oxideterm_secret_store::vault::is_password_only_unlocked() {
+            oxideterm_secret_store::authenticate_device_owner(AI_KEYCHAIN_AUTHENTICATION_REASON)
+                .with_context(|| {
+                    format!("failed to authenticate AI provider key access for {provider_id}")
+                })?;
+        }
 
         self.load_provider_key_from_native(provider_id)
     }
@@ -258,13 +265,28 @@ impl AiProviderKeyStore {
         format!("{}@{}", whoami::username(), provider_id)
     }
 
+    pub fn legacy_vault_target(&self, id: &str) -> LegacyVaultTarget {
+        LegacyVaultTarget::new(&self.service, self.account(id), LegacyReadMode::Text)
+    }
+
+    /// The strict inventory read migrates the inventory itself before expanding its live entries.
+    pub fn legacy_inventory_targets(&self) -> Result<Vec<LegacyVaultTarget>> {
+        Ok(self
+            .sync_accounts()?
+            .into_iter()
+            .filter(|(_, removed)| !removed)
+            .map(|(id, _)| self.legacy_vault_target(&id))
+            .collect())
+    }
+
     /// Account names and explicit removals are tracked separately from values.
     /// Plugins have arbitrary key names, so their owners need this inventory for export.
     pub fn sync_accounts(&self) -> Result<std::collections::BTreeMap<String, bool>> {
         let raw = if portable_keychain_enabled()? {
             self.load_provider_key_from_portable(SYNC_INVENTORY_ACCOUNT)?
         } else {
-            self.load_provider_key_from_native(SYNC_INVENTORY_ACCOUNT)?
+            NativeSecretStore::new(&self.service)
+                .get_strict(&self.account(SYNC_INVENTORY_ACCOUNT))?
         };
         raw.map(|raw| {
             serde_json::from_str(raw.as_str())
@@ -276,6 +298,31 @@ impl AiProviderKeyStore {
 
     pub fn clear_cache(&self) {
         self.cache.write().clear();
+    }
+
+    fn remember_key(&self, id: &str, value: impl FnOnce() -> Zeroizing<String>) {
+        // Cache authorization, not another copy that can outlive a vault deletion or lock.
+        let key = if oxideterm_secret_store::vault::is_initialized() {
+            CachedProviderKey::Vault
+        } else {
+            CachedProviderKey::External(value())
+        };
+        self.cache.write().insert(id.to_owned(), key);
+    }
+
+    fn cached_key(&self, id: &str) -> Option<Result<Option<Zeroizing<String>>>> {
+        let cache = self.cache.read();
+        match cache.get(id)? {
+            CachedProviderKey::External(value)
+                if !oxideterm_secret_store::vault::is_initialized() =>
+            {
+                Some(Ok(Some(value.clone())))
+            }
+            _ => Some(
+                oxideterm_secret_store::vault::get_secret(&self.service, &self.account(id))
+                    .map_err(Into::into),
+            ),
+        }
     }
 
     pub fn register_sync_account(&self, provider_id: &str) -> Result<()> {

@@ -80,6 +80,15 @@ fn main() {
         eprintln!("failed to create the pre-2.0 migration snapshot: {error:#}");
         std::process::exit(1);
     }
+    if !oxideterm_portable_runtime::is_portable_mode().unwrap_or_else(|error| {
+        eprintln!("failed to determine OxideTerm portable mode: {error}");
+        std::process::exit(1);
+    }) {
+        if let Err(error) = oxideterm_secret_store::vault::initialize_for_settings(&settings_path) {
+            eprintln!("failed to initialize OxideTerm credential vault: {error}");
+            std::process::exit(1);
+        }
+    }
     let handoff_launch =
         single_instance::read_connection_launch_file(native_launch_args.handoff_path)
             .unwrap_or_else(|error| {
@@ -353,6 +362,20 @@ fn open_primary_window(
             single_instance_rx,
         )?;
         return Ok(false);
+    }
+    if !portable_status.is_portable {
+        let vault_status = oxideterm_secret_store::vault::status_snapshot();
+        if portable_bootstrap::vault_startup_requires_bootstrap(vault_status.bootstrap_status) {
+            portable_bootstrap::open_vault_bootstrap_window(
+                cx,
+                vault_status,
+                settings,
+                native_connection_launch,
+                desktop_presence_menu,
+                single_instance_rx,
+            )?;
+            return Ok(false);
+        }
     }
 
     open_main_workspace_window(

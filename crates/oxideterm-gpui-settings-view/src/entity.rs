@@ -37,6 +37,9 @@ mod network;
 mod portable;
 mod privilege;
 mod totp;
+mod vault;
+use vault::VaultSettingsAction;
+pub use vault::{VaultPasswordDialogMode, VaultSettingsRequest};
 
 pub use connections::{ManagedKeyFileImportRequest, ManagedKeyPasteImportRequest};
 pub use known_hosts::KnownHostsState;
@@ -368,6 +371,16 @@ pub struct SettingsWorkspaceEntity {
     portable_refresh_pending: bool,
     portable_refresh_task: Option<Task<()>>,
     pub portable_dialog: Option<PortableSettingsDialog>,
+    pub(crate) vault_status: Option<oxideterm_secret_store::vault::VaultStatusSnapshot>,
+    pub(crate) vault_dialog: Option<VaultPasswordDialogMode>,
+    pub(crate) vault_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence,
+    vault_dialog_exit_task: Option<Task<()>>,
+    vault_current_password: Zeroizing<String>,
+    vault_new_password: Zeroizing<String>,
+    vault_confirm_password: Zeroizing<String>,
+    pub(crate) vault_action_pending: Option<VaultSettingsAction>,
+    pub(crate) vault_action_error: Option<String>,
+    vault_action_task: Option<Task<()>>,
     pub portable_action_pending: Option<PortableSettingsAction>,
     pub portable_action_error: Option<String>,
     pub portable_current_password: Zeroizing<String>,
@@ -570,6 +583,19 @@ impl SettingsWorkspaceEntity {
             portable_refresh_pending: false,
             portable_refresh_task: None,
             portable_dialog: None,
+            vault_status: {
+                let status = oxideterm_secret_store::vault::status_snapshot();
+                status.initialized.then_some(status)
+            },
+            vault_dialog: None,
+            vault_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
+            vault_dialog_exit_task: None,
+            vault_current_password: Default::default(),
+            vault_new_password: Default::default(),
+            vault_confirm_password: Default::default(),
+            vault_action_pending: None,
+            vault_action_error: None,
+            vault_action_task: None,
             portable_action_pending: None,
             portable_action_error: None,
             portable_current_password: Zeroizing::new(String::new()),
@@ -696,6 +722,7 @@ impl SettingsWorkspaceEntity {
         if !self.route.set_active_tab(tab) {
             return false;
         }
+        self.dismiss_vault_password_dialog(cx);
         self.totp_draft = None;
         self.totp_error = None;
         if tab != SettingsTab::Discovery {
@@ -2112,6 +2139,9 @@ impl SettingsWorkspaceEntity {
             SettingsInput::KeybindingSearch => Some(&self.shortcuts.keybinding_search_query),
             SettingsInput::SkillSearch => Some(&self.skill_search_query),
             SettingsInput::PortableCurrentPassword => Some(&self.portable_current_password),
+            SettingsInput::VaultCurrentPassword => Some(&self.vault_current_password),
+            SettingsInput::VaultNewPassword => Some(&self.vault_new_password),
+            SettingsInput::VaultConfirmPassword => Some(&self.vault_confirm_password),
             SettingsInput::PortableNewPassword => Some(&self.portable_new_password),
             SettingsInput::PortableConfirmPassword => Some(&self.portable_confirm_password),
             SettingsInput::DiscoverySecret(index) => self
@@ -2213,6 +2243,7 @@ impl SettingsWorkspaceEntity {
             SettingsInput::PortableCurrentPassword
             | SettingsInput::PortableNewPassword
             | SettingsInput::PortableConfirmPassword => portable_open,
+            _ if input.is_vault_password() => self.can_edit_vault_input(input),
             SettingsInput::ManagedKeyFilePath
             | SettingsInput::ManagedKeyFileName
             | SettingsInput::ManagedKeyFilePassphrase => matches!(
@@ -2335,7 +2366,11 @@ impl SettingsWorkspaceEntity {
         let Some(value) = self.settings_entity_input_mut(input) else {
             return false;
         };
-        oxideterm_editor_core::utf16::replace_utf16(value, replacement_range, text);
+        if input.is_secret() {
+            oxideterm_editor_core::utf16::replace_secret_utf16(value, replacement_range, text);
+        } else {
+            oxideterm_editor_core::utf16::replace_utf16(value, replacement_range, text);
+        }
         if matches!(
             input,
             SettingsInput::CustomThemeTerminalColor(_) | SettingsInput::CustomThemeUiColor(_)
@@ -2396,6 +2431,7 @@ impl SettingsWorkspaceEntity {
             SettingsInput::PortableCurrentPassword
             | SettingsInput::PortableNewPassword
             | SettingsInput::PortableConfirmPassword => self.portable_action_error = None,
+            _ if input.is_vault_password() => self.vault_action_error = None,
             SettingsInput::ManagedKeyFilePath
             | SettingsInput::ManagedKeyFileName
             | SettingsInput::ManagedKeyFilePassphrase
@@ -2458,6 +2494,9 @@ impl SettingsWorkspaceEntity {
             SettingsInput::KeybindingSearch => Some(&mut self.shortcuts.keybinding_search_query),
             SettingsInput::SkillSearch => Some(&mut self.skill_search_query),
             SettingsInput::PortableCurrentPassword => Some(&mut self.portable_current_password),
+            SettingsInput::VaultCurrentPassword => Some(&mut self.vault_current_password),
+            SettingsInput::VaultNewPassword => Some(&mut self.vault_new_password),
+            SettingsInput::VaultConfirmPassword => Some(&mut self.vault_confirm_password),
             SettingsInput::PortableNewPassword => Some(&mut self.portable_new_password),
             SettingsInput::PortableConfirmPassword => Some(&mut self.portable_confirm_password),
             SettingsInput::DiscoverySecret(index) => self

@@ -1187,6 +1187,20 @@ impl WorkspaceApp {
             next_active_tab_id,
         } = transition;
         self.close_plugin_connection_tab(tab.id, cx);
+        if tab.kind == TabKind::Settings {
+            if self
+                .settings_workspace
+                .read(cx)
+                .settings_entity_focused_input()
+                .is_some_and(SettingsInput::is_vault_password)
+            {
+                self.ime_marked_text = None;
+                self.clear_ime_selection();
+            }
+            self.settings_workspace.update(cx, |settings, cx| {
+                settings.dismiss_vault_password_dialog(cx)
+            });
+        }
         if tab.kind == TabKind::NotificationCenter {
             self.audit.update(cx, |audit, cx| audit.hide_audit_page(cx));
         }

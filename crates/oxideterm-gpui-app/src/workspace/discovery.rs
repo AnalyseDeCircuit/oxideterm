@@ -5,7 +5,7 @@ use super::*;
 use oxideterm_discovery::{DiscoveryFailure, DiscoverySource, ProviderAvailability};
 use oxideterm_gpui_settings_view::connections_page::DiscoveryProviderChoice;
 
-fn discovery_secret_account(
+pub(super) fn discovery_secret_account(
     plugin: &str,
     binding: &oxideterm_settings::DiscoverySecretBinding,
 ) -> anyhow::Result<String> {

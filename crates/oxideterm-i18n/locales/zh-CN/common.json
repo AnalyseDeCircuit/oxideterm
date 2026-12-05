@@ -1559,6 +1559,20 @@
     "unlock_submit": "解锁并继续",
     "unlock_pending": "正在解锁便携数据..."
   },
+  "vault_bootstrap": {
+    "title": "本地凭据库",
+    "setup_description": "系统钥匙串不可用。请设置至少 6 个字符的主密码，保护已保存的凭据。",
+    "unlock_description": "输入主密码以解锁已保存的凭据。",
+    "retry_description": "本地凭据库由系统钥匙串保护。请解锁钥匙串或恢复对它的访问，然后重试。",
+    "password_label": "主密码",
+    "confirm_password_label": "确认主密码",
+    "setup_pending": "正在创建凭据库...",
+    "unlock_pending": "正在解锁凭据库...",
+    "retry_submit": "重试系统钥匙串",
+    "retry_pending": "正在重试系统钥匙串...",
+    "retry_failed": "系统钥匙串仍不可用。",
+    "restart_required": "请重新启动 OxideTerm 以打开工作区。"
+  },
   "local_session": {
     "directory": "启动目录",
     "inherit_directory": "留空使用设置中的默认目录",

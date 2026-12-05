@@ -1559,6 +1559,20 @@
     "unlock_submit": "解除して続行",
     "unlock_pending": "ポータブルデータを解除しています..."
   },
+  "vault_bootstrap": {
+    "title": "ローカル認証情報保管庫",
+    "setup_description": "システムのキーチェーンを利用できません。認証情報を保護するため、6 文字以上のマスターパスワードを設定してください。",
+    "unlock_description": "マスターパスワードを入力して、保存した認証情報のロックを解除してください。",
+    "retry_description": "この保管庫はシステムのキーチェーンで保護されています。キーチェーンのロックを解除するか、アクセスできる状態にしてから、もう一度お試しください。",
+    "password_label": "マスターパスワード",
+    "confirm_password_label": "マスターパスワードの確認",
+    "setup_pending": "保管庫を作成しています...",
+    "unlock_pending": "保管庫のロックを解除しています...",
+    "retry_submit": "システムのキーチェーンで再試行",
+    "retry_pending": "キーチェーンへのアクセスを再試行しています...",
+    "retry_failed": "システムのキーチェーンをまだ利用できません。",
+    "restart_required": "OxideTerm を再起動してワークスペースを開いてください。"
+  },
   "local_session": {
     "directory": "開始ディレクトリ",
     "inherit_directory": "空欄の場合は設定の既定ディレクトリを使用",

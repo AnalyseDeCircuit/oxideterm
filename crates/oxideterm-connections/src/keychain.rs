@@ -1,7 +1,7 @@
 use crate::SecretString;
 use anyhow::{Context, Result};
 use oxideterm_portable_runtime::keystore::{self as portable_keystore, PortableKeystoreError};
-use oxideterm_secret_store::NativeSecretStore;
+use oxideterm_secret_store::{LegacyReadMode, LegacyVaultTarget, NativeSecretStore};
 #[cfg(test)]
 use std::{
     collections::HashMap,
@@ -166,7 +166,10 @@ impl ConnectionKeychain {
         }
 
         #[cfg(target_os = "macos")]
-        if let Some(reason) = self.authentication_reason.as_deref() {
+        // Password-only vaults already required explicit authentication at startup.
+        if let Some(reason) = self.authentication_reason.as_deref()
+            && !oxideterm_secret_store::vault::is_password_only_unlocked()
+        {
             oxideterm_secret_store::authenticate_device_owner(reason)
                 .context("failed to authenticate batch keychain access")?;
         }
@@ -208,7 +211,10 @@ impl ConnectionKeychain {
         }
 
         #[cfg(target_os = "macos")]
-        if authenticate_device_owner && let Some(reason) = self.authentication_reason.as_deref() {
+        if authenticate_device_owner
+            && let Some(reason) = self.authentication_reason.as_deref()
+            && !oxideterm_secret_store::vault::is_password_only_unlocked()
+        {
             oxideterm_secret_store::authenticate_device_owner(reason)
                 .with_context(|| format!("failed to authenticate keychain access for {id}"))?;
         }
@@ -268,6 +274,10 @@ impl ConnectionKeychain {
 
     fn native_account(&self, id: &str) -> String {
         format!("{}@{}", whoami::username(), id)
+    }
+
+    pub(crate) fn legacy_target(&self, id: &str, mode: LegacyReadMode) -> LegacyVaultTarget {
+        LegacyVaultTarget::new(&self.service, self.native_account(id), mode)
     }
 }
 

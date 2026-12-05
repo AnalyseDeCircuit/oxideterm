@@ -295,6 +295,13 @@ impl WorkspaceApp {
                     cx.entity().downgrade(),
                 ),
                 finish_portable,
+                vault_dispatch: Rc::new({
+                    let owner = cx.weak_entity();
+                    move |request, cx| {
+                        let _ = owner
+                            .update(cx, |app, cx| app.handle_vault_settings_request(request, cx));
+                    }
+                }),
                 theme_picker_frame,
                 apply_theme,
             },

@@ -163,6 +163,20 @@
       "graphics": "Grafica",
       "network": "Rete e accesso"
     },
+    "vault": {
+      "title": "Cassaforte delle credenziali",
+      "os_keychain": "Portachiavi di sistema",
+      "master_password": "Password principale",
+      "password_with_os": "Password principale + sblocco automatico di sistema",
+      "set_password": "Imposta password principale",
+      "change_password": "Cambia password principale",
+      "remove_password": "Rimuovi password principale",
+      "auto_unlock": "Sblocca automaticamente con il portachiavi di sistema",
+      "stop_legacy_lookup": "Migra e smetti di consultare il vecchio portachiavi",
+      "current_required": "Inserisci la password principale attuale.",
+      "keychain_unavailable": "Il portachiavi di sistema non è disponibile. Verifica che sia sbloccato e riprova.",
+      "update_failed": "Impossibile aggiornare la cassaforte delle credenziali."
+    },
     "general": {
       "portable_status_unlocked": "Sbloccato",
       "portable_status_locked": "Bloccato",

@@ -22,6 +22,17 @@ pub fn utf16_slice(value: &str, range: Range<usize>) -> String {
     value[start..end].to_string()
 }
 
+/// String reallocation does not wipe the old buffer. Retire it explicitly
+/// before an edit that might grow a password draft.
+pub fn replace_secret_utf16(value: &mut String, range: Option<Range<usize>>, replacement: &str) {
+    let needed = value.len() + replacement.len();
+    if needed > value.capacity() {
+        let old = zeroize::Zeroizing::new(std::mem::replace(value, String::with_capacity(needed)));
+        value.push_str(&old);
+    }
+    replace_utf16(value, range, replacement);
+}
+
 pub fn byte_index_for_utf16(value: &str, offset: usize) -> usize {
     // Offsets inside a surrogate pair resolve to the owning scalar boundary.
     let mut utf16_count = 0;

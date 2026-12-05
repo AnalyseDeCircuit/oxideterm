@@ -1559,6 +1559,20 @@
     "unlock_submit": "Entsperren und fortfahren",
     "unlock_pending": "Portable Daten werden entsperrt..."
   },
+  "vault_bootstrap": {
+    "title": "Lokaler Tresor für Zugangsdaten",
+    "setup_description": "Der Systemschlüsselbund ist nicht verfügbar. Lege ein Hauptpasswort mit mindestens 6 Zeichen fest, um deine Zugangsdaten zu schützen.",
+    "unlock_description": "Gib dein Hauptpasswort ein, um deine gespeicherten Zugangsdaten zu entsperren.",
+    "retry_description": "Der Systemschlüsselbund schützt deinen lokalen Tresor. Entsperre den Schlüsselbund oder stelle den Zugriff wieder her und versuche es erneut.",
+    "password_label": "Hauptpasswort",
+    "confirm_password_label": "Hauptpasswort bestätigen",
+    "setup_pending": "Tresor wird erstellt...",
+    "unlock_pending": "Tresor wird entsperrt...",
+    "retry_submit": "Schlüsselbund erneut versuchen",
+    "retry_pending": "Schlüsselbund wird erneut abgefragt...",
+    "retry_failed": "Der Systemschlüsselbund ist weiterhin nicht verfügbar.",
+    "restart_required": "Starte OxideTerm neu, um den Arbeitsbereich zu öffnen."
+  },
   "local_session": {
     "directory": "Startverzeichnis",
     "inherit_directory": "Standardverzeichnis aus den Einstellungen verwenden",

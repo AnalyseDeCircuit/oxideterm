@@ -163,6 +163,20 @@
       "graphics": "Graphiques",
       "network": "Réseau & accès"
     },
+    "vault": {
+      "title": "Coffre d’identifiants",
+      "os_keychain": "Trousseau système",
+      "master_password": "Mot de passe principal",
+      "password_with_os": "Mot de passe principal + déverrouillage automatique du système",
+      "set_password": "Définir le mot de passe principal",
+      "change_password": "Changer le mot de passe principal",
+      "remove_password": "Supprimer le mot de passe principal",
+      "auto_unlock": "Déverrouiller automatiquement avec le trousseau système",
+      "stop_legacy_lookup": "Migrer et ne plus consulter l’ancien trousseau",
+      "current_required": "Saisissez votre mot de passe principal actuel.",
+      "keychain_unavailable": "Le trousseau système est indisponible. Vérifiez qu’il est déverrouillé et réessayez.",
+      "update_failed": "Impossible de mettre à jour le coffre d’identifiants."
+    },
     "general": {
       "portable_status_unlocked": "Déverrouillé",
       "portable_status_locked": "Verrouillé",

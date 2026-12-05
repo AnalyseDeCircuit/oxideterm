@@ -16,6 +16,7 @@ pub(in crate::workspace) enum ActiveTabWindowModalKind {
     KeybindingReset,
     ManagedKey,
     PortablePassword,
+    VaultPassword,
     SessionManagerGroupManager,
     SessionManagerDelete,
     ForwardEdit,
@@ -1096,7 +1097,12 @@ impl WorkspaceApp {
             TabKind::Settings => {
                 let settings = &self.settings_views.window_chrome.read(cx).state;
                 let ai = self.knowledge_page(cx).read(cx);
-                if let Some(phase) = settings.portable_password {
+                if let Some(phase) = settings.vault_password {
+                    Some(ActiveTabWindowModalSnapshot {
+                        kind: ActiveTabWindowModalKind::VaultPassword,
+                        phase,
+                    })
+                } else if let Some(phase) = settings.portable_password {
                     Some(ActiveTabWindowModalSnapshot {
                         kind: ActiveTabWindowModalKind::PortablePassword,
                         phase,
@@ -1712,6 +1718,25 @@ impl WorkspaceApp {
             }
             ActiveTabWindowModalKind::KnowledgeLeaveConfirmation => {
                 self.handle_knowledge_leave_confirmation_key(event, window, cx)
+            }
+            ActiveTabWindowModalKind::VaultPassword => {
+                use oxideterm_gpui_settings_view::entity::VaultSettingsRequest;
+                match event.keystroke.key.as_str() {
+                    "enter" | "return" => {
+                        self.handle_vault_settings_request(VaultSettingsRequest::Submit, cx)
+                    }
+                    "escape" => {
+                        self.handle_vault_settings_request(VaultSettingsRequest::Cancel, cx)
+                    }
+                    "tab" => self.handle_vault_settings_request(
+                        VaultSettingsRequest::CycleInput {
+                            backwards: event.keystroke.modifiers.shift,
+                        },
+                        cx,
+                    ),
+                    _ => {}
+                }
+                true
             }
             ActiveTabWindowModalKind::PortablePassword => {
                 if event.keystroke.key.as_str() == "escape" {

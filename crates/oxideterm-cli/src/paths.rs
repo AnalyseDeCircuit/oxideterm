@@ -69,23 +69,23 @@ pub fn cli_paths() -> CliPaths {
 }
 
 pub fn default_settings_path() -> PathBuf {
-    PathBuf::from(cli_paths().settings)
+    settings_dir_from_context(&active_context()).join(SETTINGS_FILE_NAME)
 }
 
 pub fn default_connections_path() -> PathBuf {
-    PathBuf::from(cli_paths().connections)
+    settings_dir_from_context(&active_context()).join(CONNECTIONS_FILE_NAME)
 }
 
 pub fn default_cloud_sync_path() -> PathBuf {
-    PathBuf::from(cli_paths().cloud_sync)
+    oxideterm_cloud_sync::state::default_cloud_sync_state_path(&default_settings_path())
 }
 
 pub fn default_forwards_path() -> PathBuf {
-    PathBuf::from(cli_paths().forwards)
+    settings_dir_from_context(&active_context()).join(FORWARDS_FILE_NAME)
 }
 
 pub fn default_backups_dir() -> PathBuf {
-    PathBuf::from(cli_paths().backups_dir)
+    settings_dir_from_context(&active_context()).join(BACKUPS_DIR_NAME)
 }
 
 /// Reports when a CLI-only path context cannot be opened by the active native app.

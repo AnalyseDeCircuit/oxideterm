@@ -44,6 +44,14 @@ impl Default for AppLockStore {
 }
 
 impl AppLockStore {
+    pub fn legacy_vault_target(&self) -> oxideterm_secret_store::LegacyVaultTarget {
+        oxideterm_secret_store::LegacyVaultTarget::new(
+            &self.service,
+            self.account.clone(),
+            oxideterm_secret_store::LegacyReadMode::Standard,
+        )
+    }
+
     pub fn new() -> Self {
         Self {
             service: APP_LOCK_SERVICE.to_string(),
@@ -63,7 +71,7 @@ impl AppLockStore {
         }
 
         NativeSecretStore::new(&self.service)
-            .exists(&self.account)
+            .exists_strict(&self.account)
             .context("failed to inspect the application lock verifier")
     }
 

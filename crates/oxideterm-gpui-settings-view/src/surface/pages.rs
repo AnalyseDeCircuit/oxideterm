@@ -117,6 +117,7 @@ pub enum SettingsPageAction<'a> {
     Mcp(McpSettingsRequest),
     Help(HelpRequest),
     Portable(PortableSettingsRequest),
+    Vault(crate::entity::VaultSettingsRequest),
     RemoteShell(RemoteShellRequest),
     Appearance(AppearanceAction),
     EditBackground(Box<dyn FnOnce(&mut oxideterm_settings::BackgroundStyle)>),
@@ -256,16 +257,31 @@ impl SettingsPageFrame<'_> {
                 }),
             }
             .section(section, cx),
-            SettingsPageData::AppLock(configured, pending, error) => render_app_lock_settings(
-                controls,
-                configured,
-                pending,
-                error,
-                Rc::new(move |dialog, window, cx| {
-                    window_action(SettingsPageWindowAction::AppLock(dialog), window, cx)
-                }),
-                cx,
-            ),
+            SettingsPageData::AppLock(configured, pending, error) => {
+                let gap = controls.tokens.metrics.settings_page_gap;
+                let vault = crate::vault_page::vault_card(
+                    controls.components,
+                    state.read(cx),
+                    Rc::new(move |request, cx| action(SettingsPageAction::Vault(request), cx)),
+                );
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(gpui::px(gap))
+                    .children(vault)
+                    .child(render_app_lock_settings(
+                        controls,
+                        configured,
+                        pending,
+                        error,
+                        Rc::new(move |dialog, window, cx| {
+                            window_action(SettingsPageWindowAction::AppLock(dialog), window, cx)
+                        }),
+                        cx,
+                    ))
+                    .into_any_element()
+            }
             SettingsPageData::KnownHosts => controls.settings_known_hosts_section(
                 state,
                 move |path, cx| action(SettingsPageAction::OpenKnownHostsFile(path), cx),

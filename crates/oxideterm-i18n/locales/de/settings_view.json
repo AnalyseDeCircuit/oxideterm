@@ -163,6 +163,20 @@
       "graphics": "Grafik",
       "network": "Netzwerk & Zugriff"
     },
+    "vault": {
+      "title": "Tresor für Zugangsdaten",
+      "os_keychain": "Systemschlüsselbund",
+      "master_password": "Master-Passwort",
+      "password_with_os": "Master-Passwort + automatische Systementsperrung",
+      "set_password": "Master-Passwort festlegen",
+      "change_password": "Master-Passwort ändern",
+      "remove_password": "Master-Passwort entfernen",
+      "auto_unlock": "Mit dem Systemschlüsselbund automatisch entsperren",
+      "stop_legacy_lookup": "Migrieren und alte Schlüsselbundsuche beenden",
+      "current_required": "Geben Sie Ihr aktuelles Master-Passwort ein.",
+      "keychain_unavailable": "Der Systemschlüsselbund ist nicht verfügbar. Entsperren Sie ihn und versuchen Sie es erneut.",
+      "update_failed": "Der Tresor für Zugangsdaten konnte nicht aktualisiert werden."
+    },
     "general": {
       "portable_status_unlocked": "Entsperrt",
       "portable_status_locked": "Gesperrt",

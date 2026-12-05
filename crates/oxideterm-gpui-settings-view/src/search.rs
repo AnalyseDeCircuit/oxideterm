@@ -947,6 +947,21 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             "settings_view.general.app_lock_show_sidebar_icon",
         ],
     ));
+    #[cfg(not(target_family = "wasm"))]
+    if desktop_operations && oxideterm_secret_store::vault::is_initialized() {
+        specs.push(settings_search_entry(
+            SettingsTab::General,
+            SettingsSectionId::GeneralAppLock,
+            "settings_view.vault.title",
+            &[
+                "settings_view.vault.set_password",
+                "settings_view.vault.change_password",
+                "settings_view.vault.remove_password",
+                "settings_view.vault.auto_unlock",
+                "settings_view.vault.stop_legacy_lookup",
+            ],
+        ));
+    }
     #[cfg(not(target_os = "macos"))]
     specs.push(terminal_search_entry(
         TerminalSettingsPage::Input,

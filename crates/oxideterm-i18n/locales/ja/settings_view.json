@@ -163,6 +163,20 @@
       "graphics": "グラフィックス",
       "network": "ネットワーク・外部"
     },
+    "vault": {
+      "title": "認証情報保管庫",
+      "os_keychain": "システムキーチェーン",
+      "master_password": "マスターパスワード",
+      "password_with_os": "マスターパスワード＋OS による自動ロック解除",
+      "set_password": "マスターパスワードを設定",
+      "change_password": "マスターパスワードを変更",
+      "remove_password": "マスターパスワードを削除",
+      "auto_unlock": "システムキーチェーンで自動ロック解除",
+      "stop_legacy_lookup": "移行して旧キーチェーンの検索を停止",
+      "current_required": "現在のマスターパスワードを入力してください。",
+      "keychain_unavailable": "システムキーチェーンを利用できません。ロックを解除してから、もう一度お試しください。",
+      "update_failed": "認証情報保管庫を更新できませんでした。"
+    },
     "general": {
       "portable_status_unlocked": "ロック解除済み",
       "portable_status_locked": "ロック中",

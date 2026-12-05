@@ -1559,6 +1559,20 @@
     "unlock_submit": "Déverrouiller et continuer",
     "unlock_pending": "Déverrouillage des données portables..."
   },
+  "vault_bootstrap": {
+    "title": "Coffre local d’identifiants",
+    "setup_description": "Le trousseau du système est indisponible. Créez un mot de passe principal d’au moins 6 caractères pour protéger vos identifiants.",
+    "unlock_description": "Saisissez votre mot de passe principal pour déverrouiller vos identifiants enregistrés.",
+    "retry_description": "Le trousseau du système protège votre coffre local. Déverrouillez le trousseau ou rétablissez son accès, puis réessayez.",
+    "password_label": "Mot de passe principal",
+    "confirm_password_label": "Confirmer le mot de passe principal",
+    "setup_pending": "Création du coffre...",
+    "unlock_pending": "Déverrouillage du coffre...",
+    "retry_submit": "Réessayer avec le trousseau du système",
+    "retry_pending": "Nouvelle tentative d’accès au trousseau...",
+    "retry_failed": "Le trousseau du système est toujours indisponible.",
+    "restart_required": "Redémarrez OxideTerm pour ouvrir l’espace de travail."
+  },
   "local_session": {
     "directory": "Répertoire de démarrage",
     "inherit_directory": "Utiliser le répertoire par défaut des paramètres",

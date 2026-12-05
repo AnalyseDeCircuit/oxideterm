@@ -53,11 +53,12 @@ impl WorkspaceApp {
         match tab_kind {
             TabKind::Settings => {
                 let chrome = &self.settings_views.window_chrome.read(cx).state;
-                let (navigation, reset, managed_key, portable_password) = (
+                let (navigation, reset, managed_key, portable_password, vault_password) = (
                     chrome.navigation_editor,
                     chrome.keybinding_reset.is_some(),
                     chrome.managed_key.is_some(),
                     chrome.portable_password.is_some(),
+                    chrome.vault_password.is_some(),
                 );
                 if navigation {
                     modals.push(
@@ -89,6 +90,14 @@ impl WorkspaceApp {
                     modals.push(
                         self.settings_views
                             .portable_password_dialog
+                            .clone()
+                            .into_any_element(),
+                    );
+                }
+                if vault_password {
+                    modals.push(
+                        self.settings_views
+                            .vault_password_dialog
                             .clone()
                             .into_any_element(),
                     );

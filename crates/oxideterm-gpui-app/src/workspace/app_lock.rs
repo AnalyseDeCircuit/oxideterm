@@ -408,7 +408,13 @@ impl WorkspaceApp {
         cx.spawn(async move |weak, cx| {
             let task = runtime.spawn_blocking(move || {
                 let result = match dialog {
-                    AppLockDialog::Configure => store.set_password(new_password).map(|_| true),
+                    AppLockDialog::Configure => store.is_configured().and_then(|existing| {
+                        if existing {
+                            Ok(false)
+                        } else {
+                            store.set_password(new_password).map(|_| true)
+                        }
+                    }),
                     AppLockDialog::Change => store.change_password(current_password, new_password),
                     AppLockDialog::Remove => store.remove_password(current_password),
                 };

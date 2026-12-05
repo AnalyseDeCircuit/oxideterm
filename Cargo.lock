@@ -469,6 +469,7 @@ dependencies = [
  "blake2 0.10.6",
  "cpufeatures 0.2.17",
  "password-hash 0.5.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -7364,6 +7365,7 @@ dependencies = [
  "oxideterm-forwarding",
  "oxideterm-portable-runtime",
  "oxideterm-quick-commands",
+ "oxideterm-secret-store",
  "oxideterm-settings",
  "oxideterm-ssh",
  "oxideterm-ssh-launch",
@@ -7529,6 +7531,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.20",
  "unicode-segmentation",
+ "zeroize",
 ]
 
 [[package]]
@@ -7729,6 +7732,7 @@ dependencies = [
  "oxideterm-quick-commands",
  "oxideterm-remote-desktop",
  "oxideterm-render-policy",
+ "oxideterm-secret-store",
  "oxideterm-session-adapter",
  "oxideterm-settings",
  "oxideterm-settings-model",
@@ -8120,6 +8124,7 @@ dependencies = [
  "oxideterm-portable-runtime",
  "oxideterm-public-mcp",
  "oxideterm-render-policy",
+ "oxideterm-secret-store",
  "oxideterm-settings",
  "oxideterm-settings-model",
  "oxideterm-skills",
@@ -8731,13 +8736,24 @@ name = "oxideterm-secret-store"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "argon2 0.5.3",
  "base64 0.22.1",
  "block2 0.6.2",
+ "chacha20poly1305",
  "keyring",
  "objc2 0.6.4",
  "objc2-foundation 0.3.2",
+ "oxideterm-atomic-file",
+ "parking_lot",
+ "rand 0.8.6",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
  "tracing",
  "uuid",
+ "whoami",
  "zeroize",
 ]
 

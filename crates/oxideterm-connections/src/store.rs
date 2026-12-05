@@ -35,6 +35,7 @@ include!("store/tests.rs");
 
 mod credential_sync;
 mod saved_identity;
+mod vault_targets;
 pub use saved_identity::SavedSshIdentity;
 mod totp;
 mod write_coordination;

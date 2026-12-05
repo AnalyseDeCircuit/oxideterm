@@ -163,6 +163,20 @@
       "graphics": "图形",
       "network": "网络与外部访问"
     },
+    "vault": {
+      "title": "凭据保险库",
+      "os_keychain": "系统钥匙串",
+      "master_password": "主密码",
+      "password_with_os": "主密码 + 系统自动解锁",
+      "set_password": "设置主密码",
+      "change_password": "更改主密码",
+      "remove_password": "移除主密码",
+      "auto_unlock": "使用系统钥匙串自动解锁",
+      "stop_legacy_lookup": "迁移凭据并停止查询旧钥匙串",
+      "current_required": "请输入当前主密码。",
+      "keychain_unavailable": "系统钥匙串不可用。请确认钥匙串已解锁后重试。",
+      "update_failed": "无法更新凭据保险库。"
+    },
     "general": {
       "portable_status_unlocked": "已解锁",
       "portable_status_locked": "已锁定",

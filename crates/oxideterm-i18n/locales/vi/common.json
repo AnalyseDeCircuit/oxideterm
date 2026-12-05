@@ -1559,6 +1559,20 @@
     "unlock_submit": "Mở khóa và tiếp tục",
     "unlock_pending": "Đang mở khóa dữ liệu portable..."
   },
+  "vault_bootstrap": {
+    "title": "Kho thông tin đăng nhập cục bộ",
+    "setup_description": "Không thể truy cập chuỗi khóa hệ thống. Hãy tạo mật khẩu chính gồm ít nhất 6 ký tự để bảo vệ thông tin đăng nhập đã lưu.",
+    "unlock_description": "Nhập mật khẩu chính để mở khóa thông tin đăng nhập đã lưu.",
+    "retry_description": "Kho cục bộ được bảo vệ bằng chuỗi khóa hệ thống. Hãy mở khóa chuỗi khóa hoặc khôi phục quyền truy cập rồi thử lại.",
+    "password_label": "Mật khẩu chính",
+    "confirm_password_label": "Xác nhận mật khẩu chính",
+    "setup_pending": "Đang tạo kho...",
+    "unlock_pending": "Đang mở khóa kho...",
+    "retry_submit": "Thử lại với chuỗi khóa hệ thống",
+    "retry_pending": "Đang thử truy cập lại chuỗi khóa...",
+    "retry_failed": "Vẫn không thể truy cập chuỗi khóa hệ thống.",
+    "restart_required": "Khởi động lại OxideTerm để mở không gian làm việc."
+  },
   "local_session": {
     "directory": "Thư mục khởi động",
     "inherit_directory": "Dùng thư mục mặc định trong Cài đặt",

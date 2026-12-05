@@ -1559,6 +1559,20 @@
     "unlock_submit": "Unlock & continue",
     "unlock_pending": "Unlocking portable data..."
   },
+  "vault_bootstrap": {
+    "title": "Local credential vault",
+    "setup_description": "The system keychain is unavailable. Create a master password of at least 6 characters to protect your saved credentials.",
+    "unlock_description": "Enter your master password to unlock your saved credentials.",
+    "retry_description": "Your local vault is protected by the system keychain. Unlock the keychain or restore access to it, then retry.",
+    "password_label": "Master password",
+    "confirm_password_label": "Confirm master password",
+    "setup_pending": "Creating vault...",
+    "unlock_pending": "Unlocking vault...",
+    "retry_submit": "Retry OS Keychain",
+    "retry_pending": "Retrying keychain...",
+    "retry_failed": "The system keychain is still unavailable.",
+    "restart_required": "Restart OxideTerm to open the workspace."
+  },
   "local_session": {
     "directory": "Startup directory",
     "inherit_directory": "Use the default directory from Settings",

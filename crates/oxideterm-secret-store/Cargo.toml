@@ -8,15 +8,26 @@ license.workspace = true
 version = "0.1.0"
 [dependencies]
 anyhow.workspace = true
+argon2 = { workspace = true, features = ["zeroize"] }
+base64.workspace = true
+chacha20poly1305.workspace = true
 keyring.workspace = true
+oxideterm-atomic-file = { path = "../oxideterm-atomic-file" }
+parking_lot.workspace = true
+rand.workspace = true
+rmp-serde.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
+uuid.workspace = true
+whoami.workspace = true
 zeroize.workspace = true
 
-[target.'cfg(target_os = "windows")'.dependencies]
-uuid.workspace = true
-
 [target.'cfg(target_os = "macos")'.dependencies]
-base64.workspace = true
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.23"

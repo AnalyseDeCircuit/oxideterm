@@ -65,11 +65,22 @@ pub struct Cli {
         long,
         global = true,
         value_name = "NAME",
+        value_parser = parse_profile_name,
         help = "Use a named profile under the config directory"
     )]
     pub profile: Option<String>,
     #[command(subcommand)]
     pub command: Command,
+}
+
+fn parse_profile_name(name: &str) -> Result<String, String> {
+    if !name.trim().is_empty()
+        && std::path::Path::new(name).file_name() == Some(std::ffi::OsStr::new(name))
+    {
+        Ok(name.to_owned())
+    } else {
+        Err("profile must be a single directory name".into())
+    }
 }
 
 impl Cli {

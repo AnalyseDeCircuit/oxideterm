@@ -1559,6 +1559,20 @@
     "unlock_submit": "Desbloquear y continuar",
     "unlock_pending": "Desbloqueando los datos portátiles..."
   },
+  "vault_bootstrap": {
+    "title": "Bóveda local de credenciales",
+    "setup_description": "El llavero del sistema no está disponible. Crea una contraseña maestra de al menos 6 caracteres para proteger tus credenciales.",
+    "unlock_description": "Introduce tu contraseña maestra para desbloquear las credenciales guardadas.",
+    "retry_description": "El llavero del sistema protege tu bóveda local. Desbloquea el llavero o restablece el acceso y vuelve a intentarlo.",
+    "password_label": "Contraseña maestra",
+    "confirm_password_label": "Confirmar contraseña maestra",
+    "setup_pending": "Creando la bóveda...",
+    "unlock_pending": "Desbloqueando la bóveda...",
+    "retry_submit": "Reintentar con el llavero del sistema",
+    "retry_pending": "Reintentando el acceso al llavero...",
+    "retry_failed": "El llavero del sistema sigue sin estar disponible.",
+    "restart_required": "Reinicia OxideTerm para abrir el espacio de trabajo."
+  },
   "local_session": {
     "directory": "Directorio inicial",
     "inherit_directory": "Usar el directorio predeterminado de Configuración",

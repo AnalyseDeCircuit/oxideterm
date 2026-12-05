@@ -10,24 +10,36 @@ unsafe extern "C" {}
 
 /// Requests Touch ID with the system password fallback used by Preview 15.
 pub fn authenticate_device_owner(reason: &str) -> Result<()> {
+    authenticate(reason, false)
+}
+
+/// Migration must stop if LocalAuthentication cannot verify the device owner.
+pub fn require_device_owner(reason: &str) -> Result<()> {
+    authenticate(reason, true)
+}
+
+fn authenticate(reason: &str, required: bool) -> Result<()> {
     let (sender, receiver) = mpsc::channel::<Result<()>>();
 
     unsafe {
         let class = class!(LAContext);
         let context: *mut objc2::runtime::AnyObject = msg_send![class, alloc];
         let context: *mut objc2::runtime::AnyObject = msg_send![context, init];
-        if context.is_null() {
-            anyhow::bail!("failed to create the macOS authentication context");
-        }
+        let context = objc2::rc::Retained::from_raw(context)
+            .context("failed to create the macOS authentication context")?;
 
         let mut availability_error: *mut NSError = std::ptr::null_mut();
         let available: objc2::runtime::Bool = msg_send![
-            context,
+            &*context,
             canEvaluatePolicy: DEVICE_OWNER_AUTHENTICATION_POLICY,
             error: &mut availability_error
         ];
         if !available.as_bool() {
             // Preview 15 allowed access when device-owner authentication was unavailable.
+            anyhow::ensure!(
+                !required,
+                "macOS device-owner authentication is unavailable"
+            );
             return Ok(());
         }
 
@@ -51,14 +63,13 @@ pub fn authenticate_device_owner(reason: &str) -> Result<()> {
             });
 
         let _: () = msg_send![
-            context,
+            &*context,
             evaluatePolicy: DEVICE_OWNER_AUTHENTICATION_POLICY,
             localizedReason: &*reason,
             reply: &*reply
         ];
+        receiver
+            .recv()
+            .context("macOS authentication response channel closed")?
     }
-
-    receiver
-        .recv()
-        .context("macOS authentication response channel closed")?
 }

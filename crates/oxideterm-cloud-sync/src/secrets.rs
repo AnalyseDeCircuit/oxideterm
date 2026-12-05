@@ -75,6 +75,40 @@ pub struct CloudSyncKeychainSecretProvider {
 }
 
 impl CloudSyncKeychainSecretProvider {
+    pub fn legacy_vault_targets(
+        &self,
+        password_ref: Option<&str>,
+    ) -> Vec<oxideterm_secret_store::LegacyVaultTarget> {
+        use oxideterm_secret_store::{LegacyReadMode, LegacyVaultTarget};
+        use secret_keys::*;
+        [
+            SYNC_PASSWORD,
+            TOKEN,
+            GIT_TOKEN,
+            MICROSOFT_REFRESH_TOKEN,
+            GOOGLE_REFRESH_TOKEN,
+            BASIC_USERNAME,
+            BASIC_PASSWORD,
+            ACCESS_KEY_ID,
+            SECRET_ACCESS_KEY,
+            SESSION_TOKEN,
+        ]
+        .into_iter()
+        .chain(password_ref)
+        .chain(self.hints.keys().map(String::as_str))
+        .flat_map(|key| {
+            [
+                LegacyVaultTarget::new(&self.service, self.account(key), LegacyReadMode::Text),
+                LegacyVaultTarget::new(
+                    &self.legacy_service,
+                    self.legacy_account(key),
+                    LegacyReadMode::Text,
+                ),
+            ]
+        })
+        .collect()
+    }
+
     pub fn new(hints: BTreeMap<String, bool>) -> Self {
         Self {
             service: CLOUD_SYNC_KEYCHAIN_SERVICE.to_string(),
@@ -156,7 +190,7 @@ impl CloudSyncKeychainSecretProvider {
         }
 
         NativeSecretStore::new(&self.service)
-            .get(&account)
+            .get_strict(&account)
             .map_err(|error| CloudSyncSecretError::AccessFailed(error.to_string()))
     }
 
@@ -165,7 +199,7 @@ impl CloudSyncKeychainSecretProvider {
         key: &str,
     ) -> Result<Option<CloudSyncSecretValue>, CloudSyncSecretError> {
         NativeSecretStore::new(&self.legacy_service)
-            .get(&self.legacy_account(key))
+            .get_strict(&self.legacy_account(key))
             .map_err(|error| CloudSyncSecretError::AccessFailed(error.to_string()))
     }
 

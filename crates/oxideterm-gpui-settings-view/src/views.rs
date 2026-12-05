@@ -36,6 +36,7 @@ pub struct SettingsViewBindings {
     pub portable_frame: Rc<dyn Fn(&App) -> Option<PortablePasswordFrame>>,
     pub portable_controls: crate::components::SettingsControlsSource,
     pub finish_portable: FinishDialog,
+    pub vault_dispatch: crate::vault_page::VaultDispatch,
     pub theme_picker_frame: Rc<dyn Fn(&Window, &App) -> Option<SettingsThemePickerFrame>>,
     pub apply_theme: Rc<dyn Fn(SettingsSelect, String, &mut App)>,
 }
@@ -63,6 +64,7 @@ pub struct SettingsViews {
     pub command_specs_dialog: Entity<CommandSpecsDialog>,
     pub navigation_editor: Entity<SettingsNavigationEditor>,
     pub portable_password_dialog: Entity<PortablePasswordDialog>,
+    pub vault_password_dialog: Entity<crate::vault_page::VaultPasswordDialog>,
     pub theme_picker: Entity<SettingsThemePicker>,
 }
 
@@ -131,6 +133,8 @@ impl SettingsViews {
         ) {
             self.portable_password_dialog
                 .update(cx, |_, cx| cx.notify());
+        } else if input.is_vault_password() {
+            self.vault_password_dialog.update(cx, |_, cx| cx.notify());
         } else {
             return false;
         }
@@ -245,6 +249,14 @@ impl SettingsViews {
                     settings.clone(),
                     bindings.navigation_frame,
                     bindings.finish_navigation,
+                )
+            }),
+            vault_password_dialog: cx.new(|cx| {
+                crate::vault_page::VaultPasswordDialog::new(
+                    settings,
+                    bindings.portable_controls.clone(),
+                    bindings.vault_dispatch,
+                    cx,
                 )
             }),
             portable_password_dialog: cx.new(|cx| {

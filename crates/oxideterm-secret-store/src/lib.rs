@@ -5,7 +5,7 @@ use anyhow::Result;
 use keyring::Entry;
 #[cfg(target_os = "windows")]
 use uuid::Uuid;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(target_os = "windows")]
 // Windows stores passwords as UTF-16 in a 2,560-byte credential blob.
@@ -20,79 +20,195 @@ const WINDOWS_CHUNK_MANIFEST_VERSION: &str = "v1";
 mod macos;
 #[cfg(target_os = "macos")]
 mod macos_auth;
+pub mod vault;
+
+fn read_keyring_password(entry: keyring::Entry) -> keyring::Result<Zeroizing<String>> {
+    entry
+        .get_password()
+        .map(Zeroizing::new)
+        .map_err(|mut error| {
+            // BadEncoding owns the rejected credential bytes and derives Debug.
+            if let keyring::Error::BadEncoding(bytes) = &mut error {
+                bytes.zeroize();
+            }
+            error
+        })
+}
 
 #[cfg(target_os = "macos")]
-pub use macos_auth::authenticate_device_owner;
+pub use macos_auth::{authenticate_device_owner, require_device_owner};
 
-/// Stores application secrets in the platform credential manager.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LegacyReadMode {
+    Standard,
+    Text,
+    Multiline,
+}
+
+/// Non-secret inventory item. Account names must not enter diagnostics.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub struct LegacyVaultTarget {
+    service: String,
+    account: String,
+    mode: LegacyReadMode,
+}
+
+impl LegacyVaultTarget {
+    pub fn new(service: &str, account: String, mode: LegacyReadMode) -> Self {
+        Self {
+            service: service.into(),
+            account,
+            mode,
+        }
+    }
+
+    pub fn migrate(self) -> Result<bool, vault::VaultError> {
+        NativeSecretStore::new(self.service).migrate_legacy_to_vault(&self.account, self.mode)
+    }
+}
+
+/// Uses the installed vault once configured, otherwise the platform credential manager.
 #[derive(Clone, Debug)]
 pub struct NativeSecretStore {
     service: String,
+    bypass_vault: bool,
 }
 
 impl NativeSecretStore {
     pub fn new(service: impl Into<String>) -> Self {
         Self {
             service: service.into(),
+            bypass_vault: false,
+        }
+    }
+
+    /// Always uses the platform credential manager, including while the vault is locked.
+    pub fn os_only(service: impl Into<String>) -> Self {
+        Self {
+            service: service.into(),
+            bypass_vault: true,
         }
     }
 
     pub fn store(&self, account: &str, secret: &str) -> Result<()> {
-        let result = {
-            #[cfg(target_os = "macos")]
-            {
-                macos::store(&self.service, account, secret)
-            }
-
-            #[cfg(target_os = "windows")]
-            {
-                self.store_windows(account, secret)
-            }
-
-            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-            self.entry(account)?
-                .set_password(secret)
-                .context("failed to store secret in the OS credential manager")
-        };
-        if let Err(error) = &result {
-            tracing::warn!(
-                service = %self.service,
-                error = %format!("{error:#}"),
-                "failed to store secret in OS credential manager"
-            );
+        if self.bypass_vault {
+            return self.store_os_raw(account, secret);
         }
-        result
+        let writer = vault::WRITER.lock();
+        let mut core = vault::MANAGER.write();
+        if !core.initialized() {
+            drop(core);
+            drop(writer);
+            return self.store_os_raw(account, secret);
+        }
+        Ok(core.update_secret(&self.service, account, Some(secret))?)
+    }
+
+    fn store_os_raw(&self, account: &str, secret: &str) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            macos::store(&self.service, account, secret)
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            self.store_windows(account, secret)
+        }
+
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        self.entry(account)?
+            .set_password(secret)
+            .context("failed to store secret in the OS credential manager")
     }
 
     pub fn get(&self, account: &str) -> Result<Option<Zeroizing<String>>> {
-        let result = {
-            #[cfg(target_os = "macos")]
-            {
-                macos::get(&self.service, account)
-            }
+        self.read_with(&vault::MANAGER, account, || self.get_legacy_or_raw(account))
+    }
 
-            #[cfg(target_os = "windows")]
-            {
-                self.get_windows(account)
-            }
-
-            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-            match self.entry(account)?.get_password() {
-                Ok(secret) => Ok(Some(Zeroizing::new(secret))),
-                Err(keyring::Error::NoEntry) => Ok(None),
-                Err(error) => {
-                    Err(error).context("failed to load secret from the OS credential manager")
-                }
-            }
-        };
-        if let Err(error) = &result {
-            tracing::warn!(
-                service = %self.service,
-                error = %format!("{error:#}"),
-                "failed to load secret from OS credential manager"
-            );
+    fn get_legacy_or_raw(&self, account: &str) -> Result<Option<Zeroizing<String>>> {
+        #[cfg(target_os = "macos")]
+        if !self.bypass_vault && vault::is_initialized() {
+            return macos::get_preserving_text(&self.service, account, false);
         }
-        result
+        self.get_os_raw(account)
+    }
+
+    /// Use when treating a lookup failure as absence would replace an existing key or inventory.
+    pub fn get_strict(&self, account: &str) -> Result<Option<Zeroizing<String>>> {
+        if self.bypass_vault {
+            return self.get_os_raw(account);
+        }
+        vault::read_through(
+            &vault::MANAGER,
+            &self.service,
+            account,
+            vault::ReadPurpose::GetStrict,
+            || self.get_legacy_or_raw(account),
+        )
+        .map(|(value, _)| value)
+    }
+
+    fn read_with<K: vault::OsKekStore>(
+        &self,
+        manager: &parking_lot::RwLock<vault::VaultCore<K>>,
+        account: &str,
+        raw: impl FnOnce() -> Result<Option<Zeroizing<String>>>,
+    ) -> Result<Option<Zeroizing<String>>> {
+        if self.bypass_vault {
+            return raw();
+        }
+        vault::read_through(
+            manager,
+            &self.service,
+            account,
+            vault::ReadPurpose::Get,
+            raw,
+        )
+        .map(|(value, _)| value)
+    }
+
+    pub fn migrate_legacy_to_vault(
+        &self,
+        account: &str,
+        mode: LegacyReadMode,
+    ) -> Result<bool, vault::VaultError> {
+        vault::read_through(
+            &vault::MANAGER,
+            &self.service,
+            account,
+            vault::ReadPurpose::Migrate,
+            || match mode {
+                LegacyReadMode::Standard => self.get_os_raw(account),
+                LegacyReadMode::Text => self.get_preserving_text_os_raw(account),
+                LegacyReadMode::Multiline => self.get_preserving_multiline_os_raw(account),
+            },
+        )
+        .map(|(_, migrated)| migrated)
+        .map_err(|err| {
+            err.downcast()
+                .unwrap_or(vault::VaultError::OsKeychainUnavailable)
+        })
+    }
+
+    fn get_os_raw(&self, account: &str) -> Result<Option<Zeroizing<String>>> {
+        #[cfg(target_os = "macos")]
+        {
+            macos::get(&self.service, account)
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            self.get_windows(account)
+        }
+
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        match read_keyring_password(self.entry(account)?) {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => {
+                Err(error).context("failed to load secret from the OS credential manager")
+            }
+        }
     }
 
     /// Loads text while recovering legacy macOS CLI representations when necessary.
@@ -101,13 +217,23 @@ impl NativeSecretStore {
     /// migrated to the versioned representation. Callers should use this only after completing
     /// any operation-scoped authentication required by their domain.
     pub fn get_preserving_text(&self, account: &str) -> Result<Option<Zeroizing<String>>> {
+        self.read_with(&vault::MANAGER, account, || {
+            self.get_preserving_text_os_raw(account)
+        })
+    }
+
+    fn get_preserving_text_os_raw(&self, account: &str) -> Result<Option<Zeroizing<String>>> {
         #[cfg(target_os = "macos")]
         {
-            macos::get_preserving_text(&self.service, account)
+            macos::get_preserving_text(
+                &self.service,
+                account,
+                self.bypass_vault || !vault::is_initialized(),
+            )
         }
 
         #[cfg(not(target_os = "macos"))]
-        self.get(account)
+        self.get_os_raw(account)
     }
 
     /// Loads a secret through the macOS backend that preserves multiline content exactly.
@@ -115,46 +241,73 @@ impl NativeSecretStore {
     /// This mode can request application-specific Keychain authorization, so only domains
     /// whose secret format permits newlines should select it.
     pub fn get_preserving_multiline(&self, account: &str) -> Result<Option<Zeroizing<String>>> {
+        self.read_with(&vault::MANAGER, account, || {
+            self.get_preserving_multiline_os_raw(account)
+        })
+    }
+
+    fn get_preserving_multiline_os_raw(&self, account: &str) -> Result<Option<Zeroizing<String>>> {
         #[cfg(target_os = "macos")]
         {
-            macos::get_preserving_multiline(&self.service, account)
+            macos::get_preserving_multiline(
+                &self.service,
+                account,
+                self.bypass_vault || !vault::is_initialized(),
+            )
         }
 
         #[cfg(not(target_os = "macos"))]
-        self.get(account)
+        self.get_os_raw(account)
     }
 
     pub fn delete(&self, account: &str) -> Result<()> {
-        let result = {
-            #[cfg(target_os = "macos")]
-            {
-                macos::delete(&self.service, account)
-            }
-
-            #[cfg(target_os = "windows")]
-            {
-                self.delete_windows(account)
-            }
-
-            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-            match self.entry(account)?.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-                Err(error) => {
-                    Err(error).context("failed to delete secret from the OS credential manager")
-                }
-            }
-        };
-        if let Err(error) = &result {
-            tracing::warn!(
-                service = %self.service,
-                error = %format!("{error:#}"),
-                "failed to delete secret from OS credential manager"
-            );
+        if self.bypass_vault {
+            return self.delete_os_raw(account);
         }
-        result
+        vault::delete_through(&vault::MANAGER, &self.service, account, || {
+            self.delete_os_raw(account)
+        })
+    }
+
+    fn delete_os_raw(&self, account: &str) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            macos::delete(&self.service, account)
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            self.delete_windows(account)
+        }
+
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        match self.entry(account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(error) => {
+                Err(error).context("failed to delete secret from the OS credential manager")
+            }
+        }
     }
 
     pub fn exists(&self, account: &str) -> Result<bool> {
+        if self.bypass_vault {
+            return self.exists_os_raw(account);
+        }
+        vault::exists_through(&vault::MANAGER, &self.service, account, false, || {
+            self.exists_os_raw(account)
+        })
+    }
+
+    pub fn exists_strict(&self, account: &str) -> Result<bool> {
+        if self.bypass_vault {
+            return self.exists_os_raw(account);
+        }
+        vault::exists_through(&vault::MANAGER, &self.service, account, true, || {
+            self.exists_os_raw(account)
+        })
+    }
+
+    fn exists_os_raw(&self, account: &str) -> Result<bool> {
         #[cfg(target_os = "macos")]
         {
             macos::exists(&self.service, account)
@@ -176,7 +329,7 @@ impl NativeSecretStore {
         }
 
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        Ok(self.get(account)?.is_some())
+        Ok(self.get_os_raw(account)?.is_some())
     }
 
     #[cfg(target_os = "windows")]
@@ -198,8 +351,8 @@ impl NativeSecretStore {
 
     #[cfg(target_os = "windows")]
     fn get_windows_direct(&self, account: &str) -> Result<Option<Zeroizing<String>>> {
-        match self.entry(account)?.get_password() {
-            Ok(secret) => Ok(Some(Zeroizing::new(secret))),
+        match read_keyring_password(self.entry(account)?) {
+            Ok(secret) => Ok(Some(secret)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(error) => {
                 Err(error).context("failed to load secret from the OS credential manager")
@@ -243,11 +396,11 @@ impl NativeSecretStore {
             }
         };
 
-        let mut secret = Zeroizing::new(String::new());
+        let mut chunks = Vec::new();
         for index in 0..manifest.chunk_count {
             let chunk_account = windows_chunk_account(account, &manifest.generation, index);
-            let chunk = match self.windows_chunk_entry(&chunk_account)?.get_password() {
-                Ok(chunk) => Zeroizing::new(chunk),
+            let chunk = match read_keyring_password(self.windows_chunk_entry(&chunk_account)?) {
+                Ok(chunk) => chunk,
                 Err(keyring::Error::NoEntry) => {
                     anyhow::bail!("stored secret is incomplete in the OS credential manager")
                 }
@@ -256,7 +409,12 @@ impl NativeSecretStore {
                         .context("failed to load a secret chunk from the OS credential manager");
                 }
             };
-            secret.push_str(chunk.as_str());
+            chunks.push(chunk);
+        }
+        let mut secret =
+            Zeroizing::new(String::with_capacity(chunks.iter().map(|s| s.len()).sum()));
+        for chunk in chunks {
+            secret.push_str(&chunk);
         }
         Ok(Some(secret))
     }
@@ -364,14 +522,11 @@ impl NativeSecretStore {
 
     #[cfg(target_os = "windows")]
     fn windows_chunk_manifest_state(&self, account: &str) -> Result<WindowsChunkManifestState> {
-        match self.windows_chunk_entry(account)?.get_password() {
-            Ok(value) => {
-                let value = Zeroizing::new(value);
-                Ok(match WindowsChunkManifest::decode(value.as_str()) {
-                    Ok(manifest) => WindowsChunkManifestState::Valid(manifest),
-                    Err(_) => WindowsChunkManifestState::Invalid,
-                })
-            }
+        match read_keyring_password(self.windows_chunk_entry(account)?) {
+            Ok(value) => Ok(match WindowsChunkManifest::decode(value.as_str()) {
+                Ok(manifest) => WindowsChunkManifestState::Valid(manifest),
+                Err(_) => WindowsChunkManifestState::Invalid,
+            }),
             Err(keyring::Error::NoEntry) => Ok(WindowsChunkManifestState::Missing),
             Err(error) => {
                 Err(error).context("failed to load secret metadata from the OS credential manager")
@@ -442,7 +597,10 @@ fn windows_secret_chunks(secret: &str) -> Vec<Zeroizing<String>> {
         if !chunk.is_empty()
             && chunk.len().saturating_add(character.len_utf8()) > WINDOWS_SECRET_CHUNK_BYTES
         {
-            chunks.push(Zeroizing::new(std::mem::take(&mut chunk)));
+            chunks.push(Zeroizing::new(std::mem::replace(
+                &mut chunk,
+                String::with_capacity(WINDOWS_SECRET_CHUNK_BYTES),
+            )));
         }
         chunk.push(character);
     }

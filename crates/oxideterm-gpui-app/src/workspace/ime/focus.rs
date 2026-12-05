@@ -434,6 +434,7 @@ impl WorkspaceApp {
                 && !is_surface_input(input)
                 && !oxideterm_gpui_settings_view::ai::providers::is_provider_draft(input)
                 && !input.is_ai_mcp()
+                && !input.is_vault_password()
                 && !is_connection_key_input(input)
                 && !matches!(
                     input,
@@ -660,7 +661,10 @@ impl WorkspaceApp {
                 .to_string(),
             SettingsInput::PortableCurrentPassword
             | SettingsInput::PortableNewPassword
-            | SettingsInput::PortableConfirmPassword => String::new(),
+            | SettingsInput::PortableConfirmPassword
+            | SettingsInput::VaultCurrentPassword
+            | SettingsInput::VaultNewPassword
+            | SettingsInput::VaultConfirmPassword => String::new(),
             SettingsInput::AppLockCurrentPassword
             | SettingsInput::AppLockNewPassword
             | SettingsInput::AppLockConfirmPassword => String::new(),

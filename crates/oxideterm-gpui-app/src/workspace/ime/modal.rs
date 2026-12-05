@@ -206,6 +206,7 @@ impl WorkspaceApp {
                 TabModal::KnowledgeDocumentCreate => {
                     settings(|i| i == SettingsInput::KnowledgeDocumentTitle)
                 }
+                TabModal::VaultPassword => settings(SettingsInput::is_vault_password),
                 TabModal::PortablePassword => settings(|i| {
                     matches!(
                         i,

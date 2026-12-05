@@ -163,6 +163,20 @@
       "graphics": "Đồ họa",
       "network": "Mạng & Truy cập"
     },
+    "vault": {
+      "title": "Kho thông tin xác thực",
+      "os_keychain": "Chuỗi khóa hệ thống",
+      "master_password": "Mật khẩu chính",
+      "password_with_os": "Mật khẩu chính + tự động mở khóa bằng hệ thống",
+      "set_password": "Đặt mật khẩu chính",
+      "change_password": "Đổi mật khẩu chính",
+      "remove_password": "Gỡ mật khẩu chính",
+      "auto_unlock": "Tự động mở khóa bằng chuỗi khóa hệ thống",
+      "stop_legacy_lookup": "Di chuyển và ngừng tra cứu chuỗi khóa cũ",
+      "current_required": "Nhập mật khẩu chính hiện tại.",
+      "keychain_unavailable": "Không thể truy cập chuỗi khóa hệ thống. Hãy kiểm tra xem chuỗi khóa đã mở chưa rồi thử lại.",
+      "update_failed": "Không thể cập nhật kho thông tin xác thực."
+    },
     "general": {
       "portable_status_unlocked": "Đã mở khóa",
       "portable_status_locked": "Đã khóa",

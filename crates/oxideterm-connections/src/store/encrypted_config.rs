@@ -19,7 +19,11 @@ use std::{
 use chacha20poly1305::KeyInit as _;
 
 type ConfigEncryptionKey = zeroize::Zeroizing<[u8; CONFIG_ENCRYPTION_KEY_LEN]>;
-static CONFIG_ENCRYPTION_KEY_CACHE: OnceLock<Mutex<Option<ConfigEncryptionKey>>> = OnceLock::new();
+enum CachedConfigKey {
+    Vault,
+    External(ConfigEncryptionKey),
+}
+static CONFIG_ENCRYPTION_KEY_CACHE: OnceLock<Mutex<Option<CachedConfigKey>>> = OnceLock::new();
 
 #[cfg(test)]
 thread_local! {
@@ -249,8 +253,8 @@ fn write_managed_ssh_key_secret_file(
     // Matches Tauri fallback behavior: large private keys are stored as local
     // ciphertext when the OS credential backend rejects long secret values.
     let envelope = encrypt_managed_ssh_key_secret(private_key, key)?;
-    let bytes =
-        serde_json::to_vec_pretty(&envelope).context("failed to serialize managed SSH key secret")?;
+    let bytes = serde_json::to_vec_pretty(&envelope)
+        .context("failed to serialize managed SSH key secret")?;
     atomic_write_file(&path, &bytes)
         .with_context(|| format!("failed to finalize {}", path.display()))
 }
@@ -341,7 +345,10 @@ fn decrypt_connection_store_data(
         bail!("invalid encrypted connections format");
     }
     if envelope.version != ENCRYPTED_CONFIG_VERSION {
-        bail!("unsupported encrypted connections version {}", envelope.version);
+        bail!(
+            "unsupported encrypted connections version {}",
+            envelope.version
+        );
     }
     if envelope.algorithm != ENCRYPTED_CONFIG_ALGORITHM {
         bail!(
@@ -378,7 +385,7 @@ fn decrypt_connection_store_data(
 }
 
 fn load_config_encryption_key() -> Result<Option<ConfigEncryptionKey>> {
-    if let Some(key) = cached_config_encryption_key() {
+    if let Some(key) = cached_config_encryption_key()? {
         return Ok(Some(key));
     }
 
@@ -388,8 +395,9 @@ fn load_config_encryption_key() -> Result<Option<ConfigEncryptionKey>> {
     };
     let key = decode_config_encryption_key(secret.as_str())?;
     #[cfg(target_os = "macos")]
-    if !oxideterm_portable_runtime::is_portable_mode()
-        .context("failed to determine portable mode")?
+    if !oxideterm_secret_store::vault::is_initialized()
+        && !oxideterm_portable_runtime::is_portable_mode()
+            .context("failed to determine portable mode")?
     {
         // Validate the key shape before replacing Preview 16 ACLs. This keeps a
         // malformed keychain value from becoming the durable migrated value.
@@ -413,22 +421,38 @@ fn get_or_create_config_encryption_key() -> Result<(ConfigEncryptionKey, bool)> 
     Ok((key, true))
 }
 
-fn config_encryption_key_cache() -> &'static Mutex<Option<ConfigEncryptionKey>> {
+fn config_encryption_key_cache() -> &'static Mutex<Option<CachedConfigKey>> {
     CONFIG_ENCRYPTION_KEY_CACHE.get_or_init(|| Mutex::new(None))
 }
 
-fn cached_config_encryption_key() -> Option<ConfigEncryptionKey> {
-    config_encryption_key_cache()
+fn cached_config_encryption_key() -> Result<Option<ConfigEncryptionKey>> {
+    let cache = config_encryption_key_cache()
         .lock()
-        .ok()
-        .and_then(|cache| cache.clone())
+        .map_err(|_| anyhow::anyhow!("config key cache unavailable"))?;
+    match cache.as_ref() {
+        None => Ok(None),
+        Some(CachedConfigKey::External(key))
+            if !oxideterm_secret_store::vault::is_initialized() =>
+        {
+            Ok(Some(key.clone()))
+        }
+        Some(_) => oxideterm_secret_store::vault::get_secret(
+            CONFIG_KEYCHAIN_SERVICE,
+            &config_keychain_account(),
+        )?
+        .map(|encoded| decode_config_encryption_key(&encoded))
+        .transpose(),
+    }
 }
 
 fn remember_config_encryption_key(key: &ConfigEncryptionKey) {
     if let Ok(mut cache) = config_encryption_key_cache().lock() {
-        // Keep the local config master key in memory only for this process so
-        // repeated connection-store reads do not re-trigger OS authentication.
-        *cache = Some(key.clone());
+        // A cached authorization must not supply an old key after the vault is locked or edited.
+        *cache = Some(if oxideterm_secret_store::vault::is_initialized() {
+            CachedConfigKey::Vault
+        } else {
+            CachedConfigKey::External(key.clone())
+        });
     }
 }
 
@@ -524,13 +548,16 @@ fn delete_config_key_secret() -> Result<()> {
 
 fn load_system_config_key_secret() -> Result<Option<zeroize::Zeroizing<String>>> {
     #[cfg(target_os = "macos")]
-    oxideterm_secret_store::authenticate_device_owner(
-        "OxideTerm needs to unlock your encrypted connections",
-    )
-    .context("failed to authenticate local config key access")?;
+    // Only a password-only vault has already required the user's master password.
+    if !oxideterm_secret_store::vault::is_password_only_unlocked() {
+        oxideterm_secret_store::authenticate_device_owner(
+            "OxideTerm needs to unlock your encrypted connections",
+        )
+        .context("failed to authenticate local config key access")?;
+    }
 
     oxideterm_secret_store::NativeSecretStore::new(CONFIG_KEYCHAIN_SERVICE)
-        .get(&config_keychain_account())
+        .get_strict(&config_keychain_account())
         .context("failed to load local config key from OS keychain")
 }
 
@@ -579,7 +606,11 @@ mod encrypted_config_tests {
     fn malformed_config_key_is_rejected_before_acl_migration() {
         let error = decode_config_encryption_key("c2hvcnQta2V5").unwrap_err();
 
-        assert!(error.to_string().contains("invalid local config key length"));
+        assert!(
+            error
+                .to_string()
+                .contains("invalid local config key length")
+        );
     }
 
     #[test]
@@ -589,9 +620,12 @@ mod encrypted_config_tests {
         let key = zeroize::Zeroizing::new([7u8; CONFIG_ENCRYPTION_KEY_LEN]);
         remember_config_encryption_key(&key);
 
-        assert_eq!(&*cached_config_encryption_key().expect("cached key"), &*key);
+        assert_eq!(
+            &*cached_config_encryption_key().unwrap().expect("cached key"),
+            &*key
+        );
 
         clear_cached_config_encryption_key();
-        assert!(cached_config_encryption_key().is_none());
+        assert!(cached_config_encryption_key().unwrap().is_none());
     }
 }

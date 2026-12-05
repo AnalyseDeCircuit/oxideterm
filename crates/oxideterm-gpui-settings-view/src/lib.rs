@@ -74,6 +74,8 @@ pub mod terminal_triggers;
 #[cfg(not(target_family = "wasm"))]
 pub mod update_view;
 #[cfg(not(target_family = "wasm"))]
+pub mod vault_page;
+#[cfg(not(target_family = "wasm"))]
 pub mod views;
 #[cfg(not(target_family = "wasm"))]
 pub mod window_chrome;

@@ -1559,6 +1559,20 @@
     "unlock_submit": "잠금 해제하고 계속",
     "unlock_pending": "포터블 데이터를 잠금 해제하는 중..."
   },
+  "vault_bootstrap": {
+    "title": "로컬 자격 증명 보관함",
+    "setup_description": "시스템 키체인을 사용할 수 없습니다. 저장된 자격 증명을 보호할 마스터 비밀번호를 6자 이상으로 설정하세요.",
+    "unlock_description": "마스터 비밀번호를 입력해 저장된 자격 증명의 잠금을 해제하세요.",
+    "retry_description": "이 보관함은 시스템 키체인으로 보호됩니다. 키체인의 잠금을 해제하거나 접근 권한을 복구한 후 다시 시도하세요.",
+    "password_label": "마스터 비밀번호",
+    "confirm_password_label": "마스터 비밀번호 확인",
+    "setup_pending": "보관함을 만드는 중...",
+    "unlock_pending": "보관함 잠금을 해제하는 중...",
+    "retry_submit": "시스템 키체인으로 다시 시도",
+    "retry_pending": "키체인 접근을 다시 시도하는 중...",
+    "retry_failed": "시스템 키체인을 여전히 사용할 수 없습니다.",
+    "restart_required": "작업 공간을 열려면 OxideTerm을 다시 시작하세요."
+  },
   "local_session": {
     "directory": "시작 디렉터리",
     "inherit_directory": "비워 두면 설정의 기본 디렉터리 사용",

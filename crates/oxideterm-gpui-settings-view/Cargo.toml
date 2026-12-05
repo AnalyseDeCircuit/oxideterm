@@ -39,6 +39,7 @@ oxideterm-gpui-background = { path = "../oxideterm-gpui-background" }
 oxideterm-gpui-terminal = { path = "../oxideterm-gpui-terminal" }
 oxideterm-plugin-manifest = { path = "../oxideterm-plugin-manifest" }
 oxideterm-portable-runtime = { path = "../oxideterm-portable-runtime" }
+oxideterm-secret-store = { path = "../oxideterm-secret-store" }
 oxideterm-public-mcp = { path = "../oxideterm-public-mcp" }
 oxideterm-skills = { path = "../oxideterm-skills" }
 oxideterm-ssh = { path = "../oxideterm-ssh" }

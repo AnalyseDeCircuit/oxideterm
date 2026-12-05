@@ -196,8 +196,18 @@ fn hash_settings_section_layout(
             cli.error.is_some().hash(hasher);
             cli.status.hash(hasher);
             if section == Some(SettingsSectionId::GeneralAppLock) {
-                // Only the application-lock card changes height when its
-                // configured action set switches between one and two buttons.
+                state
+                    .vault_status
+                    .as_ref()
+                    .map(|s| {
+                        (
+                            s.has_password_slot,
+                            s.has_os_managed_slot,
+                            s.legacy_os_fallback,
+                        )
+                    })
+                    .hash(hasher);
+                state.vault_action_error.hash(hasher);
                 app_lock_configured.hash(hasher);
                 settings.sidebar_ui.show_app_lock_icon.hash(hasher);
             }
