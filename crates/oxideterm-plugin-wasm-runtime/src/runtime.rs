@@ -107,6 +107,11 @@ impl NativeWasmPluginRuntime {
                 self.capture_wasm_outbound_messages(messages)?;
                 self.active = true;
                 self.supervisor.mark_active();
+                tracing::info!(
+                    plugin_id = %request.manifest.id,
+                    entry = %self.entry,
+                    "Activated native Wasm plugin"
+                );
                 Ok(PluginResponse::ok(
                     request.request_id,
                     serde_json::json!({
@@ -117,6 +122,13 @@ impl NativeWasmPluginRuntime {
                 ))
             }
             Err(error) => {
+                tracing::error!(
+                    plugin_id = %request.manifest.id,
+                    entry = %self.entry,
+                    code = %error.code,
+                    message = %error.message,
+                    "Failed to activate native Wasm plugin"
+                );
                 self.instance = None;
                 self.active = false;
                 self.supervisor.record_error(error.clone());
@@ -126,6 +138,7 @@ impl NativeWasmPluginRuntime {
     }
 
     pub async fn deactivate(&mut self) -> Result<PluginResponse, PluginError> {
+        tracing::debug!(entry = %self.entry, "Deactivating native Wasm plugin");
         self.supervisor.start_deactivation();
         self.instance = None;
         self.active = false;
@@ -138,6 +151,14 @@ impl NativeWasmPluginRuntime {
 
     pub async fn call(&mut self, request: PluginRequest) -> Result<PluginResponse, PluginError> {
         self.call_wasm_guest(request, "oxideterm_plugin_command")
+            .inspect_err(|error| {
+                tracing::warn!(
+                    entry = %self.entry,
+                    code = %error.code,
+                    message = %error.message,
+                    "Native Wasm plugin command call failed"
+                );
+            })
     }
 
     pub async fn send_event(&mut self, event: PluginEvent) -> Result<PluginResponse, PluginError> {

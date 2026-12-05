@@ -254,14 +254,23 @@ pub async fn start_mosh_session(
         .kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let mut child = command.spawn().map_err(|_| MoshSessionStartError::Launch)?;
+    let mut child = command.spawn().map_err(|error| {
+        tracing::error!(
+            error = %error,
+            "Failed to spawn Mosh plugin executable"
+        );
+        MoshSessionStartError::Launch
+    })?;
+    let child_pid = child.id();
+    let remote_port = config.remote_port;
+    let ip_family = config.ip_family;
     let mut stdin = child.stdin.take().ok_or(MoshSessionStartError::Launch)?;
     let mut stdout = child.stdout.take().ok_or(MoshSessionStartError::Launch)?;
     let start = Request::Start {
         version: wire::PROTOCOL_VERSION,
         host: config.remote_host,
-        port: config.remote_port,
-        family: config.ip_family,
+        port: remote_port,
+        family: ip_family,
         columns: config.columns,
         rows: config.rows,
         key: config.key.into_encoded(),
@@ -277,7 +286,26 @@ pub async fn start_mosh_session(
     };
     let result = tokio::select! {
         _ = registry_cancel.changed() => Err(MoshSessionStartError::Unavailable),
-        result = tokio::time::timeout(Duration::from_secs(10), handshake) => result.map_err(|_| MoshSessionStartError::Protocol).and_then(|result| result.map_err(|_| MoshSessionStartError::Protocol)),
+        result = tokio::time::timeout(Duration::from_secs(10), handshake) => match result {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    pid = child_pid,
+                    remote_port,
+                    error = %error,
+                    "Mosh plugin protocol handshake failed"
+                );
+                Err(MoshSessionStartError::Protocol)
+            }
+            Err(_) => {
+                tracing::warn!(
+                    pid = child_pid,
+                    remote_port,
+                    "Mosh plugin protocol handshake timed out"
+                );
+                Err(MoshSessionStartError::Protocol)
+            }
+        },
     };
     drop(start);
     if let Err(error) = result {
@@ -285,6 +313,12 @@ pub async fn start_mosh_session(
         let _ = child.wait().await;
         return Err(error);
     }
+    tracing::info!(
+        pid = child_pid,
+        remote_port,
+        ip_family = ?ip_family,
+        "Mosh plugin session ready"
+    );
     let (command_tx, mut commands) = mpsc::channel::<Request>(64);
     // 16 frames capped at 64 KiB bound the queued terminal output to 1 MiB.
     let (event_tx, event_rx) = mpsc::channel(16);
@@ -299,10 +333,18 @@ pub async fn start_mosh_session(
         // Reap before notifying package management that its executable can be replaced.
         let _ = child.kill().await;
         let _ = child.wait().await;
-        if result.is_err() {
+        if let Err(error) = result {
+            tracing::warn!(
+                pid = child_pid,
+                remote_port,
+                error = %error,
+                "Mosh plugin relay terminated with transport error"
+            );
             let _ = event_tx.try_send(QueuedEvent(MoshSessionEvent::Failed(
                 "Mosh plugin transport failed".into(),
             )));
+        } else {
+            tracing::info!(pid = child_pid, remote_port, "Mosh plugin session stopped");
         }
     });
     Ok((

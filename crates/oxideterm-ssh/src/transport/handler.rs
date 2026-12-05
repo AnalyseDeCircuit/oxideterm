@@ -1047,7 +1047,10 @@ async fn authenticate_flow(
         tracing::debug!("SSH chained keyboard-interactive authentication succeeded");
         Ok(!matches!(auth, AuthMethod::Password { prompt: true, .. }))
     } else {
-        tracing::debug!("SSH authentication flow failed");
+        tracing::warn!(
+            auth_method = auth_method_label(auth),
+            "SSH authentication flow failed"
+        );
         Err(SshTransportError::AuthenticationFailed(
             authentication_failure_message(&result),
         ))

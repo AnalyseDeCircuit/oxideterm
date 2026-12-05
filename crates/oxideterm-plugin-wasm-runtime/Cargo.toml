@@ -10,6 +10,7 @@ version = "0.1.0"
 oxideterm-plugin-protocol = { path = "../oxideterm-plugin-protocol" }
 serde.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true
 zeroize.workspace = true

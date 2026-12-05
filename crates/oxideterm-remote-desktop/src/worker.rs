@@ -1,14 +1,20 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{io::BufReader, sync::mpsc, thread, time::Duration};
+use std::{
+    io::{BufRead as _, BufReader},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
 
 use crate::{
     RemoteDesktopConnectionProfile, RemoteDesktopFakeBackend, RemoteDesktopFrameCompression,
     RemoteDesktopFrameDeliverySlot, RemoteDesktopFrameFormat, RemoteDesktopHelperEvent,
-    RemoteDesktopHelperRequest, RemoteDesktopMonitorLayout, RemoteDesktopProviderManifest,
-    RemoteDesktopSecret, RemoteDesktopSessionId, RemoteDesktopSessionOptions, RemoteDesktopSize,
-    codec::read_event_line_with_frame_buffer, is_remote_desktop_frame_event,
+    RemoteDesktopHelperRequest, RemoteDesktopMonitorLayout, RemoteDesktopProtocol,
+    RemoteDesktopProviderManifest, RemoteDesktopSecret, RemoteDesktopSessionId,
+    RemoteDesktopSessionOptions, RemoteDesktopSize, codec::read_event_line_with_frame_buffer,
+    is_remote_desktop_frame_event,
 };
 use crate::{helper_process, request_writer};
 
@@ -119,7 +125,31 @@ fn run_remote_desktop_worker_with_close_grace(
     }
     match helper_process::spawn_remote_desktop_helper(&config.provider) {
         Ok(mut helper) => {
+            tracing::info!(
+                provider_id = %config.provider.id,
+                protocol = ?config.profile.protocol,
+                request_id = config.worker_id.request_id,
+                pid = helper.child.id(),
+                "Spawned remote desktop helper process"
+            );
             let stdout = helper.child.stdout.take();
+            let stderr = helper.child.stderr.take();
+            let stderr_thread = stderr.and_then(|stderr| {
+                let provider_id = config.provider.id.clone();
+                let protocol = config.profile.protocol;
+                let request_id = config.worker_id.request_id;
+                thread::Builder::new()
+                    .name(format!("remote-desktop-stderr-{request_id}"))
+                    .spawn(move || {
+                        forward_remote_desktop_helper_stderr(
+                            &provider_id,
+                            protocol,
+                            request_id,
+                            stderr,
+                        );
+                    })
+                    .ok()
+            });
             let connect = initial_connect_request(
                 &config.profile,
                 &config.provider,
@@ -133,6 +163,16 @@ fn run_remote_desktop_worker_with_close_grace(
                 &mut helper.stdin,
                 &connect,
             ) {
+                tracing::error!(
+                    provider_id = %config.provider.id,
+                    protocol = ?config.profile.protocol,
+                    request_id = config.worker_id.request_id,
+                    error = %error,
+                    "Failed to write initial remote desktop connect request"
+                );
+                if let Some(stderr_thread) = stderr_thread {
+                    let _ = stderr_thread.join();
+                }
                 send_delivery(
                     &delivery_tx,
                     RemoteDesktopWorkerDelivery::TransportFailed {
@@ -212,6 +252,27 @@ fn run_remote_desktop_worker_with_close_grace(
             let reader_outcome = reader_thread
                 .and_then(|reader_thread| reader_thread.join().ok())
                 .unwrap_or_default();
+            if let Some(stderr_thread) = stderr_thread {
+                let _ = stderr_thread.join();
+            }
+            if exit_code.is_some_and(|code| code != 0) || pending_transport_failure.is_some() {
+                tracing::warn!(
+                    provider_id = %config.provider.id,
+                    protocol = ?config.profile.protocol,
+                    request_id = config.worker_id.request_id,
+                    exit_code = ?exit_code,
+                    transport_failure = pending_transport_failure.as_deref().unwrap_or(""),
+                    "Remote desktop helper terminated abnormally"
+                );
+            } else {
+                tracing::info!(
+                    provider_id = %config.provider.id,
+                    protocol = ?config.profile.protocol,
+                    request_id = config.worker_id.request_id,
+                    exit_code = ?exit_code,
+                    "Remote desktop helper exited"
+                );
+            }
             deliver_pending_transport_failure(
                 &delivery_tx,
                 &config.worker_id,
@@ -228,6 +289,13 @@ fn run_remote_desktop_worker_with_close_grace(
             return;
         }
         Err(error) if !remote_desktop_provider_uses_fake_backend(&config.provider) => {
+            tracing::error!(
+                provider_id = %config.provider.id,
+                protocol = ?config.profile.protocol,
+                request_id = config.worker_id.request_id,
+                error = %error,
+                "Remote desktop helper failed to start"
+            );
             send_delivery(
                 &delivery_tx,
                 RemoteDesktopWorkerDelivery::TransportFailed {
@@ -334,6 +402,67 @@ pub fn remote_desktop_provider_uses_fake_backend(provider: &RemoteDesktopProvide
     provider.entry.args.iter().any(|arg| arg == "--fake")
 }
 
+fn redact_diagnostic_line(line: &str) -> zeroize::Zeroizing<String> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        oxideterm_audit::redact(line)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        zeroize::Zeroizing::new(line.to_owned())
+    }
+}
+
+fn forward_remote_desktop_helper_stderr(
+    provider_id: &str,
+    protocol: RemoteDesktopProtocol,
+    request_id: u64,
+    stderr: impl std::io::Read,
+) {
+    const MAX_LOGGED_LINES: usize = 200;
+    const MAX_LINE_BYTES: usize = 1024;
+    let mut reader = BufReader::new(stderr);
+    let mut logged = 0usize;
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                if logged < MAX_LOGGED_LINES {
+                    let truncated = if buf.len() > MAX_LINE_BYTES {
+                        &buf[..MAX_LINE_BYTES]
+                    } else {
+                        &buf[..]
+                    };
+                    let raw = String::from_utf8_lossy(truncated);
+                    let trimmed = raw.trim();
+                    if !trimmed.is_empty() {
+                        let redacted = redact_diagnostic_line(trimmed);
+                        tracing::warn!(
+                            provider_id,
+                            protocol = ?protocol,
+                            request_id,
+                            stderr = %redacted.as_str(),
+                            "Remote desktop helper stderr"
+                        );
+                        logged += 1;
+                        if logged == MAX_LOGGED_LINES {
+                            tracing::warn!(
+                                provider_id,
+                                protocol = ?protocol,
+                                request_id,
+                                max_lines = MAX_LOGGED_LINES,
+                                "Remote desktop helper stderr logging capped; draining remaining output"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn read_remote_desktop_events(
     worker_id: RemoteDesktopWorkerId,
     stdout: impl std::io::Read,
@@ -347,6 +476,37 @@ fn read_remote_desktop_events(
             frame_slot.take_reusable_frame_buffer(len)
         }) {
             Ok(Some(mut event)) => {
+                match &event {
+                    RemoteDesktopHelperEvent::Connected { size } => {
+                        tracing::info!(
+                            request_id = worker_id.request_id,
+                            width = size.width,
+                            height = size.height,
+                            "Remote desktop helper connected"
+                        );
+                    }
+                    RemoteDesktopHelperEvent::Disconnected { reason } => {
+                        let redacted_reason = reason
+                            .as_deref()
+                            .map(redact_diagnostic_line)
+                            .unwrap_or_else(|| zeroize::Zeroizing::new(String::new()));
+                        tracing::info!(
+                            request_id = worker_id.request_id,
+                            reason = %redacted_reason.as_str(),
+                            "Remote desktop helper disconnected"
+                        );
+                    }
+                    RemoteDesktopHelperEvent::ConnectionFailure { category, message } => {
+                        let redacted = redact_diagnostic_line(message);
+                        tracing::warn!(
+                            request_id = worker_id.request_id,
+                            category = ?category,
+                            message = %redacted.as_str(),
+                            "Remote desktop helper reported connection failure"
+                        );
+                    }
+                    _ => {}
+                }
                 if is_terminal_helper_event(&event) {
                     outcome.terminal_delivery_sent = true;
                 }
@@ -355,6 +515,11 @@ fn read_remote_desktop_events(
             }
             Ok(None) => break,
             Err(error) => {
+                tracing::error!(
+                    request_id = worker_id.request_id,
+                    error = %error,
+                    "Failed to read remote desktop helper event stream"
+                );
                 if !outcome.terminal_delivery_sent {
                     send_delivery(
                         &delivery_tx,

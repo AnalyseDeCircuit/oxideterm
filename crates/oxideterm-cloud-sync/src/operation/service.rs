@@ -35,7 +35,15 @@ impl CloudSyncOperationService {
                         &settings.microsoft_oauth_client_id,
                         refresh_token,
                     )
-                    .await?;
+                    .await
+                    .inspect_err(|error| {
+                        let redacted = oxideterm_audit::redact(&error.to_string());
+                        tracing::warn!(
+                            backend = ?settings.backend_type,
+                            error = %redacted.as_str(),
+                            "Cloud sync Microsoft OAuth token refresh failed"
+                        );
+                    })?;
                 // Refreshed Microsoft tokens cross directly into the keychain-backed
                 // provider and stay in zeroizing owners for the rest of this action.
                 secret_provider
@@ -65,7 +73,15 @@ impl CloudSyncOperationService {
                 let refreshed = self
                     .backend
                     .refresh_google_access_token(&settings.google_oauth_client_id, refresh_token)
-                    .await?;
+                    .await
+                    .inspect_err(|error| {
+                        let redacted = oxideterm_audit::redact(&error.to_string());
+                        tracing::warn!(
+                            backend = ?settings.backend_type,
+                            error = %redacted.as_str(),
+                            "Cloud sync Google OAuth token refresh failed"
+                        );
+                    })?;
                 // Google access tokens are short-lived bearer credentials; keep the
                 // refreshed value in keychain/session state and zeroizing owners only.
                 secret_provider
@@ -118,7 +134,20 @@ impl CloudSyncOperationService {
         let metadata = self
             .backend
             .fetch_remote_metadata(settings, &secrets)
-            .await?;
+            .await
+            .inspect_err(|error| {
+                let redacted = oxideterm_audit::redact(&error.to_string());
+                tracing::warn!(
+                    backend = ?settings.backend_type,
+                    error = %redacted.as_str(),
+                    "Cloud sync remote metadata check failed"
+                );
+            })?;
+        tracing::info!(
+            backend = ?settings.backend_type,
+            exists = metadata.exists,
+            "Cloud sync remote metadata check completed"
+        );
         report_progress(progress, CloudSyncProgressStage::Done, 2, 2);
         Ok(Some(metadata))
     }

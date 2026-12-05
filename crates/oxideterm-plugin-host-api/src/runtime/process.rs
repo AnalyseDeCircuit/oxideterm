@@ -154,14 +154,32 @@ impl NativeProcessPluginRuntime {
                 // process-backed plugins; stdio remains captured via pipes.
                 command.creation_flags(CREATE_NO_WINDOW);
             }
+            let plugin_label = self
+                .plugin_dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("<plugin>")
+                .to_owned();
             let mut child = retry_on_executable_file_busy(|| command.spawn())
                 .await
                 .map_err(|error| {
+                    tracing::error!(
+                        plugin = %plugin_label,
+                        entry = %self.entry,
+                        error = %error,
+                        "Failed to start native plugin process"
+                    );
                     PluginError::runtime(
                         "process_spawn_failed",
                         format!("Cannot start native plugin process: {error}"),
                     )
                 })?;
+            tracing::info!(
+                plugin = %plugin_label,
+                entry = %self.entry,
+                pid = child.id(),
+                "Started native plugin process"
+            );
             let stdin = child.stdin.take().ok_or_else(|| {
                 PluginError::runtime(
                     "process_stdin_unavailable",
@@ -203,10 +221,52 @@ impl NativeProcessPluginRuntime {
                     }
                 }
             }));
-            if let Some(mut stderr) = child.stderr.take() {
-                // Drain diagnostics without retaining potentially sensitive plugin text.
+            if let Some(stderr) = child.stderr.take() {
+                let stderr_plugin = plugin_label.clone();
+                // Forward bounded, redacted plugin stderr lines into tracing so crashes
+                // and protocol errors appear in oxideterm-native.log without retaining secrets
+                // or letting verbose plugins block on a full pipe.
                 self.stderr_reader = Some(tokio::spawn(async move {
-                    let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+                    const MAX_LOGGED_LINES: usize = 200;
+                    const MAX_LINE_BYTES: usize = 1024;
+                    let mut reader = BufReader::new(stderr);
+                    let mut logged = 0usize;
+                    let mut buf = Vec::new();
+                    loop {
+                        buf.clear();
+                        match tokio::io::AsyncBufReadExt::read_until(&mut reader, b'\n', &mut buf)
+                            .await
+                        {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {
+                                if logged < MAX_LOGGED_LINES {
+                                    let truncated = if buf.len() > MAX_LINE_BYTES {
+                                        &buf[..MAX_LINE_BYTES]
+                                    } else {
+                                        &buf[..]
+                                    };
+                                    let raw = String::from_utf8_lossy(truncated);
+                                    let trimmed = raw.trim();
+                                    if !trimmed.is_empty() {
+                                        let redacted = oxideterm_audit::redact(trimmed);
+                                        tracing::warn!(
+                                            plugin = %stderr_plugin,
+                                            stderr = %redacted.as_str(),
+                                            "Native plugin stderr"
+                                        );
+                                        logged += 1;
+                                        if logged == MAX_LOGGED_LINES {
+                                            tracing::warn!(
+                                                plugin = %stderr_plugin,
+                                                max_lines = MAX_LOGGED_LINES,
+                                                "Native plugin stderr logging capped; draining remaining output"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }));
             }
             self.child = Some(child);

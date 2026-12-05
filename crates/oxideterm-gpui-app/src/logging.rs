@@ -25,12 +25,26 @@ const DEFAULT_LOG_FILTER: &str = "warn,\
 oxideterm_gpui_app=info,\
 oxideterm_ssh=info,\
 oxideterm_terminal=info,\
+oxideterm_forwarding=info,\
+oxideterm_sftp=info,\
+oxideterm_ftp=info,\
+oxideterm_mosh=info,\
+oxideterm_ble=info,\
+oxideterm_docker=info,\
+oxideterm_remote_desktop=info,\
+oxideterm_plugin_host_api=info,\
+oxideterm_plugin_registry=info,\
+oxideterm_plugin_wasm_runtime=info,\
+oxideterm_cloud_sync=info,\
+oxideterm_update=info,\
 oxideterm_gpui_connections=info,\
-oxideterm_update=info";
+oxideterm_gpui_remote_desktop=info,\
+oxideterm_gpui_sftp=info";
 const DEBUG_LOG_FILTER: &str = "warn,\
 oxideterm_gpui_app=debug,\
 oxideterm_gpui_platform=debug,\
 oxideterm_gpui_terminal=debug,\
+oxideterm_gpui_terminal_view=debug,\
 oxideterm_gpui_connections=debug,\
 oxideterm_gpui_sftp=debug,\
 oxideterm_gpui_remote_desktop=debug,\
@@ -39,29 +53,54 @@ oxideterm_gpui_forwards=debug,\
 oxideterm_gpui_editor=debug,\
 oxideterm_gpui_ide=debug,\
 oxideterm_gpui_ai=debug,\
+oxideterm_gpui_audit=debug,\
 oxideterm_gpui_cloud_sync=debug,\
 oxideterm_gpui_background=debug,\
+oxideterm_gpui_host_tools=debug,\
+oxideterm_gpui_markdown=debug,\
+oxideterm_gpui_onboarding=debug,\
+oxideterm_gpui_quick_commands=debug,\
+oxideterm_gpui_command_sender=debug,\
 oxideterm_gpui_settings_view=debug,\
+oxideterm_gpui_shell=debug,\
 oxideterm_gpui_ui=debug,\
 oxideterm_ssh=debug,\
 oxideterm_ssh_launch=debug,\
 oxideterm_terminal=debug,\
+oxideterm_terminal_emulator=debug,\
 oxideterm_forwarding=debug,\
 oxideterm_wsl_graphics=debug,\
 oxideterm_sftp=debug,\
 oxideterm_ftp=debug,\
 oxideterm_mosh=debug,\
 oxideterm_ble=debug,\
+oxideterm_docker=debug,\
+oxideterm_discovery=debug,\
 oxideterm_remote_desktop=debug,\
 oxideterm_connections=debug,\
 oxideterm_network_proxy=debug,\
 oxideterm_ai=debug,\
 oxideterm_public_mcp=debug,\
 oxideterm_public_mcp_host=debug,\
+oxideterm_plugin_manifest=debug,\
+oxideterm_plugin_protocol=debug,\
 oxideterm_plugin_registry=debug,\
 oxideterm_plugin_host_api=debug,\
+oxideterm_plugin_wasm_runtime=debug,\
+oxideterm_ide_core=debug,\
+oxideterm_ide_fs=debug,\
+oxideterm_local_files=debug,\
+oxideterm_modem_transfer=debug,\
+oxideterm_quick_commands=debug,\
+oxideterm_audit=debug,\
+oxideterm_settings=debug,\
+oxideterm_portable_runtime=debug,\
+oxideterm_secret_store=debug,\
+oxideterm_background_media=debug,\
+oxideterm_image_decoder=debug,\
 oxideterm_cloud_sync=debug,\
 oxideterm_update=debug,\
+russh=info,\
 gpui_pre=info,\
 gpui_pre_apple=info,\
 gpui_pre_macos=info,\
@@ -69,6 +108,17 @@ gpui_pre_windows=info,\
 gpui_pre_linux=info,\
 gpui_pre_wgpu=info,\
 zed_xim=info";
+
+/// Local RFC 3339 millisecond timestamp matching `oxideterm-native-crash.log` so
+/// users and maintainers can correlate main logs with crash reports and local clock time.
+struct LocalRfc3339Timer;
+
+impl fmt::time::FormatTime for LocalRfc3339Timer {
+    fn format_time(&self, writer: &mut fmt::format::Writer<'_>) -> std::fmt::Result {
+        let now = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, false);
+        writer.write_str(&now)
+    }
+}
 
 static CRASH_LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 static CRASH_LOG_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -199,9 +249,14 @@ pub(crate) fn init_file_logging(
 
     let subscriber = tracing_subscriber::registry().with(filter_layer).with(
         fmt::layer()
+            .with_timer(LocalRfc3339Timer)
             .with_writer(writer)
             .with_ansi(false)
-            .with_target(true),
+            .with_target(true)
+            .with_thread_names(true)
+            .with_thread_ids(true)
+            .with_file(true)
+            .with_line_number(true),
     );
 
     // Tests or embedding hosts may already have installed a global subscriber.
@@ -217,7 +272,30 @@ pub(crate) fn init_file_logging(
         debug_logging = settings.diagnostics.debug_logging,
         "OxideTerm native file logging initialized"
     );
+    log_environment_summary(settings, "startup");
     Ok(Some(guard))
+}
+
+fn log_environment_summary(settings: &PersistedSettings, trigger: &'static str) {
+    let portable = oxideterm_portable_runtime::is_portable_mode().unwrap_or(false);
+    tracing::info!(
+        trigger,
+        version = oxideterm_environment::app_version(),
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        portable,
+        language = ?settings.general.language,
+        render_profile = ?settings.appearance.render_profile,
+        terminal_renderer = ?settings.terminal.renderer,
+        adaptive_renderer = ?settings.terminal.adaptive_renderer,
+        frosted_glass = ?settings.appearance.frosted_glass,
+        update_channel = ?settings.general.update_channel,
+        update_source = ?settings.general.update_source,
+        update_proxy_mode = ?settings.general.update_proxy.mode,
+        upstream_proxy_configured = settings.network.upstream_proxy.is_some(),
+        debug_logging = settings.diagnostics.debug_logging,
+        "OxideTerm runtime environment"
+    );
 }
 
 fn build_log_filter(debug_logging: bool) -> EnvFilter {
@@ -228,7 +306,7 @@ fn build_log_filter(debug_logging: bool) -> EnvFilter {
     })
 }
 
-pub(crate) fn set_debug_logging_enabled(debug_logging: bool) {
+pub(crate) fn set_debug_logging_enabled(debug_logging: bool, settings: &PersistedSettings) {
     // Explicit RUST_LOG takes precedence over settings-driven filter toggles.
     if ENV_FILTER_OVERRIDDEN.get().copied().unwrap_or(false) {
         return;
@@ -239,6 +317,11 @@ pub(crate) fn set_debug_logging_enabled(debug_logging: bool) {
     let next_filter = build_log_filter(debug_logging);
     if handle.reload(next_filter).is_ok() {
         tracing::info!(debug_logging, "Updated OxideTerm native log filter");
+        if debug_logging {
+            // Re-emit the environment fingerprint when Debug logging is turned on
+            // mid-session so bug logs remain self-contained even after log compaction.
+            log_environment_summary(settings, "debug_enabled");
+        }
     }
 }
 
@@ -471,10 +554,16 @@ mod tests {
         let default_directives = build_log_filter(false).to_string();
         assert!(default_directives.contains("oxideterm_ssh=info"));
         assert!(default_directives.contains("oxideterm_terminal=info"));
+        assert!(default_directives.contains("oxideterm_remote_desktop=info"));
+        assert!(default_directives.contains("oxideterm_plugin_host_api=info"));
+        assert!(default_directives.contains("oxideterm_sftp=info"));
 
         let debug_directives = build_log_filter(true).to_string();
         assert!(debug_directives.contains("oxideterm_gpui_app=debug"));
         assert!(debug_directives.contains("oxideterm_forwarding=debug"));
+        assert!(debug_directives.contains("oxideterm_docker=debug"));
+        assert!(debug_directives.contains("oxideterm_plugin_wasm_runtime=debug"));
+        assert!(debug_directives.contains("russh=info"));
         assert!(debug_directives.contains("gpui_pre=info"));
         assert!(debug_directives.contains("gpui_pre_wgpu=info"));
         assert!(debug_directives.contains("gpui_pre_windows=info"));

@@ -76,11 +76,14 @@ impl CloudSyncOperationGuard {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if active.is_some() {
             if skip_if_busy {
+                tracing::debug!(kind = ?kind, active = ?*active, "Skipped cloud sync operation while busy");
                 return Ok(None);
             }
+            tracing::warn!(kind = ?kind, active = ?*active, "Rejected concurrent cloud sync operation");
             bail!("operation_in_progress: another cloud sync operation is already running");
         }
         *active = Some(kind);
+        tracing::info!(kind = ?kind, "Started cloud sync operation");
         Ok(Some(CloudSyncOperationPermit {
             guard: self.clone(),
             kind,

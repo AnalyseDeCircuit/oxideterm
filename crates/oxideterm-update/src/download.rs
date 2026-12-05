@@ -187,15 +187,35 @@ impl NativeUpdateClient {
         let manifest_url = self
             .resolve_manifest_url(request.channel, request.source)
             .await?;
-        let response = self
-            .http
-            .get(&manifest_url)
-            .send()
-            .await
-            .map_err(NativeUpdateError::ManifestFetch)?;
+        tracing::debug!(
+            channel = ?request.channel,
+            source = ?request.source,
+            current_version = %request.current_version,
+            install_flavor = ?request.install_flavor,
+            manifest_url = %manifest_url,
+            "Checking for native update manifest"
+        );
+        let response = self.http.get(&manifest_url).send().await.map_err(|error| {
+            tracing::warn!(
+                channel = ?request.channel,
+                source = ?request.source,
+                manifest_url = %manifest_url,
+                error = %error,
+                "Update manifest fetch failed"
+            );
+            NativeUpdateError::ManifestFetch(error)
+        })?;
         if !response.status().is_success() {
+            let status = response.status();
+            tracing::warn!(
+                channel = ?request.channel,
+                source = ?request.source,
+                status = status.as_u16(),
+                manifest_url = %manifest_url,
+                "Update manifest endpoint returned non-success status"
+            );
             return Err(NativeUpdateError::ManifestStatus {
-                status: response.status(),
+                status,
                 url: manifest_url,
             });
         }
@@ -204,8 +224,15 @@ impl NativeUpdateClient {
             .bytes()
             .await
             .map_err(NativeUpdateError::ManifestFetch)?;
-        let manifest: NativeUpdateManifest =
-            serde_json::from_slice(&bytes).map_err(NativeUpdateError::ManifestJson)?;
+        let manifest: NativeUpdateManifest = serde_json::from_slice(&bytes).map_err(|error| {
+            tracing::warn!(
+                channel = ?request.channel,
+                source = ?request.source,
+                error = %error,
+                "Failed to parse update manifest JSON"
+            );
+            NativeUpdateError::ManifestJson(error)
+        })?;
 
         match manifest.select_package(
             &request.current_version,
@@ -214,16 +241,37 @@ impl NativeUpdateClient {
         ) {
             Some(mut package) => {
                 package.url = rewrite_download_url_for_source(&package.url, request.source);
+                tracing::info!(
+                    channel = ?request.channel,
+                    source = ?request.source,
+                    version = %package.version,
+                    platform_key = %package.platform_key,
+                    "Update package available"
+                );
                 Ok(NativeUpdateStatus::Available(package))
             }
             None if manifest.platforms.is_empty() => Ok(NativeUpdateStatus::UpToDate),
             None if crate::is_update_newer(&manifest.version, &request.current_version) => {
+                tracing::warn!(
+                    version = %manifest.version,
+                    os = request.target.os(),
+                    arch = request.target.arch(),
+                    install_flavor = ?request.install_flavor,
+                    "Newer update manifest has no package matching current platform"
+                );
                 Err(NativeUpdateError::UnsupportedPlatform {
                     os: request.target.os(),
                     arch: request.target.arch(),
                 })
             }
-            None => Ok(NativeUpdateStatus::UpToDate),
+            None => {
+                tracing::debug!(
+                    current_version = %request.current_version,
+                    manifest_version = %manifest.version,
+                    "Application is up to date"
+                );
+                Ok(NativeUpdateStatus::UpToDate)
+            }
         }
     }
 
@@ -280,6 +328,13 @@ impl NativeUpdateClient {
         }
 
         let is_resumed = persisted.status.downloaded_bytes > 0;
+        tracing::info!(
+            version = %package.version,
+            platform_key = %package.platform_key,
+            resumed = is_resumed,
+            resumed_bytes = persisted.status.downloaded_bytes,
+            "Starting update package download"
+        );
         set_stage(&mut persisted.status, NativeUpdateStage::Downloading);
         save_state_file(&version_dir, &persisted).await?;
         emit_progress(
@@ -315,7 +370,19 @@ impl NativeUpdateClient {
             signature,
             &cancel,
         )
-        .await?;
+        .await
+        .inspect_err(|error| {
+            tracing::error!(
+                version = %package.version,
+                error = %error,
+                "Update package verification failed"
+            );
+        })?;
+        tracing::info!(
+            version = %package.version,
+            bytes,
+            "Update package verified and ready to install"
+        );
 
         let final_path = version_dir.join(package_file_name(&package));
         tokio::fs::rename(&part_path, &final_path)
@@ -374,9 +441,24 @@ impl NativeUpdateClient {
                 Err(error) => {
                     ensure_not_cancelled(cancel)?;
                     if next_attempt >= MAX_DOWNLOAD_ATTEMPTS {
+                        tracing::error!(
+                            attempt = next_attempt,
+                            max_attempts = MAX_DOWNLOAD_ATTEMPTS,
+                            downloaded_bytes = persisted.status.downloaded_bytes,
+                            error = %error,
+                            "Update download failed after exhausting retries"
+                        );
                         return Err(error);
                     }
                     let delay_ms = compute_retry_delay(next_attempt);
+                    tracing::warn!(
+                        attempt = next_attempt,
+                        max_attempts = MAX_DOWNLOAD_ATTEMPTS,
+                        retry_delay_ms = delay_ms,
+                        downloaded_bytes = persisted.status.downloaded_bytes,
+                        error = %error,
+                        "Update download attempt failed; backing off before retry"
+                    );
                     persisted.status.retry_delay_ms = Some(delay_ms);
                     persisted.status.timestamp = now_millis();
                     save_state_file(version_dir, persisted).await?;

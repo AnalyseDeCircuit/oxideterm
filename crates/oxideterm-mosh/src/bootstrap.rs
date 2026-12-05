@@ -199,6 +199,12 @@ pub async fn bootstrap_mosh(
 ) -> Result<MoshBootstrapResult, MoshBootstrapError> {
     validate_config(&config)?;
     let command = build_server_command(&config)?;
+    tracing::info!(
+        session_id = %config.session_id,
+        ip_family = ?config.ip_family,
+        udp_port = ?config.udp_port,
+        "Starting Mosh SSH bootstrap"
+    );
     let consumer = ConnectionConsumer::MoshBootstrap(config.session_id.clone());
     let mut client = SshTransportClient::new(config.ssh.clone());
     if let Some(prompt_handler) = context.prompt_handler {
@@ -210,7 +216,14 @@ pub async fn bootstrap_mosh(
 
     let connection = client
         .connect_dedicated_node_with_registry(context.registry.clone(), consumer.clone())
-        .await?;
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(
+                session_id = %config.session_id,
+                error = %error,
+                "Mosh SSH bootstrap connection failed"
+            );
+        })?;
     let connection_id = connection.connection_id().to_string();
     let release_guard = BootstrapConsumerGuard::new(context.registry, connection_id, consumer);
     let output = connection
@@ -221,10 +234,31 @@ pub async fn bootstrap_mosh(
             config.timeout,
             MAX_BOOTSTRAP_OUTPUT_BYTES,
         )
-        .await?;
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(
+                session_id = %config.session_id,
+                error = %error,
+                "Mosh remote server bootstrap command failed"
+            );
+        })?;
     drop(release_guard);
 
-    let (remote_port, key) = parse_server_output(&output)?;
+    let (remote_port, key) = parse_server_output(&output).inspect_err(|error| {
+        tracing::warn!(
+            session_id = %config.session_id,
+            exit_code = ?output.exit_code,
+            truncated = output.truncated,
+            error = %error,
+            "Failed to parse Mosh server bootstrap response"
+        );
+    })?;
+    tracing::info!(
+        session_id = %config.session_id,
+        remote_port,
+        ip_family = ?config.ip_family,
+        "Mosh SSH bootstrap succeeded"
+    );
     let remote_host = config
         .udp_host_override
         .filter(|host| !host.trim().is_empty())

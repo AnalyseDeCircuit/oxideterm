@@ -7410,6 +7410,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.20",
  "tokio",
+ "tracing",
  "uuid",
  "whoami",
  "zeroize",
@@ -8434,6 +8435,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.20",
  "tokio",
+ "tracing",
  "zeroize",
 ]
 
@@ -8500,6 +8502,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
+ "tracing",
  "uuid",
  "wat",
  "zeroize",
@@ -8556,6 +8559,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
  "wasmtime",
  "wasmtime-wasi",
  "wat",
@@ -8692,11 +8696,13 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "oxideterm-atomic-file",
+ "oxideterm-audit",
  "oxideterm-environment",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
+ "tracing",
  "uuid",
  "zeroize",
 ]
@@ -9089,6 +9095,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
+ "tracing",
  "uuid",
  "windows 0.61.3",
  "zip",

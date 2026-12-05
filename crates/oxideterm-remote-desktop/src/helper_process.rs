@@ -44,7 +44,7 @@ pub(crate) fn spawn_remote_desktop_helper(
         .args(&provider.entry.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     if let Some(working_dir) = provider.entry.working_dir.as_ref() {
         command.current_dir(working_dir);
     } else if let Some(working_dir) = resolved.working_dir.as_ref() {

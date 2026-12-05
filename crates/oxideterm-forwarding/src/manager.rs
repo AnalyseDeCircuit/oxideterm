@@ -269,8 +269,28 @@ impl ForwardingManager {
                             }),
                     };
 
-                if let Ok(active_rule) = &result {
-                    self.emit_status_changed(&active_rule.id, active_rule.status.clone(), None);
+                match &result {
+                    Ok(active_rule) => {
+                        tracing::info!(
+                            session_id = %self.session_id,
+                            rule_id = %active_rule.id,
+                            forward_type = ?active_rule.forward_type,
+                            bind_port = active_rule.bind_port,
+                            target_port = active_rule.target_port,
+                            automatic,
+                            "Started port forward"
+                        );
+                        self.emit_status_changed(&active_rule.id, active_rule.status.clone(), None);
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            session_id = %self.session_id,
+                            action,
+                            automatic,
+                            error = %error,
+                            "Failed to start port forward"
+                        );
+                    }
                 }
                 result
             }
