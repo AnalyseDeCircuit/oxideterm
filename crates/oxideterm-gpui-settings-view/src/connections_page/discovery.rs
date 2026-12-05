@@ -467,6 +467,16 @@ impl SourceEditor {
         }
     }
 
+    pub(crate) fn json_option_matches(value: &Value, encoded: &str) -> bool {
+        // `field.value` stores JSON-serialized option text (`Value::to_string()`).
+        // `Value::PartialEq<str>` unquotes strings and rejects `null`/numbers, so
+        // compare against the serialized form rather than `value == encoded`.
+        #[allow(clippy::cmp_owned)]
+        {
+            value.to_string() == encoded
+        }
+    }
+
     pub(crate) fn select_choice(&mut self, field_index: usize, option_index: usize) {
         let Some(field) = self.fields.get_mut(field_index) else {
             return;
@@ -474,7 +484,7 @@ impl SourceEditor {
         let changed = field
             .options
             .get(option_index)
-            .is_some_and(|(_, v)| *v != field.value);
+            .is_some_and(|(_, v)| !Self::json_option_matches(v, &field.value));
         field.select(option_index);
         if changed {
             self.clear_dependent_secrets(field_index);
@@ -504,7 +514,12 @@ impl SourceEditor {
                     let value = match field.kind.as_str() {
                         "checkbox" => Value::Bool(text == "true"),
                         "select" if text.is_empty() => continue,
-                        "select" => field.options.iter().find(|(_, v)| v == text)?.1.clone(),
+                        "select" => field
+                            .options
+                            .iter()
+                            .find(|(_, v)| Self::json_option_matches(v, text))?
+                            .1
+                            .clone(),
                         "number" if text.is_empty() => {
                             source.config.as_object_mut()?.remove(key);
                             continue;
@@ -530,7 +545,11 @@ impl SourceEditor {
                 }
                 Slot::SshAuth => source.ssh_preferences.auth = self.ssh_auth()?,
                 Slot::Totp => {
-                    let value = &field.options.iter().find(|(_, v)| v == text)?.1;
+                    let value = &field
+                        .options
+                        .iter()
+                        .find(|(_, v)| Self::json_option_matches(v, text))?
+                        .1;
                     source.ssh_preferences.totp_credential_id = value.as_str().map(str::to_owned);
                 }
                 Slot::Passphrase => {
@@ -782,7 +801,7 @@ impl ConnectionPage<'_> {
                         field
                             .options
                             .iter()
-                            .find(|(_, v)| *v == field.value)
+                            .find(|(_, v)| SourceEditor::json_option_matches(v, &field.value))
                             .map(|o| o.0.clone())
                             .unwrap_or_else(|| match field.slot {
                                 Slot::Totp => self.i18n.t("settings_view.totp.unavailable"),

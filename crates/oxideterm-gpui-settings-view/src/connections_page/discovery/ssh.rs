@@ -106,7 +106,7 @@ impl SourceEditor {
         field
             .options
             .iter()
-            .find(|(_, value)| *value == field.value)?
+            .find(|(_, value)| Self::json_option_matches(value, &field.value))?
             .1
             .as_str()
     }

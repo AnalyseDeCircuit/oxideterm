@@ -143,7 +143,14 @@ impl SettingsSelectMenu<'_> {
                 for (index, (label, value)) in field.options.iter().enumerate() {
                     let editor_id = editor_id.clone();
                     popup = popup.child(select_option_action(
-                        select_option(self.tokens, label.clone(), field.value == *value),
+                        select_option(
+                            self.tokens,
+                            label.clone(),
+                            crate::connections_page::SourceEditor::json_option_matches(
+                                value,
+                                &field.value,
+                            ),
+                        ),
                         false,
                         false,
                         self.action(move |this, _, window, cx| {

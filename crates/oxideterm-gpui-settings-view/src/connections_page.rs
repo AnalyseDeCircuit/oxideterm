@@ -36,7 +36,7 @@ mod actions;
 mod discovery;
 mod importer;
 pub use discovery::DiscoveryProviderChoice;
-pub(crate) use discovery::DiscoverySettingsState;
+pub(crate) use discovery::{DiscoverySettingsState, SourceEditor};
 pub use importer::{
     connection_import_duplicate_strategy_label, connection_import_source_label,
     connection_import_source_options,
