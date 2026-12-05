@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use super::{
     BackgroundGalleryOperationResult, CliCompanionOperation, DataDirectoryOperationResult,
     KeybindingFileOperationResult, SettingsWorkspaceEntity, SettingsWorkspaceEvent,
-    SettingsWorkspaceToast, ThemeEditorOperationResult, ThemeImportResult,
+    SettingsWorkspaceToast, ThemeEditorOperationResult, ThemeExportResult, ThemeImportResult,
 };
 use crate::{components::SettingsEdit, native_update::NativeUpdateRenderState};
 
@@ -142,6 +142,22 @@ impl SettingsWorkspaceEntity {
                             .replace("{{error}}", &error),
                         Error,
                     )],
+                })
+                .collect(),
+            SettingsWorkspaceEvent::ThemeExportReady => self
+                .take_theme_export_results()
+                .into_iter()
+                .map(|result| match result {
+                    ThemeExportResult::Exported { filename } => Notice(
+                        i18n.t("settings_view.appearance.theme_export_success")
+                            .replace("{{file}}", &filename),
+                        Success,
+                    ),
+                    ThemeExportResult::Failed(error) => Notice(
+                        i18n.t("settings_view.appearance.theme_export_error")
+                            .replace("{{error}}", &error),
+                        Error,
+                    ),
                 })
                 .collect(),
             SettingsWorkspaceEvent::ThemeEditorOperationReady => self

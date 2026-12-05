@@ -980,6 +980,7 @@
       "theme_import_success": "主题 \"{{name}}\" 导入成功",
       "theme_import_error": "导入主题失败：{{error}}",
       "theme_export_success": "主题导出成功",
+      "theme_export_error": "导出主题失败：{{error}}",
       "density": "界面密度",
       "density_hint": "控制界面中的间距和内边距",
       "density_compact": "紧凑",

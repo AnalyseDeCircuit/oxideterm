@@ -980,6 +980,7 @@
       "theme_import_success": "Design \"{{name}}\" erfolgreich importiert",
       "theme_import_error": "Import des Designs fehlgeschlagen: {{error}}",
       "theme_export_success": "Design erfolgreich exportiert",
+      "theme_export_error": "Design-Export fehlgeschlagen: {{error}}",
       "density": "UI-Dichte",
       "density_hint": "Abstände und Padding in der Benutzeroberfläche steuern",
       "density_compact": "Kompakt",

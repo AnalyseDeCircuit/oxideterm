@@ -980,6 +980,7 @@
       "theme_import_success": "테마 \"{{name}}\" 가져오기 성공",
       "theme_import_error": "테마 가져오기 실패: {{error}}",
       "theme_export_success": "테마 내보내기 성공",
+      "theme_export_error": "테마 내보내기 실패: {{error}}",
       "density": "UI 밀도",
       "density_hint": "인터페이스 전반의 간격과 패딩 제어",
       "density_compact": "컴팩트",

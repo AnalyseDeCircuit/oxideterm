@@ -980,6 +980,7 @@
       "theme_import_success": "Thème \"{{name}}\" importé avec succès",
       "theme_import_error": "Échec de l'import du thème : {{error}}",
       "theme_export_success": "Thème exporté avec succès",
+      "theme_export_error": "Échec de l'exportation du thème : {{error}}",
       "density": "Densité de l'interface",
       "density_hint": "Contrôler l'espacement et le padding dans l'interface",
       "density_compact": "Compact",

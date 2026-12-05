@@ -29,6 +29,7 @@ pub enum AppearanceAction {
     Scheme(bool),
     Assign(bool),
     Import(ThemeTarget),
+    Export(ThemeTarget),
     Edit(ThemeTarget),
     New(ThemeTarget),
     Corner(CornerStyle),
@@ -281,11 +282,17 @@ impl CoreAppearancePage<'_> {
                             .items_center()
                             .gap(px(self.tokens.spacing.two))
                             .when(self.desktop, |actions| {
-                                actions.child(self.appearance_action_button(
-                                    "lucide/upload.svg",
-                                    self.i18n.t("settings_view.appearance.theme_import"),
-                                    self.press(AppearanceAction::Import(target)),
-                                ))
+                                actions
+                                    .child(self.appearance_action_button(
+                                        "lucide/upload.svg",
+                                        self.i18n.t("settings_view.appearance.theme_import"),
+                                        self.press(AppearanceAction::Import(target)),
+                                    ))
+                                    .child(self.appearance_action_button(
+                                        "lucide/download.svg",
+                                        self.i18n.t("settings_view.appearance.theme_export"),
+                                        self.press(AppearanceAction::Export(target)),
+                                    ))
                             })
                             .when(is_custom_theme_id(selected_id), |actions| {
                                 actions.child(self.appearance_action_button(

@@ -209,6 +209,31 @@ impl SettingsWorkspaceEntity {
         self.start_theme_import(target, self.editing_scheme(), selection, runtime, cx);
     }
 
+    pub fn pick_theme_export(
+        &mut self,
+        target: ThemeTarget,
+        settings: &PersistedSettings,
+        system_dark: bool,
+        runtime: tokio::runtime::Handle,
+        cx: &mut Context<Self>,
+    ) {
+        let dark = self.appearance_edit_dark.unwrap_or(system_dark);
+        let theme_id = target.scheme_id(settings, dark);
+        match oxideterm_settings_model::export_theme(settings, theme_id) {
+            Ok((suggested_filename, json)) => {
+                let selection = pick_save_path(
+                    cx,
+                    default_ssh_config_export_directory(),
+                    &suggested_filename,
+                );
+                self.start_theme_export(Ok(json), selection, runtime, cx);
+            }
+            Err(error) => {
+                self.start_theme_export(Err(error), async { Ok(None) }, runtime, cx);
+            }
+        }
+    }
+
     pub fn editing_scheme(&self) -> Option<bool> {
         Some(self.appearance_edit_dark.unwrap_or(false))
     }

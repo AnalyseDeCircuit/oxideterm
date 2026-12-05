@@ -980,6 +980,7 @@
       "theme_import_success": "Nhập giao diện \"{{name}}\" thành công",
       "theme_import_error": "Nhập giao diện thất bại: {{error}}",
       "theme_export_success": "Xuất giao diện thành công",
+      "theme_export_error": "Xuất giao diện thất bại: {{error}}",
       "density": "Mật độ giao diện",
       "density_hint": "Kiểm soát khoảng cách và đệm trong giao diện",
       "density_compact": "Gọn gàng",

@@ -980,6 +980,7 @@
       "theme_import_success": "テーマ「{{name}}」のインポートに成功しました",
       "theme_import_error": "テーマのインポートに失敗しました：{{error}}",
       "theme_export_success": "テーマのエクスポートに成功しました",
+      "theme_export_error": "テーマのエクスポートに失敗しました: {{error}}",
       "density": "UI密度",
       "density_hint": "インターフェース全体のスペースとパディングを制御",
       "density_compact": "コンパクト",

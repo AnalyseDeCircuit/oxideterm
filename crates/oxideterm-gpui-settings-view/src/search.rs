@@ -442,6 +442,7 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.appearance.system_dark",
                 "settings_view.custom_theme.create",
                 "settings_view.appearance.theme_import",
+                "settings_view.appearance.theme_export",
             ],
         ),
         settings_search_entry(

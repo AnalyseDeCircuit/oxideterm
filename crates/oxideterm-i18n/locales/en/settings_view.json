@@ -980,6 +980,7 @@
       "theme_import_success": "Theme \"{{name}}\" imported successfully",
       "theme_import_error": "Failed to import theme: {{error}}",
       "theme_export_success": "Theme exported successfully",
+      "theme_export_error": "Failed to export theme: {{error}}",
       "density": "UI Density",
       "density_hint": "Control spacing and padding throughout the interface",
       "density_compact": "Compact",

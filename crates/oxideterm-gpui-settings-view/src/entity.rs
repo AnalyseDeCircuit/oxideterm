@@ -294,6 +294,11 @@ pub enum ThemeImportResult {
     Failed(String),
 }
 
+pub enum ThemeExportResult {
+    Exported { filename: String },
+    Failed(String),
+}
+
 /// Moves a completed theme editor action into the root persistence adapter.
 pub enum ThemeEditorOperationResult {
     Save(Arc<ThemeEditorState>),
@@ -466,6 +471,8 @@ pub struct SettingsWorkspaceEntity {
     background_gallery_results: VecDeque<BackgroundGalleryOperationResult>,
     theme_import_task: Option<Task<()>>,
     theme_import_results: VecDeque<ThemeImportResult>,
+    theme_export_task: Option<Task<()>>,
+    theme_export_results: VecDeque<ThemeExportResult>,
     theme_editor: Option<Arc<ThemeEditorState>>,
     theme_editor_presence: oxideterm_gpui_ui::motion::ExitPresence,
     theme_editor_exit_action: Option<ThemeEditorExitAction>,
@@ -539,6 +546,7 @@ pub enum SettingsWorkspaceEvent {
     BackgroundBlurCommitReady(Option<bool>, i64),
     BackgroundGalleryOperationReady,
     ThemeImportReady,
+    ThemeExportReady,
     ThemeEditorOperationReady,
     KeybindingFileOperationReady,
     HighlightDraftChanged(SettingsInput),
@@ -679,6 +687,8 @@ impl SettingsWorkspaceEntity {
             background_gallery_results: VecDeque::new(),
             theme_import_task: None,
             theme_import_results: VecDeque::new(),
+            theme_export_task: None,
+            theme_export_results: VecDeque::new(),
             theme_editor: None,
             theme_editor_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             theme_editor_exit_action: None,
@@ -1686,6 +1696,68 @@ impl SettingsWorkspaceEntity {
 
     pub fn take_theme_import_results(&mut self) -> VecDeque<ThemeImportResult> {
         std::mem::take(&mut self.theme_import_results)
+    }
+
+    pub fn start_theme_export(
+        &mut self,
+        payload: Result<String, String>,
+        selection: impl std::future::Future<Output = Result<Option<PathBuf>, String>> + 'static,
+        runtime: tokio::runtime::Handle,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.theme_export_task.is_some() {
+            return false;
+        }
+        let json = match payload {
+            Ok(json) => json,
+            Err(error) => {
+                self.theme_export_results
+                    .push_back(ThemeExportResult::Failed(error));
+                cx.emit(SettingsWorkspaceEvent::ThemeExportReady);
+                cx.notify();
+                return false;
+            }
+        };
+
+        self.theme_export_task = Some(cx.spawn(async move |settings, cx| {
+            let outcome = match selection.await {
+                Ok(None) => None,
+                Err(error) => Some(ThemeExportResult::Failed(error)),
+                Ok(Some(path)) => {
+                    let filename = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .map(ToOwned::to_owned)
+                        .unwrap_or_else(|| path.display().to_string());
+                    let write_path = path.clone();
+                    let result = runtime
+                        .spawn_blocking(move || {
+                            std::fs::write(write_path, json).map_err(|error| error.to_string())
+                        })
+                        .await
+                        .map_err(|error| error.to_string())
+                        .and_then(|result| result);
+                    Some(match result {
+                        Ok(()) => ThemeExportResult::Exported { filename },
+                        Err(error) => ThemeExportResult::Failed(error),
+                    })
+                }
+            };
+            let _ = settings.update(cx, |settings, cx| {
+                settings.theme_export_task = None;
+                if let Some(outcome) = outcome {
+                    settings.theme_export_results.push_back(outcome);
+                    cx.emit(SettingsWorkspaceEvent::ThemeExportReady);
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+        true
+    }
+
+    pub fn take_theme_export_results(&mut self) -> VecDeque<ThemeExportResult> {
+        std::mem::take(&mut self.theme_export_results)
     }
 
     pub fn theme_editor(&self) -> Option<&ThemeEditorState> {

@@ -54,6 +54,20 @@ impl WorkspaceApp {
                 });
                 cx.stop_propagation();
             }
+            AppearanceAction::Export(target) => {
+                let settings = self.settings_store.settings().clone();
+                let system_dark = self.system_dark;
+                self.settings_workspace.update(cx, |s, cx| {
+                    s.pick_theme_export(
+                        target,
+                        &settings,
+                        system_dark,
+                        self.forwarding_runtime.handle().clone(),
+                        cx,
+                    );
+                });
+                cx.stop_propagation();
+            }
             AppearanceAction::Edit(target) => {
                 let dark = self.appearance_edit_scheme(cx).unwrap_or(self.system_dark);
                 let id = target
