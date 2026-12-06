@@ -285,7 +285,11 @@ impl EtDraftSettings {
                     && profile.auth.cert_path().unwrap_or_default() == form.cert_path.trim()
             })
             .and_then(|profile| match form.auth_tab {
-                SshAuthTab::Password if form.password.is_empty() && !form.empty_password => {
+                SshAuthTab::Password
+                    if form.password.is_empty()
+                        && !form.empty_password
+                        && !profile.auth.uses_empty_password() =>
+                {
                     store.get_saved_auth_password(&profile.auth).ok()
                 }
                 SshAuthTab::DefaultKey
@@ -497,6 +501,40 @@ fn preserve_tunnel_ids(tunnels: &mut [SavedEtTunnel], previous: &[SavedEtTunnel]
 mod tests {
     use super::*;
     use oxideterm_connections::SavedEtTunnelEndpoint::Tcp;
+
+    #[test]
+    fn disabling_saved_et_empty_password_prompts_on_connect() {
+        let profile = oxideterm_connections::SavedEtProfile::new(
+            "ET",
+            "shell.test",
+            22,
+            "user",
+            SavedAuth::Password {
+                empty_password: true,
+                keychain_id: None,
+                plaintext_password: None,
+            },
+        );
+        let mut form = form_from_et_profile(&profile, String::new());
+        form.empty_password = false;
+        let data = oxideterm_connections::ConnectionStoreData {
+            et_profiles: vec![profile],
+            ..Default::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+        let store = ConnectionStore::load_read_only(path).unwrap();
+        let open = EtDraftSettings::read(&form)
+            .unwrap()
+            .connect(&mut form, &store, &I18n::default())
+            .unwrap();
+
+        assert!(matches!(
+            open.config.auth,
+            AuthMethod::Password { prompt: true, .. }
+        ));
+    }
 
     #[test]
     fn saved_tunnel_ids_follow_rules_when_the_editor_reorders_them() {
