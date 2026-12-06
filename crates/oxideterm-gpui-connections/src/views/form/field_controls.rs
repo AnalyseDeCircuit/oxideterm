@@ -8278,6 +8278,8 @@ impl ConnectionFormView {
                 .is_some_and(|form| form.open_sftp_on_connect);
             return self.render_open_sftp_switch(checked, cx);
         }
+        let guomi_preset = self.capabilities.guomi_preset.clone();
+        let has_guomi_preset = !guomi_preset.is_default();
         let Some((
             connect_timeout_seconds_text,
             keep_alive_interval_seconds_text,
@@ -8291,6 +8293,7 @@ impl ConnectionFormView {
             gssapi_delegate_credentials,
             gssapi_credentials_available,
             ssh_algorithms_custom_count,
+            guomi_preset_active,
         )) = self.connection_form_state(cx).form.as_ref().map(|form| {
             (
                 form.connect_timeout_seconds_text.clone(),
@@ -8314,6 +8317,7 @@ impl ConnectionFormView {
                 .into_iter()
                 .filter(|customized| *customized)
                 .count(),
+                has_guomi_preset && form.ssh_algorithms == guomi_preset,
             )
         })
         else {
@@ -8706,16 +8710,45 @@ impl ConnectionFormView {
                 )
             })
             .child(self.form_hairline())
-            .child(self.render_connection_switch_row_with_help(
-                "new-connection-legacy-ssh-compatibility-help",
-                "new-connection-legacy-ssh-compatibility",
-                "ssh.form.legacy_ssh_compatibility",
-                "ssh.form.legacy_ssh_compatibility_hint",
-                legacy_ssh_compatibility,
-                false,
-                |form| form.legacy_ssh_compatibility = !form.legacy_ssh_compatibility,
-                cx,
-            ))
+            .child({
+                let legacy_clear_guomi = guomi_preset.clone();
+                self.render_connection_switch_row_with_help(
+                    "new-connection-legacy-ssh-compatibility-help",
+                    "new-connection-legacy-ssh-compatibility",
+                    "ssh.form.legacy_ssh_compatibility",
+                    "ssh.form.legacy_ssh_compatibility_hint",
+                    legacy_ssh_compatibility,
+                    false,
+                    move |form| {
+                        form.legacy_ssh_compatibility = !form.legacy_ssh_compatibility;
+                        if form.legacy_ssh_compatibility && form.ssh_algorithms == legacy_clear_guomi
+                        {
+                            form.ssh_algorithms = Default::default();
+                        }
+                    },
+                    cx,
+                )
+            })
+            .when(has_guomi_preset, |el| {
+                let guomi_preset = guomi_preset.clone();
+                el.child(self.form_hairline()).child(
+                    self.render_connection_switch_row(
+                        "new-connection-guomi-ssh-suite",
+                        self.i18n.t("ssh.form.ssh_algorithms_apply_guomi"),
+                        guomi_preset_active,
+                        false,
+                        move |form| {
+                            if form.ssh_algorithms == guomi_preset {
+                                form.ssh_algorithms = Default::default();
+                            } else {
+                                form.legacy_ssh_compatibility = false;
+                                form.ssh_algorithms = guomi_preset.clone();
+                            }
+                        },
+                        cx,
+                    ),
+                )
+            })
             .child(self.form_hairline())
             .child(self.render_connection_disclosure_row(
                 "ssh-summary-SshAlgorithms",
