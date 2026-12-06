@@ -336,9 +336,10 @@ pub struct TermDamageIterator<'a> {
 
 impl<'a> TermDamageIterator<'a> {
     pub fn new(line_damage: &'a [LineDamageBounds], display_offset: usize) -> Self {
-        let num_lines = line_damage.len();
-        // Filter out invisible damage.
-        let line_damage = &line_damage[..num_lines.saturating_sub(display_offset)];
+        // Live rows below the scrolled viewport stay reportable: overwrites
+        // there must stay visible to damage consumers (selection pruning)
+        // even while the rows themselves are off-screen. Consumers map the
+        // entries to visible snapshot rows and filter out-of-range ones.
         Self { display_offset, line_damage: line_damage.iter() }
     }
 }
@@ -1400,7 +1401,12 @@ impl<T: EventListener> Term<T> {
 
             self.grid[line].cell_mut(column).push_zerowidth(c);
             let width = if self.grid[line].cell(column).flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
-            self.erase_sixel(line.0, line.0 + 1, column.0, (column.0 + width).min(self.columns()));
+            let right = (column.0 + width).min(self.columns());
+            self.erase_sixel(line.0, line.0 + 1, column.0, right);
+            // A zero-width mark mutates the cell behind the cursor without
+            // moving the cursor onto it, so without explicit damage both
+            // repaint and selection pruning miss the change.
+            self.damage.damage_line(line.0 as usize, column.0, right - 1);
             return;
         }
 
