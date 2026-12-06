@@ -517,6 +517,12 @@ def verify_appimage(path: Path, expected_version: str) -> None:
                 raise RuntimeError(f"{path.name} does not contain {name}")
         if not list((extracted / "usr" / "lib").glob("libgssapi*.so*")):
             raise RuntimeError(f"{path.name} does not contain the Kerberos GSSAPI runtime")
+        for forbidden in ("libstdc++.so*", "libgcc_s.so*", "libvulkan.so*", "libGL*.so*", "libEGL.so*", "libdrm*.so*"):
+            bundled = list((extracted / "usr" / "lib").glob(forbidden))
+            if bundled:
+                raise RuntimeError(
+                    f"{path.name} must not bundle host runtime/GPU library {bundled[0].name}"
+                )
         versions = list(extracted.rglob(PACKAGE_VERSION_FILENAME))
         if not versions or all(item.read_text(encoding="utf-8").strip() != expected_version for item in versions):
             raise RuntimeError(f"{path.name} does not contain version {expected_version}")

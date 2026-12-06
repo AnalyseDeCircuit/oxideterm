@@ -851,6 +851,25 @@ class LinuxPackagingTests(unittest.TestCase):
         self.assertFalse(
             package_native.linux_supports_appimage("loongarch64-unknown-linux-gnu")
         )
+        for host_lib in (
+            "libstdc++.so.6",
+            "libgcc_s.so.1",
+            "libvulkan.so.1",
+            "libGL.so.1",
+            "libEGL.so.1",
+            "libdrm.so.2",
+            "libdrm_amdgpu.so.1",
+            "libxkbcommon.so.0",
+        ):
+            self.assertTrue(
+                host_lib.startswith(package_native.LINUX_APPIMAGE_SYSTEM_LIBRARY_PREFIXES),
+                f"{host_lib} must not be bundled into AppImage usr/lib",
+            )
+        for bundled_lib in ("libgssapi_krb5.so.2", "libgstreamer-1.0.so.0"):
+            self.assertFalse(
+                bundled_lib.startswith(package_native.LINUX_APPIMAGE_SYSTEM_LIBRARY_PREFIXES),
+                f"{bundled_lib} must remain bundled in AppImage usr/lib",
+            )
         self.assertEqual(
             package_native.linux_rpm_version_release("2.0.0-gpui-preview.16"),
             ("2.0.0", "0.gpui.preview.16"),

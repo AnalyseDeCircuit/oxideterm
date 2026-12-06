@@ -83,6 +83,7 @@ LINUX_MEDIA_FACTORIES = (
     "matroskademux", "avidemux", "oggdemux", "flvdemux",
 )
 LINUX_APPIMAGE_SYSTEM_LIBRARY_PREFIXES = (
+    # Core C / glibc runtime
     "ld-linux",
     "libanl.so",
     "libc.so",
@@ -92,6 +93,32 @@ LINUX_APPIMAGE_SYSTEM_LIBRARY_PREFIXES = (
     "libresolv.so",
     "librt.so",
     "libutil.so",
+    # Core C++ / GCC runtime: bundling older build-container copies shadows the
+    # host's libstdc++/libgcc_s and breaks newer Vulkan/Mesa ICDs (missing GLIBCXX_*).
+    "libstdc++.so",
+    "libgcc_s.so",
+    # Host GPU, graphics driver, and display ABI libraries
+    "libasound.so",
+    "libdrm.so",
+    "libdrm_",
+    "libEGL.so",
+    "libfontconfig.so",
+    "libfreetype.so",
+    "libgbm.so",
+    "libGL.so",
+    "libGLdispatch.so",
+    "libGLESv2.so",
+    "libGLX.so",
+    "libOpenGL.so",
+    "libvulkan.so",
+    "libwayland-client.so",
+    "libwayland-cursor.so",
+    "libwayland-egl.so",
+    "libwayland-server.so",
+    "libX11.so",
+    "libX11-xcb.so",
+    "libxcb.so",
+    "libxkbcommon.so",
 )
 RELEASE_DOCUMENTS = (
     (ROOT_DIR / "LICENSE", "LICENSE"),
