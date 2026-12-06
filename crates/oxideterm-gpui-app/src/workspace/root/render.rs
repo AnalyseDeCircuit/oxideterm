@@ -365,7 +365,7 @@ impl WorkspaceApp {
             .flow
             .read(cx)
             .has_keyboard_interactive_challenge();
-        let overlay_layers = {
+        let mut overlay_layers = {
             let tokens = self.tokens;
             let i18n = &self.i18n;
             let mono_font_family = settings_mono_font_family(self.settings_store.settings());
@@ -373,8 +373,13 @@ impl WorkspaceApp {
                 &tokens,
                 oxideterm_gpui_ui::motion::MotionDuration::Control,
             );
+            let rising_exit_duration = oxideterm_gpui_ui::motion::exit_duration(
+                &tokens,
+                oxideterm_gpui_ui::motion::MotionDuration::Drift,
+            );
             self.overlay.update(cx, |overlay, cx| {
                 overlay.set_control_exit_duration(control_exit_duration, cx);
+                overlay.set_rising_exit_duration(rising_exit_duration);
                 overlay.render_layers(
                     &tokens,
                     i18n,
@@ -385,6 +390,13 @@ impl WorkspaceApp {
                 )
             })
         };
+        // Rising notices render here so their text can join the workspace
+        // selection/copy pipeline instead of being plain labels.
+        if let Some(notices) =
+            self.render_rising_notices(&self.tokens, f32::from(window.viewport_size().height), cx)
+        {
+            overlay_layers.push(notices);
+        }
         let environment = self.shell_environment();
         let settings = self.settings_store.settings();
         let zen_mode = environment.zen_mode;
