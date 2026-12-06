@@ -1347,4 +1347,14 @@ impl KnowledgePreviewFrame {
             }),
         }
     }
+
+    pub fn with_run_handler(
+        mut self,
+        handler: oxideterm_gpui_markdown::render::MarkdownCodeRunHandler,
+    ) -> Self {
+        let mut actions = self.actions.unwrap_or_default();
+        actions.on_run = Some(handler);
+        self.actions = Some(actions);
+        self
+    }
 }

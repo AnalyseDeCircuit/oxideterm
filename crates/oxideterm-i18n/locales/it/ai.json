@@ -631,6 +631,22 @@
       "discard_quit": "Esci senza salvare",
       "older": "Messaggi precedenti",
       "newer": "Messaggi successivi"
+    },
+    "knowledge": {
+      "runbook": {
+        "local_shell": "Shell locale",
+        "connected": "Connesso",
+        "run": "Esegui",
+        "stop": "Ferma",
+        "open_terminal": "Apri nel terminale",
+        "running": "Esecuzione comando...",
+        "exit_code": "Codice",
+        "truncated": "(output troncato)",
+        "no_output": "(nessun output)",
+        "ready_hint": "Seleziona un host di destinazione e fai clic su Esegui.",
+        "connect_first": "Questo host non è ancora connesso. Connettiti prima o fai clic su Apri nel terminale.",
+        "timed_out": "Timeout del comando dopo 30 s."
+      }
     }
   }
 }

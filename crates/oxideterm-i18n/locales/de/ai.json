@@ -631,6 +631,22 @@
       "discard_quit": "Ohne Speichern beenden",
       "older": "Frühere Nachrichten",
       "newer": "Spätere Nachrichten"
+    },
+    "knowledge": {
+      "runbook": {
+        "local_shell": "Lokale Shell",
+        "connected": "Verbunden",
+        "run": "Ausführen",
+        "stop": "Stoppen",
+        "open_terminal": "Im Terminal öffnen",
+        "running": "Befehl wird ausgeführt...",
+        "exit_code": "Exit-Code",
+        "truncated": "(Ausgabe gekürzt)",
+        "no_output": "(keine Ausgabe)",
+        "ready_hint": "Zielhost auswählen und auf Ausführen klicken.",
+        "connect_first": "Dieser Host ist noch nicht verbunden. Zuerst verbinden oder Im Terminal öffnen wählen.",
+        "timed_out": "Zeitüberschreitung nach 30 Sekunden."
+      }
     }
   }
 }

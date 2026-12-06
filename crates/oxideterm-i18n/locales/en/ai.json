@@ -631,6 +631,22 @@
       "discard_quit": "Quit without saving",
       "older": "Earlier messages",
       "newer": "Later messages"
+    },
+    "knowledge": {
+      "runbook": {
+        "local_shell": "Local Shell",
+        "connected": "Connected",
+        "run": "Run",
+        "stop": "Stop",
+        "open_terminal": "Open in Terminal",
+        "running": "Running command...",
+        "exit_code": "Exit",
+        "truncated": "(output truncated)",
+        "no_output": "(no output)",
+        "ready_hint": "Select a target host and click Run to execute this snippet.",
+        "connect_first": "This host is not connected yet. Connect first or click Open in Terminal.",
+        "timed_out": "Command timed out after 30s."
+      }
     }
   }
 }

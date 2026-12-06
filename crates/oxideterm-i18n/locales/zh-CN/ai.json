@@ -631,6 +631,22 @@
       "discard_quit": "放弃未保存内容并退出",
       "older": "更早的消息",
       "newer": "较新的消息"
+    },
+    "knowledge": {
+      "runbook": {
+        "local_shell": "本机 Shell",
+        "connected": "已连接",
+        "run": "运行",
+        "stop": "停止",
+        "open_terminal": "在终端打开",
+        "running": "正在执行命令...",
+        "exit_code": "退出码",
+        "truncated": "（输出已截断）",
+        "no_output": "（无输出）",
+        "ready_hint": "选择目标主机后点击「运行」执行此代码段。",
+        "connect_first": "该主机尚未连接，请先连接或点击「在终端打开」。",
+        "timed_out": "命令执行超时（30 秒）。"
+      }
     }
   }
 }

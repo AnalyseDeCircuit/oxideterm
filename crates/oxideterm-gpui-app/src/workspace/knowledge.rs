@@ -6,7 +6,8 @@ use oxideterm_gpui_ai::knowledge::{
     editor::{KnowledgePreviewFrame, KnowledgePreviewSource},
     workspace::{
         KnowledgeBindings, KnowledgeEnvironment, KnowledgeInput, KnowledgeInputFrame,
-        KnowledgeInputRequest, KnowledgeRequest, KnowledgeWorkspaceEntity,
+        KnowledgeInputRequest, KnowledgeRequest, KnowledgeRunResult, KnowledgeRunTarget,
+        KnowledgeRunTargetOption, KnowledgeWorkspaceEntity,
     },
 };
 
@@ -162,6 +163,69 @@ impl WorkspaceApp {
                         app.settings_store.settings(),
                         &app.i18n,
                     ))
+                }
+            }),
+            run_targets: Rc::new({
+                let owner = owner.clone();
+                move |cx| {
+                    owner
+                        .upgrade()
+                        .map(|entity| entity.read(cx).knowledge_runbook_targets())
+                        .unwrap_or_else(|| {
+                            vec![KnowledgeRunTargetOption {
+                                target: KnowledgeRunTarget::LocalShell,
+                                connected: false,
+                            }]
+                        })
+                }
+            }),
+            execute_runbook: Rc::new({
+                let owner = owner.clone();
+                move |target, command, cx| {
+                    let Some(entity) = owner.upgrade() else {
+                        return cx.spawn(async move |_| KnowledgeRunResult::default());
+                    };
+                    let (runtime, i18n, ssh_handle) = {
+                        let app = entity.read(cx);
+                        let ssh_handle = match &target {
+                            KnowledgeRunTarget::LocalShell => None,
+                            KnowledgeRunTarget::ConnectedSsh { node_id, .. } => app
+                                .node_router
+                                .resolve_connection_now(&oxideterm_ssh::NodeId::new(
+                                    node_id.clone(),
+                                ))
+                                .ok()
+                                .map(|resolved| resolved.handle),
+                            KnowledgeRunTarget::SavedSsh { connection_id, .. } => app
+                                .ssh_nodes
+                                .iter()
+                                .find(|(_, node)| {
+                                    node.saved_connection_id.as_deref()
+                                        == Some(connection_id.as_str())
+                                })
+                                .and_then(|(node_id, _)| {
+                                    app.node_router.resolve_connection_now(node_id).ok()
+                                })
+                                .map(|resolved| resolved.handle),
+                        };
+                        (
+                            app.forwarding_runtime.handle().clone(),
+                            app.i18n.clone(),
+                            ssh_handle,
+                        )
+                    };
+                    Self::spawn_knowledge_runbook(runtime, i18n, target, ssh_handle, command, cx)
+                }
+            }),
+            open_runbook_in_terminal: Rc::new({
+                let owner = owner.clone();
+                move |target, command, window, cx| {
+                    let owner = owner.clone();
+                    window.defer(cx, move |window, cx| {
+                        let _ = owner.update(cx, |app, cx| {
+                            app.open_knowledge_runbook_in_terminal(target, command, window, cx);
+                        });
+                    });
                 }
             }),
             request: Rc::new(move |request, window, cx| {
@@ -410,23 +474,222 @@ impl WorkspaceApp {
             let workspace = entity.read(cx);
             let options = workspace.localized_markdown_options();
             let state = workspace.selectable_text_render_state_for_entity(entity.clone(), cx);
-            Some(KnowledgePreviewFrame::from_renderer(
-                options,
-                move |group, key, order, text, runs, links| {
-                    state.render_styled_text_in_group(
-                        SelectableTextRole::PlainDocument,
-                        group,
-                        selectable_text_id("notes-preview-fragment", (group, &key)),
-                        order,
-                        text,
-                        runs,
-                        links,
-                        key.join_previous,
-                    )
-                },
-                Self::mermaid_zoom_handler_for_workspace(entity),
-            ))
+            Some(
+                KnowledgePreviewFrame::from_renderer(
+                    options,
+                    move |group, key, order, text, runs, links| {
+                        state.render_styled_text_in_group(
+                            SelectableTextRole::PlainDocument,
+                            group,
+                            selectable_text_id("notes-preview-fragment", (group, &key)),
+                            order,
+                            text,
+                            runs,
+                            links,
+                            key.join_previous,
+                        )
+                    },
+                    Self::mermaid_zoom_handler_for_workspace(entity.clone()),
+                )
+                .with_run_handler(Arc::new({
+                    let owner = entity.downgrade();
+                    move |code, window, cx| {
+                        let owner = owner.clone();
+                        window.defer(cx, move |_window, cx| {
+                            let _ = owner.update(cx, |app, cx| {
+                                app.knowledge_workspace.view.update(cx, |view, cx| {
+                                    view.open_runbook_command(code, cx);
+                                });
+                            });
+                        });
+                    }
+                })),
+            )
         })
+    }
+
+    fn knowledge_runbook_targets(&self) -> Vec<KnowledgeRunTargetOption> {
+        let mut options = vec![KnowledgeRunTargetOption {
+            target: KnowledgeRunTarget::LocalShell,
+            connected: false,
+        }];
+        let mut connected_saved_ids = std::collections::HashSet::new();
+        let mut connected_nodes: Vec<_> = self
+            .ssh_nodes
+            .iter()
+            .filter(|(node_id, _)| self.node_router.resolve_connection_now(node_id).is_ok())
+            .map(|(node_id, node)| {
+                if let Some(saved_id) = &node.saved_connection_id {
+                    connected_saved_ids.insert(saved_id.clone());
+                }
+                (node_id.0.clone(), node.title.clone())
+            })
+            .collect();
+        connected_nodes.sort_by(|left, right| left.1.cmp(&right.1));
+        for (node_id, label) in connected_nodes {
+            options.push(KnowledgeRunTargetOption {
+                target: KnowledgeRunTarget::ConnectedSsh { node_id, label },
+                connected: true,
+            });
+        }
+        let mut saved: Vec<_> = self
+            .connection_store
+            .connections()
+            .iter()
+            .filter(|conn| !connected_saved_ids.contains(&conn.id))
+            .map(|conn| (conn.id.clone(), conn.name.clone()))
+            .collect();
+        saved.sort_by(|left, right| left.1.cmp(&right.1));
+        for (connection_id, label) in saved {
+            options.push(KnowledgeRunTargetOption {
+                target: KnowledgeRunTarget::SavedSsh {
+                    connection_id,
+                    label,
+                },
+                connected: false,
+            });
+        }
+        options
+    }
+
+    fn spawn_knowledge_runbook(
+        runtime: tokio::runtime::Handle,
+        i18n: oxideterm_i18n::I18n,
+        target: KnowledgeRunTarget,
+        ssh_handle: Option<oxideterm_ssh::SshConnectionHandle>,
+        command: String,
+        cx: &mut App,
+    ) -> gpui::Task<KnowledgeRunResult> {
+        const RUNBOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+        const RUNBOOK_MAX_OUTPUT_BYTES: usize = 256 * 1024;
+
+        match target {
+            KnowledgeRunTarget::LocalShell => cx.spawn(async move |_| {
+                let join = runtime.spawn(async move {
+                    #[cfg(windows)]
+                    let mut cmd = {
+                        let mut c = tokio::process::Command::new("powershell");
+                        c.args(["-NoProfile", "-Command", &command]);
+                        c
+                    };
+                    #[cfg(not(windows))]
+                    let mut cmd = {
+                        let mut c = tokio::process::Command::new("/bin/sh");
+                        c.args(["-lc", &command]);
+                        c
+                    };
+                    cmd.stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::piped())
+                        .kill_on_drop(true);
+                    match tokio::time::timeout(RUNBOOK_TIMEOUT, cmd.output()).await {
+                        Ok(Ok(output)) => {
+                            let truncate = |bytes: &[u8]| -> (String, bool) {
+                                if bytes.len() > RUNBOOK_MAX_OUTPUT_BYTES {
+                                    (
+                                        String::from_utf8_lossy(&bytes[..RUNBOOK_MAX_OUTPUT_BYTES])
+                                            .into_owned(),
+                                        true,
+                                    )
+                                } else {
+                                    (String::from_utf8_lossy(bytes).into_owned(), false)
+                                }
+                            };
+                            let (stdout, out_trunc) = truncate(&output.stdout);
+                            let (stderr, err_trunc) = truncate(&output.stderr);
+                            KnowledgeRunResult {
+                                exit_code: output.status.code(),
+                                stdout,
+                                stderr,
+                                error: None,
+                                truncated: out_trunc || err_trunc,
+                            }
+                        }
+                        Ok(Err(error)) => KnowledgeRunResult {
+                            error: Some(error.to_string()),
+                            ..KnowledgeRunResult::default()
+                        },
+                        Err(_) => KnowledgeRunResult {
+                            error: Some(i18n.t("ai.knowledge.runbook.timed_out")),
+                            ..KnowledgeRunResult::default()
+                        },
+                    }
+                });
+                join.await.unwrap_or_else(|error| KnowledgeRunResult {
+                    error: Some(error.to_string()),
+                    ..KnowledgeRunResult::default()
+                })
+            }),
+            KnowledgeRunTarget::ConnectedSsh { .. } | KnowledgeRunTarget::SavedSsh { .. } => cx
+                .spawn(async move |_| match ssh_handle {
+                    Some(handle) => {
+                        let join = runtime.spawn(async move {
+                            match handle
+                                .run_command_capture(
+                                    &command,
+                                    RUNBOOK_TIMEOUT,
+                                    RUNBOOK_MAX_OUTPUT_BYTES,
+                                )
+                                .await
+                            {
+                                Ok(output) => KnowledgeRunResult {
+                                    exit_code: output.exit_code,
+                                    stdout: output.stdout,
+                                    stderr: output.stderr,
+                                    error: None,
+                                    truncated: output.truncated,
+                                },
+                                Err(error) => KnowledgeRunResult {
+                                    error: Some(error.to_string()),
+                                    ..KnowledgeRunResult::default()
+                                },
+                            }
+                        });
+                        join.await.unwrap_or_else(|error| KnowledgeRunResult {
+                            error: Some(error.to_string()),
+                            ..KnowledgeRunResult::default()
+                        })
+                    }
+                    None => KnowledgeRunResult {
+                        error: Some(i18n.t("ai.knowledge.runbook.connect_first")),
+                        ..KnowledgeRunResult::default()
+                    },
+                }),
+        }
+    }
+
+    fn open_knowledge_runbook_in_terminal(
+        &mut self,
+        target: KnowledgeRunTarget,
+        command: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match target {
+            KnowledgeRunTarget::LocalShell => {
+                if self.create_local_terminal_tab(window, cx).is_ok() {
+                    self.insert_ai_code_block_command(command, cx);
+                }
+            }
+            KnowledgeRunTarget::ConnectedSsh { node_id, .. } => {
+                let node_id = oxideterm_ssh::NodeId::new(node_id);
+                if let Some(session_id) = self
+                    .ssh_nodes
+                    .get(&node_id)
+                    .and_then(|node| node.terminal_ids.first().copied())
+                {
+                    if self.focus_terminal_session(session_id, window, cx) {
+                        self.insert_ai_code_block_command(command, cx);
+                        return;
+                    }
+                }
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(command));
+            }
+            KnowledgeRunTarget::SavedSsh { connection_id, .. } => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(command));
+                self.open_saved_connection(&connection_id, window, cx);
+            }
+        }
     }
 }
 

@@ -631,6 +631,22 @@
       "discard_quit": "Sair sem salvar",
       "older": "Mensagens anteriores",
       "newer": "Mensagens posteriores"
+    },
+    "knowledge": {
+      "runbook": {
+        "local_shell": "Shell local",
+        "connected": "Conectado",
+        "run": "Executar",
+        "stop": "Parar",
+        "open_terminal": "Abrir no terminal",
+        "running": "Executando comando...",
+        "exit_code": "Saída",
+        "truncated": "(saída truncada)",
+        "no_output": "(sem saída)",
+        "ready_hint": "Selecione um host de destino e clique em Executar.",
+        "connect_first": "Este host ainda não está conectado. Conecte primeiro ou clique em Abrir no terminal.",
+        "timed_out": "Tempo limite do comando excedido (30s)."
+      }
     }
   }
 }

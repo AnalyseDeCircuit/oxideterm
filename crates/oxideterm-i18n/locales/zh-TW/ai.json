@@ -631,6 +631,22 @@
       "discard_quit": "捨棄未儲存內容並結束",
       "older": "較早的訊息",
       "newer": "較新的訊息"
+    },
+    "knowledge": {
+      "runbook": {
+        "local_shell": "本機 Shell",
+        "connected": "已連線",
+        "run": "執行",
+        "stop": "停止",
+        "open_terminal": "在終端機開啟",
+        "running": "正在執行命令...",
+        "exit_code": "結束碼",
+        "truncated": "（輸出已截斷）",
+        "no_output": "（無輸出）",
+        "ready_hint": "選擇目標主機後點擊「執行」以執行此程式碼片段。",
+        "connect_first": "該主機尚未連線，請先連線或點擊「在終端機開啟」。",
+        "timed_out": "命令執行逾時（30 秒）。"
+      }
     }
   }
 }

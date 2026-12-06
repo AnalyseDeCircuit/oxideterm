@@ -631,6 +631,22 @@
       "discard_quit": "Salir sin guardar",
       "older": "Mensajes anteriores",
       "newer": "Mensajes posteriores"
+    },
+    "knowledge": {
+      "runbook": {
+        "local_shell": "Shell local",
+        "connected": "Conectado",
+        "run": "Ejecutar",
+        "stop": "Detener",
+        "open_terminal": "Abrir en terminal",
+        "running": "Ejecutando comando...",
+        "exit_code": "Salida",
+        "truncated": "(salida truncada)",
+        "no_output": "(sin salida)",
+        "ready_hint": "Selecciona un host de destino y haz clic en Ejecutar.",
+        "connect_first": "Este host aún no está conectado. Conéctalo primero o haz clic en Abrir en terminal.",
+        "timed_out": "El comando agotó el tiempo de espera (30 s)."
+      }
     }
   }
 }

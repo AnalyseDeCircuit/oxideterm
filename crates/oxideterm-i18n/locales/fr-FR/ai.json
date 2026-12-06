@@ -631,6 +631,22 @@
       "discard_quit": "Quitter sans enregistrer",
       "older": "Messages précédents",
       "newer": "Messages suivants"
+    },
+    "knowledge": {
+      "runbook": {
+        "local_shell": "Shell local",
+        "connected": "Connecté",
+        "run": "Exécuter",
+        "stop": "Arrêter",
+        "open_terminal": "Ouvrir dans le terminal",
+        "running": "Exécution de la commande...",
+        "exit_code": "Code de sortie",
+        "truncated": "(sortie tronquée)",
+        "no_output": "(aucune sortie)",
+        "ready_hint": "Sélectionnez un hôte cible puis cliquez sur Exécuter.",
+        "connect_first": "Cet hôte n'est pas encore connecté. Connectez-vous d'abord ou ouvrez-le dans le terminal.",
+        "timed_out": "Délai d'exécution dépassé (30 s)."
+      }
     }
   }
 }

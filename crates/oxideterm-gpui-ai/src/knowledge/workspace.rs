@@ -31,7 +31,9 @@ use super::page::{KnowledgeDocumentsChanged, KnowledgePage};
 
 mod navigation;
 mod operations;
+mod runbook;
 mod state;
+pub use runbook::{KnowledgeRunResult, KnowledgeRunTarget, KnowledgeRunTargetOption};
 use state::KnowledgeNavigatorSnapshot;
 pub use state::{KnowledgeWorkspaceEntity, knowledge_preview_group};
 
@@ -116,6 +118,10 @@ pub struct KnowledgeBindings {
     pub input: Rc<dyn Fn(KnowledgeInputRequest, &mut Window, &mut App)>,
     pub request: Rc<dyn Fn(KnowledgeRequest, Option<&mut Window>, &mut App)>,
     pub embedding_job: Rc<dyn Fn(&App) -> Option<Result<super::page::EmbeddingJob, String>>>,
+    pub run_targets: Rc<dyn Fn(&App) -> Vec<KnowledgeRunTargetOption>>,
+    pub execute_runbook:
+        Rc<dyn Fn(KnowledgeRunTarget, String, &mut App) -> Task<KnowledgeRunResult>>,
+    pub open_runbook_in_terminal: Rc<dyn Fn(KnowledgeRunTarget, String, &mut Window, &mut App)>,
 }
 
 #[derive(Clone)]
@@ -205,6 +211,7 @@ pub struct KnowledgeWorkspaceView {
     i18n: I18n,
     has_background: bool,
     knowledge_workspace_list_state: ListState,
+    runbook: runbook::KnowledgeRunbookState,
 }
 
 impl Render for KnowledgeWorkspaceView {
@@ -286,6 +293,7 @@ impl KnowledgeWorkspaceView {
                 .overdraw(),
             )
             .measure_all(),
+            runbook: runbook::KnowledgeRunbookState::default(),
         }
     }
 
@@ -1251,7 +1259,8 @@ impl KnowledgeWorkspaceView {
                     .text_size(px(self.tokens.metrics.ui_text_sm))
                     .text_color(rgb(self.tokens.ui.text_muted))
                     .child(message)
-            });
+            })
+            .children(self.render_runbook_drawer(cx));
         let leave_labels = labels;
         let leave_confirmation = (pending_switch || pending_close || pending_app_quit).then(|| {
             let title = if pending_app_quit {

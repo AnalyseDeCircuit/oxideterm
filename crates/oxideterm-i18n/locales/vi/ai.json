@@ -631,6 +631,22 @@
       "discard_quit": "Thoát không lưu",
       "older": "Tin nhắn trước",
       "newer": "Tin nhắn sau"
+    },
+    "knowledge": {
+      "runbook": {
+        "local_shell": "Shell cục bộ",
+        "connected": "Đã kết nối",
+        "run": "Chạy",
+        "stop": "Dừng",
+        "open_terminal": "Mở trong Terminal",
+        "running": "Đang chạy lệnh...",
+        "exit_code": "Mã thoát",
+        "truncated": "(đầu ra đã được rút gọn)",
+        "no_output": "(không có đầu ra)",
+        "ready_hint": "Chọn máy chủ đích rồi nhấn Chạy để thực thi đoạn lệnh này.",
+        "connect_first": "Máy chủ này chưa kết nối. Hãy kết nối trước hoặc nhấn Mở trong Terminal.",
+        "timed_out": "Lệnh quá thời gian chờ (30 giây)."
+      }
     }
   }
 }
