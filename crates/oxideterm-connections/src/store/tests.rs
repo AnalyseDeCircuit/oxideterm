@@ -3,7 +3,7 @@ mod tests {
 
     use rand10::{rand_core::UnwrapErr, rngs::SysRng};
     use russh::keys::ssh_key::{HashAlg, LineEnding};
-    use russh::keys::{Algorithm, PrivateKey};
+    use russh::keys::{Algorithm, PrivateKey, PublicKeyBase64};
 
     use super::*;
 
@@ -3957,6 +3957,48 @@ mod tests {
         );
         let reloaded = ConnectionStore::load(store.path().to_path_buf()).unwrap();
         assert_eq!(reloaded.data.managed_ssh_keys, store.data.managed_ssh_keys);
+    }
+
+    #[test]
+    fn managed_key_import_repairs_xshell_ed25519_export() {
+        let mut store = load_empty_store("managed-key-xshell-ed25519");
+        let fixture = crate::ssh_keys::xshell_ed25519_key_fixture();
+
+        let info = store
+            .create_managed_ssh_key_from_text(
+                SecretString::from(fixture.malformed),
+                Some("Xshell Key".to_string()),
+                None,
+            )
+            .unwrap();
+
+        assert_eq!(info.name, "Xshell Key");
+        assert!(info.public_key.starts_with("ssh-ed25519 "));
+        let stored = store
+            .managed_keychain
+            .get(&store.data.managed_ssh_keys[0].secret_id)
+            .unwrap();
+        let key = russh::keys::decode_secret_key(stored.expose_secret(), None)
+            .expect("stored managed key should be normalized");
+        assert_eq!(key.public_key().public_key_bytes(), fixture.public_key);
+    }
+
+    #[test]
+    fn managed_key_import_rejects_content_after_xshell_pem_footer() {
+        let mut store = load_empty_store("managed-key-xshell-trailing");
+        let fixture = crate::ssh_keys::xshell_ed25519_key_fixture();
+        let corrupted = format!("{}trailing text\n", fixture.malformed);
+
+        assert!(
+            store
+                .create_managed_ssh_key_from_text(
+                    SecretString::from(corrupted),
+                    Some("Xshell Key".to_string()),
+                    None,
+                )
+                .is_err()
+        );
+        assert!(store.data.managed_ssh_keys.is_empty());
     }
 
     #[test]
