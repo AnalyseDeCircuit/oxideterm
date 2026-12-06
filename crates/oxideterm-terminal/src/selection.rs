@@ -192,13 +192,21 @@ mod tests {
     fn block_selection_survives_writes_outside_its_columns() {
         let mut session = seeded_session(12, b"zero\r\none\r\ntwo");
         let mut previous = damage_baseline(&session);
-        select_range(&session, 1, 0, 1, 3, true);
-        session.feed_recording_output(b"\x1b[2;10HZZ");
+        // Span two rows so a non-block bug (full-width row 0, col-0 start on row 1) fails.
+        select_range(&session, 0, 1, 1, 3, true);
+        session.feed_recording_output(b"\x1b[1;10HZZ");
         previous = session.snapshot_incremental(&previous);
         assert_selection(
             &session,
-            Some((1, 0, 1, 3)),
-            "writes right of the block columns must keep it",
+            Some((0, 1, 1, 3)),
+            "writes right of the block columns on row 0 must keep it",
+        );
+        session.feed_recording_output(b"\x1b[2;1HZ");
+        previous = session.snapshot_incremental(&previous);
+        assert_selection(
+            &session,
+            Some((0, 1, 1, 3)),
+            "writes left of the block columns on row 1 must keep it",
         );
         session.feed_recording_output(b"\x1b[2;2HZ");
         session.snapshot_incremental(&previous);

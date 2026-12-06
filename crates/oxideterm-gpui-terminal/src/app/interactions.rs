@@ -612,8 +612,11 @@ impl TerminalPane {
             let mut terminal = self.terminal.lock();
             if let Some(offset) = folded_offset {
                 if self.snapshot_dirty {
+                    // Evaluate pending output damage against the published baseline
+                    // before scrolling replaces damage with Full.
+                    let _ = terminal.snapshot_incremental(&self.snapshot);
                     terminal.scroll_to_display_offset(offset);
-                    terminal.snapshot()
+                    terminal.snapshot_consuming_damage()
                 } else {
                     let physical_delta = (offset as i64 - self.snapshot.display_offset as i64)
                         .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
@@ -622,12 +625,9 @@ impl TerminalPane {
                 }
             } else {
                 let delta = terminal_scroll_delta(scroll_delta.rows);
-                if self.snapshot_dirty {
-                    terminal.scroll_lines(delta);
-                    terminal.snapshot()
-                } else {
-                    terminal.scroll_lines_snapshot_incremental(delta, &self.snapshot)
-                }
+                // Always route wheel scrolling through the damage-aware path so
+                // pending overwrites prune selection before scrolling repaints.
+                terminal.scroll_lines_snapshot_incremental(delta, &self.snapshot)
             }
         };
         if let Some(snapshot_started) = snapshot_started {

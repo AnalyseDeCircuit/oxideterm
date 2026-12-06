@@ -3686,11 +3686,17 @@ impl TerminalPane {
         let snapshot = {
             let mut terminal = self.terminal.lock();
             terminal.feed_local_display(bytes);
-            terminal.scroll_to_bottom();
-            // Consume term damage under the same lock: the stamped snapshot
-            // becomes the pane baseline, so pending scroll damage must not
-            // survive and re-shift it on the next incremental render.
-            terminal.snapshot_consuming_damage()
+            // Prune selection against the published baseline before scrolling
+            // to bottom (which replaces pending damage with Full) and consume
+            // damage under the same lock so the stamped snapshot is exact.
+            if self.snapshot.display_offset == 0 {
+                terminal.scroll_to_bottom();
+                terminal.snapshot_incremental(&self.snapshot)
+            } else {
+                let _ = terminal.snapshot_incremental(&self.snapshot);
+                terminal.scroll_to_bottom();
+                terminal.snapshot_consuming_damage()
+            }
         };
         self.clear_smooth_scroll_remainder();
         self.snapshot = self.stamp_snapshot(snapshot);
@@ -4968,10 +4974,17 @@ impl TerminalPane {
                     let snapshot = {
                         let mut terminal = self.terminal.lock();
                         terminal.feed_local_display(&echo);
-                        terminal.scroll_to_bottom();
-                        // Consume term damage under the same lock so the
-                        // stamped snapshot is an exact pane baseline.
-                        terminal.snapshot_consuming_damage()
+                        // Prune selection against the published baseline before
+                        // scrolling to bottom and consume damage under the same
+                        // lock so the stamped snapshot is an exact pane baseline.
+                        if self.snapshot.display_offset == 0 {
+                            terminal.scroll_to_bottom();
+                            terminal.snapshot_incremental(&self.snapshot)
+                        } else {
+                            let _ = terminal.snapshot_incremental(&self.snapshot);
+                            terminal.scroll_to_bottom();
+                            terminal.snapshot_consuming_damage()
+                        }
                     };
                     self.clear_smooth_scroll_remainder();
                     self.snapshot = self.stamp_snapshot(snapshot);
