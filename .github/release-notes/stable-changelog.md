@@ -3,6 +3,140 @@
 Stable releases are listed newest first. The release workflow uses each versioned
 section as the detailed changelog attached to the corresponding GitHub Release.
 
+## 2.5.1
+
+### 中文
+
+OxideTerm 2.5.1 是一次幅度较大的更新，聚焦 Eternal Terminal（ET）持久终端接入、容器与 Kubernetes 日常运维、信创与 Linux 桌面适配、更新与云同步体验以及低功耗与稳定性打磨。本次正式引入完整的 Eternal Terminal 协议、隧道转发与工作区支持，为容器工作流补齐了 Kubernetes 命名空间、实时日志、文件传输、临时调试容器与原生端口转发，带来 AtomGit 官方更新镜像源、在线历史版本查看、云同步引导配置、升级版 AI 对话压缩与知识库代码块一键运行；面向信创与国产 Linux 桌面正式新增龙芯 LoongArch64（新世界）与 RISC-V 64 发行包（`.deb` / `.rpm` / 便携 `.tar.gz`）、安全渲染模式（Vulkan / OpenGL / 软件渲染与 Wayland / X11 切换）、离线模式与本地插件包导入，放宽依赖并将 glibc 基线降至 2.31、修复 DDE 双重标题栏并启用默认混合双槽本地凭据库；同时完成空闲事件驱动与后台降频优化、引入全链路本地脱敏日志与崩溃黑匣子、将远程 Agent 拆分为按需插件以进一步缩减发布包体积，升级底层 SSH 协议栈至 `russh 0.66.1`，并集中修复了 SSH 超时取消与重连、VNC 兼容、Windows MCP 启动及启动期卡顿等问题。
+
+#### 🔌 Eternal Terminal（ET）持久终端协议
+
+- **SSH 引导与断网无缝续连**：原生集成 Eternal Terminal 传输引擎（通过插件市场 `et` 插件按需加载，覆盖包括龙芯 LoongArch64 与 RISC-V 64 在内的全部 8 个桌面平台）；通过 SSH 认证引导建立持久终端会话（凭据经标准输入传递，不经由远程 Shell 暴露），支持 libsodium 兼容 SecretBox 端到端加密、经典 v6 握手与认证纪元重置，以及网络抖动、Wi-Fi/蜂窝切换或休眠唤醒后的按序列号自动重连与增量续传。
+- **原生隧道与端口转发**：内置支持本地 TCP、反向 TCP（`-r`）以及 Unix Domain Socket 转发（含 IPv6 地址支持与半关闭状态保留），会话重连后自动恢复隧道通道。
+- **全工作区与生态打通**：Connection Studio 新增独立 Eternal Terminal 连接表单与配置管理，全面接入终端会话、快捷命令、触发器、`.oxide` 加密导入导出、云同步（含凭据与墓碑同步）、CLI / `et://` URI 启动以及 AI / 公共 MCP 工具链。
+
+#### 🐳 容器与 Kubernetes 工作流
+
+- **Kubernetes 命名空间、实时日志与文件浏览**：容器面板新增命名空间选择器（支持「全部命名空间」）、只读实时日志流，以及直接复用 SFTP 工作区的容器/Pod 文件浏览与传输能力。
+- **临时调试容器、Pod 端口转发与本机运行时扩展**：新增 Kubernetes 临时调试容器（Ephemeral Debug Container）启动模式与随窗口生命周期管理的原生 Pod TCP 端口转发（支持内联复制端点地址）；Docker / Podman 执行新增用户、工作目录配置与一键启动已停止容器，并扩展对 Rancher Desktop、Lima、Podman Machine、Colima 与 Windows 命名管道的自动发现。
+
+#### ☁️ 云同步、应用更新与标签页体验
+
+- **AtomGit 镜像下载源与更新管理增强**：**设置 → 帮助与更新**新增更新下载源选择，可在 GitHub 与 AtomGit 官方镜像之间切换（两种来源均强制校验 Minisign 签名与 SHA-256）；同时新增自动检查更新开关、跳过指定版本、流式下载校验与 macOS 安装目录可写性预检。
+- **在线历史版本查看**：**设置 → 帮助与更新**新增历史版本查看弹窗，支持按 GitHub / AtomGit 源分页浏览各正式版本的 Markdown 更新日志并直达发布页。
+- **云同步引导配置与回滚备份**：新增云同步引导式配置流程、冲突批量处理操作以及基于文件的本地回滚备份，提升首次接入与多端冲突恢复的可靠性。
+- **标签页边界停止循环切换**：**设置 → 通用 → 窗口行为**新增开关，允许在切换到首个或最后一个标签页时停止循环跳转（PR [#894](https://github.com/AnalyseDeCircuit/oxideterm/pull/894)）。
+
+#### 🤖 AI 对话压缩、历史检索与 MCP 兼容
+
+- **渐进式长对话上下文压缩与可配置策略**：全面升级 AI 上下文压缩管线，**设置 → AI** 新增「上下文压缩」面板，支持自定义自动压缩阈值（上下文窗口占比）、自动摘要早期历史与「折叠旧工具输出」（裁剪早期大体积工具输出同时保留摘要、证据与最新工具回合）；支持工具回合内自动压缩续跑，并在对话流中展示压缩/折叠状态与一键「查看摘要」。
+- **跨对话原文回溯与对话间消息协作**：新增 `read_conversation_transcript`（分页检索当前对话被压缩前的历史原文）、`read_other_conversation`（搜索并读取其他历史对话）与 `send_conversation_message`（向已有或新建对话排队发送指令或留下「备忘」）三大内置工具，消息卡片同步展示来源对话与备忘标识，并在 **设置 → AI** 的工具权限策略中提供细粒度开关。
+- **知识库 Markdown 代码块一键运行**：知识库预览区的 Shell 代码块在「复制」按钮左侧新增「运行」按钮，点击后展开底部运行抽屉，支持选择本地 Shell、已连接 SSH 节点或已保存 SSH 主机直接捕获执行（含退出码、标准输出/错误输出与停止取消），并支持一键切入终端继续交互（[#873](https://github.com/AnalyseDeCircuit/oxideterm/discussions/873)）。
+- **修复 Windows 下 stdio MCP 启动失败**：为 stdio MCP 与 ACP 进程补充 Windows `PATHEXT` 命令解析（支持 `.cmd` / `.bat` 等脚本入口）并保留基础环境变量，解决 Windows 下 `npx` 等本地 MCP 服务无法启动的问题（[#898](https://github.com/AnalyseDeCircuit/oxideterm/issues/898)）。
+
+#### 🖥️ 远程桌面、SSH 与终端修复
+
+- **VNC 扩展剪贴板开关与远程桌面报错保留**：VNC 连接配置新增单连接「禁用扩展剪贴板」选项以兼容部分服务端；修复远程桌面失败后尾随 `Disconnected` 事件覆盖原始报错的问题，非活动状态下隐藏待定能力提示并补齐失败日志（[#897](https://github.com/AnalyseDeCircuit/oxideterm/issues/897)）。
+- **SSH 认证/跳板超时收紧与连接中取消**：为 RSA 算法协商、公钥/证书/Agent 认证、链式键盘交互与跳板 `direct-tcpip` 通道统一施加超时上限（在交互式签名确认期间自动暂停计时）；在活动会话中为「连接中」节点提供断开按钮，中止排队连接并避免后续连接被 `CHAIN_LOCK_BUSY` 卡住（[#851](https://github.com/AnalyseDeCircuit/oxideterm/issues/851)）。
+- **SSH 重连后命令与畸形 RSA 主机密钥诊断**：修复手动与自动重连 SSH 终端时未重新执行已配置连接后命令的问题（[#895](https://github.com/AnalyseDeCircuit/oxideterm/issues/895)）；服务端返回非法长度 RSA 主机密钥时给出准确提示，不再误报 `Wrong server signature`（[#900](https://github.com/AnalyseDeCircuit/oxideterm/issues/900)）。
+- **升级 SSH 协议栈至 `russh 0.66.1`（安全修复与后量子算法扩展）**：同步上游证书角色校验修复（`GHSA-x27v-4rm5-89m6`）与 Agent 锁定节流修复（`GHSA-x28r-6p66-v6mv`）；支持上下行独立加密算法协商；新增 `ssh-mldsa44-ed25519` / `ssh-mldsa87-p384` 后量子混合主机密钥与可选的 RFC 10042 `mlkem768nistp256-sha256` / `mlkem1024nistp384-sha384` 密钥交换，并同步接入 Connection Studio 算法编辑器与能力诊断报告。
+- **老旧交换机与设备 `ssh-dss`（DSA）兼容支持**：为老旧 SSH 兼容模式与自定义算法选择器补齐 `ssh-dss` 主机密钥验签与 OpenSSH 格式 DSA 私钥直接认证支持，默认连接策略保持不变，提升对老款网络交换机与嵌入式设备的兼容性。
+- **修复 Xshell 导出的 Ed25519 私钥托管导入失败**：在导入托管 SSH 密钥时自动识别并规范化 Xshell 导出的缺少空注释字段的未加密 OpenSSH Ed25519 私钥，校验密钥完整性后再入库保存（PR [#906](https://github.com/AnalyseDeCircuit/oxideterm/pull/906)）。
+- **修复远程 Bash 集成导致 Debian/GDM 桌面登录循环**：将远程 Shell 集成升级至 v8，为 `~/.profile` 中的 Bash 加载块增加 `BASH_VERSION` 守卫，并将 `bash.sh` 入口拆分为纯 POSIX `/bin/sh` 合法守卫 + 独立 `bash-hooks.bash`，同时在升级时一并修复旧版留在 `~/.profile` 中的无条件加载块，避免 `dash` / `/etc/gdm3/Xsession` 解析 Bash 数组语法报错（[#904](https://github.com/AnalyseDeCircuit/oxideterm/issues/904)）。
+- **终端输出覆写选区文本时自动清除高亮**：当终端输出原地覆写、擦除或改写换行导致已选文本内容变化时自动取消残留选区高亮，同时保留纯样式重绘与未受影响行的选区（PR [#902](https://github.com/AnalyseDeCircuit/oxideterm/pull/902)）。
+- **启动期本地 Shell 探测异步化**：将本地 Shell 枚举移出 UI 启动主线程并为 WSL 探测增加超时边界，避免 Windows / WSL 环境下应用启动卡顿（[#899](https://github.com/AnalyseDeCircuit/oxideterm/issues/899)）。
+
+#### 🐧 信创与 Linux 桌面适配、低功耗与本地凭据库
+
+- **新增龙芯 LoongArch64（新世界）与 RISC-V 64 官方发行包及插件市场支持**：新增 `loongarch64-unknown-linux-gnu` 与 `riscv64gc-unknown-linux-gnu` 架构支持，随正式版同步提供 `.deb`、`.rpm` 与便携 `.tar.gz` 安装包（含串口支持）；插件市场同步为 RDP / VNC / SPICE / Mosh / ET、MQTT、SQLite / 证书 / 二进制预览、Tailscale / Ansible 主机源、工作概览及全部 9 个 ACP 代理插件补齐龙芯与 RISC-V 64 原生安装包。
+- **openEuler 国密 SSH 套件（SM2 / SM3 / SM4）**：新增可选国密 SSH 协议支持（`sm2-sm3` 密钥交换、`sm2` 主机密钥与用户公钥认证、`sm4-ctr` / `sm4-cbc` 加密、`hmac-sm3` / `hmac-sm3-etm@openssh.com` 校验，以及 `id_sm2` 自动发现与 PKCS#8 / SEC1 / OpenSSH 私钥加载）；Connection Studio 的 SSH 选项新增「国密套件」开关（与「兼容旧版 SSH 服务器」并列），算法编辑器保留国密算法标识，默认连接保持不变。
+- **信创与国产显卡安全渲染模式、glibc 2.31 基线**：新增 `--safe-render`、`--gpu-backend`（`auto` / `vulkan` / `opengl` / `software`）与 `--display-protocol`（`auto` / `wayland` / `x11`）启动参数及对应环境变量，Linux **设置 → 外观**新增图形后端与显示协议选项，并在 `.desktop` 右键菜单提供「以安全渲染模式启动（OpenGL / X11）」快捷入口，帮助国产显卡与信创桌面云一键规避黑屏或建窗崩溃；同时放宽 Linux 打包依赖、将 glibc 基线降至 2.31（更好覆盖统信 UOS、银河麒麟及主流 LTS 发行版），并全面以 `aws-lc-rs` 替代 `ring`。
+- **离线模式、本地插件包导入与全平台主题导出**：**设置 → 通用**新增「离线模式」开关（同步支持 `--offline` 与 `OXIDETERM_OFFLINE=1` 启动前强制生效），彻底停掉更新检查、历史版本与在线插件市场外网请求而不影响内网连接；插件管理器新增本地 `.zip` / `.tar.gz` / `.tgz` 插件包导入与安全校验预检卡片；**设置 → 外观**新增全平台主题导出为标准 JSON 功能。
+- **Linux 文件选择器与国产中文字体回退兜底**：Linux 下缺少 `xdg-desktop-portal` 或 D-Bus 不可用时，文件打开/保存弹窗自动按 `zenity` → `kdialog` → `yad` 顺序回退；补齐 GPUI 与默认 Linux UI 字体回退链（`Liberation Sans`、`Noto Sans CJK SC`、`Source Han Sans CN / SC`、`WenQuanYi Micro Hei / Zen Hei`、`Droid Sans Fallback`），避免精简国产桌面启动崩字或错选字形。
+- **修复 AppImage 在较新 Linux 发行版上的 `libstdc++` / GPU 驱动库冲突**：从 AppImage `usr/lib` 打包列表中排除 `libstdc++`、`libgcc_s` 及 Vulkan / Mesa / OpenGL / Wayland / X11 / `libxkbcommon` 等宿主图形与运行时库，并在打包校验中拦截，修复 Ubuntu 26.04 等新系统因捆绑旧版 `libstdc++.so.6` 导致 Vulkan ICD 加载失败报 `No GPU adapters found` 的问题（[#908](https://github.com/AnalyseDeCircuit/oxideterm/issues/908)）。
+- **修复 DDE 等 Linux 桌面双重标题栏**：Linux 下当窗口管理器或 Wayland 合成器提供服务端装饰（如统信 UOS / Deepin DDE、XFCE 及部分 Wayland 合成器）时，自动隐藏客户端自绘标题栏与重复窗口按钮，并在装饰模式异步切换后立即刷新窗口布局。
+- **默认混合双槽本地凭据库**：启用混合双槽本地加密凭据库（存放于 `security/` 目录）并自动清理陈旧审计锁文件，改善无系统钥匙串或精简桌面环境下的凭据持久化体验。
+- **空闲事件驱动、后台降频与失焦停光标闪烁**：将终端工作目录同步、原生插件投递与后台连接延迟探针改为事件驱动或按需启停；当监控面板隐藏、窗口最小化/被遮挡或锁屏时跨平台暂停后台采样，窗口失焦时自动 3 倍降频；窗口失焦、隐藏或锁屏后停止 500ms 光标闪烁定时器，显著减少空闲唤醒与 GPU 提交。
+
+#### 🩺 诊断日志与发布体积优化
+
+- **本地全链路日志、强制脱敏与内存黑匣子**：为 `oxideterm-native.log` 增加本地毫秒时间戳、完整非敏感运行环境指纹、全局行级强制脱敏（防止底层错误文本泄露凭据）以及 256 条常驻内存黑匣子（发生崩溃、开启 Debug 或打开日志目录时自动落盘回放）；同时桥接远程桌面与原生插件子进程 `stderr`，并补齐 SSH / 终端 / SFTP / 端口转发 / 远程桌面 / AI / 容器等核心链路的 Span 关联与错误详情（全部日志仅存本地，继续保持零遥测）。
+- **桌面端发布体积优化**：在保持终端仿真、图形渲染与异步运行时热路径 `-O3` 编译的前提下，对冷路径依赖启用体积优化并恢复依赖级 `codegen-units = 1`，显著减小发布二进制与安装包体积。
+- **远程 Agent 拆分为按需插件分发**：桌面安装包不再随包内嵌 Linux `oxideterm-agent` 二进制，改为通过纯 `manifest-only` 插件包（仅校验 Linux ELF 与 SHA-256，不在本地执行，仅按需上传至远端 SSH 主机）分发，进一步减小安装包体积并支持独立更新。
+
+#### 👥 贡献者
+
+感谢以下外部贡献者参与本次更新：
+
+- @yma-het：新增标签页首尾边界停止循环切换设置（PR [#894](https://github.com/AnalyseDeCircuit/oxideterm/pull/894)）；修复终端输出覆写已选文本时残留选区高亮的问题（PR [#902](https://github.com/AnalyseDeCircuit/oxideterm/pull/902)）。
+- @closehandle：修复导入 Xshell 导出的未加密 OpenSSH Ed25519 私钥失败的问题（PR [#906](https://github.com/AnalyseDeCircuit/oxideterm/pull/906)）。
+
+### English
+
+OxideTerm 2.5.1 is a substantial update introducing full Eternal Terminal (ET) support alongside everyday Container and Kubernetes operations, smoother updates and Cloud Sync, Linux compatibility, power efficiency, and core stability. This release adds native Eternal Terminal persistent sessions and tunneling, Kubernetes namespaces, live logs, file transfers, ephemeral debug containers, and native Pod port forwarding, plus an official AtomGit update mirror, an in-app version history viewer, guided Cloud Sync setup, upgraded AI conversation compaction, and one-click shell code execution in Knowledge Base previews. On Linux, it adds official LoongArch64 (New World) and RISC-V 64 release packages (`.deb`, `.rpm`, and portable `.tar.gz`), introduces Safe Render Mode (explicit Vulkan/OpenGL/Software and Wayland/X11 controls), lowers the glibc baseline to 2.31, and fixes duplicate titlebars on DDE and other server-decorated desktops. It also ships Offline Mode and local plugin archive import, a default hybrid dual-slot local credential vault, event-driven idle and background throttling improvements, redacted local flight-recorder diagnostics, on-demand remote agent plugin distribution with slimmer release binaries, an upgraded `russh 0.66.1` SSH stack, and targeted fixes for SSH timeouts and reconnects, VNC compatibility, Windows MCP launches, and startup stalls.
+
+#### 🔌 Eternal Terminal (ET) Support
+
+- **SSH-bootstrapped persistent encrypted sessions**: Added native Eternal Terminal transport and session management (powered on-demand by the marketplace `et` plugin across all 8 desktop targets including LoongArch64 and RISC-V 64). Bootstraps `etterminal` over SSH with credentials passed strictly on stdin, uses libsodium-compatible SecretBox encryption with classic v6 handshakes and authenticated epoch resets, and automatically reconnects with sequence-numbered catchup replay across network drops, roaming, or sleep/wake.
+- **Built-in TCP and Unix socket tunneling**: Supports local TCP, reverse TCP, and Unix domain socket forwarding (including IPv6 endpoints and half-close preservation) that survive session reconnects.
+- **Full workspace & tooling integration**: Added a dedicated Eternal Terminal profile form in Connection Studio, full integration with terminal panes, Quick Commands, triggers, encrypted `.oxide` import/export, Cloud Sync (including credentials and tombstones), CLI & `et://` URI launches, and AI / Public MCP tools.
+
+#### 🐳 Container and Kubernetes Workflows
+
+- **Kubernetes namespaces, live logs, and container file browsing**: Added a namespace selector (including All Namespaces) to the container surface, read-only live container/Pod log streaming, and Container/Pod file browsing and transfers powered by the SFTP workspace.
+- **Ephemeral debug containers, Pod port forwarding, and expanded runtime discovery**: Added Kubernetes ephemeral debug container launches and window-owned native Pod TCP port forwarding with inline copyable endpoints; added exec user/working-directory options and one-click Start for stopped Docker/Podman containers, plus broader automatic discovery for Rancher Desktop, Lima, Podman Machine, Colima, and Windows named pipes.
+
+#### ☁️ Cloud Sync, App Updates, and Tab Navigation
+
+- **AtomGit mirror download source and update controls**: Added an update download source selector in **Settings → Help & Updates** to switch between GitHub and the official AtomGit mirror (both verified with Minisign signatures and SHA-256), alongside an auto-check toggle, skip-version support, streaming verification, and macOS install-directory writability checks.
+- **In-app version history viewer**: Added a Version History dialog in **Settings → Help & Updates** to browse paginated Markdown release notes across GitHub and AtomGit release sources.
+- **Guided Cloud Sync setup and file-backed rollback backups**: Added guided setup for Cloud Sync, bulk conflict resolution actions, and file-backed local rollback backups for safer onboarding and multi-device recovery.
+- **Stop tab cycling at first and last tab**: Added a setting under **Settings → General → Window Behavior** to disable wrapping around when cycling past the first or last tab (PR [#894](https://github.com/AnalyseDeCircuit/oxideterm/pull/894)).
+
+#### 🤖 AI Compaction, Transcript Tools, and MCP Compatibility
+
+- **Progressive context compaction with configurable policy**: Upgraded the AI compaction pipeline with a new **Context Compaction** section under **Settings → AI**, allowing users to toggle auto-compaction, tune the context-window threshold, and enable progressive pruning of older large tool outputs while preserving summaries, evidence, and recent tool turns; supports in-turn auto-compaction recovery with inline compacted/pruned indicators and a one-click **View Summary** action.
+- **Compacted transcript recall and cross-conversation messaging**: Added three built-in AI tools — `read_conversation_transcript` (search/paginate pre-compaction source messages in the current chat), `read_other_conversation` (list, search, and read other conversations), and `send_conversation_message` (enqueue a turn or leave a cross-conversation note in an existing or newly created chat) — complete with source-conversation/note badges in the transcript UI and granular toggles in the AI tool policy settings.
+- **Run shell code blocks directly from Knowledge Base previews**: Added a **Run** button next to Copy on shell code blocks in Knowledge Base Markdown previews; clicking it opens a collapsible runner drawer where you can pick Local Shell, a connected SSH node, or a saved SSH host to capture stdout/stderr and exit codes (with cancellation) or hand off to an interactive terminal tab ([#873](https://github.com/AnalyseDeCircuit/oxideterm/discussions/873)).
+- **Fixed Windows stdio MCP server launches**: Resolved Windows `PATHEXT` executables (such as `.cmd` and `.bat`) and preserved base environment variables for stdio MCP and ACP subprocesses, fixing local `npx` and script-backed MCP servers on Windows ([#898](https://github.com/AnalyseDeCircuit/oxideterm/issues/898)).
+
+#### 🖥️ Remote Desktop, SSH, and Terminal Fixes
+
+- **Per-connection VNC Extended Clipboard toggle and preserved failure state**: Added a per-connection option to disable VNC Extended Clipboard for compatibility with older or incompatible servers; fixed trailing `Disconnected` events overwriting earlier remote desktop connection errors, hid pending capability indicators while inactive, and added failure logging ([#897](https://github.com/AnalyseDeCircuit/oxideterm/issues/897)).
+- **Bounded SSH auth/tunnel timeouts and cancelling connecting nodes**: Applied network timeouts across RSA algorithm negotiation, public-key/certificate/agent auth, chained keyboard-interactive startup (paused during interactive signer approval), and jump-host `direct-tcpip` opens; exposed Disconnect on connecting SSH nodes in Active Sessions to cancel queued attempts and prevent `CHAIN_LOCK_BUSY` stalls ([#851](https://github.com/AnalyseDeCircuit/oxideterm/issues/851)).
+- **SSH post-connect commands on reconnect and invalid RSA host key reporting**: Fixed automatic and manual SSH terminal reconnects skipping configured post-connect commands ([#895](https://github.com/AnalyseDeCircuit/oxideterm/issues/895)); reported invalid server RSA host key lengths directly instead of misreporting `Wrong server signature` ([#900](https://github.com/AnalyseDeCircuit/oxideterm/issues/900)).
+- **Upgraded SSH stack to `russh 0.66.1` (security fixes & post-quantum algorithms)**: Pulls in upstream certificate role enforcement (`GHSA-x27v-4rm5-89m6`) and agent lock/unlock throttling (`GHSA-x28r-6p66-v6mv`), per-direction cipher negotiation, `ssh-mldsa44-ed25519` / `ssh-mldsa87-p384` post-quantum hybrid host keys, and opt-in RFC 10042 `mlkem768nistp256-sha256` / `mlkem1024nistp384-sha384` key exchange exposed in Connection Studio's SSH Algorithms editor and `diagnose` capability report.
+- **Opt-in `ssh-dss` (DSA) support for legacy switches**: Added `ssh-dss` host key verification and direct OpenSSH DSA private-key authentication in Legacy SSH Compatibility Mode and explicit algorithm selection while keeping default offers unchanged, improving compatibility with older network switches and appliances.
+- **Repair Xshell-exported Ed25519 private keys on managed-key import**: Automatically detect, validate, and normalize unencrypted OpenSSH Ed25519 private keys exported by Xshell (which omit the empty comment field) during managed SSH key import (PR [#906](https://github.com/AnalyseDeCircuit/oxideterm/pull/906)).
+- **Fixed remote Bash integration breaking Debian/GDM POSIX `/bin/sh` logins**: Bumped remote shell integration to v8, guarded the Bash startup reference in `~/.profile` with `BASH_VERSION`, split `bash.sh` into a strictly POSIX `/bin/sh`-parseable guard plus `bash-hooks.bash`, and ensured upgrades also rewrite legacy unguarded blocks left in `~/.profile` so `dash` / `/etc/gdm3/Xsession` never hits Bash array syntax errors ([#904](https://github.com/AnalyseDeCircuit/oxideterm/issues/904)).
+- **Clear stale terminal selection highlights on overwritten text**: Automatically drop terminal selection highlights when output overwrites, combines, or re-wraps text inside the selection while preserving style-only repaints and untouched rows (PR [#902](https://github.com/AnalyseDeCircuit/oxideterm/pull/902)).
+- **Off-thread local shell discovery at startup**: Moved local shell discovery off the UI startup thread and bounded WSL probes to prevent startup freezes on Windows and WSL systems ([#899](https://github.com/AnalyseDeCircuit/oxideterm/issues/899)).
+
+#### 🐧 Linux Compatibility, Safe Rendering, and Power Efficiency
+
+- **Official Linux LoongArch64 (New World) and RISC-V 64 release packages & marketplace plugins**: Added `loongarch64-unknown-linux-gnu` and `riscv64gc-unknown-linux-gnu` release builds shipping `.deb`, `.rpm`, and portable `.tar.gz` packages (with serial port support) alongside `x86_64` and `aarch64`; updated the plugin marketplace to publish native LoongArch64 and RISC-V 64 packages for RDP / VNC / SPICE / Mosh / ET, MQTT, SQLite / Certificate / Binary previews, Tailscale / Ansible host sources, Workspace Dashboard, and all 9 ACP agent plugins.
+- **Opt-in openEuler Guomi SSH suite (SM2 / SM3 / SM4)**: Added native ShangMi SSH support (`sm2-sm3` KEX, `sm2` host and user public-key auth, `sm4-ctr` / `sm4-cbc` ciphers, `hmac-sm3` / `hmac-sm3-etm@openssh.com` MACs, `id_sm2` discovery, and OpenSSH / PKCS#8 / SEC1 PEM key decoding) with a Guomi suite switch alongside Legacy SSH Compatibility Mode under SSH Options in Connection Studio while keeping default offers unchanged.
+- **Safe Render Mode, graphics/display controls, and glibc 2.31 baseline**: Added `--safe-render`, `--gpu-backend` (`auto` / `vulkan` / `opengl` / `software`), and `--display-protocol` (`auto` / `wayland` / `x11`) CLI flags and matching environment variables, Linux-only Graphics Backend and Display Protocol selectors under **Settings → Appearance**, and a `.desktop` right-click action ("Launch in Safe Render Mode (OpenGL / X11)") to recover from black screens or startup crashes on domestic GPUs and problematic compositors; relaxed Linux package dependencies, lowered the glibc baseline to 2.31 (broadening compatibility with UOS, Kylin, and LTS distros), and replaced `ring` with `aws-lc-rs`.
+- **Offline Mode, local plugin archive import, and cross-platform theme export**: Added an Offline Mode toggle under **Settings → General** (plus `--offline` and `OXIDETERM_OFFLINE=1` startup overrides) to block update checks, version history, and online plugin marketplace requests without affecting local or intranet connections; added local `.zip` / `.tar.gz` / `.tgz` plugin archive inspection and confirmation in Plugin Manager; added cross-platform JSON export for custom and built-in themes under **Settings → Appearance**.
+- **Linux file-picker and CJK UI font fallbacks**: Automatically fell back sequentially to `zenity`, `kdialog`, and `yad` when `xdg-desktop-portal` is missing or unavailable on Linux (while respecting user cancellation); expanded GPUI and default Linux UI font fallback stacks with `Liberation Sans`, `Noto Sans CJK SC`, `Source Han Sans CN / SC`, `WenQuanYi Micro Hei / Zen Hei`, and `Droid Sans Fallback`.
+- **Fixed AppImage `libstdc++` and host GPU library conflicts on newer Linux distros**: Excluded `libstdc++`, `libgcc_s`, and host GPU/display libraries (Vulkan, Mesa/OpenGL/EGL, DRM, Wayland, X11, `libxkbcommon`) from AppImage `usr/lib` bundling with post-package verification, fixing `No GPU adapters found` crashes on newer distributions such as Ubuntu 26.04 where host Vulkan ICDs require newer `GLIBCXX_*` symbols ([#908](https://github.com/AnalyseDeCircuit/oxideterm/issues/908)).
+- **Fixed double titlebars on DDE and server-decorated Linux desktops**: Automatically suppressed client-side titlebar chrome and duplicate caption buttons on Linux when the window manager or Wayland compositor provides server-side decorations (such as Deepin/UOS DDE, XFCE, or SSD Wayland compositors), and refreshed the window immediately on asynchronous decoration mode changes.
+- **Default hybrid dual-slot local credential vault**: Added a hybrid dual-slot encrypted local credential vault as the default credential store (under `security/`) and pruned stale audit lock files for reliable storage even on desktops without a system keyring.
+- **Event-driven idle wakeups, background throttling, and cursor blink pause**: Replaced fixed polling loops for terminal CWD updates, native plugin delivery, and SSH latency/health probes with event-driven wakeups and demand-driven timers; paused background monitor/Host Tools sampling across platforms when hidden, occluded, minimized, or locked (with 3x throttling while unfocused); stopped 500ms cursor/caret blink redraws whenever the window is unfocused, hidden, or locked.
+
+#### 🩺 Diagnostics Logging and Binary Size
+
+- **Redacted local logging, flight recorder, and end-to-end spans**: Upgraded `oxideterm-native.log` with local millisecond timestamps, complete non-sensitive runtime environment headers, global line-buffered credential redaction, and an always-on 256-entry in-memory flight recorder that flushes pre-failure breadcrumbs on panic, Debug toggle, or opening the logs folder; bridged remote desktop and native plugin helper `stderr` and added correlation spans and detailed error chains across SSH, terminal, SFTP, forwarding, remote desktop, AI, and container crates (all logs remain strictly local with zero telemetry).
+- **Smaller release binaries**: Enabled size optimization for cold dependencies and restored dependency-level `codegen-units = 1` while keeping terminal emulation, rendering, and async runtime hot paths at `-O3`, significantly reducing release binary and installer sizes.
+- **On-demand remote agent plugin distribution**: Desktop packages no longer bundle Linux `oxideterm-agent` binaries; instead, remote agents are distributed as non-executed `manifest-only` plugin packages (verified as Linux ELF with SHA-256 at install and prior to SSH upload), further slimming installers and allowing independent agent updates.
+
+#### 👥 Contributors
+
+Thank you to the external contributors to this release:
+
+- @yma-het: Added a setting to stop tab cycling at the first and last tab (PR [#894](https://github.com/AnalyseDeCircuit/oxideterm/pull/894)) and fixed stale terminal selection highlights when output overwrites selected text (PR [#902](https://github.com/AnalyseDeCircuit/oxideterm/pull/902)).
+- @closehandle: Repaired Xshell-exported unencrypted OpenSSH Ed25519 private keys on managed SSH key import (PR [#906](https://github.com/AnalyseDeCircuit/oxideterm/pull/906)).
+
 ## 2.5.0
 
 ### 中文

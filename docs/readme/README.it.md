@@ -6,7 +6,7 @@
 
 **Un client SSH nativo e gratuito per lavorare sui server remoti.**
 
-SSH · Mosh · SFTP · Docker · seriale · Telnet · BLE · RDP/VNC/SPICE · tunnel SSH · IDE integrato · AI/MCP
+SSH · Mosh · Eternal Terminal · SFTP · Docker · seriale · Telnet · BLE · RDP/VNC/SPICE · tunnel SSH · IDE integrato · AI/MCP
 
 Rust + GPUI. Niente GC. Niente WebView. Nessun account. Nessun abbonamento. Nessuna telemetria.
 
@@ -183,6 +183,7 @@ Le voci segnate *(plugin)* si installano dal marketplace dei plugin nell’app.
 - Inoltro X11 attendibile o non attendibile
 - Connessioni temporanee senza salvataggio e link `ssh://`, `telnet://`, `mosh://`, `rdp://` e `vnc://` che aprono l’app
 - Mosh con previsione adattiva dell’eco locale *(plugin)*
+- Eternal Terminal (ET) con avvio tramite SSH, sessioni persistenti ai cambi di rete, jump host e inoltro porte locale e inverso *(plugin)*
 - Telnet con negoziazione opzioni, proxy e fine riga configurabile
 - Seriale: baud, bit dati, parità, bit di stop, controllo flusso, input/output esadecimale e controlli Break, DTR e RTS
 - Terminali Bluetooth LE tramite Nordic UART Service o caratteristiche GATT personalizzate

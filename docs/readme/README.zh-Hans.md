@@ -6,7 +6,7 @@
 
 **免费、原生的 SSH 客户端，专为远程服务器工作打造。**
 
-SSH · Mosh · SFTP · Docker · 串口 · Telnet · BLE · RDP/VNC/SPICE · SSH 隧道 · 内置 IDE · AI/MCP
+SSH · Mosh · Eternal Terminal · SFTP · Docker · 串口 · Telnet · BLE · RDP/VNC/SPICE · SSH 隧道 · 内置 IDE · AI/MCP
 
 Rust + GPUI 原生构建。无 GC。无 WebView。无需账号。无需订阅。没有遥测。
 
@@ -183,6 +183,7 @@ OxideTerm 会列出服务器上正在监听的端口。点一下就能转发其�
 - X11 转发，可选受信任或不受信任模式
 - 不保存也能临时连接；`ssh://`、`telnet://`、`mosh://`、`rdp://` 和 `vnc://` 链接可以直接在应用中打开
 - Mosh，支持自适应的本地回显预测 *（插件）*
+- Eternal Terminal（ET），支持 SSH 引导、跨网络切换会话保持、跳板机与本地/反向端口转发 *（插件）*
 - Telnet，支持选项协商、代理路由和可配置的换行符
 - 串口：可设置波特率、数据位、校验位、停止位和流控，支持十六进制收发以及 Break、DTR 和 RTS 控制
 - 蓝牙 BLE 终端，通过 Nordic UART Service 或自定义 GATT 特征通信

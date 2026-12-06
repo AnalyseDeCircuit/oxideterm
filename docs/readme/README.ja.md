@@ -6,7 +6,7 @@
 
 **リモートサーバーでの作業に使える、無料のネイティブ SSH クライアント。**
 
-SSH · Mosh · SFTP · Docker · シリアル · Telnet · BLE · RDP/VNC/SPICE · SSH トンネル · 内蔵 IDE · AI/MCP
+SSH · Mosh · Eternal Terminal · SFTP · Docker · シリアル · Telnet · BLE · RDP/VNC/SPICE · SSH トンネル · 内蔵 IDE · AI/MCP
 
 Rust + GPUI。GC なし。WebView 不使用。アカウント不要。サブスクリプションなし。テレメトリーなし。
 
@@ -183,6 +183,7 @@ SSH セッションの画面です。サイドバーから同じサーバーの�
 - 信頼済み／非信頼の X11 転送
 - 保存しない一時接続と、アプリを開く `ssh://`、`telnet://`、`mosh://`、`rdp://`、`vnc://` リンク
 - 適応型ローカルエコー予測付き Mosh *（プラグイン）*
+- SSH ブートストラップ、ネットワーク切替時のセッション維持、ジャンプホスト、ローカル/リバースポートフォワーディング対応の Eternal Terminal（ET） *（プラグイン）*
 - オプション交渉、プロキシ経由接続、改行設定に対応した Telnet
 - シリアルのボーレート、データビット、パリティ、ストップビット、フロー制御、16 進入出力、Break／DTR／RTS
 - Nordic UART Service または独自 GATT 特性による Bluetooth LE ターミナル

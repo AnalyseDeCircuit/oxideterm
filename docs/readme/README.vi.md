@@ -6,7 +6,7 @@
 
 **Ứng dụng SSH gốc, miễn phí để làm việc với máy chủ từ xa.**
 
-SSH · Mosh · SFTP · Docker · cổng nối tiếp · Telnet · BLE · RDP/VNC/SPICE · đường hầm SSH · IDE tích hợp · AI/MCP
+SSH · Mosh · Eternal Terminal · SFTP · Docker · cổng nối tiếp · Telnet · BLE · RDP/VNC/SPICE · đường hầm SSH · IDE tích hợp · AI/MCP
 
 Rust + GPUI. Không GC. Không WebView. Không cần tài khoản. Không cần đăng ký thuê bao. Không thu thập dữ liệu đo từ xa.
 
@@ -183,6 +183,7 @@ Các mục đánh dấu *(plugin)* được cài từ chợ plugin trong ứng d
 - Chuyển tiếp X11 tin cậy hoặc không tin cậy
 - Kết nối tạm không lưu và liên kết `ssh://`, `telnet://`, `mosh://`, `rdp://`, `vnc://` mở trong ứng dụng
 - Mosh với dự đoán phản hồi cục bộ thích ứng *(plugin)*
+- Eternal Terminal (ET) với khởi tạo qua SSH, duy trì phiên khi đổi mạng, jump host và chuyển tiếp cổng cục bộ/ngược *(plugin)*
 - Telnet với thương lượng tùy chọn, định tuyến proxy và kết thúc dòng tùy chỉnh
 - Nối tiếp: baud, bit dữ liệu, parity, bit dừng, điều khiển luồng, nhập/xuất hex, Break, DTR và RTS
 - Terminal Bluetooth LE qua Nordic UART Service hoặc đặc tính GATT riêng

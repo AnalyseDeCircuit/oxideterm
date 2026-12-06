@@ -6,7 +6,7 @@
 
 **免費、原生的 SSH 用戶端，專為遠端伺服器工作打造。**
 
-SSH · Mosh · SFTP · Docker · 序列埠 · Telnet · BLE · RDP/VNC/SPICE · SSH 通道 · 內建 IDE · AI/MCP
+SSH · Mosh · Eternal Terminal · SFTP · Docker · 序列埠 · Telnet · BLE · RDP/VNC/SPICE · SSH 通道 · 內建 IDE · AI/MCP
 
 Rust + GPUI 原生建構。無 GC。無 WebView。無需帳號。無需訂閱。沒有遙測。
 
@@ -183,6 +183,7 @@ OxideTerm 會列出伺服器上正在監聽的連接埠。點一下就能轉發�
 - X11 轉發，可選信任或不信任模式
 - 不儲存也能臨時連線；`ssh://`、`telnet://`、`mosh://`、`rdp://` 和 `vnc://` 連結可以直接在應用程式中開啟
 - Mosh，支援自適應的本機回顯預測 *（外掛）*
+- Eternal Terminal（ET），支援 SSH 引導、跨網路切換工作階段保持、跳板機與本機/反向連接埠轉發 *（外掛）*
 - Telnet，支援選項協商、代理路由和可設定的換行字元
 - 序列埠：可設定鮑率、資料位元、同位位元、停止位元和流量控制，支援十六進位收發以及 Break、DTR 和 RTS 控制
 - 藍牙 BLE 終端機，透過 Nordic UART Service 或自訂 GATT 特徵值通訊

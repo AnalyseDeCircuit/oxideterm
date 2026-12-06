@@ -6,7 +6,7 @@
 
 **원격 서버 작업을 위한 무료 네이티브 SSH 클라이언트.**
 
-SSH · Mosh · SFTP · Docker · 시리얼 · Telnet · BLE · RDP/VNC/SPICE · SSH 터널 · 내장 IDE · AI/MCP
+SSH · Mosh · Eternal Terminal · SFTP · Docker · 시리얼 · Telnet · BLE · RDP/VNC/SPICE · SSH 터널 · 내장 IDE · AI/MCP
 
 Rust + GPUI 기반. GC 없음. WebView 없음. 계정도, 구독도, 텔레메트리도 필요 없습니다.
 
@@ -183,6 +183,7 @@ SSH 세션 화면입니다. 사이드바에서 이 서버의 추가 터미널, S
 - 신뢰/비신뢰 X11 포워딩
 - 저장 없는 임시 연결 및 앱을 여는 `ssh://`, `telnet://`, `mosh://`, `rdp://`, `vnc://` 링크
 - 적응형 로컬 에코 예측을 사용하는 Mosh *(플러그인)*
+- SSH 부트스트랩, 네트워크 변경 시 세션 유지, 점프 호스트 및 로컬/리버스 포트 포워딩을 지원하는 Eternal Terminal(ET) *(플러그인)*
 - 옵션 협상, 프록시 라우팅, 줄 끝 설정을 지원하는 Telnet
 - 시리얼 전송 속도, 데이터 비트, 패리티, 정지 비트, 흐름 제어, 16진 입출력, Break/DTR/RTS
 - Nordic UART Service 또는 사용자 지정 GATT 특성 기반 Bluetooth LE 터미널
