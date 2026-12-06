@@ -57,6 +57,13 @@ pub(crate) fn baseline_preferred(legacy_compatibility: bool) -> russh::Preferred
             ciphers.push(russh::cipher::TRIPLE_DES_CBC);
             legacy.cipher = Cow::Owned(ciphers);
         }
+        // `russh` enables `ssh-dss` behind its opt-in `dsa` feature for legacy
+        // network appliances; keep it out of `Preferred::DEFAULT`.
+        if !legacy.key.contains(&russh::keys::Algorithm::Dsa) {
+            let mut keys = legacy.key.into_owned();
+            keys.push(russh::keys::Algorithm::Dsa);
+            legacy.key = Cow::Owned(keys);
+        }
         legacy
     } else {
         russh::Preferred::DEFAULT
@@ -268,9 +275,12 @@ fn parse_host_key(
     name: &str,
     baseline: &russh::Preferred,
 ) -> Result<russh::keys::Algorithm, SshAlgorithmPreferenceError> {
-    // The default offers intentionally omit SM2, but an explicit selection is supported.
+    // The default offers intentionally omit SM2 and DSA, but explicit selection is supported.
     if name == russh::keys::Algorithm::Sm2.as_str() {
         return Ok(russh::keys::Algorithm::Sm2);
+    }
+    if name == russh::keys::Algorithm::Dsa.as_str() {
+        return Ok(russh::keys::Algorithm::Dsa);
     }
     let supported = baseline
         .key
@@ -466,5 +476,29 @@ mod tests {
                 .map(String::as_str),
             Some("3des-cbc")
         );
+        assert!(
+            !report
+                .default_offer
+                .host_key_algorithms
+                .iter()
+                .any(|name| name == "ssh-dss")
+        );
+        assert_eq!(
+            report
+                .legacy_compatibility_offer
+                .host_key_algorithms
+                .last()
+                .map(String::as_str),
+            Some("ssh-dss")
+        );
+        let explicit_dsa = preferred_algorithms(
+            false,
+            &SshAlgorithmPreferences {
+                host_key: vec!["ssh-dss".to_string()],
+                ..SshAlgorithmPreferences::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(explicit_dsa.key.as_ref(), &[russh::keys::Algorithm::Dsa]);
     }
 }

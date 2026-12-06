@@ -317,7 +317,6 @@ enum PrivateKeyAuthErrorKind {
     MissingPassphrase,
     InvalidPassphrase,
     InvalidSecurityKey,
-    UnsupportedDsaKey,
     UnsupportedFormat,
     Other,
 }
@@ -333,12 +332,6 @@ fn private_key_text_looks_hardware_key(private_key: &str) -> bool {
         || private_key.contains("sk-ssh-ed25519")
         || private_key.contains("id_ecdsa_sk")
         || private_key.contains("id_ed25519_sk")
-}
-
-fn private_key_text_looks_dsa(private_key: &str) -> bool {
-    private_key.contains("-----BEGIN DSA PRIVATE KEY-----")
-        || private_key.contains("ssh-dss")
-        || private_key.contains("id_dsa")
 }
 
 fn private_key_error_is_passphrase_related(error: &russh::keys::Error) -> bool {
@@ -360,9 +353,6 @@ fn classify_private_key_decode_error(
 ) -> PrivateKeyAuthErrorKind {
     if private_key_text_looks_hardware_key(private_key) {
         return PrivateKeyAuthErrorKind::InvalidSecurityKey;
-    }
-    if private_key_text_looks_dsa(private_key) {
-        return PrivateKeyAuthErrorKind::UnsupportedDsaKey;
     }
     if private_key_error_is_passphrase_related(error)
         || private_key_text_looks_encrypted(private_key)
@@ -389,9 +379,8 @@ fn private_key_auth_error_message(kind: PrivateKeyAuthErrorKind, fallback: Strin
     match kind {
         PrivateKeyAuthErrorKind::MissingPassphrase => "SSH key requires a passphrase".to_string(),
         PrivateKeyAuthErrorKind::InvalidPassphrase => "Invalid SSH key passphrase".to_string(),
-        PrivateKeyAuthErrorKind::InvalidSecurityKey => "Invalid FIDO/security-key SSH private key".to_string(),
-        PrivateKeyAuthErrorKind::UnsupportedDsaKey => {
-            "DSA SSH private keys are deprecated and are not supported for direct private-key authentication".to_string()
+        PrivateKeyAuthErrorKind::InvalidSecurityKey => {
+            "Invalid FIDO/security-key SSH private key".to_string()
         }
         PrivateKeyAuthErrorKind::UnsupportedFormat => {
             "Unsupported SSH private key format".to_string()

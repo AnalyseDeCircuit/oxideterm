@@ -75,6 +75,7 @@ pub fn public_key_type(key: &PublicKey) -> String {
     match key.algorithm().as_str() {
         "ssh-ed25519" => "ssh-ed25519",
         "ssh-rsa" => "ssh-rsa",
+        "ssh-dss" => "ssh-dss",
         "ecdsa-sha2-nistp256" => "ecdsa-sha2-nistp256",
         "ecdsa-sha2-nistp384" => "ecdsa-sha2-nistp384",
         "ecdsa-sha2-nistp521" => "ecdsa-sha2-nistp521",

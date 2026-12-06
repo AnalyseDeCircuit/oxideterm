@@ -71,9 +71,6 @@ pub(crate) fn default_private_key_status(
         return None;
     }
     let key_data = Zeroizing::new(std::fs::read_to_string(path).ok()?);
-    if private_key_text_looks_unsupported_direct_key(&key_data) {
-        return None;
-    }
     match russh::keys::decode_secret_key(&key_data, passphrase) {
         Ok(_) => Some(DefaultPrivateKeyStatus::Loadable),
         Err(error) if private_key_error_is_passphrase_related(&error) => {
@@ -90,10 +87,6 @@ fn default_key_candidate_name(path: &PathBuf) -> Option<&str> {
     } else {
         None
     }
-}
-
-fn private_key_text_looks_unsupported_direct_key(private_key: &str) -> bool {
-    private_key.contains("-----BEGIN DSA PRIVATE KEY-----") || private_key.contains("ssh-dss")
 }
 
 pub(crate) fn private_key_error_is_passphrase_related(error: &russh::keys::Error) -> bool {
