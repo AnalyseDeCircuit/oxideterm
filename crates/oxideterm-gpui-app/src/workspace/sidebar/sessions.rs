@@ -1814,42 +1814,43 @@ impl WorkspaceApp {
                     return self.disconnected_standalone_sidebar_row(record);
                 };
                 let terminal = shared_session.lock();
-                let readiness =
-                    if record.kind == standalone_connections::StandaloneConnectionKind::Mosh {
-                        terminal
-                            .mosh_connection_status()
-                            .map(|status| match status {
-                                oxideterm_terminal::MoshConnectionStatus::Connecting => {
-                                    ActiveSessionReadiness::Connecting
-                                }
-                                oxideterm_terminal::MoshConnectionStatus::Connected => {
-                                    ActiveSessionReadiness::Ready
-                                }
-                                oxideterm_terminal::MoshConnectionStatus::Interrupted => {
-                                    ActiveSessionReadiness::Error
-                                }
-                            })
-                            .unwrap_or(ActiveSessionReadiness::Connecting)
-                    } else if record.kind == standalone_connections::StandaloneConnectionKind::Et {
-                        use oxideterm_terminal::EtConnectionStatus;
-                        terminal.et_connection_status().map_or(
-                            ActiveSessionReadiness::Connecting,
-                            |status| match status {
-                                EtConnectionStatus::Connecting | EtConnectionStatus::Reconnecting => {
-                                    ActiveSessionReadiness::Connecting
-                                }
-                                EtConnectionStatus::Connected => ActiveSessionReadiness::Ready,
-                                EtConnectionStatus::Interrupted => ActiveSessionReadiness::Error,
-                            },
-                        )
-                    } else if record.kind == standalone_connections::StandaloneConnectionKind::Ble {
-                        terminal
-                            .ble_connection_status()
-                            .map(ble_connection_readiness)
-                            .unwrap_or_else(|| terminal_lifecycle_readiness(&terminal.lifecycle()))
-                    } else {
-                        terminal_lifecycle_readiness(&terminal.lifecycle())
-                    };
+                let readiness = if record.kind
+                    == standalone_connections::StandaloneConnectionKind::Mosh
+                {
+                    terminal
+                        .mosh_connection_status()
+                        .map(|status| match status {
+                            oxideterm_terminal::MoshConnectionStatus::Connecting => {
+                                ActiveSessionReadiness::Connecting
+                            }
+                            oxideterm_terminal::MoshConnectionStatus::Connected => {
+                                ActiveSessionReadiness::Ready
+                            }
+                            oxideterm_terminal::MoshConnectionStatus::Interrupted => {
+                                ActiveSessionReadiness::Error
+                            }
+                        })
+                        .unwrap_or(ActiveSessionReadiness::Connecting)
+                } else if record.kind == standalone_connections::StandaloneConnectionKind::Et {
+                    use oxideterm_terminal::EtConnectionStatus;
+                    terminal.et_connection_status().map_or(
+                        ActiveSessionReadiness::Connecting,
+                        |status| match status {
+                            EtConnectionStatus::Connecting | EtConnectionStatus::Reconnecting => {
+                                ActiveSessionReadiness::Connecting
+                            }
+                            EtConnectionStatus::Connected => ActiveSessionReadiness::Ready,
+                            EtConnectionStatus::Interrupted => ActiveSessionReadiness::Error,
+                        },
+                    )
+                } else if record.kind == standalone_connections::StandaloneConnectionKind::Ble {
+                    terminal
+                        .ble_connection_status()
+                        .map(ble_connection_readiness)
+                        .unwrap_or_else(|| terminal_lifecycle_readiness(&terminal.lifecycle()))
+                } else {
+                    terminal_lifecycle_readiness(&terminal.lifecycle())
+                };
                 (readiness, vec![session_id])
             }
             None => (record.readiness.clone(), Vec::new()),

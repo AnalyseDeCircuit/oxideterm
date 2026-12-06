@@ -182,8 +182,13 @@ mod tests {
             let connections_path = directory.path().join("connections.json");
             let mut telnet = TelnetProfile::new("Telnet", "telnet.test", 23);
             let mut mosh = MoshProfile::new("Mosh", "mosh.test", 22, "deploy", SavedAuth::Agent);
-            let mut et =
-                SavedEtProfile::new("Eternal Terminal", "et.test", 22, "deploy", SavedAuth::Agent);
+            let mut et = SavedEtProfile::new(
+                "Eternal Terminal",
+                "et.test",
+                22,
+                "deploy",
+                SavedAuth::Agent,
+            );
             let mut serial = SerialProfile::new("Serial", "COM3");
             for id in [&mut telnet.id, &mut mosh.id, &mut et.id, &mut serial.id] {
                 *id = "shared-profile-id".into();

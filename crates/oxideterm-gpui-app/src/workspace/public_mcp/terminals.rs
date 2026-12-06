@@ -1,5 +1,6 @@
 use gpui::{App, Context, Entity, Window};
 use oxideterm_connections::ConnectionTerminalOptions;
+use oxideterm_gpui_connections::{EtJumphostConnectionOptions, profiles::et_options_from_profile};
 use oxideterm_gpui_terminal::{TerminalPane, TerminalSerialAction, TerminalTelnetAction};
 use oxideterm_public_mcp::{
     DomainRequest, PublicToolCall, TerminalControlAction, TerminalOpenSource, TerminalRef,
@@ -9,7 +10,6 @@ use oxideterm_public_mcp_host::{
     PublicMcpSavedTerminal, PublicMcpTerminalSerialState, finish_terminal_read, telnet_control,
     terminal_projection,
 };
-use oxideterm_gpui_connections::{EtJumphostConnectionOptions, profiles::et_options_from_profile};
 use oxideterm_terminal::{SerialSessionConfig, TelnetSessionConfig, TerminalSessionKind};
 use serde_json::json;
 
@@ -19,9 +19,8 @@ use super::{
 use crate::workspace::{
     TerminalSessionId,
     new_connection::{
-        SshConnectionIntent, mosh_options_from_profile,
-        terminal_serial_flow_from_profile, terminal_serial_parity_from_profile,
-        terminal_serial_runtime_options_from_profile,
+        SshConnectionIntent, mosh_options_from_profile, terminal_serial_flow_from_profile,
+        terminal_serial_parity_from_profile, terminal_serial_runtime_options_from_profile,
     },
 };
 

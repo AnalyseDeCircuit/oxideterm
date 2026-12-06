@@ -1,8 +1,8 @@
 use super::*;
 use oxideterm_connections::{
     MoshProfile, RemoteDesktopProfile, SavedAuth, SavedEtJumphost, SavedEtProfile, SavedEtTunnel,
-    SavedEtTunnelEndpoint, SavedProxyHop, SavedUpstreamProxyAuth,
-    SavedUpstreamProxyConfig, SavedUpstreamProxyPolicy, SavedUpstreamProxyProtocol,
+    SavedEtTunnelEndpoint, SavedProxyHop, SavedUpstreamProxyAuth, SavedUpstreamProxyConfig,
+    SavedUpstreamProxyPolicy, SavedUpstreamProxyProtocol,
 };
 use serde::{Deserialize, Serialize};
 
@@ -483,7 +483,10 @@ fn proxy_chain_metadata(config: &SshConfig) -> Vec<SavedProxyHop> {
         .iter()
         .flatten()
         .map(|hop| SavedProxyHop {
-            totp_credential_id: hop.totp.as_ref().map(|binding| binding.credential_id.clone()),
+            totp_credential_id: hop
+                .totp
+                .as_ref()
+                .map(|binding| binding.credential_id.clone()),
             host: hop.host.clone(),
             port: hop.port,
             username: hop.username.clone(),

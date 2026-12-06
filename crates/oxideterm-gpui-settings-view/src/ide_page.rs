@@ -300,7 +300,9 @@ impl SettingsControls<'_> {
                                             .text_size(px(self.tokens.metrics.ui_text_xs))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rgb(self.tokens.ui.text))
-                                            .child(self.i18n.t("settings_view.ide.agent_supported")),
+                                            .child(
+                                                self.i18n.t("settings_view.ide.agent_supported"),
+                                            ),
                                     )
                                     .child(status_badge),
                             )

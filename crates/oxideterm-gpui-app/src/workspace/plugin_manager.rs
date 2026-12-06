@@ -3824,7 +3824,9 @@ impl WorkspaceApp {
                                                     );
                                                 });
                                             } else {
-                                                if !next_enabled && plugin_id == "com.oxideterm.terminal.et" {
+                                                if !next_enabled
+                                                    && plugin_id == "com.oxideterm.terminal.et"
+                                                {
                                                     this.et_plugin_sessions.stop();
                                                 }
                                                 this.bootstrap_native_plugin_runtime(cx);

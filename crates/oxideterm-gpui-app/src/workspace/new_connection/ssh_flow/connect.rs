@@ -530,10 +530,9 @@ impl WorkspaceApp {
                     // The logical connection was cancelled while host-key work was pending.
                     return;
                 }
-                if public_mcp_open_token
-                    .as_deref()
-                    .is_some_and(|token| self.cancel_public_mcp_terminal_open_if_request_ended(token))
-                {
+                if public_mcp_open_token.as_deref().is_some_and(|token| {
+                    self.cancel_public_mcp_terminal_open_if_request_ended(token)
+                }) {
                     if let Some(attempt_id) = runtime_connection_attempt_id.as_deref() {
                         self.standalone_connections.remove_attempt(attempt_id);
                     }
@@ -584,7 +583,12 @@ impl WorkspaceApp {
                                 .mark_mosh_profile_used(&saved_profile_id);
                         }
                         if let Some(token) = public_mcp_open_token {
-                            self.complete_public_mcp_standalone_terminal_open(token, "mosh", Ok(session_id), cx);
+                            self.complete_public_mcp_standalone_terminal_open(
+                                token,
+                                "mosh",
+                                Ok(session_id),
+                                cx,
+                            );
                         }
                     }
                     Err(error) => {
@@ -622,17 +626,28 @@ impl WorkspaceApp {
                     );
                     return;
                 }
-                if options.public_mcp_open_token.as_deref().is_some_and(|token| {
-                    self.cancel_public_mcp_terminal_open_if_request_ended(token)
-                }) {
+                if options
+                    .public_mcp_open_token
+                    .as_deref()
+                    .is_some_and(|token| {
+                        self.cancel_public_mcp_terminal_open_if_request_ended(token)
+                    })
+                {
                     self.standalone_connections.remove_attempt(attempt);
                     cx.notify();
                     return;
                 }
                 let Some(executable) = self.plugin_entity.read(cx).et_executable() else {
-                    let message =
-                        self.plugin_requirement_message("com.oxideterm.terminal.et", "Eternal Terminal", cx);
-                    self.show_required_plugin_notice("com.oxideterm.terminal.et", "Eternal Terminal", cx);
+                    let message = self.plugin_requirement_message(
+                        "com.oxideterm.terminal.et",
+                        "Eternal Terminal",
+                        cx,
+                    );
+                    self.show_required_plugin_notice(
+                        "com.oxideterm.terminal.et",
+                        "Eternal Terminal",
+                        cx,
+                    );
                     self.fail_standalone_terminal_open(
                         &SshConnectionIntent::Et(options),
                         message.clone(),
@@ -690,7 +705,12 @@ impl WorkspaceApp {
                                 .mark_et_profile_used(&saved_profile_id);
                         }
                         if let Some(token) = launch.public_mcp_open_token {
-                            self.complete_public_mcp_standalone_terminal_open(token, "et", Ok(session_id), cx);
+                            self.complete_public_mcp_standalone_terminal_open(
+                                token,
+                                "et",
+                                Ok(session_id),
+                                cx,
+                            );
                         }
                     }
                     Err(error) => {

@@ -68,12 +68,12 @@ pub struct EtBootstrapResult {
     pub jumphost: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum EtBootstrapError {
     #[error("Invalid ET bootstrap configuration")]
     InvalidConfig,
-    #[error("ET bootstrap SSH connection failed")]
-    Ssh,
+    #[error("ET bootstrap SSH connection failed: {0}")]
+    Ssh(String),
     #[error("ET bootstrap timed out")]
     TimedOut,
     #[error("ET bootstrap output exceeded the safety limit")]
@@ -297,7 +297,7 @@ async fn run(
     .map_err(|_| EtBootstrapError::TimedOut)?
     .map_err(|error| match error {
         SshTransportError::Timeout => EtBootstrapError::TimedOut,
-        _ => EtBootstrapError::Ssh,
+        other => EtBootstrapError::Ssh(other.to_string()),
     })
 }
 

@@ -777,6 +777,7 @@ async fn run_et_terminal_worker(
     let bootstrap = match result {
         Ok(bootstrap) => bootstrap,
         Err(error) => {
+            tracing::warn!(%error, "ET bootstrap failed");
             let _ = events.send_control(EtSessionEvent::Failed(error.to_string()));
             return;
         }
@@ -800,6 +801,7 @@ async fn run_et_terminal_worker(
     {
         Ok(pair) => pair,
         Err(error) => {
+            tracing::warn!(%error, "ET helper startup failed");
             let _ = events.send_control(EtSessionEvent::Failed(error.to_string()));
             return;
         }

@@ -82,10 +82,7 @@ impl WorkspaceApp {
             .flow
             .update(cx, |flow, cx| flow.start_host_key_cancellation(delay, cx));
         if let Some(intent) = intent {
-            self.fail_standalone_terminal_open(
-                &intent,
-                "The host-key confirmation was cancelled",
-            );
+            self.fail_standalone_terminal_open(&intent, "The host-key confirmation was cancelled");
         }
         if let Some(inline) = inline {
             self.cancel_active_proxy_connect_run(cx);

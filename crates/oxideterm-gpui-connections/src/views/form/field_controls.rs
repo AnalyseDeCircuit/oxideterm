@@ -8721,7 +8721,8 @@ impl ConnectionFormView {
                     false,
                     move |form| {
                         form.legacy_ssh_compatibility = !form.legacy_ssh_compatibility;
-                        if form.legacy_ssh_compatibility && form.ssh_algorithms == legacy_clear_guomi
+                        if form.legacy_ssh_compatibility
+                            && form.ssh_algorithms == legacy_clear_guomi
                         {
                             form.ssh_algorithms = Default::default();
                         }
@@ -8731,8 +8732,8 @@ impl ConnectionFormView {
             })
             .when(has_guomi_preset, |el| {
                 let guomi_preset = guomi_preset.clone();
-                el.child(self.form_hairline()).child(
-                    self.render_connection_switch_row(
+                el.child(self.form_hairline())
+                    .child(self.render_connection_switch_row(
                         "new-connection-guomi-ssh-suite",
                         self.i18n.t("ssh.form.ssh_algorithms_apply_guomi"),
                         guomi_preset_active,
@@ -8746,8 +8747,7 @@ impl ConnectionFormView {
                             }
                         },
                         cx,
-                    ),
-                )
+                    ))
             })
             .child(self.form_hairline())
             .child(self.render_connection_disclosure_row(

@@ -538,12 +538,13 @@ impl<'a> SshAlgorithmEditor<'a> {
                 .when(
                     !guomi.contains(name) && !modern.contains(name) && !post_quantum.contains(name),
                     |row| {
-                    row.child(status_pill(
-                        self.tokens,
-                        self.i18n.t("ssh.form.ssh_algorithms_legacy"),
-                        StatusPillOptions::new(StatusTone::Warning).compact(),
-                    ))
-                })
+                        row.child(status_pill(
+                            self.tokens,
+                            self.i18n.t("ssh.form.ssh_algorithms_legacy"),
+                            StatusPillOptions::new(StatusTone::Warning).compact(),
+                        ))
+                    },
+                )
                 .when(checked && enabled_len > 1, |row| {
                     row.child(
                         div()

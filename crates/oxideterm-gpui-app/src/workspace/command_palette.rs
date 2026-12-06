@@ -2165,9 +2165,10 @@ fn command_palette_connection_detail(name: &str, username: &str, host: &str, por
 fn tab_kind_icon(kind: &TabKind) -> LucideIcon {
     match kind {
         TabKind::Workspace => LucideIcon::AppWindow,
-        TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal | TabKind::EtTerminal => {
-            LucideIcon::Terminal
-        }
+        TabKind::LocalTerminal
+        | TabKind::SshTerminal
+        | TabKind::MoshTerminal
+        | TabKind::EtTerminal => LucideIcon::Terminal,
         TabKind::FileManager => LucideIcon::FolderOpen,
         TabKind::Graphics => LucideIcon::AppWindow,
         TabKind::Runtime => LucideIcon::Gauge,
