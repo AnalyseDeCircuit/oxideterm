@@ -4263,10 +4263,13 @@ mod tests {
         term.scroll_display(Scroll::Delta(10));
         term.reset_damage();
 
-        // No damage when scrolled into viewport.
+        // Damage on live rows below the scrolled viewport is reported at
+        // display-offset-shifted rows; consumers drop rows outside their
+        // visible window.
         for idx in 0..term.columns() {
             term.goto(idx as i32, idx);
         }
+        let display_offset = term.grid().display_offset();
         let mut damaged_lines = match term.damage() {
             TermDamage::Full => panic!("Expected partial damage, however got Full"),
             TermDamage::ScrollUp { .. } => {
@@ -4274,7 +4277,12 @@ mod tests {
             },
             TermDamage::Partial(damaged_lines) => damaged_lines,
         };
-        assert_eq!(damaged_lines.next(), None);
+        let mut off_screen_writes = 0;
+        for bounds in &mut damaged_lines {
+            assert!(bounds.line >= display_offset);
+            off_screen_writes += 1;
+        }
+        assert!(off_screen_writes > 0);
 
         // Scroll back into the viewport, so we have 2 visible lines which terminal can write
         // to.
@@ -4299,6 +4307,16 @@ mod tests {
         assert_eq!(
             damaged_lines.next(),
             Some(LineDamageBounds { line: display_offset + 1, left: 0, right: 0 })
+        );
+        // The write past the visible window is reported as well.
+        assert_eq!(
+            damaged_lines.next(),
+            Some(LineDamageBounds { line: display_offset + 2, left: 0, right: 0 })
+        );
+        // The repaint mark the cursor left behind on its pre-move row.
+        assert_eq!(
+            damaged_lines.next(),
+            Some(LineDamageBounds { line: display_offset + 9, left: 9, right: 9 })
         );
         assert_eq!(damaged_lines.next(), None);
     }

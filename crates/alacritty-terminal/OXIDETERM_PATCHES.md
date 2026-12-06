@@ -77,6 +77,13 @@ source files are retained from the published package.
 - ASCII input inspects wide-cell overlap directly in its writable screen span,
   keeping history dispatch out of the output hot path. Reference fixtures and
   batch/scalar differential tests preserve the existing write semantics.
+- `TermDamageIterator` reports damage on live rows below a scrolled viewport
+  instead of truncating them at the display offset; entries stay shifted by the
+  display offset and consumers filter rows outside their visible window.
+  `damage_public_usage` covers the extended reporting.
+- Zero-width input marks the mutated cell as damaged; the mark lands behind the
+  cursor without moving it, so repaint and OxideTerm's selection pruning both
+  observe combining-character changes.
 
 The maintained boundary includes the ASCII write path and compact row storage,
 including its scrolling, reflow, and read adapters. Protocol interpretation,
