@@ -78,6 +78,7 @@ pub fn public_key_type(key: &PublicKey) -> String {
         "ecdsa-sha2-nistp256" => "ecdsa-sha2-nistp256",
         "ecdsa-sha2-nistp384" => "ecdsa-sha2-nistp384",
         "ecdsa-sha2-nistp521" => "ecdsa-sha2-nistp521",
+        "sm2" => "sm2",
         _ => "ssh-rsa",
     }
     .to_string()
@@ -704,6 +705,23 @@ mod tests {
                 .unwrap_or_default()
                 .as_nanos()
         ))
+    }
+
+    #[test]
+    fn sm2_host_keys_use_the_open_euler_known_hosts_type() {
+        // Public key in the openEuler wire format: algorithm, curve name, and SEC1 point.
+        let key_data = "AAAAA3NtMgAAAANzbTIAAABBBLFQ2whXNoyPYfc1t+hkqmYqr57U2tWnUOeVzAGls81SCrG45QsZME2NOIN3YJSagj72hyaGZkBYEMIA1VhOdJk=";
+        let key = parse_public_key_base64(key_data).unwrap();
+        assert_eq!(public_key_type(&key), "sm2");
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        fs::write(&path, format!("server.example sm2 {key_data}\n")).unwrap();
+        let store = KnownHostsStore::with_path(path).unwrap();
+        assert_eq!(
+            store.verify("server.example", 22, &key),
+            HostKeyVerification::Verified
+        );
     }
 
     #[test]

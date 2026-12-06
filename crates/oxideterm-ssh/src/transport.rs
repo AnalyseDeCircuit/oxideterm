@@ -211,7 +211,8 @@ pub enum SshTransportError {
     #[error("SSH connection failed: {0}")]
     Protocol(#[source] russh::Error),
     #[error(
-        "SSH algorithm negotiation failed: no common {kind} algorithm. Client offered: {client_algorithms:?}; server offered: {server_algorithms:?}"
+        "SSH algorithm negotiation failed: no common {kind} algorithm. Client offered: {client_algorithms:?}; server offered: {server_algorithms:?}{hint}",
+        hint = crate::connection_trace::guomi_negotiation_hint(.server_algorithms)
     )]
     AlgorithmNegotiationFailed {
         kind: SshAlgorithmKind,
@@ -1109,6 +1110,7 @@ mod transport_error_tests {
         assert!(mac.contains("no common MAC algorithm"));
         assert!(mac.contains("hmac-sha2-256-etm@openssh.com"));
         assert!(mac.contains("umac-64-etm@openssh.com"));
+        assert!(!mac.contains("Guomi"));
 
         // Contextual prefixes keep structured negotiation errors intact and prefix plain failures.
         let cipher = SshTransportError::from(russh::Error::NoCommonAlgo {
@@ -1131,6 +1133,25 @@ mod transport_error_tests {
             plain.to_string(),
             "SSH connection failed: proxy: unexpected eof"
         );
+    }
+
+    #[test]
+    fn guomi_negotiation_failure_points_to_per_connection_preferences() {
+        let error = SshTransportError::from(russh::Error::NoCommonAlgo {
+            kind: russh::AlgorithmKind::Cipher,
+            ours: vec!["aes256-gcm@openssh.com".to_string()],
+            theirs: vec!["sm4-cbc".to_string()],
+        })
+        .to_string();
+        assert!(error.contains(
+            "Select the matching algorithms in this connection's SSH algorithm preferences"
+        ));
+        assert!(error.contains("Legacy Mode does not enable Guomi"));
+        let diagnostic = crate::parse_algorithm_negotiation_error(&error).unwrap();
+        assert_eq!(diagnostic.server_algorithms, ["sm4-cbc"]);
+        assert!(!crate::server_offers_legacy_cipher(
+            &diagnostic.server_algorithms
+        ));
     }
 }
 

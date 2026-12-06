@@ -207,6 +207,8 @@
       "ssh_algorithms_available": "利用可能なアルゴリズム",
       "ssh_algorithms_reset": "既定値を使用",
       "ssh_algorithms_legacy": "旧式",
+      "ssh_algorithms_guomi": "SM",
+      "ssh_algorithms_apply_guomi": "国密 (SM2/SM3/SM4)",
       "ssh_algorithms_inherited_hint": "このカテゴリは選択中の互換性プリセットに従います。",
       "ssh_algorithms_custom_hint": "このカテゴリはカスタムのネゴシエーション順序を使用します。",
       "ssh_algorithms_close": "アルゴリズムエディタを閉じる",

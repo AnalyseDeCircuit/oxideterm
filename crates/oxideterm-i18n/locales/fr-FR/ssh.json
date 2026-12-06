@@ -207,6 +207,8 @@
       "ssh_algorithms_available": "Algorithmes disponibles",
       "ssh_algorithms_reset": "Par défaut",
       "ssh_algorithms_legacy": "Ancien",
+      "ssh_algorithms_guomi": "SM",
+      "ssh_algorithms_apply_guomi": "Guomi (SM2/SM3/SM4)",
       "ssh_algorithms_inherited_hint": "Cette catégorie suit le profil de compatibilité sélectionné.",
       "ssh_algorithms_custom_hint": "Cette catégorie utilise un ordre de négociation personnalisé.",
       "ssh_algorithms_close": "Fermer l’éditeur d’algorithmes",

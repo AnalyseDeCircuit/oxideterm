@@ -207,6 +207,8 @@
       "ssh_algorithms_available": "Verfügbare Algorithmen",
       "ssh_algorithms_reset": "Standard verwenden",
       "ssh_algorithms_legacy": "Veraltet",
+      "ssh_algorithms_guomi": "SM",
+      "ssh_algorithms_apply_guomi": "Guomi (SM2/SM3/SM4)",
       "ssh_algorithms_inherited_hint": "Diese Kategorie folgt der ausgewählten Kompatibilitätsvorgabe.",
       "ssh_algorithms_custom_hint": "Diese Kategorie verwendet eine benutzerdefinierte Aushandlungsreihenfolge.",
       "ssh_algorithms_close": "Algorithmuseditor schließen",

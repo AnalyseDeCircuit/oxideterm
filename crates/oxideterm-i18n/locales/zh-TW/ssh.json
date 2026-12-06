@@ -207,6 +207,8 @@
       "ssh_algorithms_available": "可加入的演算法",
       "ssh_algorithms_reset": "恢復預設",
       "ssh_algorithms_legacy": "舊版",
+      "ssh_algorithms_guomi": "國密",
+      "ssh_algorithms_apply_guomi": "國密套件 (SM2/SM3/SM4)",
       "ssh_algorithms_inherited_hint": "此類別遵循所選的相容性預設。",
       "ssh_algorithms_custom_hint": "此類別使用自訂協商順序。",
       "ssh_algorithms_close": "關閉演算法編輯器",

@@ -27,8 +27,8 @@ pub use transport::{SSH_LATENCY_TIMEOUT, SshLatencyMonitor, SshLatencySnapshot};
 
 pub use agent_endpoint::ssh_agent_available;
 pub use algorithms::{
-    SshAlgorithmCategory, SshAlgorithmPreferenceError, preferred_algorithms,
-    visible_algorithm_names,
+    SshAlgorithmCategory, SshAlgorithmPreferenceError, guomi_algorithm_preferences,
+    preferred_algorithms, visible_algorithm_names,
 };
 pub use capability::{
     SshAlgorithmOffer, SshCapabilityLayer, SshCapabilityLimitation, SshCapabilityReport,
@@ -47,7 +47,8 @@ pub use connection_trace::{
     ConnectionChainProgress, ConnectionProgressReporter, ConnectionTraceEvent, ConnectionTraceMode,
     ConnectionTracePlan, ConnectionTraceStage, ConnectionTraceState, ConnectionTraceStatus,
     SshAlgorithmDiagnosticKind, SshAlgorithmNegotiationDiagnostic, connection_trace_failure_stage,
-    parse_algorithm_negotiation_error, server_offers_legacy_cipher, server_only_offers_ssh_rsa,
+    parse_algorithm_negotiation_error, server_offers_guomi_algorithms, server_offers_legacy_cipher,
+    server_only_offers_ssh_rsa,
 };
 pub use host_key::{
     HostKeyReplacement, HostKeyStatus, KnownHostEntry, KnownHostsSnapshot, check_host_key,

@@ -311,8 +311,28 @@ pub fn server_only_offers_ssh_rsa(algorithms: &[String]) -> bool {
 
 pub fn server_offers_legacy_cipher(algorithms: &[String]) -> bool {
     algorithms.iter().any(|algorithm| {
-        algorithm.contains("-cbc") || algorithm.contains("3des") || algorithm.contains("arcfour")
+        algorithm != "sm4-cbc"
+            && (algorithm.contains("-cbc")
+                || algorithm.contains("3des")
+                || algorithm.contains("arcfour"))
     })
+}
+
+pub fn server_offers_guomi_algorithms(algorithms: &[String]) -> bool {
+    algorithms.iter().any(|algorithm| {
+        matches!(
+            algorithm.as_str(),
+            "sm2-sm3" | "sm2" | "sm4-ctr" | "sm4-cbc" | "hmac-sm3" | "hmac-sm3-etm@openssh.com"
+        )
+    })
+}
+
+pub(crate) fn guomi_negotiation_hint(server_algorithms: &[String]) -> &'static str {
+    if server_offers_guomi_algorithms(server_algorithms) {
+        ". The server offers Guomi algorithms. Select the matching algorithms in this connection's SSH algorithm preferences; Legacy Mode does not enable Guomi."
+    } else {
+        ""
+    }
 }
 
 #[cfg(test)]

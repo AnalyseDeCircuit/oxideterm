@@ -207,6 +207,8 @@
       "ssh_algorithms_available": "Thuật toán khả dụng",
       "ssh_algorithms_reset": "Dùng mặc định",
       "ssh_algorithms_legacy": "Cũ",
+      "ssh_algorithms_guomi": "SM",
+      "ssh_algorithms_apply_guomi": "Guomi (SM2/SM3/SM4)",
       "ssh_algorithms_inherited_hint": "Nhóm này dùng cấu hình tương thích đã chọn.",
       "ssh_algorithms_custom_hint": "Nhóm này dùng thứ tự thương lượng tùy chỉnh.",
       "ssh_algorithms_close": "Đóng trình chỉnh sửa thuật toán",

@@ -549,11 +549,14 @@ async fn authenticate_publickey_best_algo(
             .await
             .map_err(Into::into);
     }
-    let algorithms = auth_algorithm_attempt_order(
-        matches!(key.algorithm(), Algorithm::Rsa { .. }),
-        resolve_server_rsa_preference(handle).await?,
-        legacy_compatibility,
-    );
+    // Non-RSA keys, including SM2, sign with their own algorithm without an RSA probe.
+    let is_rsa = key.algorithm().is_rsa();
+    let server_preference = if is_rsa {
+        resolve_server_rsa_preference(handle).await?
+    } else {
+        None
+    };
+    let algorithms = auth_algorithm_attempt_order(is_rsa, server_preference, legacy_compatibility);
     let mut last_result = None;
 
     for hash_alg in algorithms {
@@ -607,11 +610,13 @@ async fn authenticate_certificate_best_algo(
             .await
             .map_err(Into::into);
     }
-    let algorithms = auth_algorithm_attempt_order(
-        matches!(cert.algorithm(), Algorithm::Rsa { .. }),
-        resolve_server_rsa_preference(handle).await?,
-        legacy_compatibility,
-    );
+    let is_rsa = cert.algorithm().is_rsa();
+    let server_preference = if is_rsa {
+        resolve_server_rsa_preference(handle).await?
+    } else {
+        None
+    };
+    let algorithms = auth_algorithm_attempt_order(is_rsa, server_preference, legacy_compatibility);
     let mut signer = LocalKeySigner::new(key);
     let mut last_result = None;
 
@@ -717,9 +722,19 @@ async fn authenticate_agent(
         "SSH agent identities loaded"
     );
 
-    let server_rsa_preference = resolve_server_rsa_preference(handle).await?;
-    let rsa_algorithms =
-        auth_algorithm_attempt_order(true, server_rsa_preference, config.legacy_ssh_compatibility);
+    let has_rsa_identity = identities
+        .iter()
+        .any(|identity| identity.public_key().algorithm().is_rsa());
+    let server_preference = if has_rsa_identity {
+        resolve_server_rsa_preference(handle).await?
+    } else {
+        None
+    };
+    let rsa_algorithms = auth_algorithm_attempt_order(
+        has_rsa_identity,
+        server_preference,
+        config.legacy_ssh_compatibility,
+    );
     let mut last_result = None;
     let mut failure_reason = None;
     let mut publickey_exhausted = false;

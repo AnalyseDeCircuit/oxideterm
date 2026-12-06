@@ -10,7 +10,8 @@ use serde::Serialize;
 
 use crate::{
     ConnectionX11ForwardingMode, SavedAuth, SavedConnection, SavedProxyHop,
-    default_ssh_config_path, ssh_paths::user_ssh_dir,
+    SshAlgorithmPreferences, default_ssh_config_path, ssh_config::is_literal_ssh_algorithm,
+    ssh_paths::user_ssh_dir,
 };
 
 pub const DEFAULT_SSH_CONFIG_EXPORT_FILENAME: &str = "oxideterm_ssh_config";
@@ -104,10 +105,15 @@ pub fn export_connections_to_ssh_config(connections: &[SavedConnection]) -> SshC
         }
 
         emit_auth_directives(&connection.auth, &mut content, &mut summary);
+        emit_algorithm_directives(&connection.options.ssh_algorithms, &mut content);
 
+        let mut jump_blocks = String::new();
         if let Some(proxy_jump) = format_proxy_jump(
             &connection.proxy_chain,
             connection.options.jump_host.as_deref(),
+            &alias,
+            &mut used_aliases,
+            &mut jump_blocks,
         ) {
             let _ = writeln!(content, "    ProxyJump {proxy_jump}");
         }
@@ -156,6 +162,7 @@ pub fn export_connections_to_ssh_config(connections: &[SavedConnection]) -> SshC
         {
             let _ = writeln!(content, "    ServerAliveCountMax {count_max}");
         }
+        content.push_str(&jump_blocks);
 
         summary.exported_hosts += 1;
     }
@@ -251,12 +258,48 @@ fn emit_auth_directives(
     }
 }
 
-fn format_proxy_jump(proxy_chain: &[SavedProxyHop], jump_host: Option<&str>) -> Option<String> {
+fn emit_algorithm_directives(preferences: &SshAlgorithmPreferences, content: &mut String) {
+    for (directive, algorithms) in [
+        ("KexAlgorithms", &preferences.kex),
+        ("HostKeyAlgorithms", &preferences.host_key),
+        ("Ciphers", &preferences.cipher),
+        ("MACs", &preferences.mac),
+    ] {
+        if !algorithms.is_empty() && algorithms.iter().all(|name| is_literal_ssh_algorithm(name)) {
+            let _ = writeln!(content, "    {directive} {}", algorithms.join(","));
+        }
+    }
+}
+
+fn format_proxy_jump(
+    proxy_chain: &[SavedProxyHop],
+    jump_host: Option<&str>,
+    target_alias: &str,
+    used_aliases: &mut HashSet<String>,
+    jump_blocks: &mut String,
+) -> Option<String> {
     if !proxy_chain.is_empty() {
         let mut hops = Vec::with_capacity(proxy_chain.len());
-        for hop in proxy_chain {
+        for (index, hop) in proxy_chain.iter().enumerate() {
             let host = hop.host.trim();
             if !is_safe_proxy_jump_host(host) || hop.port == 0 {
+                continue;
+            }
+            let user = hop.username.trim();
+            let mut algorithms = String::new();
+            emit_algorithm_directives(&hop.ssh_algorithms, &mut algorithms);
+            if !algorithms.is_empty() {
+                // A ProxyJump endpoint cannot carry algorithm directives inline.
+                // Use a dedicated alias so the policy doesn't affect other uses of the host.
+                let name = format!("{target_alias}-jump-{}", index + 1);
+                let alias = unique_host_alias(&name, host, used_aliases);
+                let _ = write!(jump_blocks, "\nHost {alias}\n    HostName {host}\n");
+                if is_safe_ssh_token(user) {
+                    let _ = writeln!(jump_blocks, "    User {user}");
+                }
+                let _ = writeln!(jump_blocks, "    Port {}", hop.port);
+                jump_blocks.push_str(&algorithms);
+                hops.push(alias);
                 continue;
             }
             let formatted_host = if host.contains(':') && !host.starts_with('[') {
@@ -264,7 +307,6 @@ fn format_proxy_jump(proxy_chain: &[SavedProxyHop], jump_host: Option<&str>) -> 
             } else {
                 host.to_string()
             };
-            let user = hop.username.trim();
             let mut entry = String::new();
             if is_safe_proxy_jump_user(user) {
                 entry.push_str(user);
@@ -369,7 +411,7 @@ mod tests {
     use super::*;
     use crate::{
         CONFIG_VERSION, ConnectionOptions, SavedProxyCommand, SavedUpstreamProxyPolicy,
-        SecretString, SshAlgorithmPreferences, list_ssh_config_hosts_from_path,
+        SecretString, list_ssh_config_hosts_from_path, saved_connection_from_ssh_host,
     };
 
     fn sample_connection(name: &str, host: &str, auth: SavedAuth) -> SavedConnection {
@@ -397,6 +439,72 @@ mod tests {
             icon: None,
             tags: Vec::new(),
         }
+    }
+
+    #[test]
+    fn ssh_config_round_trips_explicit_guomi_algorithms_for_host_and_jump() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config");
+        std::fs::write(
+            &path,
+            concat!(
+                "Host euler\n",
+                "  HostName euler.example\n",
+                "  Compression yes\n",
+                "  KexAlgorithms sm2-sm3\n",
+                "  HostKeyAlgorithms sm2\n",
+                "  Ciphers sm4-ctr,sm4-cbc\n",
+                "  MACs hmac-sm3,hmac-sm3-etm@openssh.com\n",
+                "  ProxyJump gateway\n",
+                "Host gateway\n",
+                "  HostName gateway.example\n",
+                "  User operator\n",
+                "  Port 2222\n",
+                "  Ciphers sm4-cbc\n",
+                "Host *\n",
+                "  Ciphers aes256-ctr\n",
+            ),
+        )
+        .unwrap();
+        let import = |path: &Path| {
+            let host = list_ssh_config_hosts_from_path(path, &HashSet::new())
+                .unwrap()
+                .into_iter()
+                .find(|host| host.alias == "euler")
+                .unwrap();
+            saved_connection_from_ssh_host(host).unwrap()
+        };
+        let saved = import(&path);
+        let expected = SshAlgorithmPreferences {
+            kex: vec!["sm2-sm3".to_string()],
+            host_key: vec!["sm2".to_string()],
+            cipher: vec!["sm4-ctr".to_string(), "sm4-cbc".to_string()],
+            mac: vec![
+                "hmac-sm3".to_string(),
+                "hmac-sm3-etm@openssh.com".to_string(),
+            ],
+            compression: vec![
+                "zlib@openssh.com".to_string(),
+                "zlib".to_string(),
+                "none".to_string(),
+            ],
+        };
+        assert_eq!(saved.options.ssh_algorithms, expected);
+        assert_eq!(saved.proxy_chain[0].ssh_algorithms.cipher, ["sm4-cbc"]);
+
+        let export_path = dir.path().join(DEFAULT_SSH_CONFIG_EXPORT_FILENAME);
+        write_connections_to_ssh_config_file(&export_path, &[saved]).unwrap();
+        let exported = std::fs::read_to_string(&export_path).unwrap();
+        assert!(exported.contains("    Ciphers sm4-ctr,sm4-cbc\n"));
+        assert!(exported.contains("    MACs hmac-sm3,hmac-sm3-etm@openssh.com\n"));
+        let reimported = import(&export_path);
+        assert_eq!(reimported.options.ssh_algorithms, expected);
+        let jump = &reimported.proxy_chain[0];
+        assert_eq!(
+            (jump.host.as_str(), jump.username.as_str(), jump.port),
+            ("gateway.example", "operator", 2222)
+        );
+        assert_eq!(jump.ssh_algorithms.cipher, ["sm4-cbc"]);
     }
 
     #[test]

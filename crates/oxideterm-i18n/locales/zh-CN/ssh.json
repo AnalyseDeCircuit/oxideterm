@@ -207,6 +207,8 @@
       "ssh_algorithms_available": "可添加算法",
       "ssh_algorithms_reset": "恢复默认",
       "ssh_algorithms_legacy": "旧版",
+      "ssh_algorithms_guomi": "国密",
+      "ssh_algorithms_apply_guomi": "国密套件 (SM2/SM3/SM4)",
       "ssh_algorithms_inherited_hint": "此类别跟随所选兼容性预设。",
       "ssh_algorithms_custom_hint": "此类别使用自定义协商顺序。",
       "ssh_algorithms_close": "关闭算法编辑器",

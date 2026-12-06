@@ -85,6 +85,7 @@ fn available_algorithms(
     for algorithm in preference_algorithms(&report.legacy_compatibility_offer, category)
         .iter()
         .chain(preference_algorithms(&report.default_offer, category))
+        .chain(preference_algorithms(&report.guomi_offer, category))
     {
         if !enabled.contains(algorithm) && !available.contains(algorithm) {
             available.push(algorithm.clone());
@@ -218,6 +219,9 @@ impl<'a> SshAlgorithmEditor<'a> {
         let report = &self.report;
         let available = available_algorithms(&report, category, &enabled);
         let modern = preference_algorithms(&report.default_offer, category);
+        let guomi = preference_algorithms(&report.guomi_offer, category);
+        let has_guomi_preset = !report.guomi_preset.is_default();
+        let is_guomi_preset_active = has_guomi_preset && preferences == report.guomi_preset;
         let mono_font = SharedString::from(self.tokens.metrics.markdown_code_font_family);
         let row_divider = rgba((theme.border << 8) | 0x45);
 
@@ -378,7 +382,53 @@ impl<'a> SshAlgorithmEditor<'a> {
                         "ssh.form.ssh_algorithms_edit_hint"
                     })),
             )
-            .child(div().flex_none().w(px(184.0)).child(mode_toggle));
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .when(has_guomi_preset, |el| {
+                        el.child(toolbar_action_button(
+                            self.tokens,
+                            self.i18n.t("ssh.form.ssh_algorithms_apply_guomi"),
+                            Some(render_lucide_icon(
+                                "lucide/shield-check.svg",
+                                13.0,
+                                rgb(if is_guomi_preset_active {
+                                    theme.accent
+                                } else {
+                                    theme.text_muted
+                                }),
+                            )),
+                            ToolbarButtonOptions {
+                                button: ButtonOptions {
+                                    variant: if is_guomi_preset_active {
+                                        ButtonVariant::Secondary
+                                    } else {
+                                        ButtonVariant::Outline
+                                    },
+                                    size: ButtonSize::Sm,
+                                    radius: ButtonRadius::Md,
+                                    disabled: false,
+                                },
+                                height: Some(self.tokens.metrics.ui_tabs_list_height + 2.0),
+                                padding_x: Some(10.0),
+                                ..ToolbarButtonOptions::default()
+                            },
+                            self.listener(|this, _, _, cx| {
+                                if let Some(form) = this.form.form.as_mut() {
+                                    form.legacy_ssh_compatibility = false;
+                                    form.ssh_algorithms = this.report.guomi_preset.clone();
+                                    form.field_focused = false;
+                                    form.ssh_algorithm_menu = None;
+                                }
+                                cx.stop_propagation();
+                            }),
+                        ))
+                    })
+                    .child(div().flex_none().w(px(184.0)).child(mode_toggle)),
+            );
 
         let mut list = div().flex().flex_col();
         let enabled_len = enabled.len();
@@ -524,7 +574,14 @@ impl<'a> SshAlgorithmEditor<'a> {
                         }))
                         .child(name.clone()),
                 )
-                .when(!modern.contains(name), |row| {
+                .when(guomi.contains(name), |row| {
+                    row.child(status_pill(
+                        self.tokens,
+                        self.i18n.t("ssh.form.ssh_algorithms_guomi"),
+                        StatusPillOptions::new(StatusTone::Accent).compact(),
+                    ))
+                })
+                .when(!guomi.contains(name) && !modern.contains(name), |row| {
                     row.child(status_pill(
                         self.tokens,
                         self.i18n.t("ssh.form.ssh_algorithms_legacy"),
@@ -916,6 +973,8 @@ impl AlgorithmDraft<'_> {
 pub struct FormAlgorithmCapabilities {
     pub default_offer: SshAlgorithmPreferences,
     pub legacy_compatibility_offer: SshAlgorithmPreferences,
+    pub guomi_offer: SshAlgorithmPreferences,
+    pub guomi_preset: SshAlgorithmPreferences,
 }
 pub(super) fn handle_key(
     state: &mut ConnectionFormState,

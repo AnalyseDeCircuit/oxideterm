@@ -128,7 +128,8 @@ gpui-pre-linux = { path = "crates/gpui-pre/gpui_linux" }
 gpui-pre-web = { path = "crates/gpui-pre/gpui_web" }
 gpui-pre-wgpu = { path = "crates/gpui-pre/gpui_wgpu" }
 # Keep the SSH protocol fork independent from application lint and test targets.
-russh = { git = "https://github.com/AnalyseDeCircuit/russh", rev = "4d4a23c54009c009ed716d8ebf7103eca8928508" }
+russh = { git = "https://github.com/AnalyseDeCircuit/russh", rev = "30ed71dedc39d4cd8caddcd21360d1d432b1044d" }
+ssh-key = { git = "https://github.com/AnalyseDeCircuit/SSH", rev = "ff5fb32149424d9f8de7fb18ea15dc725c3ebcd2" }
 # `serialport` pins nix 0.26, which predates loongarch64 ioctl constants.
 nix = { git = "https://github.com/AnalyseDeCircuit/nix", rev = "429ae9ae96ddecfca671848dc73207835801b067" }
 russh-sftp = { path = "crates/russh-sftp" }
@@ -246,7 +247,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rmcp = { version = "3.1.2", default-features = false, features = ["server", "transport-streamable-http-server"] }
 rmp-serde = "1"
-russh = { version = "=0.65.4", features = ["des"] }
+russh = { version = "=0.65.4", features = ["des", "guomi"] }
 scap = { version = "0.0.8-zed", package = "zed-scap", default-features = false }
 schemars = { version = "1.0", features = ["indexmap2"] }
 semver = { version = "1.0", features = ["serde"] }

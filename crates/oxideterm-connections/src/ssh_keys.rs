@@ -35,7 +35,7 @@ pub(crate) enum DefaultPrivateKeyStatus {
 }
 
 pub(crate) fn default_private_key_paths_in_ssh_dir(ssh: PathBuf) -> Vec<PathBuf> {
-    let preferred_names = ["id_ed25519", "id_ecdsa", "id_rsa"];
+    let preferred_names = ["id_ed25519", "id_ecdsa", "id_rsa", "id_sm2"];
     let mut paths = preferred_names
         .iter()
         .map(|name| ssh.join(name))
@@ -121,6 +121,8 @@ fn ssh_key_type_from_name(name: &str) -> &'static str {
         "RSA"
     } else if name.contains("dsa") {
         "DSA"
+    } else if name.contains("sm2") {
+        "SM2"
     } else {
         "Unknown"
     }

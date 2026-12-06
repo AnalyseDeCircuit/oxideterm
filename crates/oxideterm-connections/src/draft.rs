@@ -173,7 +173,7 @@ pub fn saved_connection_from_ssh_host(host: SshConfigHost) -> Result<SavedConnec
             identity_agent: hop.identity_agent,
             agent_forwarding_socket: hop.agent_forwarding_socket,
             legacy_ssh_compatibility: false,
-            ssh_algorithms: SshAlgorithmPreferences::default(),
+            ssh_algorithms: hop.ssh_algorithms,
         })
         .collect();
     let mut tags = vec![SSH_CONFIG_TAG.to_string()];
@@ -208,10 +208,10 @@ pub fn saved_connection_from_ssh_host(host: SshConfigHost) -> Result<SavedConnec
                         "zlib".to_string(),
                         "none".to_string(),
                     ],
-                    ..SshAlgorithmPreferences::default()
+                    ..host.ssh_algorithms
                 }
             } else {
-                SshAlgorithmPreferences::default()
+                host.ssh_algorithms
             },
             agent_forwarding: host.agent_forwarding,
             identity_agent: host.identity_agent,
@@ -567,6 +567,7 @@ mod tests {
                 identity_agent: Some("/tmp/jump-agent.sock".to_string()),
                 agent_forwarding: true,
                 agent_forwarding_socket: Some("/tmp/jump-forward.sock".to_string()),
+                ssh_algorithms: SshAlgorithmPreferences::default(),
             }],
             identity_agent: Some("/tmp/target-agent.sock".to_string()),
             agent_forwarding: true,

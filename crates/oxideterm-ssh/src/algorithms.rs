@@ -109,6 +109,17 @@ fn reorder_preferred_kex(preferred: &mut russh::Preferred) {
     preferred.kex = Cow::Owned(modern_fixed);
 }
 
+/// Selects openEuler Guomi algorithms for one connection, leaving compression unchanged.
+pub fn guomi_algorithm_preferences() -> SshAlgorithmPreferences {
+    SshAlgorithmPreferences {
+        kex: vec!["sm2-sm3".to_string()],
+        host_key: vec!["sm2".to_string()],
+        cipher: vec!["sm4-ctr".to_string()],
+        mac: vec!["hmac-sm3".to_string()],
+        compression: Vec::new(),
+    }
+}
+
 pub fn preferred_algorithms(
     legacy_compatibility: bool,
     preferences: &SshAlgorithmPreferences,
@@ -257,6 +268,10 @@ fn parse_host_key(
     name: &str,
     baseline: &russh::Preferred,
 ) -> Result<russh::keys::Algorithm, SshAlgorithmPreferenceError> {
+    // The default offers intentionally omit SM2, but an explicit selection is supported.
+    if name == russh::keys::Algorithm::Sm2.as_str() {
+        return Ok(russh::keys::Algorithm::Sm2);
+    }
     let supported = baseline
         .key
         .iter()
@@ -300,6 +315,62 @@ fn unsupported(category: SshAlgorithmCategory, algorithm: &str) -> SshAlgorithmP
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guomi_preset_selects_only_explicit_algorithms() {
+        let mut preferences = guomi_algorithm_preferences();
+        assert_eq!(preferences.kex, ["sm2-sm3"]);
+        assert_eq!(preferences.host_key, ["sm2"]);
+        assert_eq!(preferences.cipher, ["sm4-ctr"]);
+        assert_eq!(preferences.mac, ["hmac-sm3"]);
+        assert!(preferences.compression.is_empty());
+
+        let preferred = preferred_algorithms(false, &preferences).unwrap();
+        assert_eq!(
+            visible_algorithm_names(&preferred, SshAlgorithmCategory::Kex),
+            ["sm2-sm3"]
+        );
+        assert_eq!(preferred.key.as_ref(), &[russh::keys::Algorithm::Sm2]);
+        assert_eq!(preferred.cipher.as_ref(), &[russh::cipher::SM4_CTR]);
+        assert_eq!(preferred.mac.as_ref(), &[russh::mac::HMAC_SM3]);
+        assert_eq!(preferred.compression, russh::Preferred::DEFAULT.compression);
+
+        preferences.cipher = vec!["sm4-cbc".to_string()];
+        preferences.mac = vec!["hmac-sm3-etm@openssh.com".to_string()];
+        let preferred = preferred_algorithms(false, &preferences).unwrap();
+        assert_eq!(preferred.cipher.as_ref(), &[russh::cipher::SM4_CBC]);
+        assert_eq!(preferred.mac.as_ref(), &[russh::mac::HMAC_SM3_ETM]);
+    }
+
+    #[test]
+    fn capability_report_lists_guomi_separately_from_both_baselines() {
+        let report = crate::ssh_capability_report();
+        assert_eq!(report.guomi_offer.kex, ["sm2-sm3"]);
+        assert_eq!(report.guomi_offer.host_key_algorithms, ["sm2"]);
+        assert_eq!(report.guomi_offer.ciphers, ["sm4-ctr", "sm4-cbc"]);
+        assert_eq!(
+            report.guomi_offer.macs,
+            ["hmac-sm3", "hmac-sm3-etm@openssh.com"]
+        );
+        assert!(report.guomi_offer.compression.is_empty());
+
+        for offer in [report.default_offer, report.legacy_compatibility_offer] {
+            for (baseline, guomi) in [
+                (&offer.kex, &report.guomi_offer.kex),
+                (
+                    &offer.host_key_algorithms,
+                    &report.guomi_offer.host_key_algorithms,
+                ),
+                (&offer.ciphers, &report.guomi_offer.ciphers),
+                (&offer.macs, &report.guomi_offer.macs),
+            ] {
+                assert!(
+                    baseline.iter().all(|name| !guomi.contains(name)),
+                    "Guomi algorithms must not be offered without an explicit selection: {baseline:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn custom_kex_order_keeps_protocol_extension_markers() {

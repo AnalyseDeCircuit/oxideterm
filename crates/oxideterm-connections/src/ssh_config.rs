@@ -11,7 +11,7 @@ pub(crate) use oxideterm_ssh_launch::config::{split_ssh_words, strip_comment};
 use crate::ssh_paths::{default_ssh_dir, expand_home_path, user_ssh_dir};
 use crate::{
     ConnectionStore, ConnectionX11ForwardingMode, ConnectionX11ForwardingOptions, SecretString,
-    saved_connection_from_ssh_host,
+    SshAlgorithmPreferences, saved_connection_from_ssh_host,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -24,6 +24,8 @@ pub struct SshConfigHost {
     pub keep_alive_interval_seconds: Option<u32>,
     pub keep_alive_count_max: Option<u32>,
     pub compression: Option<bool>,
+    /// Explicit algorithm lists from this host's OpenSSH directives.
+    pub ssh_algorithms: SshAlgorithmPreferences,
     pub identity_file: Option<String>,
     pub certificate_file: Option<String>,
     pub gssapi_authentication: bool,
@@ -52,6 +54,8 @@ pub struct SshConfigProxyHop {
     pub identity_agent: Option<String>,
     pub agent_forwarding: bool,
     pub agent_forwarding_socket: Option<String>,
+    /// Explicit algorithm lists for this hop, independent of the destination.
+    pub ssh_algorithms: SshAlgorithmPreferences,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -82,6 +86,7 @@ struct SshHostOptions {
     keep_alive_interval_seconds: Option<u32>,
     keep_alive_count_max: Option<u32>,
     compression: Option<String>,
+    ssh_algorithms: SshAlgorithmPreferences,
     identity_file: Option<String>,
     certificate_file: Option<String>,
     gssapi_authentication: Option<String>,
@@ -327,6 +332,19 @@ fn apply_option(options: &mut SshHostOptions, key: &str, values: &[String]) {
     let Some(value) = values.first() else {
         return;
     };
+    let algorithm_list = match key {
+        "kexalgorithms" => Some(&mut options.ssh_algorithms.kex),
+        "hostkeyalgorithms" => Some(&mut options.ssh_algorithms.host_key),
+        "ciphers" => Some(&mut options.ssh_algorithms.cipher),
+        "macs" => Some(&mut options.ssh_algorithms.mac),
+        _ => None,
+    };
+    if let Some(algorithms) = algorithm_list {
+        if algorithms.is_empty() {
+            *algorithms = value.split(',').map(str::to_string).collect();
+        }
+        return;
+    }
     match key {
         // OpenSSH keeps the first obtained value for these scalar options.
         "hostname" if options.hostname.is_none() => options.hostname = Some(value.clone()),
@@ -403,6 +421,22 @@ fn merge_first_options(base: &mut SshHostOptions, update: &SshHostOptions) {
         .compression
         .clone()
         .or_else(|| update.compression.clone());
+    for (base, update) in [
+        (&mut base.ssh_algorithms.kex, &update.ssh_algorithms.kex),
+        (
+            &mut base.ssh_algorithms.host_key,
+            &update.ssh_algorithms.host_key,
+        ),
+        (
+            &mut base.ssh_algorithms.cipher,
+            &update.ssh_algorithms.cipher,
+        ),
+        (&mut base.ssh_algorithms.mac, &update.ssh_algorithms.mac),
+    ] {
+        if base.is_empty() {
+            base.clone_from(update);
+        }
+    }
     base.identity_file = base
         .identity_file
         .clone()
@@ -590,6 +624,7 @@ fn resolve_ssh_config_host(alias: &str, blocks: &[SshHostBlock]) -> Result<SshCo
         keep_alive_interval_seconds: options.keep_alive_interval_seconds,
         keep_alive_count_max: options.keep_alive_count_max,
         compression,
+        ssh_algorithms: options.ssh_algorithms,
         identity_file,
         certificate_file,
         gssapi_authentication,
@@ -826,6 +861,7 @@ fn resolved_proxy_jump_hop(
         identity_agent: jump_identity_agent,
         agent_forwarding: jump_agent_forwarding,
         agent_forwarding_socket: jump_agent_forwarding_socket,
+        ssh_algorithms: jump_options.ssh_algorithms,
     })
 }
 
@@ -836,7 +872,29 @@ fn resolve_options(alias: &str, blocks: &[SshHostBlock]) -> SshHostOptions {
             merge_first_options(&mut resolved, &block.options);
         }
     }
+    // OpenSSH list modifiers and patterns don't map to explicit OxideTerm
+    // preferences. Keep their first-value precedence without importing them as names.
+    let algorithms = &mut resolved.ssh_algorithms;
+    for list in [
+        &mut algorithms.kex,
+        &mut algorithms.host_key,
+        &mut algorithms.cipher,
+        &mut algorithms.mac,
+    ] {
+        if !list.iter().all(|name| is_literal_ssh_algorithm(name)) {
+            list.clear();
+        }
+    }
     resolved
+}
+
+pub(crate) fn is_literal_ssh_algorithm(name: &str) -> bool {
+    name.as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'@' | b'+')
+        })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
