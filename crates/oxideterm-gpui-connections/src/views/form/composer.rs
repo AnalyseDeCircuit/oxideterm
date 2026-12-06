@@ -296,6 +296,17 @@ impl ConnectionFormView {
                         form.et_jumphost_password.zeroize();
                         form.et_jumphost_key_passphrase.zeroize();
                     }
+                    form.select_login_credential(None);
+                    for hop in &mut form.proxy_hops {
+                        hop.select_login_credential(None);
+                    }
+                    if let Some(hop) = &mut form.jump_server_form {
+                        hop.select_login_credential(None);
+                    }
+                    form.standalone_sftp_secondary.select_login_credential(None);
+                    for hop in &mut form.standalone_sftp_secondary.proxy_hops {
+                        hop.select_login_credential(None);
+                    }
                     form.standalone_connection_id = None;
                     form.active_drawer = None;
                 }

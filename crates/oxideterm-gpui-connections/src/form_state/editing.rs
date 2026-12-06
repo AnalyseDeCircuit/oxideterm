@@ -118,6 +118,7 @@ pub fn password_draft_mut(form: &mut NewConnectionForm) -> &mut String {
 }
 
 pub fn current_connection_field_mut(form: &mut NewConnectionForm) -> &mut String {
+    form.unbind_credential_before_endpoint_edit(form.focused_field);
     match form.focused_field {
         NewConnectionField::Name => &mut form.name,
         NewConnectionField::LocalCwd => &mut form.local_cwd,

@@ -180,6 +180,8 @@ pub enum SelectAnchorId {
     SettingsLocalPrivilegePromptType,
     SettingsLocalPrivilegeResponseMode,
     SettingsLocalPrivilegeTotpCredential,
+    SettingsLoginKeySource,
+    SettingsLoginManagedKey,
     SettingsConnectionIdleTimeout,
     SettingsClosedSessionRetention,
     SettingsReconnectMaxAttempts,
@@ -219,6 +221,9 @@ pub enum SelectAnchorId {
     NewConnectionGroup,
     NewConnectionKeyAuthSource,
     NewConnectionManagedKey,
+    NewConnectionLoginCredential,
+    NewConnectionJumpLoginCredential,
+    NewConnectionSecondaryLoginCredential,
     NewConnectionTotp,
     NewConnectionJumpTotp,
     NewConnectionStandaloneSftpSecondaryKeyAuthSource,
@@ -334,6 +339,8 @@ impl SelectAnchorId {
                 | Self::SettingsLocalShellSemanticScheme(_)
                 | Self::SettingsLocalPrivilegePromptType
                 | Self::SettingsLocalPrivilegeResponseMode
+                | Self::SettingsLoginKeySource
+                | Self::SettingsLoginManagedKey
                 | Self::SettingsConnectionIdleTimeout
                 | Self::SettingsClosedSessionRetention
                 | Self::SettingsReconnectMaxAttempts
@@ -376,6 +383,9 @@ impl SelectAnchorId {
             Self::NewConnectionGroup
                 | Self::NewConnectionKeyAuthSource
                 | Self::NewConnectionManagedKey
+                | Self::NewConnectionLoginCredential
+                | Self::NewConnectionJumpLoginCredential
+                | Self::NewConnectionSecondaryLoginCredential
                 | Self::NewConnectionTotp
                 | Self::NewConnectionJumpTotp
                 | Self::NewConnectionStandaloneSftpSecondaryKeyAuthSource

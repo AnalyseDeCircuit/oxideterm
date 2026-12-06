@@ -504,6 +504,7 @@ fn backspace_handles_selection_and_empty_fields() {
 #[test]
 fn jump_hop_uses_saved_connection_metadata_without_secrets() {
     let connection = ConnectionInfo {
+        shared_credential_id: None,
         totp_credential_id: None,
         empty_password: false,
         id: "conn-1".to_string(),

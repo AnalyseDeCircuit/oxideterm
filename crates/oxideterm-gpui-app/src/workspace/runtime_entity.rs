@@ -1052,7 +1052,13 @@ impl WorkspaceRuntimeEntity {
         if pre_connect_completed && discovery_restore.is_none() {
             self.node_router.clear_pre_connect_completed(node_id);
         }
-        let config = runtime_snapshot.config;
+        let mut config = runtime_snapshot.config;
+        config
+            .refresh_shared_login_revisions()
+            .map_err(|error| NodeTransportStartError::Route(error.to_string()))?;
+        self.node_router
+            .runtime_store()
+            .update_shared_login_revision(node_id, &config.auth);
         let consumer = ConnectionConsumer::NodeRouter(node_id.0.clone());
         // The registry and the in-flight authentication attempt are distinct
         // secret owners, so both receive zeroizing SshConfig instances.

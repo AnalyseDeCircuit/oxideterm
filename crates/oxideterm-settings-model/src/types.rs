@@ -129,6 +129,8 @@ pub enum SettingsSelect {
     LocalPrivilegePromptType,
     LocalPrivilegeResponseMode,
     LocalPrivilegeTotpCredential,
+    LoginKeySource,
+    LoginManagedKey,
     ConnectionIdleTimeout,
     ClosedSessionRetention,
     ReconnectMaxAttempts,
@@ -226,6 +228,11 @@ pub enum SettingsInput {
     LocalPrivilegeLabel,
     LocalPrivilegeUsernameHint,
     LocalPrivilegeSecret,
+    LoginName,
+    LoginKey,
+    LoginCertificate,
+    LoginAgentEndpoint,
+    LoginSecret,
     TotpName,
     TotpSecret,
     TotpPattern,
@@ -682,6 +689,11 @@ impl SettingsInput {
             Self::LocalPrivilegeLabel => 31_000,
             Self::LocalPrivilegeUsernameHint => 31_001,
             Self::LocalPrivilegeSecret => 31_002,
+            Self::LoginName => 31_014,
+            Self::LoginKey => 31_015,
+            Self::LoginCertificate => 31_016,
+            Self::LoginSecret => 31_017,
+            Self::LoginAgentEndpoint => 31_018,
             Self::TotpName => 31_010,
             Self::TotpSecret => 31_011,
             Self::TotpPattern => 31_012,
@@ -853,6 +865,7 @@ impl SettingsInput {
                 | Self::AppLockNewPassword
                 | Self::AppLockConfirmPassword
                 | Self::LocalPrivilegeSecret
+                | Self::LoginSecret
                 | Self::TotpSecret
                 | Self::ManagedKeyFilePassphrase
                 | Self::ManagedKeyPastePrivateKey

@@ -241,6 +241,15 @@ impl WorkspaceApp {
             {
                 continue;
             }
+            if let Some(binding) = self
+                .node_router
+                .runtime_store()
+                .shared_login_credential(node_id)
+                && !binding.is_current_in(&self.connection_store)
+            {
+                // A directory click after rotation must start under the new authentication revision.
+                continue;
+            }
             let sessions = runtime.ssh_terminal_session_ids_for_node(node_id);
             let local_sessions: Vec<_> = sessions
                 .iter()

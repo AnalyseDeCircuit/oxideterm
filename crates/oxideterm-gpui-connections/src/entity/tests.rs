@@ -542,23 +542,51 @@ fn closing_form_cancels_entity_owned_picker_task(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn jump_server_form_exit_commits_new_hop_and_cancel_restores_edited_hop(cx: &mut TestAppContext) {
-    for (commit, edit_index) in [(true, None), (false, Some(0))] {
-        let entity = cx.new(ConnectionFlowEntity::new);
-        entity.update(cx, |entity, cx| {
-            let mut form = NewConnectionForm::default();
-            let mut jump_server = NewConnectionProxyHop::new();
-            jump_server.host = "jump.example.test".to_string();
-            jump_server.username = "alice".to_string();
-            form.jump_server_form = Some(jump_server);
-            form.jump_server_edit_index = edit_index;
-            entity.form.replace_with_new_form(form);
+fn shared_login_jump_edit_retains_added_hop_on_cancel_and_unbinds_on_retarget(
+    cx: &mut TestAppContext,
+) {
+    use crate::form_state::insert_text_into_current_connection_field;
+    let entity = cx.new(ConnectionFlowEntity::new);
+    entity.update(cx, |entity, cx| {
+        let mut form = NewConnectionForm::default();
+        let mut hop = NewConnectionProxyHop::new();
+        hop.username = "alice".into();
+        hop.select_login_credential(Some("gateway-login".into()));
+        form.jump_server_form = Some(hop);
+        form.focused_field = NewConnectionField::JumpHost;
+        insert_text_into_current_connection_field(&mut form, "jump.example.test");
+        entity.form.replace_with_new_form(form);
+        assert!(entity.begin_jump_server_form_exit(true, Duration::ZERO, cx));
 
-            assert!(entity.begin_jump_server_form_exit(commit, Duration::ZERO, cx));
-            let form = entity.form.form.as_ref().expect("retained connection form");
+        let form = entity.form.form.as_mut().unwrap();
+        form.focused_field = NewConnectionField::Name;
+        insert_text_into_current_connection_field(form, "Application");
+        let hop = &form.proxy_hops[0];
+        assert_eq!(
+            (hop.host.as_str(), hop.shared_credential_id.as_deref()),
+            ("jump.example.test", Some("gateway-login"))
+        );
+
+        for replacement in [Some("other.example.test"), None] {
+            let form = entity.form.form.as_mut().unwrap();
+            form.jump_server_form = Some(form.proxy_hops.remove(0));
+            form.jump_server_edit_index = Some(0);
+            entity.form.jump_server_presence.reopen();
+            if let Some(host) = replacement {
+                form.focused_field = NewConnectionField::JumpHost;
+                form.selected_field = Some(form.focused_field);
+                insert_text_into_current_connection_field(form, host);
+            }
+            assert!(entity.begin_jump_server_form_exit(replacement.is_some(), Duration::ZERO, cx));
+            let form = entity.form.form.as_ref().unwrap();
+            let [hop] = form.proxy_hops.as_slice() else {
+                panic!("the edited hop should remain in the route");
+            };
             assert!(form.jump_server_form.is_none());
-            assert_eq!(form.proxy_hops.len(), 1);
-            assert_eq!(form.proxy_hops[0].host, "jump.example.test");
-        });
-    }
+            assert_eq!(
+                (hop.host.as_str(), hop.shared_credential_id.as_deref()),
+                ("other.example.test", None)
+            );
+        }
+    });
 }

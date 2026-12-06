@@ -258,7 +258,19 @@ impl ConnectionFlowEntity {
             intent,
             SshConnectionIntent::Test | SshConnectionIntent::TestStandaloneSftp
         );
-        if testing && form.auth_tab == crate::SshAuthTab::TwoFactor {
+        if testing
+            && form.shared_credential_id.as_deref().map_or(
+                form.auth_tab == crate::SshAuthTab::TwoFactor,
+                |id| {
+                    store.ssh_login_credential(id).is_some_and(|credential| {
+                        matches!(
+                            credential.auth.conventional_fallback(),
+                            oxideterm_connections::SavedAuth::KeyboardInteractive
+                        )
+                    })
+                },
+            )
+        {
             self.set_form_feedback(None, Some(i18n.t("ssh.form.test_not_supported_kbi")), cx);
             return None;
         }

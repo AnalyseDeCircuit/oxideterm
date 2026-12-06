@@ -109,6 +109,7 @@ fn preview_oxide_import_inner(
     };
     let EncryptedPayload {
         mut plugin_profiles,
+        ssh_login_credentials,
         mut connections,
         app_settings_json,
         quick_commands_json,
@@ -141,12 +142,33 @@ fn preview_oxide_import_inner(
     current_step += 1;
     report_progress("collecting_existing", current_step);
     let plans = plan_import(store, &connections, options.conflict_strategy);
+    let needed_logins = referenced_archive_logins(
+        connections
+            .iter()
+            .zip(&plans)
+            .filter(|(_, plan)| !matches!(plan, PlannedImportAction::Skip))
+            .map(|(conn, _)| conn),
+        &ssh_login_credentials,
+        profile_archive_logins_from_sections(
+            mosh_profiles_json
+                .as_deref()
+                .filter(|_| options.import_mosh_profiles),
+            standalone_sftp_profiles_json
+                .as_deref()
+                .filter(|_| options.import_standalone_sftp_profiles),
+        )?,
+    )?;
     current_step += 1;
     report_progress("building_preview", current_step);
     let mut preview = ImportPreview {
         metadata,
         total_connections: connections.len(),
-        has_embedded_keys: connections.iter().any(connection_has_embedded_key),
+        has_embedded_keys: connections
+            .iter()
+            .any(|conn| connection_has_embedded_key(conn, &ssh_login_credentials))
+            || ssh_login_credentials
+                .iter()
+                .any(|item| needed_logins.contains(&item.id) && auth_has_embedded_key(&item.auth)),
         total_forwards: connections.iter().map(|conn| conn.forwards.len()).sum(),
         serial_profiles_count: count_serial_profiles(serial_profiles_json.as_deref()),
         telnet_profiles_count: count_telnet_profiles(telnet_profiles_json.as_deref()),
@@ -161,10 +183,20 @@ fn preview_oxide_import_inner(
         ble_profiles_count: count_ble_profiles(ble_profiles_json.as_deref()),
         plugin_settings_count: plugin_settings.len(),
         portable_secret_count: portable_secrets.len(),
-        profile_credentials: portable_secrets.iter().filter(|secret| crate::is_profile_credential(secret)).map(|secret| {
-            let target: crate::CredentialTarget = serde_json::from_str(&secret.id).map_err(|_| OxideFileError::InvalidFormat("Invalid portable credential target".into()))?;
-            Ok(ProfileCredentialPreview { owner: target.owner, cleared: secret.kind == crate::CLEARED_PROFILE_CREDENTIAL_KIND })
-        }).collect::<Result<Vec<_>, OxideFileError>>()?,
+        profile_credentials: portable_secrets
+            .iter()
+            .filter(|secret| crate::is_profile_credential(secret))
+            .map(|secret| {
+                let target: crate::CredentialTarget =
+                    serde_json::from_str(&secret.id).map_err(|_| {
+                        OxideFileError::InvalidFormat("Invalid portable credential target".into())
+                    })?;
+                Ok(ProfileCredentialPreview {
+                    owner: target.owner,
+                    cleared: secret.kind == crate::CLEARED_PROFILE_CREDENTIAL_KIND,
+                })
+            })
+            .collect::<Result<Vec<_>, OxideFileError>>()?,
         plugin_settings_by_plugin: plugin_settings_by_plugin(&plugin_settings),
         ..ImportPreview::default()
     };
@@ -202,7 +234,7 @@ fn preview_oxide_import_inner(
         .collect();
 
     for (conn, action) in connections.iter().zip(plans) {
-        let record_has_embedded_keys = connection_has_embedded_key(conn);
+        let record_has_embedded_keys = connection_has_embedded_key(conn, &ssh_login_credentials);
         let reason_code = preview_reason_code(&action).to_string();
         match action {
             PlannedImportAction::Import => {

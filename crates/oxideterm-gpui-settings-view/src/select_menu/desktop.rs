@@ -7,8 +7,8 @@ pub use knowledge::KnowledgeSelectInputs;
 
 use gpui::{AnyElement, App, Entity, MouseDownEvent, Window, prelude::*};
 use oxideterm_connections::{
-    ConnectionImportDuplicateStrategy, PrivilegePromptType, PrivilegeResponseMode,
-    totp::TotpCredential,
+    AuthType, ConnectionImportDuplicateStrategy, ConnectionStore, PrivilegePromptType,
+    PrivilegeResponseMode,
 };
 use oxideterm_gpui_platform::vibrancy::available_modes;
 use oxideterm_gpui_ui::{
@@ -66,7 +66,7 @@ pub struct SettingsSelectMenu<'a> {
     pub settings_workspace: &'a Entity<SettingsWorkspaceEntity>,
     pub external: ExternalSelectInputs<'a>,
     pub knowledge: KnowledgeSelectInputs<'a>,
-    pub totp_credentials: &'a [TotpCredential],
+    pub store: &'a ConnectionStore,
     pub shells: Vec<LocalShellOption>,
     pub trigger_commands: Vec<(String, String)>,
     pub first_command: String,
@@ -196,6 +196,74 @@ impl SettingsSelectMenu<'_> {
                 }
                 Some(popup)
             }
+            (
+                SettingsTab::Privilege,
+                SettingsSelect::LoginKeySource | SettingsSelect::LoginManagedKey,
+            ) => {
+                let draft = self.settings_workspace.read(cx).ssh_login_draft.as_ref()?;
+                let mut popup = select_overlay_popup(self.tokens, width);
+                if open_select == SettingsSelect::LoginKeySource {
+                    for &(kind, default_key, label) in crate::credentials_page::LOGIN_KEY_SOURCES {
+                        popup = popup.child(select_option_action(
+                            select_option(
+                                self.tokens,
+                                self.i18n.t(label),
+                                draft.kind == kind && draft.default_key == default_key,
+                            ),
+                            false,
+                            false,
+                            self.action(move |actions, _, window, cx| {
+                                actions.send(SelectMenuRequest::Close, window, cx);
+                                actions.settings_workspace.update(cx, |state, cx| {
+                                    if let Some(draft) = &mut state.ssh_login_draft
+                                        && matches!(
+                                            draft.kind,
+                                            AuthType::Key
+                                                | AuthType::ManagedKey
+                                                | AuthType::Certificate
+                                        )
+                                    {
+                                        draft.kind(kind);
+                                        if draft.default_key != default_key {
+                                            draft.key_picker = None;
+                                            draft.clear_key_secret();
+                                            draft.forget = false;
+                                            draft.default_key = default_key;
+                                        }
+                                        state.blur_settings_entity_input(cx);
+                                        cx.notify();
+                                    }
+                                });
+                                cx.stop_propagation();
+                            }),
+                        ));
+                    }
+                } else if draft.kind == AuthType::ManagedKey {
+                    for key in self.store.managed_ssh_keys() {
+                        popup = popup.child(select_option_action(
+                            select_option(self.tokens, key.name, key.id == draft.managed),
+                            false,
+                            false,
+                            self.action(move |actions, _, window, cx| {
+                                actions.send(SelectMenuRequest::Close, window, cx);
+                                actions.settings_workspace.update(cx, |state, cx| {
+                                    if let Some(draft) = &mut state.ssh_login_draft
+                                        && draft.kind == AuthType::ManagedKey
+                                        && draft.managed != key.id
+                                    {
+                                        draft.clear_key_secret();
+                                        draft.managed.clone_from(&key.id);
+                                        state.blur_settings_entity_input(cx);
+                                        cx.notify();
+                                    }
+                                });
+                                cx.stop_propagation();
+                            }),
+                        ));
+                    }
+                }
+                Some(popup)
+            }
             (SettingsTab::Privilege, SettingsSelect::LocalPrivilegeResponseMode) => {
                 let mut popup = select_overlay_popup(&self.tokens, width);
                 let current = self.settings_workspace.read(cx).privilege_response_mode();
@@ -247,7 +315,7 @@ impl SettingsSelectMenu<'_> {
                         cx.stop_propagation();
                     }),
                 ));
-                for credential in self.totp_credentials {
+                for credential in self.store.totp_credentials() {
                     let credential_id = credential.id.clone();
                     let label = if credential.enabled {
                         credential.name.clone()

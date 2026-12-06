@@ -343,6 +343,7 @@ where
     // Connection archives can contain authentication material, so every
     // serializer supplied here must return a buffer that is wiped on drop.
     if payload.version <= 1
+        && payload.ssh_login_credentials.is_empty()
         && payload.plugin_profiles.is_empty()
         && payload.et_profiles.is_empty()
         && payload.et_tombstones.is_empty()
@@ -384,6 +385,12 @@ where
         hasher.update(encoded.as_slice());
     }
 
+    if !payload.ssh_login_credentials.is_empty() {
+        hasher.update(b"ssh-login-credentials-v1");
+        hasher.update(
+            Zeroizing::new(rmp_serde::to_vec_named(&payload.ssh_login_credentials)?).as_slice(),
+        );
+    }
     if !payload.plugin_profiles.is_empty() {
         hasher.update(b"plugin-connections-v1");
         let encoded = Zeroizing::new(rmp_serde::to_vec_named(&payload.plugin_profiles)?);
@@ -420,7 +427,9 @@ fn verify_checksum(payload: &EncryptedPayload) -> Result<(), OxideFileError> {
         .all(|connection| connection.options.ssh_algorithms.is_default());
     // Archives written before SSH algorithm preferences existed authenticate
     // the same connection data without that later defaulted field.
-    if has_only_default_ssh_algorithm_preferences
+    if payload.version <= 2
+        && payload.ssh_login_credentials.is_empty()
+        && has_only_default_ssh_algorithm_preferences
         && compute_checksum_before_ssh_algorithms(payload)? == payload.checksum
     {
         return Ok(());
@@ -561,6 +570,7 @@ mod tests {
     fn payload_with_default_ssh_algorithms() -> EncryptedPayload {
         EncryptedPayload {
             plugin_profiles: Vec::new(),
+            ssh_login_credentials: Vec::new(),
             totp_credentials: Vec::new(),
             version: 1,
             connections: vec![EncryptedConnection {

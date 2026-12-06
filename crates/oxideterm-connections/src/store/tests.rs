@@ -131,6 +131,140 @@ mod tests {
     }
 
     #[test]
+    fn shared_login_promotion_rotation_and_deletion_preserve_other_endpoint_bindings() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ConnectionStore::load(dir.path().join("connections.json")).unwrap();
+        let password = |value: &str| SavedAuth::Password {
+            empty_password: false,
+            keychain_id: None,
+            plaintext_password: Some(SecretString::from(value.to_string())),
+        };
+        store
+            .upsert(request(
+                "origin",
+                SavedAuth::with_kerberos_preferred(
+                    password("first-test-value"),
+                    Some("host/origin".into()),
+                    false,
+                ),
+            ))
+            .unwrap();
+        let identity = store.saved_ssh_identity("origin").unwrap();
+        let c = store
+            .promote_ssh_login_credential(
+                LoginProfileKind::Ssh,
+                "origin",
+                ConnectionCredentialSlot::Primary,
+                identity,
+                "Fleet",
+            )
+            .unwrap();
+        let binding = SavedAuth::Shared {
+            credential_id: c.id.clone(),
+        };
+        let mut second = request("second", binding.clone());
+        second.proxy_chain.push(SavedProxyHop {
+            host: "jump.internal".into(),
+            port: 22,
+            username: "ops".into(),
+            auth: binding,
+            totp_credential_id: None,
+            agent_forwarding: false,
+            identity_agent: None,
+            agent_forwarding_socket: None,
+            legacy_ssh_compatibility: false,
+            ssh_algorithms: Default::default(),
+        });
+        store.upsert(second).unwrap();
+        let origin = store.get("origin").unwrap();
+        assert_eq!(
+            origin.auth.gssapi_options(),
+            Some((Some("host/origin"), false))
+        );
+        assert_eq!(origin.auth.shared_credential_id(), Some(c.id.as_str()));
+        assert_eq!(
+            store
+                .get_saved_auth_password(&c.auth)
+                .unwrap()
+                .expose_secret(),
+            "first-test-value"
+        );
+        let renamed = store
+            .save_ssh_login_credential(Some(&c), "Fleet renamed", c.auth.clone(), None)
+            .unwrap();
+        assert_eq!(renamed.revision, c.revision);
+        let current = store
+            .save_ssh_login_credential(
+                Some(&renamed),
+                "Fleet renamed",
+                password("rotated-test-value"),
+                None,
+            )
+            .unwrap();
+        assert!(
+            store
+                .save_ssh_login_credential(
+                    Some(&renamed),
+                    "Stale",
+                    password("obsolete-test-value"),
+                    None
+                )
+                .is_err()
+        );
+        store.delete("origin").unwrap();
+        let usage = store
+            .ssh_login_credential_usage(&c.id)
+            .into_iter()
+            .map(|e| (e.id, e.slot))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            usage,
+            [
+                ("second", ConnectionCredentialSlot::Primary),
+                ("second", ConnectionCredentialSlot::ProxyHop { index: 0 })
+            ]
+        );
+        assert!(
+            store
+                .delete_ssh_login_credential(&c.id, &current.revision)
+                .is_err()
+        );
+        let reloaded = ConnectionStore::load_read_only(store.path()).unwrap();
+        let restored = reloaded.ssh_login_credential(&c.id).unwrap();
+        assert_eq!(restored.revision, current.revision);
+        let auth = restored.auth.clone();
+        assert_eq!(
+            store
+                .get_saved_auth_password(&auth)
+                .unwrap()
+                .expose_secret(),
+            "rotated-test-value"
+        );
+        assert!(
+            store
+                .get_saved_auth_password_optional(&c.auth)
+                .unwrap()
+                .is_none()
+        );
+        store.delete("second").unwrap();
+        store
+            .delete_ssh_login_credential(&c.id, &current.revision)
+            .unwrap();
+        assert!(
+            ConnectionStore::load_read_only(store.path())
+                .unwrap()
+                .ssh_login_credential(&c.id)
+                .is_none()
+        );
+        assert!(
+            store
+                .get_saved_auth_password_optional(&auth)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn saved_ssh_identity_rejects_stale_edits_after_a_gateway_change() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("connections.json");
@@ -325,6 +459,122 @@ mod tests {
             transfer_mode: StandaloneSftpTransferMode::LocalRemote,
             secondary_endpoint: None,
         }
+    }
+
+    #[test]
+    fn shared_login_agent_rotation_exports_the_new_endpoint_for_targets_and_hops() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = ConnectionStore::load(directory.path().join("connections.json")).unwrap();
+        let mut source = request("source", SavedAuth::Agent);
+        source.identity_agent = Some("$SOURCE_AGENT".into());
+        source.agent_forwarding = true;
+        store.upsert(source).unwrap();
+        let login = store
+            .promote_ssh_login_credential(
+                LoginProfileKind::Ssh,
+                "source",
+                ConnectionCredentialSlot::Primary,
+                store.saved_ssh_identity("source").unwrap(),
+                "Operators",
+            )
+            .unwrap();
+        assert_eq!(login.identity_agent.as_deref(), Some("$SOURCE_AGENT"));
+
+        let mut consumer = request("consumer", SavedAuth::KeyboardInteractive);
+        consumer.proxy_chain.push(serde_json::from_value(serde_json::json!({
+            "host": "hop.test", "username": "ops", "auth": { "type": "shared", "credential_id": login.id },
+            "identity_agent": "$OLD_HOP_AGENT", "agent_forwarding": true,
+            "agent_forwarding_socket": "$HOP_FORWARD_AGENT"
+        })).unwrap());
+        store.upsert(consumer).unwrap();
+        let changed = store
+            .save_ssh_login_credential(
+                Some(&login),
+                "Operators",
+                SavedAuth::Agent,
+                Some("$NEW_AGENT".into()),
+            )
+            .unwrap();
+        assert_ne!(login.revision, changed.revision);
+        let saved = ConnectionStore::load_read_only(store.path()).unwrap();
+        let exported = crate::export_connections_to_ssh_config(
+            saved.connections(),
+            saved.ssh_login_credentials(),
+        );
+        let selectors: Vec<_> = exported
+            .content
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix("IdentityAgent "))
+            .collect();
+        assert_eq!(selectors, ["$NEW_AGENT", "$NEW_AGENT"]);
+        let mut forwarded: Vec<_> = exported
+            .content
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix("ForwardAgent "))
+            .collect();
+        forwarded.sort_unstable();
+        assert_eq!(forwarded, ["$HOP_FORWARD_AGENT", "$SOURCE_AGENT"]);
+    }
+
+    #[test]
+    fn shared_login_sftp_secondary_promotion_and_mosh_usage_protect_the_same_credential() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = ConnectionStore::load(directory.path().join("connections.json")).unwrap();
+        let mut sftp = standalone_sftp_request("files", SavedAuth::Agent);
+        sftp.transfer_mode = StandaloneSftpTransferMode::RemoteRemote;
+        sftp.secondary_endpoint = Some(StandaloneSftpEndpoint::new(
+            "mirror.example",
+            2222,
+            "mirror",
+            SavedAuth::KeyboardInteractive,
+        ));
+        store.upsert_standalone_sftp_profile(sftp).unwrap();
+        let kind = LoginProfileKind::SecondarySftp;
+        let credential = store
+            .promote_ssh_login_credential(
+                kind,
+                "files",
+                ConnectionCredentialSlot::Primary,
+                store.login_promotion_identity(kind, "files").unwrap(),
+                "Mirror login",
+            )
+            .unwrap();
+        assert_eq!(credential.auth, SavedAuth::KeyboardInteractive);
+        let profile = store.get_standalone_sftp_profile("files").unwrap();
+        assert_eq!(profile.auth, SavedAuth::Agent);
+        let shared = profile.secondary_endpoint.as_ref().unwrap().auth.clone();
+        assert_eq!(shared.shared_credential_id(), Some(credential.id.as_str()));
+        store
+            .upsert_mosh_profile(mosh_request("mobile", shared))
+            .unwrap();
+        let uses = store
+            .ssh_login_credential_usage(&credential.id)
+            .into_iter()
+            .map(|e| (e.kind, e.host))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            uses,
+            [
+                (LoginProfileKind::Mosh, "mosh.example.test"),
+                (kind, "mirror.example")
+            ]
+        );
+        store.delete_standalone_sftp_profile("files").unwrap();
+        assert!(
+            store
+                .delete_ssh_login_credential(&credential.id, &credential.revision)
+                .is_err()
+        );
+        store.delete_mosh_profile("mobile").unwrap();
+        store
+            .delete_ssh_login_credential(&credential.id, &credential.revision)
+            .unwrap();
+        assert!(
+            ConnectionStore::load_read_only(store.path())
+                .unwrap()
+                .ssh_login_credential(&credential.id)
+                .is_none()
+        );
     }
 
     fn load_empty_store(name: &str) -> ConnectionStore {
@@ -4387,7 +4637,7 @@ mod tests {
     }
 
     #[test]
-    fn managed_key_deletion_respects_connection_references_and_secret_ownership() {
+    fn managed_key_deletion_respects_connection_and_shared_login_ownership() {
         let mut store = load_empty_store("managed-key-delete-blocked");
         let private_key = generated_private_key_text(None);
         let info = store
@@ -4412,7 +4662,29 @@ mod tests {
         assert!(error.to_string().contains("used by 1 saved connection"));
         assert_eq!(store.managed_ssh_keys().len(), 1);
 
+        let credential = store
+            .promote_ssh_login_credential(
+                LoginProfileKind::Ssh,
+                "conn-1",
+                ConnectionCredentialSlot::Primary,
+                store.saved_ssh_identity("conn-1").unwrap(),
+                "Shared deploy key",
+            )
+            .unwrap();
         assert!(store.delete("conn-1").unwrap());
+        let usage = store.managed_ssh_key_usage(&info.id).unwrap();
+        assert_eq!(
+            usage
+                .items
+                .iter()
+                .map(|item| item.connection_name.as_str())
+                .collect::<Vec<_>>(),
+            ["Shared deploy key"]
+        );
+        assert!(store.delete_managed_ssh_key(&info.id, false).is_err());
+        store
+            .delete_ssh_login_credential(&credential.id, &credential.revision)
+            .unwrap();
         assert_eq!(
             store.managed_keychain.get(&secret_id).unwrap(),
             private_key.as_str()
@@ -5226,6 +5498,7 @@ mod tests {
                 connections: SavedConnectionsSyncSnapshot {
                     plugin_profiles: Vec::new(),
                     plugin_tombstones: Vec::new(),
+                    ssh_login_credentials: Vec::new(),
                     totp_credentials: Vec::new(),
                     revision: "resolved".to_string(),
                     exported_at: Utc::now().to_rfc3339(),

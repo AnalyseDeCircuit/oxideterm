@@ -447,6 +447,8 @@ pub struct SshPasswordPrompt {
     pub host: String,
     pub port: u16,
     pub username: String,
+    /// Shared credentials can only be changed in the credential manager.
+    pub allow_profile_save: bool,
 }
 
 impl SshPasswordPrompt {

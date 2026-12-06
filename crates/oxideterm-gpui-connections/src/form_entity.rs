@@ -133,7 +133,9 @@ impl ConnectionSelectAnchorStore {
 impl ConnectionFormState {
     pub(crate) fn finish_jump_edit(&mut self, commit: bool) {
         if let Some(form) = self.form.as_mut() {
-            if let Some(jump_server) = form.jump_server_form.take() {
+            if let Some(mut jump_server) = form.jump_server_form.take() {
+                // Returning a hop to the route ends initial entry. A later edit is a new target choice.
+                jump_server.login_credential_awaits_endpoint = false;
                 let edit_index = form.jump_server_edit_index.take();
                 let proxy_hops = match form.jump_server_target {
                     super::ConnectionRouteTarget::Primary => {

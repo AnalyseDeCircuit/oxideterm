@@ -59,7 +59,10 @@ fn count_serial_profiles(snapshot_json: Option<&str>) -> usize {
         .get("records")
         .and_then(Value::as_array)
         .map_or(0, Vec::len)
-        + value.get("tombstones").and_then(Value::as_array).map_or(0, Vec::len)
+        + value
+            .get("tombstones")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
 }
 
 fn count_ble_profiles(snapshot_json: Option<&str>) -> usize {
@@ -73,7 +76,10 @@ fn count_ble_profiles(snapshot_json: Option<&str>) -> usize {
         .get("records")
         .and_then(Value::as_array)
         .map_or(0, Vec::len)
-        + value.get("tombstones").and_then(Value::as_array).map_or(0, Vec::len)
+        + value
+            .get("tombstones")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
 }
 
 fn count_telnet_profiles(snapshot_json: Option<&str>) -> usize {
@@ -87,7 +93,10 @@ fn count_telnet_profiles(snapshot_json: Option<&str>) -> usize {
         .get("records")
         .and_then(Value::as_array)
         .map_or(0, Vec::len)
-        + value.get("tombstones").and_then(Value::as_array).map_or(0, Vec::len)
+        + value
+            .get("tombstones")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
 }
 
 fn count_mosh_profiles(snapshot_json: Option<&str>) -> usize {
@@ -101,7 +110,10 @@ fn count_mosh_profiles(snapshot_json: Option<&str>) -> usize {
         .get("records")
         .and_then(Value::as_array)
         .map_or(0, Vec::len)
-        + value.get("tombstones").and_then(Value::as_array).map_or(0, Vec::len)
+        + value
+            .get("tombstones")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
 }
 
 fn count_standalone_sftp_profiles(snapshot_json: Option<&str>) -> usize {
@@ -125,7 +137,10 @@ fn count_remote_desktop_profiles(snapshot_json: Option<&str>) -> usize {
         .get("records")
         .and_then(Value::as_array)
         .map_or(0, Vec::len)
-        + value.get("tombstones").and_then(Value::as_array).map_or(0, Vec::len)
+        + value
+            .get("tombstones")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
 }
 
 fn plugin_settings_by_plugin(settings: &[EncryptedPluginSetting]) -> HashMap<String, usize> {
@@ -148,12 +163,18 @@ fn parse_plugin_id_from_setting_storage_key(storage_key: &str) -> Option<String>
     (!plugin_id.is_empty() && !setting_id.is_empty()).then(|| plugin_id.to_string())
 }
 
-fn connection_has_embedded_key(conn: &EncryptedConnection) -> bool {
-    auth_has_embedded_key(&conn.auth)
-        || conn
-            .proxy_chain
-            .iter()
-            .any(|hop| auth_has_embedded_key(&hop.auth))
+fn connection_has_embedded_key(
+    conn: &EncryptedConnection,
+    logins: &[EncryptedSshLoginCredential],
+) -> bool {
+    std::iter::once(&conn.auth)
+        .chain(conn.proxy_chain.iter().map(|hop| &hop.auth))
+        .any(|auth| {
+            auth_has_embedded_key(auth)
+                || archive_shared_id(auth)
+                    .and_then(|id| logins.iter().find(|item| item.id == id))
+                    .is_some_and(|item| auth_has_embedded_key(&item.auth))
+        })
 }
 
 fn auth_has_embedded_key(auth: &EncryptedAuth) -> bool {

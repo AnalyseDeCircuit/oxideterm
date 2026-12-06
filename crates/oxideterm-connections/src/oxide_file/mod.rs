@@ -22,9 +22,10 @@ pub use error::OxideFileError;
 pub use format::{
     EncryptedAuth, EncryptedConnection, EncryptedForward, EncryptedManagedKeyMetadata,
     EncryptedPayload, EncryptedPluginSetting, EncryptedPortableSecret,
-    EncryptedPrivilegeCredential, EncryptedProxyHop, EncryptedUpstreamProxyAuth,
-    EncryptedUpstreamProxyConfig, EncryptedUpstreamProxyPolicy, FileHeader, MAGIC, NONCE_LEN,
-    OxideFile, OxideMetadata, OxideTunnelProfile, SALT_LEN, TAG_LEN, VERSION, kdf_flags,
+    EncryptedPrivilegeCredential, EncryptedProxyHop, EncryptedSshLoginCredential,
+    EncryptedUpstreamProxyAuth, EncryptedUpstreamProxyConfig, EncryptedUpstreamProxyPolicy,
+    FileHeader, MAGIC, NONCE_LEN, OxideFile, OxideMetadata, OxideTunnelProfile, SALT_LEN, TAG_LEN,
+    VERSION, kdf_flags,
 };
 pub use transfer::{
     AppSettingsSectionPreview, DecodedSyncArchiveConnections, ExportPreflightResult, ForwardDetail,

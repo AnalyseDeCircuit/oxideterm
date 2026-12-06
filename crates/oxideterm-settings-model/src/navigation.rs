@@ -67,6 +67,7 @@ pub enum SettingsSectionId {
     DiscoverySources,
     ConnectionsImporters,
     PrivilegeCredentials,
+    SshLoginCredentials,
     PrivilegeTotp,
     NetworkSharedProxy,
     NetworkRouting,
@@ -397,6 +398,7 @@ pub fn settings_tab_sections(
             SettingsSectionId::ConnectionsImporters,
         ],
         SettingsTab::Privilege => vec![
+            SettingsSectionId::SshLoginCredentials,
             SettingsSectionId::PrivilegeCredentials,
             SettingsSectionId::PrivilegeTotp,
         ],

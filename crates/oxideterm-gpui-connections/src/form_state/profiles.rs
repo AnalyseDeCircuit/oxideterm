@@ -98,6 +98,7 @@ pub fn form_from_mosh_profile(profile: &MoshProfile, ungrouped_label: String) ->
     form.host = profile.host.clone();
     form.port = profile.ssh_port.to_string();
     form.username = profile.username.clone();
+    form.shared_credential_id = profile.auth.shared_credential_id().map(str::to_owned);
     form.auth_tab = ssh_auth_tab_from_saved_auth(&profile.auth);
     form.saved_password_keychain_id = match profile.auth.conventional_fallback() {
         SavedAuth::Password { keychain_id, .. } => keychain_id.clone(),

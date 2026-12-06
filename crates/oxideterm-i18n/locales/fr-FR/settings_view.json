@@ -1,6 +1,7 @@
 {
   "settings_view": {
     "discovery": {
+      "passphrase_unavailable": "Impossible de lire la phrase secrète enregistrée pour la clé privée SSH.",
       "install_provider_hint": "Installez ou activez un plugin de découverte pour ajouter une source.",
       "toggle_failed": "Impossible de modifier l’état d’activation de la source.",
       "edit_source": "Modifier la source",
@@ -47,7 +48,21 @@
     },
     "credentials": {
       "title": "Identifiants",
-      "description": "Gérez les mots de passe d’élévation et les codes de vérification SSH."
+      "description": "Gérez les identifiants de connexion SSH, les mots de passe d’élévation et les codes de vérification SSH."
+    },
+    "ssh_login": {
+      "in_use": "Cet identifiant SSH est encore utilisé. Dissociez-le de toutes les connexions et sources de découverte avant de le supprimer.",
+      "title": "Identifiants de connexion SSH",
+      "description": "Gérez les méthodes de connexion SSH des hôtes, des bastions, des connexions SFTP indépendantes, de Mosh et des sources de découverte.",
+      "connection_label": "Identifiant SSH",
+      "shared": "Identifiant partagé",
+      "independent": "Configurer pour cette connexion",
+      "unavailable": "Identifiant SSH indisponible",
+      "promote": "Créer à partir d’une connexion enregistrée",
+      "forget": "Effacer le secret enregistré",
+      "stale": "L’identifiant a changé. Rouvrez-le avant de l’enregistrer.",
+      "save_failed": "Impossible d’enregistrer l’identifiant de connexion SSH. Vérifiez les champs et le stockage sécurisé, puis réessayez.",
+      "delete_failed": "Impossible de supprimer l’identifiant de connexion SSH."
     },
     "totp": {
       "connections": "Connexions",
@@ -70,7 +85,7 @@
       "invalid_secret": "Saisissez une clé Base32 ou une URI TOTP valide.",
       "invalid_parameters": "Indiquez un nom, 6 ou 8 chiffres et une période de 1 à 300 secondes.",
       "invalid_pattern": "Saisissez une expression régulière valide qui ne correspond pas au texte vide.",
-      "in_use": "Cet identifiant est encore utilisé par une connexion. Retirez d’abord ses associations.",
+      "in_use": "Cet identifiant est encore utilisé. Supprimez ses associations avant de le supprimer.",
       "unavailable": "L’identifiant ou sa clé protégée est indisponible.",
       "save_failed": "Impossible d’enregistrer l’identifiant. Vérifiez le stockage protégé et réessayez.",
       "none": "Aucun",

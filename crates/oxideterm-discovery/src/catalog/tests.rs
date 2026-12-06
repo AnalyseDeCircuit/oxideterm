@@ -126,6 +126,80 @@ fn source() -> DiscoverySource {
 }
 
 #[test]
+fn shared_login_is_bound_to_the_current_source_target_and_endpoint() {
+    let runtime = clock();
+    let dir = tempfile::tempdir().unwrap();
+    let service = DiscoveryService::shared(&dir.path().join("library"), &runtime);
+    runtime.block_on(async {
+        let mut endpoint = Endpoint::new();
+        let mut src = source();
+        src.config = serde_json::json!({"sharedCredentialId":"provider-choice"});
+        src.ssh_preferences.shared_credential_id = Some("local-choice".into());
+        service.configure(vec![(src.clone(), Active(endpoint.provider.clone()))]);
+        let mut changes = service.subscribe();
+        service.request_directory("inventory", true);
+        let request = endpoint.next_page().await;
+        changes.borrow_and_update();
+        request.reply.send(Ok(page("asset", None))).unwrap();
+        changes.changed().await.unwrap();
+        let origin = crate::DiscoveryOrigin::new(
+            "inventory".into(),
+            "asset".into(),
+            service.epoch("inventory").unwrap(),
+        )
+        .with_target_revision(&service, Some("revision-1".into()))
+        .with_endpoint("original.example".into(), 2222, Some("operator".into()));
+        let accepts =
+            |id: Option<&str>, host, port, user| origin.permits_ssh_login(id, host, port, user);
+        assert!(accepts(
+            Some("local-choice"),
+            "original.example",
+            2222,
+            "operator"
+        ));
+        assert!(!accepts(
+            Some("provider-choice"),
+            "original.example",
+            2222,
+            "operator"
+        ));
+        assert!(!accepts(None, "original.example", 2222, "operator"));
+        assert!(!accepts(
+            Some("local-choice"),
+            "redirected.example",
+            2222,
+            "operator"
+        ));
+        assert!(!accepts(
+            Some("local-choice"),
+            "original.example",
+            22,
+            "operator"
+        ));
+        assert!(!accepts(
+            Some("local-choice"),
+            "original.example",
+            2222,
+            "another"
+        ));
+        src.ssh_preferences.shared_credential_id = Some("replacement".into());
+        service.configure(vec![(src, Active(endpoint.provider.clone()))]);
+        assert!(!accepts(
+            Some("local-choice"),
+            "original.example",
+            2222,
+            "operator"
+        ));
+        assert!(!accepts(
+            Some("replacement"),
+            "original.example",
+            2222,
+            "operator"
+        ));
+    });
+}
+
+#[test]
 fn discovery_refresh_retires_directory_reuse_when_a_target_revision_changes() {
     let runtime = clock();
     let dir = tempfile::tempdir().unwrap();

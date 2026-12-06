@@ -635,6 +635,28 @@ impl SettingsStore {
         self.persist(SettingsUpdate::Preferences(&settings))
     }
 
+    pub fn discovery_uses_login_credential(&self, id: &str) -> Result<bool> {
+        // An editor in another window may have bound the credential since this window opened.
+        let Some(envelope) = read_envelope(&self.path)? else {
+            return Ok(self
+                .settings
+                .discovery_sources
+                .iter()
+                .any(|source| source.ssh_preferences.shared_credential_id.as_deref() == Some(id)));
+        };
+        let settings = envelope.get("settings").unwrap_or(&envelope);
+        let Some(sources) = settings.get("discoverySources") else {
+            return Ok(false);
+        };
+        let sources = sources.as_array().context("Invalid discovery sources")?;
+        Ok(sources.iter().any(|source| {
+            source
+                .pointer("/sshPreferences/sharedCredentialId")
+                .and_then(Value::as_str)
+                == Some(id)
+        }))
+    }
+
     pub fn set_discovery_source_enabled(
         &mut self,
         id: &str,
@@ -930,6 +952,37 @@ mod tests {
 
         let unc = user_visible_data_dir_path(PathBuf::from(r"\\?\UNC\server\share\OxideTerm"));
         assert_eq!(unc.to_string_lossy(), r"\\server\share\OxideTerm");
+    }
+
+    #[test]
+    fn shared_login_usage_reads_another_windows_disabled_discovery_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let credentials = SettingsStore::load_from_path(&path).unwrap();
+        let mut editor = SettingsStore::load_from_path(&path).unwrap();
+        let mut source = DiscoverySource {
+            id: "inventory".into(),
+            enabled: false,
+            ..Default::default()
+        };
+        source.ssh_preferences.shared_credential_id = Some("fleet".into());
+        editor.replace_discovery_sources(vec![source]).unwrap();
+        assert!(
+            credentials
+                .discovery_uses_login_credential("fleet")
+                .unwrap()
+        );
+        assert!(
+            !credentials
+                .discovery_uses_login_credential("other")
+                .unwrap()
+        );
+        editor.replace_discovery_sources(vec![]).unwrap();
+        assert!(
+            !credentials
+                .discovery_uses_login_credential("fleet")
+                .unwrap()
+        );
     }
 
     #[test]

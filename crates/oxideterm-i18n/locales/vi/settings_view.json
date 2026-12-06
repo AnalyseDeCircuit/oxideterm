@@ -1,6 +1,7 @@
 {
   "settings_view": {
     "discovery": {
+      "passphrase_unavailable": "Không thể đọc cụm mật khẩu đã lưu cho khóa riêng SSH.",
       "install_provider_hint": "Cài đặt hoặc bật phần bổ trợ khám phá để thêm nguồn.",
       "toggle_failed": "Không thể thay đổi trạng thái bật/tắt của nguồn.",
       "edit_source": "Chỉnh sửa nguồn",
@@ -47,7 +48,21 @@
     },
     "credentials": {
       "title": "Thông tin xác thực",
-      "description": "Quản lý mật khẩu nâng quyền và mã xác minh SSH."
+      "description": "Quản lý thông tin đăng nhập SSH, mật khẩu nâng quyền và mã xác minh SSH."
+    },
+    "ssh_login": {
+      "in_use": "Thông tin đăng nhập SSH này vẫn đang được sử dụng. Hãy gỡ liên kết với tất cả kết nối và nguồn khám phá trước khi xóa.",
+      "title": "Thông tin xác thực SSH",
+      "description": "Quản lý phương thức đăng nhập SSH cho máy chủ, máy chủ trung chuyển, kết nối SFTP độc lập, Mosh và nguồn khám phá.",
+      "connection_label": "Thông tin đăng nhập SSH",
+      "shared": "Thông tin xác thực dùng chung",
+      "independent": "Cấu hình riêng cho kết nối này",
+      "unavailable": "Không có thông tin đăng nhập SSH",
+      "promote": "Tạo từ kết nối đã lưu",
+      "forget": "Xóa bí mật đã lưu",
+      "stale": "Thông tin xác thực đã thay đổi. Hãy mở lại trước khi lưu.",
+      "save_failed": "Không thể lưu thông tin đăng nhập SSH. Hãy kiểm tra các trường và kho lưu trữ bảo mật rồi thử lại.",
+      "delete_failed": "Không thể xóa thông tin đăng nhập SSH."
     },
     "totp": {
       "connections": "Kết nối",
@@ -70,7 +85,7 @@
       "invalid_secret": "Nhập khóa Base32 hoặc URI TOTP hợp lệ.",
       "invalid_parameters": "Nhập tên, chọn 6 hoặc 8 chữ số và chu kỳ từ 1 đến 300 giây.",
       "invalid_pattern": "Nhập biểu thức chính quy hợp lệ không khớp với văn bản rỗng.",
-      "in_use": "Một kết nối vẫn đang dùng thông tin xác thực này. Hãy bỏ liên kết trước.",
+      "in_use": "Thông tin xác thực này vẫn đang được sử dụng. Hãy gỡ tất cả liên kết trước khi xóa.",
       "unavailable": "Thông tin xác thực hoặc khóa được bảo vệ không khả dụng.",
       "save_failed": "Không thể lưu thông tin xác thực. Kiểm tra kho lưu trữ được bảo vệ rồi thử lại.",
       "none": "Không dùng",

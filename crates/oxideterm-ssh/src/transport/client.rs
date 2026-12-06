@@ -611,6 +611,7 @@ impl SshTransportClient {
         consumer: ConnectionConsumer,
         acquisition: ShellRegistryAcquisition,
     ) -> Result<SshPtyHandle, SshTransportError> {
+        self.config.refresh_shared_login_revisions()?;
         let connection = match acquisition {
             ShellRegistryAcquisition::Shared => {
                 registry.acquire(self.config.clone(), consumer.clone())
@@ -668,11 +669,12 @@ impl SshTransportClient {
     }
 
     async fn connect_shell_with_dedicated_parent(
-        self,
+        mut self,
         registry: SshConnectionRegistry,
         consumer: ConnectionConsumer,
         parent_connection_id: String,
     ) -> Result<SshPtyHandle, SshTransportError> {
+        self.config.refresh_shared_login_revisions()?;
         let connection = registry.acquire_dedicated(self.config.clone(), consumer.clone());
         let connection_id = connection.connection_id().to_string();
         // The parent consumer is tied to the dedicated child entry. Retiring
@@ -850,10 +852,11 @@ impl SshTransportClient {
     }
 
     pub async fn connect_node_with_registry(
-        self,
+        mut self,
         registry: SshConnectionRegistry,
         consumer: ConnectionConsumer,
     ) -> Result<SshConnectionHandle, SshTransportError> {
+        self.config.refresh_shared_login_revisions()?;
         let connection = registry.acquire(self.config.clone(), consumer.clone());
         self.connect_existing_node_with_registry(registry, consumer, connection)
             .await
@@ -871,6 +874,7 @@ impl SshTransportClient {
     ) -> Result<SshConnectionHandle, SshTransportError> {
         self.require_fresh_discovery_instance()?;
         self.run_pre_connect_for_dedicated_transport().await?;
+        self.config.refresh_shared_login_revisions()?;
         let connection = registry.acquire_dedicated(self.config.clone(), consumer.clone());
         self.connect_existing_node_with_registry(registry, consumer, connection)
             .await
@@ -916,6 +920,7 @@ impl SshTransportClient {
         let handle = if let Some(parent_connection_id) = parent_connection_id {
             self.require_fresh_discovery_instance()?;
             self.run_pre_connect_for_dedicated_transport().await?;
+            self.config.refresh_shared_login_revisions()?;
             let connection = registry.acquire_dedicated(self.config.clone(), consumer.clone());
             let connection_id = connection.connection_id().to_string();
             let parent_consumer =
@@ -1333,6 +1338,11 @@ impl SshTransportClient {
     }
 
     fn check_discovery_handshake(&self) -> Result<(), SshTransportError> {
+        if !self.config.discovery_login_matches_source() {
+            return Err(SshTransportError::UnsupportedAuth(
+                "the discovery source did not authorize this SSH login credential",
+            ));
+        }
         if self.config.discovery_origin.as_ref().is_some_and(|origin| {
             !origin.can_handshake()
                 || !origin.matches_endpoint(

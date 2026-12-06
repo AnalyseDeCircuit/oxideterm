@@ -607,6 +607,12 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         ),
         settings_search_entry(
             SettingsTab::Privilege,
+            SettingsSectionId::SshLoginCredentials,
+            "settings_view.ssh_login.title",
+            &["settings_view.ssh_login.description"],
+        ),
+        settings_search_entry(
+            SettingsTab::Privilege,
             SettingsSectionId::PrivilegeCredentials,
             "settings_view.privilege_credentials.title",
             &["settings_view.privilege_credentials.description"],
@@ -1128,6 +1134,12 @@ mod settings_search_tests {
     fn search_routes_visible_controls_to_their_cards_and_omits_removed_controls() {
         let i18n = I18n::new(oxideterm_i18n::Locale::En);
         for (query, tab, terminal_page, section) in [
+            (
+                "SSH login credentials",
+                SettingsTab::Privilege,
+                None,
+                SettingsSectionId::SshLoginCredentials,
+            ),
             (
                 "Free Type Mode",
                 SettingsTab::Terminal,

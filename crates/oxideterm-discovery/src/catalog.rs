@@ -203,6 +203,24 @@ impl DiscoveryService {
             .map(|slot| slot.source.clone())
     }
 
+    pub(crate) fn permits_ssh_login(
+        &self,
+        source: &str,
+        epoch: Uuid,
+        credential: Option<&str>,
+    ) -> bool {
+        self.sources
+            .lock()
+            .unwrap()
+            .get(source)
+            .is_some_and(|slot| {
+                slot.epoch == epoch
+                    && slot.source.enabled
+                    && !slot.source.removal_pending
+                    && slot.source.ssh_preferences.shared_credential_id.as_deref() == credential
+            })
+    }
+
     pub fn matches_sources(&self, sources: &[DiscoverySource]) -> bool {
         let slots = self.sources.lock().unwrap();
         slots.len() == sources.len()

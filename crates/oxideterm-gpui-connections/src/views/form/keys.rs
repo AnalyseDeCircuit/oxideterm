@@ -250,7 +250,10 @@ impl ConnectionFormState {
                 } else if let Some(jump_form) = form.jump_server_form.as_ref() {
                     next_jump_connection_field(
                         form.focused_field,
-                        jump_form.auth_tab,
+                        jump_form
+                            .shared_credential_id
+                            .is_none()
+                            .then_some(jump_form.auth_tab),
                         jump_form.gssapi_enabled,
                         jump_form.empty_password,
                         !modifiers.shift,
@@ -267,7 +270,7 @@ impl ConnectionFormState {
                 } else {
                     next_connection_field(
                         form.focused_field,
-                        form.auth_tab,
+                        form.shared_credential_id.is_none().then_some(form.auth_tab),
                         form.gssapi_enabled,
                         form.transport,
                         form.upstream_proxy_policy,

@@ -925,3 +925,62 @@ fn rdp_proxy_save_edit_and_cloud_credentials_round_trip() {
             .is_err()
     );
 }
+
+#[test]
+fn shared_login_sync_keeps_password_separate_and_rejects_older_material() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut source = ConnectionStore::load(dir.path().join("source.json")).unwrap();
+    let mut target = ConnectionStore::load(dir.path().join("target.json")).unwrap();
+    let password = |s: &str| SavedAuth::Password {
+        empty_password: false,
+        keychain_id: None,
+        plaintext_password: Some(SecretString::from(s.to_owned())),
+    };
+    let original = source
+        .save_ssh_login_credential(None, "Deployment", password("old-fixture-secret"), None)
+        .unwrap();
+    let selection = CredentialSyncSelection {
+        ssh_login_ids: [original.id.clone()].into_iter().collect(),
+        ..Default::default()
+    };
+    let old_secrets = source.export_sync_credentials(&selection, None).unwrap();
+    let newer = source
+        .save_ssh_login_credential(
+            Some(&original),
+            "Deployment",
+            password("new-fixture-secret"),
+            None,
+        )
+        .unwrap();
+    let snapshot = source.export_saved_connections_snapshot().unwrap();
+    let metadata = serde_json::to_string(&snapshot).unwrap();
+    let local_refs = collect_keychain_ids_for_auth(&newer.auth);
+    assert!(!metadata.contains("new-fixture-secret") && !metadata.contains(&local_refs[0]));
+    target
+        .apply_saved_connections_snapshot(snapshot, SavedConnectionsConflictStrategy::Replace)
+        .unwrap();
+    let old = target
+        .prepare_profile_credentials(&old_secrets, &selection, &mut None)
+        .unwrap();
+    assert_eq!(old.summary.skipped, 1);
+    let imported_auth = &target.ssh_login_credential(&original.id).unwrap().auth;
+    assert!(
+        target
+            .get_saved_auth_password_optional(imported_auth)
+            .unwrap()
+            .is_none()
+    );
+    let current = source.export_sync_credentials(&selection, None).unwrap();
+    let mut prepared = target
+        .prepare_profile_credentials(&current, &selection, &mut None)
+        .unwrap();
+    target.save().unwrap();
+    target.commit_profile_credentials(&mut prepared).unwrap();
+    assert_eq!(
+        target
+            .get_saved_auth_password(&target.ssh_login_credential(&original.id).unwrap().auth)
+            .unwrap()
+            .expose_secret(),
+        "new-fixture-secret"
+    );
+}
