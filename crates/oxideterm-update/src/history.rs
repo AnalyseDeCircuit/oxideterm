@@ -12,8 +12,9 @@ pub const GITHUB_RELEASES_API_URL: &str =
 pub const GITHUB_RELEASE_TAG_PREFIX: &str =
     "https://github.com/AnalyseDeCircuit/oxideterm/releases/tag/";
 pub const ATOMGIT_RELEASES_API_URL: &str =
-    "https://api.atomgit.com/api/v5/repos/furontea/oxideterm/releases";
-pub const ATOMGIT_RELEASE_TAG_PREFIX: &str = "https://atomgit.com/furontea/oxideterm/releases/tag/";
+    "https://api.atomgit.com/api/v5/repos/AnalyseDeCircuit/oxideterm/releases";
+pub const ATOMGIT_RELEASE_TAG_PREFIX: &str =
+    "https://atomgit.com/AnalyseDeCircuit/oxideterm/releases/tag/";
 pub const DEFAULT_RELEASE_HISTORY_PAGE_SIZE: u32 = 20;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -319,8 +320,9 @@ mod tests {
                         body: "Changes".into(),
                         prerelease: false,
                         published_date: Some("2026-12-02".into()),
-                        html_url: "https://atomgit.com/furontea/oxideterm/releases/tag/2.5.0"
-                            .into(),
+                        html_url:
+                            "https://atomgit.com/AnalyseDeCircuit/oxideterm/releases/tag/2.5.0"
+                                .into(),
                     }],
                     has_more,
                 }

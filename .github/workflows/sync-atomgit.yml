@@ -1,5 +1,5 @@
 # Mirrors GitHub Release notes and binary installers to AtomGit Releases
-# (https://atomgit.com/furontea/oxideterm). Git commits and tags are already
+# (https://atomgit.com/AnalyseDeCircuit/oxideterm). Git commits and tags are already
 # mirrored by AtomGit's built-in sync, so this workflow only runs on release
 # publication or manual dispatch.
 #
@@ -42,7 +42,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
-          ATOMGIT_OWNER: furontea
+          ATOMGIT_OWNER: AnalyseDeCircuit
           ATOMGIT_REPO: oxideterm
           RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
         run: |

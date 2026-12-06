@@ -12,11 +12,11 @@ pub const BETA_UPDATE_ENDPOINT: &str =
 pub const GITHUB_RELEASE_DOWNLOAD_PREFIX: &str =
     "https://github.com/AnalyseDeCircuit/oxideterm/releases/download/";
 pub const ATOMGIT_RELEASE_DOWNLOAD_PREFIX: &str =
-    "https://atomgit.com/furontea/oxideterm/releases/download/";
+    "https://atomgit.com/AnalyseDeCircuit/oxideterm/releases/download/";
 pub const ATOMGIT_LATEST_RELEASE_API_URL: &str =
-    "https://api.atomgit.com/api/v5/repos/furontea/oxideterm/releases/latest";
+    "https://api.atomgit.com/api/v5/repos/AnalyseDeCircuit/oxideterm/releases/latest";
 pub const ATOMGIT_BETA_UPDATE_ENDPOINT: &str =
-    "https://atomgit.com/furontea/oxideterm/releases/download/updater-beta/latest.json";
+    "https://atomgit.com/AnalyseDeCircuit/oxideterm/releases/download/updater-beta/latest.json";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UpdateEndpoint {
@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn rewrites_official_release_urls_between_sources_without_touching_external_hosts() {
         let github_url = "https://github.com/AnalyseDeCircuit/oxideterm/releases/download/v2.5.0/OxideTerm_2.5.0_macos_arm64.app.tar.gz";
-        let atomgit_url = "https://atomgit.com/furontea/oxideterm/releases/download/v2.5.0/OxideTerm_2.5.0_macos_arm64.app.tar.gz";
+        let atomgit_url = "https://atomgit.com/AnalyseDeCircuit/oxideterm/releases/download/v2.5.0/OxideTerm_2.5.0_macos_arm64.app.tar.gz";
         let external_url = "https://mirror.example.invalid/OxideTerm.tar.gz";
 
         let cases = [
@@ -136,12 +136,12 @@ mod tests {
         let with_asset = br#"{
             "tag_name": "v2.5.0",
             "assets": [
-                {"name": "latest.json", "browser_download_url": "https://atomgit.com/furontea/oxideterm/releases/download/v2.5.0/latest.json"}
+                {"name": "latest.json", "browser_download_url": "https://atomgit.com/AnalyseDeCircuit/oxideterm/releases/download/v2.5.0/latest.json"}
             ]
         }"#;
         assert_eq!(
             atomgit_manifest_url_from_latest_release(with_asset).unwrap(),
-            "https://atomgit.com/furontea/oxideterm/releases/download/v2.5.0/latest.json"
+            "https://atomgit.com/AnalyseDeCircuit/oxideterm/releases/download/v2.5.0/latest.json"
         );
 
         // Untrusted asset URLs must be ignored and fall back to the validated tag name.
@@ -153,7 +153,7 @@ mod tests {
         }"#;
         assert_eq!(
             atomgit_manifest_url_from_latest_release(untrusted_asset).unwrap(),
-            "https://atomgit.com/furontea/oxideterm/releases/download/v2.5.1/latest.json"
+            "https://atomgit.com/AnalyseDeCircuit/oxideterm/releases/download/v2.5.1/latest.json"
         );
 
         let traversal_tag = br#"{"tag_name": "../v2.5.0", "assets": []}"#;
