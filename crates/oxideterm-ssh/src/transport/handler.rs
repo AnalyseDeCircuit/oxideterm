@@ -471,7 +471,8 @@ impl client::Handler for NativeClientHandler {
         tracing::debug!(
             kex = names.kex.as_ref(),
             host_key_algorithm = names.key.as_str(),
-            cipher = names.cipher.as_ref(),
+            client_cipher = names.client_cipher.as_ref(),
+            server_cipher = names.server_cipher.as_ref(),
             client_mac = names.client_mac.as_ref(),
             server_mac = names.server_mac.as_ref(),
             client_compression = compression_algorithm_label(&names.client_compression),

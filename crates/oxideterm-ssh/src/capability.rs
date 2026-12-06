@@ -10,6 +10,7 @@ use crate::{SshAlgorithmCategory, guomi_algorithm_preferences, visible_algorithm
 pub struct SshCapabilityReport {
     pub default_offer: SshAlgorithmOffer,
     pub legacy_compatibility_offer: SshAlgorithmOffer,
+    pub post_quantum_offer: SshAlgorithmOffer,
     pub guomi_offer: SshAlgorithmOffer,
     pub integration: SshIntegrationCapabilities,
     pub limitations: Vec<SshCapabilityLimitation>,
@@ -67,6 +68,7 @@ pub fn ssh_capability_report() -> SshCapabilityReport {
     SshCapabilityReport {
         default_offer: algorithm_offer(&crate::algorithms::baseline_preferred(false)),
         legacy_compatibility_offer: algorithm_offer(&crate::algorithms::baseline_preferred(true)),
+        post_quantum_offer: algorithm_offer(&russh::Preferred::POST_QUANTUM),
         guomi_offer: SshAlgorithmOffer {
             kex: guomi.kex,
             host_key_algorithms: guomi.host_key,

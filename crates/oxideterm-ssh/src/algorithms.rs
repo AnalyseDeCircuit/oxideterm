@@ -500,5 +500,48 @@ mod tests {
         )
         .unwrap();
         assert_eq!(explicit_dsa.key.as_ref(), &[russh::keys::Algorithm::Dsa]);
+        assert!(
+            report
+                .post_quantum_offer
+                .kex
+                .iter()
+                .any(|name| name == "mlkem768nistp256-sha256")
+        );
+        assert!(
+            report
+                .post_quantum_offer
+                .kex
+                .iter()
+                .any(|name| name == "mlkem1024nistp384-sha384")
+        );
+        assert!(
+            report
+                .default_offer
+                .host_key_algorithms
+                .iter()
+                .any(|name| name == "ssh-mldsa44-ed25519")
+        );
+        assert!(
+            report
+                .default_offer
+                .host_key_algorithms
+                .iter()
+                .any(|name| name == "ssh-mldsa87-p384")
+        );
+        let explicit_pq = preferred_algorithms(
+            false,
+            &SshAlgorithmPreferences {
+                kex: vec![
+                    "mlkem768nistp256-sha256".to_string(),
+                    "mlkem1024nistp384-sha384".to_string(),
+                ],
+                ..SshAlgorithmPreferences::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            visible_algorithm_names(&explicit_pq, SshAlgorithmCategory::Kex),
+            ["mlkem768nistp256-sha256", "mlkem1024nistp384-sha384"]
+        );
     }
 }

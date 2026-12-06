@@ -134,7 +134,7 @@ mod security_key_tests {
     use oxideterm_security_key::{SecurityKeyError, SecurityKeyResponse};
     use russh::keys::ssh_key::{EcdsaCurve, LineEnding, private, public};
     use sha2::{Digest, Sha256};
-    use ssh_encoding::Decode;
+    use ssh_encoding::{Decode, Decoder};
 
     fn hardware_key(ordinary: &PrivateKey, application: &str) -> PrivateKey {
         let data = match ordinary.public_key().key_data() {
@@ -205,10 +205,10 @@ mod security_key_tests {
             )
             .unwrap();
             assert_eq!(&signed[..challenge.len()], challenge);
-            let mut remainder = &signed[challenge.len()..];
+            let mut remainder = Decoder::new(&signed[challenge.len()..]).unwrap();
             let wire = Vec::<u8>::decode(&mut remainder).unwrap();
-            assert!(remainder.is_empty());
-            let mut wire = wire.as_slice();
+            remainder.ensure_finished().unwrap();
+            let mut wire = Decoder::new(wire.as_slice()).unwrap();
             assert_eq!(Algorithm::decode(&mut wire).unwrap(), key.algorithm());
             let expected = match signed_response(&ordinary, challenge, 5, 42) {
                 SecurityKeyResponse::Signature { signature, .. } => signature,
@@ -220,16 +220,17 @@ mod security_key_tests {
             if matches!(key.algorithm(), Algorithm::SkEd25519) {
                 assert_eq!(raw, expected);
             } else {
-                let mut components = raw.as_slice();
+                let mut components = Decoder::new(raw.as_slice()).unwrap();
                 for _ in 0..2 {
                     let component = russh::keys::ssh_key::Mpint::decode(&mut components).unwrap();
-                    assert!(component.as_positive_bytes().unwrap().len() <= 32);
+                    assert!(!component.as_bytes().is_empty());
+                    assert!(component.as_bytes().len() <= 32);
                 }
-                assert!(components.is_empty());
+                components.ensure_finished().unwrap();
             }
             assert_eq!(u8::decode(&mut wire).unwrap(), 5);
             assert_eq!(u32::decode(&mut wire).unwrap(), 42);
-            assert!(wire.is_empty());
+            wire.ensure_finished().unwrap();
             for (candidate, response) in [
                 (
                     challenge.to_vec(),

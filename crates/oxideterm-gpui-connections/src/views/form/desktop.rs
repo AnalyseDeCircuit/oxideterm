@@ -347,6 +347,7 @@ impl FormAlgorithmCapabilities {
         Self {
             default_offer: choices(report.default_offer),
             legacy_compatibility_offer: choices(report.legacy_compatibility_offer),
+            post_quantum_offer: choices(report.post_quantum_offer),
             guomi_offer: choices(report.guomi_offer),
             guomi_preset: oxideterm_ssh::guomi_algorithm_preferences(),
         }

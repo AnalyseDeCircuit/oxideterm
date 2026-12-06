@@ -85,6 +85,7 @@ fn available_algorithms(
     for algorithm in preference_algorithms(&report.legacy_compatibility_offer, category)
         .iter()
         .chain(preference_algorithms(&report.default_offer, category))
+        .chain(preference_algorithms(&report.post_quantum_offer, category))
         .chain(preference_algorithms(&report.guomi_offer, category))
     {
         if !enabled.contains(algorithm) && !available.contains(algorithm) {
@@ -219,6 +220,7 @@ impl<'a> SshAlgorithmEditor<'a> {
         let report = &self.report;
         let available = available_algorithms(&report, category, &enabled);
         let modern = preference_algorithms(&report.default_offer, category);
+        let post_quantum = preference_algorithms(&report.post_quantum_offer, category);
         let guomi = preference_algorithms(&report.guomi_offer, category);
         let has_guomi_preset = !report.guomi_preset.is_default();
         let is_guomi_preset_active = has_guomi_preset && preferences == report.guomi_preset;
@@ -581,7 +583,9 @@ impl<'a> SshAlgorithmEditor<'a> {
                         StatusPillOptions::new(StatusTone::Accent).compact(),
                     ))
                 })
-                .when(!guomi.contains(name) && !modern.contains(name), |row| {
+                .when(
+                    !guomi.contains(name) && !modern.contains(name) && !post_quantum.contains(name),
+                    |row| {
                     row.child(status_pill(
                         self.tokens,
                         self.i18n.t("ssh.form.ssh_algorithms_legacy"),
@@ -973,6 +977,7 @@ impl AlgorithmDraft<'_> {
 pub struct FormAlgorithmCapabilities {
     pub default_offer: SshAlgorithmPreferences,
     pub legacy_compatibility_offer: SshAlgorithmPreferences,
+    pub post_quantum_offer: SshAlgorithmPreferences,
     pub guomi_offer: SshAlgorithmPreferences,
     pub guomi_preset: SshAlgorithmPreferences,
 }
