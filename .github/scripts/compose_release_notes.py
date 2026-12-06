@@ -61,6 +61,12 @@ def stable_download_table(version: str, tag: str) -> str:
         "linux_arm64_appimage": f"OxideTerm_{version}_linux_arm64.AppImage",
         "linux_arm64_deb": f"OxideTerm_{version}_linux_arm64.deb",
         "linux_arm64_rpm": f"OxideTerm_{version}_linux_arm64.rpm",
+        "linux_loong64_deb": f"OxideTerm_{version}_linux_loong64.deb",
+        "linux_loong64_rpm": f"OxideTerm_{version}_linux_loong64.rpm",
+        "linux_loong64_portable": f"OxideTerm_{version}_linux_loong64_portable.tar.gz",
+        "linux_riscv64_deb": f"OxideTerm_{version}_linux_riscv64.deb",
+        "linux_riscv64_rpm": f"OxideTerm_{version}_linux_riscv64.rpm",
+        "linux_riscv64_portable": f"OxideTerm_{version}_linux_riscv64_portable.tar.gz",
     }
 
     def link(label: str, key: str) -> str:
@@ -75,6 +81,11 @@ def stable_download_table(version: str, tag: str) -> str:
             f"| **Windows** | {link('Setup (.exe)', 'windows_x64')} · {link('Portable (.zip)', 'windows_x64_portable')} | {link('Setup (.exe)', 'windows_arm64')} · {link('Portable (.zip)', 'windows_arm64_portable')} |",
             f"| **macOS** | {link('DMG (Intel)', 'macos_x64')} | {link('DMG (Apple Silicon)', 'macos_arm64')} |",
             f"| **Linux** | {link('AppImage', 'linux_x64_appimage')} · {link('DEB', 'linux_x64_deb')} · {link('RPM', 'linux_x64_rpm')} | {link('AppImage', 'linux_arm64_appimage')} · {link('DEB', 'linux_arm64_deb')} · {link('RPM', 'linux_arm64_rpm')} |",
+            "",
+            "| Linux (Additional Architectures) | Packages |",
+            "|---|---|",
+            f"| **LoongArch64 (New World)** | {link('DEB', 'linux_loong64_deb')} · {link('RPM', 'linux_loong64_rpm')} · {link('Portable (.tar.gz)', 'linux_loong64_portable')} |",
+            f"| **RISC-V 64** | {link('DEB', 'linux_riscv64_deb')} · {link('RPM', 'linux_riscv64_rpm')} · {link('Portable (.tar.gz)', 'linux_riscv64_portable')} |",
             "",
             "Additional portable archives, signatures, and `sha256sums.txt` remain available in the release assets below.",
         ]
