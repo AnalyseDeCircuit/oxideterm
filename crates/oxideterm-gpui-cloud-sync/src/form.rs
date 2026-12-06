@@ -278,6 +278,7 @@ fn apply_cloud_sync_scope_patch(
     apply_scope_bool!("sync_ble_profiles", sync_ble_profiles);
     apply_scope_bool!("sync_telnet_profiles", sync_telnet_profiles);
     apply_scope_bool!("sync_mosh_profiles", sync_mosh_profiles);
+    apply_scope_bool!("sync_et_profiles", sync_et_profiles);
     apply_scope_bool!("sync_remote_desktop_profiles", sync_remote_desktop_profiles);
     apply_scope_bool!("sync_sensitive_credentials", sync_sensitive_credentials);
     apply_scope_bool!("sync_app_settings", sync_app_settings);

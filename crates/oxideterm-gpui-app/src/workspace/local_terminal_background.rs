@@ -184,7 +184,7 @@ impl WorkspaceApp {
         self.needs_active_pane_focus = self.active_tab(cx).is_some_and(|tab| {
             matches!(
                 tab.kind,
-                TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal
+                TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal | TabKind::EtTerminal
             )
         });
         self.focus_active_pane(window, cx);

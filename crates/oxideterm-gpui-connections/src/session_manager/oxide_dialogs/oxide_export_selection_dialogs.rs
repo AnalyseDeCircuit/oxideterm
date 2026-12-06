@@ -502,6 +502,7 @@ impl OxideDialogs {
             include_serial_profiles,
             include_telnet_profiles,
             include_mosh_profiles,
+            include_et_profiles,
             include_remote_desktop_profiles,
             include_ble_profiles,
             include_plugin_settings,
@@ -522,6 +523,7 @@ impl OxideDialogs {
                         dialog.include_serial_profiles,
                         dialog.include_telnet_profiles,
                         dialog.include_mosh_profiles,
+                        dialog.include_et_profiles,
                         dialog.include_remote_desktop_profiles,
                         dialog.include_ble_profiles,
                         dialog.include_plugin_settings,
@@ -710,6 +712,29 @@ impl OxideDialogs {
                     cx,
                 ),
             )
+            .when(self.environment.et_count > 0, |section| {
+                section.child(
+                    self.render_oxide_option_row(
+                        "export-et",
+                        self.i18n.t("export.include_et_profiles"),
+                        self.i18n
+                            .t("export.include_et_profiles_description")
+                            .replace("{{count}}", &self.environment.et_count.to_string()),
+                        include_et_profiles,
+                        cx.listener(|this, _event, _window, cx| {
+                            this.session_manager.update(cx, |manager, cx| {
+                                if let Some(dialog) = manager.oxide_export_dialog.as_mut() {
+                                    dialog.include_et_profiles = !dialog.include_et_profiles;
+                                }
+                                cx.notify();
+                            });
+                            this.refresh_oxide_export_preflight(cx);
+                            cx.stop_propagation();
+                        }),
+                        cx,
+                    ),
+                )
+            })
             .child(
                 self.render_oxide_option_row(
                     "export-desktops",

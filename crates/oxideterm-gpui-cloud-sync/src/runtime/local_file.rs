@@ -73,6 +73,7 @@ impl CloudSyncRuntime<'_> {
                     scope.sync_ble_profiles,
                     scope.sync_telnet_profiles,
                     scope.sync_mosh_profiles,
+                    scope.sync_et_profiles,
                     scope.sync_remote_desktop_profiles,
                     scope.sync_app_settings,
                     scope.sync_plugin_settings,

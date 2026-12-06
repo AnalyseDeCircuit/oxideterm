@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod dispatch;
+mod et;
 pub use dispatch::*;
+pub use et::{PreparedEtConnect, SavedEtOpen, prepare_saved_et_open};
 
 use gpui::Context;
 use oxideterm_ble::BleAdapterGuard;
@@ -1168,6 +1170,7 @@ enum FormSubmission {
     Container,
     Ble,
     Mosh,
+    Et,
     StandaloneSftp,
     RemoteDesktop,
     WslGraphics,
@@ -1231,6 +1234,7 @@ fn plan_form_submission(
             NewConnectionTransport::Container => Some(FormSubmission::Container),
             NewConnectionTransport::Ble => Some(FormSubmission::Ble),
             NewConnectionTransport::Mosh => Some(FormSubmission::Mosh),
+            NewConnectionTransport::Et => Some(FormSubmission::Et),
             NewConnectionTransport::Rdp
             | NewConnectionTransport::Vnc
             | NewConnectionTransport::Spice => Some(FormSubmission::RemoteDesktop),
@@ -1462,6 +1466,38 @@ pub fn prepare_telnet_form(
     Some((config, upstream_proxy, terminal_options, save_request))
 }
 
+fn prepare_saved_bootstrap_proxy_chain(
+    form: &mut NewConnectionForm,
+    store: &ConnectionStore,
+    i18n: &I18n,
+    persisted_proxy_chain: &[SavedProxyHop],
+) -> anyhow::Result<Vec<SavedProxyHop>> {
+    let missing_credentials_message = i18n.t("sessions.saved_next_hop.missing_credentials");
+    let saved_auth_copies =
+        saved_proxy_hop_auth_copies(store, &form.proxy_hops, &missing_credentials_message)?;
+    let edit_sources = form
+        .proxy_hops
+        .iter()
+        .map(|hop| EditedProxyHopSource {
+            persisted_proxy_hop_index: hop.persisted_proxy_hop_index,
+            has_explicit_secret_draft: hop.has_explicit_secret_draft(),
+        })
+        .collect();
+    let mut proxy_chain = form
+        .proxy_hops
+        .iter_mut()
+        .map(saved_standalone_sftp_proxy_hop_from_form)
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    preserve_edited_proxy_hop_auth(
+        &mut proxy_chain,
+        persisted_proxy_chain,
+        edit_sources,
+        saved_auth_copies,
+        &missing_credentials_message,
+    )?;
+    Ok(proxy_chain)
+}
+
 pub fn prepare_mosh_form(
     form: &mut NewConnectionForm,
     store: &ConnectionStore,
@@ -1591,34 +1627,14 @@ pub fn prepare_mosh_form(
         .as_deref()
         .and_then(|id| store.get_mosh_profile(id))
         .cloned();
-    let proxy_chain = match (|| -> anyhow::Result<Vec<SavedProxyHop>> {
-        let missing_credentials_message = i18n.t("sessions.saved_next_hop.missing_credentials");
-        let saved_auth_copies =
-            saved_proxy_hop_auth_copies(store, &form.proxy_hops, &missing_credentials_message)?;
-        let edit_sources = form
-            .proxy_hops
-            .iter()
-            .map(|hop| EditedProxyHopSource {
-                persisted_proxy_hop_index: hop.persisted_proxy_hop_index,
-                has_explicit_secret_draft: hop.has_explicit_secret_draft(),
-            })
-            .collect();
-        let mut proxy_chain = form
-            .proxy_hops
-            .iter_mut()
-            .map(saved_standalone_sftp_proxy_hop_from_form)
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        preserve_edited_proxy_hop_auth(
-            &mut proxy_chain,
-            existing_profile
-                .as_ref()
-                .map_or(&[], |profile| profile.proxy_chain.as_slice()),
-            edit_sources,
-            saved_auth_copies,
-            &missing_credentials_message,
-        )?;
-        Ok(proxy_chain)
-    })() {
+    let proxy_chain = match prepare_saved_bootstrap_proxy_chain(
+        form,
+        store,
+        i18n,
+        existing_profile
+            .as_ref()
+            .map_or(&[], |profile| profile.proxy_chain.as_slice()),
+    ) {
         Ok(proxy_chain) => proxy_chain,
         Err(error) => {
             form.error = Some(error.to_string());

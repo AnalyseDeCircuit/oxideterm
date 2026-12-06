@@ -180,7 +180,13 @@
       "imported_mosh_profiles": "Đã nhập {{count}} hồ sơ Mosh.",
       "skipped_serial_profiles": "Đã bỏ qua hồ sơ serial",
       "skipped_telnet_profiles": "Đã bỏ qua hồ sơ Telnet",
-      "skipped_mosh_profiles": "Đã bỏ qua hồ sơ Mosh"
+      "skipped_mosh_profiles": "Đã bỏ qua hồ sơ Mosh",
+      "contains_et_profiles": "Hồ sơ Eternal Terminal:",
+      "et_profiles_count": "{{count}} hồ sơ",
+      "section_et_profiles": "Hồ sơ Eternal Terminal ({{count}})",
+      "toggle_et_profiles": "Nhập hồ sơ kết nối Eternal Terminal",
+      "imported_et_profiles": "Đã nhập {{count}} hồ sơ Eternal Terminal.",
+      "skipped_et_profiles": "Đã bỏ qua hồ sơ Eternal Terminal"
     },
     "reconnect": {
       "title": "Kết nối lại phiên",
@@ -938,6 +944,9 @@
     "content_summary_serial_profiles": "Hồ sơ serial: {{count}} hồ sơ",
     "content_summary_telnet_profiles": "Hồ sơ Telnet: {{count}} hồ sơ",
     "content_summary_mosh_profiles": "Hồ sơ Mosh: {{count}} hồ sơ",
+    "include_et_profiles": "Bao gồm hồ sơ Eternal Terminal",
+    "include_et_profiles_description": "Xuất hồ sơ Eternal Terminal đã lưu không kèm thông tin xác thực cục bộ ({{count}} hồ sơ).",
+    "content_summary_et_profiles": "Hồ sơ Eternal Terminal: {{count}} hồ sơ",
     "include_ble_profiles": "Bao gồm hồ sơ BLE",
     "include_ble_profiles_description": "Xuất các hồ sơ thiết bị BLE đã lưu ({{count}} hồ sơ).",
     "content_summary_ble_profiles": "Hồ sơ BLE: {{count}} hồ sơ",

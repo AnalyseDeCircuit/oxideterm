@@ -219,6 +219,7 @@ impl WorkspaceApp {
                 };
                 if overwrite {
                     retired_desktops.push(self.mosh_plugin_sessions.stop());
+                    retired_desktops.push(self.et_plugin_sessions.stop());
                 }
                 let accepted = self.plugin_entity.update(cx, |plugins, _cx| {
                     plugins.start_package_install(
@@ -241,6 +242,9 @@ impl WorkspaceApp {
                         plugins.set_plugin_enabled(plugin_id, enabled, _cx)
                     })
                     .map(|_| {
+                        if !enabled && plugin_id == "com.oxideterm.terminal.et" {
+                            self.et_plugin_sessions.stop();
+                        }
                         self.bootstrap_native_plugin_runtime(cx);
                     })?;
             }
@@ -262,6 +266,9 @@ impl WorkspaceApp {
                 });
                 if plugin_id == "com.oxideterm.terminal.mosh" {
                     workers.push(self.mosh_plugin_sessions.stop());
+                }
+                if plugin_id == "com.oxideterm.terminal.et" {
+                    workers.push(self.et_plugin_sessions.stop());
                 }
                 let plugin_id = plugin_id.to_string();
                 let receiver = self.plugin_entity.update(cx, |plugins, cx| {

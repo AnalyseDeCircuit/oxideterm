@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "新しい Eternal Terminal 接続",
+      "description": "IP 変更やスリープ後も自動的に再接続する永続 TCP ターミナルを開きます。SSH は etterminal の起動のみに使用されます。",
+      "advanced": "Eternal Terminal 設定",
+      "capability_hint": "自動再接続、スクロールバック、tmux -CC、ET ポートフォワーディング（-t/-r）に対応します。SFTP と IDE は利用できません。",
+      "jump_route_hint": "SSH ジャンプホストはブートストラップ時のみ使用されます。対象ホストの ET TCP ポートに直接到達できない場合は、下で ET ジャンプホストを設定してください。",
+      "et_port": "ET ポート",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "有効な ET TCP ポート（1〜65535）を入力してください",
+      "et_host": "ET 接続先ホスト上書き",
+      "et_host_placeholder": "任意：直接接続する TCP ホストまたは IP",
+      "server_executable": "etterminal 実行ファイル",
+      "server_executable_required": "etterminal 実行ファイルは必須です",
+      "server_fifo": "サーバー FIFO パス",
+      "server_fifo_placeholder": "任意：--serverfifo パス",
+      "ip_family": "IP ファミリー",
+      "ip_auto": "自動",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "切断タイムアウト（秒）",
+      "disconnect_timeout_placeholder": "任意（例: 60）",
+      "invalid_disconnect_timeout": "1 以上の切断タイムアウト秒数を入力してください",
+      "tunnels": "ローカルトンネル（-t）",
+      "tunnels_placeholder": "カンマ区切り（例: 8080:80, 127.0.0.1:5432:5432）",
+      "reverse_tunnels": "リバーストンネル（-r）",
+      "reverse_tunnels_placeholder": "カンマ区切り（例: 9000:3000, /tmp/a.sock:/tmp/b.sock）",
+      "tunnels_hint": "ET 接続経由で TCP ポートまたは Unix ソケットを転送します。",
+      "invalid_tunnel": "ET トンネル規則が無効です（local:remote、host:port:host:port、または /unix:/unix 形式で指定してください）",
+      "jumphost_enabled": "ET ジャンプホストを使用",
+      "jumphost_host": "ジャンプホスト",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "ジャンプホスト SSH ポート",
+      "jumphost_et_port": "ジャンプホスト ET ポート",
+      "jumphost_username": "ジャンプホストユーザー名",
+      "jumphost_server_executable": "ジャンプホスト etterminal パス",
+      "jumphost_server_fifo": "ジャンプホスト FIFO パス",
+      "jumphost_required": "ET ジャンプホストを有効にする場合はホストとユーザー名が必要です",
+      "save_failed": "Eternal Terminal プロファイルの保存に失敗しました",
+      "missing_credentials": "Eternal Terminal の認証情報がありません"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "削除",
+      "delete_failed": "Eternal Terminal プロファイルの削除に失敗しました",
+      "confirm_delete": "Eternal Terminal プロファイル「{{name}}」を削除しますか？",
+      "missing_credentials": "この Eternal Terminal プロファイルには保存された認証情報がありません"
+    }
+  }
+}

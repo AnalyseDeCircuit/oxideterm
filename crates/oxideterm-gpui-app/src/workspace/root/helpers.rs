@@ -17,6 +17,7 @@ pub(in crate::workspace) fn content_background_key(
                 | TabKind::LocalTerminal
                 | TabKind::SshTerminal
                 | TabKind::MoshTerminal
+                | TabKind::EtTerminal
         )
     {
         None

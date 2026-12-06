@@ -67,6 +67,109 @@ fn replicas() -> (SyncReplica, SyncReplica, SyncValues, BTreeSet<SyncResource>) 
 }
 
 #[test]
+fn et_profile_merges_display_and_transport_edits_with_selected_jumphost_credential() {
+    use oxideterm_connections::{
+        ConnectionStore, CredentialOwner, CredentialSlot, CredentialTarget,
+    };
+    use oxideterm_forwarding::ForwardingRegistry;
+    use oxideterm_settings::SettingsStore;
+
+    let directory = std::env::temp_dir().join(format!("et-sync-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("connections.json");
+    // Legacy plaintext fixtures exercise collection without touching the system keychain.
+    let profile = |id: &str, secret: &str| {
+        serde_json::json!({
+            "id": id, "name": "Shell", "host": "shell.test", "username": "ops",
+            "created_at": "2026-10-01T00:00:00Z", "updated_at": "2026-10-01T00:00:00Z",
+            "auth": {"type": "agent"},
+            "jumphost": {
+                "host": "jump.test", "username": "jump-user",
+                "auth": {"type":"password", "password":secret}
+            }
+        })
+    };
+    let data = serde_json::json!({"et_profiles": [
+        profile("selected", "selected-jump-fixture"),
+        profile("excluded", "excluded-jump-fixture"),
+    ]});
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let store = ConnectionStore::load_read_only(&path).unwrap();
+    let settings = SettingsStore::load_from_path(directory.join("settings.json")).unwrap();
+    let scope = crate::SyncScope {
+        sync_sensitive_credentials: true,
+        ..Default::default()
+    };
+    let filter = crate::operation::StructuredUploadItemFilter {
+        et_profile_ids: Some(BTreeSet::from(["selected".into()])),
+        ..Default::default()
+    };
+    let selection = crate::credentials::credential_selection(&store, &scope, &filter);
+    let mut view =
+        ConfigurationView::collect(&store, &ForwardingRegistry::new(), &settings, &scope).unwrap();
+    view.include_credentials(store.export_sync_credentials(&selection, None).unwrap())
+        .unwrap();
+    let selected = view.selected(std::iter::empty(), &scope, &filter);
+    let baseline = &view.values;
+    let mut local = SyncReplica::new(Uuid::new_v4());
+    local
+        .capture_local(&SyncValues::new(), baseline, &selected)
+        .unwrap();
+    let mut remote = SyncReplica::load(local.snapshot(), Uuid::new_v4()).unwrap();
+    let resource = SyncResource {
+        kind: ResourceKind::Et,
+        id: "selected".into(),
+    };
+    let name_field = SyncField {
+        resource: resource.clone(),
+        group: "name".into(),
+    };
+    let config_field = SyncField {
+        resource,
+        group: "configuration".into(),
+    };
+
+    let mut left = baseline.clone();
+    left.insert(name_field, FieldValue::encode(&"Renamed locally").unwrap());
+    local.capture_local(baseline, &left, &selected).unwrap();
+    let mut right = baseline.clone();
+    let mut configuration: serde_json::Value = baseline[&config_field].decode().unwrap();
+    configuration["et_port"] = serde_json::json!(2202);
+    right.insert(config_field, FieldValue::encode(&configuration).unwrap());
+    remote.capture_local(baseline, &right, &selected).unwrap();
+
+    local.merge(remote.snapshot()).unwrap();
+    let restored = local.materialize(&SyncValues::new(), &selected).unwrap();
+    let resolved = view.resolved_connections(&restored).unwrap();
+    let [profile] = resolved.et_profiles.as_slice() else {
+        panic!("expected only the selected ET profile")
+    };
+    assert_eq!(
+        (profile.id.as_str(), profile.name.as_str(), profile.et_port),
+        ("selected", "Renamed locally", 2202)
+    );
+    let jump = profile.jumphost.as_ref().unwrap();
+    assert_eq!(
+        (jump.host.as_str(), jump.ssh_port, jump.et_port),
+        ("jump.test", 22, 2022)
+    );
+    let credentials = view.resolved_credentials(&restored).unwrap();
+    let [secret] = credentials.as_slice() else {
+        panic!("expected only the selected ET jumphost secret")
+    };
+    let target: CredentialTarget = serde_json::from_str(&secret.id).unwrap();
+    assert_eq!(
+        (target.owner, target.slot),
+        (
+            CredentialOwner::Et("selected".into()),
+            CredentialSlot::Jumphost
+        )
+    );
+    assert_eq!(secret.secret.as_str(), "selected-jump-fixture");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn independent_changes_and_repeated_delivery_preserve_both_edits() {
     let (mut left, mut right, baseline, selected) = replicas();
     let local = values("Renamed locally", "original note");

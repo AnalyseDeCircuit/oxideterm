@@ -24,9 +24,10 @@ pub(super) use entity::{ConnectionFlowEvent, NativeProxyConnectRun};
 pub(super) use form_state::{
     CONNECTION_NOTES_LINE_HEIGHT, CONNECTION_NOTES_VERTICAL_PADDING, NewConnectionField,
     NewConnectionForm, NewConnectionSelect, NewConnectionTransport, SavedConnectionPromptAction,
-    form_from_mosh_profile, form_from_remote_desktop_profile, terminal_serial_flow_from_profile,
-    terminal_serial_parity_from_profile, terminal_serial_runtime_options_from_ble_profile,
-    terminal_serial_runtime_options_from_profile, terminal_telnet_line_endings_from_profile,
+    form_from_et_profile, form_from_mosh_profile, form_from_remote_desktop_profile,
+    terminal_serial_flow_from_profile, terminal_serial_parity_from_profile,
+    terminal_serial_runtime_options_from_ble_profile, terminal_serial_runtime_options_from_profile,
+    terminal_telnet_line_endings_from_profile,
 };
 pub(super) use oxideterm_gpui_connections::ConnectionFormState;
 pub(super) use oxideterm_gpui_connections::ble::{
@@ -34,13 +35,30 @@ pub(super) use oxideterm_gpui_connections::ble::{
 };
 pub(in crate::workspace) use password_prompt::SavedAuthSaveTarget;
 pub(super) use ssh_flow::{
-    MoshConnectionOptions, NativeSshPromptHandler, SshConnectionIntent, SshConnectionWorkerResult,
-    SshTerminalConnectionOptions, mosh_options_from_profile,
+    EtConnectionOptions, MoshConnectionOptions, NativeSshPromptHandler, SshConnectionIntent,
+    SshConnectionWorkerResult, SshTerminalConnectionOptions, mosh_options_from_profile,
 };
 
 pub(super) use oxideterm_gpui_connections::preflight::ssh_connection_display_title;
 
 impl WorkspaceApp {
+    fn missing_terminal_transport_plugin(
+        &self,
+        intent: &SshConnectionIntent,
+        cx: &gpui::App,
+    ) -> Option<(&'static str, &'static str)> {
+        let plugins = self.plugin_entity.read(cx);
+        match intent {
+            SshConnectionIntent::Mosh(_) if plugins.mosh_executable().is_none() => {
+                Some(("com.oxideterm.terminal.mosh", "Mosh"))
+            }
+            SshConnectionIntent::Et(_) if plugins.et_executable().is_none() => {
+                Some(("com.oxideterm.terminal.et", "Eternal Terminal"))
+            }
+            _ => None,
+        }
+    }
+
     pub(in crate::workspace) fn report_discovery_open_error(
         &self,
         message: String,
@@ -252,9 +270,31 @@ impl WorkspaceApp {
                 self.clear_workspace_tooltip(&id, cx);
                 return;
             }
+            ConnectionsWindowRequest::PreflightFailed {
+                intent,
+                message,
+                inline,
+                discovery,
+            } => {
+                if let Some((id, name)) = self.missing_terminal_transport_plugin(&intent, cx) {
+                    self.show_required_plugin_notice(id, name, cx);
+                }
+                self.fail_standalone_terminal_open(&intent, message.as_str());
+                if !inline {
+                    self.report_ssh_preflight_error(message, discovery, cx);
+                }
+                cx.notify();
+                return;
+            }
             _ => {}
         }
         let Some(window) = window else {
+            if let ConnectionsWindowRequest::VerifiedSsh { intent, .. } = request {
+                self.fail_standalone_terminal_open(
+                    &intent,
+                    "A live OxideTerm window is required for terminal sessions",
+                );
+            }
             return;
         };
         match request {
@@ -263,22 +303,6 @@ impl WorkspaceApp {
                 title,
                 intent,
             } => self.continue_verified_ssh_flow(config, title, intent, window, cx),
-            ConnectionsWindowRequest::PreflightFailed {
-                intent,
-                message,
-                inline,
-                discovery,
-            } => {
-                if matches!(&intent, SshConnectionIntent::Mosh(_))
-                    && self.plugin_entity.read(cx).mosh_executable().is_none()
-                {
-                    self.show_required_plugin_notice("com.oxideterm.terminal.mosh", "Mosh", cx);
-                }
-                self.fail_public_mcp_mosh_open_for_intent(&intent, message.clone());
-                if !inline {
-                    self.report_ssh_preflight_error(message, discovery, cx);
-                }
-            }
             ConnectionsWindowRequest::AdvanceProxyChain => {
                 self.continue_active_proxy_session_tree_connect(window, cx)
             }
@@ -445,6 +469,7 @@ impl WorkspaceApp {
                 self.open_plugin_connection_form(&plugin, &type_id, None, window, cx);
             }
             ConnectionsWindowRequest::OpenMoshPlugin => self.open_mosh_plugin(window, cx),
+            ConnectionsWindowRequest::OpenEtPlugin => self.open_et_plugin(window, cx),
             ConnectionsWindowRequest::OpenRemoteDesktopPlugin(protocol) => {
                 self.open_remote_desktop_plugin(protocol, window, cx)
             }
@@ -505,6 +530,7 @@ impl WorkspaceApp {
                 .map(|plugin| plugin.manifest.id.clone())
                 .collect(),
             mosh_available: plugins.mosh_executable().is_some(),
+            et_available: plugins.et_executable().is_some(),
             rdp_available: plugins.remote_desktop_plugin_enabled(RemoteDesktopProtocol::Rdp),
             vnc_available: plugins.remote_desktop_plugin_enabled(RemoteDesktopProtocol::Vnc),
             spice_capabilities: plugins

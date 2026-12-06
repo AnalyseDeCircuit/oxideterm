@@ -940,6 +940,19 @@ impl Render for TerminalPane {
                 )
             })
             .when(
+                self.session_kind() == TerminalSessionKind::Et
+                    && self.et_status().is_some_and(|status| {
+                        status.connection == oxideterm_terminal::EtConnectionStatus::Reconnecting
+                    }),
+                |pane| {
+                    pane.child(div().absolute().bottom_3().right_3().child(
+                        self.render_terminal_toolbar_status(
+                            self.preferences.reconnecting_label.clone(),
+                        ),
+                    ))
+                },
+            )
+            .when(
                 self.can_reconnect_ssh() || self.ssh_reconnect_pending(),
                 |pane| {
                     pane.child(
@@ -3376,6 +3389,7 @@ impl TerminalPane {
             TerminalSessionKind::SshPty => "SSH",
             TerminalSessionKind::Telnet => "TN",
             TerminalSessionKind::Mosh => "M",
+            TerminalSessionKind::Et => "ET",
             TerminalSessionKind::Serial => "SER",
             TerminalSessionKind::Ble => "BLE",
             TerminalSessionKind::ContainerExec => "CT",

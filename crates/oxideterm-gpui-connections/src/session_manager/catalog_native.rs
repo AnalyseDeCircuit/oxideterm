@@ -9,7 +9,7 @@ use super::{
 use crate::icons as session_icons;
 use oxideterm_connections::{
     BleProfile, ConnectionInfo, ConnectionStore, LocalTerminalProfile, MoshProfile,
-    RemoteDesktopProfile, SerialProfile, SshConfigHost, TelnetProfile,
+    RemoteDesktopProfile, SavedEtProfile, SerialProfile, SshConfigHost, TelnetProfile,
 };
 use oxideterm_forwarding::PersistedForward;
 use oxideterm_gpui_ui::icons::LucideIcon;
@@ -166,6 +166,7 @@ pub enum SessionManagerDisplayItem {
     Telnet(TelnetProfile),
     Ftp(oxideterm_connections::FtpProfile),
     Mosh(MoshProfile),
+    Et(SavedEtProfile),
     StandaloneSftp(oxideterm_connections::StandaloneSftpProfile),
     RemoteDesktop(RemoteDesktopProfile),
 }
@@ -179,8 +180,8 @@ pub fn saved_catalog_profile_form(
         ble::form_from_ble_profile,
         configuration::form_from_standalone_sftp_profile,
         form_state::{
-            form_from_container_profile, form_from_mosh_profile, form_from_remote_desktop_profile,
-            form_from_serial_profile, form_from_telnet_profile,
+            form_from_container_profile, form_from_et_profile, form_from_mosh_profile,
+            form_from_remote_desktop_profile, form_from_serial_profile, form_from_telnet_profile,
         },
     };
     use SessionManagerOpenTarget as Open;
@@ -203,6 +204,7 @@ pub fn saved_catalog_profile_form(
             ungrouped(),
         ),
         Open::Mosh(id) => form_from_mosh_profile(store.get_mosh_profile(id)?, ungrouped()),
+        Open::Et(id) => form_from_et_profile(store.get_et_profile(id)?, ungrouped()),
         Open::StandaloneSftp(id) => {
             form_from_standalone_sftp_profile(store.get_standalone_sftp_profile(id)?)
         }
@@ -308,6 +310,7 @@ impl SessionManagerDisplayItem {
             Self::Telnet(profile) => &profile.id,
             Self::Ftp(profile) => &profile.id,
             Self::Mosh(profile) => &profile.id,
+            Self::Et(profile) => &profile.id,
             Self::StandaloneSftp(profile) => &profile.id,
             Self::RemoteDesktop(profile) => &profile.id,
         }
@@ -340,6 +343,7 @@ impl SessionManagerDisplayItem {
             }
             Self::Ftp(profile) => Some(SessionManagerSelectionTarget::Ftp(profile.id.clone())),
             Self::Mosh(profile) => Some(SessionManagerSelectionTarget::Mosh(profile.id.clone())),
+            Self::Et(profile) => Some(SessionManagerSelectionTarget::Et(profile.id.clone())),
             Self::StandaloneSftp(profile) => Some(SessionManagerSelectionTarget::StandaloneSftp(
                 profile.id.clone(),
             )),
@@ -377,6 +381,7 @@ impl SessionManagerDisplayItem {
             }
             Self::Ftp(profile) => Some(SessionManagerRowActionTarget::Ftp(profile.id.clone())),
             Self::Mosh(profile) => Some(SessionManagerRowActionTarget::Mosh(profile.id.clone())),
+            Self::Et(profile) => Some(SessionManagerRowActionTarget::Et(profile.id.clone())),
             Self::StandaloneSftp(profile) => Some(SessionManagerRowActionTarget::StandaloneSftp(
                 profile.id.clone(),
             )),
@@ -408,6 +413,7 @@ impl SessionManagerDisplayItem {
             Self::Telnet(profile) => SessionManagerOpenTarget::Telnet(profile.id.clone()),
             Self::Ftp(profile) => SessionManagerOpenTarget::Ftp(profile.id.clone()),
             Self::Mosh(profile) => SessionManagerOpenTarget::Mosh(profile.id.clone()),
+            Self::Et(profile) => SessionManagerOpenTarget::Et(profile.id.clone()),
             Self::StandaloneSftp(profile) => {
                 SessionManagerOpenTarget::StandaloneSftp(profile.id.clone())
             }
@@ -431,6 +437,7 @@ impl SessionManagerDisplayItem {
             Self::Telnet(profile) => &profile.name,
             Self::Ftp(profile) => &profile.name,
             Self::Mosh(profile) => &profile.name,
+            Self::Et(profile) => &profile.name,
             Self::StandaloneSftp(profile) => &profile.name,
             Self::RemoteDesktop(profile) => &profile.name,
         }
@@ -450,6 +457,7 @@ impl SessionManagerDisplayItem {
             Self::Telnet(profile) => profile.group.as_deref(),
             Self::Ftp(profile) => profile.group.as_deref(),
             Self::Mosh(profile) => profile.group.as_deref(),
+            Self::Et(profile) => profile.group.as_deref(),
             Self::StandaloneSftp(profile) => profile.group.as_deref(),
             Self::RemoteDesktop(profile) => profile.group.as_deref(),
         }
@@ -469,6 +477,7 @@ impl SessionManagerDisplayItem {
             Self::Telnet(profile) => profile.last_used_at.map(|time| time.to_rfc3339()),
             Self::Ftp(profile) => profile.last_used_at.map(|time| time.to_rfc3339()),
             Self::Mosh(profile) => profile.last_used_at.map(|time| time.to_rfc3339()),
+            Self::Et(profile) => profile.last_used_at.map(|time| time.to_rfc3339()),
             Self::StandaloneSftp(profile) => profile.last_used_at.map(|time| time.to_rfc3339()),
             Self::RemoteDesktop(profile) => profile.last_used_at.map(|time| time.to_rfc3339()),
         }
@@ -492,6 +501,7 @@ impl SessionManagerDisplayItem {
             Self::Telnet(profile) => &profile.host,
             Self::Ftp(profile) => &profile.host,
             Self::Mosh(profile) => &profile.host,
+            Self::Et(profile) => &profile.host,
             Self::StandaloneSftp(profile) => &profile.host,
             Self::RemoteDesktop(profile) => &profile.host,
         }
@@ -511,6 +521,7 @@ impl SessionManagerDisplayItem {
             Self::Telnet(profile) => u32::from(profile.port),
             Self::Ftp(profile) => u32::from(profile.port),
             Self::Mosh(profile) => u32::from(profile.ssh_port),
+            Self::Et(profile) => u32::from(profile.ssh_port),
             Self::StandaloneSftp(profile) => u32::from(profile.port),
             Self::RemoteDesktop(profile) => u32::from(profile.port),
         }
@@ -527,6 +538,7 @@ impl SessionManagerDisplayItem {
             Self::LocalTerminal(_) => "",
             Self::Ftp(profile) => &profile.username,
             Self::Mosh(profile) => &profile.username,
+            Self::Et(profile) => &profile.username,
             Self::StandaloneSftp(profile) => &profile.username,
             Self::RemoteDesktop(profile) => profile.username.as_deref().unwrap_or_default(),
         }
@@ -546,6 +558,7 @@ impl SessionManagerDisplayItem {
             Self::Telnet(_) => "telnet".to_string(),
             Self::Ftp(_) => "ftp".to_string(),
             Self::Mosh(_) => "mosh".to_string(),
+            Self::Et(_) => "et".to_string(),
             Self::StandaloneSftp(profile) => auth_label(profile.auth.auth_type()).to_lowercase(),
             Self::RemoteDesktop(profile) => profile.protocol.provider_id().to_string(),
         }
@@ -616,6 +629,9 @@ impl SessionManagerDisplayItem {
             Self::Telnet(profile) => format!("{}:{}", profile.host, profile.port),
             Self::Ftp(profile) => format!("{}:{}", profile.host, profile.port),
             Self::Mosh(profile) => {
+                format!("{}@{}:{}", profile.username, profile.host, profile.ssh_port)
+            }
+            Self::Et(profile) => {
                 format!("{}@{}:{}", profile.username, profile.host, profile.ssh_port)
             }
             Self::StandaloneSftp(profile) => {
@@ -716,6 +732,13 @@ impl SessionManagerDisplayItem {
                 profile.username,
                 profile.group.as_deref().unwrap_or_default()
             ),
+            Self::Et(profile) => format!(
+                "{}\n{}\n{}\n{}\net eternal terminal",
+                profile.name,
+                profile.host,
+                profile.username,
+                profile.group.as_deref().unwrap_or_default()
+            ),
             Self::StandaloneSftp(profile) => format!(
                 "{}\n{}\n{}\n{}\n{}\nstandalone sftp",
                 profile.name,
@@ -763,6 +786,8 @@ impl SessionManagerDisplayItem {
                 .unwrap_or(LucideIcon::FolderSync.into()),
             Self::Mosh(profile) => session_icons::session_icon_from_id(profile.icon.as_deref())
                 .unwrap_or(LucideIcon::Wifi.into()),
+            Self::Et(profile) => session_icons::session_icon_from_id(profile.icon.as_deref())
+                .unwrap_or(LucideIcon::Terminal.into()),
             Self::StandaloneSftp(profile) => {
                 session_icons::session_icon_from_id(profile.icon.as_deref())
                     .unwrap_or(LucideIcon::FolderSync.into())
@@ -786,6 +811,7 @@ impl SessionManagerDisplayItem {
             Self::Telnet(profile) => profile.color.as_deref(),
             Self::Ftp(profile) => profile.color.as_deref(),
             Self::Mosh(profile) => profile.color.as_deref(),
+            Self::Et(profile) => profile.color.as_deref(),
             Self::StandaloneSftp(profile) => profile.color.as_deref(),
             Self::RemoteDesktop(profile) => profile.color.as_deref(),
             Self::SshConfig(_) => None,
@@ -805,6 +831,7 @@ impl SessionManagerDisplayItem {
             Self::Telnet(profile) => profile.icon_background_color.as_deref(),
             Self::Ftp(profile) => profile.icon_background_color.as_deref(),
             Self::Mosh(profile) => profile.icon_background_color.as_deref(),
+            Self::Et(profile) => profile.icon_background_color.as_deref(),
             Self::StandaloneSftp(profile) => profile.icon_background_color.as_deref(),
             Self::RemoteDesktop(profile) => profile.icon_background_color.as_deref(),
             Self::SshConfig(_) => None,
@@ -888,6 +915,13 @@ pub fn saved_session_manager_items(
                 .iter()
                 .cloned()
                 .map(SessionManagerDisplayItem::Mosh),
+        )
+        .chain(
+            store
+                .et_profiles()
+                .iter()
+                .cloned()
+                .map(SessionManagerDisplayItem::Et),
         )
         .chain(
             store

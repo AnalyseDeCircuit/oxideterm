@@ -59,6 +59,12 @@ pub(super) fn connection_counts_by_group(
         )
         .chain(
             store
+                .et_profiles()
+                .iter()
+                .filter_map(|p| p.group.as_deref()),
+        )
+        .chain(
+            store
                 .standalone_sftp_profiles()
                 .iter()
                 .filter_map(|p| p.group.as_deref()),
@@ -149,6 +155,11 @@ pub fn session_group_tree(
         }
     }
     for profile in store.mosh_profiles() {
+        if let Some(group) = profile.group.as_deref() {
+            add_group_path_segments(group, &mut paths);
+        }
+    }
+    for profile in store.et_profiles() {
         if let Some(group) = profile.group.as_deref() {
             add_group_path_segments(group, &mut paths);
         }
@@ -411,6 +422,7 @@ impl CatalogGroups<'_> {
         let mut telnet_profile_ids = Vec::new();
         let mut ftp_profile_ids = Vec::new();
         let mut mosh_profile_ids = Vec::new();
+        let mut et_profile_ids = Vec::new();
         let mut standalone_sftp_profile_ids = Vec::new();
         let mut remote_desktop_ids = Vec::new();
         let mut plugin_ids = Vec::new();
@@ -436,6 +448,7 @@ impl CatalogGroups<'_> {
                 SessionManagerSelectionTarget::Telnet(id) => telnet_profile_ids.push(id.clone()),
                 SessionManagerSelectionTarget::Ftp(id) => ftp_profile_ids.push(id.clone()),
                 SessionManagerSelectionTarget::Mosh(id) => mosh_profile_ids.push(id.clone()),
+                SessionManagerSelectionTarget::Et(id) => et_profile_ids.push(id.clone()),
                 SessionManagerSelectionTarget::StandaloneSftp(id) => {
                     standalone_sftp_profile_ids.push(id.clone())
                 }
@@ -454,6 +467,7 @@ impl CatalogGroups<'_> {
             || !local_terminal_profile_ids.is_empty()
             || !telnet_profile_ids.is_empty()
             || !mosh_profile_ids.is_empty()
+            || !et_profile_ids.is_empty()
             || !standalone_sftp_profile_ids.is_empty()
             || !remote_desktop_ids.is_empty();
         if !has_group_changes {
@@ -475,13 +489,14 @@ impl CatalogGroups<'_> {
                 return;
             }
         };
-        match self.store.move_session_assets_to_group(
+        match self.store.move_session_assets_to_group_with_et(
             &connection_ids,
             &serial_profile_ids,
             &ble_profile_ids,
             &local_terminal_profile_ids,
             &telnet_profile_ids,
             &mosh_profile_ids,
+            &et_profile_ids,
             &standalone_sftp_profile_ids,
             &remote_desktop_ids,
             &ftp_profile_ids,
@@ -604,6 +619,10 @@ impl CatalogGroups<'_> {
             SessionManagerSelectionTarget::Mosh(id) => self
                 .store
                 .get_mosh_profile(id)
+                .map(|profile| profile.group.as_deref()),
+            SessionManagerSelectionTarget::Et(id) => self
+                .store
+                .get_et_profile(id)
                 .map(|profile| profile.group.as_deref()),
             SessionManagerSelectionTarget::StandaloneSftp(id) => self
                 .store

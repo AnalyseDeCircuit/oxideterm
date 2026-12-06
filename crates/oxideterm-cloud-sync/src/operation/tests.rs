@@ -29,6 +29,7 @@ fn partial_profile_upload_filters_deletions_with_the_selected_ids() {
     check!(filter_ble_profiles_snapshot);
     check!(filter_telnet_profiles_snapshot);
     check!(filter_mosh_profiles_snapshot);
+    check!(filter_et_profiles_snapshot);
     check!(filter_remote_desktop_profiles_snapshot);
     check!(filter_standalone_sftp_deletions);
 }

@@ -20,7 +20,8 @@ impl WorkspaceApp {
                     TabKind::Workspace
                     | TabKind::LocalTerminal
                     | TabKind::SshTerminal
-                    | TabKind::MoshTerminal => "terminal",
+                    | TabKind::MoshTerminal
+                    | TabKind::EtTerminal => "terminal",
                     TabKind::Ide => "project",
                     TabKind::Sftp | TabKind::FileManager => "files",
                     TabKind::RemoteDesktop => "desktop",

@@ -42,10 +42,13 @@ pub mod workers;
 pub use ble::BleConnectionWorkerResult;
 pub use form_entity::ConnectionFormState;
 pub use form_state::{
-    ConnectionRouteTarget, NewConnectionField, NewConnectionForm, NewConnectionProxyHop,
-    SavedConnectionPromptAction, SshAuthTab,
+    ConnectionRouteTarget, EtIpFamily, NewConnectionField, NewConnectionForm,
+    NewConnectionProxyHop, NewConnectionTransport, SavedConnectionPromptAction, SshAuthTab,
 };
 #[cfg(not(target_family = "wasm"))]
-pub use launch::{SshConnectionIntent, SshConnectionWorkerResult};
+pub use launch::{
+    EtConnectionOptions, EtJumphostConnectionOptions, SshConnectionIntent,
+    SshConnectionWorkerResult, VerifiedEtTerminal,
+};
 #[cfg(not(target_family = "wasm"))]
 pub use prompts::{HostKeyChallenge, KeyboardInteractiveChallenge};

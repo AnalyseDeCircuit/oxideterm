@@ -185,6 +185,7 @@ fn tab_detail_key(kind: &TabKind) -> &'static str {
         TabKind::LocalTerminal => "layout.empty.new_local_terminal",
         TabKind::SshTerminal => "command_palette.session_ssh_terminal",
         TabKind::MoshTerminal => "terminal.typeMosh",
+        TabKind::EtTerminal => "terminal.typeEt",
         TabKind::Settings => "settings_view.title",
         TabKind::Onboarding => "onboarding.welcome",
         TabKind::SessionManager => "sidebar.panels.saved_connections",

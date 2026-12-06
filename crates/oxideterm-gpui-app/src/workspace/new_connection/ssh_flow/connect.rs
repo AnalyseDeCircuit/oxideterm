@@ -508,7 +508,7 @@ impl WorkspaceApp {
                     let message =
                         self.plugin_requirement_message("com.oxideterm.terminal.mosh", "Mosh", cx);
                     self.show_required_plugin_notice("com.oxideterm.terminal.mosh", "Mosh", cx);
-                    self.fail_public_mcp_mosh_open_for_intent(
+                    self.fail_standalone_terminal_open(
                         &SshConnectionIntent::Mosh(options),
                         message.clone(),
                     );
@@ -532,7 +532,7 @@ impl WorkspaceApp {
                 }
                 if public_mcp_open_token
                     .as_deref()
-                    .is_some_and(|token| self.cancel_public_mcp_mosh_open_if_request_ended(token))
+                    .is_some_and(|token| self.cancel_public_mcp_terminal_open_if_request_ended(token))
                 {
                     if let Some(attempt_id) = runtime_connection_attempt_id.as_deref() {
                         self.standalone_connections.remove_attempt(attempt_id);
@@ -584,7 +584,7 @@ impl WorkspaceApp {
                                 .mark_mosh_profile_used(&saved_profile_id);
                         }
                         if let Some(token) = public_mcp_open_token {
-                            self.complete_public_mcp_mosh_terminal_open(token, Ok(session_id), cx);
+                            self.complete_public_mcp_standalone_terminal_open(token, "mosh", Ok(session_id), cx);
                         }
                     }
                     Err(error) => {
@@ -592,8 +592,114 @@ impl WorkspaceApp {
                             .mark_attempt_error(&runtime_connection_attempt_id);
                         let error = error.to_string();
                         if let Some(token) = public_mcp_open_token {
-                            self.complete_public_mcp_mosh_terminal_open(
+                            self.complete_public_mcp_standalone_terminal_open(
                                 token,
+                                "mosh",
+                                Err(error.clone()),
+                                cx,
+                            );
+                        }
+                        self.connections
+                            .session_manager
+                            .update(cx, |session_manager, cx| {
+                                session_manager.set_status(Some(error), cx);
+                            });
+                    }
+                }
+            }
+            SshConnectionIntent::Et(options) => {
+                let Some(attempt) = options.runtime_connection_attempt_id.as_deref() else {
+                    self.fail_standalone_terminal_open(
+                        &SshConnectionIntent::Et(options),
+                        "The Eternal Terminal connection attempt is unavailable",
+                    );
+                    return;
+                };
+                if !self.standalone_connections.is_connecting_attempt(attempt) {
+                    self.fail_standalone_terminal_open(
+                        &SshConnectionIntent::Et(options),
+                        "The Eternal Terminal connection attempt was cancelled",
+                    );
+                    return;
+                }
+                if options.public_mcp_open_token.as_deref().is_some_and(|token| {
+                    self.cancel_public_mcp_terminal_open_if_request_ended(token)
+                }) {
+                    self.standalone_connections.remove_attempt(attempt);
+                    cx.notify();
+                    return;
+                }
+                let Some(executable) = self.plugin_entity.read(cx).et_executable() else {
+                    let message =
+                        self.plugin_requirement_message("com.oxideterm.terminal.et", "Eternal Terminal", cx);
+                    self.show_required_plugin_notice("com.oxideterm.terminal.et", "Eternal Terminal", cx);
+                    self.fail_standalone_terminal_open(
+                        &SshConnectionIntent::Et(options),
+                        message.clone(),
+                    );
+                    self.connections
+                        .session_manager
+                        .update(cx, |manager, cx| manager.set_status(Some(message), cx));
+                    cx.notify();
+                    return;
+                };
+                let attempt = attempt.to_owned();
+                self.connections.finish_verified_saved_form(cx);
+
+                let launch = options.into_verified_terminal(config);
+                let bootstrap_context = EtBootstrapContext {
+                    registry: self.ssh_registry.clone(),
+                    prompt_handler: Some(
+                        self.workspace_runtime.read(cx).native_ssh_prompt_handler(),
+                    ),
+                    managed_key_resolver: Some(managed_key_resolver_from_store(
+                        &self.connection_store,
+                    )),
+                };
+                let terminal_config = EtTerminalConfig {
+                    executable,
+                    plugin_sessions: self.et_plugin_sessions.clone(),
+                    title: title.clone(),
+                    bootstrap: launch.bootstrap,
+                    bootstrap_context,
+                    disconnect_timeout_secs: launch.disconnect_timeout_secs,
+                    tunnels: launch.tunnels,
+                    reverse_tunnels: launch.reverse_tunnels,
+                    env: Default::default(),
+                    post_connect_command: launch.post_connect_command,
+                    task_runtime: self.workspace_runtime.read(cx).task_runtime(),
+                };
+                match self.create_et_terminal_tab_for_connection(
+                    terminal_config,
+                    launch.terminal,
+                    title,
+                    &attempt,
+                    window,
+                    cx,
+                ) {
+                    Ok(session_id) => {
+                        if let Some(saved_profile_id) = launch.saved_profile_id {
+                            self.register_terminal_saved_connection(
+                                session_id,
+                                oxideterm_terminal_triggers::SavedConnectionKind::Et,
+                                saved_profile_id.clone(),
+                                cx,
+                            );
+                            let _ = self
+                                .connection_store
+                                .mark_et_profile_used(&saved_profile_id);
+                        }
+                        if let Some(token) = launch.public_mcp_open_token {
+                            self.complete_public_mcp_standalone_terminal_open(token, "et", Ok(session_id), cx);
+                        }
+                    }
+                    Err(error) => {
+                        self.standalone_connections.mark_attempt_error(&attempt);
+                        let error = error.to_string();
+                        if let Some(token) = launch.public_mcp_open_token {
+                            self.complete_public_mcp_standalone_terminal_open(
+                                token,
+                                "et",
                                 Err(error.clone()),
                                 cx,
                             );

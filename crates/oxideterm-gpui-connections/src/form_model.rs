@@ -1,4 +1,12 @@
 //! Values consumed by the shared form, independent of a transport runtime.
+#[cfg(not(target_family = "wasm"))]
+pub use oxideterm_connections::{
+    ET_DEFAULT_PORT_TEXT, ET_SSH_DEFAULT_PORT_TEXT as ET_DEFAULT_SSH_PORT_TEXT, EtIpFamily,
+};
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use oxideterm_et::DEFAULT_ETTERMINAL_EXECUTABLE as ET_DEFAULT_SERVER_EXECUTABLE;
+#[cfg(target_family = "wasm")]
+pub(crate) const ET_DEFAULT_SERVER_EXECUTABLE: &str = "etterminal";
 #[cfg(target_family = "wasm")]
 #[path = "form_state/choices.rs"]
 mod choices;

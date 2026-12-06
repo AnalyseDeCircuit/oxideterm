@@ -344,6 +344,8 @@ where
     // serializer supplied here must return a buffer that is wiped on drop.
     if payload.version <= 1
         && payload.plugin_profiles.is_empty()
+        && payload.et_profiles.is_empty()
+        && payload.et_tombstones.is_empty()
         && payload.app_settings_json.is_none()
         && payload.plugin_settings.is_empty()
         && payload.portable_secrets.is_empty()
@@ -385,6 +387,14 @@ where
     if !payload.plugin_profiles.is_empty() {
         hasher.update(b"plugin-connections-v1");
         let encoded = Zeroizing::new(rmp_serde::to_vec_named(&payload.plugin_profiles)?);
+        hasher.update(encoded.as_slice());
+    }
+    if !payload.et_profiles.is_empty() || !payload.et_tombstones.is_empty() {
+        hasher.update(b"et-profiles-v1");
+        let encoded = Zeroizing::new(rmp_serde::to_vec_named(&(
+            &payload.et_profiles,
+            &payload.et_tombstones,
+        ))?);
         hasher.update(encoded.as_slice());
     }
     Ok(format!("sha256:{:x}", hasher.finalize()))
@@ -577,6 +587,8 @@ mod tests {
             serial_profiles_json: None,
             telnet_profiles_json: None,
             mosh_profiles_json: None,
+            et_profiles: Vec::new(),
+            et_tombstones: Vec::new(),
             standalone_sftp_profiles_json: None,
             remote_desktop_profiles_json: None,
             ble_profiles_json: None,

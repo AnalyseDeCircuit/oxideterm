@@ -7,6 +7,86 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn legacy_store_loads_without_et_and_reopens_saved_et_transport_settings() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("connections.json");
+        fs::write(
+            &path,
+            br#"{"version":1,"connections":[],"groups":[],"recent":[]}"#,
+        )
+        .unwrap();
+        let mut store = ConnectionStore::load(&path).unwrap();
+        assert!(store.et_profiles().is_empty());
+
+        store
+            .upsert_et_profile(SaveEtProfileRequest {
+                id: Some("shell-et".into()),
+                name: "Persistent shell".into(),
+                group: Some("Servers".into()),
+                notes: None,
+                icon: None,
+                color: None,
+                icon_background_color: None,
+                host: "shell.example.test".into(),
+                ssh_port: 222,
+                username: "ops".into(),
+                auth: SavedAuth::Agent,
+                proxy_chain: Vec::new(),
+                et_port: 2100,
+                et_host_override: Some("edge.example.test".into()),
+                server_executable: "etterminal".into(),
+                server_fifo: None,
+                ip_family: EtIpFamily::Ipv6,
+                disconnect_timeout_secs: Some(120),
+                jumphost: None,
+                tunnels: Vec::new(),
+                reverse_tunnels: vec![SavedEtTunnel {
+                    id: "service".into(),
+                    source: SavedEtTunnelEndpoint::Tcp {
+                        host: None,
+                        port: 9000,
+                    },
+                    destination: SavedEtTunnelEndpoint::Unix {
+                        path: "/tmp/service.sock".into(),
+                    },
+                    environment_variable: None,
+                }],
+                identity_agent: None,
+                legacy_ssh_compatibility: false,
+                ssh_algorithms: Default::default(),
+                terminal: Default::default(),
+                pre_connect_command: None,
+                post_connect_command: Some("cd /srv".into()),
+            })
+            .unwrap();
+        assert!(store.mark_et_profile_used("shell-et").unwrap());
+        drop(store);
+
+        let mut reloaded = ConnectionStore::load(&path).unwrap();
+        let profile = reloaded.get_et_profile("shell-et").unwrap();
+        assert_eq!(
+            (profile.ssh_port, profile.et_port, profile.ip_family),
+            (222, 2100, EtIpFamily::Ipv6)
+        );
+        assert_eq!(
+            profile.et_host_override.as_deref(),
+            Some("edge.example.test")
+        );
+        assert_eq!(profile.group.as_deref(), Some("Servers"));
+        assert_eq!(profile.post_connect_command.as_deref(), Some("cd /srv"));
+        assert_eq!(
+            profile.reverse_tunnels[0].destination,
+            SavedEtTunnelEndpoint::Unix {
+                path: "/tmp/service.sock".into(),
+            }
+        );
+        assert!(profile.last_used_at.is_some());
+        assert!(reloaded.delete_et_profile("shell-et").unwrap());
+        let snapshot = reloaded.export_et_profiles_snapshot().unwrap();
+        assert_eq!(snapshot.tombstones[0].id, "shell-et");
+    }
+
     fn temp_store_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "oxideterm-connection-store-{name}-{}.json",
@@ -5158,6 +5238,7 @@ mod tests {
                 ble: Vec::new(),
                 telnet: Vec::new(),
                 mosh: Vec::new(),
+                et_profiles: Vec::new(),
                 sftp: Vec::new(),
                 ftp: Vec::new(),
                 remote_desktop: Vec::new(),

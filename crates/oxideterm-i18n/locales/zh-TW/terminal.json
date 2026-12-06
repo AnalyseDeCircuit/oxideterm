@@ -366,6 +366,7 @@
       "protocol_local": "本機",
       "protocol_ssh": "SSH",
       "protocol_mosh": "Mosh",
+      "protocol_et": "Eternal Terminal",
       "protocol_telnet": "Telnet",
       "protocol_serial": "序列埠",
       "protocol_tmux": "tmux",

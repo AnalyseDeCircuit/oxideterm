@@ -201,7 +201,11 @@ impl WorkspaceApp {
         };
         matches!(
             tab.kind,
-            TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal | TabKind::Workspace
+            TabKind::LocalTerminal
+                | TabKind::SshTerminal
+                | TabKind::MoshTerminal
+                | TabKind::EtTerminal
+                | TabKind::Workspace
         )
             && tab
                 .active_pane_id
@@ -213,7 +217,11 @@ impl WorkspaceApp {
             .filter(|tab| {
                 matches!(
                     tab.kind,
-                    TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal | TabKind::Workspace
+                    TabKind::LocalTerminal
+                        | TabKind::SshTerminal
+                        | TabKind::MoshTerminal
+                        | TabKind::EtTerminal
+                        | TabKind::Workspace
                 )
             })
             .and_then(|tab| tab.root_pane.as_ref())

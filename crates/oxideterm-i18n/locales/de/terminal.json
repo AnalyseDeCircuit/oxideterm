@@ -366,6 +366,7 @@
       "protocol_local": "Lokal",
       "protocol_ssh": "SSH",
       "protocol_mosh": "Mosh",
+      "protocol_et": "Eternal Terminal",
       "protocol_telnet": "Telnet",
       "protocol_serial": "Seriell",
       "protocol_tmux": "tmux",

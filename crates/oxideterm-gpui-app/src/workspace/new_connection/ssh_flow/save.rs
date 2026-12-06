@@ -187,6 +187,21 @@ impl WorkspaceApp {
                 );
                 cx.notify();
             }
+            Some(Effect::Et(mut open, reconnect_id)) => {
+                if let Some(id) = reconnect_id {
+                    let Some(attempt) = self.begin_standalone_reconnect(&id, cx) else {
+                        return;
+                    };
+                    open.options.runtime_connection_attempt_id = Some(attempt);
+                }
+                self.start_ssh_preflight(
+                    open.config,
+                    open.title,
+                    SshConnectionIntent::Et(open.options),
+                    cx,
+                );
+                cx.notify();
+            }
             Some(Effect::Desktop(open)) => {
                 let attempt = if let Some(id) = open.reconnect_id {
                     let Some(attempt) = self.begin_standalone_reconnect(&id, cx) else {
@@ -790,9 +805,65 @@ impl WorkspaceApp {
         }
     }
 
+    pub(in crate::workspace) fn open_saved_et_profile(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_saved_et_profile_for_connection(id, None, window, cx);
+    }
+
+    pub(in crate::workspace) fn open_saved_et_profile_for_connection(
+        &mut self,
+        id: &str,
+        attempt: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use oxideterm_gpui_connections::submission::{SavedEtOpen, prepare_saved_et_open};
+        let reconnect = attempt
+            .as_deref()
+            .and_then(|id| self.standalone_connections.connection_id_for_attempt(id));
+        let draft = match prepare_saved_et_open(
+            &self.connection_store,
+            id,
+            attempt.clone(),
+            reconnect,
+            &self.i18n,
+        ) {
+            SavedEtOpen::Connect(open) => {
+                self.set_connection_status(Some(self.i18n.t("ssh.form.checking_host_key")), cx);
+                self.start_ssh_preflight(
+                    open.config,
+                    open.title,
+                    SshConnectionIntent::Et(open.options),
+                    cx,
+                );
+                cx.notify();
+                return;
+            }
+            SavedEtOpen::Missing => None,
+            SavedEtOpen::Invalid(message) => {
+                self.set_connection_status(Some(message), cx);
+                None
+            }
+            SavedEtOpen::SupplyCredentials(draft) => Some(draft),
+        };
+        if let Some(attempt) = attempt {
+            self.standalone_connections.mark_attempt_error(&attempt);
+        }
+        if let Some(draft) = draft {
+            self.open_new_connection_form(window, cx);
+            self.connections
+                .flow
+                .update(cx, |flow, cx| flow.replace_form(draft, cx));
+        }
+    }
+
     pub(in crate::workspace) fn start_ssh_preflight(
         &mut self,
-        mut config: SshConfig,
+        config: SshConfig,
         title: String,
         mut intent: SshConnectionIntent,
         cx: &App,
@@ -825,10 +896,46 @@ impl WorkspaceApp {
                     ));
             }
         }
+        if let SshConnectionIntent::Et(options) = &mut intent {
+            let reconnect_launch = if let Some(profile_id) = &options.saved_profile_id {
+                StandaloneConnectionLaunch::SavedEt {
+                    profile_id: profile_id.clone(),
+                }
+            } else {
+                let mut reconnect_options = options.clone();
+                reconnect_options.public_mcp_open_token = None;
+                StandaloneConnectionLaunch::EtPreflight {
+                    config: config.clone(),
+                    options: reconnect_options,
+                }
+            };
+            if let Some(attempt) = &options.runtime_connection_attempt_id {
+                self.standalone_connections.replace_launch_for_attempt(
+                    attempt,
+                    title.clone(),
+                    reconnect_launch,
+                );
+            } else {
+                options.runtime_connection_attempt_id =
+                    Some(self.standalone_connections.insert_pending(
+                        StandaloneConnectionKind::Et,
+                        title.clone(),
+                        reconnect_launch,
+                    ));
+            }
+        }
+        self.dispatch_ssh_preflight(config, title, intent, cx);
+    }
+
+    pub(in crate::workspace) fn dispatch_ssh_preflight(
+        &self,
+        mut config: SshConfig,
+        title: String,
+        intent: SshConnectionIntent,
+        cx: &App,
+    ) {
         let tx = self.ssh_worker_sender(cx);
-        if matches!(intent, SshConnectionIntent::Mosh(_))
-            && self.plugin_entity.read(cx).mosh_executable().is_none()
-        {
+        if let Some((id, name)) = self.missing_terminal_transport_plugin(&intent, cx) {
             let host = config.host.clone();
             let port = config.port;
             let upstream_proxy = config.upstream_proxy.take();
@@ -841,11 +948,7 @@ impl WorkspaceApp {
                 port,
                 checked_hop: None,
                 status: HostKeyStatus::Error {
-                    message: self.plugin_requirement_message(
-                        "com.oxideterm.terminal.mosh",
-                        "Mosh",
-                        cx,
-                    ),
+                    message: self.plugin_requirement_message(id, name, cx),
                 },
             });
             return;

@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "新增 Eternal Terminal 連線",
+      "description": "開啟支援斷線、切換網路與休眠自動續傳的持久 TCP 終端機。SSH 僅用於引導啟動 etterminal。",
+      "advanced": "Eternal Terminal 設定",
+      "capability_hint": "支援自動重連續傳、完整捲動記錄、tmux -CC 與 ET 連接埠轉發（-t/-r）；無法使用 SFTP 與 IDE。",
+      "jump_route_hint": "SSH 跳板機僅用於引導階段。若目標主機的 ET TCP 連接埠無法直連，請在下方設定 ET 跳板機。",
+      "et_port": "ET 連接埠",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "請輸入有效的 ET TCP 連接埠（1-65535）",
+      "et_host": "ET 連線位址覆寫",
+      "et_host_placeholder": "選填，直連 TCP 主機名稱或 IP",
+      "server_executable": "etterminal 執行檔路徑",
+      "server_executable_required": "必須填寫 etterminal 執行檔路徑",
+      "server_fifo": "伺服器 FIFO 路徑",
+      "server_fifo_placeholder": "選填，對應 --serverfifo 路徑",
+      "ip_family": "IP 協定族",
+      "ip_auto": "自動",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "斷線逾時（秒）",
+      "disconnect_timeout_placeholder": "選填，例如 60",
+      "invalid_disconnect_timeout": "請輸入大於 0 的斷線逾時秒數",
+      "tunnels": "本機轉發（-t）",
+      "tunnels_placeholder": "以逗號分隔，例如 8080:80, 127.0.0.1:5432:5432",
+      "reverse_tunnels": "反向轉發（-r）",
+      "reverse_tunnels_placeholder": "以逗號分隔，例如 9000:3000, /tmp/a.sock:/tmp/b.sock",
+      "tunnels_hint": "透過 ET 通道轉發 TCP 連接埠或 Unix Socket。",
+      "invalid_tunnel": "ET 通道規則無效（請使用 local:remote、host:port:host:port 或 /unix:/unix）",
+      "jumphost_enabled": "啟用 ET 跳板機",
+      "jumphost_host": "跳板機主機",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "跳板機 SSH 連接埠",
+      "jumphost_et_port": "跳板機 ET 連接埠",
+      "jumphost_username": "跳板機使用者名稱",
+      "jumphost_server_executable": "跳板機 etterminal 路徑",
+      "jumphost_server_fifo": "跳板機伺服器 FIFO 路徑",
+      "jumphost_required": "啟用 ET 跳板機時必須填寫跳板機主機與使用者名稱",
+      "save_failed": "儲存 Eternal Terminal 設定檔失敗",
+      "missing_credentials": "缺少 Eternal Terminal 憑證"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "刪除",
+      "delete_failed": "刪除 Eternal Terminal 設定檔失敗",
+      "confirm_delete": "確定要刪除 Eternal Terminal 設定檔「{{name}}」嗎？",
+      "missing_credentials": "此 Eternal Terminal 設定檔沒有已儲存的憑證"
+    }
+  }
+}

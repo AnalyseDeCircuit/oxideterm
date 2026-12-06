@@ -191,6 +191,14 @@ impl ConnectionStore {
         audit_configuration_snapshot("mosh_profiles", || build_mosh_profiles_sync_snapshot(&self.data), |snapshot| snapshot.records.len())
     }
 
+    pub fn export_et_profiles_snapshot(&self) -> Result<EtProfilesSyncSnapshot> {
+        audit_configuration_snapshot(
+            "et_profiles",
+            || build_et_profiles_sync_snapshot(&self.data),
+            |snapshot| snapshot.records.len(),
+        )
+    }
+
     pub fn export_standalone_sftp_profiles_snapshot(
         &self,
     ) -> Result<StandaloneSftpProfilesSyncSnapshot> {
@@ -1033,6 +1041,85 @@ impl ConnectionStore {
         Ok(applied)
     }
 
+    pub fn apply_et_profiles_snapshot(
+        &mut self,
+        snapshot: EtProfilesSyncSnapshot,
+    ) -> Result<usize> {
+        // ET snapshots carry portable metadata only; local keychain references stay local.
+        for profile in &snapshot.records {
+            profile.validate()?;
+        }
+        let old_references = self
+            .data
+            .et_profiles
+            .iter()
+            .flat_map(collect_et_keychain_ids)
+            .collect::<HashSet<_>>();
+        let mut applied = 0usize;
+        let mut changed = false;
+        for tombstone in snapshot.tombstones {
+            if let Some(local) = self
+                .data
+                .et_tombstones
+                .iter_mut()
+                .find(|t| t.id == tombstone.id)
+            {
+                if tombstone.deleted_at > local.deleted_at {
+                    local.deleted_at = tombstone.deleted_at;
+                    changed = true;
+                }
+            } else {
+                self.data.et_tombstones.push(tombstone);
+                changed = true;
+            }
+        }
+        let record_count = self.data.et_profiles.len();
+        self.data.et_profiles.retain(|profile| {
+            !self
+                .data
+                .et_tombstones
+                .iter()
+                .any(|t| t.id == profile.id && t.deleted_at >= profile.updated_at)
+        });
+        changed |= self.data.et_profiles.len() != record_count;
+        for mut profile in snapshot.records {
+            make_et_profile_portable(&mut profile);
+            if self
+                .data
+                .et_tombstones
+                .iter()
+                .any(|t| t.id == profile.id && t.deleted_at >= profile.updated_at)
+            {
+                continue;
+            }
+            if let Some(existing) = self
+                .data
+                .et_profiles
+                .iter_mut()
+                .find(|existing| existing.id == profile.id)
+            {
+                if profile.updated_at >= existing.updated_at {
+                    preserve_et_profile_local_details(&mut profile, existing);
+                    *existing = profile;
+                    applied += 1;
+                }
+            } else {
+                self.data.et_profiles.push(profile);
+                applied += 1;
+            }
+        }
+        changed |= applied > 0;
+        if changed {
+            self.normalize();
+            self.save()?;
+            let retained = self.credential_reference_ids();
+            for reference in old_references.difference(&retained) {
+                self.delete_or_queue_connection_keychain_entry(reference.clone())?;
+            }
+        }
+        Ok(applied)
+    }
+
     pub fn apply_standalone_sftp_profiles_snapshot(
         &mut self,
         snapshot: StandaloneSftpProfilesSyncSnapshot,
@@ -1373,6 +1460,63 @@ fn build_mosh_profiles_sync_snapshot(
         records,
         tombstones,
     })
+}
+
+fn build_et_profiles_sync_snapshot(data: &ConnectionStoreData) -> Result<EtProfilesSyncSnapshot> {
+    let mut records = data.et_profiles.clone();
+    for profile in &mut records {
+        make_et_profile_portable(profile);
+    }
+    records.sort_by(|left, right| left.id.cmp(&right.id));
+    let mut tombstones = data.et_tombstones.clone();
+    tombstones.sort_by(|left, right| left.id.cmp(&right.id));
+    let revision = sha256_hex(&(
+        records
+            .iter()
+            .map(|profile| (&profile.id, profile.updated_at.to_rfc3339()))
+            .collect::<Vec<_>>(),
+        &tombstones,
+    ))?;
+    Ok(EtProfilesSyncSnapshot {
+        revision,
+        exported_at: Utc::now().to_rfc3339(),
+        records,
+        tombstones,
+    })
+}
+
+pub(crate) fn make_et_profile_portable(profile: &mut SavedEtProfile) {
+    profile.pre_connect_command = None;
+    profile.post_connect_command = None;
+    profile.auth = portable_mosh_auth(&profile.auth);
+    for hop in &mut profile.proxy_chain {
+        hop.auth = portable_mosh_auth(&hop.auth);
+    }
+    if let Some(jump) = &mut profile.jumphost {
+        jump.auth = portable_mosh_auth(&jump.auth);
+    }
+}
+
+fn preserve_et_profile_local_details(profile: &mut SavedEtProfile, old: &SavedEtProfile) {
+    if profile.host == old.host
+        && profile.ssh_port == old.ssh_port
+        && profile.username == old.username
+    {
+        preserve_local_auth_secret(&mut profile.auth, &old.auth);
+    }
+    preserve_proxy_chain_local_secrets(&mut profile.proxy_chain, &old.proxy_chain);
+    if let (Some(jump), Some(old_jump)) = (&mut profile.jumphost, &old.jumphost) {
+        if et_jumphost_identity_matches(jump, old_jump) {
+            preserve_local_auth_secret(&mut jump.auth, &old_jump.auth);
+        }
+    }
+    // Imported profiles must not schedule commands on someone else's machine or shell.
+    profile
+        .pre_connect_command
+        .clone_from(&old.pre_connect_command);
+    profile
+        .post_connect_command
+        .clone_from(&old.post_connect_command);
 }
 
 fn build_standalone_sftp_profiles_sync_snapshot(

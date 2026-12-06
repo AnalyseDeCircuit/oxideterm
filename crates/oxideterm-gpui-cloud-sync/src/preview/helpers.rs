@@ -392,6 +392,7 @@ pub fn cloud_sync_preview_fact_rows(
         || summary.ble_profiles > 0
         || summary.telnet_profiles > 0
         || summary.mosh_profiles > 0
+        || summary.et_profiles > 0
         || summary.sensitive_credentials > 0
     {
         rows.push(vec![
@@ -414,6 +415,10 @@ pub fn cloud_sync_preview_fact_rows(
             CloudSyncPreviewFactSpec {
                 label_key: "plugin.cloud_sync.preview.mosh_profiles_label",
                 value: CloudSyncPreviewFactValue::Count(summary.mosh_profiles),
+            },
+            CloudSyncPreviewFactSpec {
+                label_key: "plugin.cloud_sync.preview.et_profiles_label",
+                value: CloudSyncPreviewFactValue::Count(summary.et_profiles),
             },
             CloudSyncPreviewFactSpec {
                 label_key: "plugin.cloud_sync.preview.sensitive_credentials_label",
@@ -518,6 +523,11 @@ pub fn cloud_sync_preview_summary(preview: &CloudSyncPendingPreview) -> CloudSyn
                     .as_ref()
                     .map(|snapshot| snapshot.records.len() + snapshot.tombstones.len())
                     .unwrap_or(0),
+                et_profiles: preview
+                    .et_profiles_snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.records.len() + snapshot.tombstones.len())
+                    .unwrap_or(0),
                 remote_desktop_profiles: preview
                     .remote_desktop_profiles_snapshot
                     .as_ref()
@@ -561,6 +571,7 @@ pub fn cloud_sync_preview_summary(preview: &CloudSyncPendingPreview) -> CloudSyn
             ble_profiles: preview.metadata.ble_profiles_count.unwrap_or(0),
             telnet_profiles: preview.metadata.telnet_profiles_count.unwrap_or(0),
             mosh_profiles: preview.metadata.mosh_profiles_count.unwrap_or(0),
+            et_profiles: preview.preview.et_profiles_count,
             remote_desktop_profiles: preview.metadata.remote_desktop_profiles_count.unwrap_or(0),
             sensitive_credentials: preview.metadata.portable_secret_count.unwrap_or(0),
             has_app_settings: preview.preview.has_app_settings,

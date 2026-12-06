@@ -2370,6 +2370,7 @@ mod tests {
                 "com.oxideterm.remote-desktop.spice",
             ),
             (None, "Mosh", "com.oxideterm.terminal.mosh"),
+            (None, "Eternal Terminal", "com.oxideterm.terminal.et"),
             (None, "Codex", "com.oxideterm.acp.codex"),
         ] {
             cx.update(|window, cx| workspace.update(cx, |workspace, cx| {
@@ -2421,6 +2422,9 @@ mod tests {
                     })),
                     None if id == "com.oxideterm.terminal.mosh" => ("terminal-transport", serde_json::json!({
                         "terminalTransport": {"protocol": "mosh", "protocolVersion": 1}
+                    })),
+                    None if id == "com.oxideterm.terminal.et" => ("helper", serde_json::json!({
+                        "helper": {"feature": "terminal-transport", "protocol": "oxideterm-et", "protocolVersion": 1}
                     })),
                     None => ("acp", serde_json::Value::Null),
                 };

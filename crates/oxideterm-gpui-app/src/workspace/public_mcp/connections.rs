@@ -6,8 +6,9 @@ use gpui::Context;
 use oxideterm_connections::ConnectionStore;
 use oxideterm_public_mcp::DomainRequest;
 use oxideterm_public_mcp_host::{
-    CONNECTION_KEY_DESKTOP_PREFIX, CONNECTION_KEY_MOSH_PREFIX, CONNECTION_KEY_SERIAL_PREFIX,
-    CONNECTION_KEY_SSH_PREFIX, CONNECTION_KEY_TELNET_PREFIX, public_store_error,
+    CONNECTION_KEY_DESKTOP_PREFIX, CONNECTION_KEY_ET_PREFIX, CONNECTION_KEY_MOSH_PREFIX,
+    CONNECTION_KEY_SERIAL_PREFIX, CONNECTION_KEY_SSH_PREFIX, CONNECTION_KEY_TELNET_PREFIX,
+    public_store_error,
 };
 
 impl WorkspaceApp {
@@ -123,6 +124,15 @@ fn remove_profile(
             store,
             terminal_history_store,
             SavedConsoleProfileKind::Mosh,
+            id,
+        )
+        .map_err(public_store_error);
+    }
+    if let Some(id) = key.strip_prefix(CONNECTION_KEY_ET_PREFIX) {
+        return delete_saved_console_profile(
+            store,
+            terminal_history_store,
+            SavedConsoleProfileKind::Et,
             id,
         )
         .map_err(public_store_error);

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use gpui::{App, Context, Window};
 use oxideterm_connections::SaveConnectionRequest;
+use oxideterm_et::EtBootstrapContext;
 use oxideterm_mosh::MoshBootstrapContext;
 use oxideterm_remote_desktop::RemoteDesktopSecret;
 use oxideterm_session_adapter::{
@@ -11,7 +12,7 @@ use oxideterm_ssh::{
     HostKeyStatus, NativeSessionTreeConnectEndpoint, NativeSessionTreeConnectPlan, NodeId,
     NodeReadiness, SshConfig,
 };
-use oxideterm_terminal::MoshTerminalConfig;
+use oxideterm_terminal::{EtTerminalConfig, MoshTerminalConfig};
 
 use super::{
     ConnectionFormState, NativeProxyConnectRun,
@@ -23,7 +24,7 @@ use oxideterm_gpui_connections::conversion::{prepare_tree_connect_config, x11_fo
 
 pub(in crate::workspace) use oxideterm_gpui_connections::{
     launch::{
-        MoshConnectionOptions, NativeSshPromptHandler, SshConnectionIntent,
+        EtConnectionOptions, MoshConnectionOptions, NativeSshPromptHandler, SshConnectionIntent,
         SshConnectionWorkerResult, SshTerminalConnectionOptions,
     },
     profiles::mosh_options_from_profile,

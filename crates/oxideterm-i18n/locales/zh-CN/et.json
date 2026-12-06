@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "新建 Eternal Terminal 连接",
+      "description": "打开支持断网、切网和休眠自动续传的持久化 TCP 终端。SSH 仅用于引导启动 etterminal。",
+      "advanced": "Eternal Terminal 设置",
+      "capability_hint": "支持自动重连续传、完整滚屏、tmux -CC 和 ET 端口转发（-t/-r）；SFTP 与 IDE 不可用。",
+      "jump_route_hint": "SSH 跳板仅用于引导阶段。若目标机器的 ET TCP 端口无法直连，请在下方配置 ET 跳板机。",
+      "et_port": "ET 端口",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "请输入有效的 ET TCP 端口（1-65535）",
+      "et_host": "ET 连接地址覆盖",
+      "et_host_placeholder": "可选，直连 TCP 主机名或 IP",
+      "server_executable": "etterminal 可执行路径",
+      "server_executable_required": "必须填写 etterminal 可执行路径",
+      "server_fifo": "服务端 FIFO 路径",
+      "server_fifo_placeholder": "可选，对应 --serverfifo 路径",
+      "ip_family": "IP 协议族",
+      "ip_auto": "自动",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "断线超时（秒）",
+      "disconnect_timeout_placeholder": "可选，例如 60",
+      "invalid_disconnect_timeout": "请输入大于 0 的断线超时秒数",
+      "tunnels": "本地转发（-t）",
+      "tunnels_placeholder": "逗号分隔，例如 8080:80, 127.0.0.1:5432:5432",
+      "reverse_tunnels": "反向转发（-r）",
+      "reverse_tunnels_placeholder": "逗号分隔，例如 9000:3000, /tmp/a.sock:/tmp/b.sock",
+      "tunnels_hint": "通过 ET 通道转发 TCP 端口或 Unix 套接字。",
+      "invalid_tunnel": "ET 隧道规则无效（请使用 local:remote、host:port:host:port 或 /unix:/unix）",
+      "jumphost_enabled": "启用 ET 跳板机",
+      "jumphost_host": "跳板机主机",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "跳板机 SSH 端口",
+      "jumphost_et_port": "跳板机 ET 端口",
+      "jumphost_username": "跳板机用户名",
+      "jumphost_server_executable": "跳板机 etterminal 路径",
+      "jumphost_server_fifo": "跳板机服务端 FIFO 路径",
+      "jumphost_required": "启用 ET 跳板机时必须填写跳板机主机和用户名",
+      "save_failed": "保存 Eternal Terminal 配置失败",
+      "missing_credentials": "缺少 Eternal Terminal 凭据"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "删除",
+      "delete_failed": "删除 Eternal Terminal 配置失败",
+      "confirm_delete": "确定删除 Eternal Terminal 配置“{{name}}”？",
+      "missing_credentials": "此 Eternal Terminal 配置未保存凭据"
+    }
+  }
+}

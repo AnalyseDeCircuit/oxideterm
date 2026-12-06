@@ -11,6 +11,8 @@ members = [
   "crates/fernomade/state",
   "crates/fernomade/wire",
   "crates/oxideterm-mosh",
+  "crates/oxideterm-et",
+  "crates/oxideterm-et-engine",
   "crates/oxideterm-atomic-file",
   "crates/oxideterm-app-lock",
   "crates/oxideterm-ble",

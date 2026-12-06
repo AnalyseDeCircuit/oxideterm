@@ -63,6 +63,7 @@ pub enum QuickCommandTargetProtocol {
     Local,
     Ssh,
     Mosh,
+    Et,
     Telnet,
     Serial,
     Ble,

@@ -156,6 +156,7 @@ impl SessionManagerState {
             Row::LocalTerminal(id) => name.map(|name| Confirm::LocalTerminalProfile { id, name }),
             Row::Telnet(id) => name.map(|name| Confirm::TelnetProfile { id, name }),
             Row::Mosh(id) => name.map(|name| Confirm::MoshProfile { id, name }),
+            Row::Et(id) => name.map(|name| Confirm::EtProfile { id, name }),
             Row::StandaloneSftp(id) => name.map(|name| Confirm::StandaloneSftpProfile { id, name }),
             Row::RemoteDesktop(id) => name.map(|name| Confirm::RemoteDesktopProfile { id, name }),
             Row::Ftp(id) => Some(Confirm::Batch {
@@ -223,6 +224,7 @@ impl SessionManagerState {
             }
             Confirm::TelnetProfile { id, .. } => SessionManagerSelectionTarget::Telnet(id),
             Confirm::MoshProfile { id, .. } => SessionManagerSelectionTarget::Mosh(id),
+            Confirm::EtProfile { id, .. } => SessionManagerSelectionTarget::Et(id),
             Confirm::StandaloneSftpProfile { id, .. } => {
                 SessionManagerSelectionTarget::StandaloneSftp(id)
             }

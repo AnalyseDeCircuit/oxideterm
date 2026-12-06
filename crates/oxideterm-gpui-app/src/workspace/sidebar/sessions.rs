@@ -65,6 +65,7 @@ impl standalone_connections::StandaloneConnectionKind {
     fn icon(self) -> LucideIcon {
         match self {
             standalone_connections::StandaloneConnectionKind::Mosh => LucideIcon::Wifi,
+            standalone_connections::StandaloneConnectionKind::Et => LucideIcon::Wifi,
             standalone_connections::StandaloneConnectionKind::Telnet => LucideIcon::Terminal,
             standalone_connections::StandaloneConnectionKind::Serial => LucideIcon::Cable,
             standalone_connections::StandaloneConnectionKind::Container => LucideIcon::Package,
@@ -1829,6 +1830,18 @@ impl WorkspaceApp {
                                 }
                             })
                             .unwrap_or(ActiveSessionReadiness::Connecting)
+                    } else if record.kind == standalone_connections::StandaloneConnectionKind::Et {
+                        use oxideterm_terminal::EtConnectionStatus;
+                        terminal.et_connection_status().map_or(
+                            ActiveSessionReadiness::Connecting,
+                            |status| match status {
+                                EtConnectionStatus::Connecting | EtConnectionStatus::Reconnecting => {
+                                    ActiveSessionReadiness::Connecting
+                                }
+                                EtConnectionStatus::Connected => ActiveSessionReadiness::Ready,
+                                EtConnectionStatus::Interrupted => ActiveSessionReadiness::Error,
+                            },
+                        )
                     } else if record.kind == standalone_connections::StandaloneConnectionKind::Ble {
                         terminal
                             .ble_connection_status()

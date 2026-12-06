@@ -118,6 +118,7 @@ pub enum ConnectionsWindowRequest {
         type_id: String,
     },
     OpenMoshPlugin,
+    OpenEtPlugin,
     OpenRemoteDesktopPlugin(oxideterm_remote_desktop::RemoteDesktopProtocol),
     ConnectNextHop {
         parent: oxideterm_ssh::NodeId,
@@ -158,6 +159,7 @@ pub(super) fn form_dispatch(dispatch: &ConnectionsDispatch) -> FormDispatch {
                 ConnectionsWindowRequest::OpenPluginForm { plugin, type_id }
             }
             FormAction::OpenMoshPlugin => ConnectionsWindowRequest::OpenMoshPlugin,
+            FormAction::OpenEtPlugin => ConnectionsWindowRequest::OpenEtPlugin,
             FormAction::OpenRemoteDesktopPlugin(a) => {
                 ConnectionsWindowRequest::OpenRemoteDesktopPlugin(a)
             }

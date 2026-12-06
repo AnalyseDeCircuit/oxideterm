@@ -3,7 +3,9 @@ use oxideterm_gpui_ui::text_input::{TextInputView, TextInputViewport, text_input
 use oxideterm_theme::ThemeTokens;
 
 mod form;
-pub(crate) use form::{field_value, protected, replace_text};
+pub(crate) use form::{
+    field_value, protected, replace_secret_range, replace_text, single_line_form_text,
+};
 
 pub(crate) fn paint_input(
     tokens: &ThemeTokens,

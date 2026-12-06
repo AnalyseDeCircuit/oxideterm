@@ -1813,7 +1813,7 @@ fn tool_definitions() -> Vec<ToolDefinition> {
         ),
         define_tool::<OpenTerminalArgs>(
             "terminals_open",
-            "Open a real visible SSH, local, Mosh, Telnet, or serial terminal session.",
+            "Open a visible SSH, local, Mosh, Eternal Terminal (ET), Telnet, or serial terminal session.",
             ToolGroup::TerminalSession,
             false,
             true,
@@ -3237,7 +3237,7 @@ mod tests {
             "category": "custom",
             "expected_revision": 7,
             "host_patterns": ["*.prod", "bastion.*"],
-            "protocols": ["ssh", "mosh"],
+            "protocols": ["ssh", "mosh", "et"],
             "confirmation": "always",
             "parameters": [{
                 "name": "service",
@@ -3263,6 +3263,7 @@ mod tests {
             Some([
                 crate::PublicQuickCommandTargetProtocol::Ssh,
                 crate::PublicQuickCommandTargetProtocol::Mosh,
+                crate::PublicQuickCommandTargetProtocol::Et,
             ])
         ));
         let parameters = parsed.parameters.as_deref().unwrap();

@@ -19,7 +19,7 @@ use crate::{
 pub fn preflight(
     mut config: SshConfig,
     title: String,
-    intent: SshConnectionIntent,
+    mut intent: SshConnectionIntent,
     tx: ActiveDeliverySender<SshConnectionWorkerResult>,
     managed_key_resolver: ManagedKeyResolver,
     i18n: oxideterm_i18n::I18n,
@@ -40,7 +40,9 @@ pub fn preflight(
     let prompt_handler = Arc::new(NativeSshPromptHandler::new(tx.clone()));
     std::thread::spawn(move || {
         let mut worker_config = worker_config;
-        if let Some(command) = worker_config.pre_connect_command.as_deref() {
+        if let Some(command) = worker_config.pre_connect_command.as_deref().filter(|_| {
+            !matches!(&intent, SshConnectionIntent::Et(_)) || !worker_config.pre_connect_completed
+        }) {
             let wake = tx.wake();
             if let Err(failure) =
                 run_pre_connect_command_cancellable(command, PRE_CONNECT_COMMAND_TIMEOUT, || {
@@ -68,8 +70,8 @@ pub fn preflight(
             // the node transport starts without repeating it.
             worker_config.pre_connect_completed = true;
         }
-        let (checked_host, checked_port, checked_hop, status) = match tokio::runtime::Runtime::new()
-        {
+        let runtime = tokio::runtime::Runtime::new();
+        let (mut checked_host, mut checked_port, checked_hop, mut status) = match &runtime {
             Ok(runtime) if routed_preflight => {
                 // Keep the original launch available for the endpoint-specific approval prompt.
                 let mut route_config = worker_config.clone();
@@ -80,6 +82,14 @@ pub fn preflight(
                         .with_managed_key_resolver(managed_key_resolver)
                         .preflight_route_host_key_step(),
                 )
+            }
+            // A direct ET endpoint accepted in the form is fingerprint-pinned for bootstrap.
+            // Continue to its independent jumphost without re-prompting for the target.
+            Ok(_)
+                if matches!(&intent, SshConnectionIntent::Et(_))
+                    && worker_config.expected_host_key_fingerprint.is_some() =>
+            {
+                (host.clone(), port, None, HostKeyStatus::Verified)
             }
             Ok(runtime) => (
                 host.clone(),
@@ -104,6 +114,29 @@ pub fn preflight(
                 },
             ),
         };
+        if matches!(status, HostKeyStatus::Verified)
+            && let Ok(runtime) = &runtime
+            && let SshConnectionIntent::Et(options) = &mut intent
+            && let Some(jump) = &mut options.jumphost
+            && jump.ssh.expected_host_key_fingerprint.is_none()
+        {
+            // This check owns no connection lease; ET bootstrap owns both authenticated endpoints.
+            checked_host = jump.ssh.host.clone();
+            checked_port = jump.ssh.port;
+            jump.checking_host_key = true;
+            status = runtime.block_on(check_host_key_with_route(
+                &checked_host,
+                checked_port,
+                jump.ssh.timeout_secs,
+                None,
+                None,
+                jump.ssh.legacy_ssh_compatibility,
+                &jump.ssh.ssh_algorithms,
+            ));
+            if matches!(status, HostKeyStatus::Verified) {
+                jump.checking_host_key = false;
+            }
+        }
         let _ = tx.send(SshConnectionWorkerResult::Preflight {
             config: worker_config,
             upstream_proxy,

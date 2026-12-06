@@ -10,9 +10,9 @@ use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use oxideterm_connections::{
     BleProfilesSyncSnapshot, ConnectionStore, ContainerProfilesSyncSnapshot,
-    MoshProfilesSyncSnapshot, RemoteDesktopProfilesSyncSnapshot, SavedConnectionsConflictStrategy,
-    SavedConnectionsSyncSnapshot, SerialProfilesSyncSnapshot, StandaloneSftpProfilesSyncSnapshot,
-    TelnetProfilesSyncSnapshot,
+    EtProfilesSyncSnapshot, MoshProfilesSyncSnapshot, RemoteDesktopProfilesSyncSnapshot,
+    SavedConnectionsConflictStrategy, SavedConnectionsSyncSnapshot, SerialProfilesSyncSnapshot,
+    StandaloneSftpProfilesSyncSnapshot, TelnetProfilesSyncSnapshot,
     oxide_file::{
         AppSettingsSectionPreview, EncryptedPortableSecret, ImportConflictStrategy, ImportPreview,
         ImportResultEnvelope, OxideBatchDecryptionContext, OxideBatchEncryptionContext,
@@ -38,7 +38,7 @@ use crate::{
     StructuredSectionRevisions,
     backend::{CloudSyncBackend, RemoteMetadata, RemoteUploadObject},
     ble_profiles_object_path, connections_object_path, container_profiles_object_path,
-    forwards_object_path, mosh_profiles_object_path,
+    et_profiles_object_path, forwards_object_path, mosh_profiles_object_path,
     progress::{
         CloudSyncProgressSink, CloudSyncProgressStage, report_fractional_progress, report_progress,
     },
@@ -151,6 +151,7 @@ pub struct StructuredUploadItemFilter {
     pub ble_profile_ids: Option<BTreeSet<String>>,
     pub telnet_profile_ids: Option<BTreeSet<String>>,
     pub mosh_profile_ids: Option<BTreeSet<String>>,
+    pub et_profile_ids: Option<BTreeSet<String>>,
     pub remote_desktop_profile_ids: Option<BTreeSet<String>>,
 }
 
@@ -221,6 +222,7 @@ pub struct StructuredPreview {
     pub ble_profiles_snapshot: Option<BleProfilesSyncSnapshot>,
     pub telnet_profiles_snapshot: Option<TelnetProfilesSyncSnapshot>,
     pub mosh_profiles_snapshot: Option<MoshProfilesSyncSnapshot>,
+    pub et_profiles_snapshot: Option<EtProfilesSyncSnapshot>,
     pub standalone_sftp_profiles_snapshot: Option<StandaloneSftpProfilesSyncSnapshot>,
     pub remote_desktop_profiles_snapshot: Option<RemoteDesktopProfilesSyncSnapshot>,
     pub base_connections_snapshot: Option<SavedConnectionsSyncSnapshot>,
@@ -231,6 +233,7 @@ pub struct StructuredPreview {
     pub base_ble_profiles_snapshot: Option<BleProfilesSyncSnapshot>,
     pub base_telnet_profiles_snapshot: Option<TelnetProfilesSyncSnapshot>,
     pub base_mosh_profiles_snapshot: Option<MoshProfilesSyncSnapshot>,
+    pub base_et_profiles_snapshot: Option<EtProfilesSyncSnapshot>,
     pub base_standalone_sftp_profiles_snapshot: Option<StandaloneSftpProfilesSyncSnapshot>,
     pub base_remote_desktop_profiles_snapshot: Option<RemoteDesktopProfilesSyncSnapshot>,
     pub sensitive_credentials_entry: Option<Vec<u8>>,
@@ -278,6 +281,7 @@ impl StructuredPreview {
             ble_profiles: self.ble_profiles_snapshot.is_some(),
             telnet_profiles: self.telnet_profiles_snapshot.is_some(),
             mosh_profiles: self.mosh_profiles_snapshot.is_some(),
+            et_profiles: self.et_profiles_snapshot.is_some(),
             remote_desktop_profiles: self.remote_desktop_profiles_snapshot.is_some(),
             sensitive_credentials: self.sensitive_credentials_entry.is_some(),
             app_settings_sections: self.app_settings_entries.keys().cloned().collect(),

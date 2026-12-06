@@ -111,7 +111,7 @@ fn export_connections_to_oxide_inner(
     store: &ConnectionStore,
     connection_ids: &[String],
     password: Option<&str>,
-    options: OxideExportOptions,
+    mut options: OxideExportOptions,
     encryption_context: Option<&OxideBatchEncryptionContext>,
     mut on_progress: Option<&mut dyn FnMut(&str, usize, usize)>,
 ) -> Result<Vec<u8>, OxideFileError> {
@@ -172,6 +172,11 @@ fn export_connections_to_oxide_inner(
 
     let mut encrypted_connections = Vec::new();
     let mut plugin_profiles = Vec::new();
+    let (mut et_profiles, et_tombstones) = options
+        .et_profiles_snapshot
+        .take()
+        .map(|snapshot| (snapshot.records, snapshot.tombstones))
+        .unwrap_or_default();
     let mut managed_key_ids = HashSet::new();
     for id in connection_ids {
         if let Some(profile) = store
@@ -181,6 +186,12 @@ fn export_connections_to_oxide_inner(
         {
             profile.validate()?;
             plugin_profiles.push(profile.portable());
+            continue;
+        }
+        if let Some(profile) = store.get_et_profile(id) {
+            if !et_profiles.iter().any(|record| record.id == profile.id) {
+                et_profiles.push(profile.clone());
+            }
             continue;
         }
         let conn = store
@@ -206,9 +217,19 @@ fn export_connections_to_oxide_inner(
         report_progress("collecting_connections");
     }
     report_progress("collecting_portable_secrets");
+    for profile in &mut et_profiles {
+        profile.validate()?;
+        crate::store::make_et_profile_portable(profile);
+    }
+    let et_profiles_count = (!et_profiles.is_empty()).then_some(et_profiles.len());
+    let et_ids = et_profiles
+        .iter()
+        .map(|profile| profile.id.clone())
+        .collect::<std::collections::BTreeSet<_>>();
 
     let mut credential_selection = crate::CredentialSyncSelection {
         connection_ids: connection_ids.iter().cloned().collect(),
+        et_ids: et_ids.clone(),
         ..Default::default()
     };
     // Only TOTP seeds referenced by the privilege copies that actually appear
@@ -235,6 +256,7 @@ fn export_connections_to_oxide_inner(
     if options.include_passwords {
         let selected_plugins = crate::CredentialSyncSelection {
             plugin_connection_ids: plugin_profiles.iter().map(|p| p.id.clone()).collect(),
+            et_ids,
             ..Default::default()
         };
         for secret in store.export_profile_credentials(&selected_plugins, None)? {
@@ -285,6 +307,8 @@ fn export_connections_to_oxide_inner(
         || options.container_profiles_json.is_some()
         || options.telnet_profiles_json.is_some()
         || options.mosh_profiles_json.is_some()
+        || !et_profiles.is_empty()
+        || !et_tombstones.is_empty()
         || standalone_sftp_profiles_json.is_some()
         || options.remote_desktop_profiles_json.is_some()
         || options.ble_profiles_json.is_some()
@@ -301,6 +325,8 @@ fn export_connections_to_oxide_inner(
         container_profiles_json: options.container_profiles_json,
         telnet_profiles_json: options.telnet_profiles_json,
         mosh_profiles_json: options.mosh_profiles_json,
+        et_profiles,
+        et_tombstones,
         standalone_sftp_profiles_json,
         remote_desktop_profiles_json: options.remote_desktop_profiles_json,
         ble_profiles_json: options.ble_profiles_json,
@@ -335,6 +361,7 @@ fn export_connections_to_oxide_inner(
         container_profiles_count,
         telnet_profiles_count,
         mosh_profiles_count,
+        et_profiles_count,
         standalone_sftp_profiles_count,
         remote_desktop_profiles_count,
         ble_profiles_count,

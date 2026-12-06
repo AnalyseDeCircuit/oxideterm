@@ -7,6 +7,7 @@ pub struct ResolvedConnectionConfiguration {
     pub ble: Vec<BleProfile>,
     pub telnet: Vec<TelnetProfile>,
     pub mosh: Vec<MoshProfile>,
+    pub et_profiles: Vec<SavedEtProfile>,
     pub sftp: Vec<StandaloneSftpProfile>,
     pub ftp: Vec<FtpProfile>,
     pub remote_desktop: Vec<RemoteDesktopProfile>,
@@ -267,6 +268,35 @@ impl ConnectionStore {
             }
         }
         next.mosh_profiles = incoming.mosh;
+        for profile in &mut incoming.et_profiles {
+            profile.validate()?;
+            make_et_profile_portable(profile);
+            if let Some(old) = self
+                .data
+                .et_profiles
+                .iter()
+                .find(|old| old.id == profile.id)
+            {
+                preserve_et_profile_local_details(profile, old);
+            }
+        }
+        let et_ids = incoming
+            .et_profiles
+            .iter()
+            .map(|p| p.id.clone())
+            .collect::<HashSet<_>>();
+        next.et_tombstones
+            .retain(|entry| !et_ids.contains(&entry.id));
+        for profile in &self.data.et_profiles {
+            if !et_ids.contains(&profile.id) {
+                next.et_tombstones.retain(|entry| entry.id != profile.id);
+                next.et_tombstones.push(DeletedConnectionTombstone {
+                    id: profile.id.clone(),
+                    deleted_at: now,
+                });
+            }
+        }
+        next.et_profiles = incoming.et_profiles;
         for profile in &mut incoming.sftp {
             make_standalone_sftp_profile_portable(profile);
             profile.validate()?;

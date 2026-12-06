@@ -147,6 +147,37 @@ impl ConnectionStore {
                 ));
             }
         }
+        for profile in &self.data.et_profiles {
+            let owner = CredentialOwner::Et(profile.id.clone());
+            bindings.extend(auth_binding(
+                owner.clone(),
+                CredentialSlot::Primary,
+                &profile.host,
+                profile.ssh_port,
+                &profile.username,
+                &profile.auth,
+            ));
+            for (index, hop) in profile.proxy_chain.iter().enumerate() {
+                bindings.extend(auth_binding(
+                    owner.clone(),
+                    CredentialSlot::Hop(index),
+                    &hop.host,
+                    hop.port,
+                    &hop.username,
+                    &hop.auth,
+                ));
+            }
+            if let Some(jump) = &profile.jumphost {
+                bindings.extend(auth_binding(
+                    owner,
+                    CredentialSlot::Jumphost,
+                    &jump.host,
+                    jump.ssh_port,
+                    &jump.username,
+                    &jump.auth,
+                ));
+            }
+        }
         for profile in &self.data.standalone_sftp_profiles {
             let owner = CredentialOwner::StandaloneSftp(profile.id.clone());
             bindings.extend(auth_binding(

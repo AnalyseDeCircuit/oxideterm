@@ -251,6 +251,12 @@ impl WorkspaceApp {
                         .connection_store
                         .get_mosh_profile(profile_id)
                         .map(|_| SessionManagerOpenTarget::Mosh(profile_id.clone())),
+                    standalone_connections::StandaloneConnectionLaunch::SavedEt {
+                        profile_id,
+                    } => self
+                        .connection_store
+                        .get_et_profile(profile_id)
+                        .map(|_| SessionManagerOpenTarget::Et(profile_id.clone())),
                     standalone_connections::StandaloneConnectionLaunch::SavedSerial {
                         profile_id,
                         ..
@@ -292,6 +298,7 @@ impl WorkspaceApp {
             TabKind::SshTerminal
             | TabKind::LocalTerminal
             | TabKind::MoshTerminal
+            | TabKind::EtTerminal
             | TabKind::Workspace => {
                 let pane_id = tab.active_pane_id?;
                 let session_id = tab.root_pane.as_ref()?.session_id_for_pane(pane_id)?;

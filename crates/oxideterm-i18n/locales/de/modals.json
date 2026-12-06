@@ -180,7 +180,13 @@
       "imported_mosh_profiles": "{{count}} Mosh-Profil(e) importiert.",
       "skipped_serial_profiles": "Serielle Profile übersprungen",
       "skipped_telnet_profiles": "Telnet-Profile übersprungen",
-      "skipped_mosh_profiles": "Mosh-Profile übersprungen"
+      "skipped_mosh_profiles": "Mosh-Profile übersprungen",
+      "contains_et_profiles": "Eternal-Terminal-Profile:",
+      "et_profiles_count": "{{count}} Profil(e)",
+      "section_et_profiles": "Eternal-Terminal-Profile ({{count}})",
+      "toggle_et_profiles": "Eternal-Terminal-Verbindungsprofile importieren",
+      "imported_et_profiles": "{{count}} Eternal-Terminal-Profil(e) importiert.",
+      "skipped_et_profiles": "Eternal-Terminal-Profile übersprungen"
     },
     "reconnect": {
       "title": "Sitzung erneut verbinden",
@@ -938,6 +944,9 @@
     "content_summary_serial_profiles": "Serielle Profile: {{count}} Profil(e)",
     "content_summary_telnet_profiles": "Telnet-Profile: {{count}} Profil(e)",
     "content_summary_mosh_profiles": "Mosh-Profile: {{count}} Profil(e)",
+    "include_et_profiles": "Eternal-Terminal-Profile einschließen",
+    "include_et_profiles_description": "Gespeicherte Eternal-Terminal-Profile ohne gerätelokale Anmeldedaten exportieren ({{count}} Profil(e)).",
+    "content_summary_et_profiles": "Eternal-Terminal-Profile: {{count}} Profil(e)",
     "include_ble_profiles": "BLE-Profile einschließen",
     "include_ble_profiles_description": "Gespeicherte BLE-Geräteprofile exportieren ({{count}} Profil(e)).",
     "content_summary_ble_profiles": "BLE-Profile: {{count}} Profil(e)",

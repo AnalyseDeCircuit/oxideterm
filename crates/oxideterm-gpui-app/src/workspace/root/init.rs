@@ -1075,6 +1075,7 @@ impl WorkspaceApp {
                 _background_subscription: ai_background_tasks_subscription,
             },
             mosh_plugin_sessions: Arc::new(oxideterm_mosh::MoshPluginSessions::default()),
+            et_plugin_sessions: Arc::new(oxideterm_et::EtPluginSessions::default()),
             plugin_overlay_members: HashMap::new(),
             plugin_overlay_generation: 0,
             plugin_toolbar_states: HashMap::new(),
@@ -1301,6 +1302,7 @@ impl WorkspaceApp {
             workspace.refresh_cli_companion_status(cx);
         }
         workspace.bootstrap_cloud_sync_controller(cx);
+        workspace.sync_et_plugin_availability(cx);
         workspace.start_public_mcp_delivery(cx);
         workspace.sync_ssh_config_sync_service();
         workspace.reconcile_discovery_sources(cx);
@@ -1344,6 +1346,7 @@ impl WorkspaceApp {
         }));
         cx.on_release(|workspace, cx| {
             workspace.mosh_plugin_sessions.set_available(false);
+            workspace.et_plugin_sessions.set_available(false);
             workspace.flush_main_window_state(cx);
             workspace.shutdown_terminal_trigger_runtime();
             // Shutdown ordering is security-sensitive: late broker callbacks
@@ -1420,6 +1423,7 @@ impl WorkspaceApp {
                         | TerminalSessionKind::Serial
                         | TerminalSessionKind::Ble
                         | TerminalSessionKind::Mosh
+                        | TerminalSessionKind::Et
                 )
             })
             .map(|pane| pane.command_history())

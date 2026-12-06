@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "Kết nối Eternal Terminal mới",
+      "description": "Mở terminal TCP bền vững tự động kết nối lại khi đổi IP hoặc ngủ máy. SSH chỉ dùng để khởi chạy etterminal.",
+      "advanced": "Cài đặt Eternal Terminal",
+      "capability_hint": "Hỗ trợ tự động kết nối lại, cuộn ngược đầy đủ, tmux -CC và chuyển tiếp cổng ET (-t/-r). SFTP và IDE không khả dụng.",
+      "jump_route_hint": "Máy chủ nhảy SSH chỉ dùng trong bước khởi tạo. Hãy cấu hình ET Jumphost bên dưới nếu không thể kết nối trực tiếp tới cổng TCP ET đích.",
+      "et_port": "Cổng ET",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "Nhập cổng TCP ET hợp lệ (1-65535)",
+      "et_host": "Ghi đè máy chủ ET",
+      "et_host_placeholder": "Tên máy chủ hoặc IP TCP trực tiếp (tùy chọn)",
+      "server_executable": "Tệp thực thi etterminal",
+      "server_executable_required": "Cần nhập tệp thực thi etterminal",
+      "server_fifo": "Đường dẫn FIFO máy chủ",
+      "server_fifo_placeholder": "Đường dẫn --serverfifo (tùy chọn)",
+      "ip_family": "Họ địa chỉ IP",
+      "ip_auto": "Tự động",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "Thời gian chờ ngắt kết nối (giây)",
+      "disconnect_timeout_placeholder": "Tùy chọn, ví dụ 60",
+      "invalid_disconnect_timeout": "Nhập thời gian chờ ngắt kết nối dương tính theo giây",
+      "tunnels": "Đường hầm cục bộ (-t)",
+      "tunnels_placeholder": "Ngăn cách bằng dấu phẩy, ví dụ 8080:80, 127.0.0.1:5432:5432",
+      "reverse_tunnels": "Đường hầm đảo ngược (-r)",
+      "reverse_tunnels_placeholder": "Ngăn cách bằng dấu phẩy, ví dụ 9000:3000, /tmp/a.sock:/tmp/b.sock",
+      "tunnels_hint": "Chuyển tiếp cổng TCP hoặc Unix socket qua kết nối ET.",
+      "invalid_tunnel": "Quy tắc đường hầm ET không hợp lệ (dùng local:remote, host:port:host:port hoặc /unix:/unix)",
+      "jumphost_enabled": "Dùng ET jumphost",
+      "jumphost_host": "Jumphost",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "Cổng SSH jumphost",
+      "jumphost_et_port": "Cổng ET jumphost",
+      "jumphost_username": "Tên người dùng jumphost",
+      "jumphost_server_executable": "Tệp thực thi etterminal jumphost",
+      "jumphost_server_fifo": "Đường dẫn FIFO jumphost",
+      "jumphost_required": "Cần nhập máy chủ và tên người dùng khi bật ET jumphost",
+      "save_failed": "Không thể lưu hồ sơ Eternal Terminal",
+      "missing_credentials": "Thiếu thông tin xác thực Eternal Terminal"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "Xóa",
+      "delete_failed": "Không thể xóa hồ sơ Eternal Terminal",
+      "confirm_delete": "Xóa hồ sơ Eternal Terminal \"{{name}}\"?",
+      "missing_credentials": "Hồ sơ Eternal Terminal này chưa lưu thông tin xác thực"
+    }
+  }
+}

@@ -449,6 +449,7 @@ impl CloudSyncPageRenderer {
                 | CredentialOwner::Connection(id)
                 | CredentialOwner::StandaloneSftp(id)
                 | CredentialOwner::Mosh(id)
+                | CredentialOwner::Et(id)
                 | CredentialOwner::RemoteDesktop(id)
                 | CredentialOwner::Telnet(id)
                 | CredentialOwner::Ftp(id) => id.clone(),
@@ -479,6 +480,11 @@ impl CloudSyncPageRenderer {
                         .map(|p| p.name.clone()),
                     CredentialOwner::Mosh(id) => preview
                         .mosh_profiles_snapshot
+                        .as_ref()
+                        .and_then(|s| s.records.iter().find(|p| &p.id == id))
+                        .map(|p| p.name.clone()),
+                    CredentialOwner::Et(id) => preview
+                        .et_profiles_snapshot
                         .as_ref()
                         .and_then(|s| s.records.iter().find(|p| &p.id == id))
                         .map(|p| p.name.clone()),
@@ -590,6 +596,10 @@ impl CloudSyncPageRenderer {
                 CloudSyncUploadSelectionAction::ToggleMoshProfiles,
             ),
             (
+                "plugin.cloud_sync.settings.sync_et_profiles",
+                CloudSyncUploadSelectionAction::ToggleEtProfiles,
+            ),
+            (
                 "plugin.cloud_sync.settings.sync_remote_desktop_profiles",
                 CloudSyncUploadSelectionAction::ToggleRemoteDesktopProfiles,
             ),
@@ -651,6 +661,9 @@ impl CloudSyncPageRenderer {
             CloudSyncUploadSelectionAction::ToggleMoshProfiles => {
                 selection.sync_mosh_profiles || !selection.mosh_profile_item_ids.is_empty()
             }
+            CloudSyncUploadSelectionAction::ToggleEtProfiles => {
+                selection.sync_et_profiles || !selection.et_profile_item_ids.is_empty()
+            }
             CloudSyncUploadSelectionAction::ToggleRemoteDesktopProfiles => {
                 selection.sync_remote_desktop_profiles
                     || !selection.remote_desktop_profile_item_ids.is_empty()
@@ -689,6 +702,7 @@ impl CloudSyncPageRenderer {
             CloudSyncUploadSelectionAction::ToggleMoshProfiles => {
                 selection.mosh_profile_item_ids.len()
             }
+            CloudSyncUploadSelectionAction::ToggleEtProfiles => selection.et_profile_item_ids.len(),
             CloudSyncUploadSelectionAction::ToggleRemoteDesktopProfiles => {
                 selection.remote_desktop_profile_item_ids.len()
             }

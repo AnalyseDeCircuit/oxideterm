@@ -225,6 +225,9 @@ impl ConfigurationView {
         for record in connections.export_mosh_profiles_snapshot()?.records {
             view.insert(ResourceKind::Mosh, &record.id, &record)?;
         }
+        for record in connections.export_et_profiles_snapshot()?.records {
+            view.insert(ResourceKind::Et, &record.id, &record)?;
+        }
         let sftp = connections.export_standalone_sftp_profiles_snapshot()?;
         for record in sftp.records {
             view.insert(ResourceKind::StandaloneSftp, &record.id, &record)?;
@@ -354,6 +357,7 @@ impl ConfigurationView {
                     ResourceKind::Mosh => {
                         scope.sync_mosh_profiles && within(&filter.mosh_profile_ids)
                     }
+                    ResourceKind::Et => scope.sync_et_profiles && within(&filter.et_profile_ids),
                     ResourceKind::RemoteDesktop => {
                         scope.sync_remote_desktop_profiles
                             && within(&filter.remote_desktop_profile_ids)
@@ -412,6 +416,7 @@ impl ConfigurationView {
                 match field.resource.kind {
                     ResourceKind::Connection
                     | ResourceKind::Mosh
+                    | ResourceKind::Et
                     | ResourceKind::StandaloneSftp
                     | ResourceKind::PrivilegeCredential => {
                         collect_totp_references(&value.0, &mut dependencies);
@@ -511,6 +516,7 @@ impl ConfigurationView {
             ble: self.records(ResourceKind::Ble, values)?,
             telnet: self.records(ResourceKind::Telnet, values)?,
             mosh: self.records(ResourceKind::Mosh, values)?,
+            et_profiles: self.records(ResourceKind::Et, values)?,
             sftp: self.records(ResourceKind::StandaloneSftp, values)?,
             ftp: self.records(ResourceKind::Ftp, values)?,
             remote_desktop: self.records(ResourceKind::RemoteDesktop, values)?,
@@ -763,6 +769,7 @@ fn credential_selected(id: &str, scope: &SyncScope, filter: &StructuredUploadIte
         CredentialOwner::Mosh(id) => {
             scope.sync_mosh_profiles && within(&id, &filter.mosh_profile_ids)
         }
+        CredentialOwner::Et(id) => scope.sync_et_profiles && within(&id, &filter.et_profile_ids),
         CredentialOwner::Telnet(id) => {
             scope.sync_telnet_profiles && within(&id, &filter.telnet_profile_ids)
         }

@@ -67,6 +67,12 @@ pub fn history_summary_from_manifest(manifest: &StructuredManifest) -> CloudSync
             .as_ref()
             .and_then(|entry| entry.record_count)
             .unwrap_or(0),
+        et_profiles: manifest
+            .sections
+            .et_profiles
+            .as_ref()
+            .and_then(|entry| entry.record_count)
+            .unwrap_or(0),
         remote_desktop_profiles: manifest
             .sections
             .remote_desktop_profiles
@@ -164,6 +170,7 @@ pub fn finish_causal_sync_state(
             ble_profiles: scope.sync_ble_profiles,
             telnet_profiles: scope.sync_telnet_profiles,
             mosh_profiles: scope.sync_mosh_profiles,
+            et_profiles: scope.sync_et_profiles,
             remote_desktop_profiles: scope.sync_remote_desktop_profiles,
             sensitive_credentials: scope.sync_sensitive_credentials,
             app_settings_sections: if scope.sync_app_settings {
@@ -216,6 +223,11 @@ pub fn finish_causal_sync_state(
             },
             mosh_profiles: if scope.sync_mosh_profiles {
                 local.mosh_profiles_record_count
+            } else {
+                0
+            },
+            et_profiles: if scope.sync_et_profiles {
+                local.et_profiles_record_count
             } else {
                 0
             },
@@ -292,6 +304,7 @@ pub fn structured_apply_covers_full_remote(
         && (manifest.sections.ble_profiles.is_none() || selection.ble_profiles)
         && (manifest.sections.telnet_profiles.is_none() || selection.telnet_profiles)
         && (manifest.sections.mosh_profiles.is_none() || selection.mosh_profiles)
+        && (manifest.sections.et_profiles.is_none() || selection.et_profiles)
         && (manifest.sections.remote_desktop_profiles.is_none()
             || selection.remote_desktop_profiles)
         && (manifest.sections.sensitive_credentials.is_none() || selection.sensitive_credentials)
@@ -337,6 +350,9 @@ pub fn merge_structured_remote_baseline(
     }
     if selection.mosh_profiles {
         merged.mosh_profiles = next.mosh_profiles.clone();
+    }
+    if selection.et_profiles {
+        merged.et_profiles = next.et_profiles.clone();
     }
     if selection.remote_desktop_profiles {
         merged.remote_desktop_profiles = next.remote_desktop_profiles.clone();
@@ -542,6 +558,7 @@ mod tests {
             ble_profiles: None,
             telnet_profiles: None,
             mosh_profiles: None,
+            et_profiles: None,
             remote_desktop_profiles: None,
             sensitive_credentials: None,
             app_settings: BTreeMap::from([(
@@ -637,6 +654,7 @@ mod tests {
             ble_profiles: None,
             telnet_profiles: None,
             mosh_profiles: None,
+            et_profiles: None,
             remote_desktop_profiles: None,
             sensitive_credentials: None,
             app_settings: BTreeMap::from([(
@@ -665,6 +683,7 @@ mod tests {
                 ble_profiles_applied: 0,
                 telnet_profiles_applied: 0,
                 mosh_profiles_applied: 0,
+                et_profiles_applied: 0,
                 remote_desktop_profiles_applied: 0,
                 app_settings_applied: 0,
                 plugin_settings_applied: 0,
@@ -682,6 +701,7 @@ mod tests {
                 ble_profiles: false,
                 telnet_profiles: false,
                 mosh_profiles: false,
+                et_profiles: false,
                 remote_desktop_profiles: false,
                 sensitive_credentials: false,
                 app_settings_sections: Vec::new(),

@@ -1676,6 +1676,14 @@ impl WorkspaceApp {
         self.open_required_plugin("com.oxideterm.terminal.mosh", window, cx);
     }
 
+    pub(in crate::workspace) fn open_et_plugin(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_required_plugin("com.oxideterm.terminal.et", window, cx);
+    }
+
     pub(in crate::workspace) fn open_acp_plugin_manager(
         &mut self,
         add_custom: bool,
@@ -3229,6 +3237,9 @@ impl WorkspaceApp {
         if overwrite && plugin_id == "com.oxideterm.terminal.mosh" {
             retired_desktops.push(self.mosh_plugin_sessions.stop());
         }
+        if overwrite && plugin_id == "com.oxideterm.terminal.et" {
+            retired_desktops.push(self.et_plugin_sessions.stop());
+        }
         if overwrite {
             if let Some(worker) = self.plugin_entity.update(cx, |plugins, _| {
                 plugins.retire_security_key(Some(&plugin_id))
@@ -3332,6 +3343,13 @@ impl WorkspaceApp {
                 .is_none_or(|id| id == "com.oxideterm.terminal.mosh")
         {
             retired_desktops.push(self.mosh_plugin_sessions.stop());
+        }
+        if overwrite
+            && expected_id
+                .as_deref()
+                .is_none_or(|id| id == "com.oxideterm.terminal.et")
+        {
+            retired_desktops.push(self.et_plugin_sessions.stop());
         }
         let settings_path = self.settings_store.path().to_path_buf();
         let message = self.i18n.t("plugin.installing");
@@ -3456,6 +3474,9 @@ impl WorkspaceApp {
                 }
                 if bootstrap_runtime {
                     self.bootstrap_native_plugin_runtime(cx);
+                } else if was_installing {
+                    // A failed package upgrade can leave the previous helper installed.
+                    self.sync_et_plugin_availability(cx);
                 }
                 self.process_native_plugin_install_queue(cx);
                 cx.notify();
@@ -3803,6 +3824,9 @@ impl WorkspaceApp {
                                                     );
                                                 });
                                             } else {
+                                                if !next_enabled && plugin_id == "com.oxideterm.terminal.et" {
+                                                    this.et_plugin_sessions.stop();
+                                                }
                                                 this.bootstrap_native_plugin_runtime(cx);
                                                 let success_key = if next_enabled {
                                                     "plugin.enable_success"
@@ -3862,6 +3886,9 @@ impl WorkspaceApp {
                                             });
                                         if uninstall_plugin_id == "com.oxideterm.terminal.mosh" {
                                             workers.push(this.mosh_plugin_sessions.stop());
+                                        }
+                                        if uninstall_plugin_id == "com.oxideterm.terminal.et" {
+                                            workers.push(this.et_plugin_sessions.stop());
                                         }
                                         if let Some(worker) =
                                             this.plugin_entity.update(cx, |plugins, _| {

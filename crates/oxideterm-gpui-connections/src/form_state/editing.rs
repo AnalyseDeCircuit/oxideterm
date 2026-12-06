@@ -303,6 +303,22 @@ pub fn current_connection_field_mut(form: &mut NewConnectionForm) -> &mut String
         NewConnectionField::MoshUdpHost => &mut form.mosh_udp_host,
         NewConnectionField::MoshUdpPort => &mut form.mosh_udp_port,
         NewConnectionField::MoshLocale => &mut form.mosh_locale,
+        NewConnectionField::EtPort => &mut form.et_port,
+        NewConnectionField::EtHostOverride => &mut form.et_host_override,
+        NewConnectionField::EtServerExecutable => &mut form.et_server_executable,
+        NewConnectionField::EtServerFifo => &mut form.et_server_fifo,
+        NewConnectionField::EtDisconnectTimeout => &mut form.et_disconnect_timeout_secs,
+        NewConnectionField::EtTunnels => &mut form.et_tunnels,
+        NewConnectionField::EtReverseTunnels => &mut form.et_reverse_tunnels,
+        NewConnectionField::EtJumphostHost => &mut form.et_jumphost_host,
+        NewConnectionField::EtJumphostSshPort => &mut form.et_jumphost_ssh_port,
+        NewConnectionField::EtJumphostEtPort => &mut form.et_jumphost_et_port,
+        NewConnectionField::EtJumphostUsername => &mut form.et_jumphost_username,
+        NewConnectionField::EtJumphostPassword => &mut form.et_jumphost_password,
+        NewConnectionField::EtJumphostKeyPath => &mut form.et_jumphost_key_path,
+        NewConnectionField::EtJumphostKeyPassphrase => &mut form.et_jumphost_key_passphrase,
+        NewConnectionField::EtJumphostServerExecutable => &mut form.et_jumphost_server_executable,
+        NewConnectionField::EtJumphostServerFifo => &mut form.et_jumphost_server_fifo,
     }
 }
 
@@ -490,6 +506,22 @@ pub fn current_connection_field(form: &NewConnectionForm) -> &str {
         NewConnectionField::MoshUdpHost => &form.mosh_udp_host,
         NewConnectionField::MoshUdpPort => &form.mosh_udp_port,
         NewConnectionField::MoshLocale => &form.mosh_locale,
+        NewConnectionField::EtPort => &form.et_port,
+        NewConnectionField::EtHostOverride => &form.et_host_override,
+        NewConnectionField::EtServerExecutable => &form.et_server_executable,
+        NewConnectionField::EtServerFifo => &form.et_server_fifo,
+        NewConnectionField::EtDisconnectTimeout => &form.et_disconnect_timeout_secs,
+        NewConnectionField::EtTunnels => &form.et_tunnels,
+        NewConnectionField::EtReverseTunnels => &form.et_reverse_tunnels,
+        NewConnectionField::EtJumphostHost => &form.et_jumphost_host,
+        NewConnectionField::EtJumphostSshPort => &form.et_jumphost_ssh_port,
+        NewConnectionField::EtJumphostEtPort => &form.et_jumphost_et_port,
+        NewConnectionField::EtJumphostUsername => &form.et_jumphost_username,
+        NewConnectionField::EtJumphostPassword => &form.et_jumphost_password,
+        NewConnectionField::EtJumphostKeyPath => &form.et_jumphost_key_path,
+        NewConnectionField::EtJumphostKeyPassphrase => &form.et_jumphost_key_passphrase,
+        NewConnectionField::EtJumphostServerExecutable => &form.et_jumphost_server_executable,
+        NewConnectionField::EtJumphostServerFifo => &form.et_jumphost_server_fifo,
     }
 }
 
@@ -512,10 +544,21 @@ pub fn connection_field_is_selected(form: &NewConnectionForm, field: NewConnecti
 pub fn insert_text_into_current_connection_field(form: &mut NewConnectionForm, text: &str) {
     let focused_field = form.focused_field;
     let replacing_selection = form.selected_field == Some(form.focused_field);
-    if replacing_selection {
-        current_connection_field_mut(form).clear();
+    let field = current_connection_field_mut(form);
+    if crate::input::protected(focused_field) {
+        let end = field.len();
+        crate::input::replace_secret_range(
+            field,
+            if replacing_selection { 0 } else { end },
+            end,
+            text,
+        );
+    } else {
+        if replacing_selection {
+            field.clear();
+        }
+        field.push_str(text);
     }
-    current_connection_field_mut(form).push_str(text);
     form.selected_field = None;
     refresh_connection_timeout_seconds(form, focused_field);
     #[cfg(not(target_family = "wasm"))]
@@ -530,7 +573,11 @@ pub fn backspace_current_connection_field(form: &mut NewConnectionForm) -> bool 
         // text separately so empty selected fields still report a UI change.
         let field = current_connection_field_mut(form);
         let text_changed = !field.is_empty();
-        field.clear();
+        if crate::input::protected(focused_field) {
+            field.zeroize();
+        } else {
+            field.clear();
+        }
         form.selected_field = None;
         if text_changed {
             refresh_connection_timeout_seconds(form, focused_field);
@@ -539,7 +586,18 @@ pub fn backspace_current_connection_field(form: &mut NewConnectionForm) -> bool 
         }
         text_changed || selection_was_visible
     } else {
-        let text_changed = current_connection_field_mut(form).pop().is_some();
+        let field = current_connection_field_mut(form);
+        let text_changed = if crate::input::protected(focused_field) {
+            if let Some((start, _)) = field.char_indices().next_back() {
+                let end = field.len();
+                crate::input::replace_secret_range(field, start, end, "");
+                true
+            } else {
+                false
+            }
+        } else {
+            field.pop().is_some()
+        };
         form.selected_field = None;
         if text_changed {
             refresh_connection_timeout_seconds(form, focused_field);
@@ -552,7 +610,12 @@ pub fn backspace_current_connection_field(form: &mut NewConnectionForm) -> bool 
 
 pub fn clear_current_connection_field(form: &mut NewConnectionForm) {
     let focused_field = form.focused_field;
-    current_connection_field_mut(form).clear();
+    let field = current_connection_field_mut(form);
+    if crate::input::protected(focused_field) {
+        field.zeroize();
+    } else {
+        field.clear();
+    }
     form.selected_field = None;
     refresh_connection_timeout_seconds(form, focused_field);
     #[cfg(not(target_family = "wasm"))]

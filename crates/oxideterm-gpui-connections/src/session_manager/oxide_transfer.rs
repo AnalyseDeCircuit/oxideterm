@@ -66,6 +66,7 @@ fn oxide_export_draft(
         selected_plugin_ids,
         last_export_timestamp: load_oxide_last_export_timestamp(settings_path),
         include_portable_secrets: portable_migration,
+        include_et_profiles: !store.et_profiles().is_empty(),
         embed_keys: portable_migration,
         include_managed_key_passphrases: portable_migration,
         ..OxideExportDialogState::default()
@@ -252,6 +253,7 @@ fn oxide_export_has_content(dialog: &OxideExportDialogState) -> bool {
         || dialog.include_serial_profiles
         || dialog.include_telnet_profiles
         || dialog.include_mosh_profiles
+        || dialog.include_et_profiles
         || dialog.include_remote_desktop_profiles
         || dialog.include_ble_profiles
         || (dialog.include_plugin_settings && !dialog.selected_plugin_ids.is_empty())
@@ -283,13 +285,38 @@ fn oxide_export_preflight(
     let selected_ids = oxide_export_target_ids(dialog)
         .into_iter()
         .collect::<Vec<_>>();
-    preflight_export(
+    let mut result = preflight_export(
         store,
         &selected_ids,
         dialog.embed_keys,
         dialog.include_managed_keys,
         portable_secret_count,
-    )
+    );
+    if dialog.include_et_profiles {
+        // ET profile passwords can come from the target, a ProxyJump, or the ET jumphost.
+        result.connections_with_passwords += store
+            .et_profiles()
+            .iter()
+            .filter(|profile| {
+                std::iter::once(&profile.auth)
+                    .chain(profile.proxy_chain.iter().map(|hop| &hop.auth))
+                    .chain(profile.jumphost.iter().map(|jump| &jump.auth))
+                    .any(|auth| {
+                        matches!(
+                            auth.conventional_fallback(),
+                            oxideterm_connections::SavedAuth::Password {
+                                keychain_id: Some(_),
+                                ..
+                            } | oxideterm_connections::SavedAuth::Password {
+                                plaintext_password: Some(_),
+                                ..
+                            }
+                        )
+                    })
+            })
+            .count();
+    }
+    result
 }
 
 fn oxide_export_target_ids(dialog: &OxideExportDialogState) -> HashSet<String> {
@@ -357,6 +384,11 @@ fn oxide_export_options(
     } else {
         None
     };
+    let et_profiles_snapshot = dialog
+        .include_et_profiles
+        .then(|| store.export_et_profiles_snapshot())
+        .transpose()
+        .map_err(|error| error.to_string())?;
     let mosh_profiles_json = if dialog.include_mosh_profiles {
         Some(
             serde_json::to_string_pretty(
@@ -443,6 +475,7 @@ fn oxide_export_options(
         serial_profiles_json,
         telnet_profiles_json,
         mosh_profiles_json,
+        et_profiles_snapshot,
         remote_desktop_profiles_json,
         ble_profiles_json,
         plugin_settings,
@@ -566,6 +599,7 @@ impl OxideTransfer<'_> {
                         import_serial_profiles: dialog.import_serial_profiles,
                         import_telnet_profiles: dialog.import_telnet_profiles,
                         import_mosh_profiles: dialog.import_mosh_profiles,
+                        import_et_profiles: dialog.import_et_profiles,
                         import_portable_secrets: dialog.import_portable_secrets,
                         restore_managed_keys: dialog.restore_managed_keys,
                         restore_managed_key_passphrases: dialog.restore_managed_key_passphrases,
@@ -675,7 +709,9 @@ impl OxideTransfer<'_> {
             imported_telnet_profiles: result.envelope.imported_telnet_profiles,
             skipped_telnet_profiles: result.envelope.skipped_telnet_profiles,
             imported_mosh_profiles: result.envelope.imported_mosh_profiles,
+            imported_et_profiles: result.envelope.imported_et_profiles,
             skipped_mosh_profiles: result.envelope.skipped_mosh_profiles,
+            skipped_et_profiles: result.envelope.skipped_et_profiles,
             quick_commands_errors: result.quick_commands_errors.clone(),
             imported_plugin_settings: result.imported_plugin_settings,
             skipped_plugin_settings: result.skipped_plugin_settings,
@@ -733,6 +769,13 @@ impl OxideTransfer<'_> {
                 self.i18n
                     .t("modals.import.imported_mosh_profiles")
                     .replace("{{count}}", &result_view.imported_mosh_profiles.to_string()),
+            );
+        }
+        if result_view.imported_et_profiles > 0 {
+            parts.push(
+                self.i18n
+                    .t("modals.import.imported_et_profiles")
+                    .replace("{{count}}", &result_view.imported_et_profiles.to_string()),
             );
         }
         if result_view.imported_plugin_settings > 0 {
@@ -867,8 +910,9 @@ impl OxideTransfer<'_> {
         dialog: &OxideExportDialogState,
         portable_secret_count: impl FnOnce() -> usize,
     ) -> Option<ExportPreflightResult> {
-        let has_content =
-            !oxide_export_target_ids(dialog).is_empty() || dialog.include_portable_secrets;
+        let has_content = !oxide_export_target_ids(dialog).is_empty()
+            || dialog.include_portable_secrets
+            || (dialog.include_et_profiles && !self.store.et_profiles().is_empty());
         has_content.then(|| {
             oxide_export_preflight(
                 self.store,

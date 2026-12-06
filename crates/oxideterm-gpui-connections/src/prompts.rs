@@ -223,6 +223,21 @@ impl crate::entity::ConnectionFlowEntity {
                 status,
             });
         }
+        if let SshConnectionIntent::Et(options) = &mut challenge.intent
+            && let Some(jump) = &mut options.jumphost
+            && jump.checking_host_key
+        {
+            jump.checking_host_key = false;
+            jump.ssh.host_key_replacement = replacement;
+            jump.ssh.strict_host_key_checking = true;
+            jump.ssh.trust_host_key = Some(persist);
+            jump.ssh.expected_host_key_fingerprint = Some(fingerprint);
+            return Some(HostKeyApproval::Continue {
+                config: challenge.config,
+                title: challenge.title,
+                intent: challenge.intent,
+            });
+        }
         challenge.config.host_key_replacement = replacement;
         let embedded_route = challenge.intent.uses_embedded_route(&challenge.config);
         let challenge_matches_endpoint = challenge.checked_hop.is_none()
@@ -252,8 +267,9 @@ impl crate::entity::ConnectionFlowEntity {
             challenge.config.expected_host_key_fingerprint = Some(fingerprint);
         }
         Some(
-            if embedded_route
-                && (!challenge_matches_endpoint || challenge.config.discovery_origin.is_none())
+            if (embedded_route
+                && (!challenge_matches_endpoint || challenge.config.discovery_origin.is_none()))
+                || matches!(&challenge.intent, SshConnectionIntent::Et(options) if options.jumphost.is_some())
             {
                 self.set_form_feedback(Some(true), Some(i18n.t("ssh.form.checking_host_key")), cx);
                 HostKeyApproval::Retry {

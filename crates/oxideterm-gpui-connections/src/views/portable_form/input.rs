@@ -230,7 +230,7 @@ impl PortableConnectionFormView {
         self.input.marked = None;
         let single_line;
         let text = if field != NewConnectionField::Notes && text.contains(['\r', '\n']) {
-            single_line = Zeroizing::new(text.lines().collect::<Vec<_>>().join(" "));
+            single_line = crate::input::single_line_form_text(field, text);
             single_line.as_str()
         } else {
             text

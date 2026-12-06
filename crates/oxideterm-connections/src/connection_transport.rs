@@ -5,6 +5,9 @@
 
 pub const SSH_DEFAULT_PORT_TEXT: &str = "22";
 pub const MOSH_DEFAULT_PORT_TEXT: &str = "22";
+pub const ET_SSH_DEFAULT_PORT_TEXT: &str = SSH_DEFAULT_PORT_TEXT;
+pub const ET_DEFAULT_PORT: u16 = 2022;
+pub const ET_DEFAULT_PORT_TEXT: &str = "2022";
 pub const TELNET_DEFAULT_PORT_TEXT: &str = "23";
 pub const RDP_DEFAULT_PORT_TEXT: &str = "3389";
 pub const VNC_DEFAULT_PORT_TEXT: &str = "5900";
@@ -17,6 +20,7 @@ pub enum ConnectionTransport {
     StandaloneSftp,
     Ftp,
     Mosh,
+    Et,
     Telnet,
     Serial,
     Ble,
@@ -40,6 +44,7 @@ pub fn transport_default_port(transport: ConnectionTransport) -> Option<&'static
         ConnectionTransport::StandaloneSftp => Some(SSH_DEFAULT_PORT_TEXT),
         ConnectionTransport::Ftp => Some("21"),
         ConnectionTransport::Mosh => Some(MOSH_DEFAULT_PORT_TEXT),
+        ConnectionTransport::Et => Some(ET_SSH_DEFAULT_PORT_TEXT),
         ConnectionTransport::Telnet => Some(TELNET_DEFAULT_PORT_TEXT),
         ConnectionTransport::Rdp => Some(RDP_DEFAULT_PORT_TEXT),
         ConnectionTransport::Vnc => Some(VNC_DEFAULT_PORT_TEXT),
@@ -77,7 +82,9 @@ pub fn transport_username_transition(
             if username.is_empty()
                 || (matches!(
                     previous_transport,
-                    ConnectionTransport::Ssh | ConnectionTransport::StandaloneSftp
+                    ConnectionTransport::Ssh
+                        | ConnectionTransport::StandaloneSftp
+                        | ConnectionTransport::Et
                 ) && username == "root") =>
         {
             Some(TransportUsernameTransition::Set("Administrator"))
@@ -88,6 +95,7 @@ pub fn transport_username_transition(
                 ConnectionTransport::Ssh
                     | ConnectionTransport::StandaloneSftp
                     | ConnectionTransport::Rdp
+                    | ConnectionTransport::Et
             ) && matches!(username, "root" | "Administrator") =>
         {
             Some(TransportUsernameTransition::Clear)
@@ -95,6 +103,7 @@ pub fn transport_username_transition(
         ConnectionTransport::Ssh
         | ConnectionTransport::StandaloneSftp
         | ConnectionTransport::Mosh
+        | ConnectionTransport::Et
             if previous_transport == ConnectionTransport::Rdp
                 && (username == "Administrator" || username.is_empty()) =>
         {
@@ -103,6 +112,7 @@ pub fn transport_username_transition(
         ConnectionTransport::Ssh
         | ConnectionTransport::StandaloneSftp
         | ConnectionTransport::Mosh
+        | ConnectionTransport::Et
             if matches!(
                 previous_transport,
                 ConnectionTransport::Vnc | ConnectionTransport::Spice
@@ -140,6 +150,23 @@ fn is_known_transport_default_port(port: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn et_port_and_username_follow_the_ssh_bootstrap_fields() {
+        use ConnectionTransport::{Et, Rdp, Vnc};
+        assert_eq!(transport_default_port(Et), Some("22"));
+        assert_eq!(transport_port_replacement("3389", Rdp, Et), Some("22"));
+        assert_eq!(transport_port_replacement("2201", Et, Vnc), None);
+        assert_eq!(
+            transport_username_transition("Administrator", Rdp, Et),
+            Some(TransportUsernameTransition::Set("root"))
+        );
+        assert_eq!(
+            transport_username_transition("root", Et, Rdp),
+            Some(TransportUsernameTransition::Set("Administrator"))
+        );
+        assert!(transport_is_persistable(Et));
+    }
 
     #[test]
     fn transport_transitions_preserve_custom_values_and_local_only_state() {

@@ -2,7 +2,8 @@ use crate::form_model;
 #[cfg(not(target_family = "wasm"))]
 use oxideterm_connections::{
     MoshProfile, MoshUdpPortSelection, RemoteDesktopProfile, SavedAuth, SavedConnection,
-    SavedProxyHop, SerialProfile, TelnetProfile,
+    SavedEtProfile, SavedEtTunnel, SavedEtTunnelEndpoint, SavedProxyHop, SerialProfile,
+    TelnetProfile,
 };
 use std::fmt;
 
@@ -15,8 +16,9 @@ use crate::form_model::{
     transport_username_transition,
 };
 pub use crate::form_model::{
-    ConnectionTransport as NewConnectionTransport, RDP_DEFAULT_PORT_TEXT, SSH_DEFAULT_PORT_TEXT,
-    TELNET_DEFAULT_PORT_TEXT, VNC_DEFAULT_PORT_TEXT,
+    ConnectionTransport as NewConnectionTransport, ET_DEFAULT_PORT_TEXT, ET_DEFAULT_SSH_PORT_TEXT,
+    EtIpFamily, RDP_DEFAULT_PORT_TEXT, SSH_DEFAULT_PORT_TEXT, TELNET_DEFAULT_PORT_TEXT,
+    VNC_DEFAULT_PORT_TEXT,
 };
 
 pub fn remote_desktop_protocol_for_transport(
@@ -273,8 +275,44 @@ pub enum NewConnectionField {
     MoshUdpHost,
     MoshUdpPort,
     MoshLocale,
+    EtPort,
+    EtHostOverride,
+    EtServerExecutable,
+    EtServerFifo,
+    EtDisconnectTimeout,
+    EtTunnels,
+    EtReverseTunnels,
+    EtJumphostHost,
+    EtJumphostSshPort,
+    EtJumphostEtPort,
+    EtJumphostUsername,
+    EtJumphostPassword,
+    EtJumphostKeyPath,
+    EtJumphostKeyPassphrase,
+    EtJumphostServerExecutable,
+    EtJumphostServerFifo,
     TunnelTargetHost,
     TunnelTargetPort,
+}
+
+impl NewConnectionField {
+    /// Identifies fields whose plaintext must stay out of the platform text and clipboard APIs.
+    pub fn is_secret(self) -> bool {
+        use NewConnectionField::*;
+        matches!(
+            self,
+            Password
+                | Passphrase
+                | JumpPassword
+                | JumpPassphrase
+                | EtJumphostPassword
+                | EtJumphostKeyPassphrase
+                | UpstreamProxyPassword
+                | StandaloneSftpSecondaryPassword
+                | StandaloneSftpSecondaryPassphrase
+                | StandaloneSftpSecondaryUpstreamProxyPassword
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -803,6 +841,7 @@ pub enum ConnectionFormDrawer {
     Terminal,
     Notes,
     MoshOptions,
+    EtOptions,
     RemoteFeatures,
     VncPreferences,
     SerialParameters,
@@ -851,6 +890,7 @@ pub struct NewConnectionForm {
     pub remote_desktop_ssh_gateway_connection_id: Option<String>,
     /// Identifies an existing Mosh asset without creating an SSH node edit owner.
     pub mosh_profile_id: Option<String>,
+    pub et_profile_id: Option<String>,
     /// Identifies an existing serial asset without changing a live serial session.
     pub serial_profile_id: Option<String>,
     /// Identifies an existing Telnet asset without changing a live Telnet session.
@@ -982,6 +1022,26 @@ pub struct NewConnectionForm {
     pub mosh_locale: String,
     pub mosh_ip_family: MoshIpFamily,
     pub mosh_prediction: MoshPredictionMode,
+    pub et_port: String,
+    pub et_host_override: String,
+    pub et_server_executable: String,
+    pub et_server_fifo: String,
+    pub et_disconnect_timeout_secs: String,
+    pub et_tunnels: String,
+    pub et_reverse_tunnels: String,
+    pub et_jumphost_host: String,
+    pub et_jumphost_ssh_port: String,
+    pub et_jumphost_et_port: String,
+    pub et_jumphost_username: String,
+    pub et_jumphost_password: String,
+    pub et_jumphost_key_path: String,
+    pub et_jumphost_key_passphrase: String,
+    pub et_jumphost_server_executable: String,
+    pub et_jumphost_server_fifo: String,
+    pub et_ip_family: EtIpFamily,
+    pub et_jumphost_enabled: bool,
+    pub et_jumphost_auth_tab: SshAuthTab,
+    pub et_jumphost_saved_password_keychain_id: Option<String>,
 }
 
 /// Discovered GATT service summary surfaced by browser Web Bluetooth.
@@ -1356,6 +1416,8 @@ impl fmt::Debug for NewConnectionForm {
                 &self.remote_desktop_ssh_gateway_connection_id,
             )
             .field("mosh_profile_id", &self.mosh_profile_id)
+            .field("et_profile_id", &self.et_profile_id)
+            .field("et_jumphost_enabled", &self.et_jumphost_enabled)
             .field("serial_profile_id", &self.serial_profile_id)
             .field("telnet_profile_id", &self.telnet_profile_id)
             .field(
@@ -1539,6 +1601,7 @@ impl Default for NewConnectionForm {
             spice_tls_port_text: String::new(),
             remote_desktop_ssh_gateway_connection_id: None,
             mosh_profile_id: None,
+            et_profile_id: None,
             serial_profile_id: None,
             telnet_profile_id: None,
             telnet_input_line_ending: Default::default(),
@@ -1658,6 +1721,26 @@ impl Default for NewConnectionForm {
             mosh_locale: String::new(),
             mosh_ip_family: MoshIpFamily::Auto,
             mosh_prediction: MoshPredictionMode::Adaptive,
+            et_port: ET_DEFAULT_PORT_TEXT.to_string(),
+            et_host_override: String::new(),
+            et_server_executable: form_model::ET_DEFAULT_SERVER_EXECUTABLE.to_string(),
+            et_server_fifo: String::new(),
+            et_disconnect_timeout_secs: String::new(),
+            et_tunnels: String::new(),
+            et_reverse_tunnels: String::new(),
+            et_jumphost_host: String::new(),
+            et_jumphost_ssh_port: ET_DEFAULT_SSH_PORT_TEXT.to_string(),
+            et_jumphost_et_port: ET_DEFAULT_PORT_TEXT.to_string(),
+            et_jumphost_username: String::new(),
+            et_jumphost_password: String::new(),
+            et_jumphost_key_path: String::new(),
+            et_jumphost_key_passphrase: String::new(),
+            et_jumphost_server_executable: form_model::ET_DEFAULT_SERVER_EXECUTABLE.to_string(),
+            et_jumphost_server_fifo: String::new(),
+            et_ip_family: EtIpFamily::Auto,
+            et_jumphost_enabled: false,
+            et_jumphost_auth_tab: SshAuthTab::Agent,
+            et_jumphost_saved_password_keychain_id: None,
         }
     }
 }
@@ -1687,6 +1770,8 @@ impl NewConnectionForm {
         self.passphrase.zeroize();
         self.upstream_proxy_password.zeroize();
         self.proxy_command.zeroize();
+        self.et_jumphost_password.zeroize();
+        self.et_jumphost_key_passphrase.zeroize();
     }
 }
 

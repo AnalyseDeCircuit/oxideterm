@@ -3,6 +3,10 @@
     "required": "Install or enable the Mosh plugin before connecting.",
     "ready": "Mosh plugin is installed and enabled."
   },
+  "et_plugin": {
+    "required": "Install or enable the Eternal Terminal plugin before connecting.",
+    "ready": "Eternal Terminal plugin is installed and enabled."
+  },
   "file_preview": {
     "entry_file_offset": "Entry file offset",
     "subject": "Subject",
@@ -511,6 +515,7 @@
         "sync_ble_profiles": "Sync BLE profiles",
         "sync_telnet_profiles": "Sync Telnet profiles",
         "sync_mosh_profiles": "Sync Mosh profiles",
+        "sync_et_profiles": "Sync Eternal Terminal profiles",
         "sync_remote_desktop_profiles": "Sync remote desktop connections",
         "sync_app_settings": "Sync application settings",
         "include_local_terminal_env_vars": "Include local terminal environment variables",
@@ -556,6 +561,7 @@
         "ble_profiles_detail": "BLE device profiles are included.",
         "telnet_profiles_detail": "Telnet connection profiles are included.",
         "mosh_profiles_detail": "Mosh connection profiles are included without device-local credentials.",
+        "et_profiles_detail": "Eternal Terminal connection profiles are included without device-local credentials.",
         "app_settings_sections_detail": "Selected sections: {{sections}}",
         "app_settings_disabled_detail": "Application settings are excluded by the current sync scope.",
         "plugin_settings_all_detail": "All syncable plugin settings are included.",
@@ -732,6 +738,7 @@
         "ble_profiles_label": "BLE Profiles",
         "telnet_profiles_label": "Telnet Profiles",
         "mosh_profiles_label": "Mosh Profiles",
+        "et_profiles_label": "Eternal Terminal Profiles",
         "will_import": "Will import",
         "will_merge": "Will merge",
         "will_replace": "Will replace",
@@ -753,6 +760,7 @@
         "toggle_ble_profiles": "Import BLE profiles ({{count}})",
         "toggle_telnet_profiles": "Import Telnet profiles ({{count}})",
         "toggle_mosh_profiles": "Import Mosh profiles ({{count}})",
+        "toggle_et_profiles": "Import Eternal Terminal profiles ({{count}})",
         "toggle_remote_desktop_profiles": "Import remote desktop connections ({{count}})",
         "section_field_count": "{{count}} fields",
         "section_general": "General",

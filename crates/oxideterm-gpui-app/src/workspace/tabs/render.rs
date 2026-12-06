@@ -718,6 +718,7 @@ impl WorkspaceApp {
             + self.connection_store.serial_profiles().len()
             + self.connection_store.telnet_profiles().len()
             + self.connection_store.mosh_profiles().len()
+            + self.connection_store.et_profiles().len()
             + self.connection_store.remote_desktop_profiles().len();
         let count_label = self
             .i18n
@@ -1263,6 +1264,7 @@ impl WorkspaceApp {
             WelcomeRecentKind::Serial => LucideIcon::Radio,
             WelcomeRecentKind::Telnet => LucideIcon::Terminal,
             WelcomeRecentKind::Mosh => LucideIcon::Wifi,
+            WelcomeRecentKind::Et => LucideIcon::Wifi,
             WelcomeRecentKind::Rdp => LucideIcon::Monitor,
             WelcomeRecentKind::Vnc => LucideIcon::Layers,
             WelcomeRecentKind::Spice => LucideIcon::Gpu,
@@ -1275,6 +1277,7 @@ impl WorkspaceApp {
             WelcomeRecentKind::Serial => "modals.new_connection.transport_serial",
             WelcomeRecentKind::Telnet => "modals.new_connection.transport_telnet",
             WelcomeRecentKind::Mosh => "terminal.typeMosh",
+            WelcomeRecentKind::Et => "terminal.typeEt",
             WelcomeRecentKind::Rdp => "modals.new_connection.transport_rdp",
             WelcomeRecentKind::Vnc => "modals.new_connection.transport_vnc",
             WelcomeRecentKind::Spice => "modals.new_connection.transport_spice",
@@ -1292,6 +1295,7 @@ impl WorkspaceApp {
             WelcomeRecentTarget::Serial(id) => self.open_saved_serial_profile(&id, window, cx),
             WelcomeRecentTarget::Telnet(id) => self.open_saved_telnet_profile(&id, window, cx),
             WelcomeRecentTarget::Mosh(id) => self.open_saved_mosh_profile(&id, window, cx),
+            WelcomeRecentTarget::Et(id) => self.open_saved_et_profile(&id, window, cx),
             WelcomeRecentTarget::RemoteDesktop(id) => {
                 self.open_saved_remote_desktop_profile(&id, window, cx)
             }

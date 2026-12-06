@@ -180,7 +180,13 @@
       "imported_mosh_profiles": "{{count}} 件の Mosh プロファイルをインポートしました。",
       "skipped_serial_profiles": "シリアルプロファイルをスキップ",
       "skipped_telnet_profiles": "Telnet プロファイルをスキップ",
-      "skipped_mosh_profiles": "Mosh プロファイルをスキップ"
+      "skipped_mosh_profiles": "Mosh プロファイルをスキップ",
+      "contains_et_profiles": "Eternal Terminal プロファイル:",
+      "et_profiles_count": "{{count}} 件のプロファイル",
+      "section_et_profiles": "Eternal Terminal プロファイル ({{count}})",
+      "toggle_et_profiles": "Eternal Terminal 接続プロファイルをインポート",
+      "imported_et_profiles": "{{count}} 件の Eternal Terminal プロファイルをインポートしました。",
+      "skipped_et_profiles": "Eternal Terminal プロファイルはスキップされました"
     },
     "reconnect": {
       "title": "セッションに再接続",
@@ -938,6 +944,9 @@
     "content_summary_serial_profiles": "シリアルプロファイル: {{count}} 件",
     "content_summary_telnet_profiles": "Telnet プロファイル: {{count}} 件",
     "content_summary_mosh_profiles": "Mosh プロファイル: {{count}} 件",
+    "include_et_profiles": "Eternal Terminal プロファイルを含める",
+    "include_et_profiles_description": "デバイスローカルの認証情報を除いて保存済み Eternal Terminal プロファイルをエクスポートします（{{count}} 件）。",
+    "content_summary_et_profiles": "Eternal Terminal プロファイル: {{count}} 件",
     "include_ble_profiles": "BLE プロファイルを含める",
     "include_ble_profiles_description": "保存済みの BLE デバイスプロファイルをエクスポートします（{{count}} 件）。",
     "content_summary_ble_profiles": "BLE プロファイル: {{count}} 件",

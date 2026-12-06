@@ -623,6 +623,7 @@ impl ConnectionStore {
                     .iter()
                     .map(|p| p.id.clone())
                     .collect(),
+                et_ids: self.data.et_profiles.iter().map(|p| p.id.clone()).collect(),
                 sftp_ids: self
                     .data
                     .standalone_sftp_profiles
@@ -694,6 +695,11 @@ impl ConnectionStore {
                 .mosh_profiles
                 .iter()
                 .any(|p| selection.mosh_ids.contains(&p.id) && hops_use(&p.proxy_chain))
+            || self
+                .data
+                .et_profiles
+                .iter()
+                .any(|p| selection.et_ids.contains(&p.id) && hops_use(&p.proxy_chain))
             || self.data.standalone_sftp_profiles.iter().any(|p| {
                 selection.sftp_ids.contains(&p.id)
                     && (hops_use(&p.proxy_chain)

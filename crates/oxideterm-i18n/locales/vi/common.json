@@ -3,6 +3,10 @@
     "required": "Cài đặt hoặc bật plugin Mosh trước khi kết nối.",
     "ready": "Plugin Mosh đã được cài đặt và bật."
   },
+  "et_plugin": {
+    "required": "Hãy cài đặt hoặc bật plugin Eternal Terminal trước khi kết nối.",
+    "ready": "Plugin Eternal Terminal đã được cài đặt và bật."
+  },
   "file_preview": {
     "entry_file_offset": "Vị trí điểm vào trong tệp",
     "subject": "Chủ thể",
@@ -519,6 +523,7 @@
         "sync_ble_profiles": "Đồng bộ hồ sơ BLE",
         "sync_telnet_profiles": "Đồng bộ hồ sơ Telnet",
         "sync_mosh_profiles": "Đồng bộ hồ sơ Mosh",
+        "sync_et_profiles": "Đồng bộ hồ sơ Eternal Terminal",
         "sync_remote_desktop_profiles": "Đồng bộ kết nối máy tính từ xa",
         "sync_app_settings": "Đồng bộ cài đặt ứng dụng",
         "include_local_terminal_env_vars": "Bao gồm biến môi trường terminal cục bộ",
@@ -564,6 +569,7 @@
         "ble_profiles_detail": "Hồ sơ thiết bị BLE được đưa vào.",
         "telnet_profiles_detail": "Hồ sơ kết nối Telnet được đưa vào.",
         "mosh_profiles_detail": "Hồ sơ kết nối Mosh được đưa vào nhưng không có thông tin xác thực cục bộ của thiết bị.",
+        "et_profiles_detail": "Hồ sơ kết nối Eternal Terminal được bao gồm mà không có thông tin xác thực cục bộ.",
         "app_settings_sections_detail": "Phần đã chọn: {{sections}}",
         "app_settings_disabled_detail": "Cài đặt ứng dụng bị loại trừ khỏi phạm vi đồng bộ hiện tại.",
         "plugin_settings_all_detail": "Tất cả cài đặt plugin có thể đồng bộ đều được đưa vào.",
@@ -740,6 +746,7 @@
         "ble_profiles_label": "Hồ sơ BLE",
         "telnet_profiles_label": "Hồ sơ Telnet",
         "mosh_profiles_label": "Hồ sơ Mosh",
+        "et_profiles_label": "Hồ sơ Eternal Terminal",
         "will_import": "Sẽ nhập",
         "will_merge": "Sẽ được gộp",
         "will_replace": "Sẽ được thay thế",
@@ -761,6 +768,7 @@
         "toggle_ble_profiles": "Nhập hồ sơ BLE ({{count}})",
         "toggle_telnet_profiles": "Nhập hồ sơ Telnet ({{count}})",
         "toggle_mosh_profiles": "Nhập hồ sơ Mosh ({{count}})",
+        "toggle_et_profiles": "Nhập hồ sơ Eternal Terminal ({{count}})",
         "toggle_remote_desktop_profiles": "Nhập kết nối máy tính từ xa ({{count}})",
         "section_field_count": "{{count}} trường",
         "section_general": "Chung",

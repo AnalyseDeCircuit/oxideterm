@@ -180,7 +180,13 @@
       "imported_mosh_profiles": "Se importaron {{count}} perfil(es) Mosh.",
       "skipped_serial_profiles": "Perfiles serie omitidos",
       "skipped_telnet_profiles": "Perfiles Telnet omitidos",
-      "skipped_mosh_profiles": "Perfiles Mosh omitidos"
+      "skipped_mosh_profiles": "Perfiles Mosh omitidos",
+      "contains_et_profiles": "Perfiles de Eternal Terminal:",
+      "et_profiles_count": "{{count}} perfil(es)",
+      "section_et_profiles": "Perfiles de Eternal Terminal ({{count}})",
+      "toggle_et_profiles": "Importar perfiles de conexión de Eternal Terminal",
+      "imported_et_profiles": "Se importaron {{count}} perfil(es) de Eternal Terminal.",
+      "skipped_et_profiles": "Perfiles de Eternal Terminal omitidos"
     },
     "reconnect": {
       "title": "Reconectar a sesión",
@@ -938,6 +944,9 @@
     "content_summary_serial_profiles": "Perfiles serie: {{count}} perfil(es)",
     "content_summary_telnet_profiles": "Perfiles Telnet: {{count}} perfil(es)",
     "content_summary_mosh_profiles": "Perfiles Mosh: {{count}} perfil(es)",
+    "include_et_profiles": "Incluir perfiles de Eternal Terminal",
+    "include_et_profiles_description": "Exportar los perfiles guardados de Eternal Terminal sin credenciales locales ({{count}} perfil(es)).",
+    "content_summary_et_profiles": "Perfiles de Eternal Terminal: {{count}} perfil(es)",
     "include_ble_profiles": "Incluir perfiles BLE",
     "include_ble_profiles_description": "Exporta perfiles de dispositivos BLE guardados ({{count}} perfil(es)).",
     "content_summary_ble_profiles": "Perfiles BLE: {{count}} perfil(es)",

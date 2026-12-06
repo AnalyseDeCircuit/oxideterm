@@ -366,6 +366,74 @@ pub fn next_jump_connection_field(
     fields[next]
 }
 
+pub(crate) fn next_et_connection_field(
+    form: &NewConnectionForm,
+    forward: bool,
+) -> Option<NewConnectionField> {
+    use NewConnectionField::*;
+    let fields = match form.active_drawer {
+        Some(ConnectionFormDrawer::EtOptions) => {
+            let mut fields = vec![
+                EtPort,
+                EtHostOverride,
+                EtServerExecutable,
+                EtServerFifo,
+                EtDisconnectTimeout,
+                EtTunnels,
+                EtReverseTunnels,
+                PreConnectCommand,
+                PostConnectCommand,
+            ];
+            if form.gssapi_enabled {
+                fields.push(GssapiServerIdentity);
+            }
+            fields.push(IdentityAgent);
+            fields
+        }
+        Some(ConnectionFormDrawer::Route) if form.et_jumphost_enabled => {
+            let mut fields = vec![
+                EtJumphostHost,
+                EtJumphostUsername,
+                EtJumphostSshPort,
+                EtJumphostEtPort,
+            ];
+            match form.et_jumphost_auth_tab {
+                SshAuthTab::Password => fields.push(EtJumphostPassword),
+                SshAuthTab::SshKey => fields.extend([EtJumphostKeyPath, EtJumphostKeyPassphrase]),
+                SshAuthTab::DefaultKey => fields.push(EtJumphostKeyPassphrase),
+                _ => {}
+            }
+            fields.extend([EtJumphostServerExecutable, EtJumphostServerFifo]);
+            fields
+        }
+        Some(ConnectionFormDrawer::Notes) => vec![Notes],
+        None => {
+            let mut fields = vec![Name, Group, Username, Host, Port];
+            match form.auth_tab {
+                SshAuthTab::Password if !form.empty_password => fields.push(Password),
+                SshAuthTab::DefaultKey => fields.push(Passphrase),
+                SshAuthTab::SshKey => fields.extend([KeyPath, Passphrase]),
+                SshAuthTab::ManagedKey => fields.extend([ManagedKeyId, Passphrase]),
+                SshAuthTab::Certificate => fields.extend([KeyPath, CertPath, Passphrase]),
+                _ => {}
+            }
+            fields
+        }
+        _ => return None,
+    };
+    let current = form
+        .field_focused
+        .then(|| fields.iter().position(|field| *field == form.focused_field))
+        .flatten();
+    let next = match current {
+        Some(index) if forward => (index + 1) % fields.len(),
+        Some(index) => (index + fields.len() - 1) % fields.len(),
+        None if forward => 0,
+        None => fields.len() - 1,
+    };
+    Some(fields[next])
+}
+
 pub fn next_standalone_sftp_field(form: &NewConnectionForm, forward: bool) -> NewConnectionField {
     fn append_auth_fields(
         fields: &mut Vec<NewConnectionField>,

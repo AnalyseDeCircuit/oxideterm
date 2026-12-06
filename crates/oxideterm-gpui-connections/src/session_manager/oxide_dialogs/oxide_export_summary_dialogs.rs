@@ -351,6 +351,13 @@ impl OxideDialogs {
                         .replace("{{count}}", &self.environment.mosh_count.to_string()),
                 );
             }
+            if dialog.include_et_profiles {
+                items.push(
+                    self.i18n
+                        .t("export.content_summary_et_profiles")
+                        .replace("{{count}}", &self.environment.et_count.to_string()),
+                );
+            }
             if dialog.include_remote_desktop_profiles {
                 items.push(
                     self.i18n

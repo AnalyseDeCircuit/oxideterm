@@ -9,6 +9,7 @@ use oxideterm_public_mcp_host::{
     PublicMcpSavedTerminal, PublicMcpTerminalSerialState, finish_terminal_read, telnet_control,
     terminal_projection,
 };
+use oxideterm_gpui_connections::{EtJumphostConnectionOptions, profiles::et_options_from_profile};
 use oxideterm_terminal::{SerialSessionConfig, TelnetSessionConfig, TerminalSessionKind};
 use serde_json::json;
 
@@ -18,7 +19,7 @@ use super::{
 use crate::workspace::{
     TerminalSessionId,
     new_connection::{
-        MoshConnectionOptions, SshConnectionIntent, mosh_options_from_profile,
+        SshConnectionIntent, mosh_options_from_profile,
         terminal_serial_flow_from_profile, terminal_serial_parity_from_profile,
         terminal_serial_runtime_options_from_profile,
     },
@@ -517,6 +518,44 @@ impl WorkspaceApp {
                 self.start_ssh_preflight(*config, title, SshConnectionIntent::Mosh(options), cx);
                 return;
             }
+            PublicMcpSavedTerminal::Et {
+                profile,
+                mut config,
+                jumphost_config,
+            } => {
+                let mut options = match et_options_from_profile(&profile) {
+                    Ok(options) => options,
+                    Err(error) => {
+                        request.finish(ToolEnvelope::failed(error.to_string()));
+                        return;
+                    }
+                };
+                options.jumphost = profile.jumphost.zip(jumphost_config).map(|(jump, ssh)| {
+                    EtJumphostConnectionOptions::new(
+                        jump.et_port,
+                        *ssh,
+                        jump.server_executable,
+                        jump.server_fifo,
+                    )
+                });
+                config.pre_connect_command = profile.pre_connect_command;
+                let title = requested_title.unwrap_or(profile.name);
+                let terminal_ref = TerminalRef::new();
+                let token = terminal_ref.to_string();
+                options.public_mcp_open_token = Some(token.clone());
+                self.public_mcp.pending_terminal_opens.insert(
+                    token,
+                    PublicMcpPendingTerminalOpen {
+                        client_ref: request.client_ref.clone(),
+                        terminal_ref,
+                        request,
+                        cols,
+                        rows,
+                        title: title.clone(),
+                    },
+                );
+                self.start_ssh_preflight(*config, title, SshConnectionIntent::Et(options), cx);
+            }
         }
     }
 
@@ -589,9 +628,10 @@ impl WorkspaceApp {
         }
     }
 
-    pub(in crate::workspace) fn complete_public_mcp_mosh_terminal_open(
+    pub(in crate::workspace) fn complete_public_mcp_standalone_terminal_open(
         &mut self,
         token: String,
+        transport: &'static str,
         result: Result<TerminalSessionId, String>,
         cx: &mut Context<Self>,
     ) {
@@ -603,7 +643,7 @@ impl WorkspaceApp {
                 pending.request,
                 pending.terminal_ref,
                 session_id,
-                "mosh",
+                transport,
                 pending.title,
                 None,
                 pending.cols,
@@ -614,7 +654,7 @@ impl WorkspaceApp {
         }
     }
 
-    pub(in crate::workspace) fn cancel_public_mcp_mosh_open_if_request_ended(
+    pub(in crate::workspace) fn cancel_public_mcp_terminal_open_if_request_ended(
         &mut self,
         token: &str,
     ) -> bool {
@@ -629,27 +669,28 @@ impl WorkspaceApp {
         cancelled
     }
 
-    pub(in crate::workspace) fn fail_public_mcp_mosh_open_for_intent(
+    pub(in crate::workspace) fn fail_standalone_terminal_open(
         &mut self,
         intent: &SshConnectionIntent,
         error: impl Into<String>,
     ) {
-        if let SshConnectionIntent::Mosh(MoshConnectionOptions {
-            runtime_connection_attempt_id: Some(connection_attempt_id),
-            ..
-        }) = intent
-        {
-            self.standalone_connections
-                .mark_attempt_error(connection_attempt_id);
-        }
-        let SshConnectionIntent::Mosh(MoshConnectionOptions {
-            public_mcp_open_token: Some(token),
-            ..
-        }) = intent
-        else {
-            return;
+        let (attempt, token) = match intent {
+            SshConnectionIntent::Mosh(options) => (
+                options.runtime_connection_attempt_id.as_deref(),
+                options.public_mcp_open_token.as_deref(),
+            ),
+            SshConnectionIntent::Et(options) => (
+                options.runtime_connection_attempt_id.as_deref(),
+                options.public_mcp_open_token.as_deref(),
+            ),
+            _ => return,
         };
-        if let Some(pending) = self.public_mcp.pending_terminal_opens.remove(token) {
+        if let Some(attempt) = attempt {
+            self.standalone_connections.mark_attempt_error(attempt);
+        }
+        if let Some(token) = token
+            && let Some(pending) = self.public_mcp.pending_terminal_opens.remove(token)
+        {
             pending.request.finish(ToolEnvelope::failed(error));
         }
     }

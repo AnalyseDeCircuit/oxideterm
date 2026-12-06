@@ -172,6 +172,14 @@ fn update_reference(
             };
             set_auth_reference(auth, reference)?;
         }
+        CredentialOwner::Et(id) => {
+            let p = data
+                .et_profiles
+                .iter_mut()
+                .find(|p| &p.id == id)
+                .context("ET profile is unavailable")?;
+            set_auth_reference(p.et_credential_auth_mut(&target.slot)?, reference)?;
+        }
         CredentialOwner::StandaloneSftp(id) => {
             let p = data
                 .standalone_sftp_profiles

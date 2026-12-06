@@ -4,6 +4,7 @@ pub enum TerminalSessionKind {
     SshPty,
     Telnet,
     Mosh,
+    Et,
     Serial,
     Ble,
     ContainerExec,
@@ -242,6 +243,9 @@ pub trait TerminalSessionBackend: Send {
         bail!("Telnet line endings are only supported by Telnet sessions")
     }
     fn mosh_connection_status(&self) -> Option<MoshConnectionStatus> {
+        None
+    }
+    fn et_status(&self) -> Option<EtTerminalStatus> {
         None
     }
     fn ble_connection_status(&self) -> Option<BleConnectionStatus> {

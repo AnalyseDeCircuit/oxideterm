@@ -207,10 +207,10 @@ use oxideterm_ssh::{
     SshConnectionRegistry, SshPromptHandler, SshTransportClient, TerminalEndpoint,
 };
 use oxideterm_ssh_launch::{
-    NativeConnectionLaunch, TemporaryMoshLaunch, TemporarySshLaunch, TemporaryTelnetLaunch,
+    NativeConnectionLaunch, TemporaryEtLaunch, TemporaryMoshLaunch, TemporarySshLaunch, TemporaryTelnetLaunch,
 };
 use oxideterm_terminal::{
-    BleGattHandle, BleSessionConfig, LocalPtyConfig, MoshTerminalConfig,
+    BleGattHandle, BleSessionConfig, EtTerminalConfig, LocalPtyConfig, MoshTerminalConfig,
     RemoteShellIntegrationStatus, SerialSessionConfig, ShellInfo, SshSessionConfig,
     TelnetSessionConfig, TerminalCommandMarkDetectionSource, TerminalCursorShape,
     TerminalLifecycle, scan_shells, scan_shells_fast,
@@ -490,6 +490,7 @@ pub(crate) struct WorkspaceApp {
     zen_exit: zen_exit::ZenExitAffordance,
     ai: AiWorkspaceViews,
     mosh_plugin_sessions: Arc<oxideterm_mosh::MoshPluginSessions>,
+    et_plugin_sessions: Arc<oxideterm_et::EtPluginSessions>,
     // Panes whose plugin toolbar state currently declares `overlay`; one
     // member per pane, in-memory only, never persisted. The single physical
     // card binds to whichever member is the active pane; the binding is

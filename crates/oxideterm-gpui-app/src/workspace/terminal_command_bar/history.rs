@@ -30,6 +30,19 @@ fn saved_console_history_identity(
                 &profile.name,
             )
         }
+        SavedConnectionKind::Et => {
+            let profile = connections.get_et_profile(&connection.id)?;
+            (
+                serde_json::json!([
+                    connection.kind,
+                    profile.id,
+                    profile.host,
+                    profile.ssh_port,
+                    profile.username
+                ]),
+                &profile.name,
+            )
+        }
         SavedConnectionKind::Serial => {
             let profile = connections
                 .serial_profiles()
@@ -70,6 +83,7 @@ pub(in crate::workspace) fn delete_saved_console_profile(
     let deleted = match profile_kind {
         SavedConsoleProfileKind::Telnet => connections.delete_telnet_profile(id),
         SavedConsoleProfileKind::Mosh => connections.delete_mosh_profile(id),
+        SavedConsoleProfileKind::Et => connections.delete_et_profile(id),
         SavedConsoleProfileKind::Serial => connections.delete_serial_profile(id),
     }?;
     if deleted {
@@ -82,7 +96,7 @@ pub(in crate::workspace) fn delete_saved_console_profile(
 mod tests {
     use super::*;
     use oxideterm_connections::{
-        ConnectionStoreData, MoshProfile, SavedAuth, SerialProfile, TelnetProfile,
+        ConnectionStoreData, MoshProfile, SavedAuth, SavedEtProfile, SerialProfile, TelnetProfile,
     };
 
     #[test]
@@ -160,6 +174,7 @@ mod tests {
         let kinds = [
             SavedConsoleProfileKind::Telnet,
             SavedConsoleProfileKind::Mosh,
+            SavedConsoleProfileKind::Et,
             SavedConsoleProfileKind::Serial,
         ];
         for (deleted_index, deleted_kind) in kinds.into_iter().enumerate() {
@@ -167,13 +182,16 @@ mod tests {
             let connections_path = directory.path().join("connections.json");
             let mut telnet = TelnetProfile::new("Telnet", "telnet.test", 23);
             let mut mosh = MoshProfile::new("Mosh", "mosh.test", 22, "deploy", SavedAuth::Agent);
+            let mut et =
+                SavedEtProfile::new("Eternal Terminal", "et.test", 22, "deploy", SavedAuth::Agent);
             let mut serial = SerialProfile::new("Serial", "COM3");
-            for id in [&mut telnet.id, &mut mosh.id, &mut serial.id] {
+            for id in [&mut telnet.id, &mut mosh.id, &mut et.id, &mut serial.id] {
                 *id = "shared-profile-id".into();
             }
             let data = ConnectionStoreData {
                 telnet_profiles: vec![telnet],
                 mosh_profiles: vec![mosh],
+                et_profiles: vec![et],
                 serial_profiles: vec![serial],
                 ..ConnectionStoreData::default()
             };
@@ -198,6 +216,7 @@ mod tests {
             let previous_scopes = [
                 r#"["telnet","shared-profile-id","previous.test",2323]"#,
                 r#"["mosh","shared-profile-id","previous.test",2222,"previous-user"]"#,
+                r#"["et","shared-profile-id","previous.test",2222,"previous-user"]"#,
                 r#"["serial","shared-profile-id","COM2"]"#,
             ];
             for scope in previous_scopes {
@@ -227,6 +246,8 @@ mod tests {
                     .all(|profile| profile.id != "shared-profile-id"),
                 SavedConsoleProfileKind::Mosh =>
                     connections.get_mosh_profile("shared-profile-id").is_none(),
+                SavedConsoleProfileKind::Et =>
+                    connections.get_et_profile("shared-profile-id").is_none(),
                 SavedConsoleProfileKind::Serial => connections
                     .serial_profiles()
                     .iter()

@@ -180,7 +180,13 @@
       "imported_mosh_profiles": "已导入 {{count}} 个 Mosh 配置。",
       "skipped_serial_profiles": "已跳过串口配置",
       "skipped_telnet_profiles": "已跳过 Telnet 配置",
-      "skipped_mosh_profiles": "已跳过 Mosh 配置"
+      "skipped_mosh_profiles": "已跳过 Mosh 配置",
+      "contains_et_profiles": "Eternal Terminal 配置：",
+      "et_profiles_count": "{{count}} 个配置",
+      "section_et_profiles": "Eternal Terminal 配置（{{count}}）",
+      "toggle_et_profiles": "导入 Eternal Terminal 连接配置",
+      "imported_et_profiles": "已导入 {{count}} 个 Eternal Terminal 配置。",
+      "skipped_et_profiles": "已跳过 Eternal Terminal 配置"
     },
     "reconnect": {
       "title": "重新连接会话",
@@ -938,6 +944,9 @@
     "content_summary_serial_profiles": "串口配置：{{count}} 个",
     "content_summary_telnet_profiles": "Telnet 配置：{{count}} 个",
     "content_summary_mosh_profiles": "Mosh 配置：{{count}} 个",
+    "include_et_profiles": "包含 Eternal Terminal 配置",
+    "include_et_profiles_description": "导出已保存的 Eternal Terminal 配置，不包含本机凭据（{{count}} 个配置）。",
+    "content_summary_et_profiles": "Eternal Terminal 配置：{{count}} 个配置",
     "include_ble_profiles": "包含 BLE 配置",
     "include_ble_profiles_description": "导出已保存的 BLE 设备配置（{{count}} 个）。",
     "content_summary_ble_profiles": "BLE 配置：{{count}} 个",

@@ -219,6 +219,8 @@
       "telnet_control": "Telnet 제어",
       "mosh_connect": "Mosh 연결",
       "mosh_disconnect": "Mosh 연결 해제",
+      "et_connect": "Eternal Terminal 연결",
+      "et_disconnect": "Eternal Terminal 연결 해제",
       "serial_connect": "직렬 포트 연결",
       "serial_disconnect": "직렬 포트 연결 해제",
       "serial_send": "직렬 데이터 전송",
@@ -354,6 +356,7 @@
       "rdp": "RDP",
       "vnc": "VNC",
       "mosh": "Mosh",
+      "et": "Eternal Terminal",
       "telnet": "Telnet"
     },
     "objects": {
@@ -370,6 +373,7 @@
       "serial_profiles": "직렬 포트 프로필",
       "telnet_profiles": "Telnet 프로필",
       "mosh_profiles": "Mosh 프로필",
+      "et_profiles": "Eternal Terminal 프로필",
       "sftp_profiles": "SFTP 프로필",
       "remote_desktop_profiles": "원격 데스크톱 프로필",
       "ftp_profiles": "FTP 프로필"

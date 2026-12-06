@@ -67,6 +67,7 @@ impl OxideClientStateImportResult {
             + self.envelope.imported_serial_profiles
             + self.envelope.imported_telnet_profiles
             + self.envelope.imported_mosh_profiles
+            + self.envelope.imported_et_profiles
             + self.envelope.imported_standalone_sftp_profiles
             + self.envelope.imported_remote_desktop_profiles
             + self.envelope.restored_managed_keys
@@ -310,6 +311,7 @@ impl SessionManagerState {
                 dialog.import_serial_profiles = preview.serial_profiles_count > 0;
                 dialog.import_telnet_profiles = preview.telnet_profiles_count > 0;
                 dialog.import_mosh_profiles = preview.mosh_profiles_count > 0;
+                dialog.import_et_profiles = preview.et_profiles_count > 0;
                 dialog.import_plugin_settings = preview.plugin_settings_count > 0;
                 dialog.import_forwards = preview.total_forwards > 0;
                 dialog.import_portable_secrets = false;

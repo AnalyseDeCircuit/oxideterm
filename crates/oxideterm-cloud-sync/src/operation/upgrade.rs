@@ -53,6 +53,7 @@ impl CloudSyncOperationService {
                     manifest.sections.telnet_profiles.as_ref(),
                 ),
                 (ResourceKind::Mosh, manifest.sections.mosh_profiles.as_ref()),
+                (ResourceKind::Et, manifest.sections.et_profiles.as_ref()),
                 (
                     ResourceKind::StandaloneSftp,
                     manifest.sections.standalone_sftp_profiles.as_ref(),
@@ -261,6 +262,9 @@ fn insert_archive(
         if let Some(json) = json {
             insert_records(view, kind, json.as_bytes())?;
         }
+    }
+    for record in payload.et_profiles {
+        view.insert(ResourceKind::Et, &record.id, &record)?;
     }
     for record in payload.plugin_settings {
         view.insert_secret(

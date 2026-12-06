@@ -2,6 +2,8 @@
 
 pub const SSH_DEFAULT_PORT_TEXT: &str = "22";
 pub const MOSH_DEFAULT_PORT_TEXT: &str = "22";
+pub const ET_DEFAULT_SSH_PORT_TEXT: &str = "22";
+pub const ET_DEFAULT_PORT_TEXT: &str = "2022";
 pub const TELNET_DEFAULT_PORT_TEXT: &str = "23";
 pub const RDP_DEFAULT_PORT_TEXT: &str = "3389";
 pub const VNC_DEFAULT_PORT_TEXT: &str = "5900";
@@ -14,6 +16,7 @@ pub enum ConnectionTransport {
     StandaloneSftp,
     Ftp,
     Mosh,
+    Et,
     Telnet,
     Serial,
     Ble,
@@ -36,6 +39,7 @@ pub fn transport_default_port(transport: ConnectionTransport) -> Option<&'static
         ConnectionTransport::StandaloneSftp => Some(SSH_DEFAULT_PORT_TEXT),
         ConnectionTransport::Ftp => Some("21"),
         ConnectionTransport::Mosh => Some(MOSH_DEFAULT_PORT_TEXT),
+        ConnectionTransport::Et => Some(ET_DEFAULT_SSH_PORT_TEXT),
         ConnectionTransport::Telnet => Some(TELNET_DEFAULT_PORT_TEXT),
         ConnectionTransport::Rdp => Some(RDP_DEFAULT_PORT_TEXT),
         ConnectionTransport::Vnc => Some(VNC_DEFAULT_PORT_TEXT),
@@ -90,6 +94,7 @@ pub fn transport_username_transition(
         ConnectionTransport::Ssh
         | ConnectionTransport::StandaloneSftp
         | ConnectionTransport::Mosh
+        | ConnectionTransport::Et
             if previous_transport == ConnectionTransport::Rdp
                 && (username == "Administrator" || username.is_empty()) =>
         {
@@ -98,6 +103,7 @@ pub fn transport_username_transition(
         ConnectionTransport::Ssh
         | ConnectionTransport::StandaloneSftp
         | ConnectionTransport::Mosh
+        | ConnectionTransport::Et
             if matches!(
                 previous_transport,
                 ConnectionTransport::Vnc | ConnectionTransport::Spice
@@ -270,6 +276,14 @@ pub enum SerialDisplayMode {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum MoshIpFamily {
+    #[default]
+    Auto,
+    Ipv4,
+    Ipv6,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum EtIpFamily {
     #[default]
     Auto,
     Ipv4,

@@ -33,7 +33,9 @@ pub struct OxideImportResultView {
     pub imported_telnet_profiles: usize,
     pub skipped_telnet_profiles: usize,
     pub imported_mosh_profiles: usize,
+    pub imported_et_profiles: usize,
     pub skipped_mosh_profiles: usize,
+    pub skipped_et_profiles: usize,
     pub quick_commands_errors: Vec<String>,
     pub imported_plugin_settings: usize,
     pub skipped_plugin_settings: bool,
@@ -195,6 +197,7 @@ pub struct OxideImportDialogState {
     pub import_serial_profiles: bool,
     pub import_telnet_profiles: bool,
     pub import_mosh_profiles: bool,
+    pub import_et_profiles: bool,
     pub import_plugin_settings: bool,
     pub selected_plugin_ids: HashSet<String>,
     pub import_forwards: bool,
@@ -239,6 +242,7 @@ impl Default for OxideImportDialogState {
             import_serial_profiles: true,
             import_telnet_profiles: true,
             import_mosh_profiles: true,
+            import_et_profiles: true,
             import_plugin_settings: true,
             selected_plugin_ids: HashSet::new(),
             import_forwards: true,
@@ -281,6 +285,7 @@ impl std::fmt::Debug for OxideImportDialogState {
             .field("import_serial_profiles", &self.import_serial_profiles)
             .field("import_telnet_profiles", &self.import_telnet_profiles)
             .field("import_mosh_profiles", &self.import_mosh_profiles)
+            .field("import_et_profiles", &self.import_et_profiles)
             .field("import_plugin_settings", &self.import_plugin_settings)
             .field("selected_plugin_ids", &self.selected_plugin_ids)
             .field("import_forwards", &self.import_forwards)
@@ -315,6 +320,7 @@ pub struct OxideExportDialogState {
     pub include_serial_profiles: bool,
     pub include_telnet_profiles: bool,
     pub include_mosh_profiles: bool,
+    pub include_et_profiles: bool,
     pub include_remote_desktop_profiles: bool,
     pub include_ble_profiles: bool,
     pub include_plugin_settings: bool,
@@ -359,6 +365,7 @@ impl Default for OxideExportDialogState {
             include_serial_profiles: true,
             include_telnet_profiles: true,
             include_mosh_profiles: true,
+            include_et_profiles: true,
             include_remote_desktop_profiles: true,
             include_ble_profiles: true,
             include_plugin_settings: true,
@@ -406,6 +413,7 @@ impl std::fmt::Debug for OxideExportDialogState {
             .field("include_serial_profiles", &self.include_serial_profiles)
             .field("include_telnet_profiles", &self.include_telnet_profiles)
             .field("include_mosh_profiles", &self.include_mosh_profiles)
+            .field("include_et_profiles", &self.include_et_profiles)
             .field(
                 "include_remote_desktop_profiles",
                 &self.include_remote_desktop_profiles,

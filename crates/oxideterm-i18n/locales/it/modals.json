@@ -180,7 +180,13 @@
       "imported_mosh_profiles": "Importati {{count}} profilo/i Mosh.",
       "skipped_serial_profiles": "Profili seriali saltati",
       "skipped_telnet_profiles": "Profili Telnet saltati",
-      "skipped_mosh_profiles": "Profili Mosh saltati"
+      "skipped_mosh_profiles": "Profili Mosh saltati",
+      "contains_et_profiles": "Profili Eternal Terminal:",
+      "et_profiles_count": "{{count}} profilo/i",
+      "section_et_profiles": "Profili Eternal Terminal ({{count}})",
+      "toggle_et_profiles": "Importa profili di connessione Eternal Terminal",
+      "imported_et_profiles": "Importati {{count}} profilo/i Eternal Terminal.",
+      "skipped_et_profiles": "Profili Eternal Terminal ignorati"
     },
     "reconnect": {
       "title": "Riconnetti Sessione",
@@ -938,6 +944,9 @@
     "content_summary_serial_profiles": "Profili seriali: {{count}} profilo/i",
     "content_summary_telnet_profiles": "Profili Telnet: {{count}} profilo/i",
     "content_summary_mosh_profiles": "Profili Mosh: {{count}} profilo/i",
+    "include_et_profiles": "Includi profili Eternal Terminal",
+    "include_et_profiles_description": "Esporta i profili Eternal Terminal salvati senza credenziali locali del dispositivo ({{count}} profilo/i).",
+    "content_summary_et_profiles": "Profili Eternal Terminal: {{count}} profilo/i",
     "include_ble_profiles": "Includi profili BLE",
     "include_ble_profiles_description": "Esporta i profili dei dispositivi BLE salvati ({{count}} profilo/i).",
     "content_summary_ble_profiles": "Profili BLE: {{count}} profilo/i",

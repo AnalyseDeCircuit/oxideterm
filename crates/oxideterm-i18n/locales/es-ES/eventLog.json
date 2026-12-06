@@ -219,6 +219,8 @@
       "telnet_control": "Control Telnet",
       "mosh_connect": "Conectar Mosh",
       "mosh_disconnect": "Desconectar Mosh",
+      "et_connect": "Conectar Eternal Terminal",
+      "et_disconnect": "Desconectar Eternal Terminal",
       "serial_connect": "Conectar puerto serie",
       "serial_disconnect": "Desconectar puerto serie",
       "serial_send": "Enviar datos serie",
@@ -354,6 +356,7 @@
       "rdp": "RDP",
       "vnc": "VNC",
       "mosh": "Mosh",
+      "et": "Eternal Terminal",
       "telnet": "Telnet"
     },
     "objects": {
@@ -370,6 +373,7 @@
       "serial_profiles": "Perfiles serie",
       "telnet_profiles": "Perfiles Telnet",
       "mosh_profiles": "Perfiles Mosh",
+      "et_profiles": "Perfiles de Eternal Terminal",
       "sftp_profiles": "Perfiles SFTP",
       "remote_desktop_profiles": "Perfiles de escritorio remoto",
       "ftp_profiles": "Perfiles FTP"

@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "새 Eternal Terminal 연결",
+      "description": "IP 변경이나 절전 후에도 자동으로 재연결되는 영구 TCP 터미널을 엽니다. SSH는 etterminal 부트스트랩에만 사용됩니다.",
+      "advanced": "Eternal Terminal 설정",
+      "capability_hint": "자동 재연결, 스크롤백, tmux -CC 및 ET 포트 포워딩(-t/-r)을 지원합니다. SFTP와 IDE는 사용할 수 없습니다.",
+      "jump_route_hint": "SSH 점프 호스트는 부트스트랩 단계에서만 사용됩니다. 대상의 ET TCP 포트에 직접 연결할 수 없으면 아래에서 ET 점프 호스트를 구성하세요.",
+      "et_port": "ET 포트",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "유효한 ET TCP 포트(1-65535)를 입력하세요",
+      "et_host": "ET 호스트 재정의",
+      "et_host_placeholder": "선택 사항: 직접 연결할 TCP 호스트 또는 IP",
+      "server_executable": "etterminal 실행 파일",
+      "server_executable_required": "etterminal 실행 파일은 필수입니다",
+      "server_fifo": "서버 FIFO 경로",
+      "server_fifo_placeholder": "선택 사항: --serverfifo 경로",
+      "ip_family": "IP 계열",
+      "ip_auto": "자동",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "연결 끊김 시간 제한(초)",
+      "disconnect_timeout_placeholder": "선택 사항(예: 60)",
+      "invalid_disconnect_timeout": "양수 초 단위의 연결 끊김 시간 제한을 입력하세요",
+      "tunnels": "로컬 터널(-t)",
+      "tunnels_placeholder": "쉼표로 구분(예: 8080:80, 127.0.0.1:5432:5432)",
+      "reverse_tunnels": "역방향 터널(-r)",
+      "reverse_tunnels_placeholder": "쉼표로 구분(예: 9000:3000, /tmp/a.sock:/tmp/b.sock)",
+      "tunnels_hint": "ET 연결을 통해 TCP 포트나 Unix 소켓을 전달합니다.",
+      "invalid_tunnel": "유효하지 않은 ET 터널 규칙입니다(local:remote, host:port:host:port 또는 /unix:/unix 형식 사용)",
+      "jumphost_enabled": "ET 점프 호스트 사용",
+      "jumphost_host": "점프 호스트",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "점프 호스트 SSH 포트",
+      "jumphost_et_port": "점프 호스트 ET 포트",
+      "jumphost_username": "점프 호스트 사용자 이름",
+      "jumphost_server_executable": "점프 호스트 etterminal 경로",
+      "jumphost_server_fifo": "점프 호스트 서버 FIFO 경로",
+      "jumphost_required": "ET 점프 호스트를 활성화하면 호스트와 사용자 이름이 필요합니다",
+      "save_failed": "Eternal Terminal 프로필을 저장하지 못했습니다",
+      "missing_credentials": "Eternal Terminal 자격 증명이 없습니다"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "삭제",
+      "delete_failed": "Eternal Terminal 프로필을 삭제하지 못했습니다",
+      "confirm_delete": "Eternal Terminal 프로필 \"{{name}}\"을(를) 삭제하시겠습니까?",
+      "missing_credentials": "이 Eternal Terminal 프로필에 저장된 자격 증명이 없습니다"
+    }
+  }
+}

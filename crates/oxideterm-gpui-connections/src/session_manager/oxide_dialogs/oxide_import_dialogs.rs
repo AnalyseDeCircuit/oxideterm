@@ -289,6 +289,14 @@ impl OxideDialogs {
                                 .replace("{{count}}", &count.to_string()),
                         ));
                     }
+                    if let Some(count) = metadata.et_profiles_count.filter(|count| *count > 0) {
+                        rows.push((
+                            self.i18n.t("modals.import.contains_et_profiles"),
+                            self.i18n
+                                .t("modals.import.et_profiles_count")
+                                .replace("{{count}}", &count.to_string()),
+                        ));
+                    }
                     if let Some(count) = metadata.plugin_settings_count.filter(|count| *count > 0) {
                         rows.push(("插件偏好设置:".to_string(), format!("{count} 项")));
                     }

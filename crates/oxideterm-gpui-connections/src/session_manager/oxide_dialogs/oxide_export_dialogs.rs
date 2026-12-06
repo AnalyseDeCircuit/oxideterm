@@ -23,7 +23,8 @@ impl OxideDialogs {
                         dialog.selected_ids.len(),
                         dialog.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible,
                         oxide_export_connection_count(dialog) > 0
-                            || dialog.include_portable_secrets,
+                            || dialog.include_portable_secrets
+                            || (dialog.include_et_profiles && self.environment.et_count > 0),
                         dialog.embed_keys,
                         dialog.include_passwords,
                         dialog.description.clone(),

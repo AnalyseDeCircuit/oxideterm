@@ -76,6 +76,7 @@ impl WorkspaceApp {
             | TabKind::RemoteDesktop
             | TabKind::SshTerminal
             | TabKind::MoshTerminal
+            | TabKind::EtTerminal
             | TabKind::LocalTerminal
             | TabKind::Workspace => Vec::new(),
             _ => vec![TabAffinity::Global],

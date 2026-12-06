@@ -132,6 +132,7 @@ impl Workspace {
                     | TabKind::LocalTerminal
                     | TabKind::SshTerminal
                     | TabKind::MoshTerminal
+                    | TabKind::EtTerminal
                     | TabKind::Sftp
                     | TabKind::Ide
                     | TabKind::Forwards

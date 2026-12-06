@@ -40,6 +40,7 @@ impl SessionManagerState {
                 .find(|p| p.id == *id)
                 .map(|p| &p.name),
             Row::Mosh(id) => store.get_mosh_profile(id).map(|p| &p.name),
+            Row::Et(id) => store.get_et_profile(id).map(|p| &p.name),
             Row::StandaloneSftp(id) => store.get_standalone_sftp_profile(id).map(|p| &p.name),
             Row::RemoteDesktop(id) => store.get_remote_desktop_profile(id).map(|p| &p.name),
             _ => None,
@@ -79,6 +80,10 @@ impl SessionManagerState {
             Target::Mosh(_) => (
                 "sessionManager.mosh_profiles.delete",
                 "sessionManager.mosh_profiles.delete_failed",
+            ),
+            Target::Et(_) => (
+                "sessionManager.et_profiles.delete",
+                "sessionManager.et_profiles.delete_failed",
             ),
             Target::StandaloneSftp(_) => (
                 "sessionManager.standalone_sftp_profiles.delete",
@@ -131,6 +136,7 @@ fn delete_catalog_profile(store: &mut ConnectionStore, target: &Target) -> anyho
 pub enum SavedConsoleProfileKind {
     Telnet,
     Mosh,
+    Et,
     Serial,
 }
 
@@ -139,6 +145,7 @@ impl SavedConsoleProfileKind {
         match self {
             Self::Telnet => SavedConnectionKind::Telnet,
             Self::Mosh => SavedConnectionKind::Mosh,
+            Self::Et => SavedConnectionKind::Et,
             Self::Serial => SavedConnectionKind::Serial,
         }
     }
@@ -171,6 +178,10 @@ pub fn remove_catalog_target<'a>(
         Target::Mosh(id) => CatalogRemoval::DeleteConsole {
             id,
             kind: SavedConsoleProfileKind::Mosh,
+        },
+        Target::Et(id) => CatalogRemoval::DeleteConsole {
+            id,
+            kind: SavedConsoleProfileKind::Et,
         },
         Target::Tunnel(id) => CatalogRemoval::StopTunnel(id),
         Target::Connection(id) => {

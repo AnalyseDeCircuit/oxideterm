@@ -32,10 +32,11 @@ mod sync_handles;
 
 pub use background::{PublicMcpBackground, PublicMcpWindowDelivery, PublicMcpWindowRequest};
 pub use model::{
-    CONNECTION_KEY_DESKTOP_PREFIX, CONNECTION_KEY_MOSH_PREFIX, CONNECTION_KEY_SERIAL_PREFIX,
-    CONNECTION_KEY_SSH_PREFIX, CONNECTION_KEY_TELNET_PREFIX, CONNECTION_TYPE_MOSH,
-    CONNECTION_TYPE_SERIAL, CONNECTION_TYPE_TELNET, PublicMcpDesktopRecord, PublicMcpHost,
-    PublicMcpNodeLease, PublicMcpPendingTerminalOpen, PublicMcpTerminalRecord,
+    CONNECTION_KEY_DESKTOP_PREFIX, CONNECTION_KEY_ET_PREFIX, CONNECTION_KEY_MOSH_PREFIX,
+    CONNECTION_KEY_SERIAL_PREFIX, CONNECTION_KEY_SSH_PREFIX, CONNECTION_KEY_TELNET_PREFIX,
+    CONNECTION_TYPE_ET, CONNECTION_TYPE_MOSH, CONNECTION_TYPE_SERIAL, CONNECTION_TYPE_TELNET,
+    PublicMcpDesktopRecord, PublicMcpHost, PublicMcpNodeLease, PublicMcpPendingTerminalOpen,
+    PublicMcpTerminalRecord,
 };
 pub use ports::{
     PublicMcpForwardMutation, PublicMcpForwardPort, PublicMcpForwardStopHandoff,

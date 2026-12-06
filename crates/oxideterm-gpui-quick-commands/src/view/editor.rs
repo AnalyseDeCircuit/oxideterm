@@ -265,6 +265,10 @@ impl QuickCommandsView {
                 "terminal.quick_commands.protocol_mosh",
             ),
             (
+                QuickCommandTargetProtocol::Et,
+                "terminal.quick_commands.protocol_et",
+            ),
+            (
                 QuickCommandTargetProtocol::Telnet,
                 "terminal.quick_commands.protocol_telnet",
             ),

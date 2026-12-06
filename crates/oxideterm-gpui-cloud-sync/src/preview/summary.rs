@@ -117,7 +117,10 @@ pub fn cloud_sync_preview_card_model(
             state.settings.default_conflict_strategy.clone(),
         )
     });
-    let can_apply = selection.can_apply(&summary);
+    let can_apply = selection.can_apply(&summary)
+        || (matches!(preview, CloudSyncPendingPreview::Legacy { .. })
+            && selection.import_et_profiles
+            && summary.et_profiles > 0);
     let kind = if preview.is_backup() {
         CloudSyncPreviewCardKind::Rollback
     } else {
@@ -212,6 +215,13 @@ pub fn cloud_sync_coverage_model(raw_scope: &RawSyncScope) -> Vec<CloudSyncCover
             ),
         },
         CloudSyncCoverageItem {
+            label_key: "plugin.cloud_sync.settings.sync_et_profiles",
+            status: coverage_status_from_bool(scope.sync_et_profiles),
+            detail: CloudSyncCoverageDetail::Static(
+                "plugin.cloud_sync.coverage.et_profiles_detail",
+            ),
+        },
+        CloudSyncCoverageItem {
             label_key: "plugin.cloud_sync.settings.sync_app_settings",
             status: app_settings_status,
             detail: CloudSyncCoverageDetail::AppSettingsSections(scope.app_settings_sections),
@@ -288,6 +298,12 @@ pub fn cloud_sync_preview_impact_items(
         "plugin.cloud_sync.preview.telnet_profiles_label",
         summary.telnet_profiles,
         selection.import_telnet_profiles,
+    );
+    push_preview_impact(
+        &mut items,
+        "plugin.cloud_sync.preview.et_profiles_label",
+        summary.et_profiles,
+        selection.import_et_profiles,
     );
     push_preview_impact(
         &mut items,
@@ -422,6 +438,16 @@ pub fn cloud_sync_upload_diff_items(
     );
     push_section_diff(
         &mut items,
+        CloudSyncDiffLabel::Key("plugin.cloud_sync.settings.sync_et_profiles"),
+        scope.sync_et_profiles,
+        current.et_profiles.as_deref(),
+        baseline.and_then(|state| state.et_profiles.as_deref()),
+        remote.and_then(|sections| sections.et_profiles.as_deref()),
+        remote_known,
+        Some(snapshot.et_profiles_record_count),
+    );
+    push_section_diff(
+        &mut items,
         CloudSyncDiffLabel::Key("plugin.cloud_sync.settings.sync_sensitive_credentials"),
         scope.sync_sensitive_credentials,
         current.sensitive_credentials.as_deref(),
@@ -541,6 +567,17 @@ pub fn cloud_sync_apply_diff_items(
                     snapshot.records.len() + snapshot.tombstones.len()
                 }),
         ),
+    );
+    push_apply_section_diff(
+        &mut items,
+        CloudSyncDiffLabel::Key("plugin.cloud_sync.settings.sync_et_profiles"),
+        selection.import_et_profiles,
+        remote.et_profiles.as_deref(),
+        local.et_profiles.as_deref(),
+        preview
+            .et_profiles_snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.records.len() + snapshot.tombstones.len()),
     );
     push_apply_section_diff(
         &mut items,
@@ -729,6 +766,14 @@ pub fn cloud_sync_apply_field_diff_items(
             "plugin.cloud_sync.settings.sync_mosh_profiles"
         );
     }
+    if selection.import_et_profiles {
+        profile_deletions!(
+            &mut items,
+            preview.et_profiles_snapshot.as_ref(),
+            local.et_profiles.as_ref(),
+            "plugin.cloud_sync.settings.sync_et_profiles"
+        );
+    }
     if selection.import_remote_desktop_profiles {
         profile_deletions!(
             &mut items,
@@ -866,6 +911,14 @@ pub fn cloud_sync_upload_field_diff_items(
             local.mosh_profiles.as_ref(),
             remote_preview.mosh_profiles_snapshot.as_ref(),
             "plugin.cloud_sync.settings.sync_mosh_profiles"
+        );
+    }
+    if scope.sync_et_profiles {
+        profile_deletions!(
+            &mut items,
+            local.et_profiles.as_ref(),
+            remote_preview.et_profiles_snapshot.as_ref(),
+            "plugin.cloud_sync.settings.sync_et_profiles"
         );
     }
     if scope.sync_remote_desktop_profiles {

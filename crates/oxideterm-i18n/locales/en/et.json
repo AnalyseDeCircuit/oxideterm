@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "New Eternal Terminal Connection",
+      "description": "Open a persistent TCP terminal that reconnects automatically across IP changes and sleep. SSH is used only to bootstrap etterminal.",
+      "advanced": "Eternal Terminal Settings",
+      "capability_hint": "Supports automatic reconnection, scrollback, tmux -CC, and ET port forwarding (-t/-r). SFTP and IDE are unavailable.",
+      "jump_route_hint": "SSH jump hosts are used only during bootstrap. Configure an ET Jumphost below if the target ET TCP port is not directly reachable.",
+      "et_port": "ET port",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "Enter a valid ET TCP port (1-65535)",
+      "et_host": "ET host override",
+      "et_host_placeholder": "Optional direct TCP host or IP",
+      "server_executable": "etterminal executable",
+      "server_executable_required": "etterminal executable is required",
+      "server_fifo": "Server FIFO path",
+      "server_fifo_placeholder": "Optional --serverfifo path",
+      "ip_family": "IP family",
+      "ip_auto": "Auto",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "Disconnect timeout (seconds)",
+      "disconnect_timeout_placeholder": "Optional, e.g. 60",
+      "invalid_disconnect_timeout": "Enter a positive disconnect timeout in seconds",
+      "tunnels": "Local tunnels (-t)",
+      "tunnels_placeholder": "Comma-separated, e.g. 8080:80, 127.0.0.1:5432:5432",
+      "reverse_tunnels": "Reverse tunnels (-r)",
+      "reverse_tunnels_placeholder": "Comma-separated, e.g. 9000:3000, /tmp/a.sock:/tmp/b.sock",
+      "tunnels_hint": "Forward TCP ports or Unix sockets through the ET connection.",
+      "invalid_tunnel": "Invalid ET tunnel rule (use local:remote, host:port:host:port, or /unix:/unix)",
+      "jumphost_enabled": "Use ET jumphost",
+      "jumphost_host": "Jumphost",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "Jumphost SSH port",
+      "jumphost_et_port": "Jumphost ET port",
+      "jumphost_username": "Jumphost username",
+      "jumphost_server_executable": "Jumphost etterminal executable",
+      "jumphost_server_fifo": "Jumphost server FIFO path",
+      "jumphost_required": "Jumphost host and username are required when ET jumphost is enabled",
+      "save_failed": "Failed to save Eternal Terminal profile",
+      "missing_credentials": "Eternal Terminal credentials are missing"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "Delete",
+      "delete_failed": "Failed to delete Eternal Terminal profile",
+      "confirm_delete": "Delete Eternal Terminal profile \"{{name}}\"?",
+      "missing_credentials": "This Eternal Terminal profile has no stored credentials"
+    }
+  }
+}

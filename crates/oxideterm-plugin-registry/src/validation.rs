@@ -70,6 +70,7 @@ pub(crate) fn validate_native_plugin_manifest(
             ("acp", "acp", 1)
                 | ("remote-desktop", "oxideterm-remote-desktop", 1)
                 | ("terminal-transport", "oxideterm-mosh", 1)
+                | ("terminal-transport", "oxideterm-et", 1)
                 | ("ssh-authentication", "oxideterm-security-key", 1)
         ) {
             return Err("Unsupported helper feature, protocol or version".into());
@@ -79,7 +80,7 @@ pub(crate) fn validate_native_plugin_manifest(
         if definition.feature == "remote-desktop" {
             ordinary.remote_desktop = None;
         }
-        if definition.feature == "terminal-transport" {
+        if definition.feature == "terminal-transport" && definition.protocol == "oxideterm-mosh" {
             ordinary.terminal_transport = None;
         }
         if ordinary != NativePluginContributes::default() {
@@ -245,7 +246,11 @@ pub(crate) fn validate_native_plugin_manifest(
     let is_terminal = runtime_plan
         .helper_entry("terminal-transport", "oxideterm-mosh", 1)
         .is_some();
-    if is_terminal != terminal.is_some() {
+    let is_legacy_terminal = manifest
+        .runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.kind == NativePluginRuntimeKind::TerminalTransport);
+    if (is_legacy_terminal && terminal.is_none()) || (terminal.is_some() && !is_terminal) {
         return Err("Terminal transport runtime and provider must be declared together".into());
     }
     if let Some(terminal) = terminal {

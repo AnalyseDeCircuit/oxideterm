@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "Nouvelle connexion Eternal Terminal",
+      "description": "Ouvre un terminal TCP persistant qui se reconnecte automatiquement après un changement d'IP ou une mise en veille. SSH sert uniquement à démarrer etterminal.",
+      "advanced": "Paramètres Eternal Terminal",
+      "capability_hint": "Prend en charge la reconnexion automatique, l'historique de défilement, tmux -CC et la redirection de ports ET (-t/-r). SFTP et IDE sont indisponibles.",
+      "jump_route_hint": "Les hôtes de rebond SSH ne servent qu'à l'amorçage. Configurez un hôte de rebond ET ci-dessous si le port TCP ET cible n'est pas directement joignable.",
+      "et_port": "Port ET",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "Saisissez un port TCP ET valide (1-65535)",
+      "et_host": "Hôte ET personnalisé",
+      "et_host_placeholder": "Hôte TCP ou IP direct facultatif",
+      "server_executable": "Exécutable etterminal",
+      "server_executable_required": "L'exécutable etterminal est requis",
+      "server_fifo": "Chemin FIFO du serveur",
+      "server_fifo_placeholder": "Chemin --serverfifo facultatif",
+      "ip_family": "Famille IP",
+      "ip_auto": "Automatique",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "Délai de déconnexion (secondes)",
+      "disconnect_timeout_placeholder": "Facultatif, par ex. 60",
+      "invalid_disconnect_timeout": "Saisissez un délai de déconnexion positif en secondes",
+      "tunnels": "Tunnels locaux (-t)",
+      "tunnels_placeholder": "Séparés par des virgules, par ex. 8080:80, 127.0.0.1:5432:5432",
+      "reverse_tunnels": "Tunnels inverses (-r)",
+      "reverse_tunnels_placeholder": "Séparés par des virgules, par ex. 9000:3000, /tmp/a.sock:/tmp/b.sock",
+      "tunnels_hint": "Redirige des ports TCP ou des sockets Unix via la connexion ET.",
+      "invalid_tunnel": "Règle de tunnel ET invalide (utilisez local:remote, host:port:host:port ou /unix:/unix)",
+      "jumphost_enabled": "Utiliser un hôte de rebond ET",
+      "jumphost_host": "Hôte de rebond",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "Port SSH du rebond",
+      "jumphost_et_port": "Port ET du rebond",
+      "jumphost_username": "Utilisateur du rebond",
+      "jumphost_server_executable": "Exécutable etterminal du rebond",
+      "jumphost_server_fifo": "Chemin FIFO du rebond",
+      "jumphost_required": "L'hôte et le nom d'utilisateur sont requis lorsque le rebond ET est activé",
+      "save_failed": "Échec de l'enregistrement du profil Eternal Terminal",
+      "missing_credentials": "Les identifiants Eternal Terminal sont manquants"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "Supprimer",
+      "delete_failed": "Échec de la suppression du profil Eternal Terminal",
+      "confirm_delete": "Supprimer le profil Eternal Terminal « {{name}} » ?",
+      "missing_credentials": "Ce profil Eternal Terminal n'a aucun identifiant enregistré"
+    }
+  }
+}

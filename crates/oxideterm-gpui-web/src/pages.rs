@@ -154,6 +154,7 @@ pub struct PagesState {
     pub sync_ble_profiles: bool,
     pub sync_telnet_profiles: bool,
     pub sync_mosh_profiles: bool,
+    pub sync_et_profiles: bool,
     pub sync_remote_desktop_profiles: bool,
     pub sync_sensitive_credentials: bool,
     pub sync_app_settings: bool,
@@ -184,6 +185,7 @@ impl Default for PagesState {
             sync_ble_profiles: true,
             sync_telnet_profiles: true,
             sync_mosh_profiles: true,
+            sync_et_profiles: true,
             sync_remote_desktop_profiles: true,
             sync_sensitive_credentials: false,
             sync_app_settings: true,
@@ -1280,6 +1282,11 @@ impl Workspace {
                 "plugin.cloud_sync.settings.sync_mosh_profiles",
                 self.pages.sync_mosh_profiles,
                 |p| p.sync_mosh_profiles = !p.sync_mosh_profiles,
+            ),
+            (
+                "plugin.cloud_sync.settings.sync_et_profiles",
+                self.pages.sync_et_profiles,
+                |p| p.sync_et_profiles = !p.sync_et_profiles,
             ),
             (
                 "plugin.cloud_sync.settings.sync_remote_desktop_profiles",

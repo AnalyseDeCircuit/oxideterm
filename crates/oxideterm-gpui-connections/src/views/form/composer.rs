@@ -151,6 +151,10 @@ impl ConnectionFormView {
                 LucideIcon::Wifi,
                 self.i18n.t("modals.new_connection.transport_mosh"),
             ),
+            NewConnectionTransport::Et => (
+                LucideIcon::Terminal,
+                self.i18n.t("modals.new_connection.transport_et"),
+            ),
             NewConnectionTransport::Telnet => (
                 LucideIcon::Network,
                 self.i18n.t("modals.new_connection.transport_telnet"),
@@ -288,6 +292,10 @@ impl ConnectionFormView {
                     form.upstream_proxy_protocol = SavedUpstreamProxyProtocol::Socks5;
                 }
                 if form.transport != transport {
+                    if previous_transport == NewConnectionTransport::Et {
+                        form.et_jumphost_password.zeroize();
+                        form.et_jumphost_key_passphrase.zeroize();
+                    }
                     form.standalone_connection_id = None;
                     form.active_drawer = None;
                 }
@@ -391,6 +399,7 @@ impl ConnectionFormView {
             vec![
                 ProtocolEntry::BuiltIn(NewConnectionTransport::Ssh, NewConnectionField::Name),
                 ProtocolEntry::BuiltIn(NewConnectionTransport::Mosh, NewConnectionField::Name),
+                ProtocolEntry::BuiltIn(NewConnectionTransport::Et, NewConnectionField::Name),
                 ProtocolEntry::BuiltIn(NewConnectionTransport::Telnet, NewConnectionField::Host),
                 ProtocolEntry::BuiltIn(
                     NewConnectionTransport::LocalTerminal,

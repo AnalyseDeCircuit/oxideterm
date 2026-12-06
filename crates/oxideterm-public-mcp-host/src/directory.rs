@@ -44,6 +44,9 @@ impl PublicMcpHost {
         for profile in store.mosh_profiles() {
             valid_internal_keys.insert(format!("{CONNECTION_KEY_MOSH_PREFIX}{}", profile.id));
         }
+        for profile in store.et_profiles() {
+            valid_internal_keys.insert(format!("{CONNECTION_KEY_ET_PREFIX}{}", profile.id));
+        }
         for profile in store.remote_desktop_profiles() {
             valid_internal_keys.insert(format!("{CONNECTION_KEY_DESKTOP_PREFIX}{}", profile.id));
         }
@@ -168,6 +171,14 @@ impl PublicMcpHost {
                     .mosh_profiles()
                     .iter()
                     .find(|profile| profile.id == profile_id)
+            {
+                return format!(
+                    "{} ({}@{}:{})",
+                    profile.name, profile.username, profile.host, profile.ssh_port
+                );
+            }
+            if let Some(profile_id) = connection_key.strip_prefix(CONNECTION_KEY_ET_PREFIX)
+                && let Some(profile) = store.get_et_profile(profile_id)
             {
                 return format!(
                     "{} ({}@{}:{})",
@@ -484,6 +495,29 @@ impl ConnectionDirectorySnapshot {
                 }
             }
         }
+        if includes(CONNECTION_TYPE_ET) {
+            for profile in store.et_profiles() {
+                if public_profile_matches_query(
+                    &profile.name,
+                    profile.group.as_deref(),
+                    &[
+                        &profile.host,
+                        &profile.username,
+                        &profile.ssh_port.to_string(),
+                        &profile.et_port.to_string(),
+                    ],
+                    &query,
+                ) {
+                    connections.push(self.profile_directory_entry(
+                        format!("{CONNECTION_KEY_ET_PREFIX}{}", profile.id),
+                        profile.name.clone(),
+                        profile.group.clone(),
+                        CONNECTION_TYPE_ET,
+                        profile.last_used_at.map(|time| time.to_rfc3339()),
+                    ));
+                }
+            }
+        }
         for profile in store.remote_desktop_profiles().to_vec() {
             let connection_type = profile.protocol.provider_id();
             if includes(connection_type)
@@ -600,6 +634,52 @@ fn describe_connection(
                 "ip_family": profile.ip_family,
                 "prediction": profile.prediction,
                 "locale": profile.locale,
+                "identity_agent": profile.identity_agent,
+                "legacy_ssh_compatibility": profile.legacy_ssh_compatibility,
+                "color": profile.color,
+                "icon_background_color": profile.icon_background_color,
+                "icon": profile.icon,
+                "last_used_at": profile.last_used_at.map(|time| time.to_rfc3339()),
+            }
+        }));
+    }
+    if let Some(profile_id) = connection_key.strip_prefix(CONNECTION_KEY_ET_PREFIX)
+        && let Some(profile) = store.get_et_profile(profile_id)
+    {
+        let jumphost = profile.jumphost.as_ref().map(|jump| {
+            json!({
+                "host": jump.host,
+                "ssh_port": jump.ssh_port,
+                "et_port": jump.et_port,
+                "username": jump.username,
+                "auth": connections::auth_projection(&jump.auth),
+                "server_executable": jump.server_executable,
+                "server_fifo": jump.server_fifo,
+            })
+        });
+        return Ok(json!({
+            "connection": {
+                "connection_ref": connection_ref,
+                "revision": connections::connection_revision(store, connection_key),
+                "type": CONNECTION_TYPE_ET,
+                "name": profile.name,
+                "group": profile.group,
+                "notes": profile.notes,
+                "host": profile.host,
+                "ssh_port": profile.ssh_port,
+                "username": profile.username,
+                "auth": connections::auth_projection(&profile.auth),
+                "proxy_chain": connections::proxy_chain_projection(&profile.proxy_chain),
+                "et_port": profile.et_port,
+                "et_host_override": profile.et_host_override,
+                "server_executable": profile.server_executable,
+                "server_fifo": profile.server_fifo,
+                "ip_family": profile.ip_family,
+                "disconnect_timeout_secs": profile.disconnect_timeout_secs,
+                "jumphost": jumphost,
+                "tunnels": profile.tunnels,
+                "reverse_tunnels": profile.reverse_tunnels,
+                "terminal": connections::terminal_options_projection(&profile.terminal),
                 "identity_agent": profile.identity_agent,
                 "legacy_ssh_compatibility": profile.legacy_ssh_compatibility,
                 "color": profile.color,

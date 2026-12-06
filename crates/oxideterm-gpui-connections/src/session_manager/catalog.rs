@@ -54,6 +54,7 @@ impl CatalogRow {
             LocalTerminal(_) | Telnet(_) => LucideIcon::Terminal,
             Ftp(_) | StandaloneSftp(_) => LucideIcon::FolderSync,
             Mosh(_) => LucideIcon::Wifi,
+            Et(_) => LucideIcon::Terminal,
             RemoteDesktop(_) => LucideIcon::Monitor,
         }
         .into();
@@ -88,7 +89,7 @@ impl CatalogRow {
         match &self.target {
             Tunnel(id) | Plugin(id) | Connection(id) | SshConfig(id) | Serial(id)
             | Container(id) | Ble(id) | LocalTerminal(id) | Telnet(id) | Ftp(id) | Mosh(id)
-            | StandaloneSftp(id) | RemoteDesktop(id) => id,
+            | Et(id) | StandaloneSftp(id) | RemoteDesktop(id) => id,
             Discovery(_) => &self.discovery_row_id,
         }
     }
@@ -108,6 +109,7 @@ impl CatalogRow {
             Open::Telnet(id) => Row::Telnet(id.clone()),
             Open::Ftp(id) => Row::Ftp(id.clone()),
             Open::Mosh(id) => Row::Mosh(id.clone()),
+            Open::Et(id) => Row::Et(id.clone()),
             Open::StandaloneSftp(id) => Row::StandaloneSftp(id.clone()),
             Open::RemoteDesktop(id) => Row::RemoteDesktop(id.clone()),
         }

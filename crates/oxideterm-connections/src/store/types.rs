@@ -1559,6 +1559,15 @@ pub enum MoshIpFamily {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EtIpFamily {
+    #[default]
+    Auto,
+    Ipv4,
+    Ipv6,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum MoshUdpPortSelection {
     #[default]
@@ -1688,6 +1697,166 @@ impl fmt::Debug for SavedMoshProfileRuntimeSecrets {
                     .iter()
                     .map(|secret| secret.as_ref().map(|_| "[redacted secret]"))
                     .collect::<Vec<_>>(),
+            )
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SavedEtTunnelEndpoint {
+    Tcp { host: Option<String>, port: u16 },
+    Unix { path: String },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SavedEtTunnel {
+    pub id: String,
+    pub source: SavedEtTunnelEndpoint,
+    pub destination: SavedEtTunnelEndpoint,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_variable: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SavedEtJumphost {
+    pub host: String,
+    #[serde(default = "default_port")]
+    pub ssh_port: u16,
+    #[serde(default = "default_et_port")]
+    pub et_port: u16,
+    pub username: String,
+    pub auth: SavedAuth,
+    #[serde(default = "default_et_server_executable")]
+    pub server_executable: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_fifo: Option<String>,
+}
+
+fn default_et_port() -> u16 {
+    crate::ET_DEFAULT_PORT
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SavedEtProfile {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Free-form user metadata. UI copy warns against storing credentials here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_background_color: Option<String>,
+    pub host: String,
+    #[serde(default = "default_port")]
+    pub ssh_port: u16,
+    pub username: String,
+    pub auth: SavedAuth,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proxy_chain: Vec<SavedProxyHop>,
+    #[serde(default = "default_et_port")]
+    pub et_port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub et_host_override: Option<String>,
+    #[serde(default = "default_et_server_executable")]
+    pub server_executable: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_fifo: Option<String>,
+    #[serde(default)]
+    pub ip_family: EtIpFamily,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disconnect_timeout_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jumphost: Option<SavedEtJumphost>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tunnels: Vec<SavedEtTunnel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reverse_tunnels: Vec<SavedEtTunnel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub legacy_ssh_compatibility: bool,
+    #[serde(default)]
+    pub ssh_algorithms: SshAlgorithmPreferences,
+    #[serde(
+        default,
+        skip_serializing_if = "ConnectionTerminalOptions::inherits_application_defaults"
+    )]
+    pub terminal: ConnectionTerminalOptions,
+    /// Local command that must succeed before the SSH bootstrap starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_connect_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_connect_command: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<DateTime<Utc>>,
+}
+
+fn default_et_server_executable() -> String {
+    "etterminal".to_string()
+}
+
+#[derive(Clone)]
+pub struct SaveEtProfileRequest {
+    pub id: Option<String>,
+    pub name: String,
+    pub group: Option<String>,
+    pub notes: Option<String>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+    pub icon_background_color: Option<String>,
+    pub host: String,
+    pub ssh_port: u16,
+    pub username: String,
+    pub auth: SavedAuth,
+    pub proxy_chain: Vec<SavedProxyHop>,
+    pub et_port: u16,
+    pub et_host_override: Option<String>,
+    pub server_executable: String,
+    pub server_fifo: Option<String>,
+    pub ip_family: EtIpFamily,
+    pub disconnect_timeout_secs: Option<u32>,
+    pub jumphost: Option<SavedEtJumphost>,
+    pub tunnels: Vec<SavedEtTunnel>,
+    pub reverse_tunnels: Vec<SavedEtTunnel>,
+    pub identity_agent: Option<String>,
+    pub legacy_ssh_compatibility: bool,
+    pub ssh_algorithms: SshAlgorithmPreferences,
+    pub terminal: ConnectionTerminalOptions,
+    pub pre_connect_command: Option<String>,
+    pub post_connect_command: Option<String>,
+}
+
+/// Carries ET authentication secrets directly into one bootstrap attempt.
+pub struct SavedEtProfileRuntimeSecrets {
+    pub auth: Option<SecretString>,
+    pub proxy_chain: Vec<Option<SecretString>>,
+    pub jumphost_auth: Option<SecretString>,
+}
+
+impl fmt::Debug for SavedEtProfileRuntimeSecrets {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SavedEtProfileRuntimeSecrets")
+            .field("auth", &self.auth.as_ref().map(|_| "[redacted secret]"))
+            .field(
+                "proxy_chain",
+                &self
+                    .proxy_chain
+                    .iter()
+                    .map(|secret| secret.as_ref().map(|_| "[redacted secret]"))
+                    .collect::<Vec<_>>(),
+            )
+            .field(
+                "jumphost_auth",
+                &self.jumphost_auth.as_ref().map(|_| "[redacted secret]"),
             )
             .finish()
     }
@@ -2290,6 +2459,124 @@ impl MoshProfile {
     }
 }
 
+impl fmt::Debug for SavedEtProfile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SavedEtProfile")
+            .field("id", &self.id)
+            .field("ssh_port", &self.ssh_port)
+            .field("et_port", &self.et_port)
+            .field("has_jumphost", &self.jumphost.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl SavedEtProfile {
+    fn et_credential_auth_mut(&mut self, slot: &CredentialSlot) -> Result<&mut SavedAuth> {
+        match *slot {
+            CredentialSlot::Primary => Ok(&mut self.auth),
+            CredentialSlot::Hop(index) => self
+                .proxy_chain
+                .get_mut(index)
+                .map(|hop| &mut hop.auth)
+                .context("ET proxy hop credential slot not found"),
+            CredentialSlot::Jumphost => self
+                .jumphost
+                .as_mut()
+                .map(|jump| &mut jump.auth)
+                .context("ET jumphost credential slot not found"),
+            _ => bail!("Invalid ET credential slot"),
+        }
+    }
+
+    pub fn new(
+        name: impl Into<String>,
+        host: impl Into<String>,
+        ssh_port: u16,
+        username: impl Into<String>,
+        auth: SavedAuth,
+    ) -> Self {
+        let now = Utc::now();
+        Self {
+            id: Uuid::new_v4().to_string(),
+            name: name.into(),
+            group: None,
+            notes: None,
+            icon: None,
+            color: None,
+            icon_background_color: None,
+            host: host.into(),
+            ssh_port,
+            username: username.into(),
+            auth,
+            proxy_chain: Vec::new(),
+            et_port: default_et_port(),
+            et_host_override: None,
+            server_executable: default_et_server_executable(),
+            server_fifo: None,
+            ip_family: EtIpFamily::Auto,
+            disconnect_timeout_secs: None,
+            jumphost: None,
+            tunnels: Vec::new(),
+            reverse_tunnels: Vec::new(),
+            identity_agent: None,
+            legacy_ssh_compatibility: false,
+            ssh_algorithms: SshAlgorithmPreferences::default(),
+            terminal: ConnectionTerminalOptions::default(),
+            pre_connect_command: None,
+            post_connect_command: None,
+            created_at: now,
+            updated_at: now,
+            last_used_at: None,
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.id.trim().is_empty() {
+            bail!("ET profile id is required");
+        }
+        if self.name.trim().is_empty() {
+            bail!("ET profile name is required");
+        }
+        if self.host.trim().is_empty() {
+            bail!("ET host is required");
+        }
+        if self.ssh_port == 0 {
+            bail!("ET SSH port must be greater than zero");
+        }
+        if self.username.trim().is_empty() {
+            bail!("ET username is required");
+        }
+        if self.server_executable.trim().is_empty() {
+            bail!("ET server executable is required");
+        }
+        if self.et_port == 0 {
+            bail!("ET port must be greater than zero");
+        }
+        if let Some(jump) = &self.jumphost {
+            if jump.host.trim().is_empty()
+                || jump.username.trim().is_empty()
+                || jump.ssh_port == 0
+                || jump.et_port == 0
+                || jump.server_executable.trim().is_empty()
+            {
+                bail!("Invalid ET jumphost");
+            }
+        }
+        let mut ids = std::collections::HashSet::new();
+        for tunnel in self.tunnels.iter().chain(&self.reverse_tunnels) {
+            if tunnel.id.trim().is_empty() || !ids.insert(&tunnel.id) {
+                bail!("ET tunnel IDs must be nonempty and unique");
+            }
+        }
+        self.ssh_algorithms.validate()?;
+        for hop in &self.proxy_chain {
+            hop.ssh_algorithms.validate()?;
+        }
+        Ok(())
+    }
+}
+
 impl StandaloneSftpProfile {
     pub fn new(
         name: impl Into<String>,
@@ -2597,6 +2884,10 @@ pub struct ConnectionStoreData {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mosh_tombstones: Vec<DeletedConnectionTombstone>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub et_profiles: Vec<SavedEtProfile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub et_tombstones: Vec<DeletedConnectionTombstone>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub standalone_sftp_profiles: Vec<StandaloneSftpProfile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub standalone_sftp_tombstones: Vec<DeletedConnectionTombstone>,
@@ -2644,7 +2935,9 @@ impl Default for ConnectionStoreData {
             ftp_profiles: Vec::new(),
             ftp_tombstones: Vec::new(),
             mosh_profiles: Vec::new(),
+            et_profiles: Vec::new(),
             mosh_tombstones: Vec::new(),
+            et_tombstones: Vec::new(),
             standalone_sftp_profiles: Vec::new(),
             standalone_sftp_tombstones: Vec::new(),
             remote_desktop_profiles: Vec::new(),
@@ -2708,6 +3001,17 @@ pub struct MoshProfilesSyncSnapshot {
     pub exported_at: String,
     #[serde(default)]
     pub records: Vec<MoshProfile>,
+    #[serde(default)]
+    pub tombstones: Vec<DeletedConnectionTombstone>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtProfilesSyncSnapshot {
+    pub revision: String,
+    pub exported_at: String,
+    #[serde(default)]
+    pub records: Vec<SavedEtProfile>,
     #[serde(default)]
     pub tombstones: Vec<DeletedConnectionTombstone>,
 }

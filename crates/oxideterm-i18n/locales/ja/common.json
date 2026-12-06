@@ -3,6 +3,10 @@
     "required": "接続する前に Mosh プラグインをインストールまたは有効にしてください。",
     "ready": "Mosh プラグインはインストール済みで有効です。"
   },
+  "et_plugin": {
+    "required": "接続する前に Eternal Terminal プラグインをインストールまたは有効化してください。",
+    "ready": "Eternal Terminal プラグインはインストールされ有効です。"
+  },
   "file_preview": {
     "entry_file_offset": "エントリーポイントのファイル位置",
     "subject": "主体",
@@ -519,6 +523,7 @@
         "sync_ble_profiles": "BLE プロファイルを同期",
         "sync_telnet_profiles": "Telnet プロファイルを同期",
         "sync_mosh_profiles": "Mosh プロファイルを同期",
+        "sync_et_profiles": "Eternal Terminal プロファイルを同期",
         "sync_remote_desktop_profiles": "リモートデスクトップ接続を同期",
         "sync_app_settings": "アプリ設定を同期",
         "include_local_terminal_env_vars": "ローカル端末の環境変数を含める",
@@ -564,6 +569,7 @@
         "ble_profiles_detail": "BLE デバイスプロファイルが含まれます。",
         "telnet_profiles_detail": "Telnet 接続プロファイルが含まれます。",
         "mosh_profiles_detail": "端末固有の認証情報を除いた Mosh 接続プロファイルが含まれます。",
+        "et_profiles_detail": "Eternal Terminal 接続プロファイルはデバイスローカルの認証情報なしで含まれます。",
         "app_settings_sections_detail": "選択済みセクション: {{sections}}",
         "app_settings_disabled_detail": "現在の同期範囲ではアプリケーション設定は除外されています。",
         "plugin_settings_all_detail": "同期可能なすべてのプラグイン設定が含まれます。",
@@ -740,6 +746,7 @@
         "ble_profiles_label": "BLE プロファイル",
         "telnet_profiles_label": "Telnet プロファイル",
         "mosh_profiles_label": "Mosh プロファイル",
+        "et_profiles_label": "Eternal Terminal プロファイル",
         "will_import": "インポート対象",
         "will_merge": "マージ対象",
         "will_replace": "置換対象",
@@ -761,6 +768,7 @@
         "toggle_ble_profiles": "BLE プロファイルをインポート ({{count}})",
         "toggle_telnet_profiles": "Telnet プロファイルをインポート ({{count}})",
         "toggle_mosh_profiles": "Mosh プロファイルをインポート ({{count}})",
+        "toggle_et_profiles": "Eternal Terminal プロファイルをインポート（{{count}}）",
         "toggle_remote_desktop_profiles": "リモートデスクトップ接続をインポート ({{count}})",
         "section_field_count": "{{count}} 項目",
         "section_general": "一般",

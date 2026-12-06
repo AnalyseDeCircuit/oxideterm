@@ -116,6 +116,11 @@ impl CloudSyncOperationService {
             filter_mosh_profiles_snapshot(&mut snapshot, filter.mosh_profile_ids.as_ref());
             options.mosh_profiles_json = Some(serde_json::to_string(&snapshot)?);
         }
+        if scope.sync_et_profiles {
+            let mut snapshot = connections.export_et_profiles_snapshot()?;
+            filter_et_profiles_snapshot(&mut snapshot, filter.et_profile_ids.as_ref());
+            options.et_profiles_snapshot = Some(snapshot);
+        }
         if scope.sync_connections {
             let mut snapshot = connections.export_standalone_sftp_profiles_snapshot()?;
             filter_standalone_sftp_deletions(&mut snapshot, filter.connection_ids.as_ref());

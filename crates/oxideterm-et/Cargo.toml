@@ -1,0 +1,23 @@
+[package]
+name = "oxideterm-et"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["host"]
+host = ["dep:oxideterm-ssh", "dep:rand"]
+
+[dependencies]
+oxideterm-ssh = { path = "../oxideterm-ssh", optional = true }
+rand = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+zeroize = { workspace = true, features = ["derive"] }
+
+[lints]
+workspace = true

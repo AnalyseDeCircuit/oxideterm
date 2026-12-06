@@ -1404,6 +1404,15 @@ impl TerminalTriggerPage<'_> {
                 format!("Mosh · {}", profile.name),
             )
         }));
+        options.extend(self.connection_store.et_profiles().iter().map(|profile| {
+            (
+                SavedConnectionRef {
+                    kind: SavedConnectionKind::Et,
+                    id: profile.id.clone(),
+                },
+                format!("ET · {}", profile.name),
+            )
+        }));
         options.extend(
             self.connection_store
                 .serial_profiles()

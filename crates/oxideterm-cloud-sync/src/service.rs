@@ -7,8 +7,8 @@ use anyhow::{Context, Result, bail};
 use chrono::DateTime;
 use oxideterm_connections::{
     ApplySavedConnectionsSyncOutcome, BleProfilesSyncSnapshot, ConnectionStore,
-    ContainerProfilesSyncSnapshot, ManagedSshKeyInfo, MoshProfilesSyncSnapshot,
-    RemoteDesktopProfilesSyncSnapshot, SavedConnectionsConflictStrategy,
+    ContainerProfilesSyncSnapshot, EtProfilesSyncSnapshot, ManagedSshKeyInfo,
+    MoshProfilesSyncSnapshot, RemoteDesktopProfilesSyncSnapshot, SavedConnectionsConflictStrategy,
     SavedConnectionsSyncSnapshot, SerialProfilesSyncSnapshot, StandaloneSftpProfilesSyncSnapshot,
     TelnetProfilesSyncSnapshot, oxide_file::EncryptedPluginSetting,
 };
@@ -42,6 +42,7 @@ pub struct CloudSyncLocalSnapshot {
     pub ble_profiles_record_count: usize,
     pub telnet_profiles_record_count: usize,
     pub mosh_profiles_record_count: usize,
+    pub et_profiles_record_count: usize,
     pub remote_desktop_profiles_record_count: usize,
     pub sensitive_credentials_record_count: usize,
 }
@@ -57,6 +58,7 @@ pub struct CloudSyncApplyOutcome {
     pub ble_profiles_applied: usize,
     pub telnet_profiles_applied: usize,
     pub mosh_profiles_applied: usize,
+    pub et_profiles_applied: usize,
     pub remote_desktop_profiles_applied: usize,
     pub app_settings_applied: usize,
     pub plugin_settings_applied: usize,
@@ -89,6 +91,7 @@ pub fn build_local_snapshot(
     let ble_profiles_snapshot = connection_store.export_ble_profiles_snapshot()?;
     let telnet_profiles_snapshot = connection_store.export_telnet_profiles_snapshot()?;
     let mosh_profiles_snapshot = connection_store.export_mosh_profiles_snapshot()?;
+    let et_profiles_snapshot = connection_store.export_et_profiles_snapshot()?;
     let standalone_sftp_profiles_snapshot =
         connection_store.export_standalone_sftp_profiles_snapshot()?;
     let remote_desktop_profiles_snapshot =
@@ -122,6 +125,9 @@ pub fn build_local_snapshot(
         ble_profiles_revision: Some(ble_profiles_snapshot.revision.clone()),
         telnet_profiles_revision: Some(telnet_profiles_snapshot.revision.clone()),
         mosh_profiles_revision: Some(mosh_profiles_snapshot.revision.clone()),
+        et_profiles_revision: (!et_profiles_snapshot.records.is_empty()
+            || !et_profiles_snapshot.tombstones.is_empty())
+        .then_some(et_profiles_snapshot.revision),
         remote_desktop_profiles_revision: Some(remote_desktop_profiles_snapshot.revision.clone()),
         sensitive_credentials_revision: Some(sensitive_credentials_revision),
         settings_revision: Some(tauri_simple_stable_hash(&syncable_settings_payload)?),
@@ -144,6 +150,7 @@ pub fn build_local_snapshot(
         ble_profiles_record_count: ble_profiles_snapshot.records.len(),
         telnet_profiles_record_count: telnet_profiles_snapshot.records.len(),
         mosh_profiles_record_count: mosh_profiles_snapshot.records.len(),
+        et_profiles_record_count: et_profiles_snapshot.records.len(),
         remote_desktop_profiles_record_count: remote_desktop_profiles_snapshot.records.len(),
         sensitive_credentials_record_count: if scope.sync_connections {
             connections_snapshot.record_count()
@@ -191,6 +198,7 @@ pub fn apply_structured_snapshots(
         ble_profiles_snapshot,
         telnet_profiles_snapshot,
         mosh_profiles_snapshot,
+        None,
         standalone_sftp_profiles_snapshot,
         remote_desktop_profiles_snapshot,
         app_settings_snapshots,
@@ -212,6 +220,7 @@ pub(crate) fn apply_structured_snapshots_with_credentials(
     ble_profiles_snapshot: Option<BleProfilesSyncSnapshot>,
     telnet_profiles_snapshot: Option<TelnetProfilesSyncSnapshot>,
     mosh_profiles_snapshot: Option<MoshProfilesSyncSnapshot>,
+    et_profiles_snapshot: Option<EtProfilesSyncSnapshot>,
     standalone_sftp_profiles_snapshot: Option<StandaloneSftpProfilesSyncSnapshot>,
     mut remote_desktop_profiles_snapshot: Option<RemoteDesktopProfilesSyncSnapshot>,
     app_settings_snapshots: BTreeMap<String, String>,
@@ -248,6 +257,9 @@ pub(crate) fn apply_structured_snapshots_with_credentials(
             + mosh_profiles_snapshot
                 .as_ref()
                 .map_or(0, |snapshot| snapshot.records.len())
+            + et_profiles_snapshot
+                .as_ref()
+                .map_or(0, |snapshot| snapshot.records.len())
             + standalone_sftp_profiles_snapshot
                 .as_ref()
                 .map_or(0, |snapshot| snapshot.records.len())
@@ -280,6 +292,7 @@ pub(crate) fn apply_structured_snapshots_with_credentials(
                 ble_profiles_snapshot.as_ref(),
                 telnet_profiles_snapshot.as_ref(),
                 mosh_profiles_snapshot.as_ref(),
+                et_profiles_snapshot.as_ref(),
                 standalone_sftp_profiles_snapshot.as_ref(),
                 remote_desktop_profiles_snapshot.as_ref(),
                 &app_settings_snapshots,
@@ -412,6 +425,11 @@ pub(crate) fn apply_structured_snapshots_with_credentials(
                 } else {
                     0
                 };
+                let et_profiles_applied = if let Some(snapshot) = et_profiles_snapshot {
+                    connection_store.apply_et_profiles_snapshot(snapshot)?
+                } else {
+                    0
+                };
                 if let Some(snapshot) = standalone_sftp_profiles_snapshot {
                     standalone_sftp_applied =
                         connection_store.apply_standalone_sftp_profiles_snapshot(snapshot)?;
@@ -469,6 +487,7 @@ pub(crate) fn apply_structured_snapshots_with_credentials(
                     ble_profiles_applied,
                     telnet_profiles_applied,
                     mosh_profiles_applied,
+                    et_profiles_applied,
                     remote_desktop_profiles_applied,
                     app_settings_applied,
                     plugin_settings_applied,
@@ -590,7 +609,7 @@ pub(crate) fn apply_structured_snapshots_with_credentials(
             outcome.serial_profiles_applied + outcome.container_profiles_applied
                 + outcome.ble_profiles_applied
                 + outcome.telnet_profiles_applied
-                + outcome.mosh_profiles_applied + standalone_sftp_applied
+                + outcome.mosh_profiles_applied + outcome.et_profiles_applied + standalone_sftp_applied
                 + outcome.remote_desktop_profiles_applied,
             outcome.app_settings_applied,
             outcome.plugin_settings_applied,
@@ -620,6 +639,7 @@ pub(crate) fn apply_structured_snapshots_with_credentials(
                     + outcome.ble_profiles_applied
                     + outcome.telnet_profiles_applied
                     + outcome.mosh_profiles_applied
+                    + outcome.et_profiles_applied
                     + standalone_sftp_applied
                     + outcome.remote_desktop_profiles_applied
                     + outcome.app_settings_applied
@@ -740,6 +760,7 @@ fn preflight_structured_snapshots(
     ble_profiles_snapshot: Option<&BleProfilesSyncSnapshot>,
     telnet_profiles_snapshot: Option<&TelnetProfilesSyncSnapshot>,
     mosh_profiles_snapshot: Option<&MoshProfilesSyncSnapshot>,
+    et_profiles_snapshot: Option<&EtProfilesSyncSnapshot>,
     standalone_sftp_profiles_snapshot: Option<&StandaloneSftpProfilesSyncSnapshot>,
     remote_desktop_profiles_snapshot: Option<&RemoteDesktopProfilesSyncSnapshot>,
     app_settings_snapshots: &BTreeMap<String, String>,
@@ -778,6 +799,12 @@ fn preflight_structured_snapshots(
         profile.validate()?;
     }
     for profile in mosh_profiles_snapshot
+        .into_iter()
+        .flat_map(|snapshot| &snapshot.records)
+    {
+        profile.validate()?;
+    }
+    for profile in et_profiles_snapshot
         .into_iter()
         .flat_map(|snapshot| &snapshot.records)
     {
@@ -1093,6 +1120,7 @@ mod tests {
             &mut store,
             &ForwardingRegistry::new(),
             &mut settings,
+            None,
             None,
             None,
             None,

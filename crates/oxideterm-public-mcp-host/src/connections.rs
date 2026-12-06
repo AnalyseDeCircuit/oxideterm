@@ -5,15 +5,17 @@ use oxideterm_connections::{
     ConnectionTerminalDeleteSequence, ConnectionTerminalEncoding, ConnectionTerminalOptions,
     ConnectionTerminalSessionLogPolicy, ConnectionX11ForwardingMode,
     ConnectionX11ForwardingOptions, DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS,
-    DEFAULT_X11_UNTRUSTED_TIMEOUT_SECONDS, MoshIpFamily, MoshPredictionMode, MoshUdpPortSelection,
-    SaveConnectionRequest, SaveMoshProfileRequest, SaveRemoteDesktopProfileRequest,
-    SaveSerialProfileRequest, SaveTelnetProfileRequest, SavedAuth, SavedConnection, SavedProxyHop,
+    DEFAULT_X11_UNTRUSTED_TIMEOUT_SECONDS, EtIpFamily, MoshIpFamily, MoshPredictionMode,
+    MoshUdpPortSelection, SaveConnectionRequest, SaveEtProfileRequest, SaveMoshProfileRequest,
+    SaveRemoteDesktopProfileRequest, SaveSerialProfileRequest, SaveTelnetProfileRequest, SavedAuth,
+    SavedConnection, SavedEtJumphost, SavedEtTunnel, SavedEtTunnelEndpoint, SavedProxyHop,
     SavedUpstreamProxyAuth, SavedUpstreamProxyConfig, SavedUpstreamProxyPolicy,
     SavedUpstreamProxyProtocol, SecretString, SerialFlowControl, SerialParity, SshChannelStrategy,
 };
 use oxideterm_public_mcp::{
     ClientRef, ConnectionRef, DomainRequest, PublicConnectionAuth, PublicCredentialSlot,
-    PublicMoshIpFamily, PublicMoshPredictionMode, PublicMoshUdpPortSelection,
+    PublicEtIpFamily, PublicEtTunnel, PublicEtTunnelEndpoint, PublicMoshIpFamily,
+    PublicMoshPredictionMode, PublicMoshUdpPortSelection, PublicProxyHopProfile,
     PublicRdpNetworkProfile, PublicRemoteDesktopOptions, PublicSavedConnectionProfile,
     PublicSerialFlowControl, PublicSerialParity, PublicSshChannelStrategy,
     PublicTerminalBackspaceSequence, PublicTerminalDeleteSequence, PublicTerminalEncoding,
@@ -30,8 +32,9 @@ use oxideterm_remote_desktop::{
 use serde_json::{Value, json};
 
 use super::{
-    CONNECTION_KEY_DESKTOP_PREFIX, CONNECTION_KEY_MOSH_PREFIX, CONNECTION_KEY_SERIAL_PREFIX,
-    CONNECTION_KEY_SSH_PREFIX, CONNECTION_KEY_TELNET_PREFIX, PublicMcpHost, finish_serialized,
+    CONNECTION_KEY_DESKTOP_PREFIX, CONNECTION_KEY_ET_PREFIX, CONNECTION_KEY_MOSH_PREFIX,
+    CONNECTION_KEY_SERIAL_PREFIX, CONNECTION_KEY_SSH_PREFIX, CONNECTION_KEY_TELNET_PREFIX,
+    CONNECTION_TYPE_ET, PublicMcpHost, finish_serialized,
 };
 
 impl PublicMcpHost {
@@ -436,35 +439,10 @@ fn save_profile(
         PublicSavedConnectionProfile::Mosh(profile) => {
             let existing_id = typed_existing_id(existing_key, CONNECTION_KEY_MOSH_PREFIX, "mosh")?;
             let existing = existing_id.and_then(|id| store.get_mosh_profile(id));
-            let proxy_chain = profile
-                .proxy_chain
-                .iter()
-                .enumerate()
-                .map(|(index, hop)| {
-                    let matching_hop = existing
-                        .and_then(|profile| profile.proxy_chain.get(index))
-                        .filter(|existing_hop| {
-                            existing_hop.host == hop.host.trim()
-                                && existing_hop.port == hop.port
-                                && existing_hop.username == hop.username.trim()
-                        });
-                    Ok(SavedProxyHop {
-                        totp_credential_id: matching_hop
-                            .and_then(|hop| hop.totp_credential_id.clone()),
-                        host: hop.host.clone(),
-                        port: hop.port,
-                        username: hop.username.clone(),
-                        auth: saved_auth(&hop.auth, matching_hop.map(|hop| &hop.auth))?,
-                        agent_forwarding: hop.agent_forwarding,
-                        identity_agent: hop.identity_agent.clone(),
-                        agent_forwarding_socket: hop.agent_forwarding_socket.clone(),
-                        legacy_ssh_compatibility: hop.legacy_ssh_compatibility,
-                        ssh_algorithms: matching_hop
-                            .map(|hop| hop.ssh_algorithms.clone())
-                            .unwrap_or_default(),
-                    })
-                })
-                .collect::<Result<Vec<_>, String>>()?;
+            let proxy_chain = saved_proxy_chain(
+                &profile.proxy_chain,
+                existing.map_or(&[], |profile| profile.proxy_chain.as_slice()),
+            )?;
             let saved = store
                 .upsert_mosh_profile(SaveMoshProfileRequest {
                     pre_connect_command: existing
@@ -513,12 +491,146 @@ fn save_profile(
                 .map_err(public_store_error)?;
             Ok(format!("{CONNECTION_KEY_MOSH_PREFIX}{}", saved.id))
         }
+        PublicSavedConnectionProfile::Et(profile) => {
+            let existing_id =
+                typed_existing_id(existing_key, CONNECTION_KEY_ET_PREFIX, CONNECTION_TYPE_ET)?;
+            let existing = existing_id.and_then(|id| store.get_et_profile(id));
+            let primary_auth = existing
+                .filter(|saved| {
+                    saved.host == profile.host.trim()
+                        && saved.ssh_port == profile.ssh_port
+                        && saved.username == profile.username.trim()
+                })
+                .map(|saved| &saved.auth);
+            let proxy_chain = saved_proxy_chain(
+                &profile.proxy_chain,
+                existing.map_or(&[], |profile| profile.proxy_chain.as_slice()),
+            )?;
+            let jumphost = profile
+                .jumphost
+                .as_ref()
+                .map(|jump| {
+                    let prior_auth = existing
+                        .and_then(|saved| saved.jumphost.as_ref())
+                        .filter(|saved| {
+                            saved.host == jump.host.trim()
+                                && saved.ssh_port == jump.ssh_port
+                                && saved.username == jump.username.trim()
+                        })
+                        .map(|saved| &saved.auth);
+                    Ok::<_, String>(SavedEtJumphost {
+                        host: jump.host.clone(),
+                        ssh_port: jump.ssh_port,
+                        et_port: jump.et_port,
+                        username: jump.username.clone(),
+                        auth: saved_auth(&jump.auth, prior_auth)?,
+                        server_executable: jump.server_executable.clone(),
+                        server_fifo: jump.server_fifo.clone(),
+                    })
+                })
+                .transpose()?;
+            let saved = store
+                .upsert_et_profile(SaveEtProfileRequest {
+                    id: existing_id.map(ToOwned::to_owned),
+                    name: profile.name.clone(),
+                    group: profile.group.clone(),
+                    notes: profile.notes.clone(),
+                    icon: profile.icon.clone(),
+                    color: profile.color.clone(),
+                    icon_background_color: profile.icon_background_color.clone(),
+                    host: profile.host.clone(),
+                    ssh_port: profile.ssh_port,
+                    username: profile.username.clone(),
+                    auth: saved_auth(&profile.auth, primary_auth)?,
+                    proxy_chain,
+                    et_port: profile.et_port,
+                    et_host_override: profile.et_host_override.clone(),
+                    server_executable: profile.server_executable.clone(),
+                    server_fifo: profile.server_fifo.clone(),
+                    ip_family: match profile.ip_family {
+                        PublicEtIpFamily::Auto => EtIpFamily::Auto,
+                        PublicEtIpFamily::Ipv4 => EtIpFamily::Ipv4,
+                        PublicEtIpFamily::Ipv6 => EtIpFamily::Ipv6,
+                    },
+                    disconnect_timeout_secs: profile.disconnect_timeout_secs,
+                    jumphost,
+                    tunnels: profile.tunnels.iter().map(saved_et_tunnel).collect(),
+                    reverse_tunnels: profile
+                        .reverse_tunnels
+                        .iter()
+                        .map(saved_et_tunnel)
+                        .collect(),
+                    identity_agent: profile.identity_agent.clone(),
+                    legacy_ssh_compatibility: profile.legacy_ssh_compatibility,
+                    ssh_algorithms: existing
+                        .map(|saved| saved.ssh_algorithms.clone())
+                        .unwrap_or_default(),
+                    terminal: terminal_options(&profile.terminal),
+                    pre_connect_command: existing
+                        .and_then(|saved| saved.pre_connect_command.clone()),
+                    post_connect_command: existing
+                        .and_then(|saved| saved.post_connect_command.clone()),
+                })
+                .map_err(public_store_error)?;
+            Ok(format!("{CONNECTION_KEY_ET_PREFIX}{}", saved.id))
+        }
         PublicSavedConnectionProfile::Rdp(profile) => {
             save_remote_desktop_profile(store, existing_key, profile, RemoteDesktopProtocol::Rdp)
         }
         PublicSavedConnectionProfile::Vnc(profile) => {
             save_remote_desktop_profile(store, existing_key, profile, RemoteDesktopProtocol::Vnc)
         }
+    }
+}
+
+fn saved_proxy_chain(
+    hops: &[PublicProxyHopProfile],
+    existing: &[SavedProxyHop],
+) -> Result<Vec<SavedProxyHop>, String> {
+    hops.iter()
+        .enumerate()
+        .map(|(index, hop)| {
+            let matching_hop = existing.get(index).filter(|existing_hop| {
+                existing_hop.host == hop.host.trim()
+                    && existing_hop.port == hop.port
+                    && existing_hop.username == hop.username.trim()
+            });
+            Ok(SavedProxyHop {
+                totp_credential_id: matching_hop.and_then(|hop| hop.totp_credential_id.clone()),
+                host: hop.host.clone(),
+                port: hop.port,
+                username: hop.username.clone(),
+                auth: saved_auth(&hop.auth, matching_hop.map(|hop| &hop.auth))?,
+                agent_forwarding: hop.agent_forwarding,
+                identity_agent: hop.identity_agent.clone(),
+                agent_forwarding_socket: hop.agent_forwarding_socket.clone(),
+                legacy_ssh_compatibility: hop.legacy_ssh_compatibility,
+                ssh_algorithms: matching_hop
+                    .map(|hop| hop.ssh_algorithms.clone())
+                    .unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+fn saved_et_tunnel(tunnel: &PublicEtTunnel) -> SavedEtTunnel {
+    fn endpoint(endpoint: &PublicEtTunnelEndpoint) -> SavedEtTunnelEndpoint {
+        match endpoint {
+            PublicEtTunnelEndpoint::Tcp { host, port } => SavedEtTunnelEndpoint::Tcp {
+                host: host.clone(),
+                port: *port,
+            },
+            PublicEtTunnelEndpoint::Unix { path } => {
+                SavedEtTunnelEndpoint::Unix { path: path.clone() }
+            }
+        }
+    }
+
+    SavedEtTunnel {
+        id: tunnel.id.clone(),
+        source: endpoint(&tunnel.source),
+        destination: endpoint(&tunnel.destination),
+        environment_variable: tunnel.environment_variable.clone(),
     }
 }
 
@@ -850,8 +962,27 @@ fn store_credential(
                     .map_err(|_| "The proxy hop index is outside the supported range")?,
                 secret,
             ),
+            PublicCredentialSlot::Jumphost => {
+                return Err("Only ET profiles expose a jumphost credential slot".to_owned());
+            }
             PublicCredentialSlot::UpstreamProxy => {
                 return Err("Mosh does not expose an upstream proxy credential slot".to_owned());
+            }
+        }
+        .map_err(public_store_error);
+    }
+    if let Some(id) = key.strip_prefix(CONNECTION_KEY_ET_PREFIX) {
+        return match slot {
+            PublicCredentialSlot::Primary => store.store_et_profile_credential(id, secret),
+            PublicCredentialSlot::ProxyHop { index } => store.store_et_proxy_hop_credential(
+                id,
+                usize::try_from(index)
+                    .map_err(|_| "The proxy hop index is outside the supported range")?,
+                secret,
+            ),
+            PublicCredentialSlot::Jumphost => store.store_et_jumphost_credential(id, secret),
+            PublicCredentialSlot::UpstreamProxy => {
+                return Err("ET does not expose an upstream proxy credential slot".to_owned());
             }
         }
         .map_err(public_store_error);
@@ -886,8 +1017,26 @@ fn forget_credential(
                 usize::try_from(index)
                     .map_err(|_| "The proxy hop index is outside the supported range")?,
             ),
+            PublicCredentialSlot::Jumphost => {
+                return Err("Only ET profiles expose a jumphost credential slot".to_owned());
+            }
             PublicCredentialSlot::UpstreamProxy => {
                 return Err("Mosh does not expose an upstream proxy credential slot".to_owned());
+            }
+        }
+        .map_err(public_store_error);
+    }
+    if let Some(id) = key.strip_prefix(CONNECTION_KEY_ET_PREFIX) {
+        return match slot {
+            PublicCredentialSlot::Primary => store.forget_et_profile_credential(id),
+            PublicCredentialSlot::ProxyHop { index } => store.forget_et_proxy_hop_credential(
+                id,
+                usize::try_from(index)
+                    .map_err(|_| "The proxy hop index is outside the supported range")?,
+            ),
+            PublicCredentialSlot::Jumphost => store.forget_et_jumphost_credential(id),
+            PublicCredentialSlot::UpstreamProxy => {
+                return Err("ET does not expose an upstream proxy credential slot".to_owned());
             }
         }
         .map_err(public_store_error);
@@ -912,6 +1061,9 @@ fn connection_credential_slot(
             .map(|index| ConnectionCredentialSlot::ProxyHop { index })
             .map_err(|_| "The proxy hop index is outside the supported range".to_owned()),
         PublicCredentialSlot::UpstreamProxy => Ok(ConnectionCredentialSlot::UpstreamProxy),
+        PublicCredentialSlot::Jumphost => {
+            Err("Only ET profiles expose a jumphost credential slot".to_owned())
+        }
     }
 }
 
@@ -951,6 +1103,22 @@ fn credential_status(store: &oxideterm_connections::ConnectionStore, key: &str) 
                 .enumerate()
                 .map(|(index, hop)| auth_status("proxy_hop", u32::try_from(index).ok(), &hop.auth)),
         );
+        return slots;
+    }
+    if let Some(id) = key.strip_prefix(CONNECTION_KEY_ET_PREFIX)
+        && let Some(profile) = store.get_et_profile(id)
+    {
+        let mut slots = vec![auth_status("primary", None, &profile.auth)];
+        slots.extend(
+            profile
+                .proxy_chain
+                .iter()
+                .enumerate()
+                .map(|(index, hop)| auth_status("proxy_hop", u32::try_from(index).ok(), &hop.auth)),
+        );
+        if let Some(jump) = &profile.jumphost {
+            slots.push(auth_status("jumphost", None, &jump.auth));
+        }
         return slots;
     }
     if let Some(id) = key.strip_prefix(CONNECTION_KEY_DESKTOP_PREFIX)
@@ -1029,6 +1197,8 @@ pub fn connection_revision(
             .updated_at
     } else if let Some(id) = key.strip_prefix(CONNECTION_KEY_MOSH_PREFIX) {
         store.get_mosh_profile(id)?.updated_at
+    } else if let Some(id) = key.strip_prefix(CONNECTION_KEY_ET_PREFIX) {
+        store.get_et_profile(id)?.updated_at
     } else if let Some(id) = key.strip_prefix(CONNECTION_KEY_DESKTOP_PREFIX) {
         store.get_remote_desktop_profile(id)?.updated_at
     } else {
@@ -1042,22 +1212,6 @@ pub(super) fn ssh_connection_projection(
     revision: String,
     connection: &SavedConnection,
 ) -> Value {
-    let proxy_chain = connection
-        .proxy_chain
-        .iter()
-        .map(|hop| {
-            json!({
-                "host": hop.host,
-                "port": hop.port,
-                "username": hop.username,
-                "auth": auth_projection(&hop.auth),
-                "agent_forwarding": hop.agent_forwarding,
-                "identity_agent": hop.identity_agent,
-                "agent_forwarding_socket": hop.agent_forwarding_socket,
-                "legacy_ssh_compatibility": hop.legacy_ssh_compatibility,
-            })
-        })
-        .collect::<Vec<_>>();
     json!({
         "connection_ref": connection_ref,
         "revision": revision,
@@ -1069,7 +1223,7 @@ pub(super) fn ssh_connection_projection(
         "port": connection.port,
         "username": connection.username,
         "auth": auth_projection(&connection.auth),
-        "proxy_chain": proxy_chain,
+        "proxy_chain": proxy_chain_projection(&connection.proxy_chain),
         "upstream_proxy": upstream_proxy_projection(&connection.upstream_proxy),
         "color": connection.color,
         "icon_background_color": connection.icon_background_color,
@@ -1097,6 +1251,23 @@ pub(super) fn ssh_connection_projection(
         "terminal": terminal_options_projection(&connection.options.terminal),
         "last_used_at": connection.last_used_at.map(|time| time.to_rfc3339()),
     })
+}
+
+pub(super) fn proxy_chain_projection(hops: &[SavedProxyHop]) -> Vec<Value> {
+    hops.iter()
+        .map(|hop| {
+            json!({
+                "host": hop.host,
+                "port": hop.port,
+                "username": hop.username,
+                "auth": auth_projection(&hop.auth),
+                "agent_forwarding": hop.agent_forwarding,
+                "identity_agent": hop.identity_agent,
+                "agent_forwarding_socket": hop.agent_forwarding_socket,
+                "legacy_ssh_compatibility": hop.legacy_ssh_compatibility,
+            })
+        })
+        .collect()
 }
 
 pub(super) fn auth_projection(auth: &SavedAuth) -> Value {

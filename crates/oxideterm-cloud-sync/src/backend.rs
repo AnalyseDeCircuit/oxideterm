@@ -836,6 +836,9 @@ fn normalize_structured_section_revisions(
     revisions.mosh_profiles = revisions
         .mosh_profiles
         .or_else(|| sections.mosh_profiles.map(|entry| entry.revision));
+    revisions.et_profiles = revisions
+        .et_profiles
+        .or_else(|| sections.et_profiles.map(|entry| entry.revision));
     revisions.remote_desktop_profiles = revisions
         .remote_desktop_profiles
         .or_else(|| sections.remote_desktop_profiles.map(|entry| entry.revision));

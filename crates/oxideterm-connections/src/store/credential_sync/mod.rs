@@ -21,6 +21,7 @@ pub enum CredentialOwner {
     Connection(String),
     StandaloneSftp(String),
     Mosh(String),
+    Et(String),
     RemoteDesktop(String),
     Telnet(String),
     Ftp(String),
@@ -37,6 +38,7 @@ pub enum CredentialSlot {
     SecondaryPrimary,
     SecondaryHop(usize),
     SecondaryProxy,
+    Jumphost,
 }
 
 /// Portable identity excludes device-local references and all secret values.
@@ -54,6 +56,7 @@ pub struct CredentialSyncSelection {
     pub connection_ids: BTreeSet<String>,
     pub sftp_ids: BTreeSet<String>,
     pub mosh_ids: BTreeSet<String>,
+    pub et_ids: BTreeSet<String>,
     pub remote_desktop_ids: BTreeSet<String>,
     pub telnet_ids: BTreeSet<String>,
     pub ftp_ids: BTreeSet<String>,
@@ -68,6 +71,7 @@ impl CredentialSyncSelection {
             CredentialOwner::Connection(id) => self.connection_ids.contains(id),
             CredentialOwner::StandaloneSftp(id) => self.sftp_ids.contains(id),
             CredentialOwner::Mosh(id) => self.mosh_ids.contains(id),
+            CredentialOwner::Et(id) => self.et_ids.contains(id),
             CredentialOwner::RemoteDesktop(id) => self.remote_desktop_ids.contains(id),
             CredentialOwner::Telnet(id) => self.telnet_ids.contains(id),
             CredentialOwner::Ftp(id) => self.ftp_ids.contains(id),
@@ -147,6 +151,11 @@ impl ConnectionStore {
                 .collect::<Vec<_>>(),
             self.data
                 .mosh_profiles
+                .iter()
+                .map(|p| (&p.id, p.updated_at))
+                .collect::<Vec<_>>(),
+            self.data
+                .et_profiles
                 .iter()
                 .map(|p| (&p.id, p.updated_at))
                 .collect::<Vec<_>>(),

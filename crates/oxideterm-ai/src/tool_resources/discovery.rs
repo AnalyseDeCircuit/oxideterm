@@ -13,6 +13,7 @@ pub fn ai_tab_kind_label(kind: &TabKind) -> &'static str {
         TabKind::LocalTerminal => "local_terminal",
         TabKind::SshTerminal => "terminal",
         TabKind::MoshTerminal => "mosh_terminal",
+        TabKind::EtTerminal => "et_terminal",
         TabKind::Sftp => "sftp",
         TabKind::Ide => "ide",
         TabKind::Forwards => "forwards",

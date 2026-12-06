@@ -180,7 +180,13 @@
       "imported_mosh_profiles": "已匯入 {{count}} 個 Mosh 設定。",
       "skipped_serial_profiles": "已略過序列埠設定",
       "skipped_telnet_profiles": "已略過 Telnet 設定",
-      "skipped_mosh_profiles": "已略過 Mosh 設定"
+      "skipped_mosh_profiles": "已略過 Mosh 設定",
+      "contains_et_profiles": "Eternal Terminal 設定檔：",
+      "et_profiles_count": "{{count}} 個設定檔",
+      "section_et_profiles": "Eternal Terminal 設定檔（{{count}}）",
+      "toggle_et_profiles": "匯入 Eternal Terminal 連線設定檔",
+      "imported_et_profiles": "已匯入 {{count}} 個 Eternal Terminal 設定檔。",
+      "skipped_et_profiles": "已略過 Eternal Terminal 設定檔"
     },
     "reconnect": {
       "title": "重新連線工作階段",
@@ -938,6 +944,9 @@
     "content_summary_serial_profiles": "序列埠設定：{{count}} 個",
     "content_summary_telnet_profiles": "Telnet 設定：{{count}} 個",
     "content_summary_mosh_profiles": "Mosh 設定：{{count}} 個",
+    "include_et_profiles": "包含 Eternal Terminal 設定檔",
+    "include_et_profiles_description": "匯出已儲存的 Eternal Terminal 設定檔，不包含本機憑證（{{count}} 個設定檔）。",
+    "content_summary_et_profiles": "Eternal Terminal 設定檔：{{count}} 個設定檔",
     "include_ble_profiles": "包含 BLE 設定",
     "include_ble_profiles_description": "匯出已儲存的 BLE 裝置設定（{{count}} 個）。",
     "content_summary_ble_profiles": "BLE 設定：{{count}} 個",

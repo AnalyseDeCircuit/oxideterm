@@ -109,6 +109,7 @@ pub fn tab_icon(kind: &TabKind) -> LucideIcon {
         TabKind::LocalTerminal => LucideIcon::Square,
         TabKind::SshTerminal => LucideIcon::Terminal,
         TabKind::MoshTerminal => LucideIcon::Terminal,
+        TabKind::EtTerminal => LucideIcon::Terminal,
         TabKind::FileManager => LucideIcon::FolderOpen,
         TabKind::Graphics | TabKind::RemoteDesktop => LucideIcon::Monitor,
         TabKind::Runtime | TabKind::ConnectionPool => LucideIcon::Gauge,

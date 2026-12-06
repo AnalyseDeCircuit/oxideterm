@@ -180,7 +180,13 @@
       "imported_mosh_profiles": "Mosh 프로필 {{count}}개를 가져왔습니다.",
       "skipped_serial_profiles": "시리얼 프로필을 건너뜀",
       "skipped_telnet_profiles": "Telnet 프로필을 건너뜀",
-      "skipped_mosh_profiles": "Mosh 프로필을 건너뜀"
+      "skipped_mosh_profiles": "Mosh 프로필을 건너뜀",
+      "contains_et_profiles": "Eternal Terminal 프로필:",
+      "et_profiles_count": "{{count}}개 프로필",
+      "section_et_profiles": "Eternal Terminal 프로필 ({{count}})",
+      "toggle_et_profiles": "Eternal Terminal 연결 프로필 가져오기",
+      "imported_et_profiles": "Eternal Terminal 프로필 {{count}}개를 가져왔습니다.",
+      "skipped_et_profiles": "Eternal Terminal 프로필 건너뜀"
     },
     "reconnect": {
       "title": "세션 재연결",
@@ -938,6 +944,9 @@
     "content_summary_serial_profiles": "시리얼 프로필: {{count}}개",
     "content_summary_telnet_profiles": "Telnet 프로필: {{count}}개",
     "content_summary_mosh_profiles": "Mosh 프로필: {{count}}개",
+    "include_et_profiles": "Eternal Terminal 프로필 포함",
+    "include_et_profiles_description": "기기 로컬 자격 증명을 제외한 저장된 Eternal Terminal 프로필을 내보냅니다({{count}}개 프로필).",
+    "content_summary_et_profiles": "Eternal Terminal 프로필: {{count}}개 프로필",
     "include_ble_profiles": "BLE 프로필 포함",
     "include_ble_profiles_description": "저장된 BLE 기기 프로필을 내보냅니다({{count}}개).",
     "content_summary_ble_profiles": "BLE 프로필: {{count}}개",

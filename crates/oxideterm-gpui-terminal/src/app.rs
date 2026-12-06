@@ -430,6 +430,7 @@ fn populate_default_session_log_context(
         TerminalSessionKind::SshPty => "ssh",
         TerminalSessionKind::Telnet => "telnet",
         TerminalSessionKind::Mosh => "mosh",
+        TerminalSessionKind::Et => "et",
         TerminalSessionKind::Serial => "serial",
         TerminalSessionKind::Ble => "ble",
         TerminalSessionKind::ContainerExec => "container",
@@ -1094,6 +1095,28 @@ impl TerminalPane {
             preferences.scrollback_lines,
         )));
         Self::from_session(terminal, preferences, window, cx)
+    }
+
+    pub fn new_et_with_preferences(
+        config: oxideterm_terminal::EtTerminalConfig,
+        mut preferences: TerminalUiPreferences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Self> {
+        // Eternal Terminal carries a UTF-8 remote PTY stream.
+        preferences.terminal_encoding = oxideterm_terminal::TerminalEncoding::Utf8;
+        let terminal = Arc::new(Mutex::new(TerminalSession::et(
+            config,
+            DEFAULT_COLS,
+            DEFAULT_ROWS,
+            graphics_options_from_preferences(&preferences),
+            preferences.scrollback_lines,
+        )));
+        Self::from_session(terminal, preferences, window, cx)
+    }
+
+    pub fn et_status(&self) -> Option<oxideterm_terminal::EtTerminalStatus> {
+        self.terminal.lock().et_status()
     }
 
     pub fn new_serial_with_preferences(
@@ -1982,7 +2005,7 @@ impl TerminalPane {
             }
             None if matches!(
                 self.session_kind,
-                TerminalSessionKind::Telnet | TerminalSessionKind::Mosh
+                TerminalSessionKind::Telnet | TerminalSessionKind::Mosh | TerminalSessionKind::Et
             ) =>
             {
                 !self.shell_integration_status.detected || self.autosuggest_prompt_active
@@ -2011,6 +2034,7 @@ impl TerminalPane {
                     self.session_kind,
                     TerminalSessionKind::Telnet
                         | TerminalSessionKind::Mosh
+                        | TerminalSessionKind::Et
                         | TerminalSessionKind::Ble
                 ))
             || self.marked_text.is_some()

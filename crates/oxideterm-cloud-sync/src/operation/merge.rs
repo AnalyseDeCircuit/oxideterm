@@ -3,8 +3,8 @@
 
 use super::*;
 use oxideterm_connections::{
-    BleProfile, ContainerProfile, FtpProfile, MoshProfile, RemoteDesktopProfile, SerialProfile,
-    StandaloneSftpProfile, TelnetProfile,
+    BleProfile, ContainerProfile, FtpProfile, MoshProfile, RemoteDesktopProfile, SavedEtProfile,
+    SerialProfile, StandaloneSftpProfile, TelnetProfile,
 };
 
 pub(super) fn upload_error_after_revision(
@@ -148,6 +148,15 @@ pub(super) fn merge_structured_preview_fields(
     {
         let local = connection_store.export_mosh_profiles_snapshot()?;
         changed |= merge_mosh_profile_records(remote, base, &local, conflict_strategy, Utc::now())?;
+    }
+    if selection.et_profiles
+        && let (Some(remote), Some(base)) = (
+            preview.et_profiles_snapshot.as_mut(),
+            preview.base_et_profiles_snapshot.as_ref(),
+        )
+    {
+        let local = connection_store.export_et_profiles_snapshot()?;
+        changed |= merge_et_profile_records(remote, base, &local, conflict_strategy, Utc::now())?;
     }
     if selection.connections
         && let (Some(remote), Some(base)) = (
@@ -403,6 +412,15 @@ impl SyncProfileRecord for MoshProfile {
     }
 }
 
+impl SyncProfileRecord for SavedEtProfile {
+    fn sync_record_id(&self) -> &str {
+        &self.id
+    }
+    fn sync_record_updated_at(&mut self) -> &mut chrono::DateTime<Utc> {
+        &mut self.updated_at
+    }
+}
+
 impl SyncProfileRecord for StandaloneSftpProfile {
     fn sync_record_id(&self) -> &str {
         &self.id
@@ -556,6 +574,22 @@ pub(super) fn merge_mosh_profile_records(
     remote: &mut MoshProfilesSyncSnapshot,
     base: &MoshProfilesSyncSnapshot,
     local: &MoshProfilesSyncSnapshot,
+    conflict_strategy: &ConflictStrategy,
+    merged_at: chrono::DateTime<Utc>,
+) -> Result<bool> {
+    merge_profile_records(
+        &mut remote.records,
+        &base.records,
+        &local.records,
+        conflict_strategy,
+        merged_at,
+    )
+}
+
+pub(super) fn merge_et_profile_records(
+    remote: &mut EtProfilesSyncSnapshot,
+    base: &EtProfilesSyncSnapshot,
+    local: &EtProfilesSyncSnapshot,
     conflict_strategy: &ConflictStrategy,
     merged_at: chrono::DateTime<Utc>,
 ) -> Result<bool> {

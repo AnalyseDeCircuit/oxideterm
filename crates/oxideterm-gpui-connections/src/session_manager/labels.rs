@@ -113,6 +113,9 @@ pub fn session_manager_row_menu_selection_target(
         SessionManagerRowActionTarget::Mosh(id) => {
             Some(SessionManagerSelectionTarget::Mosh(id.clone()))
         }
+        SessionManagerRowActionTarget::Et(id) => {
+            Some(SessionManagerSelectionTarget::Et(id.clone()))
+        }
         SessionManagerRowActionTarget::StandaloneSftp(id) => {
             Some(SessionManagerSelectionTarget::StandaloneSftp(id.clone()))
         }

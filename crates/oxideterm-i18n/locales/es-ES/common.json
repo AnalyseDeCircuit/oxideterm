@@ -3,6 +3,10 @@
     "required": "Instala o activa el complemento Mosh antes de conectarte.",
     "ready": "El complemento Mosh está instalado y activado."
   },
+  "et_plugin": {
+    "required": "Instala o habilita el complemento Eternal Terminal antes de conectar.",
+    "ready": "El complemento Eternal Terminal está instalado y habilitado."
+  },
   "file_preview": {
     "entry_file_offset": "Desplazamiento de entrada",
     "subject": "Sujeto",
@@ -519,6 +523,7 @@
         "sync_ble_profiles": "Sincronizar perfiles BLE",
         "sync_telnet_profiles": "Sincronizar perfiles Telnet",
         "sync_mosh_profiles": "Sincronizar perfiles Mosh",
+        "sync_et_profiles": "Sincronizar perfiles de Eternal Terminal",
         "sync_remote_desktop_profiles": "Sincronizar conexiones de escritorio remoto",
         "sync_app_settings": "Sincronizar ajustes de la aplicación",
         "include_local_terminal_env_vars": "Incluir variables de entorno del terminal local",
@@ -564,6 +569,7 @@
         "ble_profiles_detail": "Se incluyen los perfiles de dispositivos BLE.",
         "telnet_profiles_detail": "Se incluyen los perfiles de conexión Telnet.",
         "mosh_profiles_detail": "Se incluyen los perfiles Mosh sin las credenciales locales del dispositivo.",
+        "et_profiles_detail": "Los perfiles de conexión de Eternal Terminal se incluyen sin credenciales locales del dispositivo.",
         "app_settings_sections_detail": "Secciones seleccionadas: {{sections}}",
         "app_settings_disabled_detail": "La configuración de la aplicación está excluida del alcance de sincronización actual.",
         "plugin_settings_all_detail": "Se incluyen todos los ajustes de plugins sincronizables.",
@@ -740,6 +746,7 @@
         "ble_profiles_label": "Perfiles BLE",
         "telnet_profiles_label": "Perfiles Telnet",
         "mosh_profiles_label": "Perfiles Mosh",
+        "et_profiles_label": "Perfiles de Eternal Terminal",
         "will_import": "Se importará",
         "will_merge": "Se fusionará",
         "will_replace": "Se reemplazará",
@@ -761,6 +768,7 @@
         "toggle_ble_profiles": "Importar perfiles BLE ({{count}})",
         "toggle_telnet_profiles": "Importar perfiles Telnet ({{count}})",
         "toggle_mosh_profiles": "Importar perfiles Mosh ({{count}})",
+        "toggle_et_profiles": "Importar perfiles de Eternal Terminal ({{count}})",
         "toggle_remote_desktop_profiles": "Importar conexiones de escritorio remoto ({{count}})",
         "section_field_count": "{{count}} campos",
         "section_general": "General",

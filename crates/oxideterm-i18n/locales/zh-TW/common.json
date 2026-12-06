@@ -3,6 +3,10 @@
     "required": "連線前請安裝或啟用 Mosh 外掛。",
     "ready": "Mosh 外掛已安裝並啟用。"
   },
+  "et_plugin": {
+    "required": "請先安裝或啟用 Eternal Terminal 外掛後再連線。",
+    "ready": "Eternal Terminal 外掛已安裝並啟用。"
+  },
   "file_preview": {
     "entry_file_offset": "進入點檔案偏移",
     "subject": "主體",
@@ -519,6 +523,7 @@
         "sync_ble_profiles": "同步 BLE 設定",
         "sync_telnet_profiles": "同步 Telnet 設定",
         "sync_mosh_profiles": "同步 Mosh 設定",
+        "sync_et_profiles": "同步 Eternal Terminal 設定檔",
         "sync_remote_desktop_profiles": "同步遠端桌面連線",
         "sync_app_settings": "同步應用程式設定",
         "include_local_terminal_env_vars": "包含本機終端環境變數",
@@ -564,6 +569,7 @@
         "ble_profiles_detail": "BLE 裝置設定會參與同步。",
         "telnet_profiles_detail": "Telnet 連線設定會參與同步。",
         "mosh_profiles_detail": "Mosh 連線設定會參與同步，但不包含目前裝置的憑證。",
+        "et_profiles_detail": "包含 Eternal Terminal 連線設定檔，不包含本機憑證。",
         "app_settings_sections_detail": "已選取分組：{{sections}}",
         "app_settings_disabled_detail": "目前同步範圍已排除應用程式設定。",
         "plugin_settings_all_detail": "所有可同步外掛設定都會參與同步。",
@@ -740,6 +746,7 @@
         "ble_profiles_label": "BLE 設定",
         "telnet_profiles_label": "Telnet 設定",
         "mosh_profiles_label": "Mosh 設定",
+        "et_profiles_label": "Eternal Terminal 設定檔",
         "will_import": "將匯入",
         "will_merge": "將合併",
         "will_replace": "將取代",
@@ -761,6 +768,7 @@
         "toggle_ble_profiles": "匯入 BLE 設定（{{count}}）",
         "toggle_telnet_profiles": "匯入 Telnet 設定（{{count}}）",
         "toggle_mosh_profiles": "匯入 Mosh 設定（{{count}}）",
+        "toggle_et_profiles": "匯入 Eternal Terminal 設定檔（{{count}}）",
         "toggle_remote_desktop_profiles": "匯入遠端桌面連線（{{count}}）",
         "section_field_count": "{{count}} 個欄位",
         "section_general": "一般",

@@ -64,6 +64,26 @@ impl SshParser {
         encoding: TerminalEncoding,
         scrollback_lines: usize,
     ) -> (Self, crate::activity::TerminalActivitySender) {
+        Self::new_stream(
+            format!("{}@{}", config.username(), config.host()),
+            format!("{}@{}:{}", config.username(), config.host(), config.port()),
+            resize,
+            graphics_options,
+            encoding,
+            scrollback_lines,
+            config.trzsz_policy(),
+        )
+    }
+
+    pub(super) fn new_stream(
+        default_title: String,
+        endpoint: String,
+        resize: TerminalResize,
+        graphics_options: GraphicsOptions,
+        encoding: TerminalEncoding,
+        scrollback_lines: usize,
+        trzsz_policy: Option<TrzszTransferPolicy>,
+    ) -> (Self, crate::activity::TerminalActivitySender) {
         let size = TerminalSize {
             cols: resize.cols,
             rows: resize.rows,
@@ -83,7 +103,7 @@ impl SshParser {
 
         let wake_activity = activity.clone();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_activity.notify());
-        let trzsz_consumer = config.trzsz_policy().map(|policy| {
+        let trzsz_consumer = trzsz_policy.map(|policy| {
             let mut consumer = TrzszConsumer::new(policy);
             consumer.set_wake_callback(wake.clone());
             consumer
@@ -93,8 +113,8 @@ impl SshParser {
             Self {
                 activity: activity.clone(),
                 pending_writes: VecDeque::new(),
-                default_title: format!("{}@{}", config.username(), config.host()),
-                endpoint: format!("{}@{}:{}", config.username(), config.host(), config.port()),
+                default_title,
+                endpoint,
                 command_tx: None,
                 transport_running: true,
                 term,
@@ -276,6 +296,10 @@ impl SshParser {
         self.transport_running = false;
         self.shell_channel.take();
         self.tmux_display.reset();
+    }
+
+    pub(super) fn flush_stream_tail(&mut self) {
+        self.flush_text_tail();
     }
 
     pub(super) fn acquire_shell_channel(&mut self) -> Result<crate::ShellChannel> {

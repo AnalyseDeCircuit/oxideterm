@@ -47,6 +47,9 @@ impl WorkspaceApp {
         if args.replace_existing && expected_identity == "com.oxideterm.terminal.mosh" {
             retired_desktops.push(self.mosh_plugin_sessions.stop());
         }
+        if args.replace_existing && expected_identity == "com.oxideterm.terminal.et" {
+            retired_desktops.push(self.et_plugin_sessions.stop());
+        }
         let receiver = self.plugin_entity.update(cx, |plugins, _cx| {
             plugins.start_managed_package_install(
                 settings_path.clone(),
@@ -102,6 +105,7 @@ impl WorkspaceApp {
         self.plugin_entity.update(cx, |plugins, cx| {
             plugins.finish_managed_package_install(settings_path, installed, cx);
         });
+        self.sync_et_plugin_availability(cx);
         self.process_native_plugin_install_queue(cx);
         if installed && !cancelled {
             self.bootstrap_native_plugin_runtime(cx);
@@ -139,6 +143,9 @@ impl WorkspaceApp {
         if result.is_err() {
             request.finish(ToolEnvelope::failed("The addon state could not be changed"));
             return;
+        }
+        if !args.enabled && plugin_id == "com.oxideterm.terminal.et" {
+            self.et_plugin_sessions.stop();
         }
         self.bootstrap_native_plugin_runtime(cx);
         let registry = self.plugin_entity.read(cx).registry_snapshot();
@@ -199,6 +206,9 @@ impl WorkspaceApp {
         });
         if plugin_id == "com.oxideterm.terminal.mosh" {
             workers.push(self.mosh_plugin_sessions.stop());
+        }
+        if plugin_id == "com.oxideterm.terminal.et" {
+            workers.push(self.et_plugin_sessions.stop());
         }
         let receiver = self.plugin_entity.update(cx, |plugins, cx| {
             plugins.start_plugin_uninstall(plugin_id, !retain_settings, workers, cx)

@@ -411,6 +411,7 @@ pub enum TerminalSemanticScheme {
 pub enum TerminalBroadcastTargetKind {
     Ssh,
     Mosh,
+    Et,
     Telnet,
     Serial,
     Ble,

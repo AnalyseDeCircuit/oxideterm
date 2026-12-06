@@ -219,6 +219,8 @@
       "telnet_control": "Điều khiển Telnet",
       "mosh_connect": "Kết nối Mosh",
       "mosh_disconnect": "Ngắt kết nối Mosh",
+      "et_connect": "Kết nối Eternal Terminal",
+      "et_disconnect": "Ngắt kết nối Eternal Terminal",
       "serial_connect": "Kết nối cổng nối tiếp",
       "serial_disconnect": "Ngắt kết nối cổng nối tiếp",
       "serial_send": "Gửi dữ liệu nối tiếp",
@@ -354,6 +356,7 @@
       "rdp": "RDP",
       "vnc": "VNC",
       "mosh": "Mosh",
+      "et": "Eternal Terminal",
       "telnet": "Telnet"
     },
     "objects": {
@@ -370,6 +373,7 @@
       "serial_profiles": "Hồ sơ cổng nối tiếp",
       "telnet_profiles": "Hồ sơ Telnet",
       "mosh_profiles": "Hồ sơ Mosh",
+      "et_profiles": "Hồ sơ Eternal Terminal",
       "sftp_profiles": "Hồ sơ SFTP",
       "remote_desktop_profiles": "Hồ sơ máy tính từ xa",
       "ftp_profiles": "Hồ sơ FTP"

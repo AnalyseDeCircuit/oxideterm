@@ -55,6 +55,7 @@ pub enum SshConnectionIntent {
         terminal_options: SshTerminalConnectionOptions,
     },
     Mosh(MoshConnectionOptions),
+    Et(EtConnectionOptions),
     StandaloneSftp {
         saved_profile_id: Option<String>,
         initial_remote_path: Option<String>,
@@ -79,6 +80,7 @@ impl SshConnectionIntent {
                     Self::StandaloneSftp { .. }
                         | Self::StandaloneSftpSecondary { .. }
                         | Self::TestStandaloneSftp
+                        | Self::Et(_)
                 ))
     }
 
@@ -166,6 +168,118 @@ pub struct VerifiedMoshTerminal {
     pub prediction: oxideterm_terminal::MoshPredictionDisplay,
     pub terminal: ConnectionTerminalOptions,
     pub saved_profile_id: Option<String>,
+}
+
+/// ET's SSH jumphost is a separate bootstrap endpoint, not the target's ProxyJump.
+#[derive(Clone, Eq, PartialEq)]
+pub struct EtJumphostConnectionOptions {
+    pub et_port: u16,
+    pub ssh: SshConfig,
+    pub server_executable: String,
+    pub server_fifo: Option<String>,
+    pub(crate) checking_host_key: bool,
+}
+
+impl EtJumphostConnectionOptions {
+    pub fn new(
+        et_port: u16,
+        ssh: SshConfig,
+        server_executable: String,
+        server_fifo: Option<String>,
+    ) -> Self {
+        Self {
+            et_port,
+            ssh,
+            server_executable,
+            server_fifo,
+            checking_host_key: false,
+        }
+    }
+}
+
+impl std::fmt::Debug for EtJumphostConnectionOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The runtime SSH config owns zeroizing auth drafts. Do not include it in intent logs.
+        f.debug_struct("EtJumphostConnectionOptions")
+            .field("et_port", &self.et_port)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub struct EtConnectionOptions {
+    pub saved_profile_id: Option<String>,
+    pub et_port: u16,
+    pub et_host_override: Option<String>,
+    pub server_executable: String,
+    pub server_fifo: Option<String>,
+    pub ip_family: oxideterm_connections::EtIpFamily,
+    pub disconnect_timeout_secs: Option<u32>,
+    pub jumphost: Option<EtJumphostConnectionOptions>,
+    pub tunnels: Vec<oxideterm_et::EtTunnelSpec>,
+    pub reverse_tunnels: Vec<oxideterm_et::EtTunnelSpec>,
+    pub post_connect_command: Option<String>,
+    pub terminal: ConnectionTerminalOptions,
+    pub public_mcp_open_token: Option<String>,
+    pub runtime_connection_attempt_id: Option<String>,
+}
+
+impl std::fmt::Debug for EtConnectionOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EtConnectionOptions")
+            .field("saved_profile_id", &self.saved_profile_id)
+            .field("et_port", &self.et_port)
+            .field("jumphost", &self.jumphost)
+            .field("ip_family", &self.ip_family)
+            .finish_non_exhaustive()
+    }
+}
+
+impl EtConnectionOptions {
+    pub fn into_verified_terminal(self, ssh: SshConfig) -> VerifiedEtTerminal {
+        let mut bootstrap = oxideterm_et::EtBootstrapConfig::new("pending", ssh);
+        bootstrap.et_port = self.et_port;
+        bootstrap.et_host_override = self.et_host_override;
+        bootstrap.server_executable = self.server_executable;
+        bootstrap.server_fifo = self.server_fifo;
+        bootstrap.ip_family = match self.ip_family {
+            oxideterm_connections::EtIpFamily::Auto => oxideterm_et::EtIpFamily::Auto,
+            oxideterm_connections::EtIpFamily::Ipv4 => oxideterm_et::EtIpFamily::Ipv4,
+            oxideterm_connections::EtIpFamily::Ipv6 => oxideterm_et::EtIpFamily::Ipv6,
+        };
+        bootstrap.jumphost = self
+            .jumphost
+            .map(|jump| oxideterm_et::EtJumphostBootstrapConfig {
+                host: jump.ssh.host.clone(),
+                et_port: jump.et_port,
+                ssh: jump.ssh,
+                server_executable: jump.server_executable,
+                server_fifo: jump.server_fifo,
+            });
+        VerifiedEtTerminal {
+            bootstrap,
+            disconnect_timeout_secs: self.disconnect_timeout_secs,
+            tunnels: self.tunnels,
+            reverse_tunnels: self.reverse_tunnels,
+            post_connect_command: self.post_connect_command,
+            terminal: self.terminal,
+            saved_profile_id: self.saved_profile_id,
+            public_mcp_open_token: self.public_mcp_open_token,
+            runtime_connection_attempt_id: self.runtime_connection_attempt_id,
+        }
+    }
+}
+
+pub struct VerifiedEtTerminal {
+    pub bootstrap: oxideterm_et::EtBootstrapConfig,
+    pub disconnect_timeout_secs: Option<u32>,
+    pub tunnels: Vec<oxideterm_et::EtTunnelSpec>,
+    pub reverse_tunnels: Vec<oxideterm_et::EtTunnelSpec>,
+    pub post_connect_command: Option<String>,
+    pub terminal: ConnectionTerminalOptions,
+    pub saved_profile_id: Option<String>,
+    pub public_mcp_open_token: Option<String>,
+    pub runtime_connection_attempt_id: Option<String>,
 }
 
 pub enum SshConnectionWorkerResult {

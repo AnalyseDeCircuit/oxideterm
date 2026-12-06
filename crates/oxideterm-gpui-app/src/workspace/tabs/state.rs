@@ -285,6 +285,7 @@ impl WorkspaceApp {
             .map(|kind| match kind {
                 TerminalSessionKind::SshPty => TabKind::SshTerminal,
                 TerminalSessionKind::Mosh => TabKind::MoshTerminal,
+                TerminalSessionKind::Et => TabKind::EtTerminal,
                 _ => TabKind::LocalTerminal,
             })
     }

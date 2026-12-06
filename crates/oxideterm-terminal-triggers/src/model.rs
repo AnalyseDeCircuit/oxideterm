@@ -100,6 +100,7 @@ pub enum SavedConnectionKind {
     Ssh,
     Telnet,
     Mosh,
+    Et,
     Serial,
     Ble,
 }

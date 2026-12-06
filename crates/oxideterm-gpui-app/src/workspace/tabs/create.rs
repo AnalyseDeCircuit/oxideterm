@@ -1,7 +1,10 @@
 use super::*;
-use crate::workspace::new_connection::{MoshConnectionOptions, SshTerminalConnectionOptions};
+use crate::workspace::new_connection::{
+    EtConnectionOptions, MoshConnectionOptions, SshTerminalConnectionOptions,
+};
 use crate::workspace::root::init::terminal_preference_overrides;
 use oxideterm_connections::{SavedUpstreamProxyPolicy, SshChannelStrategy};
+use oxideterm_gpui_connections::EtJumphostConnectionOptions;
 use oxideterm_remote_desktop::{
     RemoteDesktopConnectionProfile, RemoteDesktopEndpoint, RemoteDesktopProtocol,
     RemoteDesktopSecret,
@@ -408,6 +411,7 @@ impl WorkspaceApp {
                 self.open_temporary_telnet_launch(launch, window, cx)
             }
             NativeConnectionLaunch::Mosh(launch) => self.open_temporary_mosh_launch(launch, cx),
+            NativeConnectionLaunch::Et(launch) => self.open_temporary_et_launch(launch, cx),
             NativeConnectionLaunch::RemoteDesktop(launch) => {
                 self.open_temporary_remote_desktop_launch(launch, window, cx);
                 Ok(())
@@ -1134,6 +1138,70 @@ impl WorkspaceApp {
         Ok(session_id)
     }
 
+    pub(in crate::workspace) fn create_et_terminal_tab_for_connection(
+        &mut self,
+        mut config: EtTerminalConfig,
+        terminal_options: ConnectionTerminalOptions,
+        title: String,
+        connection_attempt_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<TerminalSessionId> {
+        let tab_id = self.alloc_tab_id(cx);
+        let pane_id = self.alloc_pane_id(cx);
+        let session_id = self.alloc_session_id(cx);
+        // The bootstrap consumer identifier is local runtime metadata, not a remote session name.
+        config.bootstrap.session_id = format!("et-{}", session_id.0);
+        let mut preferences =
+            self.prepare_terminal_preferences_for_tab_kind(&TabKind::EtTerminal, cx);
+        let mut preference_overrides = terminal_preference_overrides(
+            terminal_options,
+            &self.settings_store.settings().terminal,
+        );
+        preference_overrides.session_log_context = Some(TerminalSessionLogContext {
+            session: title.clone(),
+            host: String::new(),
+            username: String::new(),
+            protocol: "et".to_string(),
+        });
+        preference_overrides.apply_to(&mut preferences);
+        let pane = cx.new(|cx| {
+            TerminalPane::new_et_with_preferences(config, preferences, window, cx)
+                .expect("failed to initialize Eternal Terminal pane")
+                .with_preference_overrides(preference_overrides)
+        });
+
+        // ET uses SSH only for bootstrap and does not register a workspace SSH node.
+        self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
+        self.refresh_native_plugin_terminal_hooks(cx);
+        self.insert_tab(
+            Tab {
+                id: tab_id,
+                kind: TabKind::EtTerminal,
+                title: title,
+                title_source: TabTitleSource::Static,
+                root_pane: Some(PaneNode::leaf(pane_id, session_id)),
+                active_pane_id: Some(pane_id),
+            },
+            cx,
+        );
+        self.bind_terminal_location(tab_id, pane_id, session_id, cx);
+        let surface = standalone_connections::StandaloneConnectionSurface::Terminal(session_id);
+        self.standalone_connections
+            .bind_surface_for_attempt(connection_attempt_id, surface);
+        self.set_main_window_active_tab(Some(tab_id), cx);
+        self.active_surface = ActiveSurface::Terminal;
+        // Creation bypasses sync_active_tab_surface, so node ownership must be
+        // re-derived here; otherwise a previously highlighted host row stays
+        // lit after the new terminal tab takes over.
+        self.sync_active_ssh_node_from_terminal_session(cx);
+        self.needs_active_pane_focus = true;
+        pane.update(cx, |pane, cx| pane.focus(window, cx));
+        self.reveal_active_tab(window, cx);
+        cx.notify();
+        Ok(session_id)
+    }
+
     pub(in crate::workspace) fn open_or_create_saved_ssh_terminal_tab(
         &mut self,
         saved_connection_id: String,
@@ -1661,6 +1729,63 @@ impl WorkspaceApp {
                 ip_family: SavedMoshIpFamily::Auto,
                 prediction: MoshPredictionMode::Adaptive,
                 locale: None,
+                terminal: ConnectionTerminalOptions::default(),
+                public_mcp_open_token: None,
+                runtime_connection_attempt_id: None,
+            }),
+            cx,
+        );
+        cx.notify();
+        Ok(())
+    }
+
+    fn open_temporary_et_launch(
+        &mut self,
+        launch: TemporaryEtLaunch,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let title = launch.title();
+        let auth = match launch.password {
+            Some(password) => AuthMethod::password_secret(password),
+            None => AuthMethod::Agent,
+        };
+        let config = SshConfig {
+            host: launch.host,
+            port: launch.ssh_port,
+            username: launch.username,
+            auth,
+            strict_host_key_checking: true,
+            ..SshConfig::default()
+        };
+        self.start_ssh_preflight(
+            config,
+            title,
+            SshConnectionIntent::Et(EtConnectionOptions {
+                saved_profile_id: None,
+                et_port: launch.et_port,
+                et_host_override: None,
+                server_executable: oxideterm_et::DEFAULT_ETTERMINAL_EXECUTABLE.to_string(),
+                server_fifo: None,
+                ip_family: oxideterm_connections::EtIpFamily::Auto,
+                disconnect_timeout_secs: None,
+                jumphost: launch.jumphost.map(|jump| {
+                    EtJumphostConnectionOptions::new(
+                        jump.et_port,
+                        SshConfig {
+                            host: jump.host,
+                            port: jump.ssh_port,
+                            username: jump.username,
+                            auth: AuthMethod::Agent,
+                            strict_host_key_checking: true,
+                            ..SshConfig::default()
+                        },
+                        oxideterm_et::DEFAULT_ETTERMINAL_EXECUTABLE.to_string(),
+                        None,
+                    )
+                }),
+                tunnels: Vec::new(),
+                reverse_tunnels: Vec::new(),
+                post_connect_command: None,
                 terminal: ConnectionTerminalOptions::default(),
                 public_mcp_open_token: None,
                 runtime_connection_attempt_id: None,

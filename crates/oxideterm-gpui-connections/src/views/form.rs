@@ -206,6 +206,7 @@ pub struct ConnectionFormEnvironment {
     pub plugin_types: Vec<(String, FormPluginType)>,
     pub installed_plugins: std::collections::HashSet<String>,
     pub mosh_available: bool,
+    pub et_available: bool,
     pub rdp_available: bool,
     pub vnc_available: bool,
     pub spice_capabilities: Option<oxideterm_remote_desktop::RemoteDesktopProviderCapabilities>,

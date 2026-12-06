@@ -105,6 +105,7 @@ oxideterm_wsl_graphics=debug,\
 oxideterm_sftp=debug,\
 oxideterm_ftp=debug,\
 oxideterm_mosh=debug,\
+oxideterm_et=debug,\
 oxideterm_ble=debug,\
 oxideterm_docker=debug,\
 oxideterm_discovery=debug,\

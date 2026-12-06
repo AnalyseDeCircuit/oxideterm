@@ -206,6 +206,7 @@ impl CloudSyncSources<'_> {
                 .ok(),
             telnet_profiles: self.connection_store.export_telnet_profiles_snapshot().ok(),
             mosh_profiles: self.connection_store.export_mosh_profiles_snapshot().ok(),
+            et_profiles: self.connection_store.export_et_profiles_snapshot().ok(),
             remote_desktop_profiles: self
                 .connection_store
                 .export_remote_desktop_profiles_snapshot()

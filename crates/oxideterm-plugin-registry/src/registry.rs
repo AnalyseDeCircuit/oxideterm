@@ -283,8 +283,16 @@ impl NativePluginRegistry {
 
     /// The terminal session owns this process and its private pipe.
     pub fn mosh_executable(&self) -> Option<PathBuf> {
+        self.terminal_transport_executable("com.oxideterm.terminal.mosh", "oxideterm-mosh")
+    }
+
+    pub fn et_executable(&self) -> Option<PathBuf> {
+        self.terminal_transport_executable("com.oxideterm.terminal.et", "oxideterm-et")
+    }
+
+    fn terminal_transport_executable(&self, id: &str, protocol: &str) -> Option<PathBuf> {
         self.plugins.iter().find_map(|plugin| {
-            if plugin.manifest.id != "com.oxideterm.terminal.mosh"
+            if plugin.manifest.id != id
                 || !native_plugin_state_is_active_like(plugin.state)
                 || native_plugin_requires_permission_review(
                     &plugin.manifest,
@@ -294,10 +302,9 @@ impl NativePluginRegistry {
             {
                 return None;
             }
-            let entry =
-                plugin
-                    .runtime_plan
-                    .helper_entry("terminal-transport", "oxideterm-mosh", 1)?;
+            let entry = plugin
+                .runtime_plan
+                .helper_entry("terminal-transport", protocol, 1)?;
             let root = plugin.install_dir.canonicalize().ok()?;
             let command = root.join(entry).canonicalize().ok()?;
             (command.starts_with(&root) && command.is_file()).then_some(command)

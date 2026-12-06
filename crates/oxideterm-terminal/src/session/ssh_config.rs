@@ -241,22 +241,30 @@ fn normalize_post_connect_command(command: Option<&str>) -> Result<Option<Vec<u8
         return Ok(None);
     };
 
-    // Tauri sends each logical line as an Enter key. Normalize all newline
-    // variants to carriage returns before the SSH PTY receives the payload.
-    let mut normalized = command.replace("\r\n", "\n").replace('\r', "\n");
-    normalized = normalized.replace('\n', "\r");
-    if !normalized.ends_with('\r') {
-        normalized.push('\r');
+    // Each logical line is sent as an Enter key to the remote PTY.
+    let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(
+        command.len().min(POST_CONNECT_COMMAND_MAX_BYTES) + 1,
+    ));
+    let mut input = command.bytes().peekable();
+    while let Some(byte) = input.next() {
+        if byte == b'\r' {
+            input.next_if_eq(&b'\n');
+        }
+        bytes.push(if byte == b'\n' { b'\r' } else { byte });
+        if bytes.len() > POST_CONNECT_COMMAND_MAX_BYTES {
+            break;
+        }
     }
-
-    let bytes = normalized.into_bytes();
+    if !bytes.ends_with(b"\r") {
+        bytes.push(b'\r');
+    }
     if bytes.len() > POST_CONNECT_COMMAND_MAX_BYTES {
         return Err(format!(
             "Post-connect command is too long (max {} bytes)",
             POST_CONNECT_COMMAND_MAX_BYTES
         ));
     }
-    Ok(Some(bytes))
+    Ok(Some(std::mem::take(&mut *bytes)))
 }
 
 #[cfg(test)]

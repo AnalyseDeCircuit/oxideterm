@@ -258,6 +258,39 @@ impl CloudSyncOperationService {
                 total,
             );
         }
+        if local_snapshot.scope.sync_et_profiles
+            && local_snapshot.metadata.et_profiles_revision.is_some()
+        {
+            let mut snapshot = connection_store.export_et_profiles_snapshot()?;
+            filter_et_profiles_snapshot(&mut snapshot, item_filter.et_profile_ids.as_ref());
+            if let Some(ids) = &item_filter.et_profile_ids {
+                // A filtered object must not replace the full object at the same revision path.
+                snapshot.revision = format!(
+                    "{:x}",
+                    Sha256::digest(serde_json::to_vec(&(&snapshot.revision, ids))?),
+                );
+            }
+            let bytes = serde_json::to_vec(&snapshot)?;
+            let path = et_profiles_object_path(&snapshot.revision);
+            manifest.sections.et_profiles = Some(crate::StructuredObjectEntry {
+                revision: snapshot.revision.clone(),
+                path: path.clone(),
+                record_count: Some(snapshot.records.len() + snapshot.tombstones.len()),
+                content_type: "application/json".to_string(),
+            });
+            objects.push(StructuredUploadObject {
+                path,
+                bytes,
+                content_type: "application/json".to_string(),
+            });
+            completed_exports += 1;
+            report_progress(
+                progress,
+                CloudSyncProgressStage::Exporting,
+                2 + completed_exports,
+                total,
+            );
+        }
 
         if local_snapshot.scope.sync_connections {
             let mut snapshot = connection_store.export_standalone_sftp_profiles_snapshot()?;

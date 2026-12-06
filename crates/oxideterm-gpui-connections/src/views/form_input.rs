@@ -42,6 +42,7 @@ pub(super) enum FormAction {
         type_id: String,
     },
     OpenMoshPlugin,
+    OpenEtPlugin,
     OpenRemoteDesktopPlugin(oxideterm_remote_desktop::RemoteDesktopProtocol),
     #[cfg(not(target_family = "wasm"))]
     ConnectNextHop {
@@ -128,6 +129,20 @@ fn is_mono_connection_field(field: crate::form_state::NewConnectionField) -> boo
             | Field::MoshUdpHost
             | Field::MoshUdpPort
             | Field::MoshLocale
+            | Field::EtPort
+            | Field::EtHostOverride
+            | Field::EtServerExecutable
+            | Field::EtServerFifo
+            | Field::EtDisconnectTimeout
+            | Field::EtTunnels
+            | Field::EtReverseTunnels
+            | Field::EtJumphostHost
+            | Field::EtJumphostSshPort
+            | Field::EtJumphostEtPort
+            | Field::EtJumphostUsername
+            | Field::EtJumphostKeyPath
+            | Field::EtJumphostServerExecutable
+            | Field::EtJumphostServerFifo
             | Field::TunnelTargetHost
             | Field::TunnelTargetPort
     )

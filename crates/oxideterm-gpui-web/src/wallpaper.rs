@@ -37,7 +37,10 @@ impl Workspace {
         // TerminalView already tints the canvas and paints explicit ANSI cell backgrounds.
         let body = if matches!(
             kind,
-            TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal
+            TabKind::LocalTerminal
+                | TabKind::SshTerminal
+                | TabKind::MoshTerminal
+                | TabKind::EtTerminal
         ) {
             body
         } else {

@@ -450,6 +450,22 @@ impl PluginWorkspaceEntity {
         }
     }
 
+    pub(in crate::workspace) fn et_executable(&self) -> Option<PathBuf> {
+        if self.compatibility_refresh_pending
+            || self.release_shutdown_started
+            || self
+                .remote_desktop_install_pending
+                .contains("com.oxideterm.terminal.et")
+            || self
+                .remote_desktop_removals
+                .contains("com.oxideterm.terminal.et")
+        {
+            None
+        } else {
+            self.registry.et_executable()
+        }
+    }
+
     pub(in crate::workspace) fn security_key_provider(
         &mut self,
     ) -> Option<Arc<oxideterm_ssh::SecurityKeyProvider>> {
@@ -1451,6 +1467,14 @@ impl PluginWorkspaceEntity {
             self.remote_desktop_install_pending
                 .insert("com.oxideterm.terminal.mosh".into());
         }
+        if overwrite
+            && expected_id
+                .as_deref()
+                .is_none_or(|id| id == "com.oxideterm.terminal.et")
+        {
+            self.remote_desktop_install_pending
+                .insert("com.oxideterm.terminal.et".into());
+        }
         let delivery_tx = self.manager_delivery_tx.clone();
         let mut audit = plugin_management_audit(
             expected_id.as_deref(),
@@ -1677,7 +1701,12 @@ impl PluginWorkspaceEntity {
             .filter(|provider| overwrite && expected_id == provider.id)
             .map(|provider| provider.id)
             .collect();
-        if overwrite && expected_id == "com.oxideterm.terminal.mosh" {
+        if overwrite
+            && matches!(
+                expected_id.as_str(),
+                "com.oxideterm.terminal.mosh" | "com.oxideterm.terminal.et"
+            )
+        {
             self.remote_desktop_install_pending
                 .insert(expected_id.clone());
         }
@@ -1805,9 +1834,12 @@ impl PluginWorkspaceEntity {
             })
             .map(|plugin| plugin.manifest.id.clone())
             .collect();
-        if expected_id == "com.oxideterm.terminal.mosh" {
+        if matches!(
+            expected_id.as_str(),
+            "com.oxideterm.terminal.mosh" | "com.oxideterm.terminal.et"
+        ) {
             self.remote_desktop_install_pending
-                .insert("com.oxideterm.terminal.mosh".into());
+                .insert(expected_id.clone());
         }
         let delivery_tx = self.manager_delivery_tx.clone();
         let mut audit = plugin_management_audit(

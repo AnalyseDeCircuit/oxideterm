@@ -5,7 +5,11 @@ fn is_terminal_tab_kind(kind: &TabKind) -> bool {
     // Terminal focus and display behavior is transport-neutral.
     matches!(
         kind,
-        TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal | TabKind::Workspace
+        TabKind::LocalTerminal
+            | TabKind::SshTerminal
+            | TabKind::MoshTerminal
+            | TabKind::EtTerminal
+            | TabKind::Workspace
     )
 }
 
@@ -274,8 +278,8 @@ impl WorkspaceApp {
                 self.active_ssh_node_id = None;
                 self.active_surface = ActiveSurface::Terminal;
             }
-            Some(TabKind::MoshTerminal) => {
-                // Mosh tabs have no SSH node ownership and must not retain a stale host highlight.
+            Some(TabKind::MoshTerminal | TabKind::EtTerminal) => {
+                // Standalone transports have no SSH node to highlight.
                 self.active_surface = ActiveSurface::Terminal;
                 self.active_ssh_node_id = None;
             }

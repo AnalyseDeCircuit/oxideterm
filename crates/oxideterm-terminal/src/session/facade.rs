@@ -353,6 +353,40 @@ impl TerminalSession {
         }
     }
 
+    pub fn et(
+        config: EtTerminalConfig,
+        cols: usize,
+        rows: usize,
+        graphics_options: GraphicsOptions,
+        scrollback_lines: usize,
+    ) -> Self {
+        let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
+        let mut audit = terminal_audit_context(
+            "et",
+            &format!(
+                "{}@{}:{}",
+                config.bootstrap.ssh.username, config.bootstrap.ssh.host, config.bootstrap.ssh.port
+            ),
+        );
+        if let Some(context) = &mut audit {
+            context.remote_account = Some(zeroize::Zeroizing::new(
+                config.bootstrap.ssh.username.clone(),
+            ));
+        }
+        Self {
+            audit: audit.clone(),
+            backend: Box::new(EtTerminalSession::new(
+                config,
+                audit,
+                cols,
+                rows,
+                graphics_options,
+                scrollback_lines,
+            )),
+            kitty_file_transmission,
+        }
+    }
+
     pub fn serial_with_graphics_and_encoding(
         config: SerialSessionConfig,
         cols: usize,
@@ -537,6 +571,14 @@ impl TerminalSession {
 
     pub fn mosh_connection_status(&self) -> Option<MoshConnectionStatus> {
         self.backend.mosh_connection_status()
+    }
+
+    pub fn et_status(&self) -> Option<EtTerminalStatus> {
+        self.backend.et_status()
+    }
+
+    pub fn et_connection_status(&self) -> Option<EtConnectionStatus> {
+        self.et_status().map(|status| status.connection)
     }
 
     pub fn shell_channel_owned(&self) -> bool {

@@ -1280,6 +1280,7 @@ impl CloudSyncRuntime<'_> {
             + envelope.imported_serial_profiles
             + envelope.imported_telnet_profiles
             + envelope.imported_mosh_profiles
+            + envelope.imported_et_profiles
             + envelope.imported_standalone_sftp_profiles
             + envelope.imported_remote_desktop_profiles
             + stats.quick_commands
@@ -1437,6 +1438,7 @@ impl CloudSyncRuntime<'_> {
             ble_profiles: self.connection_store.ble_profiles().len(),
             telnet_profiles: self.connection_store.telnet_profiles().len(),
             mosh_profiles: self.connection_store.mosh_profiles().len(),
+            et_profiles: self.connection_store.et_profiles().len(),
             remote_desktop_profiles: self.connection_store.remote_desktop_profiles().len(),
             sensitive_credentials: 0,
             has_app_settings: true,

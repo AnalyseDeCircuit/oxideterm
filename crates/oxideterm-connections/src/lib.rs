@@ -26,10 +26,10 @@ pub use connection_import::{
     apply_connection_import, preview_connection_import, preview_connection_import_with_password,
 };
 pub use connection_transport::{
-    ConnectionTransport, MOSH_DEFAULT_PORT_TEXT, RDP_DEFAULT_PORT_TEXT, SSH_DEFAULT_PORT_TEXT,
-    TELNET_DEFAULT_PORT_TEXT, TransportUsernameTransition, VNC_DEFAULT_PORT_TEXT,
-    transport_default_port, transport_is_persistable, transport_port_replacement,
-    transport_username_transition,
+    ConnectionTransport, ET_DEFAULT_PORT, ET_DEFAULT_PORT_TEXT, ET_SSH_DEFAULT_PORT_TEXT,
+    MOSH_DEFAULT_PORT_TEXT, RDP_DEFAULT_PORT_TEXT, SSH_DEFAULT_PORT_TEXT, TELNET_DEFAULT_PORT_TEXT,
+    TransportUsernameTransition, VNC_DEFAULT_PORT_TEXT, transport_default_port,
+    transport_is_persistable, transport_port_replacement, transport_username_transition,
 };
 pub use draft::{
     ConnectionAuthDraft, ConnectionAuthDraftKind, ConnectionDraft, IMPORTED_GROUP, ProxyHopDraft,
@@ -64,14 +64,14 @@ pub use store::{
     CredentialOwner, CredentialSlot, CredentialSyncSelection, CredentialTarget,
     DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS, DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX,
     DEFAULT_SSH_KEEP_ALIVE_INTERVAL_SECONDS, DEFAULT_X11_UNTRUSTED_TIMEOUT_SECONDS,
-    DeletedConnectionTombstone, FtpProfile, FtpProfilesSyncSnapshot, FtpSecurity,
-    GLOBAL_UPSTREAM_PROXY_PASSWORD_KEYCHAIN_ID, LOCAL_SHELL_PRIVILEGE_CONNECTION_ID,
-    LocalSyncMetadata, LocalTerminalProfile, ManagedSshKeyInfo, ManagedSshKeyOrigin,
-    ManagedSshKeySyncRecord, ManagedSshKeyUsage, MoshIpFamily, MoshPredictionMode, MoshProfile,
-    MoshProfilesSyncSnapshot, MoshUdpPortSelection, PROFILE_CREDENTIAL_KIND,
-    PluginConnectionProfile, PreparedProfileCredentials, PreparedSavedConnectionsSync,
-    PrivilegeCredentialSyncRecord, PrivilegePromptType, PrivilegeResponseMode,
-    ProfileCredentialRestoreSummary, ProxyHopInfo, RemoteDesktopProfile,
+    DeletedConnectionTombstone, EtIpFamily, EtProfilesSyncSnapshot, FtpProfile,
+    FtpProfilesSyncSnapshot, FtpSecurity, GLOBAL_UPSTREAM_PROXY_PASSWORD_KEYCHAIN_ID,
+    LOCAL_SHELL_PRIVILEGE_CONNECTION_ID, LocalSyncMetadata, LocalTerminalProfile,
+    ManagedSshKeyInfo, ManagedSshKeyOrigin, ManagedSshKeySyncRecord, ManagedSshKeyUsage,
+    MoshIpFamily, MoshPredictionMode, MoshProfile, MoshProfilesSyncSnapshot, MoshUdpPortSelection,
+    PROFILE_CREDENTIAL_KIND, PluginConnectionProfile, PreparedProfileCredentials,
+    PreparedSavedConnectionsSync, PrivilegeCredentialSyncRecord, PrivilegePromptType,
+    PrivilegeResponseMode, ProfileCredentialRestoreSummary, ProxyHopInfo, RemoteDesktopProfile,
     RemoteDesktopProfilesSyncSnapshot, ResolvedConnectionConfiguration, SaveBleProfileRequest,
     SaveConnectionRequest, SaveContainerProfileRequest, SaveFtpProfileRequest,
     SaveLocalTerminalProfileRequest, SaveMoshProfileRequest, SavePrivilegeCredentialRequest,
@@ -89,3 +89,7 @@ pub use store::{
     privilege_host_pattern_matches, privilege_host_scope_matches, validate_group_name,
 };
 pub use store::{SSH_COMMON_PRIVILEGE_SCOPE_ID, TotpBinding, TotpResolver};
+pub use store::{
+    SaveEtProfileRequest, SavedEtJumphost, SavedEtProfile, SavedEtProfileRuntimeSecrets,
+    SavedEtTunnel, SavedEtTunnelEndpoint,
+};

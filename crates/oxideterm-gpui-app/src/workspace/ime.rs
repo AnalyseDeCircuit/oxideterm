@@ -4177,6 +4177,7 @@ fn is_terminal_tab(tab: &oxideterm_workspace::Tab) -> bool {
         oxideterm_workspace::TabKind::LocalTerminal
             | oxideterm_workspace::TabKind::SshTerminal
             | oxideterm_workspace::TabKind::MoshTerminal
+            | oxideterm_workspace::TabKind::EtTerminal
     )
 }
 
@@ -4238,16 +4239,7 @@ fn ime_target_is_read_only(target: WorkspaceImeTarget) -> bool {
 fn ime_target_is_secret(target: WorkspaceImeTarget) -> bool {
     matches!(
         target,
-        WorkspaceImeTarget::NewConnection(
-            NewConnectionField::Password
-                | NewConnectionField::Passphrase
-                | NewConnectionField::UpstreamProxyPassword
-                | NewConnectionField::JumpPassword
-                | NewConnectionField::JumpPassphrase
-                | NewConnectionField::StandaloneSftpSecondaryPassword
-                | NewConnectionField::StandaloneSftpSecondaryPassphrase
-                | NewConnectionField::StandaloneSftpSecondaryUpstreamProxyPassword,
-        ) | WorkspaceImeTarget::KeyboardInteractive(_)
+        WorkspaceImeTarget::KeyboardInteractive(_)
             | WorkspaceImeTarget::HostTmuxDialogInput
             | WorkspaceImeTarget::HostMuxDialog
             // Every Redis editor buffer that holds server data is zeroizing;
@@ -4260,7 +4252,8 @@ fn ime_target_is_secret(target: WorkspaceImeTarget) -> bool {
             | WorkspaceImeTarget::HostRedisCreateKeyValue
             | WorkspaceImeTarget::HostRedisCreateKeyField
             | WorkspaceImeTarget::HostRedisCreateKeyTtl
-    ) || matches!(target, WorkspaceImeTarget::Settings(input) if input.is_secret())
+    ) || matches!(target, WorkspaceImeTarget::NewConnection(field) if field.is_secret())
+        || matches!(target, WorkspaceImeTarget::Settings(input) if input.is_secret())
         || matches!(target, WorkspaceImeTarget::SessionManager(input) if input.is_secret())
         || matches!(
             target,

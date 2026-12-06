@@ -17,11 +17,13 @@ pub const CONNECTION_KEY_SSH_PREFIX: &str = "ssh:";
 pub const CONNECTION_KEY_SERIAL_PREFIX: &str = "serial:";
 pub const CONNECTION_KEY_TELNET_PREFIX: &str = "telnet:";
 pub const CONNECTION_KEY_MOSH_PREFIX: &str = "mosh:";
+pub const CONNECTION_KEY_ET_PREFIX: &str = "et:";
 pub const CONNECTION_KEY_DESKTOP_PREFIX: &str = "desktop:";
 pub const CONNECTION_TYPE_SSH: &str = "ssh";
 pub const CONNECTION_TYPE_SERIAL: &str = "serial";
 pub const CONNECTION_TYPE_TELNET: &str = "telnet";
 pub const CONNECTION_TYPE_MOSH: &str = "mosh";
+pub const CONNECTION_TYPE_ET: &str = "et";
 
 pub struct PublicMcpHost {
     pub(crate) endpoint_url: Option<String>,

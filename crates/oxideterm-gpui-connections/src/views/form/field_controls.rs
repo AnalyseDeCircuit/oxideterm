@@ -134,6 +134,7 @@ fn default_icon_for_transport(transport: NewConnectionTransport) -> LucideIcon {
             LucideIcon::FolderSync
         }
         NewConnectionTransport::Mosh => LucideIcon::Wifi,
+        NewConnectionTransport::Et => LucideIcon::Terminal,
         NewConnectionTransport::Telnet | NewConnectionTransport::LocalTerminal => {
             LucideIcon::Terminal
         }
@@ -462,6 +463,7 @@ pub(super) enum AuthSelectorContext {
     Prompt,
     DrillDown,
     Jump,
+    EtJumphost,
 }
 
 fn connection_secret_field_value(
@@ -473,6 +475,8 @@ fn connection_secret_field_value(
     match field {
         NewConnectionField::Password => Some(&form.password),
         NewConnectionField::Passphrase => Some(&form.passphrase),
+        NewConnectionField::EtJumphostPassword => Some(&form.et_jumphost_password),
+        NewConnectionField::EtJumphostKeyPassphrase => Some(&form.et_jumphost_key_passphrase),
         NewConnectionField::StandaloneSftpSecondaryPassword => {
             Some(&form.standalone_sftp_secondary.password)
         }
@@ -537,6 +541,8 @@ fn toggle_secondary_sftp_gssapi_delegation(form: &mut NewConnectionForm) {
     let endpoint = &mut form.standalone_sftp_secondary;
     endpoint.gssapi_delegate_credentials = !endpoint.gssapi_delegate_credentials;
 }
+
+mod et;
 
 impl ConnectionFormView {
     pub(in crate::views) fn new_connection_select_anchor_id(
@@ -2074,6 +2080,7 @@ impl ConnectionFormView {
             AuthSelectorContext::Jump => self.i18n.t("ssh.form.proxy_jump_auth"),
             AuthSelectorContext::Standard
             | AuthSelectorContext::StandaloneSftpSecondary
+            | AuthSelectorContext::EtJumphost
             | AuthSelectorContext::Prompt => self.i18n.t("ssh.form.authentication"),
         };
         let choices = Self::auth_family_choices(context);
@@ -2169,7 +2176,11 @@ impl ConnectionFormView {
             .gap(px(self.tokens.spacing.three))
             .child(form_field(&self.tokens, label, row))
             .when(
-                active_family == SshAuthFamily::Key && context != AuthSelectorContext::DrillDown,
+                active_family == SshAuthFamily::Key
+                    && !matches!(
+                        context,
+                        AuthSelectorContext::DrillDown | AuthSelectorContext::EtJumphost
+                    ),
                 |content| {
                     content.child(
                         self.render_key_auth_source_select(active_tab, context, jump_form, cx),
@@ -2449,6 +2460,11 @@ impl ConnectionFormView {
         context: AuthSelectorContext,
     ) -> &'static [(SshAuthFamily, &'static str)] {
         match context {
+            AuthSelectorContext::EtJumphost => &[
+                (SshAuthFamily::Agent, "ssh.auth.agent"),
+                (SshAuthFamily::Password, "ssh.auth.password"),
+                (SshAuthFamily::Key, "ssh.auth.key"),
+            ],
             AuthSelectorContext::DrillDown => &[
                 (SshAuthFamily::Agent, "ssh.drill_down.auth_agent"),
                 (SshAuthFamily::Key, "ssh.drill_down.auth_key"),
@@ -2483,6 +2499,7 @@ impl ConnectionFormView {
             AuthSelectorContext::Prompt => PROMPT_CONNECTION_AUTH_SELECTOR_ID,
             AuthSelectorContext::DrillDown => DRILL_DOWN_AUTH_SELECTOR_ID,
             AuthSelectorContext::Jump => JUMP_CONNECTION_AUTH_SELECTOR_ID,
+            AuthSelectorContext::EtJumphost => "et-jumphost-auth-selector",
         }
     }
 
@@ -2503,7 +2520,9 @@ impl ConnectionFormView {
                 SshKeyAuthSource::ManagedKey,
                 SshKeyAuthSource::Certificate,
             ],
-            AuthSelectorContext::DrillDown => &[SshKeyAuthSource::SshKey],
+            AuthSelectorContext::DrillDown | AuthSelectorContext::EtJumphost => {
+                &[SshKeyAuthSource::SshKey]
+            }
         }
     }
 
@@ -2608,7 +2627,9 @@ impl ConnectionFormView {
     ) {
         self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
-                let current_tab = if context == AuthSelectorContext::StandaloneSftpSecondary {
+                let current_tab = if context == AuthSelectorContext::EtJumphost {
+                    form.et_jumphost_auth_tab
+                } else if context == AuthSelectorContext::StandaloneSftpSecondary {
                     form.standalone_sftp_secondary.auth_tab
                 } else if jump_form {
                     form.jump_server_form
@@ -2619,20 +2640,33 @@ impl ConnectionFormView {
                     form.auth_tab
                 };
                 let next_tab = Self::auth_tab_for_family_selection(family, current_tab, context);
-                if context == AuthSelectorContext::StandaloneSftpSecondary {
-                    form.standalone_sftp_secondary.auth_tab = next_tab;
-                } else if jump_form {
-                    if let Some(jump_form) = form.jump_server_form.as_mut() {
-                        jump_form.auth_tab = next_tab;
+                if context == AuthSelectorContext::EtJumphost {
+                    if next_tab != current_tab {
+                        form.et_jumphost_password.zeroize();
+                        form.et_jumphost_key_passphrase.zeroize();
                     }
+                    form.et_jumphost_auth_tab = next_tab;
+                    form.focused_field = match next_tab {
+                        SshAuthTab::Password => NewConnectionField::EtJumphostPassword,
+                        SshAuthTab::SshKey => NewConnectionField::EtJumphostKeyPath,
+                        _ => NewConnectionField::EtJumphostHost,
+                    };
                 } else {
-                    form.auth_tab = next_tab;
+                    form.focused_field = Self::focus_field_for_auth_tab(
+                        next_tab,
+                        jump_form,
+                        context == AuthSelectorContext::StandaloneSftpSecondary,
+                    );
+                    if context == AuthSelectorContext::StandaloneSftpSecondary {
+                        form.standalone_sftp_secondary.auth_tab = next_tab;
+                    } else if jump_form {
+                        if let Some(jump_form) = form.jump_server_form.as_mut() {
+                            jump_form.auth_tab = next_tab;
+                        }
+                    } else {
+                        form.auth_tab = next_tab;
+                    }
                 }
-                form.focused_field = Self::focus_field_for_auth_tab(
-                    next_tab,
-                    jump_form,
-                    context == AuthSelectorContext::StandaloneSftpSecondary,
-                );
                 form.field_focused = false;
                 clear_connection_selection(form);
                 form.error = None;
@@ -3211,7 +3245,23 @@ impl ConnectionFormView {
     }
 
     pub(super) fn render_mosh_plugin_status(&self, cx: &mut Context<Self>) -> AnyElement {
-        let available = self.environment.mosh_available;
+        self.render_terminal_plugin_status(
+            self.environment.mosh_available,
+            "mosh_plugin.ready",
+            self.plugin_requirement_message("com.oxideterm.terminal.mosh", "Mosh", cx),
+            || FormAction::OpenMoshPlugin,
+            cx,
+        )
+    }
+
+    fn render_terminal_plugin_status(
+        &self,
+        available: bool,
+        ready_key: &'static str,
+        required_message: String,
+        open_plugin: impl Fn() -> FormAction + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .flex()
             .items_center()
@@ -3219,9 +3269,9 @@ impl ConnectionFormView {
             .gap_3()
             .child(self.render_connection_hint_with_color(
                 if available {
-                    self.i18n.t("mosh_plugin.ready")
+                    self.i18n.t(ready_key)
                 } else {
-                    self.plugin_requirement_message("com.oxideterm.terminal.mosh", "Mosh", cx)
+                    required_message
                 },
                 if available {
                     self.tokens.ui.success
@@ -3234,11 +3284,80 @@ impl ConnectionFormView {
                     self.i18n.t("remote_desktop.manage_plugin"),
                     None,
                     ToolbarButtonOptions::default(),
-                    cx.listener(|this, _event, window, cx| {
+                    cx.listener(move |this, _event, window, cx| {
                         this.close_new_connection_form(window, cx);
-                        this.request(FormAction::OpenMoshPlugin, Some(window), cx);
+                        this.request(open_plugin(), Some(window), cx);
                     }),
                 ))
+            })
+            .into_any_element()
+    }
+
+    fn render_bootstrap_kerberos(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some((
+            gssapi_enabled,
+            gssapi_server_identity,
+            gssapi_delegate_credentials,
+            gssapi_credentials_available,
+        )) = self.connection_form_state(cx).form.as_ref().map(|form| {
+            (
+                form.gssapi_enabled,
+                form.gssapi_server_identity.clone(),
+                form.gssapi_delegate_credentials,
+                form.gssapi_credentials_available,
+            )
+        })
+        else {
+            return div().into_any_element();
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(self.render_connection_switch_row(
+                "bootstrap-kerberos",
+                self.i18n.t("ssh.form.kerberos_preferred"),
+                gssapi_enabled,
+                false,
+                |form| {
+                    form.gssapi_enabled = !form.gssapi_enabled;
+                },
+                cx,
+            ))
+            .when(gssapi_enabled, |sec| {
+                sec.child(
+                    div()
+                        .pl(px(14.0))
+                        .pb(px(4.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(self.render_connection_hint(self.i18n.t("ssh.form.gssapi_desc")))
+                        .child(self.render_connection_field(
+                            self.i18n.t("ssh.form.gssapi_server_identity"),
+                            &gssapi_server_identity,
+                            self.i18n.t("ssh.form.gssapi_server_identity_placeholder"),
+                            NewConnectionField::GssapiServerIdentity,
+                            false,
+                            cx,
+                        ))
+                        .child(
+                            self.render_kerberos_credentials_status(gssapi_credentials_available),
+                        )
+                        .child(self.render_connection_switch_row_with_warning(
+                            "bootstrap-kerberos-delegation-help",
+                            "bootstrap-kerberos-delegation-tooltip",
+                            "ssh.form.gssapi_delegate_credentials",
+                            "ssh.form.gssapi_delegation_warning",
+                            gssapi_delegate_credentials,
+                            false,
+                            |form| {
+                                form.gssapi_delegate_credentials =
+                                    !form.gssapi_delegate_credentials;
+                            },
+                            cx,
+                        )),
+                )
             })
             .into_any_element()
     }
@@ -3252,27 +3371,11 @@ impl ConnectionFormView {
         layout: composer::StudioLayoutMetrics,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (
-            ip_family,
-            prediction,
-            gssapi_enabled,
-            gssapi_server_identity,
-            gssapi_delegate_credentials,
-            gssapi_credentials_available,
-        ) = self
+        let (ip_family, prediction) = self
             .connection_form_state(cx)
             .form
             .as_ref()
-            .map(|form| {
-                (
-                    form.mosh_ip_family,
-                    form.mosh_prediction,
-                    form.gssapi_enabled,
-                    form.gssapi_server_identity.clone(),
-                    form.gssapi_delegate_credentials,
-                    form.gssapi_credentials_available,
-                )
-            })
+            .map(|form| (form.mosh_ip_family, form.mosh_prediction))
             .unwrap_or_default();
         let ip_family_options = [
             (MoshIpFamily::Auto, "mosh.form.ip_auto"),
@@ -3398,51 +3501,7 @@ impl ConnectionFormView {
                 ),
             ))
             .child(self.form_hairline())
-            .child(self.render_connection_switch_row(
-                "mosh-kerberos",
-                self.i18n.t("ssh.form.kerberos_preferred"),
-                gssapi_enabled,
-                false,
-                |form| {
-                    form.gssapi_enabled = !form.gssapi_enabled;
-                },
-                cx,
-            ))
-            .when(gssapi_enabled, |sec| {
-                sec.child(
-                    div()
-                        .pl(px(14.0))
-                        .pb(px(4.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(self.render_connection_hint(self.i18n.t("ssh.form.gssapi_desc")))
-                        .child(self.render_connection_field(
-                            self.i18n.t("ssh.form.gssapi_server_identity"),
-                            &gssapi_server_identity,
-                            self.i18n.t("ssh.form.gssapi_server_identity_placeholder"),
-                            NewConnectionField::GssapiServerIdentity,
-                            false,
-                            cx,
-                        ))
-                        .child(
-                            self.render_kerberos_credentials_status(gssapi_credentials_available),
-                        )
-                        .child(self.render_connection_switch_row_with_warning(
-                            "mosh-kerberos-delegation-help",
-                            "mosh-kerberos-delegation-tooltip",
-                            "ssh.form.gssapi_delegate_credentials",
-                            "ssh.form.gssapi_delegation_warning",
-                            gssapi_delegate_credentials,
-                            false,
-                            |form| {
-                                form.gssapi_delegate_credentials =
-                                    !form.gssapi_delegate_credentials;
-                            },
-                            cx,
-                        )),
-                )
-            })
+            .child(self.render_bootstrap_kerberos(cx))
             .child(self.form_hairline())
             .child(self.render_connection_pre_connect_command(cx))
             .into_any_element()

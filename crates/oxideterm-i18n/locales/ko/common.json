@@ -3,6 +3,10 @@
     "required": "연결하기 전에 Mosh 플러그인을 설치하거나 활성화하세요.",
     "ready": "Mosh 플러그인이 설치되어 활성화되어 있습니다."
   },
+  "et_plugin": {
+    "required": "연결하기 전에 Eternal Terminal 플러그인을 설치하거나 활성화하세요.",
+    "ready": "Eternal Terminal 플러그인이 설치되고 활성화되었습니다."
+  },
   "file_preview": {
     "entry_file_offset": "진입점 파일 오프셋",
     "subject": "주체",
@@ -519,6 +523,7 @@
         "sync_ble_profiles": "BLE 프로필 동기화",
         "sync_telnet_profiles": "Telnet 프로필 동기화",
         "sync_mosh_profiles": "Mosh 프로필 동기화",
+        "sync_et_profiles": "Eternal Terminal 프로필 동기화",
         "sync_remote_desktop_profiles": "원격 데스크톱 연결 동기화",
         "sync_app_settings": "앱 설정 동기화",
         "include_local_terminal_env_vars": "로컬 터미널 환경 변수 포함",
@@ -564,6 +569,7 @@
         "ble_profiles_detail": "BLE 장치 프로필이 포함됩니다.",
         "telnet_profiles_detail": "Telnet 연결 프로필이 포함됩니다.",
         "mosh_profiles_detail": "기기 로컬 자격 증명을 제외한 Mosh 연결 프로필이 포함됩니다.",
+        "et_profiles_detail": "기기 로컬 자격 증명을 제외한 Eternal Terminal 연결 프로필이 포함됩니다.",
         "app_settings_sections_detail": "선택한 섹션: {{sections}}",
         "app_settings_disabled_detail": "현재 동기화 범위에서 애플리케이션 설정이 제외됩니다.",
         "plugin_settings_all_detail": "동기화 가능한 모든 플러그인 설정이 포함됩니다.",
@@ -740,6 +746,7 @@
         "ble_profiles_label": "BLE 프로필",
         "telnet_profiles_label": "Telnet 프로필",
         "mosh_profiles_label": "Mosh 프로필",
+        "et_profiles_label": "Eternal Terminal 프로필",
         "will_import": "가져올 항목",
         "will_merge": "병합 대상",
         "will_replace": "대체 대상",
@@ -761,6 +768,7 @@
         "toggle_ble_profiles": "BLE 프로필 가져오기 ({{count}})",
         "toggle_telnet_profiles": "Telnet 프로필 가져오기 ({{count}})",
         "toggle_mosh_profiles": "Mosh 프로필 가져오기 ({{count}})",
+        "toggle_et_profiles": "Eternal Terminal 프로필 가져오기 ({{count}})",
         "toggle_remote_desktop_profiles": "원격 데스크톱 연결 가져오기 ({{count}})",
         "section_field_count": "{{count}}개 필드",
         "section_general": "일반",

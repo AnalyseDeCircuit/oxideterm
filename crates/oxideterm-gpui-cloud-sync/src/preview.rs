@@ -14,10 +14,10 @@ use oxideterm_cloud_sync::{
 };
 use oxideterm_connections::{
     BleProfile, BleProfilesSyncSnapshot, ConnectionInfo, ConnectionOptions, ContainerProfile,
-    ContainerProfilesSyncSnapshot, MoshProfilesSyncSnapshot, RemoteDesktopProfile,
-    RemoteDesktopProfilesSyncSnapshot, SavedConnectionsSyncSnapshot, SavedUpstreamProxyPolicy,
-    SerialProfile, SerialProfilesSyncSnapshot, TelnetProfilesSyncSnapshot,
-    oxide_file::AppSettingsSectionPreview,
+    ContainerProfilesSyncSnapshot, EtProfilesSyncSnapshot, MoshProfilesSyncSnapshot,
+    RemoteDesktopProfile, RemoteDesktopProfilesSyncSnapshot, SavedConnectionsSyncSnapshot,
+    SavedUpstreamProxyPolicy, SerialProfile, SerialProfilesSyncSnapshot,
+    TelnetProfilesSyncSnapshot, oxide_file::AppSettingsSectionPreview,
 };
 use oxideterm_forwarding::{PersistedForwardDto, SavedForwardsSyncSnapshot};
 use oxideterm_quick_commands::{QuickCommand, QuickCommandsSnapshot};
@@ -71,6 +71,7 @@ pub struct CloudSyncPreviewSummary {
     pub ble_profiles: usize,
     pub telnet_profiles: usize,
     pub mosh_profiles: usize,
+    pub et_profiles: usize,
     pub remote_desktop_profiles: usize,
     pub sensitive_credentials: usize,
     pub has_app_settings: bool,
@@ -226,6 +227,7 @@ pub struct CloudSyncLocalFieldDiffSnapshot {
     pub standalone_sftp_profiles: Option<oxideterm_connections::StandaloneSftpProfilesSyncSnapshot>,
     pub telnet_profiles: Option<TelnetProfilesSyncSnapshot>,
     pub mosh_profiles: Option<MoshProfilesSyncSnapshot>,
+    pub et_profiles: Option<EtProfilesSyncSnapshot>,
     pub remote_desktop_profiles: Option<RemoteDesktopProfilesSyncSnapshot>,
     pub app_settings_sections: Vec<AppSettingsSectionPreview>,
 }

@@ -937,6 +937,7 @@ mod privilege_prompt_helper_tests {
             (TabKind::LocalTerminal, true),
             (TabKind::SshTerminal, true),
             (TabKind::MoshTerminal, false),
+            (TabKind::EtTerminal, false),
             (TabKind::Sftp, false),
         ] {
             assert_eq!(tab_kind_allows_privilege_prompt_helper(&kind), allowed);

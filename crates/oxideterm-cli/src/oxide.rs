@@ -69,6 +69,7 @@ struct OxideExportResponse {
     path: String,
     size_bytes: u64,
     connection_count: usize,
+    et_profiles_count: usize,
     forward_count: usize,
     plugin_settings_count: usize,
     portable_secret_count: usize,
@@ -209,6 +210,7 @@ fn import(args: OxideImportArgs) -> CliResult<i32> {
             applied_parts += result.imported_serial_profiles
                 + result.imported_telnet_profiles
                 + result.imported_mosh_profiles
+                + result.imported_et_profiles
                 + result.imported_standalone_sftp_profiles
                 + result.imported_remote_desktop_profiles
                 + result.restored_managed_keys
@@ -331,11 +333,30 @@ fn export(args: OxideExportArgs) -> CliResult<i32> {
                 .map_err(|error| CliError::new("quick_commands_export_failed", error, args.json))?,
         )
     };
-    let portable_secrets = if args.include_portable_secrets {
-        export_portable_secrets(args.json)?
-    } else {
-        Vec::new()
-    };
+    let portable_secrets =
+        if args.include_portable_secrets {
+            let mut secrets = export_portable_secrets(args.json)?;
+            let selection = oxideterm_connections::CredentialSyncSelection {
+                et_ids: connection_ids
+                    .iter()
+                    .filter(|id| store.get_et_profile(id).is_some())
+                    .cloned()
+                    .collect(),
+                ..Default::default()
+            };
+            secrets.extend(store.export_profile_credentials(&selection, None).map_err(
+                |error| {
+                    CliError::new(
+                        "portable_secret_export_failed",
+                        error.to_string(),
+                        args.json,
+                    )
+                },
+            )?);
+            secrets
+        } else {
+            Vec::new()
+        };
     let forward_count = forwards.len();
     let preflight = preflight_export(
         &store,
@@ -398,7 +419,8 @@ fn export(args: OxideExportArgs) -> CliResult<i32> {
     let response = OxideExportResponse {
         path: args.path,
         size_bytes: bytes.len() as u64,
-        connection_count: connection_ids.len(),
+        connection_count: metadata.num_connections,
+        et_profiles_count: metadata.et_profiles_count.unwrap_or_default(),
         forward_count,
         plugin_settings_count: metadata.plugin_settings_count.unwrap_or_default(),
         portable_secret_count: metadata.portable_secret_count.unwrap_or_default(),
@@ -700,6 +722,7 @@ fn selected_connection_ids(
                     .iter()
                     .map(|profile| profile.id.clone()),
             )
+            .chain(store.et_profiles().iter().map(|profile| profile.id.clone()))
             .collect());
     }
     queries
@@ -710,6 +733,16 @@ fn selected_connection_ids(
                 .or_else(|| {
                     store
                         .plugin_profiles()
+                        .iter()
+                        .find(|profile| {
+                            profile.id == query.trim()
+                                || profile.name.eq_ignore_ascii_case(query.trim())
+                        })
+                        .map(|profile| profile.id.clone())
+                })
+                .or_else(|| {
+                    store
+                        .et_profiles()
                         .iter()
                         .find(|profile| {
                             profile.id == query.trim()
@@ -828,6 +861,7 @@ fn selected_name_set(values: &[String]) -> Option<HashSet<String>> {
 
 fn preview_has_changes(preview: &ImportPreview, filter: &OxideImportFilter) -> bool {
     preview.total_connections > 0
+        || preview.et_profiles_count > 0
         || preview.total_forwards > 0
         || (filter.include_plugin_settings && preview.plugin_settings_count > 0)
         || (filter.include_quick_commands && preview.has_quick_commands)
@@ -859,8 +893,9 @@ fn format_validate_text(response: &OxideValidateResponse) -> String {
         return "Valid encrypted archive header; use preview-import with its password to authenticate and inspect the contents".into();
     };
     format!(
-        "valid: true connections={} appSettings={} pluginSettings={} portableSecrets={}",
+        "valid: true connections={} etProfiles={} appSettings={} pluginSettings={} portableSecrets={}",
         metadata.num_connections,
+        metadata.et_profiles_count.unwrap_or_default(),
         metadata.has_app_settings.unwrap_or(false),
         metadata.plugin_settings_count.unwrap_or_default(),
         metadata.portable_secret_count.unwrap_or_default()
@@ -869,8 +904,9 @@ fn format_validate_text(response: &OxideValidateResponse) -> String {
 
 fn format_preview_text(response: &OxidePreviewImportResponse) -> String {
     format!(
-        "connections={} strategy={} rename={} skip={} replace={} merge={} appSettings={} forwards={} portableSecrets={}",
+        "connections={} etProfiles={} strategy={} rename={} skip={} replace={} merge={} appSettings={} forwards={} portableSecrets={}",
         response.preview.total_connections,
+        response.preview.et_profiles_count,
         response.strategy,
         response.preview.will_rename.len(),
         response.preview.will_skip.len(),
@@ -885,17 +921,18 @@ fn format_preview_text(response: &OxidePreviewImportResponse) -> String {
 fn format_import_text(response: &OxideImportResponse) -> String {
     if let Some(preview) = response.preview.as_ref() {
         return format!(
-            "applied: {} dryRun={} backup={} previewConnections={} appSettings={}",
+            "applied: {} dryRun={} backup={} previewConnections={} etProfiles={} appSettings={}",
             response.applied,
             response.dry_run,
             response.backup_path.as_deref().unwrap_or("-"),
             preview.total_connections,
+            preview.et_profiles_count,
             preview.has_app_settings
         );
     }
     let result = response.result.as_ref();
     format!(
-        "applied: {} dryRun={} backup={} imported={} renamed={} replaced={} merged={} skipped={} appSettings={} quickCommands={} pluginSettings={} portableSecrets={}",
+        "applied: {} dryRun={} backup={} imported={} renamed={} replaced={} merged={} skipped={} importedEtProfiles={} skippedEtProfiles={} appSettings={} quickCommands={} pluginSettings={} portableSecrets={}",
         response.applied,
         response.dry_run,
         response.backup_path.as_deref().unwrap_or("-"),
@@ -904,6 +941,12 @@ fn format_import_text(response: &OxideImportResponse) -> String {
         result.map(|value| value.replaced).unwrap_or_default(),
         result.map(|value| value.merged).unwrap_or_default(),
         result.map(|value| value.skipped).unwrap_or_default(),
+        result
+            .map(|value| value.imported_et_profiles)
+            .unwrap_or_default(),
+        result
+            .map(|value| value.skipped_et_profiles)
+            .unwrap_or_default(),
         response.imported_app_settings,
         response.imported_quick_commands,
         response.imported_plugin_settings,
@@ -915,10 +958,11 @@ fn format_import_text(response: &OxideImportResponse) -> String {
 
 fn format_export_text(response: &OxideExportResponse) -> String {
     format!(
-        "{}\tsize={} connections={} forwards={} pluginSettings={} portableSecrets={}",
+        "{}\tsize={} connections={} etProfiles={} forwards={} pluginSettings={} portableSecrets={}",
         response.path,
         response.size_bytes,
         response.connection_count,
+        response.et_profiles_count,
         response.forward_count,
         response.plugin_settings_count,
         response.portable_secret_count

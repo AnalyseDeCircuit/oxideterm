@@ -132,6 +132,7 @@ pub enum QuickCommandProtocolArg {
     Local,
     Ssh,
     Mosh,
+    Et,
     Telnet,
     Serial,
     Tmux,

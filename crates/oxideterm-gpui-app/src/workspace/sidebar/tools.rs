@@ -28,6 +28,7 @@ fn context_host_tools_in_focus(
                 | TabKind::LocalTerminal
                 | TabKind::SshTerminal
                 | TabKind::MoshTerminal
+                | TabKind::EtTerminal
                 | TabKind::Sftp
                 | TabKind::Ide
                 | TabKind::Forwards

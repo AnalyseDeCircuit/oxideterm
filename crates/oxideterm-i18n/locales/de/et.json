@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "Neue Eternal-Terminal-Verbindung",
+      "description": "Öffnet ein persistentes TCP-Terminal, das bei IP-Wechseln und Ruhezustand automatisch wiederverbindet. SSH dient nur zum Starten von etterminal.",
+      "advanced": "Eternal-Terminal-Einstellungen",
+      "capability_hint": "Unterstützt automatische Wiederverbindung, Scrollback, tmux -CC und ET-Portweiterleitung (-t/-r). SFTP und IDE sind nicht verfügbar.",
+      "jump_route_hint": "SSH-Sprunghosts werden nur für den Bootstrap verwendet. Konfigurieren Sie unten einen ET-Jumphost, wenn der ET-TCP-Port des Ziels nicht direkt erreichbar ist.",
+      "et_port": "ET-Port",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "Geben Sie einen gültigen ET-TCP-Port (1-65535) ein",
+      "et_host": "ET-Host überschreiben",
+      "et_host_placeholder": "Optionaler direkter TCP-Host oder IP",
+      "server_executable": "etterminal-Programm",
+      "server_executable_required": "etterminal-Programm ist erforderlich",
+      "server_fifo": "Server-FIFO-Pfad",
+      "server_fifo_placeholder": "Optionaler --serverfifo-Pfad",
+      "ip_family": "IP-Familie",
+      "ip_auto": "Automatisch",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "Trennungs-Timeout (Sekunden)",
+      "disconnect_timeout_placeholder": "Optional, z. B. 60",
+      "invalid_disconnect_timeout": "Geben Sie ein positives Trennungs-Timeout in Sekunden ein",
+      "tunnels": "Lokale Tunnel (-t)",
+      "tunnels_placeholder": "Kommagetrennt, z. B. 8080:80, 127.0.0.1:5432:5432",
+      "reverse_tunnels": "Umgekehrte Tunnel (-r)",
+      "reverse_tunnels_placeholder": "Kommagetrennt, z. B. 9000:3000, /tmp/a.sock:/tmp/b.sock",
+      "tunnels_hint": "Leitet TCP-Ports oder Unix-Sockets über die ET-Verbindung weiter.",
+      "invalid_tunnel": "Ungültige ET-Tunnelregel (local:remote, host:port:host:port oder /unix:/unix verwenden)",
+      "jumphost_enabled": "ET-Jumphost verwenden",
+      "jumphost_host": "Jumphost",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "Jumphost-SSH-Port",
+      "jumphost_et_port": "Jumphost-ET-Port",
+      "jumphost_username": "Jumphost-Benutzername",
+      "jumphost_server_executable": "Jumphost-etterminal-Programm",
+      "jumphost_server_fifo": "Jumphost-Server-FIFO-Pfad",
+      "jumphost_required": "Jumphost-Host und Benutzername sind erforderlich, wenn der ET-Jumphost aktiviert ist",
+      "save_failed": "Eternal-Terminal-Profil konnte nicht gespeichert werden",
+      "missing_credentials": "Anmeldedaten für Eternal Terminal fehlen"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "Löschen",
+      "delete_failed": "Eternal-Terminal-Profil konnte nicht gelöscht werden",
+      "confirm_delete": "Eternal-Terminal-Profil „{{name}}“ löschen?",
+      "missing_credentials": "Dieses Eternal-Terminal-Profil enthält keine gespeicherten Anmeldedaten"
+    }
+  }
+}

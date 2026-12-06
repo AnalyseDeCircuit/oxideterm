@@ -56,6 +56,7 @@ pub fn public_sync_scope(
         sync_ble_profiles: Some(contains(PublicSyncSection::BleProfiles)),
         sync_telnet_profiles: Some(contains(PublicSyncSection::TelnetProfiles)),
         sync_mosh_profiles: Some(contains(PublicSyncSection::MoshProfiles)),
+        sync_et_profiles: Some(contains(PublicSyncSection::EtProfiles)),
         sync_remote_desktop_profiles: Some(contains(PublicSyncSection::RemoteDesktopProfiles)),
         sync_sensitive_credentials: Some(contains(PublicSyncSection::SensitiveCredentials)),
         sync_app_settings: Some(contains(PublicSyncSection::AppSettings)),
@@ -114,6 +115,11 @@ pub fn raw_scope_sections(scope: &RawSyncScope) -> Vec<PublicSyncSection> {
     );
     push_enabled_sync_section(
         &mut sections,
+        scope.sync_et_profiles,
+        PublicSyncSection::EtProfiles,
+    );
+    push_enabled_sync_section(
+        &mut sections,
         scope.sync_remote_desktop_profiles,
         PublicSyncSection::RemoteDesktopProfiles,
     );
@@ -153,6 +159,7 @@ pub fn full_sync_scope() -> RawSyncScope {
         sync_ble_profiles: Some(true),
         sync_telnet_profiles: Some(true),
         sync_mosh_profiles: Some(true),
+        sync_et_profiles: Some(true),
         sync_remote_desktop_profiles: Some(true),
         sync_sensitive_credentials: Some(true),
         sync_app_settings: Some(true),
@@ -194,6 +201,9 @@ pub fn dirty_sections_projection(snapshot: &CloudSyncLocalSnapshot) -> Vec<&'sta
     }
     if dirty.mosh_profiles {
         sections.push("mosh_profiles");
+    }
+    if dirty.et_profiles {
+        sections.push("et_profiles");
     }
     if dirty.remote_desktop_profiles {
         sections.push("remote_desktop_profiles");

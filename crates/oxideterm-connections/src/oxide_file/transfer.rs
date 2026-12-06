@@ -18,10 +18,11 @@ use crate::store::{
 };
 use crate::{
     AuthType, BleProfilesSyncSnapshot, CONFIG_VERSION, ConnectionOptions, ConnectionStore,
-    ContainerProfilesSyncSnapshot, MoshProfilesSyncSnapshot, RemoteDesktopProfilesSyncSnapshot,
-    SavedAuth, SavedConnection, SavedPrivilegeCredential, SavedProxyHop, SavedUpstreamProxyAuth,
-    SavedUpstreamProxyConfig, SavedUpstreamProxyPolicy, SecretString, SerialProfilesSyncSnapshot,
-    SshAlgorithmPreferences, StandaloneSftpProfilesSyncSnapshot, TelnetProfilesSyncSnapshot,
+    ContainerProfilesSyncSnapshot, EtProfilesSyncSnapshot, MoshProfilesSyncSnapshot,
+    RemoteDesktopProfilesSyncSnapshot, SavedAuth, SavedConnection, SavedPrivilegeCredential,
+    SavedProxyHop, SavedUpstreamProxyAuth, SavedUpstreamProxyConfig, SavedUpstreamProxyPolicy,
+    SecretString, SerialProfilesSyncSnapshot, SshAlgorithmPreferences,
+    StandaloneSftpProfilesSyncSnapshot, TelnetProfilesSyncSnapshot,
 };
 
 use super::{
@@ -68,6 +69,7 @@ pub struct OxideExportOptions {
     pub container_profiles_json: Option<String>,
     pub telnet_profiles_json: Option<String>,
     pub mosh_profiles_json: Option<String>,
+    pub et_profiles_snapshot: Option<EtProfilesSyncSnapshot>,
     pub standalone_sftp_profiles_json: Option<String>,
     pub remote_desktop_profiles_json: Option<String>,
     pub ble_profiles_json: Option<String>,
@@ -91,6 +93,7 @@ impl Default for OxideExportOptions {
             container_profiles_json: None,
             telnet_profiles_json: None,
             mosh_profiles_json: None,
+            et_profiles_snapshot: None,
             standalone_sftp_profiles_json: None,
             remote_desktop_profiles_json: None,
             ble_profiles_json: None,
@@ -111,6 +114,7 @@ pub struct OxideImportOptions {
     pub import_container_profiles: bool,
     pub import_telnet_profiles: bool,
     pub import_mosh_profiles: bool,
+    pub import_et_profiles: bool,
     pub import_standalone_sftp_profiles: bool,
     pub import_remote_desktop_profiles: bool,
     pub import_ble_profiles: bool,
@@ -134,6 +138,7 @@ impl Default for OxideImportOptions {
             import_container_profiles: true,
             import_telnet_profiles: true,
             import_mosh_profiles: true,
+            import_et_profiles: true,
             import_standalone_sftp_profiles: true,
             import_remote_desktop_profiles: true,
             import_ble_profiles: true,
@@ -203,6 +208,7 @@ pub struct ImportPreview {
     pub serial_profiles_count: usize,
     pub telnet_profiles_count: usize,
     pub mosh_profiles_count: usize,
+    pub et_profiles_count: usize,
     pub standalone_sftp_profiles_count: usize,
     pub remote_desktop_profiles_count: usize,
     pub ble_profiles_count: usize,
@@ -311,7 +317,9 @@ pub struct ImportResultEnvelope {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mosh_profiles_json: Option<String>,
     pub imported_mosh_profiles: usize,
+    pub imported_et_profiles: usize,
     pub skipped_mosh_profiles: usize,
+    pub skipped_et_profiles: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub standalone_sftp_profiles_json: Option<String>,
     pub imported_standalone_sftp_profiles: usize,

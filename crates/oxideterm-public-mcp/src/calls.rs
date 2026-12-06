@@ -405,6 +405,101 @@ pub struct PublicMoshProfile {
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+pub enum PublicEtIpFamily {
+    #[default]
+    Auto,
+    Ipv4,
+    Ipv6,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, tag = "type", rename_all = "snake_case")]
+pub enum PublicEtTunnelEndpoint {
+    Tcp {
+        #[serde(default)]
+        host: Option<String>,
+        port: u16,
+    },
+    Unix {
+        path: String,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublicEtTunnel {
+    pub id: String,
+    pub source: PublicEtTunnelEndpoint,
+    pub destination: PublicEtTunnelEndpoint,
+    #[serde(default)]
+    pub environment_variable: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublicEtJumphost {
+    pub host: String,
+    #[serde(default = "default_ssh_port")]
+    pub ssh_port: u16,
+    #[serde(default = "default_et_port")]
+    pub et_port: u16,
+    pub username: String,
+    pub auth: PublicConnectionAuth,
+    #[serde(default = "default_et_server")]
+    pub server_executable: String,
+    #[serde(default)]
+    pub server_fifo: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublicEtProfile {
+    pub name: String,
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    pub host: String,
+    #[serde(default = "default_ssh_port")]
+    pub ssh_port: u16,
+    pub username: String,
+    pub auth: PublicConnectionAuth,
+    #[serde(default)]
+    pub proxy_chain: Vec<PublicProxyHopProfile>,
+    #[serde(default = "default_et_port")]
+    pub et_port: u16,
+    #[serde(default)]
+    pub et_host_override: Option<String>,
+    #[serde(default = "default_et_server")]
+    pub server_executable: String,
+    #[serde(default)]
+    pub server_fifo: Option<String>,
+    #[serde(default)]
+    pub ip_family: PublicEtIpFamily,
+    #[serde(default)]
+    pub disconnect_timeout_secs: Option<u32>,
+    #[serde(default)]
+    pub jumphost: Option<PublicEtJumphost>,
+    #[serde(default)]
+    pub tunnels: Vec<PublicEtTunnel>,
+    #[serde(default)]
+    pub reverse_tunnels: Vec<PublicEtTunnel>,
+    #[serde(default)]
+    pub terminal: PublicTerminalOptions,
+    #[serde(default)]
+    pub identity_agent: Option<String>,
+    #[serde(default)]
+    pub legacy_ssh_compatibility: bool,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub icon_background_color: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum PublicVncSecurityPolicy {
     #[default]
     RequireVerifiedEncryption,
@@ -534,6 +629,7 @@ pub enum PublicSavedConnectionProfile {
     Serial(PublicSerialProfile),
     Telnet(PublicTelnetProfile),
     Mosh(PublicMoshProfile),
+    Et(PublicEtProfile),
     Rdp(PublicRemoteDesktopProfile),
     Vnc(PublicRemoteDesktopProfile),
 }
@@ -561,6 +657,7 @@ pub struct RemovePublicConnectionArgs {
 pub enum PublicCredentialSlot {
     Primary,
     ProxyHop { index: u32 },
+    Jumphost,
     UpstreamProxy,
 }
 
@@ -607,6 +704,7 @@ pub enum PublicSyncSection {
     BleProfiles,
     TelnetProfiles,
     MoshProfiles,
+    EtProfiles,
     RemoteDesktopProfiles,
     SensitiveCredentials,
     AppSettings,
@@ -1317,6 +1415,7 @@ pub enum PublicQuickCommandTargetProtocol {
     Local,
     Ssh,
     Mosh,
+    Et,
     Telnet,
     Serial,
     Tmux,
@@ -2422,6 +2521,14 @@ const fn default_telnet_port() -> u16 {
 
 fn default_mosh_server() -> String {
     "mosh-server".to_owned()
+}
+
+const fn default_et_port() -> u16 {
+    2022
+}
+
+fn default_et_server() -> String {
+    "etterminal".to_owned()
 }
 
 const fn default_terminal_rows() -> u16 {

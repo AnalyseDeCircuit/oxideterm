@@ -8,7 +8,7 @@ pub type PublicMcpTerminalSession = Arc<Mutex<TerminalSession>>;
 const TERMINAL_READ_OUTPUT_LIMIT_BYTES: usize = 256 * 1024;
 const PUBLIC_MCP_TERMINAL_CAPACITY: usize = 128;
 const PUBLIC_MCP_TERMINAL_CAPACITY_PER_CLIENT: usize = 32;
-const PENDING_MOSH_OPENS_PER_CLIENT: usize = 8;
+const PENDING_SAVED_TERMINAL_OPENS_PER_CLIENT: usize = 8;
 
 pub enum PublicMcpSavedTerminal {
     Serial(oxideterm_connections::SerialProfile),
@@ -16,6 +16,11 @@ pub enum PublicMcpSavedTerminal {
     Mosh {
         profile: oxideterm_connections::MoshProfile,
         config: Box<oxideterm_ssh::SshConfig>,
+    },
+    Et {
+        profile: oxideterm_connections::SavedEtProfile,
+        config: Box<oxideterm_ssh::SshConfig>,
+        jumphost_config: Option<Box<oxideterm_ssh::SshConfig>>,
     },
 }
 
@@ -329,15 +334,7 @@ impl PublicMcpHost {
                 .ok_or("The saved Telnet profile no longer exists");
         }
         if let Some(id) = key.strip_prefix(CONNECTION_KEY_MOSH_PREFIX) {
-            self.pending_terminal_opens
-                .retain(|_, pending| !pending.request.is_cancelled());
-            if self
-                .pending_terminal_opens
-                .values()
-                .filter(|pending| &pending.client_ref == client)
-                .count()
-                >= PENDING_MOSH_OPENS_PER_CLIENT
-            {
+            if !self.saved_terminal_open_capacity_available(client) {
                 return Err("Too many Mosh terminal opens are waiting for authentication");
             }
             let profile = store
@@ -358,10 +355,84 @@ impl PublicMcpHost {
             });
             return Ok(PublicMcpSavedTerminal::Mosh { profile, config });
         }
+        if let Some(id) = key.strip_prefix(CONNECTION_KEY_ET_PREFIX) {
+            if !self.saved_terminal_open_capacity_available(client) {
+                return Err("Too many ET terminal opens are waiting for authentication");
+            }
+            let profile = store
+                .get_et_profile(id)
+                .ok_or("The saved ET profile no longer exists")?;
+            let resolve_auth = |auth| {
+                oxideterm_session_adapter::auth_method_from_saved_auth(store, auth)
+                    .ok_or("The saved ET profile requires credentials that are not available")
+            };
+            let proxy_chain = profile
+                .proxy_chain
+                .iter()
+                .map(|hop| {
+                    Ok(oxideterm_ssh::ProxyHopConfig {
+                        totp: store.totp_binding(hop.totp_credential_id.as_deref()),
+                        host: hop.host.clone(),
+                        port: hop.port,
+                        username: hop.username.clone(),
+                        auth: resolve_auth(&hop.auth)?,
+                        agent_forwarding: hop.agent_forwarding,
+                        identity_agent: hop.identity_agent.clone(),
+                        agent_forwarding_socket: hop.agent_forwarding_socket.clone(),
+                        legacy_ssh_compatibility: hop.legacy_ssh_compatibility,
+                        ssh_algorithms: hop.ssh_algorithms.clone(),
+                        strict_host_key_checking: true,
+                        trust_host_key: None,
+                        expected_host_key_fingerprint: None,
+                    })
+                })
+                .collect::<Result<Vec<_>, &'static str>>()?;
+            let config = Box::new(oxideterm_ssh::SshConfig {
+                host: profile.host.clone(),
+                port: profile.ssh_port,
+                username: profile.username.clone(),
+                auth: resolve_auth(&profile.auth)?,
+                proxy_chain: (!proxy_chain.is_empty()).then_some(proxy_chain),
+                identity_agent: profile.identity_agent.clone(),
+                legacy_ssh_compatibility: profile.legacy_ssh_compatibility,
+                ssh_algorithms: profile.ssh_algorithms.clone(),
+                strict_host_key_checking: true,
+                ..Default::default()
+            });
+            let jumphost_config = profile
+                .jumphost
+                .as_ref()
+                .map(|jump| {
+                    Ok::<_, &'static str>(Box::new(oxideterm_ssh::SshConfig {
+                        host: jump.host.clone(),
+                        port: jump.ssh_port,
+                        username: jump.username.clone(),
+                        auth: resolve_auth(&jump.auth)?,
+                        strict_host_key_checking: true,
+                        ..Default::default()
+                    }))
+                })
+                .transpose()?;
+            return Ok(PublicMcpSavedTerminal::Et {
+                profile: profile.clone(),
+                config,
+                jumphost_config,
+            });
+        }
         if key.starts_with(CONNECTION_KEY_DESKTOP_PREFIX) {
             return Err("Remote desktop profiles must be opened with desktops_open");
         }
         Err("The saved connection does not provide a terminal transport")
+    }
+
+    fn saved_terminal_open_capacity_available(&mut self, client: &ClientRef) -> bool {
+        self.pending_terminal_opens
+            .retain(|_, pending| !pending.request.is_cancelled());
+        self.pending_terminal_opens
+            .values()
+            .filter(|pending| &pending.client_ref == client)
+            .count()
+            < PENDING_SAVED_TERMINAL_OPENS_PER_CLIENT
     }
 
     pub fn revoke_pending_terminal_opens(&mut self, client: &ClientRef) {

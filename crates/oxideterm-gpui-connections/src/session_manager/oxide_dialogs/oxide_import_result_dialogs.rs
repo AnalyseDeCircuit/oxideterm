@@ -28,6 +28,9 @@ impl OxideDialogs {
         let skipped_mosh_profiles = preview.as_ref().is_some_and(|preview| {
             preview.mosh_profiles_count > 0 && result.skipped_mosh_profiles > 0
         });
+        let skipped_et_profiles = preview
+            .as_ref()
+            .is_some_and(|preview| preview.et_profiles_count > 0 && result.skipped_et_profiles > 0);
         let skipped_portable_secrets = preview.as_ref().is_some_and(|preview| {
             preview.portable_secret_count > 0 && result.skipped_portable_secrets > 0
         });
@@ -148,6 +151,24 @@ impl OxideDialogs {
         if skipped_mosh_profiles {
             card = card.child(self.render_oxide_import_result_line(
                 self.i18n.t("modals.import.skipped_mosh_profiles"),
+                tone,
+                cx,
+            ));
+        }
+        if result.imported_et_profiles > 0 {
+            card = card.child(
+                self.render_oxide_import_result_line(
+                    self.i18n
+                        .t("modals.import.imported_et_profiles")
+                        .replace("{{count}}", &result.imported_et_profiles.to_string()),
+                    tone,
+                    cx,
+                ),
+            );
+        }
+        if skipped_et_profiles {
+            card = card.child(self.render_oxide_import_result_line(
+                self.i18n.t("modals.import.skipped_et_profiles"),
                 tone,
                 cx,
             ));

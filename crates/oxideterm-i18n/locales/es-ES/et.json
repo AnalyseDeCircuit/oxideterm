@@ -1,0 +1,60 @@
+{
+  "terminal": {
+    "typeEt": "Eternal Terminal"
+  },
+  "modals": {
+    "new_connection": {
+      "transport_et": "Eternal Terminal"
+    }
+  },
+  "et": {
+    "form": {
+      "title": "Nueva conexión Eternal Terminal",
+      "description": "Abre un terminal TCP persistente que se reconecta automáticamente tras cambios de IP o suspensión. SSH se usa solo para iniciar etterminal.",
+      "advanced": "Configuración de Eternal Terminal",
+      "capability_hint": "Admite reconexión automática, historial de desplazamiento, tmux -CC y reenvío de puertos ET (-t/-r). SFTP e IDE no están disponibles.",
+      "jump_route_hint": "Los hosts de salto SSH solo se usan durante el arranque. Configura un jumphost ET abajo si el puerto TCP ET de destino no es directamente accesible.",
+      "et_port": "Puerto ET",
+      "et_port_placeholder": "2022",
+      "invalid_et_port": "Introduce un puerto TCP ET válido (1-65535)",
+      "et_host": "Host ET personalizado",
+      "et_host_placeholder": "Host o IP TCP directo opcional",
+      "server_executable": "Ejecutable etterminal",
+      "server_executable_required": "El ejecutable etterminal es obligatorio",
+      "server_fifo": "Ruta FIFO del servidor",
+      "server_fifo_placeholder": "Ruta --serverfifo opcional",
+      "ip_family": "Familia IP",
+      "ip_auto": "Automático",
+      "ipv4": "IPv4",
+      "ipv6": "IPv6",
+      "disconnect_timeout": "Tiempo de espera de desconexión (segundos)",
+      "disconnect_timeout_placeholder": "Opcional, p. ej. 60",
+      "invalid_disconnect_timeout": "Introduce un tiempo de espera positivo en segundos",
+      "tunnels": "Túneles locales (-t)",
+      "tunnels_placeholder": "Separados por comas, p. ej. 8080:80, 127.0.0.1:5432:5432",
+      "reverse_tunnels": "Túneles inversos (-r)",
+      "reverse_tunnels_placeholder": "Separados por comas, p. ej. 9000:3000, /tmp/a.sock:/tmp/b.sock",
+      "tunnels_hint": "Reenvía puertos TCP o sockets Unix a través de la conexión ET.",
+      "invalid_tunnel": "Regla de túnel ET no válida (usa local:remote, host:port:host:port o /unix:/unix)",
+      "jumphost_enabled": "Usar jumphost ET",
+      "jumphost_host": "Jumphost",
+      "jumphost_host_placeholder": "bastion.example.com",
+      "jumphost_ssh_port": "Puerto SSH del jumphost",
+      "jumphost_et_port": "Puerto ET del jumphost",
+      "jumphost_username": "Usuario del jumphost",
+      "jumphost_server_executable": "Ejecutable etterminal del jumphost",
+      "jumphost_server_fifo": "Ruta FIFO del jumphost",
+      "jumphost_required": "El host y el usuario son obligatorios cuando el jumphost ET está habilitado",
+      "save_failed": "No se pudo guardar el perfil de Eternal Terminal",
+      "missing_credentials": "Faltan las credenciales de Eternal Terminal"
+    }
+  },
+  "sessionManager": {
+    "et_profiles": {
+      "delete": "Eliminar",
+      "delete_failed": "No se pudo eliminar el perfil de Eternal Terminal",
+      "confirm_delete": "¿Eliminar el perfil de Eternal Terminal \"{{name}}\"?",
+      "missing_credentials": "Este perfil de Eternal Terminal no tiene credenciales guardadas"
+    }
+  }
+}

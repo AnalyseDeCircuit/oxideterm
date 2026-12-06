@@ -244,6 +244,7 @@ fn core_protocol(protocol: QuickCommandProtocolArg) -> QuickCommandTargetProtoco
         QuickCommandProtocolArg::Local => QuickCommandTargetProtocol::Local,
         QuickCommandProtocolArg::Ssh => QuickCommandTargetProtocol::Ssh,
         QuickCommandProtocolArg::Mosh => QuickCommandTargetProtocol::Mosh,
+        QuickCommandProtocolArg::Et => QuickCommandTargetProtocol::Et,
         QuickCommandProtocolArg::Telnet => QuickCommandTargetProtocol::Telnet,
         QuickCommandProtocolArg::Serial => QuickCommandTargetProtocol::Serial,
         QuickCommandProtocolArg::Tmux => QuickCommandTargetProtocol::Tmux,

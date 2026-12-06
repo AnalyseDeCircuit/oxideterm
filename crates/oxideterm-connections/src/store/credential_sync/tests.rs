@@ -1,5 +1,103 @@
 use super::*;
 
+#[test]
+fn oxide_round_trip_restores_et_credentials_to_their_distinct_slots() {
+    use crate::oxide_file::{
+        ImportConflictStrategy, OxideExportOptions, OxideImportOptions,
+        apply_oxide_import_with_options, export_connections_to_oxide, preview_oxide_import,
+    };
+    let mut source = store();
+    let mut profile = SavedEtProfile::new(
+        "Shell",
+        "shell.test",
+        222,
+        "ops",
+        password_auth(&source, "et-primary-fixture"),
+    );
+    profile.et_port = 2500;
+    profile.proxy_chain.push(SavedProxyHop {
+        totp_credential_id: None,
+        host: "proxy.test".into(),
+        port: 22,
+        username: "proxy-user".into(),
+        auth: password_auth(&source, "et-proxy-fixture"),
+        agent_forwarding: false,
+        identity_agent: None,
+        agent_forwarding_socket: None,
+        legacy_ssh_compatibility: false,
+        ssh_algorithms: Default::default(),
+    });
+    profile.jumphost = Some(SavedEtJumphost {
+        host: "jump.test".into(),
+        ssh_port: 2201,
+        et_port: 2501,
+        username: "jump-user".into(),
+        auth: password_auth(&source, "et-jump-fixture"),
+        server_executable: "etterminal".into(),
+        server_fifo: Some("/run/et.fifo".into()),
+    });
+    let id = profile.id.clone();
+    source.data.et_profiles.push(profile);
+    source.save().unwrap();
+
+    let bytes = export_connections_to_oxide(
+        &source,
+        std::slice::from_ref(&id),
+        "archive-passphrase",
+        OxideExportOptions {
+            include_passwords: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut target = store();
+    let preview = preview_oxide_import(
+        &target,
+        &bytes,
+        "archive-passphrase",
+        ImportConflictStrategy::Merge,
+    )
+    .unwrap();
+    assert_eq!(preview.et_profiles_count, 1);
+    let result = apply_oxide_import_with_options(
+        &mut target,
+        &bytes,
+        "archive-passphrase",
+        OxideImportOptions {
+            import_portable_secrets: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let profile = target.get_et_profile(&id).unwrap();
+    assert_eq!(profile.et_port, 2500);
+    let jump = profile.jumphost.as_ref().unwrap();
+    assert_eq!(
+        (jump.host.as_str(), jump.ssh_port, jump.et_port),
+        ("jump.test", 2201, 2501)
+    );
+    assert_ne!(
+        collect_et_keychain_ids(profile),
+        collect_et_keychain_ids(source.get_et_profile(&id).unwrap())
+    );
+    assert_eq!(result.restored_profile_credentials, 3);
+    let secrets = target.load_et_profile_runtime_secrets(&id).unwrap();
+    let debug = format!("{secrets:?}");
+    let persisted = fs::read_to_string(target.path()).unwrap();
+    for (secret, expected) in [
+        (secrets.auth.as_ref(), "et-primary-fixture"),
+        (secrets.proxy_chain[0].as_ref(), "et-proxy-fixture"),
+        (secrets.jumphost_auth.as_ref(), "et-jump-fixture"),
+    ] {
+        assert_eq!(secret.unwrap().expose_secret(), expected);
+        assert!(!debug.contains(expected));
+        assert!(!persisted.contains(expected));
+    }
+    for path in [source.path(), target.path()] {
+        fs::remove_file(path).unwrap();
+    }
+}
+
 fn store() -> ConnectionStore {
     ConnectionStore::load(
         std::env::temp_dir().join(format!("credential-sync-{}.json", Uuid::new_v4())),

@@ -180,7 +180,13 @@
       "imported_mosh_profiles": "Imported {{count}} Mosh profile(s).",
       "skipped_serial_profiles": "Serial profiles skipped",
       "skipped_telnet_profiles": "Telnet profiles skipped",
-      "skipped_mosh_profiles": "Mosh profiles skipped"
+      "skipped_mosh_profiles": "Mosh profiles skipped",
+      "contains_et_profiles": "Eternal Terminal profiles:",
+      "et_profiles_count": "{{count}} profile(s)",
+      "section_et_profiles": "Eternal Terminal Profiles ({{count}})",
+      "toggle_et_profiles": "Import Eternal Terminal connection profiles",
+      "imported_et_profiles": "Imported {{count}} Eternal Terminal profile(s).",
+      "skipped_et_profiles": "Eternal Terminal profiles skipped"
     },
     "reconnect": {
       "title": "Reconnect Session",
@@ -938,6 +944,9 @@
     "content_summary_serial_profiles": "Serial profiles: {{count}} profile(s)",
     "content_summary_telnet_profiles": "Telnet profiles: {{count}} profile(s)",
     "content_summary_mosh_profiles": "Mosh profiles: {{count}} profile(s)",
+    "include_et_profiles": "Include Eternal Terminal Profiles",
+    "include_et_profiles_description": "Export saved Eternal Terminal profiles without device-local credentials ({{count}} profile(s)).",
+    "content_summary_et_profiles": "Eternal Terminal profiles: {{count}} profile(s)",
     "include_ble_profiles": "Include BLE Profiles",
     "include_ble_profiles_description": "Export saved BLE device profiles ({{count}} profile(s)).",
     "content_summary_ble_profiles": "BLE profiles: {{count}} profile(s)",

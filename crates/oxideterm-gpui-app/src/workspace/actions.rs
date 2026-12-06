@@ -93,6 +93,9 @@ pub(in crate::workspace) fn terminal_broadcast_target_ref(
         oxideterm_terminal_triggers::SavedConnectionKind::Mosh => {
             oxideterm_settings::TerminalBroadcastTargetKind::Mosh
         }
+        oxideterm_terminal_triggers::SavedConnectionKind::Et => {
+            oxideterm_settings::TerminalBroadcastTargetKind::Et
+        }
         oxideterm_terminal_triggers::SavedConnectionKind::Telnet => {
             oxideterm_settings::TerminalBroadcastTargetKind::Telnet
         }
@@ -1240,6 +1243,7 @@ impl WorkspaceApp {
                 TabKind::LocalTerminal
                     | TabKind::SshTerminal
                     | TabKind::MoshTerminal
+                    | TabKind::EtTerminal
                     | TabKind::Workspace
             )
         });
@@ -1415,6 +1419,7 @@ impl WorkspaceApp {
                 TabKind::LocalTerminal
                     | TabKind::SshTerminal
                     | TabKind::MoshTerminal
+                    | TabKind::EtTerminal
                     | TabKind::Workspace
             )
         });
@@ -2069,6 +2074,7 @@ impl WorkspaceApp {
                 TabKind::LocalTerminal
                     | TabKind::SshTerminal
                     | TabKind::MoshTerminal
+                    | TabKind::EtTerminal
                     | TabKind::Workspace
             )
         });
@@ -3031,6 +3037,7 @@ impl WorkspaceApp {
             TerminalSessionKind::SshPty => QuickCommandTargetProtocol::Ssh,
             TerminalSessionKind::Telnet => QuickCommandTargetProtocol::Telnet,
             TerminalSessionKind::Mosh => QuickCommandTargetProtocol::Mosh,
+            TerminalSessionKind::Et => QuickCommandTargetProtocol::Et,
             TerminalSessionKind::Serial => QuickCommandTargetProtocol::Serial,
             TerminalSessionKind::Ble => QuickCommandTargetProtocol::Ble,
             TerminalSessionKind::ContainerExec => QuickCommandTargetProtocol::Container,
@@ -3093,6 +3100,22 @@ impl WorkspaceApp {
                 if let Some(profile) = self
                     .connection_store
                     .get_mosh_profile(&saved.saved_connection_id)
+                {
+                    values.host = Some(Zeroizing::new(profile.host.clone()));
+                    values.username = Some(Zeroizing::new(profile.username.clone()));
+                    values.port = Some(profile.ssh_port);
+                    values.connection = Some(Zeroizing::new(profile.name.clone()));
+                    values.group = profile
+                        .group
+                        .clone()
+                        .map(Zeroizing::new)
+                        .or_else(|| values.group.clone());
+                }
+            }
+            TerminalBroadcastTargetKind::Et => {
+                if let Some(profile) = self
+                    .connection_store
+                    .get_et_profile(&saved.saved_connection_id)
                 {
                     values.host = Some(Zeroizing::new(profile.host.clone()));
                     values.username = Some(Zeroizing::new(profile.username.clone()));

@@ -507,6 +507,7 @@ fn core_quick_command_protocol(
         PublicQuickCommandTargetProtocol::Local => QuickCommandTargetProtocol::Local,
         PublicQuickCommandTargetProtocol::Ssh => QuickCommandTargetProtocol::Ssh,
         PublicQuickCommandTargetProtocol::Mosh => QuickCommandTargetProtocol::Mosh,
+        PublicQuickCommandTargetProtocol::Et => QuickCommandTargetProtocol::Et,
         PublicQuickCommandTargetProtocol::Telnet => QuickCommandTargetProtocol::Telnet,
         PublicQuickCommandTargetProtocol::Serial => QuickCommandTargetProtocol::Serial,
         PublicQuickCommandTargetProtocol::Tmux => QuickCommandTargetProtocol::Tmux,

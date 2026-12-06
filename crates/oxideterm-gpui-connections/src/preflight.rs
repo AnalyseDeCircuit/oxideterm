@@ -280,7 +280,7 @@ impl ConnectionFlowEntity {
         &mut self,
         mut config: SshConfig,
         title: String,
-        intent: SshConnectionIntent,
+        mut intent: SshConnectionIntent,
         form_feedback: bool,
         i18n: &I18n,
         cx: &mut Context<Self>,
@@ -289,7 +289,15 @@ impl ConnectionFlowEntity {
         let route = if intent == SshConnectionIntent::Test {
             RoutePreflight::Test
         } else {
-            if let Err(message) = prepare_tree_connect_config(&mut config) {
+            let prepared = prepare_tree_connect_config(&mut config).and_then(|()| {
+                if let SshConnectionIntent::Et(options) = &mut intent
+                    && let Some(jump) = &mut options.jumphost
+                {
+                    prepare_tree_connect_config(&mut jump.ssh)?;
+                }
+                Ok(())
+            });
+            if let Err(message) = prepared {
                 let reported = self.preflight_owns_form(config.discovery_origin.as_ref())
                     && self.set_form_feedback(None, Some(message.clone()), cx);
                 return Err((!reported).then_some(message));

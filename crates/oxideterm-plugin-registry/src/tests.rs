@@ -2259,6 +2259,87 @@ fn mosh_transport_requires_a_compatible_trusted_provider_and_supported_pipe_vers
 }
 
 #[test]
+fn et_helper_requires_an_enabled_approved_compatible_private_manifest() {
+    let root = unique_temp_dir("et-plugin");
+    let settings = root.join("settings.json");
+    let directory = native_plugins_dir(&settings).join("et");
+    let entry = directory.join("bin/oxideterm-et-plugin");
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    fs::write(&entry, b"fixture").unwrap();
+    let mut manifest = minimal_manifest();
+    manifest.id = "com.oxideterm.terminal.et".into();
+    manifest.runtime = Some(NativePluginRuntime {
+        kind: NativePluginRuntimeKind::Helper,
+        entry: "bin/oxideterm-et-plugin".into(),
+    });
+    manifest.engines = Some(oxideterm_plugin_manifest::NativePluginEngines {
+        oxideterm: Some(">=2.2.2".into()),
+    });
+    manifest.contributes = Some(serde_json::from_value(serde_json::json!({
+        "helper": {"feature": "terminal-transport", "protocol": "oxideterm-et", "protocolVersion": 1}
+    })).unwrap());
+    write_manifest(&directory, &manifest);
+    let mut registry = NativePluginRegistry::discover(&settings);
+    assert_eq!(registry.et_executable(), None);
+    let mut config = load_native_plugin_config(registry.config_path());
+    config
+        .plugins
+        .entry(manifest.id.clone())
+        .or_default()
+        .enabled = true;
+    save_native_plugin_config(registry.config_path(), &config).unwrap();
+    registry = NativePluginRegistry::discover(&settings);
+    assert_eq!(registry.et_executable(), None);
+    registry.set_plugin_enabled(&manifest.id, true).unwrap();
+    assert_eq!(
+        registry.et_executable(),
+        Some(entry.canonicalize().unwrap())
+    );
+    assert_eq!(registry.mosh_executable(), None);
+    assert!(registry.process_activation_plans().is_empty());
+    registry.set_plugin_enabled(&manifest.id, false).unwrap();
+    assert_eq!(registry.et_executable(), None);
+    registry.set_plugin_enabled(&manifest.id, true).unwrap();
+
+    let mut incompatible = manifest.clone();
+    incompatible.engines.as_mut().unwrap().oxideterm = Some("<2.2.2".into());
+    write_manifest(&directory, &incompatible);
+    assert_eq!(
+        NativePluginRegistry::discover(&settings).et_executable(),
+        None
+    );
+
+    let mut no_host_range = manifest.clone();
+    no_host_range.engines = None;
+    assert_eq!(
+        validate_native_plugin_manifest(&no_host_range).unwrap_err(),
+        "Helper plugins must declare a host version range"
+    );
+    let mut wrong_protocol = manifest.clone();
+    wrong_protocol
+        .contributes
+        .as_mut()
+        .unwrap()
+        .helper
+        .as_mut()
+        .unwrap()
+        .protocol_version = 2;
+    assert_eq!(
+        validate_native_plugin_manifest(&wrong_protocol).unwrap_err(),
+        "Unsupported helper feature, protocol or version"
+    );
+    manifest.contributes.as_mut().unwrap().terminal_transport = Some(
+        serde_json::from_value(serde_json::json!({"protocol":"mosh", "protocolVersion":1}))
+            .unwrap(),
+    );
+    assert_eq!(
+        validate_native_plugin_manifest(&manifest).unwrap_err(),
+        "Helper processes cannot declare ordinary plugin contributions"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn security_key_provider_requires_trust_compatibility_and_private_runtime() {
     let root = unique_temp_dir("security-key-plugin");
     let settings = root.join("settings.json");

@@ -115,6 +115,8 @@ fn apply_oxide_import_with_options_inner(
         container_profiles_json,
         telnet_profiles_json,
         mosh_profiles_json,
+        et_profiles,
+        et_tombstones,
         standalone_sftp_profiles_json,
         remote_desktop_profiles_json,
         ble_profiles_json,
@@ -185,6 +187,15 @@ fn apply_oxide_import_with_options_inner(
             profile.validate().map_err(|error| {
                 OxideFileError::InvalidFormat(format!(
                     "Failed to validate Telnet profiles from .oxide payload: {error}"
+                ))
+            })?;
+        }
+    }
+    if options.import_et_profiles {
+        for profile in &et_profiles {
+            profile.validate().map_err(|error| {
+                OxideFileError::InvalidFormat(format!(
+                    "Invalid ET profile in .oxide payload: {error}"
                 ))
             })?;
         }
@@ -598,6 +609,21 @@ fn apply_oxide_import_with_options_inner(
                 result.skipped_telnet_profiles = profile_count;
             }
         }
+        let et_count = et_profiles.len();
+        if options.import_et_profiles && (et_count > 0 || !et_tombstones.is_empty()) {
+            credential_selection.et_ids = et_profiles
+                .iter()
+                .map(|profile| profile.id.clone())
+                .collect();
+            result.imported_et_profiles =
+                store.apply_et_profiles_snapshot(EtProfilesSyncSnapshot {
+                    revision: String::new(),
+                    exported_at: String::new(),
+                    records: et_profiles,
+                    tombstones: et_tombstones,
+                })?;
+        }
+        result.skipped_et_profiles = et_count.saturating_sub(result.imported_et_profiles);
         if let Some(mosh_profiles_snapshot) = mosh_profiles_snapshot {
             let profile_count = mosh_profiles_snapshot.records.len();
             if options.import_mosh_profiles {
@@ -665,6 +691,18 @@ fn apply_oxide_import_with_options_inner(
 
         current_step += 1;
         report_progress("applying_connections", current_step);
+        if !credential_selection.et_ids.is_empty() {
+            let et_selection = crate::CredentialSyncSelection {
+                et_ids: credential_selection.et_ids.clone(),
+                ..Default::default()
+            };
+            credential_selection.totp_ids.extend(
+                totp_credentials
+                    .iter()
+                    .filter(|p| store.totp_selected(&p.id, &et_selection))
+                    .map(|p| p.id.clone()),
+            );
+        }
         let credentials = totp_credentials
             .into_iter()
             .filter(|p| credential_selection.totp_ids.contains(&p.id))
@@ -684,6 +722,7 @@ fn apply_oxide_import_with_options_inner(
                                     target.owner,
                                     crate::CredentialOwner::Totp(_)
                                         | crate::CredentialOwner::PluginConnection(_)
+                                        | crate::CredentialOwner::Et(_)
                                 )
                             },
                         )
@@ -703,6 +742,7 @@ fn apply_oxide_import_with_options_inner(
                                 target.owner,
                                 crate::CredentialOwner::Totp(_)
                                     | crate::CredentialOwner::PluginConnection(_)
+                                    | crate::CredentialOwner::Et(_)
                             )
                         },
                     )
@@ -765,6 +805,7 @@ fn apply_oxide_import_with_options_inner(
                         target.owner,
                         crate::CredentialOwner::Totp(_)
                             | crate::CredentialOwner::PluginConnection(_)
+                            | crate::CredentialOwner::Et(_)
                     )
                 })
             {

@@ -1849,7 +1849,7 @@ impl CatalogView {
             SessionManagerOpenTarget::Telnet(_)
             | SessionManagerOpenTarget::Ftp(_)
             | SessionManagerOpenTarget::StandaloneSftp(_) => ui.success,
-            SessionManagerOpenTarget::Mosh(_) => ui.accent,
+            SessionManagerOpenTarget::Mosh(_) | SessionManagerOpenTarget::Et(_) => ui.accent,
         };
         let (default_background, default_foreground) =
             ((semantic_color << 8) | 0x26, semantic_color);
@@ -2506,10 +2506,15 @@ impl CatalogView {
                         cx,
                     ))
             }
-            SessionManagerOpenTarget::Mosh(id) => {
-                let open_id = id.clone();
-                let edit_id = id.clone();
-                let menu_id = id.clone();
+            target @ (SessionManagerOpenTarget::Mosh(id) | SessionManagerOpenTarget::Et(id)) => {
+                let open = target.clone();
+                let edit = target.clone();
+                let menu = match target {
+                    SessionManagerOpenTarget::Et(_) => {
+                        SessionManagerRowActionTarget::Et(id.clone())
+                    }
+                    _ => SessionManagerRowActionTarget::Mosh(id.clone()),
+                };
                 div()
                     .w(px(MANAGER_ROW_ACTIONS_WIDTH))
                     .flex_none()
@@ -2526,7 +2531,7 @@ impl CatalogView {
                         move |this, _event, window, cx| {
                             this.action(
                                 CatalogAction::Open {
-                                    target: SessionManagerOpenTarget::Mosh(open_id.to_owned()),
+                                    target: open.clone(),
                                     open_sftp: false,
                                 },
                                 Some(window),
@@ -2543,13 +2548,7 @@ impl CatalogView {
                         rgb(self.tokens.ui.text),
                         has_background,
                         move |this, _event, window, cx| {
-                            this.action(
-                                CatalogAction::Edit(SessionManagerOpenTarget::Mosh(
-                                    edit_id.to_owned(),
-                                )),
-                                Some(window),
-                                cx,
-                            );
+                            this.action(CatalogAction::Edit(edit.clone()), Some(window), cx);
                             cx.stop_propagation();
                         },
                         cx,
@@ -2562,7 +2561,7 @@ impl CatalogView {
                         has_background,
                         move |this, event, _window, cx| {
                             this.open_session_manager_row_action_menu(
-                                SessionManagerRowActionTarget::Mosh(menu_id.clone()),
+                                menu.clone(),
                                 f32::from(event.position.x),
                                 f32::from(event.position.y),
                                 cx,
@@ -2747,6 +2746,7 @@ impl CatalogView {
             | SessionManagerRowActionTarget::Telnet(_)
             | SessionManagerRowActionTarget::Ftp(_)
             | SessionManagerRowActionTarget::Mosh(_)
+            | SessionManagerRowActionTarget::Et(_)
             | SessionManagerRowActionTarget::StandaloneSftp(_)
             | SessionManagerRowActionTarget::RemoteDesktop(_) => {
                 MANAGER_ROW_ACTION_MENU_EDITABLE_PROFILE_HEIGHT
@@ -3132,8 +3132,11 @@ impl CatalogView {
                 .child(dropdown_menu_separator(&self.tokens));
         }
 
-        if let SessionManagerRowActionTarget::Mosh(id) = &menu.target {
-            let edit_id = id.clone();
+        if matches!(
+            &menu.target,
+            SessionManagerRowActionTarget::Mosh(_) | SessionManagerRowActionTarget::Et(_)
+        ) && let Some(target) = menu.target.open_target()
+        {
             popup = popup
                 .child(self.render_session_manager_menu_action(
                     oxideterm_gpui_ui::dropdown_menu::dropdown_menu_item_with_icon(
@@ -3147,11 +3150,7 @@ impl CatalogView {
                     false,
                     has_background,
                     move |this, _event, window, cx| {
-                        this.action(
-                            CatalogAction::Edit(SessionManagerOpenTarget::Mosh(edit_id.to_owned())),
-                            Some(window),
-                            cx,
-                        );
+                        this.action(CatalogAction::Edit(target.clone()), Some(window), cx);
                         cx.stop_propagation();
                     },
                     cx,
@@ -3433,6 +3432,9 @@ impl CatalogView {
                 id.clone(),
                 self.i18n.t("sessionManager.mosh_profiles.delete"),
             )),
+            SessionManagerRowActionTarget::Et(id) => {
+                Some((id.clone(), self.i18n.t("sessionManager.et_profiles.delete")))
+            }
             SessionManagerRowActionTarget::StandaloneSftp(id) => Some((
                 id.clone(),
                 self.i18n
@@ -3560,6 +3562,13 @@ impl CatalogView {
                         ),
                         SessionManagerRowActionTarget::Mosh(_) => this.action(
                             CatalogAction::Delete(SessionManagerRowActionTarget::Mosh(
+                                delete_id.clone(),
+                            )),
+                            None,
+                            cx,
+                        ),
+                        SessionManagerRowActionTarget::Et(_) => this.action(
+                            CatalogAction::Delete(SessionManagerRowActionTarget::Et(
                                 delete_id.clone(),
                             )),
                             None,

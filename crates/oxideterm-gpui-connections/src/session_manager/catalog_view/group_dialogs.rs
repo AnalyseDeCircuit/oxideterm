@@ -562,6 +562,12 @@ impl CatalogView {
                     .replace("{{name}}", name),
                 self.i18n.t("sessionManager.mosh_profiles.delete"),
             ),
+            SessionManagerDeleteConfirm::EtProfile { name, .. } => (
+                self.i18n
+                    .t("sessionManager.et_profiles.confirm_delete")
+                    .replace("{{name}}", name),
+                self.i18n.t("sessionManager.et_profiles.delete"),
+            ),
             SessionManagerDeleteConfirm::StandaloneSftpProfile { name, .. } => (
                 self.i18n
                     .t("sessionManager.standalone_sftp_profiles.confirm_delete")

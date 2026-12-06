@@ -1551,6 +1551,7 @@ mod tests {
             (SshPty, false),
             (Telnet, false),
             (Mosh, false),
+            (Et, false),
             (Serial, false),
         ] {
             assert_eq!(terminal_auto_closes_on_exit(kind), auto_close, "{kind:?}");
@@ -1567,6 +1568,7 @@ mod tests {
             (Serial, true, false),
             (Telnet, true, false),
             (Mosh, true, false),
+            (Et, true, false),
         ] {
             assert_eq!(
                 terminal_split_supported(kind, ready),

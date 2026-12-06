@@ -19,6 +19,7 @@ pub enum ConnectionSubmissionEffect {
     Ble(BleOpenRequest),
     Container(crate::submission::ContainerOpenRequest),
     Mosh(Box<PreparedMoshConnect>, Option<String>),
+    Et(Box<PreparedEtConnect>, Option<String>),
     Desktop(DesktopFormOpen),
     WslGraphics,
     SavedAuthentication(SavedPromptLaunch),
@@ -230,6 +231,9 @@ impl ConnectionFlowEntity {
             FormSubmission::Mosh => self
                 .submit_mosh(store, i18n, action, cx)?
                 .into_effect(|open| Mosh(Box::new(open), self.reconnect_id().map(str::to_owned))),
+            FormSubmission::Et => self
+                .submit_et(store, i18n, action, cx)?
+                .into_effect(|open| Et(Box::new(open), self.reconnect_id().map(str::to_owned))),
             FormSubmission::RemoteDesktop => {
                 let restored = self.reconnect_id().and_then(reconnect_profile);
                 self.submit_desktop(store, settings, i18n, action, restored, cx)?

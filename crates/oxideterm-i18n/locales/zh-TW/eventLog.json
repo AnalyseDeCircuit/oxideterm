@@ -219,6 +219,8 @@
       "telnet_control": "Telnet 控制",
       "mosh_connect": "連線 Mosh",
       "mosh_disconnect": "中斷 Mosh",
+      "et_connect": "連線 Eternal Terminal",
+      "et_disconnect": "中斷 Eternal Terminal",
       "serial_connect": "連線序列埠",
       "serial_disconnect": "中斷序列埠",
       "serial_send": "序列埠傳送",
@@ -354,6 +356,7 @@
       "rdp": "RDP",
       "vnc": "VNC",
       "mosh": "Mosh",
+      "et": "Eternal Terminal",
       "telnet": "Telnet"
     },
     "objects": {
@@ -370,6 +373,7 @@
       "serial_profiles": "序列埠設定",
       "telnet_profiles": "Telnet 設定",
       "mosh_profiles": "Mosh 設定",
+      "et_profiles": "Eternal Terminal 設定檔",
       "sftp_profiles": "SFTP 設定",
       "remote_desktop_profiles": "遠端桌面設定",
       "ftp_profiles": "FTP 設定"

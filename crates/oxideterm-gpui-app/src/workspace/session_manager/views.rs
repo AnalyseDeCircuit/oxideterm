@@ -50,6 +50,9 @@ impl WorkspaceApp {
             SessionManagerOpenTarget::Mosh(profile_id) => {
                 self.open_saved_mosh_profile(&profile_id, window, cx)
             }
+            SessionManagerOpenTarget::Et(profile_id) => {
+                self.open_saved_et_profile(&profile_id, window, cx)
+            }
             SessionManagerOpenTarget::StandaloneSftp(profile_id) => {
                 self.open_saved_standalone_sftp_profile(&profile_id, window, cx)
             }

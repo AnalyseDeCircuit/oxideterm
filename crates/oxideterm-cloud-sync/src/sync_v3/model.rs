@@ -22,6 +22,7 @@ pub enum ResourceKind {
     Ble,
     Telnet,
     Mosh,
+    Et,
     StandaloneSftp,
     Ftp,
     RemoteDesktop,

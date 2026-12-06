@@ -44,6 +44,19 @@ pub enum PortableProtocolDraft {
         ip_family: MoshIpFamily,
         prediction: MoshPredictionMode,
     },
+    Et {
+        ssh: PortableSshEndpoint,
+        et_port: u16,
+        et_host_override: String,
+        server_executable: String,
+        server_fifo: String,
+        ip_family: EtIpFamily,
+        disconnect_timeout_secs: Option<u32>,
+        jumphost: Option<PortableEtJumphostDraft>,
+        tunnels: Vec<String>,
+        reverse_tunnels: Vec<String>,
+        post_connect_command: String,
+    },
     Telnet {
         host: String,
         port: u16,
@@ -98,6 +111,19 @@ pub struct PortableTunnelEndpoints {
     pub bind_host: String,
     pub bind_port: u16,
     pub target: Option<(String, u16)>,
+}
+
+pub struct PortableEtJumphostDraft {
+    pub host: String,
+    pub ssh_port: u16,
+    pub et_port: u16,
+    pub username: String,
+    pub auth_tab: SshAuthTab,
+    pub password: Option<PortableCredential>,
+    pub key_path: String,
+    pub key_passphrase: Option<Zeroizing<String>>,
+    pub server_executable: String,
+    pub server_fifo: String,
 }
 
 pub struct PortableSshOptions {
@@ -197,6 +223,23 @@ fn port(value: &str) -> Validation<u16> {
 }
 fn secret(value: &str) -> Zeroizing<String> {
     Zeroizing::new(value.to_owned())
+}
+
+fn et_tunnel_drafts(value: &str, reverse: bool) -> Validation<Vec<String>> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let tunnels = parse_et_tunnels(value, reverse).map_err(|_| "et.form.invalid_tunnel")?;
+        Ok(tunnels
+            .iter()
+            .map(|tunnel| runtime_et_tunnel(tunnel).to_string())
+            .collect())
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        // Portable hosts receive rule text without linking the native ET runtime.
+        let _ = reverse;
+        Ok(et_tunnel_entries(value).map(str::to_owned).collect())
+    }
 }
 
 // Both endpoints and jump hosts expose the same authentication controls. Only the active
@@ -459,6 +502,57 @@ impl PortableConnectionDraft {
                         locale: f.mosh_locale.clone(),
                         ip_family: f.mosh_ip_family,
                         prediction: f.mosh_prediction,
+                    },
+                ),
+                Et => (
+                    f.et_profile_id.clone(),
+                    PortableProtocolDraft::Et {
+                        ssh: endpoint!(
+                            f,
+                            f.sftp_initial_remote_path,
+                            None,
+                            f.saved_password_keychain_id.is_some() && f.password.is_empty()
+                        ),
+                        et_port: et_form_port(&f.et_port).ok_or("et.form.invalid_et_port")?,
+                        et_host_override: f.et_host_override.trim().to_owned(),
+                        server_executable: required(&f.et_server_executable)
+                            .map_err(|_| "et.form.server_executable_required")?,
+                        server_fifo: f.et_server_fifo.trim().to_owned(),
+                        ip_family: f.et_ip_family,
+                        disconnect_timeout_secs: et_form_disconnect_timeout(
+                            &f.et_disconnect_timeout_secs,
+                        )?,
+                        jumphost: et_form_jumphost_ports(f)?.map(|(ssh_port, et_port)| {
+                            PortableEtJumphostDraft {
+                                host: f.et_jumphost_host.trim().to_owned(),
+                                ssh_port,
+                                et_port,
+                                username: f.et_jumphost_username.trim().to_owned(),
+                                auth_tab: f.et_jumphost_auth_tab,
+                                password: (f.et_jumphost_auth_tab == SshAuthTab::Password).then(
+                                    || {
+                                        PortableCredential::from_field(
+                                            &f.et_jumphost_password,
+                                            f.et_jumphost_saved_password_keychain_id.is_some(),
+                                        )
+                                    },
+                                ),
+                                key_path: f.et_jumphost_key_path.trim().to_owned(),
+                                key_passphrase: matches!(
+                                    f.et_jumphost_auth_tab,
+                                    SshAuthTab::DefaultKey | SshAuthTab::SshKey
+                                )
+                                .then(|| secret(&f.et_jumphost_key_passphrase)),
+                                server_executable: f
+                                    .et_jumphost_server_executable
+                                    .trim()
+                                    .to_owned(),
+                                server_fifo: f.et_jumphost_server_fifo.trim().to_owned(),
+                            }
+                        }),
+                        tunnels: et_tunnel_drafts(&f.et_tunnels, false)?,
+                        reverse_tunnels: et_tunnel_drafts(&f.et_reverse_tunnels, true)?,
+                        post_connect_command: f.post_connect_command.clone(),
                     },
                 ),
                 Telnet => (

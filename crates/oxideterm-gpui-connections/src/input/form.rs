@@ -9,19 +9,29 @@ use crate::{
 
 pub(crate) fn protected(f: NewConnectionField) -> bool {
     use NewConnectionField::*;
-    matches!(
-        f,
-        Password
-            | Passphrase
-            | JumpPassword
-            | JumpPassphrase
-            | UpstreamProxyPassword
-            | ProxyCommand
-            | StandaloneSftpSecondaryPassword
-            | StandaloneSftpSecondaryPassphrase
-            | StandaloneSftpSecondaryUpstreamProxyPassword
-            | StandaloneSftpSecondaryProxyCommand
-    )
+    f.is_secret() || matches!(f, ProxyCommand | StandaloneSftpSecondaryProxyCommand)
+}
+
+pub(crate) fn replace_secret_range(value: &mut String, start: usize, end: usize, text: &str) {
+    // In-place growth can free an allocation that still contains credential bytes.
+    let mut next = zeroize::Zeroizing::new(String::with_capacity(
+        value.len() - (end - start) + text.len(),
+    ));
+    next.push_str(&value[..start]);
+    next.push_str(text);
+    next.push_str(&value[end..]);
+    std::mem::swap(value, &mut *next);
+}
+
+pub(crate) fn single_line_form_text(
+    field: NewConnectionField,
+    text: &str,
+) -> zeroize::Zeroizing<String> {
+    let separator = match field {
+        NewConnectionField::EtTunnels | NewConnectionField::EtReverseTunnels => ", ",
+        _ => " ",
+    };
+    zeroize::Zeroizing::new(text.lines().collect::<Vec<_>>().join(separator))
 }
 pub(crate) fn replace_text(
     state: &mut ConnectionFormState,
@@ -29,6 +39,18 @@ pub(crate) fn replace_text(
     replacement_range: Option<std::ops::Range<usize>>,
     text: &str,
 ) -> bool {
+    let normalized_tunnels;
+    let text = if matches!(
+        field,
+        NewConnectionField::EtTunnels | NewConnectionField::EtReverseTunnels
+    ) && text.contains(['\r', '\n'])
+    {
+        // Keep the single-line display and UTF-16 caret offsets aligned for desktop IME paste.
+        normalized_tunnels = text.replace("\r\n", ", ").replace(['\r', '\n'], ",");
+        normalized_tunnels.as_str()
+    } else {
+        text
+    };
     let editing_saved = state.saved_connection_source_id().is_some()
         && state.saved_connection_prompt_action.is_none();
     let Some(form) = state.form.as_mut() else {
@@ -40,7 +62,6 @@ pub(crate) fn replace_text(
     }
     let value = connection_field_value_mut(form, field);
     if protected(field) {
-        // In-place growth can return an allocation containing a password to the allocator.
         let (start, end) = replacement_range
             .map(|r| {
                 (
@@ -49,13 +70,7 @@ pub(crate) fn replace_text(
                 )
             })
             .unwrap_or((value.len(), value.len()));
-        let mut next = zeroize::Zeroizing::new(String::with_capacity(
-            value.len() - (end - start) + text.len(),
-        ));
-        next.push_str(&value[..start]);
-        next.push_str(text);
-        next.push_str(&value[end..]);
-        std::mem::swap(value, &mut *next);
+        replace_secret_range(value, start, end, text);
     } else {
         replace_utf16(value, replacement_range, text);
     }
@@ -130,6 +145,22 @@ pub(crate) fn field_value(form: &NewConnectionForm, field: NewConnectionField) -
         NewConnectionField::MoshUdpHost => &form.mosh_udp_host,
         NewConnectionField::MoshUdpPort => &form.mosh_udp_port,
         NewConnectionField::MoshLocale => &form.mosh_locale,
+        NewConnectionField::EtPort => &form.et_port,
+        NewConnectionField::EtHostOverride => &form.et_host_override,
+        NewConnectionField::EtServerExecutable => &form.et_server_executable,
+        NewConnectionField::EtServerFifo => &form.et_server_fifo,
+        NewConnectionField::EtDisconnectTimeout => &form.et_disconnect_timeout_secs,
+        NewConnectionField::EtTunnels => &form.et_tunnels,
+        NewConnectionField::EtReverseTunnels => &form.et_reverse_tunnels,
+        NewConnectionField::EtJumphostHost => &form.et_jumphost_host,
+        NewConnectionField::EtJumphostSshPort => &form.et_jumphost_ssh_port,
+        NewConnectionField::EtJumphostEtPort => &form.et_jumphost_et_port,
+        NewConnectionField::EtJumphostUsername => &form.et_jumphost_username,
+        NewConnectionField::EtJumphostPassword => &form.et_jumphost_password,
+        NewConnectionField::EtJumphostKeyPath => &form.et_jumphost_key_path,
+        NewConnectionField::EtJumphostKeyPassphrase => &form.et_jumphost_key_passphrase,
+        NewConnectionField::EtJumphostServerExecutable => &form.et_jumphost_server_executable,
+        NewConnectionField::EtJumphostServerFifo => &form.et_jumphost_server_fifo,
         NewConnectionField::InitialRemotePath => &form.sftp_initial_remote_path,
         NewConnectionField::ConnectTimeoutSeconds => &form.connect_timeout_seconds_text,
         NewConnectionField::KeepAliveIntervalSeconds => &form.keep_alive_interval_seconds_text,
@@ -264,6 +295,22 @@ fn connection_field_value_mut(
         NewConnectionField::MoshUdpHost => &mut form.mosh_udp_host,
         NewConnectionField::MoshUdpPort => &mut form.mosh_udp_port,
         NewConnectionField::MoshLocale => &mut form.mosh_locale,
+        NewConnectionField::EtPort => &mut form.et_port,
+        NewConnectionField::EtHostOverride => &mut form.et_host_override,
+        NewConnectionField::EtServerExecutable => &mut form.et_server_executable,
+        NewConnectionField::EtServerFifo => &mut form.et_server_fifo,
+        NewConnectionField::EtDisconnectTimeout => &mut form.et_disconnect_timeout_secs,
+        NewConnectionField::EtTunnels => &mut form.et_tunnels,
+        NewConnectionField::EtReverseTunnels => &mut form.et_reverse_tunnels,
+        NewConnectionField::EtJumphostHost => &mut form.et_jumphost_host,
+        NewConnectionField::EtJumphostSshPort => &mut form.et_jumphost_ssh_port,
+        NewConnectionField::EtJumphostEtPort => &mut form.et_jumphost_et_port,
+        NewConnectionField::EtJumphostUsername => &mut form.et_jumphost_username,
+        NewConnectionField::EtJumphostPassword => &mut form.et_jumphost_password,
+        NewConnectionField::EtJumphostKeyPath => &mut form.et_jumphost_key_path,
+        NewConnectionField::EtJumphostKeyPassphrase => &mut form.et_jumphost_key_passphrase,
+        NewConnectionField::EtJumphostServerExecutable => &mut form.et_jumphost_server_executable,
+        NewConnectionField::EtJumphostServerFifo => &mut form.et_jumphost_server_fifo,
         NewConnectionField::InitialRemotePath => &mut form.sftp_initial_remote_path,
         NewConnectionField::ConnectTimeoutSeconds => &mut form.connect_timeout_seconds_text,
         NewConnectionField::KeepAliveIntervalSeconds => &mut form.keep_alive_interval_seconds_text,

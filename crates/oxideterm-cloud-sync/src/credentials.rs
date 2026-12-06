@@ -64,6 +64,19 @@ pub(crate) fn credential_selection(
             .map(|p| p.id.clone())
             .collect();
     }
+    if scope.sync_et_profiles {
+        result.et_ids = store
+            .et_profiles()
+            .iter()
+            .filter(|p| {
+                filter
+                    .et_profile_ids
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(&p.id))
+            })
+            .map(|p| p.id.clone())
+            .collect();
+    }
     if scope.sync_telnet_profiles {
         result.telnet_ids = store
             .telnet_profiles()

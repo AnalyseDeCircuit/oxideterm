@@ -377,6 +377,7 @@ impl WorkspaceApp {
         if matches!(
             kind,
             SavedConnectionKind::Mosh
+                | SavedConnectionKind::Et
                 | SavedConnectionKind::Telnet
                 | SavedConnectionKind::Serial
                 | SavedConnectionKind::Ble

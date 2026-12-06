@@ -13,7 +13,11 @@ const MAX_TAB_HISTORY: usize = 50;
 pub fn tab_is_renamable(kind: &TabKind) -> bool {
     matches!(
         kind,
-        TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal | TabKind::Workspace
+        TabKind::LocalTerminal
+            | TabKind::SshTerminal
+            | TabKind::MoshTerminal
+            | TabKind::EtTerminal
+            | TabKind::Workspace
     )
 }
 

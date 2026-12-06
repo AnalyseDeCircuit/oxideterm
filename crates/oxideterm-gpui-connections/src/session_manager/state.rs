@@ -38,6 +38,7 @@ pub enum SessionManagerOpenTarget {
     Telnet(String),
     Ftp(String),
     Mosh(String),
+    Et(String),
     StandaloneSftp(String),
     RemoteDesktop(String),
 }
@@ -220,6 +221,10 @@ pub enum SessionManagerDeleteConfirm {
         id: String,
         name: String,
     },
+    EtProfile {
+        id: String,
+        name: String,
+    },
     StandaloneSftpProfile {
         id: String,
         name: String,
@@ -248,6 +253,7 @@ pub enum SessionManagerSelectionTarget {
     Telnet(String),
     Ftp(String),
     Mosh(String),
+    Et(String),
     StandaloneSftp(String),
     RemoteDesktop(String),
 }
@@ -285,6 +291,7 @@ pub enum SessionManagerRowActionTarget {
     Telnet(String),
     Ftp(String),
     Mosh(String),
+    Et(String),
     StandaloneSftp(String),
     RemoteDesktop(String),
     DiscoverySource(String),
@@ -309,6 +316,7 @@ impl SessionManagerRowActionTarget {
             Self::Telnet(id) => Some(SessionManagerOpenTarget::Telnet(id.clone())),
             Self::Ftp(id) => Some(SessionManagerOpenTarget::Ftp(id.clone())),
             Self::Mosh(id) => Some(SessionManagerOpenTarget::Mosh(id.clone())),
+            Self::Et(id) => Some(SessionManagerOpenTarget::Et(id.clone())),
             Self::StandaloneSftp(id) => Some(SessionManagerOpenTarget::StandaloneSftp(id.clone())),
             Self::RemoteDesktop(id) => Some(SessionManagerOpenTarget::RemoteDesktop(id.clone())),
             Self::DiscoverySource(_) | Self::GroupRoot | Self::Group(_) => None,

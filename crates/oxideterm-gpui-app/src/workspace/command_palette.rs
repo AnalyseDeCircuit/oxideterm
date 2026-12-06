@@ -1216,6 +1216,7 @@ impl WorkspaceApp {
                     TabKind::LocalTerminal => self.i18n.t("layout.empty.new_local_terminal"),
                     TabKind::SshTerminal => self.i18n.t("command_palette.session_ssh_terminal"),
                     TabKind::MoshTerminal => self.i18n.t("terminal.typeMosh"),
+                    TabKind::EtTerminal => self.i18n.t("terminal.typeEt"),
                     TabKind::Settings => self.i18n.t("settings_view.title"),
                     TabKind::Onboarding => self.i18n.t("onboarding.welcome"),
                     TabKind::SessionManager => self.i18n.t("sidebar.panels.saved_connections"),
@@ -1277,6 +1278,7 @@ impl WorkspaceApp {
                     }
                     SessionManagerDisplayItem::Ftp(_) => ("ftp-profile", LucideIcon::FolderSync),
                     SessionManagerDisplayItem::Mosh(_) => ("mosh-profile", LucideIcon::Wifi),
+                    SessionManagerDisplayItem::Et(_) => ("et-profile", LucideIcon::Wifi),
                     SessionManagerDisplayItem::StandaloneSftp(_) => {
                         ("sftp-profile", LucideIcon::FolderSync)
                     }
@@ -2163,7 +2165,7 @@ fn command_palette_connection_detail(name: &str, username: &str, host: &str, por
 fn tab_kind_icon(kind: &TabKind) -> LucideIcon {
     match kind {
         TabKind::Workspace => LucideIcon::AppWindow,
-        TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal => {
+        TabKind::LocalTerminal | TabKind::SshTerminal | TabKind::MoshTerminal | TabKind::EtTerminal => {
             LucideIcon::Terminal
         }
         TabKind::FileManager => LucideIcon::FolderOpen,

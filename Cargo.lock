@@ -7607,6 +7607,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideterm-et"
+version = "0.1.0"
+dependencies = [
+ "oxideterm-ssh",
+ "rand 0.8.6",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+ "zeroize",
+]
+
+[[package]]
+name = "oxideterm-et-engine"
+version = "0.1.0"
+dependencies = [
+ "blake2 0.11.0",
+ "bytes",
+ "oxideterm-et",
+ "poly1305 0.9.0",
+ "prost",
+ "salsa20",
+ "subtle",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+ "zeroize",
+]
+
+[[package]]
 name = "oxideterm-forwarding"
 version = "0.1.0"
 dependencies = [
@@ -7726,6 +7757,7 @@ dependencies = [
  "oxideterm-editor-core",
  "oxideterm-editor-syntax",
  "oxideterm-environment",
+ "oxideterm-et",
  "oxideterm-forwarding",
  "oxideterm-ftp",
  "oxideterm-gpui-ai",
@@ -7897,6 +7929,7 @@ dependencies = [
  "oxideterm-discovery",
  "oxideterm-docker",
  "oxideterm-editor-core",
+ "oxideterm-et",
  "oxideterm-forwarding",
  "oxideterm-ftp",
  "oxideterm-gpui-editor",
@@ -8980,6 +9013,7 @@ dependencies = [
  "oxideterm-discovery",
  "oxideterm-docker",
  "oxideterm-environment",
+ "oxideterm-et",
  "oxideterm-i18n",
  "oxideterm-local-command",
  "oxideterm-modem-transfer",
