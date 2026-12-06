@@ -90,6 +90,19 @@ impl ConnectionStore {
                 });
             }
         }
+        for credential in &self.data.ssh_login_credentials {
+            if let Some(mut binding) = auth_binding(
+                CredentialOwner::SshLogin(credential.id.clone()),
+                CredentialSlot::Primary,
+                "",
+                0,
+                "",
+                &credential.auth,
+            ) {
+                binding.target.identity = credential.revision.clone();
+                bindings.push(binding);
+            }
+        }
         for credential in &self.data.totp_credentials {
             bindings.push(CredentialBinding {
                 target: CredentialTarget {
@@ -292,7 +305,10 @@ impl ConnectionStore {
         let mut result = Vec::new();
         for binding in self.credential_bindings(global_proxy) {
             if !include_ssh
-                && matches!(binding.target.owner, CredentialOwner::Connection(_))
+                && matches!(
+                    binding.target.owner,
+                    CredentialOwner::Connection(_) | CredentialOwner::SshLogin(_)
+                )
                 && binding.target.slot != CredentialSlot::UpstreamProxy
             {
                 continue;

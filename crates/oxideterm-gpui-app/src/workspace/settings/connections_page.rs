@@ -114,8 +114,15 @@ impl WorkspaceApp {
             ConnectionRequest::CloseSsh => self.close_settings_ssh_config_import_dialog(cx),
             ConnectionRequest::ExportSshConfig => {
                 let connections = self.connection_store.connections().to_vec();
-                self.settings_workspace
-                    .update(cx, |s, cx| s.export_ssh_config(connections, &self.i18n, cx));
+                let logins = self
+                    .connection_store
+                    .ssh_login_credentials()
+                    .iter()
+                    .map(|p| p.portable())
+                    .collect();
+                self.settings_workspace.update(cx, |s, cx| {
+                    s.export_ssh_config(connections, logins, &self.i18n, cx)
+                });
             }
             ConnectionRequest::CloseKey => self.close_managed_key_dialog(cx),
             ConnectionRequest::PickKey => self

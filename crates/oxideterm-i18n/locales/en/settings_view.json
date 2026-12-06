@@ -1,6 +1,7 @@
 {
   "settings_view": {
     "discovery": {
+      "passphrase_unavailable": "Could not read the saved SSH key passphrase.",
       "install_provider_hint": "Install or enable a discovery plugin to add a source.",
       "toggle_failed": "Could not change the source’s enabled state.",
       "edit_source": "Edit source",
@@ -47,7 +48,21 @@
     },
     "credentials": {
       "title": "Credentials",
-      "description": "Manage privilege passwords and SSH verification codes."
+      "description": "Manage SSH login credentials, privilege passwords, and SSH verification codes."
+    },
+    "ssh_login": {
+      "in_use": "This SSH login credential is still in use. Unlink it from all connections and discovery sources before deleting it.",
+      "title": "SSH login credentials",
+      "description": "Manage SSH login methods for hosts, jump hosts, standalone SFTP, Mosh, and discovery sources.",
+      "connection_label": "SSH login credential",
+      "shared": "Shared credential",
+      "independent": "Configure for this connection",
+      "unavailable": "SSH login credential unavailable",
+      "promote": "Create from a saved connection",
+      "forget": "Forget the saved secret",
+      "stale": "The credential changed. Reopen it before saving.",
+      "save_failed": "Could not save the SSH login credential. Check the fields and protected storage, then try again.",
+      "delete_failed": "Could not delete the SSH login credential."
     },
     "totp": {
       "connections": "Connections",
@@ -70,7 +85,7 @@
       "invalid_secret": "Enter a valid Base32 secret or TOTP URI.",
       "invalid_parameters": "Enter a name, 6 or 8 digits, and a period between 1 and 300 seconds.",
       "invalid_pattern": "Enter a valid, nonempty regular expression that does not match empty text.",
-      "in_use": "This credential is still assigned to a connection. Remove its bindings first.",
+      "in_use": "This credential is still in use. Remove its bindings before deleting it.",
       "unavailable": "The credential or its protected secret is unavailable.",
       "save_failed": "Could not save the credential. Check protected storage and try again.",
       "none": "None",

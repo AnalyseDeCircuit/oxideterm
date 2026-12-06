@@ -65,6 +65,11 @@ impl DiscoveryProviderChoice {
             return EditorChoices::default();
         }
         EditorChoices {
+            logins: store
+                .ssh_login_credentials()
+                .iter()
+                .map(|item| (item.name.clone(), json!(item.id)))
+                .collect(),
             keys: store
                 .managed_ssh_keys()
                 .into_iter()
@@ -129,7 +134,7 @@ impl DiscoverySettingsState {
             for field in &editor.fields {
                 if matches!(
                     field.slot,
-                    Slot::ScheduledRefresh | Slot::SshAuth | Slot::KeySource
+                    Slot::ScheduledRefresh | Slot::SharedLogin | Slot::SshAuth | Slot::KeySource
                 ) {
                     field.value.hash(hasher);
                 }
@@ -267,13 +272,14 @@ impl SettingsWorkspaceEntity {
 }
 
 pub(crate) struct SourceEditor {
-    editor_id: uuid::Uuid,
+    key_picker: Option<gpui::Task<()>>,
     pub source: DiscoverySource,
     pub fields: Vec<EditorField>,
 }
 
 #[derive(Default)]
 struct EditorChoices {
+    logins: Vec<(String, Value)>,
     keys: Vec<(String, String)>,
     totp: Vec<(String, Value)>,
 }
@@ -302,6 +308,7 @@ enum Slot {
     Name,
     ScheduledRefresh,
     Minutes,
+    SharedLogin,
     SshAuth,
     IdentityAgent,
     KeySource,
@@ -380,6 +387,17 @@ impl SourceEditor {
         }
         if def.launch_kinds.contains(&DiscoveryLaunchKind::Ssh) {
             let prefs = &source.ssh_preferences;
+            let mut login = EditorField::new(
+                Slot::SharedLogin,
+                "settings_view.ssh_login.connection_label",
+                "select",
+                json!(prefs.shared_credential_id),
+            );
+            login
+                .options
+                .push((i18n.t("settings_view.ssh_login.independent"), Value::Null));
+            login.options.extend_from_slice(&choices.logins);
+            fields.push(login);
             fields.extend(ssh::auth_fields(&source, choices, i18n));
             let mut totp = EditorField::new(
                 Slot::Totp,
@@ -399,7 +417,7 @@ impl SourceEditor {
             ));
         }
         Self {
-            editor_id: uuid::Uuid::new_v4(),
+            key_picker: None,
             source,
             fields,
         }
@@ -412,15 +430,21 @@ impl SourceEditor {
     }
 
     fn field_visible(&self, field: &EditorField) -> bool {
+        let shared = self
+            .fields
+            .iter()
+            .any(|f| f.slot == Slot::SharedLogin && f.value != "null");
         match field.slot {
+            Slot::SshAuth => !shared,
             Slot::Minutes => self.scheduled_refresh(),
-            Slot::IdentityAgent => self.ssh_choice(Slot::SshAuth) == Some("agent"),
+            Slot::IdentityAgent => !shared && self.ssh_choice(Slot::SshAuth) == Some("agent"),
             Slot::KeySource
             | Slot::Passphrase
             | Slot::KeyPath
             | Slot::CertPath
             | Slot::ManagedKey => {
-                self.ssh_choice(Slot::SshAuth) == Some("key")
+                !shared
+                    && self.ssh_choice(Slot::SshAuth) == Some("key")
                     && match field.slot {
                         Slot::KeyPath => matches!(
                             self.ssh_choice(Slot::KeySource),
@@ -439,15 +463,23 @@ impl SourceEditor {
         if self.fields.get(index).is_some_and(|field| {
             matches!(
                 field.slot,
-                Slot::SshAuth | Slot::KeySource | Slot::KeyPath | Slot::CertPath | Slot::ManagedKey
+                Slot::SharedLogin
+                    | Slot::SshAuth
+                    | Slot::KeySource
+                    | Slot::KeyPath
+                    | Slot::CertPath
+                    | Slot::ManagedKey
             )
-        }) && let Some(draft) = self
-            .fields
-            .iter_mut()
-            .find(|f| f.slot == Slot::Passphrase)
-            .and_then(|f| f.secret.as_mut())
-        {
-            draft.value = Zeroizing::default();
+        }) {
+            self.key_picker = None;
+            if let Some(draft) = self
+                .fields
+                .iter_mut()
+                .find(|f| f.slot == Slot::Passphrase)
+                .and_then(|f| f.secret.as_mut())
+            {
+                draft.value = Zeroizing::default();
+            }
         }
         let Some(EditorField {
             slot: Slot::Config(key),
@@ -543,7 +575,21 @@ impl SourceEditor {
                     source.ssh_preferences.identity_agent =
                         (self.field_visible(field) && !text.is_empty()).then(|| text.to_owned());
                 }
-                Slot::SshAuth => source.ssh_preferences.auth = self.ssh_auth()?,
+                Slot::SshAuth => {
+                    source.ssh_preferences.auth = if self.field_visible(field) {
+                        self.ssh_auth()?
+                    } else {
+                        DiscoverySshAuth::Password
+                    }
+                }
+                Slot::SharedLogin => {
+                    let value = &field
+                        .options
+                        .iter()
+                        .find(|(_, v)| Self::json_option_matches(v, text))?
+                        .1;
+                    source.ssh_preferences.shared_credential_id = value.as_str().map(str::to_owned);
+                }
                 Slot::Totp => {
                     let value = &field
                         .options
@@ -805,6 +851,9 @@ impl ConnectionPage<'_> {
                             .map(|o| o.0.clone())
                             .unwrap_or_else(|| match field.slot {
                                 Slot::Totp => self.i18n.t("settings_view.totp.unavailable"),
+                                Slot::SharedLogin => {
+                                    self.i18n.t("settings_view.ssh_login.unavailable")
+                                }
                                 Slot::ManagedKey => self.i18n.t("ssh.form.managed_key_required"),
                                 _ => String::new(),
                             }),
@@ -823,7 +872,7 @@ impl ConnectionPage<'_> {
                             _ => false,
                         });
                         let hint = if configured {
-                            self.i18n.t("settings_view.totp.keep_secret")
+                            self.i18n.t("plugin.connections.password_unchanged")
                         } else {
                             field.placeholder.clone()
                         };
@@ -1230,8 +1279,11 @@ mod tests {
         });
     }
 
-    #[test]
-    fn discovery_key_source_requires_paths_and_keeps_the_passphrase_out_of_plugin_config() {
+    #[gpui::test]
+    fn discovery_key_source_requires_paths_and_keeps_the_passphrase_out_of_plugin_config(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::AppContext;
         let (source, provider) = inventory_fixture();
         let choices = EditorChoices::default();
         let i18n = I18n::new(oxideterm_i18n::Locale::En);
@@ -1252,7 +1304,23 @@ mod tests {
             editor.validated().is_none(),
             "an explicit key file must have a path"
         );
-        editor.fields[key].value = "fixture/private-key".into();
+        let state = cx.new(SettingsWorkspaceEntity::new);
+        let mut editor = state.update(cx, |state, cx| {
+            state.discovery.editor = Some(editor);
+            let secret = SettingsInput::DiscoverySecret(passphrase);
+            let path = SettingsInput::DiscoveryField(key);
+            state.focus_settings_entity_input(secret, cx);
+            state.replace_settings_entity_input(secret, None, "draft-unlock", cx);
+            state.focus_settings_entity_input(path, cx);
+            state.pop_settings_entity_input(path, cx);
+            assert_eq!(
+                state.settings_entity_input_value(secret),
+                Some("draft-unlock")
+            );
+            state.replace_settings_entity_input(path, None, "fixture/private-key", cx);
+            assert_eq!(state.settings_entity_input_value(secret), Some(""));
+            state.discovery.editor.take().unwrap()
+        });
         editor.select_choice(key_source, 3);
         assert!(editor.field_visible(&editor.fields[cert]));
         assert!(
@@ -1264,6 +1332,8 @@ mod tests {
             .secret_value_mut()
             .unwrap()
             .push_str("fixture-unlock");
+        editor.apply_picked_path(key, "fixture/private-key".as_ref());
+        editor.apply_picked_path(cert, "fixture/cert.pub".as_ref());
         let Some(ConnectionRequest::SaveDiscovery {
             source, secrets, ..
         }) = editor.save_request()
@@ -1299,7 +1369,11 @@ mod tests {
                 .passphrase_revision,
             Some(reference)
         );
-        editor.fields[key].value = "fixture/other".into();
+        editor.fields[passphrase]
+            .secret_value_mut()
+            .unwrap()
+            .push_str("old-key-unlock");
+        editor.apply_picked_path(key, "fixture/other".as_ref());
         assert_eq!(
             editor
                 .validated()
@@ -1311,10 +1385,11 @@ mod tests {
     }
 
     #[test]
-    fn discovery_editor_saves_ssh_auth_and_totp_for_the_source() {
+    fn discovery_editor_saves_shared_login_or_source_auth_alongside_totp() {
         let (source, provider) = inventory_fixture();
         let i18n = I18n::new(oxideterm_i18n::Locale::En);
         let choices = EditorChoices {
+            logins: vec![("Production SSH".into(), json!("prod-login"))],
             totp: vec![("Production MFA".into(), json!("prod-mfa"))],
             ..Default::default()
         };
@@ -1335,6 +1410,50 @@ mod tests {
         );
         assert!(saved.ssh_preferences.skip_connection_form);
         assert_eq!(saved.config, source.config);
+        let index = |slot| implicit.fields.iter().position(|f| f.slot == slot).unwrap();
+        let (family, endpoint, login) = (
+            index(Slot::SshAuth),
+            index(Slot::IdentityAgent),
+            index(Slot::SharedLogin),
+        );
+        assert!(!implicit.field_visible(&implicit.fields[endpoint]));
+        implicit.select_choice(family, 2);
+        assert!(implicit.field_visible(&implicit.fields[endpoint]));
+        implicit.fields[endpoint].value = "$SOURCE_AGENT".into();
+        assert_eq!(
+            implicit
+                .validated()
+                .unwrap()
+                .ssh_preferences
+                .identity_agent
+                .as_deref(),
+            Some("$SOURCE_AGENT")
+        );
+        implicit.select_choice(login, 1);
+        assert!(!implicit.field_visible(&implicit.fields[endpoint]));
+        let shared = implicit.validated().unwrap();
+        assert_eq!(shared.ssh_preferences.identity_agent, None);
+        assert_eq!(
+            shared.ssh_preferences.shared_credential_id.as_deref(),
+            Some("prod-login")
+        );
+        assert_eq!(
+            shared.ssh_preferences.totp_credential_id.as_deref(),
+            Some("prod-mfa")
+        );
+        assert_eq!(shared.config, source.config);
+        let mut reopened = SourceEditor::new(shared, &provider, &choices, &i18n);
+        let login = reopened
+            .fields
+            .iter_mut()
+            .find(|f| f.slot == Slot::SharedLogin)
+            .unwrap();
+        assert!(SourceEditor::json_option_matches(
+            &json!("prod-login"),
+            &login.value
+        ));
+        login.value = json!("not-a-local-choice").to_string();
+        assert!(reopened.validated().is_none());
     }
 
     #[test]

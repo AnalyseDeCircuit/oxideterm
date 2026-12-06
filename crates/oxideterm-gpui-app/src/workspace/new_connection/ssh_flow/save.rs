@@ -22,7 +22,17 @@ fn authorize_discovery_form(
         || !origin.can_handshake()
         || !form.port.parse().ok().is_some_and(|port| {
             origin.matches_endpoint(form.host.trim(), port, form.username.trim())
+                && origin.permits_ssh_login(
+                    form.shared_credential_id.as_deref(),
+                    form.host.trim(),
+                    port,
+                    form.username.trim(),
+                )
         })
+        || form
+            .proxy_hops
+            .iter()
+            .any(|hop| hop.shared_credential_id.is_some())
         || discovery.target_revision(&origin.source_id, &origin.target_id)
             != Some(origin.target_revision.clone())
     {
@@ -413,6 +423,14 @@ impl WorkspaceApp {
             return;
         };
         match plan {
+            SavedSshOpen::MissingLoginCredential => {
+                self.push_command_palette_toast(
+                    self.i18n.t("settings_view.ssh_login.unavailable"),
+                    None,
+                    TerminalNoticeVariant::Error,
+                    cx,
+                );
+            }
             SavedSshOpen::Authenticate(conn) => {
                 if self.try_reuse_active_saved_connection_terminal(id, &conn, window, cx) {
                     if open_sftp_on_connect
@@ -466,6 +484,20 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.connection_store.get(id).is_some_and(|connection| {
+            oxideterm_gpui_connections::profiles::saved_ssh_login_credential_missing(
+                &self.connection_store,
+                connection,
+            )
+        }) {
+            self.push_command_palette_toast(
+                self.i18n.t("settings_view.ssh_login.unavailable"),
+                None,
+                TerminalNoticeVariant::Error,
+                cx,
+            );
+            return;
+        }
         self.open_saved_connection_form(id, Some(action), error, window, cx);
     }
 
@@ -777,6 +809,10 @@ impl WorkspaceApp {
                 return;
             }
             SavedMoshOpen::Missing => None,
+            SavedMoshOpen::UnavailableCredential => {
+                self.report_saved_next_hop_error("settings_view.ssh_login.unavailable", cx);
+                return;
+            }
             SavedMoshOpen::SupplyCredentials(draft) => Some(draft),
         };
         if let Some(attempt) = attempt {

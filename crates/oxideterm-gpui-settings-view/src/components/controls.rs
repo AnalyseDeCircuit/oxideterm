@@ -65,6 +65,11 @@ pub fn is_surface_input(input: SettingsInput) -> bool {
             | SettingsInput::LocalPrivilegeHostPatterns
             | SettingsInput::LocalPrivilegeSecondFactorPatterns
             | SettingsInput::LocalPrivilegeSecondFactorUserHint
+            | SettingsInput::LoginName
+            | SettingsInput::LoginKey
+            | SettingsInput::LoginAgentEndpoint
+            | SettingsInput::LoginCertificate
+            | SettingsInput::LoginSecret
             | SettingsInput::TotpName
             | SettingsInput::TotpSecret
             | SettingsInput::TotpPattern

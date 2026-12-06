@@ -155,6 +155,7 @@ impl SettingsWorkspaceEntity {
     pub fn export_ssh_config(
         &mut self,
         connections: Vec<SavedConnection>,
+        logins: Vec<oxideterm_connections::SshLoginCredential>,
         i18n: &I18n,
         cx: &mut Context<Self>,
     ) {
@@ -176,7 +177,7 @@ impl SettingsWorkspaceEntity {
                     let result = cx
                         .background_executor()
                         .spawn(async move {
-                            write_connections_to_ssh_config_file(&write_path, &connections)
+                            write_connections_to_ssh_config_file(&write_path, &connections, &logins)
                         })
                         .await;
                     Some(match result {

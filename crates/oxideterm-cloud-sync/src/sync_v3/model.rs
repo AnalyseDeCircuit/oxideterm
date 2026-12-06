@@ -26,6 +26,7 @@ pub enum ResourceKind {
     Ftp,
     RemoteDesktop,
     Totp,
+    SshLoginCredential,
     AppSettings,
     PluginSettings,
     Credential,

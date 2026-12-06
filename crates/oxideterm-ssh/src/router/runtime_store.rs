@@ -6,6 +6,25 @@ pub struct NodeRuntimeStore {
 }
 
 impl NodeRuntimeStore {
+    pub fn shared_login_credential(&self, node_id: &NodeId) -> Option<crate::SharedLoginAuth> {
+        self.nodes
+            .get(node_id)?
+            .config
+            .auth
+            .shared_login_credential()
+            .cloned()
+    }
+
+    pub fn update_shared_login_revision(&self, node_id: &NodeId, auth: &crate::AuthMethod) {
+        if let Some(current) = auth.shared_login_credential()
+            && let Some(mut node) = self.nodes.get_mut(node_id)
+            && let Some(previous) = node.config.auth.shared_login_credential_mut()
+            && previous.credential_id() == current.credential_id()
+        {
+            previous.revision.clone_from(&current.revision);
+        }
+    }
+
     pub fn upsert_node(&self, node_id: NodeId, config: SshConfig) {
         self.upsert_node_with_origin(node_id, config, NodeOrigin::Direct);
     }

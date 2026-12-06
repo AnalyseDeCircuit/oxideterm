@@ -22,6 +22,13 @@ pub(crate) fn credential_selection(
 ) -> CredentialSyncSelection {
     let mut result = CredentialSyncSelection::default();
     if scope.sync_connections {
+        if filter.connection_ids.is_none() {
+            result.ssh_login_ids = store
+                .ssh_login_credentials()
+                .iter()
+                .map(|p| p.id.clone())
+                .collect();
+        }
         result.plugin_connection_ids = store
             .plugin_profiles()
             .iter()

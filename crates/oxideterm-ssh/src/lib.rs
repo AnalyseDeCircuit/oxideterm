@@ -20,6 +20,7 @@ mod monitor;
 mod reconnect;
 mod router;
 mod session_tree_plan;
+mod shared_auth;
 mod transport;
 mod upstream_proxy;
 
@@ -85,6 +86,7 @@ pub use session_tree_plan::{
     NativeSessionTreeConnectAction, NativeSessionTreeConnectChallenge,
     NativeSessionTreeConnectEndpoint, NativeSessionTreeConnectPlan, NativeSessionTreeConnectStep,
 };
+pub use shared_auth::SharedLoginAuth;
 pub use transport::kerberos_credentials_available;
 pub use transport::{
     BoxedSshForwardStream, KeyboardInteractivePrompt, KeyboardInteractivePromptRequest,

@@ -170,13 +170,18 @@ fn saved_node_route_matches_config(
 fn saved_connection_proxy_route<'a>(
     store: &'a oxideterm_connections::ConnectionStore,
     connection: &'a oxideterm_connections::SavedConnection,
-) -> Option<Vec<SshRouteEndpoint<'a>>> {
+) -> Option<Vec<(SshRouteEndpoint<'a>, &'a oxideterm_connections::SavedAuth)>> {
     if !connection.proxy_chain.is_empty() {
         return Some(
             connection
                 .proxy_chain
                 .iter()
-                .map(|hop| (hop.host.as_str(), hop.port, hop.username.as_str()))
+                .map(|hop| {
+                    (
+                        (hop.host.as_str(), hop.port, hop.username.as_str()),
+                        &hop.auth,
+                    )
+                })
                 .collect(),
         );
     }
@@ -188,9 +193,8 @@ fn saved_connection_proxy_route<'a>(
     }
     let jump = store.get(jump_id)?;
     Some(vec![(
-        jump.host.as_str(),
-        jump.port,
-        jump.username.as_str(),
+        (jump.host.as_str(), jump.port, jump.username.as_str()),
+        &jump.auth,
     )])
 }
 
@@ -295,10 +299,35 @@ fn indexed_saved_node_matches_saved_connection(
     let Some(proxy_hops) = saved_connection_proxy_route(store, connection) else {
         return false;
     };
+    let Ok(path) = node_router.path_to_node(node_id) else {
+        return false;
+    };
+    let runtime = node_router.runtime_store();
+    if !path
+        .iter()
+        .zip(
+            proxy_hops
+                .iter()
+                .map(|(_, auth)| *auth)
+                .chain(std::iter::once(&connection.auth)),
+        )
+        .all(
+            |(node, expected)| match runtime.shared_login_credential(node) {
+                Some(binding) => binding.matches_saved_auth(store, expected),
+                None => expected.shared_credential_id().is_none(),
+            },
+        )
+    {
+        return false;
+    }
+    let endpoints = proxy_hops
+        .into_iter()
+        .map(|(endpoint, _)| endpoint)
+        .collect::<Vec<_>>();
     saved_node_route_matches_endpoints(
         node_router,
         node_id,
-        &proxy_hops,
+        &endpoints,
         (
             connection.host.as_str(),
             connection.port,

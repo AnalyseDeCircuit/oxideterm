@@ -138,6 +138,36 @@ impl ConnectionStore {
                 .unwrap_or_default();
         }
         next.totp_credentials = incoming.connections.totp_credentials;
+        next.ssh_login_credentials = incoming
+            .connections
+            .ssh_login_credentials
+            .into_iter()
+            .map(|item| {
+                let local = self.ssh_login_credential(&item.id);
+                item.accept_portable(local)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        check_profile_login_bindings(
+            incoming
+                .mosh
+                .iter()
+                .flat_map(|p| p.ssh_auths())
+                .chain(incoming.sftp.iter().flat_map(|p| p.ssh_auths())),
+            &next.ssh_login_credentials,
+            &[],
+        )?;
+        for connection in &next.connections {
+            for auth in std::iter::once(&connection.auth)
+                .chain(connection.proxy_chain.iter().map(|p| &p.auth))
+            {
+                if let Some(id) = auth.shared_credential_id() {
+                    anyhow::ensure!(
+                        next.ssh_login_credentials.iter().any(|p| p.id == id),
+                        "Shared SSH login credential is missing"
+                    );
+                }
+            }
+        }
         for profile in &incoming.serial {
             profile.validate()?;
         }
@@ -153,7 +183,8 @@ impl ConnectionStore {
             .retain(|entry| !serial_ids.contains(&entry.id));
         for profile in &self.data.serial_profiles {
             if !serial_ids.contains(&profile.id) {
-                next.serial_tombstones.retain(|entry| entry.id != profile.id);
+                next.serial_tombstones
+                    .retain(|entry| entry.id != profile.id);
                 next.serial_tombstones.push(DeletedConnectionTombstone {
                     id: profile.id.clone(),
                     deleted_at: now,
@@ -226,7 +257,8 @@ impl ConnectionStore {
             .retain(|entry| !telnet_ids.contains(&entry.id));
         for profile in &self.data.telnet_profiles {
             if !telnet_ids.contains(&profile.id) {
-                next.telnet_tombstones.retain(|entry| entry.id != profile.id);
+                next.telnet_tombstones
+                    .retain(|entry| entry.id != profile.id);
                 next.telnet_tombstones.push(DeletedConnectionTombstone {
                     id: profile.id.clone(),
                     deleted_at: now,

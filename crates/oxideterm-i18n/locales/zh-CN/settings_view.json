@@ -1,6 +1,7 @@
 {
   "settings_view": {
     "discovery": {
+      "passphrase_unavailable": "无法读取已保存的 SSH 私钥口令。",
       "install_provider_hint": "要添加来源，请先安装或启用动态发现插件。",
       "toggle_failed": "未能更改来源的启用状态。",
       "edit_source": "编辑来源",
@@ -47,7 +48,21 @@
     },
     "credentials": {
       "title": "凭据",
-      "description": "管理提权密码和 SSH 验证码。"
+      "description": "管理 SSH 登录凭据、提权密码和 SSH 验证码。"
+    },
+    "ssh_login": {
+      "in_use": "此 SSH 登录凭据仍在使用中。请先解除它与连接或动态发现来源的所有绑定，再删除凭据。",
+      "title": "SSH 登录凭据",
+      "description": "管理 SSH 主机、跳板机、独立 SFTP、Mosh 和动态发现来源使用的登录方式。",
+      "connection_label": "SSH 登录凭据",
+      "shared": "共享凭据",
+      "independent": "仅为此连接配置",
+      "unavailable": "SSH 登录凭据不可用",
+      "promote": "从已保存连接创建",
+      "forget": "清除已保存的密码或口令",
+      "stale": "凭据已变更，请重新打开后再保存。",
+      "save_failed": "无法保存 SSH 登录凭据。请检查填写内容和受保护存储后重试。",
+      "delete_failed": "无法删除 SSH 登录凭据。"
     },
     "totp": {
       "connections": "关联连接",
@@ -70,7 +85,7 @@
       "invalid_secret": "请输入有效的 Base32 密钥或动态验证码链接。",
       "invalid_parameters": "请输入名称，选择 6 位或 8 位，周期为 1–300 秒。",
       "invalid_pattern": "请输入有效的正则表达式，且不能匹配空文本。",
-      "in_use": "仍有连接使用此凭据，请先解除绑定。",
+      "in_use": "这项凭据仍在使用中。请先解除所有绑定，再删除凭据。",
       "unavailable": "凭据或受保护的密钥不可用。",
       "save_failed": "无法保存凭据，请检查受保护存储后重试。",
       "none": "不使用",

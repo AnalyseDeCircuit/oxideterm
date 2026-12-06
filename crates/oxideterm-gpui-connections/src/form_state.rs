@@ -394,6 +394,8 @@ pub fn toggle_remote_desktop_feature(
 
 #[derive(PartialEq)]
 pub struct NewConnectionProxyHop {
+    pub shared_credential_id: Option<String>,
+    pub(crate) login_credential_awaits_endpoint: bool,
     pub totp_credential_id: Option<String>,
     pub totp_picker_expanded: bool,
     pub saved_connection_id: String,
@@ -459,6 +461,8 @@ impl fmt::Debug for NewConnectionProxyHop {
 impl NewConnectionProxyHop {
     pub fn new() -> Self {
         Self {
+            shared_credential_id: None,
+            login_credential_awaits_endpoint: false,
             totp_credential_id: None,
             totp_picker_expanded: false,
             saved_connection_id: String::new(),
@@ -488,6 +492,8 @@ impl NewConnectionProxyHop {
     pub fn from_saved(persisted_proxy_hop_index: usize, hop: &SavedProxyHop) -> Self {
         // Reopen only route metadata; protected credentials stay in their current owner.
         Self {
+            shared_credential_id: hop.auth.shared_credential_id().map(str::to_owned),
+            login_credential_awaits_endpoint: false,
             totp_credential_id: hop.totp_credential_id.clone(),
             totp_picker_expanded: false,
             saved_connection_id: String::new(),
@@ -524,6 +530,27 @@ impl NewConnectionProxyHop {
         !self.host.trim().is_empty() && !self.username.trim().is_empty()
     }
 
+    pub fn select_login_credential(&mut self, id: Option<String>) {
+        if self.shared_credential_id == id {
+            return;
+        }
+        // A credential selected before an endpoint is filled remains selected during initial typing.
+        self.login_credential_awaits_endpoint = id.is_some()
+            && (self.host.trim().is_empty()
+                || self.username.trim().is_empty()
+                || self.port.trim().parse::<u16>().is_err());
+        self.shared_credential_id = id;
+        self.key_path.clear();
+        self.cert_path.clear();
+        self.managed_key_id.clear();
+        self.zeroize_secret_drafts();
+        self.empty_password = false;
+        self.auth_tab = SshAuthTab::Password;
+        // A manual choice replaces both the selected host's credentials and the prior hop owner.
+        self.saved_connection_id.clear();
+        self.persisted_proxy_hop_index = None;
+    }
+
     pub fn has_explicit_secret_draft(&self) -> bool {
         match self.auth_tab {
             SshAuthTab::Password => self.empty_password || !self.password.is_empty(),
@@ -540,6 +567,7 @@ impl NewConnectionProxyHop {
         // A saved secret is reusable only while every authentication endpoint field still
         // matches the selected connection, preventing credentials from reaching an edited host.
         self.saved_connection_id == connection.id
+            && self.shared_credential_id.as_deref() == connection.auth.shared_credential_id()
             && self.totp_credential_id == connection.options.totp_credential_id
             && self.host.trim() == connection.host
             && self.port.trim().parse::<u16>().ok() == Some(connection.port)
@@ -568,6 +596,8 @@ impl NewConnectionProxyHop {
     }
 
     pub fn apply_saved_connection(&mut self, connection: &ConnectionInfo) {
+        self.login_credential_awaits_endpoint = false;
+        self.shared_credential_id = connection.shared_credential_id.clone();
         self.totp_credential_id = connection.totp_credential_id.clone();
         self.saved_connection_id = connection.id.clone();
         self.empty_password = connection.empty_password;
@@ -576,7 +606,7 @@ impl NewConnectionProxyHop {
         self.port = connection.port.to_string();
         self.username = connection.username.clone();
         self.auth_tab = match connection.auth_type {
-            AuthType::Password => SshAuthTab::Password,
+            AuthType::Shared | AuthType::Password => SshAuthTab::Password,
             AuthType::Key
                 if connection
                     .key_path
@@ -616,7 +646,7 @@ impl NewConnectionProxyHop {
 #[cfg(not(target_family = "wasm"))]
 pub fn ssh_auth_tab_from_saved_auth(auth: &SavedAuth) -> SshAuthTab {
     match auth.conventional_fallback() {
-        SavedAuth::Password { .. } => SshAuthTab::Password,
+        SavedAuth::Shared { .. } | SavedAuth::Password { .. } => SshAuthTab::Password,
         SavedAuth::Key { key_path, .. } if key_path.is_empty() => SshAuthTab::DefaultKey,
         SavedAuth::Key { .. } => SshAuthTab::SshKey,
         SavedAuth::ManagedKey { .. } => SshAuthTab::ManagedKey,
@@ -635,6 +665,8 @@ impl Drop for NewConnectionProxyHop {
 }
 
 pub struct StandaloneSftpSecondaryForm {
+    pub shared_credential_id: Option<String>,
+    pub(crate) login_credential_awaits_endpoint: bool,
     pub host: String,
     pub port: String,
     pub username: String,
@@ -680,6 +712,8 @@ pub struct StandaloneSftpSecondaryForm {
 impl Default for StandaloneSftpSecondaryForm {
     fn default() -> Self {
         Self {
+            shared_credential_id: None,
+            login_credential_awaits_endpoint: false,
             host: String::new(),
             port: SSH_DEFAULT_PORT_TEXT.to_string(),
             username: "root".to_string(),
@@ -777,6 +811,28 @@ impl fmt::Debug for StandaloneSftpSecondaryForm {
 }
 
 impl StandaloneSftpSecondaryForm {
+    pub fn select_login_credential(&mut self, id: Option<String>) {
+        if id == self.shared_credential_id {
+            return;
+        }
+        self.login_credential_awaits_endpoint = id.is_some()
+            && (self.host.trim().is_empty()
+                || self.username.trim().is_empty()
+                || self.port.trim().parse::<u16>().is_err());
+        self.shared_credential_id = id;
+        self.auth_tab = SshAuthTab::Password;
+        self.password.zeroize();
+        self.passphrase.zeroize();
+        self.key_path.clear();
+        self.cert_path.clear();
+        self.managed_key_id.clear();
+        self.empty_password = false;
+        self.password_keychain_id = None;
+        self.save_password = false;
+        self.password_visible = false;
+        self.passphrase_visible = false;
+    }
+
     fn zeroize_secret_drafts(&mut self) {
         self.password.zeroize();
         self.passphrase.zeroize();
@@ -819,6 +875,8 @@ pub struct NewConnectionForm {
     pub saved_identity: Option<oxideterm_connections::SavedSshIdentity>,
     pub tunnel_target_host: String,
     pub tunnel_target_port: String,
+    pub shared_credential_id: Option<String>,
+    pub(crate) login_credential_awaits_endpoint: bool,
     pub totp_credential_id: Option<String>,
     // Reauthentication submits into the existing logical session, never a second sidebar row.
     pub standalone_connection_id: Option<String>,
@@ -1512,6 +1570,8 @@ impl Default for NewConnectionForm {
         Self {
             tunnel_target_host: String::new(),
             tunnel_target_port: String::new(),
+            shared_credential_id: None,
+            login_credential_awaits_endpoint: false,
             totp_credential_id: None,
             standalone_connection_id: None,
             transport: NewConnectionTransport::Ssh,
@@ -1663,6 +1723,74 @@ impl Default for NewConnectionForm {
 }
 
 impl NewConnectionForm {
+    pub fn select_login_credential(&mut self, id: Option<String>) {
+        if self.shared_credential_id == id {
+            return;
+        }
+        // A credential selected before an endpoint is filled remains selected during initial typing.
+        self.login_credential_awaits_endpoint = id.is_some()
+            && (self.host.trim().is_empty()
+                || self.username.trim().is_empty()
+                || self.port.trim().parse::<u16>().is_err());
+        self.shared_credential_id = id;
+        self.key_path.clear();
+        self.cert_path.clear();
+        self.managed_key_id.clear();
+        self.auth_tab = SshAuthTab::Password;
+        self.password.zeroize();
+        self.passphrase.zeroize();
+        self.empty_password = false;
+        self.saved_password_keychain_id = None;
+        self.save_password = false;
+        self.password_from_store = false;
+        self.password_loaded = true;
+        self.password_visible = false;
+        self.passphrase_visible = false;
+    }
+
+    pub(crate) fn confirm_login_credential_endpoints(&mut self) {
+        self.login_credential_awaits_endpoint = false;
+        for hop in &mut self.proxy_hops {
+            hop.login_credential_awaits_endpoint = false;
+        }
+    }
+
+    pub fn unbind_credential_before_endpoint_edit(&mut self, field: NewConnectionField) {
+        // A bound secret must not follow an edited endpoint without a new selection.
+        match field {
+            NewConnectionField::Host | NewConnectionField::Port | NewConnectionField::Username
+                if !self.login_credential_awaits_endpoint
+                    && self.shared_credential_id.is_some() =>
+            {
+                self.select_login_credential(None)
+            }
+            NewConnectionField::JumpHost
+            | NewConnectionField::JumpPort
+            | NewConnectionField::JumpUsername => {
+                if let Some(hop) = &mut self.jump_server_form
+                    && !hop.login_credential_awaits_endpoint
+                    && hop.shared_credential_id.is_some()
+                {
+                    hop.select_login_credential(None);
+                }
+            }
+            NewConnectionField::StandaloneSftpSecondaryHost
+            | NewConnectionField::StandaloneSftpSecondaryPort
+            | NewConnectionField::StandaloneSftpSecondaryUsername
+                if self
+                    .standalone_sftp_secondary
+                    .shared_credential_id
+                    .is_some()
+                    && !self
+                        .standalone_sftp_secondary
+                        .login_credential_awaits_endpoint =>
+            {
+                self.standalone_sftp_secondary.select_login_credential(None)
+            }
+            _ => {}
+        }
+    }
+
     pub fn feedback_is_success(&self) -> bool {
         self.error
             .as_ref()

@@ -10,34 +10,47 @@ fn apply_discovered_ssh_preferences(
     store: &ConnectionStore,
     passphrase: Option<zeroize::Zeroizing<String>>,
 ) -> Result<(), &'static str> {
-    form.auth_tab = match &prefs.auth {
-        DiscoverySshAuth::Password => SshAuthTab::Password,
-        DiscoverySshAuth::DefaultKey => SshAuthTab::DefaultKey,
-        DiscoverySshAuth::KeyFile(path) => {
-            form.key_path.clone_from(path);
-            SshAuthTab::SshKey
+    if let Some(id) = &prefs.shared_credential_id {
+        store
+            .ssh_login_credential(id)
+            .and_then(|c| c.validate().ok())
+            .ok_or("settings_view.ssh_login.unavailable")?;
+        form.select_login_credential(Some(id.clone()));
+        form.identity_agent = prefs.identity_agent.clone().unwrap_or_default();
+    } else {
+        form.select_login_credential(None);
+        form.auth_tab = match &prefs.auth {
+            DiscoverySshAuth::Password => SshAuthTab::Password,
+            DiscoverySshAuth::DefaultKey => SshAuthTab::DefaultKey,
+            DiscoverySshAuth::KeyFile(path) => {
+                form.key_path.clone_from(path);
+                SshAuthTab::SshKey
+            }
+            DiscoverySshAuth::Certificate {
+                key_path,
+                cert_path,
+            } => {
+                form.key_path.clone_from(key_path);
+                form.cert_path.clone_from(cert_path);
+                SshAuthTab::Certificate
+            }
+            DiscoverySshAuth::ManagedKey(id) => {
+                store
+                    .managed_ssh_key_metadata(id)
+                    .map_err(|_| "ssh.form.managed_key_required")?;
+                form.managed_key_id.clone_from(id);
+                SshAuthTab::ManagedKey
+            }
+            DiscoverySshAuth::Agent => {
+                form.identity_agent = prefs.identity_agent.clone().unwrap_or_default();
+                SshAuthTab::Agent
+            }
+            DiscoverySshAuth::TwoFactor => SshAuthTab::TwoFactor,
+        };
+        if let Some(mut passphrase) = passphrase {
+            form.passphrase = std::mem::take(&mut *passphrase);
         }
-        DiscoverySshAuth::Certificate {
-            key_path,
-            cert_path,
-        } => {
-            form.key_path.clone_from(key_path);
-            form.cert_path.clone_from(cert_path);
-            SshAuthTab::Certificate
-        }
-        DiscoverySshAuth::ManagedKey(id) => {
-            store
-                .managed_ssh_key_metadata(id)
-                .map_err(|_| "ssh.form.managed_key_required")?;
-            form.managed_key_id.clone_from(id);
-            SshAuthTab::ManagedKey
-        }
-        DiscoverySshAuth::Agent => {
-            form.identity_agent = prefs.identity_agent.clone().unwrap_or_default();
-            SshAuthTab::Agent
-        }
-        DiscoverySshAuth::TwoFactor => SshAuthTab::TwoFactor,
-    };
+    }
     if let Some(id) = &prefs.totp_credential_id
         && !store
             .totp_credentials()
@@ -45,9 +58,6 @@ fn apply_discovered_ssh_preferences(
             .any(|entry| entry.enabled && entry.id == *id)
     {
         return Err("settings_view.totp.unavailable");
-    }
-    if let Some(mut passphrase) = passphrase {
-        form.passphrase = std::mem::take(&mut *passphrase);
     }
     form.totp_credential_id
         .clone_from(&prefs.totp_credential_id);
@@ -377,7 +387,7 @@ impl WorkspaceApp {
                                         _ => {
                                             let _ = workspace.update_in(cx, |this, _, cx| {
                                                 if current() {
-                                                    this.report_discovery_open_error(i18n.t("settings_view.totp.unavailable"), cx);
+                                                    this.report_discovery_open_error(i18n.t("settings_view.discovery.passphrase_unavailable"), cx);
                                                 }
                                             });
                                             return;
@@ -493,10 +503,12 @@ mod tests {
     };
 
     #[test]
-    fn discovery_ssh_preset_reaches_native_auth_and_rejects_a_missing_totp() {
+    fn discovery_ssh_preset_resolves_shared_login_and_checks_totp() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("connections.json");
-        std::fs::write(&path, serde_json::json!({"totp_credentials":[{
+        std::fs::write(&path, serde_json::json!({"ssh_login_credentials":[{
+            "id":"source-login","name":"Source login","revision":"first","auth":{"type":"agent"}
+        }],"totp_credentials":[{
             "id":"gateway-mfa","name":"Gateway MFA","enabled":true,
             "parameters":{"algorithm":"Sha1","digits":6,"period":30},
             "prompt_pattern":"OTP","updated_at":"2026-01-01T00:00:00Z","secret_revision":"fixture"
@@ -581,6 +593,35 @@ mod tests {
             }
             assert_eq!(config.totp.unwrap().credential_id, "gateway-mfa");
         }
+        prefs.shared_credential_id = Some("source-login".into());
+        prefs.passphrase_revision = Some(uuid::Uuid::new_v4());
+        assert!(prefs.passphrase_account("inventory").is_none());
+        apply_discovered_ssh_preferences(
+            &prefs,
+            &mut form,
+            &store,
+            Some(zeroize::Zeroizing::new("old local passphrase".into())),
+        )
+        .unwrap();
+        assert!(form.passphrase.is_empty());
+        let (config, _) = build_ssh_config(
+            &mut form,
+            &store,
+            &Default::default(),
+            &Default::default(),
+            RuntimeSecretHandoff::Move,
+        )
+        .unwrap();
+        assert!(
+            matches!(config.auth, oxideterm_ssh::AuthMethod::Shared(binding) if binding.credential_id() == "source-login")
+        );
+        assert_eq!(config.totp.unwrap().credential_id, "gateway-mfa");
+        prefs.shared_credential_id = Some("absent".into());
+        assert_eq!(
+            apply_discovered_ssh_preferences(&prefs, &mut form, &store, None),
+            Err("settings_view.ssh_login.unavailable")
+        );
+        prefs.shared_credential_id = None;
         prefs.totp_credential_id = Some("removed-mfa".into());
         assert_eq!(
             apply_discovered_ssh_preferences(&prefs, &mut form, &store, None),

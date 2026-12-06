@@ -18,6 +18,12 @@ Create and edit saved connections from **Session Manager** or the **Sessions** s
 
 Use groups, colors, and tags for navigation. Do not put passwords, tokens, or environment secrets in names, groups, tags, notes, or post-connect labels.
 
+### Shared SSH login credentials
+
+In **Settings → Credentials → SSH login credentials**, add a credential or choose **Create from a saved connection** to move an existing host or jump host's authentication into a named credential. Select credentials separately for an SSH host and its jumps, for either remote endpoint of a standalone SFTP connection and its jumps, or for the SSH login that starts Mosh. Each endpoint keeps its own username. For Agent authentication, the credential selects the signing agent. Leave its endpoint empty for local auto-detection. Agent forwarding still uses the connection’s forwarding settings. If a credential specifies a signing agent and the connection uses automatic detection for forwarding, the OpenSSH export disables forwarding. Set a forwarding socket on the connection to include it in the export.
+
+Edit the shared credential to update the password or key for every connection and discovery source that uses it. Existing sessions remain open. The new value takes effect at the next SSH authentication, including reconnects. Remove all bindings before deleting a credential.
+
 ## Dynamic discovery
 
 Use a discovery plugin when a service already maintains your host list. Set up one source per account, site, or inventory you want to browse.
@@ -25,7 +31,7 @@ Use a discovery plugin when a service already maintains your host list. Set up o
 ### Add and refresh a source
 
 1. Install and enable the discovery provider in [Plugin Manager](plugins-and-secrets.md).
-2. Open **Settings → Dynamic discovery → Add source**, then choose the provider. Give the source a recognizable name, such as `Production`, and fill in the fields supplied by the plugin. For a provider that opens SSH connections, you can also configure the source's SSH authentication and select a **TOTP credential**. Leave **Confirm connection form before connecting** enabled to review the SSH form each time; turn it off to connect directly when the provider supplies a username.
+2. Open **Settings → Dynamic discovery → Add source**, then choose the provider. Give the source a recognizable name, such as `Production`, and fill in the fields supplied by the plugin. For a provider that opens SSH connections, you can select a shared **SSH login credential** for targets opened from this source and a separate **TOTP credential**. This selection stays on this device. The plugin does not receive the login secret. Leave **Confirm connection form before connecting** enabled to review the SSH form each time; turn it off to connect directly when the provider supplies a username.
 3. Click **Save**, turn on the source if it is disabled, then click **Refresh list**. The source shows the last refresh time and number of targets. Enable **Scheduled refresh** and set **Refresh interval (minutes)** if you want to keep the list up to date automatically.
 
 From the **Sessions** tree, right-click a source group and choose **Refresh** (or **Retry** if a refresh failed) or **Edit source**. Expanding the group also loads its list if needed.

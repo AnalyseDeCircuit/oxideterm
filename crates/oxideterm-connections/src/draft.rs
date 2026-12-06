@@ -32,6 +32,7 @@ pub enum ConnectionAuthDraftKind {
 #[derive(Clone)]
 pub struct ConnectionAuthDraft {
     pub kind: ConnectionAuthDraftKind,
+    pub shared_credential_id: Option<String>,
     pub password: SecretString,
     pub empty_password: bool,
     pub password_keychain_id: Option<String>,
@@ -76,6 +77,7 @@ impl Default for ConnectionAuthDraft {
     fn default() -> Self {
         Self {
             kind: ConnectionAuthDraftKind::Password,
+            shared_credential_id: None,
             password: SecretString::default(),
             empty_password: false,
             password_keychain_id: None,
@@ -327,6 +329,14 @@ pub fn saved_auth_from_draft(draft: ConnectionAuthDraft) -> SavedAuth {
     let kerberos_server_identity = (!draft.gssapi_server_identity.trim().is_empty())
         .then(|| draft.gssapi_server_identity.trim().to_string());
     let kerberos_delegate_credentials = draft.gssapi_delegate_credentials;
+    if let Some(credential_id) = draft.shared_credential_id {
+        return apply_kerberos_preference(
+            SavedAuth::Shared { credential_id },
+            kerberos_enabled,
+            kerberos_server_identity,
+            kerberos_delegate_credentials,
+        );
+    }
     let fallback = match draft.kind {
         ConnectionAuthDraftKind::Password => SavedAuth::Password {
             empty_password: draft.empty_password,
@@ -385,7 +395,7 @@ fn apply_kerberos_preference(
 }
 
 fn saved_auth_from_draft_for_save(mut draft: ConnectionAuthDraft) -> Result<SavedAuth> {
-    if draft.kind == ConnectionAuthDraftKind::DefaultKey {
+    if draft.shared_credential_id.is_none() && draft.kind == ConnectionAuthDraftKind::DefaultKey {
         draft.kind = ConnectionAuthDraftKind::SshKey;
         draft.key_path = first_available_default_key_path()?;
     }
@@ -397,7 +407,9 @@ fn saved_auth_from_draft_for_update(
     draft: ConnectionAuthDraft,
     existing_auth: Option<&SavedAuth>,
 ) -> Result<SavedAuth> {
-    if draft.kind == ConnectionAuthDraftKind::Password && draft.empty_password {
+    if draft.shared_credential_id.is_some()
+        || (draft.kind == ConnectionAuthDraftKind::Password && draft.empty_password)
+    {
         return Ok(saved_auth_from_draft(draft));
     }
     if draft.kind == ConnectionAuthDraftKind::Password {
@@ -466,7 +478,7 @@ fn saved_proxy_chain_from_drafts(hops: Vec<ProxyHopDraft>) -> Result<Vec<SavedPr
 }
 
 fn saved_proxy_hop_auth_from_draft(mut auth: ConnectionAuthDraft) -> Result<SavedAuth> {
-    if auth.kind == ConnectionAuthDraftKind::DefaultKey {
+    if auth.shared_credential_id.is_none() && auth.kind == ConnectionAuthDraftKind::DefaultKey {
         auth.kind = ConnectionAuthDraftKind::SshKey;
         auth.key_path = first_loadable_default_key_path(auth.passphrase.expose_secret())
             .map_err(|error| anyhow::anyhow!("No SSH key found for proxy hop: {error}"))?;

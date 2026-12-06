@@ -125,6 +125,7 @@ pub(crate) fn sample_connection(id: &str, name: &str) -> ConnectionInfo {
         host: "example.com".to_string(),
         port: 22,
         username: "root".to_string(),
+        shared_credential_id: None,
         auth_type: AuthType::Password,
         key_path: None,
         cert_path: None,
@@ -187,6 +188,7 @@ fn snapshot_changes_describe_incoming_records() {
             "config":{}, "credential_refs":{}, "created_at":"2026-10-19T00:00:00Z", "updated_at":"2026-10-19T00:00:00Z", "last_used_at":null
         })).unwrap()],
         plugin_tombstones: vec![oxideterm_connections::DeletedConnectionTombstone { id: "removed".into(), deleted_at: chrono::Utc::now() }],
+        ssh_login_credentials: Vec::new(),
         totp_credentials: Vec::new(),
         local_terminal_profiles: Vec::new(),
         local_terminal_tombstones: Vec::new(),

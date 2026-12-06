@@ -48,6 +48,7 @@ impl ConnectionStore {
     pub fn snapshot_archived_connections(
         &self,
         records: Vec<SavedConnection>,
+        ssh_login_credentials: Vec<SshLoginCredential>,
     ) -> Result<(
         SavedConnectionsSyncSnapshot,
         Vec<crate::oxide_file::EncryptedPortableSecret>,
@@ -55,7 +56,14 @@ impl ConnectionStore {
         let mut staged = self.clone();
         staged.data = ConnectionStoreData::default();
         staged.data.connections = records;
+        staged.data.ssh_login_credentials = ssh_login_credentials;
         let selection = CredentialSyncSelection {
+            ssh_login_ids: staged
+                .data
+                .ssh_login_credentials
+                .iter()
+                .map(|p| p.id.clone())
+                .collect(),
             connection_ids: staged
                 .data
                 .connections

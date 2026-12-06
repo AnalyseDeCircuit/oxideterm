@@ -195,8 +195,13 @@ fn insert_archive(
     mut payload: EncryptedPayload,
     scope: &crate::SyncScope,
 ) -> Result<()> {
-    let mut decoded =
-        decode_archive_sync_connections(connections, std::mem::take(&mut payload.connections))?;
+    let mut decoded = decode_archive_sync_connections(
+        connections,
+        std::mem::take(&mut payload.connections),
+        std::mem::take(&mut payload.ssh_login_credentials),
+        payload.mosh_profiles_json.as_deref(),
+        payload.standalone_sftp_profiles_json.as_deref(),
+    )?;
     decoded.snapshot.plugin_profiles = std::mem::take(&mut payload.plugin_profiles)
         .into_iter()
         .map(|profile| profile.portable())

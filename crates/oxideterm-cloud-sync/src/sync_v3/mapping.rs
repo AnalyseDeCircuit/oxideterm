@@ -98,6 +98,13 @@ impl ConfigurationView {
         for record in snapshot.local_terminal_tombstones {
             self.mark_deleted(ResourceKind::LocalTerminal, &record.id)?;
         }
+        for record in snapshot.ssh_login_credentials {
+            self.insert(
+                ResourceKind::SshLoginCredential,
+                &record.id,
+                &record.portable(),
+            )?;
+        }
         for record in snapshot.totp_credentials {
             self.insert(ResourceKind::Totp, &record.id, &record.portable())?;
         }
@@ -203,6 +210,13 @@ impl ConfigurationView {
         for record in saved.plugin_profiles {
             view.insert(
                 ResourceKind::PluginConnection,
+                &record.id,
+                &record.portable(),
+            )?;
+        }
+        for record in saved.ssh_login_credentials {
+            view.insert(
+                ResourceKind::SshLoginCredential,
                 &record.id,
                 &record.portable(),
             )?;
@@ -333,7 +347,9 @@ impl ConfigurationView {
                         scope.sync_connections && within(&filter.connection_ids)
                     }
                     ResourceKind::StandaloneSftp | ResourceKind::Ftp => scope.sync_connections,
-                    ResourceKind::Totp => scope.sync_connections && filter.connection_ids.is_none(),
+                    ResourceKind::SshLoginCredential | ResourceKind::Totp => {
+                        scope.sync_connections && filter.connection_ids.is_none()
+                    }
                     ResourceKind::Forward => scope.sync_forwards && within(&filter.forward_ids),
                     ResourceKind::QuickCommand => {
                         scope.sync_quick_commands && within(&filter.quick_command_ids)
@@ -414,7 +430,7 @@ impl ConfigurationView {
                     | ResourceKind::Mosh
                     | ResourceKind::StandaloneSftp
                     | ResourceKind::PrivilegeCredential => {
-                        collect_totp_references(&value.0, &mut dependencies);
+                        collect_auth_references(&value.0, &mut dependencies);
                     }
                     ResourceKind::QuickCommand => {
                         if let Some(id) = value.0.get("collectionId").and_then(Value::as_str) {
@@ -428,6 +444,23 @@ impl ConfigurationView {
                 }
             }
         }
+        let mut login_revisions = BTreeMap::new();
+        if scope.sync_sensitive_credentials {
+            for (field, value) in &self.values {
+                if field.resource.kind == ResourceKind::SshLoginCredential
+                    && field.group == "configuration"
+                    && (selected.contains(&field.resource)
+                        || dependencies.contains(&field.resource))
+                    && let Ok(value) = value.decode::<Value>()
+                {
+                    let record = PrivateJson(value);
+                    if let Some(revision) = record.0.get("revision").and_then(Value::as_str) {
+                        login_revisions.insert(field.resource.id.as_str(), revision.to_owned());
+                    }
+                    collect_auth_references(&record.0, &mut dependencies);
+                }
+            }
+        }
         if !scope.sync_sensitive_credentials {
             dependencies.retain(|resource| resource.kind != ResourceKind::ManagedKey);
         }
@@ -438,15 +471,29 @@ impl ConfigurationView {
                 .keys()
                 .filter(|field| field.resource.kind == ResourceKind::Credential)
             {
-                if let Ok(oxideterm_connections::CredentialTarget {
-                    owner: oxideterm_connections::CredentialOwner::Totp(id),
-                    ..
-                }) = serde_json::from_str(&field.resource.id)
-                    && selected.contains(&SyncResource {
+                let Ok(target) = serde_json::from_str::<oxideterm_connections::CredentialTarget>(
+                    &field.resource.id,
+                ) else {
+                    continue;
+                };
+                use oxideterm_connections::CredentialOwner;
+                let resource = match target.owner {
+                    CredentialOwner::Totp(id) => SyncResource {
                         kind: ResourceKind::Totp,
                         id,
-                    })
-                {
+                    },
+                    // Previous revisions may coexist in a merged replica while a password is rotated.
+                    CredentialOwner::SshLogin(id)
+                        if login_revisions.get(id.as_str()) == Some(&target.identity) =>
+                    {
+                        SyncResource {
+                            kind: ResourceKind::SshLoginCredential,
+                            id,
+                        }
+                    }
+                    _ => continue,
+                };
+                if selected.contains(&resource) {
                     selected.insert(field.resource.clone());
                 }
             }
@@ -504,6 +551,7 @@ impl ConfigurationView {
                 records,
                 local_terminal_profiles: self.records(ResourceKind::LocalTerminal, values)?,
                 local_terminal_tombstones: Vec::new(),
+                ssh_login_credentials: self.records(ResourceKind::SshLoginCredential, values)?,
                 totp_credentials: self.records(ResourceKind::Totp, values)?,
             },
             serial: self.records(ResourceKind::Serial, values)?,
@@ -759,7 +807,7 @@ fn credential_selected(id: &str, scope: &SyncScope, filter: &StructuredUploadIte
             scope.sync_connections && within(&id, &filter.connection_ids)
         }
         CredentialOwner::StandaloneSftp(_) | CredentialOwner::Ftp(_) => scope.sync_connections,
-        CredentialOwner::Totp(_) => false,
+        CredentialOwner::Totp(_) | CredentialOwner::SshLogin(_) => false,
         CredentialOwner::Mosh(id) => {
             scope.sync_mosh_profiles && within(&id, &filter.mosh_profile_ids)
         }
@@ -775,7 +823,7 @@ fn credential_selected(id: &str, scope: &SyncScope, filter: &StructuredUploadIte
     }
 }
 
-fn collect_totp_references(value: &Value, resources: &mut BTreeSet<SyncResource>) {
+fn collect_auth_references(value: &Value, resources: &mut BTreeSet<SyncResource>) {
     match value {
         Value::Object(fields) => {
             for (key, value) in fields {
@@ -786,6 +834,15 @@ fn collect_totp_references(value: &Value, resources: &mut BTreeSet<SyncResource>
                         kind: ResourceKind::ManagedKey,
                         id: id.into(),
                     });
+                } else if (matches!(key.as_str(), "shared_credential_id" | "sharedCredentialId")
+                    || (key == "credential_id"
+                        && fields.get("type").and_then(Value::as_str) == Some("shared")))
+                    && let Some(id) = value.as_str()
+                {
+                    resources.insert(SyncResource {
+                        kind: ResourceKind::SshLoginCredential,
+                        id: id.into(),
+                    });
                 } else if key == "totp_credential_id"
                     && let Some(id) = value.as_str()
                 {
@@ -794,13 +851,13 @@ fn collect_totp_references(value: &Value, resources: &mut BTreeSet<SyncResource>
                         id: id.into(),
                     });
                 } else {
-                    collect_totp_references(value, resources);
+                    collect_auth_references(value, resources);
                 }
             }
         }
         Value::Array(values) => {
             for value in values {
-                collect_totp_references(value, resources);
+                collect_auth_references(value, resources);
             }
         }
         _ => {}
@@ -938,7 +995,7 @@ mod tests {
     }
 
     #[test]
-    fn scoped_credentials_share_a_register_for_set_and_clear() {
+    fn shared_login_partial_v3_selection_keeps_only_bound_credentials_and_current_secrets() {
         let mut view = ConfigurationView {
             values: BTreeMap::new(),
             originals: BTreeMap::new(),
@@ -988,15 +1045,89 @@ mod tests {
             sync_sensitive_credentials: true,
             ..Default::default()
         };
+        let resource = |kind, id: &str| SyncResource {
+            kind,
+            id: id.into(),
+        };
+        let mut metadata = BTreeSet::new();
+        let mut sensitive = BTreeSet::from([resource(ResourceKind::Credential, &first)]);
+        for (id, primary, hop) in [
+            ("selected", "login-a", "login-b"),
+            ("excluded", "login-c", "login-d"),
+        ] {
+            let connection: oxideterm_connections::SavedConnection = serde_json::from_value(serde_json::json!({
+                "id": id, "name": id, "host": "target.example", "username": "user", "created_at": "2026-01-01T00:00:00Z",
+                "auth": {"type": "shared", "credential_id": primary},
+                "proxy_chain": [{"host": "gateway.example", "username":"jump", "auth":{"type":"shared", "credential_id":hop}}]
+            })).unwrap();
+            view.insert(
+                ResourceKind::Connection,
+                id,
+                &oxideterm_connections::ConnectionInfo::from(&connection),
+            )
+            .unwrap();
+            let is_selected = id == "selected";
+            if is_selected {
+                metadata.insert(resource(ResourceKind::Connection, id));
+            }
+            for (login, key) in [(primary, None), (hop, Some(format!("key-{hop}")))] {
+                let auth = match &key {
+                    Some(key_id) => oxideterm_connections::SavedAuth::ManagedKey {
+                        key_id: key_id.clone(),
+                        passphrase_keychain_id: None,
+                        plaintext_passphrase: None,
+                    },
+                    None => oxideterm_connections::SavedAuth::Password {
+                        empty_password: false,
+                        keychain_id: None,
+                        plaintext_password: None,
+                    },
+                };
+                if let Some(key) = key {
+                    view.insert_secret(ResourceKind::ManagedKey, &key, &"fixture-key")
+                        .unwrap();
+                    if is_selected {
+                        sensitive.insert(resource(ResourceKind::ManagedKey, &key));
+                    }
+                }
+                let record = oxideterm_connections::SshLoginCredential {
+                    id: login.into(),
+                    name: login.into(),
+                    revision: "current".into(),
+                    identity_agent: None,
+                    auth,
+                };
+                view.insert(ResourceKind::SshLoginCredential, login, &record)
+                    .unwrap();
+                if is_selected {
+                    metadata.insert(resource(ResourceKind::SshLoginCredential, login));
+                }
+                for revision in ["old", "current"] {
+                    let target = serde_json::to_string(&CredentialTarget {
+                        owner: CredentialOwner::SshLogin(login.into()),
+                        slot: CredentialSlot::Primary,
+                        identity: revision.into(),
+                    })
+                    .unwrap();
+                    view.include_credentials(vec![EncryptedPortableSecret {
+                        kind: PROFILE_CREDENTIAL_KIND.into(),
+                        id: target.clone(),
+                        secret: Zeroizing::new("fixture-secret".into()),
+                    }])
+                    .unwrap();
+                    if is_selected && revision == "current" {
+                        sensitive.insert(resource(ResourceKind::Credential, &target));
+                    }
+                }
+            }
+        }
         assert_eq!(
             view.selected(std::iter::empty(), &scope, &filter),
-            BTreeSet::from([SyncResource {
-                kind: ResourceKind::Credential,
-                id: first
-            }])
+            &metadata | &sensitive
         );
         assert_eq!(
-            view.selected(
+            view.select_merged(
+                view.values.clone(),
                 std::iter::empty(),
                 &SyncScope {
                     sync_sensitive_credentials: false,
@@ -1004,8 +1135,84 @@ mod tests {
                 },
                 &filter
             ),
-            BTreeSet::new()
+            metadata
         );
+    }
+
+    #[test]
+    fn shared_login_v3_follows_mosh_and_both_sftp_endpoints_without_selected_ssh_hosts() {
+        use oxideterm_connections::{
+            MoshProfile, SavedAuth, SavedProxyHop, StandaloneSftpEndpoint, StandaloneSftpProfile,
+            StandaloneSftpTransferMode,
+        };
+        let binding = |id: &str| SavedAuth::Shared {
+            credential_id: id.into(),
+        };
+        let hop = |id: &str| -> SavedProxyHop {
+            serde_json::from_value(
+                serde_json::json!({"host":"jump.test","username":"jump","auth":binding(id)}),
+            )
+            .unwrap()
+        };
+        let mut mosh = MoshProfile::new("roam", "roam.test", 22, "ops", binding("roaming"));
+        mosh.proxy_chain.push(hop("roaming-jump"));
+        let mut sftp =
+            StandaloneSftpProfile::new("files", "first.test", 22, "ops", binding("first"));
+        sftp.proxy_chain.push(hop("first-jump"));
+        let mut second =
+            StandaloneSftpEndpoint::new("second.test", 22, "backup", binding("second"));
+        second.proxy_chain.push(hop("second-jump"));
+        sftp.transfer_mode = StandaloneSftpTransferMode::RemoteRemote;
+        sftp.secondary_endpoint = Some(second);
+        let mut view = ConfigurationView::empty();
+        view.insert(ResourceKind::Mosh, &mosh.id, &mosh).unwrap();
+        view.insert(ResourceKind::StandaloneSftp, &sftp.id, &sftp)
+            .unwrap();
+        for name in [
+            "roaming",
+            "roaming-jump",
+            "first",
+            "first-jump",
+            "second",
+            "second-jump",
+            "unrelated",
+        ] {
+            view.insert(
+                ResourceKind::SshLoginCredential,
+                name,
+                &oxideterm_connections::SshLoginCredential {
+                    id: name.into(),
+                    name: name.into(),
+                    revision: "active".into(),
+                    identity_agent: None,
+                    auth: SavedAuth::Agent,
+                },
+            )
+            .unwrap();
+        }
+        let filter = StructuredUploadItemFilter {
+            connection_ids: Some(BTreeSet::new()),
+            mosh_profile_ids: Some(BTreeSet::from([mosh.id])),
+            ..Default::default()
+        };
+        for (include_mosh, expected) in [
+            (true, vec!["roaming", "roaming-jump"]),
+            (false, vec!["first", "first-jump", "second", "second-jump"]),
+        ] {
+            let scope = SyncScope {
+                sync_connections: !include_mosh,
+                sync_mosh_profiles: include_mosh,
+                sync_sensitive_credentials: false,
+                ..Default::default()
+            };
+            let selected: Vec<_> = view
+                .selected(std::iter::empty(), &scope, &filter)
+                .into_iter()
+                .filter(|r| r.kind == ResourceKind::SshLoginCredential)
+                .map(|r| r.id)
+                .collect();
+            assert_eq!(selected, expected);
+        }
     }
 
     #[test]

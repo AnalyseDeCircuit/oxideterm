@@ -301,6 +301,16 @@ impl WorkspaceApp {
             self.report_discovery_failure(DiscoveryFailure::InvalidResponse, cx);
             return false;
         }
+        if let Some(id) = &source.ssh_preferences.shared_credential_id
+            && !ConnectionStore::load_read_only(self.connection_store.path()).is_ok_and(|store| {
+                store
+                    .ssh_login_credential(id)
+                    .is_some_and(|credential| credential.validate().is_ok())
+            })
+        {
+            self.report_discovery_status(self.i18n.t("settings_view.ssh_login.unavailable"), cx);
+            return false;
+        }
         let previous_source = self.discovery.source(&source.id);
         if previous_source
             .as_ref()

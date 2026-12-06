@@ -983,6 +983,7 @@ fn auth_status(slot_kind: &str, index: Option<u32>, auth: &SavedAuth) -> Value {
             ..
         } => ("passphrase", passphrase_keychain_id.is_some(), true),
         SavedAuth::KeyboardInteractive => ("interactive", false, false),
+        SavedAuth::Shared { .. } => ("shared", false, false),
         SavedAuth::Agent => ("agent", false, false),
         SavedAuth::KerberosPreferred { .. } => unreachable!("fallback auth is conventional"),
     };
@@ -1151,6 +1152,7 @@ pub(super) fn auth_projection(auth: &SavedAuth) -> Value {
             "kind": "keyboard_interactive",
             "credential_configured": false,
         }),
+        SavedAuth::Shared { .. } => json!({"kind": "shared", "credential_configured": true}),
         SavedAuth::Agent => json!({
             "kind": "agent",
             "credential_configured": false,

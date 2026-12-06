@@ -1,6 +1,7 @@
 {
   "settings_view": {
     "discovery": {
+      "passphrase_unavailable": "Die gespeicherte Passphrase für den privaten SSH-Schlüssel konnte nicht gelesen werden.",
       "install_provider_hint": "Installiere oder aktiviere ein Erkennungs-Plugin, um eine Quelle hinzuzufügen.",
       "toggle_failed": "Der Aktivierungsstatus der Quelle konnte nicht geändert werden.",
       "edit_source": "Quelle bearbeiten",
@@ -47,7 +48,21 @@
     },
     "credentials": {
       "title": "Zugangsdaten",
-      "description": "Passwörter zur Rechteerhöhung und SSH-Bestätigungscodes verwalten."
+      "description": "SSH-Anmeldedaten, Passwörter zur Rechteerhöhung und SSH-Bestätigungscodes verwalten."
+    },
+    "ssh_login": {
+      "in_use": "Diese SSH-Anmeldedaten werden noch verwendet. Entfernen Sie vor dem Löschen alle Zuordnungen zu Verbindungen und Erkennungsquellen.",
+      "title": "SSH-Anmeldedaten",
+      "description": "SSH-Anmeldeverfahren für Hosts, Sprunghosts, eigenständige SFTP-Verbindungen, Mosh und Erkennungsquellen verwalten.",
+      "connection_label": "SSH-Anmeldedaten",
+      "shared": "Gemeinsame Anmeldedaten",
+      "independent": "Für diese Verbindung konfigurieren",
+      "unavailable": "SSH-Anmeldedaten nicht verfügbar",
+      "promote": "Aus gespeicherter Verbindung erstellen",
+      "forget": "Gespeichertes Geheimnis entfernen",
+      "stale": "Die Anmeldedaten wurden geändert. Öffnen Sie sie vor dem Speichern erneut.",
+      "save_failed": "Die SSH-Anmeldedaten konnten nicht gespeichert werden. Prüfen Sie die Felder und den geschützten Speicher und versuchen Sie es erneut.",
+      "delete_failed": "Die SSH-Anmeldedaten konnten nicht gelöscht werden."
     },
     "totp": {
       "connections": "Verbindungen",
@@ -70,7 +85,7 @@
       "invalid_secret": "Geben Sie einen gültigen Base32-Schlüssel oder eine TOTP-URI ein.",
       "invalid_parameters": "Geben Sie einen Namen, 6 oder 8 Ziffern und ein Intervall von 1 bis 300 Sekunden an.",
       "invalid_pattern": "Geben Sie einen gültigen regulären Ausdruck ein, der keinen leeren Text erfasst.",
-      "in_use": "Diese Zugangsdaten werden noch von einer Verbindung verwendet. Entfernen Sie zuerst die Zuordnung.",
+      "in_use": "Diese Zugangsdaten werden noch verwendet. Heben Sie vor dem Löschen alle Zuordnungen auf.",
       "unavailable": "Die Zugangsdaten oder der geschützte Schlüssel sind nicht verfügbar.",
       "save_failed": "Die Zugangsdaten konnten nicht gespeichert werden. Prüfen Sie den geschützten Speicher und versuchen Sie es erneut.",
       "none": "Keine",

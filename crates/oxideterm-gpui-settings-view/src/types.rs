@@ -111,6 +111,8 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::LocalPrivilegeTotpCredential => {
                 SelectAnchorId::SettingsLocalPrivilegeTotpCredential
             }
+            Self::LoginKeySource => SelectAnchorId::SettingsLoginKeySource,
+            Self::LoginManagedKey => SelectAnchorId::SettingsLoginManagedKey,
             Self::ConnectionIdleTimeout => SelectAnchorId::SettingsConnectionIdleTimeout,
             Self::ClosedSessionRetention => SelectAnchorId::SettingsClosedSessionRetention,
             Self::ReconnectMaxAttempts => SelectAnchorId::SettingsReconnectMaxAttempts,

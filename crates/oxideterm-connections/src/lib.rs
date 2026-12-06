@@ -11,7 +11,7 @@ mod ssh_config_sync;
 mod ssh_keys;
 mod ssh_paths;
 mod store;
-pub use store::SavedSshIdentity;
+pub use store::{LoginProfileKind, SavedSshIdentity, SshLoginCredential, SshLoginEndpoint};
 pub mod totp;
 pub use batch::{
     BatchAddResult, BatchDataParse, BatchDataRow, BatchDuplicateNamePolicy,

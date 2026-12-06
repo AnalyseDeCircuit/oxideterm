@@ -444,7 +444,8 @@ impl CloudSyncPageRenderer {
         for (index, (owner, (stored, cleared))) in owners.into_iter().enumerate() {
             use oxideterm_connections::CredentialOwner;
             let fallback = match &owner {
-                CredentialOwner::Totp(id)
+                CredentialOwner::SshLogin(id)
+                | CredentialOwner::Totp(id)
                 | CredentialOwner::PluginConnection(id)
                 | CredentialOwner::Connection(id)
                 | CredentialOwner::StandaloneSftp(id)
@@ -460,6 +461,11 @@ impl CloudSyncPageRenderer {
                         .connections_snapshot
                         .as_ref()
                         .and_then(|s| s.plugin_profiles.iter().find(|p| &p.id == id))
+                        .map(|p| p.name.clone()),
+                    CredentialOwner::SshLogin(id) => preview
+                        .connections_snapshot
+                        .as_ref()
+                        .and_then(|s| s.ssh_login_credentials.iter().find(|p| &p.id == id))
                         .map(|p| p.name.clone()),
                     CredentialOwner::Totp(id) => preview
                         .connections_snapshot

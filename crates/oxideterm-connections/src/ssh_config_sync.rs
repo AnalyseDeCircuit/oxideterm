@@ -111,6 +111,38 @@ fn sync_resolved_ssh_config_hosts(
         }
 
         let mut resolved = saved_connection_from_ssh_host(host)?;
+        let has_login = existing.auth.shared_credential_id().is_some()
+            || existing
+                .proxy_chain
+                .iter()
+                .any(|hop| hop.auth.shared_credential_id().is_some());
+        if has_login {
+            // A changed external alias must not carry a local login to another destination or route.
+            if existing.host != resolved.host
+                || existing.port != resolved.port
+                || existing.username != resolved.username
+                || existing.proxy_chain.len() != resolved.proxy_chain.len()
+                || !existing
+                    .proxy_chain
+                    .iter()
+                    .zip(&resolved.proxy_chain)
+                    .all(|(a, b)| a.host == b.host && a.port == b.port && a.username == b.username)
+                || existing.proxy_command.is_some()
+                || existing.tags.iter().any(|t| t == SSH_PROXY_COMMAND_TAG)
+                    != resolved.tags.iter().any(|t| t == SSH_PROXY_COMMAND_TAG)
+            {
+                outcome.skipped.push(alias);
+                continue;
+            }
+            if existing.auth.shared_credential_id().is_some() {
+                resolved.auth = existing.auth.clone();
+            }
+            for (auth, old) in resolved.proxy_chain.iter_mut().zip(&existing.proxy_chain) {
+                if old.auth.shared_credential_id().is_some() {
+                    auth.auth = old.auth.clone();
+                }
+            }
+        }
         if ssh_config_fields_match(&existing, &resolved) {
             outcome.skipped.push(alias);
             continue;
@@ -220,6 +252,14 @@ fn auth_source_matches(existing: &SavedAuth, resolved: &SavedAuth) -> bool {
     let existing = existing.conventional_fallback();
     let resolved = resolved.conventional_fallback();
     match (existing, resolved) {
+        (
+            SavedAuth::Shared {
+                credential_id: left,
+            },
+            SavedAuth::Shared {
+                credential_id: right,
+            },
+        ) => left == right,
         (SavedAuth::Agent, SavedAuth::Agent)
         | (SavedAuth::KeyboardInteractive, SavedAuth::KeyboardInteractive) => true,
         (
@@ -294,38 +334,59 @@ mod tests {
     }
 
     #[test]
-    fn sync_updates_agent_options_owned_by_open_ssh_config() {
-        let directory = temp_path("agent-options");
-        std::fs::create_dir_all(&directory).unwrap();
-        let config_path = directory.join("config");
-        let store_path = directory.join("connections.json");
-        std::fs::write(
-            &config_path,
-            "Host production\n  HostName prod.example.com\n  ForwardAgent no\n  IdentityAgent ~/.ssh/agent-a.sock\n",
-        )
-        .unwrap();
-
+    fn shared_login_sync_updates_agent_options_only_while_target_and_hops_match() {
+        let directory = tempfile::tempdir().unwrap();
+        let config_path = directory.path().join("config");
+        let store_path = directory.path().join("connections.json");
+        let write = |host: &str, second_hop: &str, forwarding: &str, socket: &str| {
+            std::fs::write(&config_path, format!(
+                "Host production\n  HostName {host}\n  User deploy\n  ProxyJump a@first.example,b@{second_hop}\n  ForwardAgent {forwarding}\n  IdentityAgent ~/.ssh/{socket}\n"
+            )).unwrap();
+        };
+        write("prod.example.com", "second.example", "no", "agent-a.sock");
         sync_ssh_config_path_into_store(&store_path, &config_path).unwrap();
-        std::fs::write(
-            &config_path,
-            "Host production\n  HostName prod.example.com\n  ForwardAgent yes\n  IdentityAgent ~/.ssh/agent-b.sock\n",
-        )
-        .unwrap();
+        let mut store = ConnectionStore::load(&store_path).unwrap();
+        let login = store
+            .save_ssh_login_credential(None, "Deployment", SavedAuth::Agent, None)
+            .unwrap();
+        let mut connection = store.connections()[0].clone();
+        connection.auth = SavedAuth::Shared {
+            credential_id: login.id.clone(),
+        };
+        connection.proxy_chain[1].auth = connection.auth.clone();
+        store.upsert_imported_connection(connection).unwrap();
 
+        write("prod.example.com", "second.example", "yes", "agent-b.sock");
         let outcome = sync_ssh_config_path_into_store(&store_path, &config_path).unwrap();
-        let store = ConnectionStore::load(&store_path).unwrap();
-        let connection = &store.connections()[0];
-
-        assert_eq!(outcome.updated, vec!["production"]);
-        assert!(connection.options.agent_forwarding);
-        assert!(
-            connection
-                .options
-                .identity_agent
-                .as_deref()
-                .is_some_and(|path| path.ends_with("/.ssh/agent-b.sock"))
-        );
-        let _ = std::fs::remove_dir_all(directory);
+        assert_eq!(outcome.updated, ["production"]);
+        for (host, second_hop) in [
+            ("replacement.example", "second.example"),
+            ("prod.example.com", "replacement.example"),
+        ] {
+            write(host, second_hop, "no", "agent-c.sock");
+            let outcome = sync_ssh_config_path_into_store(&store_path, &config_path).unwrap();
+            assert_eq!(outcome.skipped, ["production"]);
+            let store = ConnectionStore::load(&store_path).unwrap();
+            let connection = &store.connections()[0];
+            assert_eq!(connection.host, "prod.example.com");
+            assert_eq!(connection.proxy_chain[1].host, "second.example");
+            assert_eq!(
+                connection.auth.shared_credential_id(),
+                Some(login.id.as_str())
+            );
+            assert_eq!(
+                connection.proxy_chain[1].auth.shared_credential_id(),
+                Some(login.id.as_str())
+            );
+            assert!(connection.options.agent_forwarding);
+            assert!(
+                connection
+                    .options
+                    .identity_agent
+                    .as_deref()
+                    .is_some_and(|path| path.ends_with("/.ssh/agent-b.sock"))
+            );
+        }
     }
 
     #[test]
