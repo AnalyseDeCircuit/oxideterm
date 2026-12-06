@@ -9,7 +9,7 @@ use crate::{
 };
 
 // Older clients must not reinstall command hooks that run in unmarked sessions.
-pub const REMOTE_SHELL_INTEGRATION_VERSION: u32 = 7;
+pub const REMOTE_SHELL_INTEGRATION_VERSION: u32 = 8;
 pub const REMOTE_SHELL_INTEGRATION_RELATIVE_DIR: &str = ".oxideterm/shell-integration";
 
 const MANAGED_BLOCK_START: &str = ">>> OxideTerm remote shell integration >>>";
@@ -366,14 +366,25 @@ async fn read_startup_files(
     if layout.shell == RemoteShellKind::Bash {
         // sshd starts a login shell. Bash reads the first existing login file,
         // not .bashrc, unless the user's profile happens to source it.
+        // Also include any subsequent login file (notably ~/.profile) that
+        // already carries a managed block so upgrades always replace legacy
+        // unguarded references read by POSIX /bin/sh desktop sessions.
+        let mut selected_primary = false;
         for name in [".bash_profile", ".bash_login", ".profile"] {
             let path = join_remote(&layout.home, name);
             let content = read_optional_text(sftp, &path).await?.map(Zeroizing::new);
-            if content.is_some() || (!removing && name == ".profile") {
-                files.push(RemoteShellStartupFile { path, content });
-                if !removing {
-                    break;
+            let has_managed_block = content
+                .as_deref()
+                .is_some_and(|text| !complete_managed_blocks(text).is_empty());
+            if removing {
+                if content.is_some() {
+                    files.push(RemoteShellStartupFile { path, content });
                 }
+            } else if !selected_primary && (content.is_some() || name == ".profile") {
+                selected_primary = true;
+                files.push(RemoteShellStartupFile { path, content });
+            } else if has_managed_block {
+                files.push(RemoteShellStartupFile { path, content });
             }
         }
     }
@@ -423,10 +434,11 @@ fn startup_file_path(shell: RemoteShellKind, remote_env: &RemoteEnvInfo, home: &
     }
 }
 
-fn integration_files() -> [(&'static str, Cow<'static, str>); 8] {
+fn integration_files() -> [(&'static str, Cow<'static, str>); 9] {
     [
         ("README.txt", REMOTE_INTEGRATION_README),
         ("bash.sh", BASH_INTEGRATION),
+        ("bash-hooks.bash", BASH_HOOKS_INTEGRATION),
         ("zsh.zsh", ZSH_INTEGRATION),
         ("fish.fish", FISH_INTEGRATION),
         ("nushell.nu", NUSHELL_INTEGRATION),
@@ -440,7 +452,9 @@ fn integration_files() -> [(&'static str, Cow<'static, str>); 8] {
 fn startup_reference(shell: RemoteShellKind) -> String {
     let reference = match shell {
         RemoteShellKind::Bash => {
-            r#"[ -r "$HOME/.oxideterm/shell-integration/bash.sh" ] && . "$HOME/.oxideterm/shell-integration/bash.sh""#
+            // ~/.profile is also sourced by POSIX /bin/sh login wrappers such as
+            // Debian's /etc/gdm3/Xsession (dash). Gate Bash integration on BASH_VERSION.
+            r#"[ -n "${BASH_VERSION:-}" ] && [ -r "$HOME/.oxideterm/shell-integration/bash.sh" ] && . "$HOME/.oxideterm/shell-integration/bash.sh""#
         }
         RemoteShellKind::Zsh => {
             r#"[ -r "$HOME/.oxideterm/shell-integration/zsh.zsh" ] && source "$HOME/.oxideterm/shell-integration/zsh.zsh""#
@@ -591,7 +605,7 @@ fn remote_parent(path: &str) -> Option<String> {
 const REMOTE_INTEGRATION_README: &str = r#"OxideTerm Remote Shell Integration
 =====================================
 
-Version: 7
+Version: 8
 Directory protocol: OSC 7
 Command boundary protocol: OSC 133
 Private editor protocol: OSC 7719 v3
@@ -613,8 +627,17 @@ terminal client. Load the matching adapter explicitly from your editor
 configuration to enable full-screen editor integration.
 "#;
 
-const BASH_INTEGRATION: &str = concat!(
-    r#"# OxideTerm remote shell integration v7.
+// Keep bash.sh strictly POSIX /bin/sh parse-safe so legacy unguarded
+// `. "$HOME/.oxideterm/shell-integration/bash.sh"` lines in ~/.profile never
+// abort dash/sh desktop session startup (e.g. Debian /etc/gdm3/Xsession) with
+// a parse-time syntax error on Bash array expressions.
+const BASH_INTEGRATION: &str = r#"# OxideTerm remote shell integration v8.
+[ -n "${BASH_VERSION:-}" ] || return 0 2>/dev/null || exit 0
+[ -r "$HOME/.oxideterm/shell-integration/bash-hooks.bash" ] && . "$HOME/.oxideterm/shell-integration/bash-hooks.bash"
+"#;
+
+const BASH_HOOKS_INTEGRATION: &str = concat!(
+    r#"# OxideTerm remote shell integration v8.
 # Keep cwd tracking available even if the server rejects the session marker.
 if [ -n "${LC_OXIDETERM_SESSION:-}" ] || [ "${OXIDETERM_PRIVATE_OSC:-}" = 1 ]; then
   export OXIDETERM_PRIVATE_OSC=1
@@ -670,7 +693,7 @@ fi
 );
 
 const ZSH_INTEGRATION: &str = concat!(
-    "# OxideTerm remote shell integration v7.\n",
+    "# OxideTerm remote shell integration v8.\n",
     "# Keep cwd tracking available even if the server rejects the session marker.\n",
     "if [ -n \"${LC_OXIDETERM_SESSION:-}\" ] || [ \"${OXIDETERM_PRIVATE_OSC:-}\" = 1 ]; then\n  export OXIDETERM_PRIVATE_OSC=1\n  export OXIDETERM_VIM_INTEGRATION=\"$HOME/.oxideterm/shell-integration/oxideterm-free-type.vim\"\n  export OXIDETERM_EMACS_INTEGRATION=\"$HOME/.oxideterm/shell-integration/oxideterm-free-type.el\"\nfi\n",
     "unset LC_OXIDETERM_SESSION\n",
@@ -683,7 +706,7 @@ const ZSH_INTEGRATION: &str = concat!(
 );
 
 const FISH_INTEGRATION: &str = concat!(
-    r#"# OxideTerm remote shell integration v7.
+    r#"# OxideTerm remote shell integration v8.
 # Keep cwd tracking available even if the server rejects the session marker.
 set -l __oxideterm_private_session 0
 if set -q LC_OXIDETERM_SESSION; and test -n "$LC_OXIDETERM_SESSION"
@@ -717,7 +740,7 @@ set -q OXIDETERM_PRIVATE_OSC; and test "$OXIDETERM_PRIVATE_OSC" = 1; or return 0
     include_str!("shell_integration/fish.fish")
 );
 
-const NUSHELL_INTEGRATION: &str = r#"# OxideTerm remote shell integration v7.
+const NUSHELL_INTEGRATION: &str = r#"# OxideTerm remote shell integration v8.
 # Configure native command markers without changing the user's unmarked shell.
 let __oxideterm_private_session = (($env.LC_OXIDETERM_SESSION? | default '') != '') or (($env.OXIDETERM_PRIVATE_OSC? | default '') == '1')
 if $__oxideterm_private_session {
@@ -752,7 +775,7 @@ if ($__oxideterm_integration_type | str starts-with 'record') {
 "#;
 
 const POWERSHELL_INTEGRATION: &str = concat!(
-    r#"# OxideTerm remote shell integration v7.
+    r#"# OxideTerm remote shell integration v8.
 # Keep cwd tracking available even if the server rejects the session marker.
 if ($env:LC_OXIDETERM_SESSION -or $env:OXIDETERM_PRIVATE_OSC -eq '1') {
     $env:OXIDETERM_PRIVATE_OSC = '1'
@@ -908,7 +931,10 @@ mod tests {
             ),
         ] {
             let block = startup_reference(shell);
-            assert_eq!(integration_versions(&block).collect::<Vec<_>>(), vec![7]);
+            assert_eq!(
+                integration_versions(&block).collect::<Vec<_>>(),
+                vec![REMOTE_SHELL_INTEGRATION_VERSION]
+            );
             let expected = format!("{prefix}{block}\n{suffix}");
             let installed = install_managed_block(&original, &block);
             assert_eq!(installed, expected, "{original:?}");
@@ -924,6 +950,7 @@ mod tests {
             [
                 "README.txt",
                 "bash.sh",
+                "bash-hooks.bash",
                 "zsh.zsh",
                 "fish.fish",
                 "nushell.nu",
@@ -963,8 +990,8 @@ mod tests {
             concat!(
                 "export EDITOR=vim\r\n",
                 "# >>> OxideTerm remote shell integration >>>\n",
-                "# oxideterm-shell-integration-version: 7\n",
-                "[ -r \"$HOME/.oxideterm/shell-integration/bash.sh\" ] && . \"$HOME/.oxideterm/shell-integration/bash.sh\"\n",
+                "# oxideterm-shell-integration-version: 8\n",
+                "[ -n \"${BASH_VERSION:-}\" ] && [ -r \"$HOME/.oxideterm/shell-integration/bash.sh\" ] && . \"$HOME/.oxideterm/shell-integration/bash.sh\"\n",
                 "# <<< OxideTerm remote shell integration <<<\n",
                 "printf 'user\\r\\n'\r\n",
             )
@@ -978,7 +1005,7 @@ mod tests {
                 .all(|version| version < REMOTE_SHELL_INTEGRATION_VERSION)
         );
         assert!(has_newer_integration_version(
-            "# OxideTerm remote shell integration v8.\r\n"
+            "# OxideTerm remote shell integration v9.\r\n"
         ));
     }
 
@@ -1088,11 +1115,9 @@ prompt
         let home = tempfile::tempdir().unwrap();
         let directory = home.path().join(REMOTE_SHELL_INTEGRATION_RELATIVE_DIR);
         std::fs::create_dir_all(&directory).unwrap();
-        let (_, script) = integration_files()
-            .into_iter()
-            .find(|(name, _)| *name == "bash.sh")
-            .unwrap();
-        std::fs::write(directory.join("bash.sh"), script.as_bytes()).unwrap();
+        for (name, script) in integration_files() {
+            std::fs::write(directory.join(name), script.as_bytes()).unwrap();
+        }
         let block = startup_reference(RemoteShellKind::Bash);
         std::fs::write(home.path().join(".profile"), &block).unwrap();
         let bashrc = home.path().join(".bashrc");
@@ -1152,9 +1177,61 @@ prompt
 
     #[cfg(unix)]
     #[test]
+    fn bash_profile_and_entrypoint_are_safe_under_posix_sh() {
+        let home = tempfile::tempdir().unwrap();
+        let directory = home.path().join(REMOTE_SHELL_INTEGRATION_RELATIVE_DIR);
+        std::fs::create_dir_all(&directory).unwrap();
+        for (name, script) in integration_files() {
+            std::fs::write(directory.join(name), script.as_bytes()).unwrap();
+        }
+        let profile = home.path().join(".profile");
+        std::fs::write(&profile, startup_reference(RemoteShellKind::Bash)).unwrap();
+        let bash_entry = directory.join("bash.sh");
+
+        for path in [&profile, &bash_entry] {
+            let syntax = std::process::Command::new("/bin/sh")
+                .arg("-n")
+                .arg(path)
+                .output()
+                .expect("/bin/sh should be available for POSIX syntax verification");
+            assert!(
+                syntax.status.success(),
+                "/bin/sh -n failed for {}: {}",
+                path.display(),
+                String::from_utf8_lossy(&syntax.stderr)
+            );
+        }
+
+        // Verify both the guarded ~/.profile reference and a legacy unguarded
+        // direct source of bash.sh exit cleanly under POSIX /bin/sh (e.g. GDM Xsession).
+        for command in [
+            ". \"$HOME/.profile\"",
+            ". \"$HOME/.oxideterm/shell-integration/bash.sh\"",
+        ] {
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", command])
+                .env("HOME", home.path())
+                .env_remove("BASH_VERSION")
+                .output()
+                .expect("/bin/sh should be available for POSIX sourcing verification");
+            assert!(
+                output.status.success(),
+                "/bin/sh failed for `{command}`: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                output.stderr.is_empty(),
+                "unexpected stderr for `{command}`: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn bash_source_exposes_private_adapters_only_for_marked_sessions() {
         let unmarked_script = format!(
-            "unset LC_OXIDETERM_SESSION OXIDETERM_PRIVATE_OSC OXIDETERM_VIM_INTEGRATION OXIDETERM_EMACS_INTEGRATION\n. /dev/stdin <<'OXIDETERM_INTEGRATION'\n{BASH_INTEGRATION}\nOXIDETERM_INTEGRATION\nprintf '%s|%s|%s' \"${{OXIDETERM_PRIVATE_OSC-}}\" \"${{OXIDETERM_VIM_INTEGRATION-}}\" \"${{LC_OXIDETERM_SESSION-}}\""
+            "unset LC_OXIDETERM_SESSION OXIDETERM_PRIVATE_OSC OXIDETERM_VIM_INTEGRATION OXIDETERM_EMACS_INTEGRATION\n. /dev/stdin <<'OXIDETERM_INTEGRATION'\n{BASH_HOOKS_INTEGRATION}\nOXIDETERM_INTEGRATION\nprintf '%s|%s|%s' \"${{OXIDETERM_PRIVATE_OSC-}}\" \"${{OXIDETERM_VIM_INTEGRATION-}}\" \"${{LC_OXIDETERM_SESSION-}}\""
         );
         let unmarked = std::process::Command::new("bash")
             .args(["--noprofile", "--norc", "-c", &unmarked_script])
@@ -1164,7 +1241,7 @@ prompt
         assert_eq!(String::from_utf8_lossy(&unmarked.stdout), "||");
 
         let marked_script = format!(
-            "HOME=/home/alice\nLC_OXIDETERM_SESSION=1\n. /dev/stdin <<'OXIDETERM_INTEGRATION'\n{BASH_INTEGRATION}\nOXIDETERM_INTEGRATION\nprintf '%s|%s|%s' \"${{OXIDETERM_PRIVATE_OSC-}}\" \"${{OXIDETERM_VIM_INTEGRATION-}}\" \"${{LC_OXIDETERM_SESSION-}}\""
+            "HOME=/home/alice\nLC_OXIDETERM_SESSION=1\n. /dev/stdin <<'OXIDETERM_INTEGRATION'\n{BASH_HOOKS_INTEGRATION}\nOXIDETERM_INTEGRATION\nprintf '%s|%s|%s' \"${{OXIDETERM_PRIVATE_OSC-}}\" \"${{OXIDETERM_VIM_INTEGRATION-}}\" \"${{LC_OXIDETERM_SESSION-}}\""
         );
         let marked = std::process::Command::new("bash")
             .args(["--noprofile", "--norc", "-c", &marked_script])
@@ -1181,7 +1258,7 @@ prompt
     #[test]
     fn bash_source_emits_standard_osc7_with_encoded_path() {
         let script = format!(
-            "HOSTNAME='build host'\n. /dev/stdin <<'OXIDETERM_INTEGRATION'\n{BASH_INTEGRATION}\nOXIDETERM_INTEGRATION\ncd /tmp\n__oxideterm_emit_remote_metadata"
+            "HOSTNAME='build host'\n. /dev/stdin <<'OXIDETERM_INTEGRATION'\n{BASH_HOOKS_INTEGRATION}\nOXIDETERM_INTEGRATION\ncd /tmp\n__oxideterm_emit_remote_metadata"
         );
         let output = std::process::Command::new("bash")
             .args(["--noprofile", "--norc", "-c", &script])
@@ -1199,7 +1276,7 @@ prompt
     #[test]
     fn bash_source_keeps_existing_prompt_commands_when_executed() {
         let scalar_script = format!(
-            "PROMPT_COMMAND='existing-command'\n. /dev/stdin <<'OXIDETERM_INTEGRATION'\n{BASH_INTEGRATION}\nOXIDETERM_INTEGRATION\nprintf '%s' \"$PROMPT_COMMAND\""
+            "PROMPT_COMMAND='existing-command'\n. /dev/stdin <<'OXIDETERM_INTEGRATION'\n{BASH_HOOKS_INTEGRATION}\nOXIDETERM_INTEGRATION\nprintf '%s' \"$PROMPT_COMMAND\""
         );
         let scalar = std::process::Command::new("bash")
             .args(["--noprofile", "--norc", "-c", &scalar_script])
@@ -1212,7 +1289,7 @@ prompt
         );
 
         let array_script = format!(
-            "PROMPT_COMMAND=(first-command second-command)\n. /dev/stdin <<'OXIDETERM_INTEGRATION'\n{BASH_INTEGRATION}\nOXIDETERM_INTEGRATION\nprintf '%s\\n' \"${{PROMPT_COMMAND[@]}}\""
+            "PROMPT_COMMAND=(first-command second-command)\n. /dev/stdin <<'OXIDETERM_INTEGRATION'\n{BASH_HOOKS_INTEGRATION}\nOXIDETERM_INTEGRATION\nprintf '%s\\n' \"${{PROMPT_COMMAND[@]}}\""
         );
         let array = std::process::Command::new("bash")
             .args(["--noprofile", "--norc", "-c", &array_script])
