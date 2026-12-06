@@ -453,8 +453,9 @@ fn startup_reference(shell: RemoteShellKind) -> String {
     let reference = match shell {
         RemoteShellKind::Bash => {
             // ~/.profile is also sourced by POSIX /bin/sh login wrappers such as
-            // Debian's /etc/gdm3/Xsession (dash). Gate Bash integration on BASH_VERSION.
-            r#"[ -n "${BASH_VERSION:-}" ] && [ -r "$HOME/.oxideterm/shell-integration/bash.sh" ] && . "$HOME/.oxideterm/shell-integration/bash.sh""#
+            // Debian's /etc/gdm3/Xsession (dash), including under `set -e`.
+            // Use `if ...; then ...; fi` so a non-Bash shell exits with status 0.
+            r#"if [ -n "${BASH_VERSION:-}" ] && [ -r "$HOME/.oxideterm/shell-integration/bash.sh" ]; then . "$HOME/.oxideterm/shell-integration/bash.sh"; fi"#
         }
         RemoteShellKind::Zsh => {
             r#"[ -r "$HOME/.oxideterm/shell-integration/zsh.zsh" ] && source "$HOME/.oxideterm/shell-integration/zsh.zsh""#
@@ -633,7 +634,7 @@ configuration to enable full-screen editor integration.
 // a parse-time syntax error on Bash array expressions.
 const BASH_INTEGRATION: &str = r#"# OxideTerm remote shell integration v8.
 [ -n "${BASH_VERSION:-}" ] || return 0 2>/dev/null || exit 0
-[ -r "$HOME/.oxideterm/shell-integration/bash-hooks.bash" ] && . "$HOME/.oxideterm/shell-integration/bash-hooks.bash"
+if [ -r "$HOME/.oxideterm/shell-integration/bash-hooks.bash" ]; then . "$HOME/.oxideterm/shell-integration/bash-hooks.bash"; fi
 "#;
 
 const BASH_HOOKS_INTEGRATION: &str = concat!(
@@ -991,7 +992,7 @@ mod tests {
                 "export EDITOR=vim\r\n",
                 "# >>> OxideTerm remote shell integration >>>\n",
                 "# oxideterm-shell-integration-version: 8\n",
-                "[ -n \"${BASH_VERSION:-}\" ] && [ -r \"$HOME/.oxideterm/shell-integration/bash.sh\" ] && . \"$HOME/.oxideterm/shell-integration/bash.sh\"\n",
+                "if [ -n \"${BASH_VERSION:-}\" ] && [ -r \"$HOME/.oxideterm/shell-integration/bash.sh\" ]; then . \"$HOME/.oxideterm/shell-integration/bash.sh\"; fi\n",
                 "# <<< OxideTerm remote shell integration <<<\n",
                 "printf 'user\\r\\n'\r\n",
             )
@@ -1203,13 +1204,13 @@ prompt
         }
 
         // Verify both the guarded ~/.profile reference and a legacy unguarded
-        // direct source of bash.sh exit cleanly under POSIX /bin/sh (e.g. GDM Xsession).
+        // direct source of bash.sh exit cleanly (even under `set -e`) under POSIX /bin/sh.
         for command in [
             ". \"$HOME/.profile\"",
             ". \"$HOME/.oxideterm/shell-integration/bash.sh\"",
         ] {
             let output = std::process::Command::new("/bin/sh")
-                .args(["-c", command])
+                .args(["-e", "-c", command])
                 .env("HOME", home.path())
                 .env_remove("BASH_VERSION")
                 .output()
