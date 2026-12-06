@@ -148,6 +148,9 @@ pub fn prepare_saved_ssh_test(
             config,
             title: connection.name.clone(),
         },
+        None if crate::profiles::saved_ssh_login_credential_missing(store, connection) => {
+            SavedSshTest::Missing(i18n.t("settings_view.ssh_login.unavailable"))
+        }
         None => SavedSshTest::Prompt(i18n.t("sessionManager.edit_properties.password_placeholder")),
     }
 }

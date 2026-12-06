@@ -9,6 +9,9 @@ pub(super) use controls::{group_select, labelled_select, select_trigger, track_s
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NewConnectionSelect {
+    LoginCredential,
+    JumpLoginCredential,
+    SecondaryLoginCredential,
     Totp,
     JumpTotp,
     Group,
@@ -77,6 +80,13 @@ impl NewConnectionSelect {
 
 pub fn select_anchor_id(select_id: NewConnectionSelect) -> SelectAnchorId {
     match select_id {
+        NewConnectionSelect::SecondaryLoginCredential => {
+            SelectAnchorId::NewConnectionSecondaryLoginCredential
+        }
+        NewConnectionSelect::LoginCredential => SelectAnchorId::NewConnectionLoginCredential,
+        NewConnectionSelect::JumpLoginCredential => {
+            SelectAnchorId::NewConnectionJumpLoginCredential
+        }
         NewConnectionSelect::Totp => SelectAnchorId::NewConnectionTotp,
         NewConnectionSelect::JumpTotp => SelectAnchorId::NewConnectionJumpTotp,
         NewConnectionSelect::Group => SelectAnchorId::NewConnectionGroup,

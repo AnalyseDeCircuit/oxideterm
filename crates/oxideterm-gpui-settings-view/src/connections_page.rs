@@ -1262,7 +1262,14 @@ impl ConnectionPage<'_> {
             let used_by = usage
                 .items
                 .iter()
-                .map(|item| format!("{} ({})", item.connection_name, item.location))
+                .map(|item| {
+                    let location = if item.location == "ssh_login_credential" {
+                        self.i18n.t("settings_view.ssh_login.connection_label")
+                    } else {
+                        item.location.clone()
+                    };
+                    format!("{} ({location})", item.connection_name)
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             description.push_str("\n");

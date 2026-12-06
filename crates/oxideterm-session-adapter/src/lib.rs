@@ -8,11 +8,13 @@
 //! while this boundary hydrates secrets only when a runtime session needs them.
 
 mod auth;
+mod mosh;
 mod proxy;
 mod runtime_settings;
 mod ssh;
 
 pub use auth::{auth_method_from_saved_auth, managed_key_resolver_from_store};
+pub use mosh::runtime_mosh_config_from_saved;
 pub use proxy::{
     rdp_socks_proxy_from_saved_policy, upstream_proxy_config_from_global_settings,
     upstream_proxy_config_from_saved_policy,

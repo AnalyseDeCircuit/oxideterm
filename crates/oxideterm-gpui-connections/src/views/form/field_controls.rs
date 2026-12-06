@@ -613,25 +613,7 @@ impl ConnectionFormView {
     }
 
     pub(super) fn render_agent_status(&self, available: Option<bool>) -> AnyElement {
-        let (color, label) = match available {
-            Some(true) => (
-                self.tokens.ui.success,
-                self.i18n.t("ssh.form.agent_detected"),
-            ),
-            Some(false) => (
-                self.tokens.ui.error,
-                self.i18n.t("ssh.form.agent_not_detected"),
-            ),
-            None => (self.tokens.ui.text_muted, "...".to_string()),
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_size(px(self.tokens.metrics.ui_text_xs))
-            .child(div().size(px(8.0)).rounded_full().bg(rgb(color)))
-            .child(div().text_color(rgb(color)).child(label))
-            .into_any_element()
+        ssh_agent_status(&self.tokens, &self.i18n, available)
     }
 
     pub(super) fn render_kerberos_credentials_status(&self, available: Option<bool>) -> AnyElement {
@@ -1146,47 +1128,120 @@ impl ConnectionFormView {
         self.render_managed_key_select_for_target(label, selected_id, select_id, cx)
     }
 
-    pub(super) fn render_connection_totp_select(
+    pub(super) fn offers_login_credentials(&self, cx: &Context<Self>) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let state = self.connection_form_state(cx);
+            self.environment.browser.is_none()
+                && state.drill_down_parent_node_id.is_none()
+                && state.mode() != NewConnectionFormMode::SavedConnectionPrompt
+                && state.form.as_ref().is_some_and(|form| {
+                    matches!(
+                        form.transport,
+                        NewConnectionTransport::Ssh
+                            | NewConnectionTransport::Mosh
+                            | NewConnectionTransport::StandaloneSftp
+                    ) && form.discovery_origin.is_none()
+                        && (form.transport != NewConnectionTransport::Ssh
+                            || form.standalone_connection_id.is_none())
+                })
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = cx;
+            false
+        }
+    }
+
+    pub(super) fn render_connection_credential_select(
         &self,
-        jump: bool,
+        select: NewConnectionSelect,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self
-            .connection_form_state(cx)
-            .form
-            .as_ref()
-            .is_none_or(|form| form.transport != NewConnectionTransport::Ssh)
+        let login = matches!(
+            select,
+            NewConnectionSelect::LoginCredential
+                | NewConnectionSelect::JumpLoginCredential
+                | NewConnectionSelect::SecondaryLoginCredential
+        );
+        if !login
+            && self
+                .connection_form_state(cx)
+                .form
+                .as_ref()
+                .is_none_or(|form| form.transport != NewConnectionTransport::Ssh)
         {
             return div().into_any_element();
         }
-        let select = if jump {
-            NewConnectionSelect::JumpTotp
+        let jump = matches!(
+            select,
+            NewConnectionSelect::JumpLoginCredential | NewConnectionSelect::JumpTotp
+        );
+        let (entries, empty, unavailable, title) = if login {
+            (
+                &self.environment.login_credentials,
+                "settings_view.ssh_login.independent",
+                "settings_view.ssh_login.unavailable",
+                "settings_view.ssh_login.connection_label",
+            )
         } else {
-            NewConnectionSelect::Totp
+            (
+                &self.environment.totp,
+                "settings_view.totp.none",
+                "settings_view.totp.unavailable",
+                "settings_view.totp.connection_label",
+            )
         };
         let id = self
             .connection_form_state(cx)
             .form
             .as_ref()
             .and_then(|form| {
-                if jump {
-                    form.jump_server_form
-                        .as_ref()
-                        .and_then(|hop| hop.totp_credential_id.as_deref())
+                if select == NewConnectionSelect::SecondaryLoginCredential {
+                    form.standalone_sftp_secondary
+                        .shared_credential_id
+                        .as_deref()
+                } else if jump {
+                    form.jump_server_form.as_ref().and_then(|hop| {
+                        if login {
+                            hop.shared_credential_id.as_deref()
+                        } else {
+                            hop.totp_credential_id.as_deref()
+                        }
+                    })
                 } else {
-                    form.totp_credential_id.as_deref()
+                    if login {
+                        form.shared_credential_id.as_deref()
+                    } else {
+                        form.totp_credential_id.as_deref()
+                    }
                 }
             });
         let label = id
             .map(|id| {
-                self.environment
-                    .totp
+                entries
                     .iter()
                     .find(|entry| entry.id == id)
                     .map(|entry| entry.name.clone())
-                    .unwrap_or_else(|| self.i18n.t("settings_view.totp.unavailable"))
+                    .unwrap_or_else(|| self.i18n.t(unavailable))
             })
-            .unwrap_or_else(|| self.i18n.t("settings_view.totp.none"));
+            .unwrap_or_else(|| self.i18n.t(empty));
+        #[cfg(not(target_family = "wasm"))]
+        if login
+            && self
+                .connection_form_state(cx)
+                .form
+                .as_ref()
+                .is_some_and(|form| form.discovery_origin.is_some())
+        {
+            // The source editor owns this selection. The target form can only display the authorized name.
+            return form_field(
+                &self.tokens,
+                self.i18n.t(title),
+                self.new_connection_select_trigger(select, label, false, true, cx),
+            )
+            .into_any_element();
+        }
         let trigger = self
             .new_connection_select_trigger(select, label, id.is_none(), false, cx)
             .on_mouse_down(
@@ -1209,10 +1264,14 @@ impl ConnectionFormView {
             .gap_1()
             .child(form_field(
                 &self.tokens,
-                self.i18n.t("settings_view.totp.connection_label"),
+                self.i18n.t(title),
                 self.track_new_connection_select_anchor(select, trigger, cx),
             ))
-            .child(self.render_connection_hint(self.i18n.t("settings_view.totp.connection_hint")))
+            .when(!login, |view| {
+                view.child(
+                    self.render_connection_hint(self.i18n.t("settings_view.totp.connection_hint")),
+                )
+            })
             .into_any_element()
     }
 
@@ -1443,6 +1502,9 @@ impl ConnectionFormView {
                         form.focused_field = NewConnectionField::JumpManagedKeyId;
                     }
                     NewConnectionSelect::Group
+                    | NewConnectionSelect::LoginCredential
+                    | NewConnectionSelect::JumpLoginCredential
+                    | NewConnectionSelect::SecondaryLoginCredential
                     | NewConnectionSelect::Totp
                     | NewConnectionSelect::JumpTotp
                     | NewConnectionSelect::KeyAuthSource
@@ -1861,14 +1923,7 @@ impl ConnectionFormView {
     /// Shared sunken segmented control track whose inner height stays strictly flush
     /// with child tabs to prevent capsule overflow.
     pub(super) fn render_sunken_segmented_track(&self) -> Div {
-        let theme = self.tokens.ui;
-        segmented_tabs(&self.tokens)
-            .h(px(self.tokens.metrics.ui_tabs_list_height + 2.0))
-            .rounded(px(self.tokens.radii.md))
-            .bg(rgba((theme.bg_sunken << 8) | 0xc8))
-            .border_1()
-            .border_color(rgba((theme.border << 8) | 0x66))
-            .p(px(2.0))
+        oxideterm_gpui_ui::segmented_control::sunken_segmented_track(&self.tokens)
     }
 
     pub(super) fn render_sunken_segmented_tab(
@@ -2091,20 +2146,11 @@ impl ConnectionFormView {
         let mut items = Vec::with_capacity(choices.len());
         for (choice_index, (family, label_key)) in choices.iter().enumerate() {
             let family = *family;
-            let item = segmented_tab(
+            let item = oxideterm_gpui_ui::segmented_control::sunken_segmented_item(
                 &self.tokens,
                 self.i18n.t(label_key),
                 family == active_family,
             )
-            // The moving surface owns the selected background; the trigger keeps
-            // the exact legacy typography, spacing, and inactive appearance.
-            .bg(rgba(0x00000000))
-            .h_full()
-            .min_h_0()
-            .py_0()
-            .whitespace_normal()
-            .text_align(gpui::TextAlign::Center)
-            .line_height(px(self.tokens.metrics.ui_text_sm + 2.0))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event, _window, cx| {
@@ -2121,47 +2167,18 @@ impl ConnectionFormView {
             );
             items.push(item.into_any_element());
         }
-        let theme = self.tokens.ui;
-        let item_width = 1.0 / choices.len().max(1) as f32;
-        let active_left = active_index as f32 * item_width;
-        let previous_left = previous_index as f32 * item_width;
-        let indicator = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .w(gpui::relative(item_width))
-            .rounded(px(self.tokens.radii.sm))
-            .bg(rgb(theme.bg_card))
-            .border_1()
-            .border_color(rgba((theme.border << 8) | 0xc0));
-        let indicator = oxideterm_gpui_ui::segmented_control::selection_indicator(
+        let row = oxideterm_gpui_ui::segmented_control(
             &self.tokens,
             control_id,
-            indicator,
-            previous_left,
-            active_left,
-            transition_generation.is_some(),
+            oxideterm_gpui_ui::SegmentedControlOptions::new(
+                active_index,
+                previous_index,
+                choices.len(),
+            )
+            .sunken()
+            .user_transition_active(transition_generation.is_some()),
+            items,
         );
-        let mut inner = div()
-            .relative()
-            .w_full()
-            .h_full()
-            .flex()
-            .flex_row()
-            .child(indicator);
-        for item in items {
-            inner = inner.child(item);
-        }
-        // Use a sunken pill track with an elevated selected capsule so the active
-        // authentication method stays clearly separated from inputs below it.
-        let row = segmented_tabs(&self.tokens)
-            .h(px(self.tokens.metrics.ui_tabs_list_height + 2.0))
-            .rounded(px(self.tokens.radii.md))
-            .bg(rgba((theme.bg_sunken << 8) | 0xc8))
-            .border_1()
-            .border_color(rgba((theme.border << 8) | 0x66))
-            .p(px(2.0))
-            .child(inner);
 
         div()
             .flex()
@@ -2233,12 +2250,40 @@ impl ConnectionFormView {
             NewConnectionField::GssapiServerIdentity
         };
 
+        let shared = self
+            .connection_form_state(cx)
+            .form
+            .as_ref()
+            .is_some_and(|f| {
+                if secondary {
+                    f.standalone_sftp_secondary.shared_credential_id.is_some()
+                } else {
+                    f.shared_credential_id.is_some()
+                }
+            });
+        let method = (!shared).then_some(active_tab);
         div()
             .flex()
             .flex_col()
             .gap(px(self.tokens.metrics.modal_section_gap))
-            .child(self.render_auth_selector(active_tab, context, false, cx))
-            .when(active_tab == SshAuthTab::Password, |content| {
+            .when(
+                self.offers_login_credentials(cx)
+                    && (shared || !self.environment.login_credentials.is_empty()),
+                |view| {
+                    view.child(self.render_connection_credential_select(
+                        if secondary {
+                            NewConnectionSelect::SecondaryLoginCredential
+                        } else {
+                            NewConnectionSelect::LoginCredential
+                        },
+                        cx,
+                    ))
+                },
+            )
+            .when(!shared, |view| {
+                view.child(self.render_auth_selector(active_tab, context, false, cx))
+            })
+            .when(method == Some(SshAuthTab::Password), |content| {
                 content
                     .child(self.render_connection_secret_field(
                         self.i18n.t("ssh.form.password"),
@@ -2286,7 +2331,7 @@ impl ConnectionFormView {
                             )),
                     )
             })
-            .when(active_tab == SshAuthTab::DefaultKey, |content| {
+            .when(method == Some(SshAuthTab::DefaultKey), |content| {
                 content
                     .child(self.render_connection_hint(self.i18n.t("ssh.form.default_key_desc")))
                     .child(self.render_connection_secret_field(
@@ -2296,7 +2341,7 @@ impl ConnectionFormView {
                         cx,
                     ))
             })
-            .when(active_tab == SshAuthTab::SshKey, |content| {
+            .when(method == Some(SshAuthTab::SshKey), |content| {
                 content
                     .child(self.render_connection_field_with_browse(
                         self.i18n.t("ssh.form.key_file"),
@@ -2312,7 +2357,7 @@ impl ConnectionFormView {
                         cx,
                     ))
             })
-            .when(active_tab == SshAuthTab::ManagedKey, |content| {
+            .when(method == Some(SshAuthTab::ManagedKey), |content| {
                 let managed_key = if secondary {
                     self.render_standalone_sftp_secondary_managed_key_select(
                         self.i18n.t("ssh.form.managed_key"),
@@ -2337,7 +2382,7 @@ impl ConnectionFormView {
                     ))
                     .child(self.render_connection_hint(self.i18n.t("ssh.form.managed_key_hint")))
             })
-            .when(active_tab == SshAuthTab::Certificate, |content| {
+            .when(method == Some(SshAuthTab::Certificate), |content| {
                 content
                     .child(self.render_connection_hint(self.i18n.t("ssh.form.certificate_note")))
                     .child(self.render_connection_field_with_browse(
@@ -2361,7 +2406,7 @@ impl ConnectionFormView {
                         cx,
                     ))
             })
-            .when(active_tab == SshAuthTab::Agent, |content| {
+            .when(method == Some(SshAuthTab::Agent), |content| {
                 content
                     .child(self.render_connection_hint(self.i18n.t("ssh.form.agent_desc")))
                     .child(self.render_connection_field(
@@ -2375,14 +2420,8 @@ impl ConnectionFormView {
                     .child(self.render_connection_hint(self.i18n.t("ssh.form.agent_endpoint_hint")))
                     .child(self.render_agent_status(agent_available))
             })
-            .when(active_tab == SshAuthTab::TwoFactor, |content| {
-                content
-                    .child(self.render_connection_hint(self.i18n.t("ssh.form.two_factor_desc")))
-                    .child(self.render_connection_hint(self.i18n.t("ssh.form.two_factor_hint")))
-                    .child(self.render_connection_hint_with_color(
-                        self.i18n.t("ssh.form.two_factor_warning"),
-                        self.tokens.ui.warning,
-                    ))
+            .when(method == Some(SshAuthTab::TwoFactor), |content| {
+                content.children(ssh_two_factor_hints(&self.tokens, &self.i18n))
             })
             .child(
                 div()

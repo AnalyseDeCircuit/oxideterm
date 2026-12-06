@@ -679,7 +679,13 @@ async fn authenticate_agent(
     audit: &mut AuthenticationAudit,
 ) -> Result<AgentAuthenticationAttempt, SshTransportError> {
     let mut offered_public_keys = HashSet::new();
-    let mut agent = match connect_agent_client(config.identity_agent.as_deref()).await {
+    let mut agent = match connect_agent_client(
+        config
+            .auth
+            .login_agent_endpoint(config.identity_agent.as_deref()),
+    )
+    .await
+    {
         Ok(agent) => agent,
         Err(_) => {
             return Ok(AgentAuthenticationAttempt {

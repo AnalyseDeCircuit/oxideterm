@@ -97,6 +97,14 @@ pub(super) fn auth_fields(
 }
 
 impl SourceEditor {
+    pub(super) fn apply_picked_path(&mut self, index: usize, path: &std::path::Path) {
+        let path = path.to_string_lossy();
+        if self.fields[index].value != *path {
+            self.fields[index].value = path.into_owned();
+            self.clear_dependent_secrets(index);
+        }
+    }
+
     fn ssh_field(&self, slot: Slot) -> Option<&EditorField> {
         self.fields.iter().find(|field| field.slot == slot)
     }
@@ -145,7 +153,6 @@ impl ConnectionPage<'_> {
         cx: &App,
     ) -> AnyElement {
         let field = &editor.fields[index];
-        let editor_id = editor.editor_id;
         let input = self.settings_text_input_control(
             SettingsInput::DiscoveryField(index),
             &field.value,
@@ -163,28 +170,21 @@ impl ConnectionPage<'_> {
             label.clone(),
             None,
             self.connection_import_secondary_button_options(false),
-            self.select(move |_, cx| {
+            self.select(move |state, cx| {
+                state.blur_settings_entity_input(cx);
+                let Some(editor) = state.discovery.editor.as_mut() else {
+                    return;
+                };
                 let selection = crate::entity::picker::pick_path(cx, label.clone(), false);
-                cx.spawn(async move |state, cx| {
-                    if let Some(path) = selection.await {
-                        let _ = state.update(cx, |state, cx| {
-                            let Some(editor) = state
-                                .discovery
-                                .editor
-                                .as_mut()
-                                .filter(|e| e.editor_id == editor_id)
-                            else {
-                                return;
-                            };
-                            if editor.field_visible(&editor.fields[index]) {
-                                editor.fields[index].value = path.display().to_string();
-                                editor.clear_dependent_secrets(index);
-                                cx.notify();
-                            }
-                        });
-                    }
-                })
-                .detach();
+                editor.key_picker = Some(cx.spawn(async move |state, cx| {
+                    let Some(path) = selection.await else { return };
+                    let _ = state.update(cx, |state, cx| {
+                        if let Some(editor) = state.discovery.editor.as_mut() {
+                            editor.apply_picked_path(index, &path);
+                            cx.notify();
+                        }
+                    });
+                }));
             }),
         );
         div()

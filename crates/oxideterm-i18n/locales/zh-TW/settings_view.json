@@ -1,6 +1,7 @@
 {
   "settings_view": {
     "discovery": {
+      "passphrase_unavailable": "無法讀取已儲存的 SSH 私鑰密碼。",
       "install_provider_hint": "若要新增來源，請先安裝或啟用動態探索外掛程式。",
       "toggle_failed": "無法變更來源的啟用狀態。",
       "edit_source": "編輯來源",
@@ -47,7 +48,21 @@
     },
     "credentials": {
       "title": "憑證",
-      "description": "管理提權密碼和 SSH 驗證碼。"
+      "description": "管理 SSH 登入憑證、提權密碼和 SSH 驗證碼。"
+    },
+    "ssh_login": {
+      "in_use": "此 SSH 登入憑證仍在使用中。請先解除與連線或動態探索來源的所有綁定，再刪除憑證。",
+      "title": "SSH 登入憑證",
+      "description": "管理 SSH 主機、跳板主機、獨立 SFTP、Mosh 與動態探索來源使用的登入方式。",
+      "connection_label": "SSH 登入憑證",
+      "shared": "共用憑證",
+      "independent": "僅為此連線設定",
+      "unavailable": "SSH 登入憑證無法使用",
+      "promote": "從已儲存的連線建立",
+      "forget": "清除已儲存的密碼或通關密語",
+      "stale": "憑證已變更，請重新開啟後再儲存。",
+      "save_failed": "無法儲存 SSH 登入憑證。請檢查欄位與受保護的儲存空間後再試一次。",
+      "delete_failed": "無法刪除 SSH 登入憑證。"
     },
     "totp": {
       "connections": "關聯連線",
@@ -70,7 +85,7 @@
       "invalid_secret": "請輸入有效的 Base32 金鑰或動態驗證碼連結。",
       "invalid_parameters": "請輸入名稱，選擇 6 位或 8 位，週期為 1–300 秒。",
       "invalid_pattern": "請輸入有效且不會比對空白文字的正規表示式。",
-      "in_use": "仍有連線使用此憑證，請先解除綁定。",
+      "in_use": "這項憑據仍在使用中。請先解除所有綁定，再刪除憑據。",
       "unavailable": "憑證或受保護的金鑰無法使用。",
       "save_failed": "無法儲存憑證，請檢查受保護儲存空間後重試。",
       "none": "不使用",

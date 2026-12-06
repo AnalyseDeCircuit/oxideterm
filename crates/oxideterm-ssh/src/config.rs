@@ -49,19 +49,28 @@ fn agent_forwarding_endpoint_key_suffix(
 }
 
 fn authentication_key_suffix(auth: &AuthMethod) -> String {
+    let shared = auth
+        .shared_login_credential()
+        .map_or_else(String::new, |binding| {
+            let mut digest = Sha256::new();
+            digest.update((binding.credential_id().len() as u64).to_be_bytes());
+            digest.update(binding.credential_id().as_bytes());
+            digest.update(binding.revision.as_bytes());
+            format!(":credential={:x}", digest.finalize())
+        });
     let (server_identity, delegate_credentials) = match auth {
         AuthMethod::KerberosPreferred {
             server_identity,
             delegate_credentials,
             ..
         } => (server_identity, delegate_credentials),
-        _ => return String::new(),
+        _ => return shared,
     };
     let identity = server_identity.as_deref().unwrap_or_default();
     // The configured service identity can reveal internal host naming, so the
     // registry key retains only a digest while still separating GSS contexts.
     let digest = Sha256::digest(identity.as_bytes());
-    format!(":gssapi={digest:x}:delegate={delegate_credentials}")
+    format!(":gssapi={digest:x}:delegate={delegate_credentials}{shared}")
 }
 
 fn host_key_policy_suffix(
@@ -314,8 +323,8 @@ impl SshConfig {
                         ""
                     };
                     let identity_agent_suffix = hop
-                        .identity_agent
-                        .as_deref()
+                        .auth
+                        .login_agent_endpoint(hop.identity_agent.as_deref())
                         .map_or_else(String::new, |endpoint| {
                             agent_endpoint_key_suffix("identity-agent", Some(endpoint))
                         });
@@ -367,8 +376,8 @@ impl SshConfig {
             ""
         };
         let identity_agent_key = self
-            .identity_agent
-            .as_deref()
+            .auth
+            .login_agent_endpoint(self.identity_agent.as_deref())
             .map_or_else(String::new, |endpoint| {
                 agent_endpoint_key_suffix("identity_agent", Some(endpoint))
             });
@@ -484,6 +493,8 @@ pub struct ProxyHopConfig {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AuthMethod {
+    #[serde(skip_deserializing)]
+    Shared(crate::SharedLoginAuth),
     Password {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         prompt: bool,
@@ -516,6 +527,7 @@ pub enum AuthMethod {
 impl fmt::Debug for AuthMethod {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Shared(_) => formatter.write_str("SharedLoginCredential"),
             Self::Password { .. } => formatter
                 .debug_struct("Password")
                 .field("password", &"[redacted secret]")
@@ -577,7 +589,7 @@ impl AuthMethod {
             | Self::ManagedKey { passphrase, .. }
             | Self::Certificate { passphrase, .. } => passphrase.is_some(),
             Self::KerberosPreferred { fallback, .. } => fallback.has_runtime_secret(),
-            Self::Agent | Self::KeyboardInteractive => false,
+            Self::Agent | Self::KeyboardInteractive | Self::Shared(_) => false,
         }
     }
 

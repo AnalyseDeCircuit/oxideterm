@@ -29,6 +29,8 @@ Encrypted `.oxide` bundles move selected OxideTerm settings, connections, and cr
 
 3. Enter and confirm an encryption password, optionally add a description, then click **Export** and choose where to save the file.
 
+An exported SSH, Mosh, or standalone SFTP profile includes the shared SSH login credentials used by its endpoints and jump hosts. A credential used by multiple profiles appears once. The password and key options above control its secret material. On import, a matching local credential ID is kept separate so the import cannot change other profiles that use it. Dynamic discovery sources and their credential selections stay on the source device.
+
 ## Managed SSH Keys
 
 Managed keys are OxideTerm-owned credentials. A connection stores only a managed key reference, while the private key material stays in the local keychain or portable keystore.

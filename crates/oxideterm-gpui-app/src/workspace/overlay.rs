@@ -174,6 +174,9 @@ pub(in crate::workspace) fn select_anchor_tracks_while_closed(anchor_id: SelectA
             | SelectAnchorId::NewConnectionGroup
             | SelectAnchorId::NewConnectionKeyAuthSource
             | SelectAnchorId::NewConnectionManagedKey
+            | SelectAnchorId::NewConnectionLoginCredential
+            | SelectAnchorId::NewConnectionJumpLoginCredential
+            | SelectAnchorId::NewConnectionSecondaryLoginCredential
             | SelectAnchorId::NewConnectionTotp
             | SelectAnchorId::NewConnectionJumpTotp
             | SelectAnchorId::NewConnectionJumpSavedConnection

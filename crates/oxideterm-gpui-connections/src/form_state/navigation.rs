@@ -2,7 +2,7 @@ use super::*;
 
 pub fn next_connection_field(
     field: NewConnectionField,
-    auth_tab: SshAuthTab,
+    auth_tab: Option<SshAuthTab>,
     gssapi_enabled: bool,
     transport: NewConnectionTransport,
     upstream_proxy_policy: NewConnectionUpstreamProxyPolicy,
@@ -149,7 +149,7 @@ pub fn next_connection_field(
     }
 
     let mut fields: Vec<NewConnectionField> = match auth_tab {
-        SshAuthTab::Password => vec![
+        Some(SshAuthTab::Password) => vec![
             NewConnectionField::Name,
             NewConnectionField::Host,
             NewConnectionField::Port,
@@ -160,7 +160,7 @@ pub fn next_connection_field(
             NewConnectionField::PreConnectCommand,
             NewConnectionField::PostConnectCommand,
         ],
-        SshAuthTab::DefaultKey => vec![
+        Some(SshAuthTab::DefaultKey) => vec![
             NewConnectionField::Name,
             NewConnectionField::Host,
             NewConnectionField::Port,
@@ -171,7 +171,7 @@ pub fn next_connection_field(
             NewConnectionField::PreConnectCommand,
             NewConnectionField::PostConnectCommand,
         ],
-        SshAuthTab::SshKey => vec![
+        Some(SshAuthTab::SshKey) => vec![
             NewConnectionField::Name,
             NewConnectionField::Host,
             NewConnectionField::Port,
@@ -183,7 +183,7 @@ pub fn next_connection_field(
             NewConnectionField::PreConnectCommand,
             NewConnectionField::PostConnectCommand,
         ],
-        SshAuthTab::ManagedKey => vec![
+        Some(SshAuthTab::ManagedKey) => vec![
             NewConnectionField::Name,
             NewConnectionField::Host,
             NewConnectionField::Port,
@@ -195,7 +195,7 @@ pub fn next_connection_field(
             NewConnectionField::PreConnectCommand,
             NewConnectionField::PostConnectCommand,
         ],
-        SshAuthTab::Certificate => vec![
+        Some(SshAuthTab::Certificate) => vec![
             NewConnectionField::Name,
             NewConnectionField::Host,
             NewConnectionField::Port,
@@ -208,7 +208,7 @@ pub fn next_connection_field(
             NewConnectionField::PreConnectCommand,
             NewConnectionField::PostConnectCommand,
         ],
-        SshAuthTab::Agent => vec![
+        Some(SshAuthTab::Agent) => vec![
             NewConnectionField::Name,
             NewConnectionField::Host,
             NewConnectionField::Port,
@@ -219,7 +219,7 @@ pub fn next_connection_field(
             NewConnectionField::PreConnectCommand,
             NewConnectionField::PostConnectCommand,
         ],
-        SshAuthTab::TwoFactor => vec![
+        None | Some(SshAuthTab::TwoFactor) => vec![
             NewConnectionField::Name,
             NewConnectionField::Host,
             NewConnectionField::Port,
@@ -295,44 +295,44 @@ pub fn next_connection_field(
 
 pub fn next_jump_connection_field(
     field: NewConnectionField,
-    auth_tab: SshAuthTab,
+    auth_tab: Option<SshAuthTab>,
     gssapi_enabled: bool,
     empty_password: bool,
     forward: bool,
 ) -> NewConnectionField {
     let mut fields: Vec<NewConnectionField> = match auth_tab {
-        SshAuthTab::Password => vec![
+        Some(SshAuthTab::Password) => vec![
             NewConnectionField::JumpHost,
             NewConnectionField::JumpPort,
             NewConnectionField::JumpUsername,
             NewConnectionField::JumpPassword,
         ],
-        SshAuthTab::DefaultKey => vec![
+        Some(SshAuthTab::DefaultKey) => vec![
             NewConnectionField::JumpHost,
             NewConnectionField::JumpPort,
             NewConnectionField::JumpUsername,
         ],
-        SshAuthTab::Agent => vec![
+        Some(SshAuthTab::Agent) => vec![
             NewConnectionField::JumpHost,
             NewConnectionField::JumpPort,
             NewConnectionField::JumpUsername,
             NewConnectionField::JumpIdentityAgent,
         ],
-        SshAuthTab::SshKey => vec![
+        Some(SshAuthTab::SshKey) => vec![
             NewConnectionField::JumpHost,
             NewConnectionField::JumpPort,
             NewConnectionField::JumpUsername,
             NewConnectionField::JumpKeyPath,
             NewConnectionField::JumpPassphrase,
         ],
-        SshAuthTab::ManagedKey => vec![
+        Some(SshAuthTab::ManagedKey) => vec![
             NewConnectionField::JumpHost,
             NewConnectionField::JumpPort,
             NewConnectionField::JumpUsername,
             NewConnectionField::JumpManagedKeyId,
             NewConnectionField::JumpPassphrase,
         ],
-        SshAuthTab::Certificate => vec![
+        Some(SshAuthTab::Certificate) => vec![
             NewConnectionField::JumpHost,
             NewConnectionField::JumpPort,
             NewConnectionField::JumpUsername,
@@ -340,7 +340,7 @@ pub fn next_jump_connection_field(
             NewConnectionField::JumpCertPath,
             NewConnectionField::JumpPassphrase,
         ],
-        SshAuthTab::TwoFactor => vec![
+        None | Some(SshAuthTab::TwoFactor) => vec![
             NewConnectionField::JumpHost,
             NewConnectionField::JumpPort,
             NewConnectionField::JumpUsername,
@@ -369,7 +369,7 @@ pub fn next_jump_connection_field(
 pub fn next_standalone_sftp_field(form: &NewConnectionForm, forward: bool) -> NewConnectionField {
     fn append_auth_fields(
         fields: &mut Vec<NewConnectionField>,
-        auth_tab: SshAuthTab,
+        auth_tab: Option<SshAuthTab>,
         gssapi_enabled: bool,
         secondary: bool,
     ) {
@@ -380,6 +380,9 @@ pub fn next_standalone_sftp_field(form: &NewConnectionForm, forward: bool) -> Ne
                 NewConnectionField::GssapiServerIdentity
             });
         }
+        let Some(auth_tab) = auth_tab else {
+            return;
+        };
         match (auth_tab, secondary) {
             (SshAuthTab::Password, false) => fields.push(NewConnectionField::Password),
             (SshAuthTab::Password, true) => {
@@ -430,7 +433,12 @@ pub fn next_standalone_sftp_field(form: &NewConnectionForm, forward: bool) -> Ne
         NewConnectionField::Port,
         NewConnectionField::Username,
     ];
-    append_auth_fields(&mut fields, form.auth_tab, form.gssapi_enabled, false);
+    append_auth_fields(
+        &mut fields,
+        form.shared_credential_id.is_none().then_some(form.auth_tab),
+        form.gssapi_enabled,
+        false,
+    );
     fields.push(NewConnectionField::InitialRemotePath);
     fields.push(NewConnectionField::ConnectTimeoutSeconds);
     if form.standalone_sftp_transfer_mode == StandaloneSftpTransferMode::RemoteRemote {
@@ -441,7 +449,10 @@ pub fn next_standalone_sftp_field(form: &NewConnectionForm, forward: bool) -> Ne
         ]);
         append_auth_fields(
             &mut fields,
-            form.standalone_sftp_secondary.auth_tab,
+            form.standalone_sftp_secondary
+                .shared_credential_id
+                .is_none()
+                .then_some(form.standalone_sftp_secondary.auth_tab),
             form.standalone_sftp_secondary.gssapi_enabled,
             true,
         );

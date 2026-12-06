@@ -25,23 +25,52 @@ pub fn preflight_export(
             }
             continue;
         };
-        collect_managed_key_id(&conn.auth, &mut managed_key_ids);
-        if !include_managed_keys && auth_uses_managed_key(&conn.auth) {
+        let resolve = |auth: &SavedAuth| -> Option<SavedAuth> {
+            if let Some(id) = auth.shared_credential_id() {
+                return store.ssh_login_credential(id).map(|item| item.auth.clone());
+            }
+            Some(auth.conventional_fallback().clone())
+        };
+        let Some(auth) = resolve(&conn.auth) else {
+            result.can_export = false;
+            continue;
+        };
+        collect_managed_key_id(&auth, &mut managed_key_ids);
+        if !include_managed_keys
+            && conn.auth.shared_credential_id().is_none()
+            && auth_uses_managed_key(&auth)
+        {
             result
                 .blocked_managed_key_connections
                 .push(conn.name.clone());
         }
-        count_auth_preflight(&conn.name, &conn.auth, embed_keys, true, &mut result);
-        for hop in &conn.proxy_chain {
-            collect_managed_key_id(&hop.auth, &mut managed_key_ids);
-            if !include_managed_keys && auth_uses_managed_key(&hop.auth) {
+        count_auth_preflight(&conn.name, &auth, embed_keys, true, &mut result);
+        let Ok(referenced_jump) = referenced_export_jump(store, conn) else {
+            result.can_export = false;
+            continue;
+        };
+        for hop_auth in conn
+            .proxy_chain
+            .iter()
+            .map(|hop| &hop.auth)
+            .chain(referenced_jump.map(|jump| &jump.auth))
+        {
+            let Some(auth) = resolve(hop_auth) else {
+                result.can_export = false;
+                continue;
+            };
+            collect_managed_key_id(&auth, &mut managed_key_ids);
+            if !include_managed_keys
+                && hop_auth.shared_credential_id().is_none()
+                && auth_uses_managed_key(&auth)
+            {
                 result
                     .blocked_managed_key_connections
                     .push(conn.name.clone());
             }
             count_auth_preflight(
                 &format!("{} (proxy)", conn.name),
-                &hop.auth,
+                &auth,
                 embed_keys,
                 false,
                 &mut result,
@@ -151,10 +180,28 @@ fn export_connections_to_oxide_inner(
             }
         }
     }
+    let mut referenced_login_ids = HashSet::new();
+    let mosh_profiles_json = options
+        .mosh_profiles_json
+        .as_deref()
+        .map(|json| -> Result<_, OxideFileError> {
+            let mut snapshot: MoshProfilesSyncSnapshot = serde_json::from_str(json)?;
+            for profile in &mut snapshot.records {
+                referenced_login_ids.extend(
+                    profile
+                        .ssh_auths()
+                        .filter_map(SavedAuth::shared_credential_id)
+                        .map(str::to_owned),
+                );
+                crate::store::make_mosh_profile_portable(profile);
+            }
+            Ok(serde_json::to_string(&snapshot)?)
+        })
+        .transpose()?;
     let standalone_sftp_profiles_json = options
         .standalone_sftp_profiles_json
         .as_deref()
-        .map(portable_standalone_sftp_profiles_json)
+        .map(|json| portable_standalone_sftp_profiles_json(json, &mut referenced_login_ids))
         .transpose()?;
     let forwards_by_connection = options
         .forwards
@@ -171,6 +218,7 @@ fn export_connections_to_oxide_inner(
         );
 
     let mut encrypted_connections = Vec::new();
+    let mut ssh_login_credentials = std::collections::BTreeMap::new();
     let mut plugin_profiles = Vec::new();
     let mut managed_key_ids = HashSet::new();
     for id in connection_ids {
@@ -186,6 +234,15 @@ fn export_connections_to_oxide_inner(
         let conn = store
             .get(id)
             .ok_or_else(|| OxideFileError::InvalidFormat(format!("Connection {id} not found")))?;
+        let referenced_jump = referenced_export_jump(store, conn)?;
+        for auth in std::iter::once(&conn.auth)
+            .chain(conn.proxy_chain.iter().map(|h| &h.auth))
+            .chain(referenced_jump.map(|p| &p.auth))
+        {
+            if let Some(id) = auth.shared_credential_id() {
+                referenced_login_ids.insert(id.to_owned());
+            }
+        }
         if let SavedAuth::ManagedKey { key_id, .. } = &conn.auth {
             managed_key_ids.insert(key_id.clone());
         }
@@ -204,6 +261,38 @@ fn export_connections_to_oxide_inner(
                 .unwrap_or_default(),
         )?);
         report_progress("collecting_connections");
+    }
+    for id in &referenced_login_ids {
+        let item = store.ssh_login_credential(id).ok_or_else(|| {
+            OxideFileError::InvalidFormat("Referenced SSH login credential is missing".into())
+        })?;
+        let archive_auth = if !options.include_managed_keys
+            && let Some(key_id) = item.auth.managed_key_id()
+        {
+            let metadata = store
+                .managed_ssh_keys()
+                .into_iter()
+                .find(|key| key.id == key_id)
+                .map(|key| store.managed_ssh_key_metadata(&key.id))
+                .transpose()?;
+            EncryptedAuth::ManagedKeyReference {
+                fingerprint: metadata.as_ref().map(|key| key.fingerprint.clone()),
+                certificate: metadata.and_then(|key| key.certificate),
+            }
+        } else {
+            collect_managed_key_id(&item.auth, &mut managed_key_ids);
+            export_auth(store, &item.auth, &options)?
+        };
+        ssh_login_credentials.insert(
+            id.clone(),
+            EncryptedSshLoginCredential {
+                id: item.id.clone(),
+                name: item.name.clone(),
+                revision: item.revision.clone(),
+                identity_agent: item.identity_agent.clone(),
+                auth: archive_auth,
+            },
+        );
     }
     report_progress("collecting_portable_secrets");
 
@@ -270,11 +359,9 @@ fn export_connections_to_oxide_inner(
         count_serial_profiles_for_export(options.container_profiles_json.as_deref());
     let telnet_profiles_count =
         count_telnet_profiles_for_export(options.telnet_profiles_json.as_deref());
-    let mosh_profiles_count =
-        count_mosh_profiles_for_export(options.mosh_profiles_json.as_deref());
-    let standalone_sftp_profiles_count = count_standalone_sftp_profiles_for_export(
-        standalone_sftp_profiles_json.as_deref(),
-    );
+    let mosh_profiles_count = count_mosh_profiles_for_export(mosh_profiles_json.as_deref());
+    let standalone_sftp_profiles_count =
+        count_standalone_sftp_profiles_for_export(standalone_sftp_profiles_json.as_deref());
     let remote_desktop_profiles_count =
         count_remote_desktop_profiles_for_export(options.remote_desktop_profiles_json.as_deref());
     let ble_profiles_count = count_ble_profiles_for_export(options.ble_profiles_json.as_deref());
@@ -293,14 +380,21 @@ fn export_connections_to_oxide_inner(
     let mut payload = EncryptedPayload {
         plugin_profiles,
         totp_credentials,
-        version: if has_extra_payload { 2 } else { 1 },
+        version: if !ssh_login_credentials.is_empty() {
+            3
+        } else if has_extra_payload {
+            2
+        } else {
+            1
+        },
+        ssh_login_credentials: ssh_login_credentials.into_values().collect(),
         connections: encrypted_connections,
         app_settings_json: options.app_settings_json,
         quick_commands_json: options.quick_commands_json,
         serial_profiles_json: options.serial_profiles_json,
         container_profiles_json: options.container_profiles_json,
         telnet_profiles_json: options.telnet_profiles_json,
-        mosh_profiles_json: options.mosh_profiles_json,
+        mosh_profiles_json,
         standalone_sftp_profiles_json,
         remote_desktop_profiles_json: options.remote_desktop_profiles_json,
         ble_profiles_json: options.ble_profiles_json,
@@ -380,7 +474,7 @@ fn count_auth_preflight(
         match auth.auth_type() {
             AuthType::Password => result.connections_with_passwords += 1,
             AuthType::Agent => result.connections_with_agent += 1,
-            AuthType::KeyboardInteractive => {}
+            AuthType::Shared | AuthType::KeyboardInteractive => {}
             AuthType::Key | AuthType::ManagedKey | AuthType::Certificate => {
                 result.connections_with_keys += 1
             }
@@ -482,7 +576,8 @@ fn export_privilege_credentials(
         return Ok(Vec::new());
     }
 
-    store.export_connection_privilege_records(conn)?
+    store
+        .export_connection_privilege_records(conn)?
         .into_iter()
         .map(|record| {
             let credential = record.metadata;
@@ -551,6 +646,26 @@ fn export_upstream_proxy_auth(auth: &SavedUpstreamProxyAuth) -> EncryptedUpstrea
     }
 }
 
+fn referenced_export_jump<'a>(
+    store: &'a ConnectionStore,
+    conn: &SavedConnection,
+) -> Result<Option<&'a SavedConnection>, OxideFileError> {
+    let Some(jump_id) = conn
+        .options
+        .jump_host
+        .as_deref()
+        .filter(|_| conn.proxy_chain.is_empty())
+    else {
+        return Ok(None);
+    };
+    store.get(jump_id).map(Some).ok_or_else(|| {
+        OxideFileError::InvalidFormat(format!(
+            "Connection '{}' references jump host '{}' which does not exist. Please ensure all jump hosts are saved before exporting.",
+            conn.name, jump_id
+        ))
+    })
+}
+
 fn export_proxy_chain(
     store: &ConnectionStore,
     conn: &SavedConnection,
@@ -564,15 +679,9 @@ fn export_proxy_chain(
             .collect();
     }
 
-    let Some(jump_id) = conn.options.jump_host.as_deref() else {
+    let Some(jump) = referenced_export_jump(store, conn)? else {
         return Ok(Vec::new());
     };
-    let jump = store.get(jump_id).ok_or_else(|| {
-        OxideFileError::InvalidFormat(format!(
-            "Connection '{}' references jump host '{}' which does not exist. Please ensure all jump hosts are saved before exporting.",
-            conn.name, jump_id
-        ))
-    })?;
     Ok(vec![EncryptedProxyHop {
         totp_credential_id: jump.options.totp_credential_id.clone(),
         host: jump.host.clone(),
@@ -602,6 +711,9 @@ fn export_auth(
     options: &OxideExportOptions,
 ) -> Result<EncryptedAuth, OxideFileError> {
     match auth {
+        SavedAuth::Shared { credential_id } => Ok(EncryptedAuth::Shared {
+            credential_id: credential_id.clone(),
+        }),
         SavedAuth::Password { .. } => Ok(EncryptedAuth::Password {
             empty_password: auth.uses_empty_password(),
             password: if options.include_passwords {
@@ -685,9 +797,9 @@ fn export_auth(
                 },
                 // The encoded private key is secret material and remains inside
                 // the encrypted .oxide payload with Zeroizing ownership.
-                embedded_key: Some(Zeroizing::new(BASE64.encode(
-                    private_key.expose_secret().as_bytes(),
-                ))),
+                embedded_key: Some(Zeroizing::new(
+                    BASE64.encode(private_key.expose_secret().as_bytes()),
+                )),
                 managed_key: Some(EncryptedManagedKeyMetadata {
                     certificate: metadata.certificate,
                     key_id: metadata.id,
@@ -771,22 +883,46 @@ fn count_quick_commands_for_export(snapshot_json: Option<&str>) -> Option<(usize
 
 fn count_serial_profiles_for_export(snapshot_json: Option<&str>) -> Option<usize> {
     let value = serde_json::from_str::<Value>(snapshot_json?).ok()?;
-    value.get("records")?.as_array().map(|records| records.len() + value.get("tombstones").and_then(Value::as_array).map_or(0, Vec::len))
+    value.get("records")?.as_array().map(|records| {
+        records.len()
+            + value
+                .get("tombstones")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+    })
 }
 
 fn count_telnet_profiles_for_export(snapshot_json: Option<&str>) -> Option<usize> {
     let value = serde_json::from_str::<Value>(snapshot_json?).ok()?;
-    value.get("records")?.as_array().map(|records| records.len() + value.get("tombstones").and_then(Value::as_array).map_or(0, Vec::len))
+    value.get("records")?.as_array().map(|records| {
+        records.len()
+            + value
+                .get("tombstones")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+    })
 }
 
 fn count_ble_profiles_for_export(snapshot_json: Option<&str>) -> Option<usize> {
     let value = serde_json::from_str::<Value>(snapshot_json?).ok()?;
-    value.get("records")?.as_array().map(|records| records.len() + value.get("tombstones").and_then(Value::as_array).map_or(0, Vec::len))
+    value.get("records")?.as_array().map(|records| {
+        records.len()
+            + value
+                .get("tombstones")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+    })
 }
 
 fn count_mosh_profiles_for_export(snapshot_json: Option<&str>) -> Option<usize> {
     let value = serde_json::from_str::<Value>(snapshot_json?).ok()?;
-    value.get("records")?.as_array().map(|records| records.len() + value.get("tombstones").and_then(Value::as_array).map_or(0, Vec::len))
+    value.get("records")?.as_array().map(|records| {
+        records.len()
+            + value
+                .get("tombstones")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+    })
 }
 
 fn count_standalone_sftp_profiles_for_export(snapshot_json: Option<&str>) -> Option<usize> {
@@ -797,6 +933,7 @@ fn count_standalone_sftp_profiles_for_export(snapshot_json: Option<&str>) -> Opt
 
 fn portable_standalone_sftp_profiles_json(
     snapshot_json: &str,
+    logins: &mut HashSet<String>,
 ) -> Result<String, OxideFileError> {
     let mut snapshot = serde_json::from_str::<StandaloneSftpProfilesSyncSnapshot>(snapshot_json)
         .map_err(|error| {
@@ -805,6 +942,12 @@ fn portable_standalone_sftp_profiles_json(
             ))
         })?;
     for profile in &mut snapshot.records {
+        logins.extend(
+            profile
+                .ssh_auths()
+                .filter_map(SavedAuth::shared_credential_id)
+                .map(str::to_owned),
+        );
         crate::store::make_standalone_sftp_profile_portable(profile);
     }
     for profile in snapshot

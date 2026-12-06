@@ -1220,6 +1220,7 @@ mod tests {
                     "config":{}, "credential_refs":{}, "created_at":"2026-09-07T00:00:00Z", "updated_at":"2026-09-07T00:00:00Z", "last_used_at":null
                 })).unwrap()).collect(),
                 plugin_tombstones: ["delete-kept", "delete-excluded"].into_iter().map(|id| oxideterm_connections::DeletedConnectionTombstone { id:id.into(), deleted_at:chrono::Utc::now() }).collect(),
+                ssh_login_credentials: Vec::new(),
                 totp_credentials: Vec::new(),
                 local_terminal_profiles: Vec::new(),
                 local_terminal_tombstones: Vec::new(),

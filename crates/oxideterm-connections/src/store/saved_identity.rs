@@ -2,10 +2,69 @@ use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{ConnectionStore, ConnectionStoreData};
+use super::{ConnectionStore, ConnectionStoreData, SavedConnection};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SavedSshIdentity([u8; 32]);
+
+impl SavedSshIdentity {
+    fn from_fields(fields: &impl serde::Serialize) -> Option<Self> {
+        let mut digest = Sha256::new();
+        serde_json::to_writer(&mut digest, fields).ok()?;
+        Some(Self(digest.finalize().into()))
+    }
+
+    pub(super) fn at_edit_time(self, stamp: chrono::DateTime<chrono::Utc>) -> Option<Self> {
+        Self::from_fields(&(self.0, stamp))
+    }
+
+    pub fn mosh_route(p: &super::MoshProfile) -> Option<Self> {
+        Self::from_fields(&(
+            &p.id,
+            p.created_at,
+            &p.host,
+            p.ssh_port,
+            &p.username,
+            &p.auth,
+            &p.proxy_chain,
+            &p.identity_agent,
+        ))
+    }
+
+    pub fn sftp_route(p: &super::StandaloneSftpProfile, secondary: bool) -> Option<Self> {
+        if secondary {
+            let e = p.secondary_endpoint.as_ref()?;
+            Self::from_fields(&(
+                &p.id,
+                p.created_at,
+                p.transfer_mode,
+                secondary,
+                &e.host,
+                e.port,
+                &e.username,
+                &e.auth,
+                &e.proxy_chain,
+                &e.upstream_proxy,
+                (&e.proxy_command, e.proxy_command.as_ref().map(|_| &p.name)),
+                &e.identity_agent,
+            ))
+        } else {
+            Self::from_fields(&(
+                &p.id,
+                p.created_at,
+                secondary,
+                &p.host,
+                p.port,
+                &p.username,
+                &p.auth,
+                &p.proxy_chain,
+                &p.upstream_proxy,
+                (&p.proxy_command, p.proxy_command.as_ref().map(|_| &p.name)),
+                &p.identity_agent,
+            ))
+        }
+    }
+}
 
 impl ConnectionStoreData {
     // A credential replacement can change identity without changing its keychain reference.
@@ -17,7 +76,23 @@ impl ConnectionStoreData {
 
 impl ConnectionStore {
     pub fn saved_ssh_identity(&self, id: &str) -> Option<SavedSshIdentity> {
-        let connection = self.get(id)?;
+        self.ssh_identity(self.get(id)?, true)
+    }
+
+    /// Bound transports may follow a credential rotation only while the original saved route exists.
+    pub fn saved_ssh_route_identity(&self, id: &str) -> Option<SavedSshIdentity> {
+        self.ssh_identity(self.get(id)?, false)
+    }
+
+    pub fn ssh_route_identity_for(&self, connection: &SavedConnection) -> Option<SavedSshIdentity> {
+        self.ssh_identity(connection, false)
+    }
+
+    fn ssh_identity(
+        &self,
+        connection: &SavedConnection,
+        include_shared_revisions: bool,
+    ) -> Option<SavedSshIdentity> {
         let mut digest = Sha256::new();
         // An embedded route takes precedence over a referenced jump host.
         let jump = connection
@@ -49,6 +124,20 @@ impl ConnectionStore {
                 ),
             )
             .ok()?;
+            if include_shared_revisions {
+                for credential_id in std::iter::once(&record.auth)
+                    .chain(record.proxy_chain.iter().map(|hop| &hop.auth))
+                    .filter_map(|auth| auth.shared_credential_id())
+                {
+                    serde_json::to_writer(
+                        &mut digest,
+                        &self
+                            .ssh_login_credential(credential_id)
+                            .map(|c| &c.revision),
+                    )
+                    .ok()?;
+                }
+            }
         }
         Some(SavedSshIdentity(digest.finalize().into()))
     }

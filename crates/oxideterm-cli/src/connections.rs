@@ -722,9 +722,12 @@ fn build_ssh_config_export_response(
     json: bool,
 ) -> CliResult<SshConfigConnectionsExportResponse> {
     if let Some(output_path) = output_path {
-        let summary =
-            write_connections_to_ssh_config_file(Path::new(output_path), store.connections())
-                .map_err(|error| runtime_error(error, json))?;
+        let summary = write_connections_to_ssh_config_file(
+            Path::new(output_path),
+            store.connections(),
+            store.ssh_login_credentials(),
+        )
+        .map_err(|error| runtime_error(error, json))?;
         return Ok(SshConfigConnectionsExportResponse {
             path: store.path().display().to_string(),
             output_path: Some(output_path.to_owned()),
@@ -733,7 +736,8 @@ fn build_ssh_config_export_response(
             content: None,
         });
     }
-    let exported = export_connections_to_ssh_config(store.connections());
+    let exported =
+        export_connections_to_ssh_config(store.connections(), store.ssh_login_credentials());
     Ok(SshConfigConnectionsExportResponse {
         path: store.path().display().to_string(),
         output_path: None,

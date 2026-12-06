@@ -263,9 +263,11 @@ impl ConnectionStore {
 
         // Imports can reuse a slot whose earlier deletion was deferred. A live
         // reference retires that cleanup request rather than its current secret.
+        let active_ids = self.credential_reference_ids();
         let active_privilege_ids = collect_active_privilege_keychain_ids(&self.data);
         self.data.pending_keychain_cleanup = original_connection_ids
             .into_iter()
+            .filter(|id| !active_ids.contains(id))
             .filter(|id| self.keychain.delete(id).is_err())
             .collect();
         self.data.pending_privilege_keychain_cleanup = original_privilege_ids
@@ -288,6 +290,7 @@ impl ConnectionStore {
         let gate = self.revision.gate.clone();
         let generation = gate.lock();
         self.refresh_for_write(generation.get())?;
+        self.validate_ssh_login_route(&request.auth, &request.proxy_chain)?;
         let audit = oxideterm_audit::AuditOperation::begin(
             oxideterm_audit::AuditCategory::Configuration,
             "configuration_save",
@@ -2037,6 +2040,9 @@ impl ConnectionStore {
         &mut self,
         request: SaveMoshProfileRequest,
     ) -> Result<(MoshProfile, SavedMoshProfileRuntimeSecrets)> {
+        let gate = self.revision.gate.clone();
+        let generation = gate.lock();
+        self.refresh_for_write(generation.get())?;
         let audit = oxideterm_audit::AuditOperation::begin(
             oxideterm_audit::AuditCategory::Configuration,
             "configuration_save",
@@ -2044,6 +2050,7 @@ impl ConnectionStore {
             Some(&request.name),
         );
         let audit_result = (|| {
+            self.validate_ssh_login_route(&request.auth, &request.proxy_chain)?;
             let group = normalize_optional_group_name(request.group.as_deref())?;
             let now = Utc::now();
             let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
@@ -2363,6 +2370,9 @@ impl ConnectionStore {
         StandaloneSftpProfile,
         SavedStandaloneSftpProfileRuntimeSecrets,
     )> {
+        let gate = self.revision.gate.clone();
+        let generation = gate.lock();
+        self.refresh_for_write(generation.get())?;
         let audit = oxideterm_audit::AuditOperation::begin(
             oxideterm_audit::AuditCategory::Configuration,
             "configuration_save",
@@ -2370,6 +2380,10 @@ impl ConnectionStore {
             Some(&request.name),
         );
         let audit_result = (|| {
+            self.validate_ssh_login_route(&request.auth, &request.proxy_chain)?;
+            if let Some(endpoint) = &request.secondary_endpoint {
+                self.validate_ssh_login_route(&endpoint.auth, &endpoint.proxy_chain)?;
+            }
             let group = normalize_optional_group_name(request.group.as_deref())?;
             let now = Utc::now();
             let id = request.id.unwrap_or_else(|| Uuid::new_v4().to_string());
@@ -3126,13 +3140,18 @@ impl ConnectionStore {
         &mut self,
         connections: Vec<SavedConnection>,
     ) -> Result<Vec<ConnectionInfo>> {
-        self.upsert_imported_connections_and_managed_keys_transaction(connections, Vec::new())
+        self.upsert_imported_connections_and_managed_keys_transaction(
+            connections,
+            Vec::new(),
+            Vec::new(),
+        )
     }
 
     pub(crate) fn upsert_imported_connections_and_managed_keys_transaction(
         &mut self,
         connections: Vec<SavedConnection>,
         managed_keys: Vec<ImportedManagedSshKey>,
+        login_credentials: Vec<SshLoginCredential>,
     ) -> Result<Vec<ConnectionInfo>> {
         let audit = oxideterm_audit::AuditOperation::begin(
             oxideterm_audit::AuditCategory::Configuration,
@@ -3183,6 +3202,16 @@ impl ConnectionStore {
                         .managed_ssh_keys
                         .retain(|candidate| candidate.id != managed_key.key.id);
                     self.data.managed_ssh_keys.push(managed_key.key);
+                }
+                for mut item in login_credentials {
+                    item.validate()?;
+                    anyhow::ensure!(
+                        self.ssh_login_credential(&item.id).is_none(),
+                        "SSH login credential already exists"
+                    );
+                    item.auth = self.materialize_auth(item.auth, None)?;
+                    touched_keychain_ids.extend(collect_keychain_ids_for_auth(&item.auth));
+                    self.data.ssh_login_credentials.push(item);
                 }
                 for connection in connections {
                     let staged = self.stage_imported_connection(connection)?;
@@ -3644,6 +3673,7 @@ impl ConnectionStore {
             | SavedAuth::ManagedKey { .. }
             | SavedAuth::KeyboardInteractive
             | SavedAuth::Agent
+            | SavedAuth::Shared { .. }
             | SavedAuth::KerberosPreferred { .. } => Ok(None),
         }
     }
@@ -3730,6 +3760,7 @@ impl ConnectionStore {
                 plaintext_passphrase: self.get_saved_auth_passphrase(auth)?,
             }),
             SavedAuth::KeyboardInteractive => Ok(SavedAuth::KeyboardInteractive),
+            SavedAuth::Shared { .. } => Ok(auth.clone()),
             SavedAuth::Agent => Ok(SavedAuth::Agent),
             SavedAuth::KerberosPreferred {
                 server_identity,
@@ -4075,6 +4106,21 @@ impl ConnectionStore {
         auth: SavedAuth,
         existing_auth: Option<&SavedAuth>,
     ) -> Result<(SavedAuth, Option<SecretString>)> {
+        if let SavedAuth::KerberosPreferred {
+            server_identity,
+            delegate_credentials,
+            fallback,
+        } = auth
+        {
+            let (fallback, secret) = self.materialize_auth_with_runtime_secret(
+                *fallback,
+                existing_auth.map(SavedAuth::conventional_fallback),
+            )?;
+            return Ok((
+                SavedAuth::with_kerberos_preferred(fallback, server_identity, delegate_credentials),
+                secret,
+            ));
+        }
         if matches!(
             &auth,
             SavedAuth::Password {

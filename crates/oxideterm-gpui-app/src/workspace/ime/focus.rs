@@ -681,6 +681,11 @@ impl WorkspaceApp {
             | SettingsInput::ConnectionImportTargetGroup
             | SettingsInput::ConnectionImportMasterPassword => String::new(),
             SettingsInput::LocalPrivilegeLabel
+            | SettingsInput::LoginName
+            | SettingsInput::LoginKey
+            | SettingsInput::LoginAgentEndpoint
+            | SettingsInput::LoginCertificate
+            | SettingsInput::LoginSecret
             | SettingsInput::TotpName
             | SettingsInput::TotpSecret
             | SettingsInput::TotpPattern

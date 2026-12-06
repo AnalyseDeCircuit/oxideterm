@@ -29,7 +29,7 @@ impl WorkspaceApp {
         let outcome = self.settings_workspace.update(cx, |settings, cx| {
             settings.apply_credential_request(
                 request,
-                &self.settings_store.settings().discovery_sources,
+                &self.settings_store,
                 &mut self.connection_store,
                 &self.i18n,
                 cx,

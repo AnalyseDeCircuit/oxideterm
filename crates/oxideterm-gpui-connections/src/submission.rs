@@ -81,6 +81,17 @@ impl ConnectionFlowEntity {
         let Some(profile) = store.get_standalone_sftp_profile(id) else {
             return Ok(None);
         };
+        if store
+            .validate_ssh_login_route(&profile.auth, &profile.proxy_chain)
+            .is_err()
+            || profile.secondary_endpoint.as_ref().is_some_and(|endpoint| {
+                store
+                    .validate_ssh_login_route(&endpoint.auth, &endpoint.proxy_chain)
+                    .is_err()
+            })
+        {
+            return Err(i18n.t("settings_view.ssh_login.unavailable"));
+        }
         if existing(id) {
             let secondary_id = format!("{id}:secondary");
             let secondary = (profile.transfer_mode == StandaloneSftpTransferMode::RemoteRemote
@@ -216,6 +227,8 @@ impl ConnectionFlowEntity {
         let mut form = crate::configuration::form_from_saved_connection(connection, error);
         form.saved_identity = store.saved_ssh_identity(id);
         if prompt.is_some() {
+            // Prompt answers belong to this attempt and must never change the shared owner.
+            form.shared_credential_id = None;
             form.save_password = false;
         }
         crate::configuration::restore_legacy_jump_host_in_form(&mut form, connection, store);
@@ -239,10 +252,22 @@ impl ConnectionFlowEntity {
         let form = self.form.form.as_mut()?;
         let open_sftp = form.open_sftp_on_connect;
         let connection = store.get(&id);
-        let auth_to_save = (form.save_password && action != Test)
-            .then_some(connection)
-            .flatten()
-            .map(crate::saved_auth::SavedAuthSaveTarget::new);
+        if connection.is_some_and(|connection| {
+            crate::profiles::saved_ssh_login_credential_missing(store, connection)
+        }) {
+            self.set_form_feedback(
+                None,
+                Some(i18n.t("settings_view.ssh_login.unavailable")),
+                cx,
+            );
+            return None;
+        }
+        let auth_to_save = (form.save_password
+            && action != Test
+            && connection.is_some_and(|saved| saved.auth.shared_credential_id().is_none()))
+        .then_some(connection)
+        .flatten()
+        .map(crate::saved_auth::SavedAuthSaveTarget::new);
         let handoff = if action == Test {
             RuntimeSecretHandoff::CopyForTest
         } else {
@@ -278,6 +303,7 @@ impl ConnectionFlowEntity {
                 config.proxy_chain = Some(chain);
                 config.strict_host_key_checking = true;
             }
+            config = config.bind_shared_login_route(store, connection);
         }
         let remaining_tunnels = match action {
             Tunnel => {
@@ -1019,16 +1045,19 @@ fn persist_ssh_form(
             return None;
         }
     };
-    let auth_override = (form.auth_tab == SshAuthTab::Password && !form.save_password).then(|| {
-        if form.empty_password {
-            form.password.zeroize();
-            AuthMethod::password("")
-        } else if form.password.is_empty() {
-            AuthMethod::password_prompt()
-        } else {
-            AuthMethod::password_secret(take_zeroizing_secret(&mut form.password))
-        }
-    });
+    let auth_override = (form.shared_credential_id.is_none()
+        && form.auth_tab == SshAuthTab::Password
+        && !form.save_password)
+        .then(|| {
+            if form.empty_password {
+                form.password.zeroize();
+                AuthMethod::password("")
+            } else if form.password.is_empty() {
+                AuthMethod::password_prompt()
+            } else {
+                AuthMethod::password_secret(take_zeroizing_secret(&mut form.password))
+            }
+        });
     match store.upsert_with_runtime_secrets(request) {
         Ok((connection, secrets)) => Some(SavedConnectionRuntimeHandoff {
             connection_id: connection.id,
@@ -1106,6 +1135,7 @@ pub struct PreparedMoshConnect {
 
 pub enum SavedMoshOpen {
     Missing,
+    UnavailableCredential,
     SupplyCredentials(NewConnectionForm),
     Connect(PreparedMoshConnect),
 }
@@ -1121,6 +1151,12 @@ pub fn prepare_saved_mosh_open(
     let Some(profile) = store.get_mosh_profile(id) else {
         return SavedMoshOpen::Missing;
     };
+    if store
+        .validate_ssh_login_route(&profile.auth, &profile.proxy_chain)
+        .is_err()
+    {
+        return SavedMoshOpen::UnavailableCredential;
+    }
     let load = store.load_mosh_profile_runtime_secrets(id);
     let load_failed = load.is_err();
     match load
@@ -1139,6 +1175,7 @@ pub fn prepare_saved_mosh_open(
         None => {
             let mut draft =
                 crate::form_state::form_from_mosh_profile(profile, i18n.t("ssh.form.ungrouped"));
+            draft.saved_identity = oxideterm_connections::SavedSshIdentity::mosh_route(profile);
             draft.standalone_connection_id = reconnect_id;
             draft.error = Some(i18n.t("sessionManager.mosh_profiles.missing_credentials"));
             // Store-load failure can involve any protected hop; otherwise point at the primary auth field.
@@ -1485,6 +1522,7 @@ pub fn prepare_mosh_form(
         return None;
     }
     match form.auth_tab {
+        _ if form.shared_credential_id.is_some() => {}
         SshAuthTab::SshKey if form.key_path.trim().is_empty() => {
             form.error = Some(i18n.t("ssh.form.key_path_required"));
             return None;
@@ -1558,7 +1596,10 @@ pub fn prepare_mosh_form(
             RuntimeSecretHandoff::Move,
             saved_proxy_hop_auth,
         );
-        let auth = runtime_mosh_auth_from_form(form);
+        let Some(auth) = runtime_mosh_auth_from_form(form, store) else {
+            form.error = Some(i18n.t("settings_view.ssh_login.unavailable"));
+            return None;
+        };
         let config = SshConfig {
             host,
             port: ssh_port,
@@ -1573,6 +1614,23 @@ pub fn prepare_mosh_form(
                 .then(|| form.pre_connect_command.trim().to_string()),
             ..SshConfig::default()
         };
+        let config = if let Some(profile_id) = &options.saved_profile_id {
+            let Some(profile) = store.get_mosh_profile(profile_id) else {
+                form.error = Some(i18n.t("settings_view.ssh_login.unavailable"));
+                return None;
+            };
+            if config.uses_shared_login_credential()
+                && form.saved_identity
+                    != oxideterm_connections::SavedSshIdentity::mosh_route(profile)
+            {
+                form.error = Some(i18n.t("modals.new_connection.saved_identity_changed"));
+                return None;
+            }
+            config.bind_mosh_login_route(profile)
+        } else {
+            config
+        };
+        form.confirm_login_credential_endpoints();
         form.pending = true;
         form.error = Some(i18n.t("ssh.form.checking_host_key"));
         return Some((
@@ -1626,9 +1684,11 @@ pub fn prepare_mosh_form(
         }
     };
     let auth_override = (action == NewConnectionSubmitAction::SaveAndConnect
+        && form.shared_credential_id.is_none()
         && form.auth_tab == SshAuthTab::Password
         && !mosh_password_draft_is_persistent(form))
-    .then(|| runtime_mosh_auth_from_form(form));
+    .then(|| runtime_mosh_auth_from_form(form, store))
+    .flatten();
     let auth = saved_mosh_auth_from_form(form);
     let request = SaveMoshProfileRequest {
         id: form.mosh_profile_id.clone(),
@@ -1656,6 +1716,7 @@ pub fn prepare_mosh_form(
         pre_connect_command: (!form.pre_connect_command.trim().is_empty())
             .then(|| form.pre_connect_command.trim().to_string()),
     };
+    form.confirm_login_credential_endpoints();
     form.pending = true;
     form.error = None;
     Some((None, Some(request), auth_override))
@@ -1706,6 +1767,7 @@ pub fn prepare_standalone_sftp_form(
         }
     };
     let auth_override = (action == NewConnectionSubmitAction::SaveAndConnect
+        && form.shared_credential_id.is_none()
         && form.auth_tab == SshAuthTab::Password
         && !form.save_password)
         .then(|| {
@@ -1739,6 +1801,10 @@ pub fn prepare_standalone_sftp_form(
         };
     let secondary_auth_override = (action == NewConnectionSubmitAction::SaveAndConnect
         && form.standalone_sftp_transfer_mode == StandaloneSftpTransferMode::RemoteRemote
+        && form
+            .standalone_sftp_secondary
+            .shared_credential_id
+            .is_none()
         && form.standalone_sftp_secondary.auth_tab == SshAuthTab::Password
         && !form.standalone_sftp_secondary.save_password)
         .then(|| {
@@ -1778,6 +1844,14 @@ pub fn prepare_standalone_sftp_form(
         pre_connect_command: (!form.pre_connect_command.trim().is_empty())
             .then(|| form.pre_connect_command.trim().to_string()),
     };
+    form.confirm_login_credential_endpoints();
+    if request.secondary_endpoint.is_some() {
+        form.standalone_sftp_secondary
+            .login_credential_awaits_endpoint = false;
+        for hop in &mut form.standalone_sftp_secondary.proxy_hops {
+            hop.login_credential_awaits_endpoint = false;
+        }
+    }
     form.pending = true;
     form.error = None;
     Some((request, auth_override, secondary_auth_override))
@@ -2299,7 +2373,7 @@ impl crate::entity::ConnectionFlowEntity {
         let secondary = profile.secondary_endpoint.as_ref().zip(secondary_secrets).and_then(|(endpoint, secrets)| {
             oxideterm_session_adapter::ssh_config_from_standalone_sftp_endpoint_with_runtime_secrets(
                 store, settings, &profile.name, endpoint, secrets, secondary_auth_override,
-            )
+            ).map(|config| config.bind_standalone_sftp_login_route(profile, true))
         });
         if profile.transfer_mode == StandaloneSftpTransferMode::RemoteRemote && secondary.is_none()
         {

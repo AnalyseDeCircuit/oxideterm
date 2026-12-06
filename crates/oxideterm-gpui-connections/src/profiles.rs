@@ -1,12 +1,14 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+#[cfg(test)]
+use oxideterm_connections::SavedMoshProfileRuntimeSecrets;
 use oxideterm_connections::{
-    ConnectionStore, SaveConnectionRequest, SavedAuth, SavedConnection,
-    SavedMoshProfileRuntimeSecrets, SavedProxyCommand, SavedProxyHop, SavedUpstreamProxyAuth,
-    SavedUpstreamProxyConfig, SavedUpstreamProxyPolicy, SecretString, StandaloneSftpEndpoint,
+    ConnectionStore, SaveConnectionRequest, SavedAuth, SavedConnection, SavedProxyCommand,
+    SavedProxyHop, SavedUpstreamProxyAuth, SavedUpstreamProxyConfig, SavedUpstreamProxyPolicy,
+    SecretString, StandaloneSftpEndpoint,
 };
-use oxideterm_ssh::{AuthMethod, ProxyHopConfig, SshConfig};
+use oxideterm_ssh::{AuthMethod, SshConfig};
 use zeroize::Zeroize;
 
 use crate::{
@@ -123,7 +125,8 @@ fn standalone_sftp_secondary_auth_matches(
     form: &StandaloneSftpSecondaryForm,
     auth: &SavedAuth,
 ) -> bool {
-    form.auth_tab == ssh_auth_tab_from_saved_auth(auth)
+    form.shared_credential_id.as_deref() == auth.shared_credential_id()
+        && form.auth_tab == ssh_auth_tab_from_saved_auth(auth)
         && form.gssapi_enabled == auth.gssapi_options().is_some()
         && form.key_path.trim() == auth.key_path().unwrap_or_default()
         && form.cert_path.trim() == auth.cert_path().unwrap_or_default()
@@ -152,43 +155,49 @@ pub fn saved_standalone_sftp_proxy_hop_from_form(
         .ok()
         .filter(|port| *port > 0)
         .ok_or_else(|| anyhow::anyhow!("Proxy port is invalid"))?;
-    let fallback = match hop.auth_tab {
-        SshAuthTab::Password => SavedAuth::Password {
-            empty_password: hop.empty_password,
-            keychain_id: None,
-            plaintext_password: (!hop.empty_password && !hop.password.is_empty())
-                .then(|| SecretString::from(std::mem::take(&mut hop.password))),
-        },
-        SshAuthTab::Agent => SavedAuth::Agent,
-        SshAuthTab::DefaultKey => SavedAuth::Key {
-            key_path: String::new(),
-            has_passphrase: !hop.passphrase.is_empty(),
-            passphrase_keychain_id: None,
-            plaintext_passphrase: (!hop.passphrase.is_empty())
-                .then(|| SecretString::from(std::mem::take(&mut hop.passphrase))),
-        },
-        SshAuthTab::SshKey => SavedAuth::Key {
-            key_path: hop.key_path.trim().to_string(),
-            has_passphrase: !hop.passphrase.is_empty(),
-            passphrase_keychain_id: None,
-            plaintext_passphrase: (!hop.passphrase.is_empty())
-                .then(|| SecretString::from(std::mem::take(&mut hop.passphrase))),
-        },
-        SshAuthTab::ManagedKey => SavedAuth::ManagedKey {
-            key_id: hop.managed_key_id.trim().to_string(),
-            passphrase_keychain_id: None,
-            plaintext_passphrase: (!hop.passphrase.is_empty())
-                .then(|| SecretString::from(std::mem::take(&mut hop.passphrase))),
-        },
-        SshAuthTab::Certificate => SavedAuth::Certificate {
-            key_path: hop.key_path.trim().to_string(),
-            cert_path: hop.cert_path.trim().to_string(),
-            has_passphrase: !hop.passphrase.is_empty(),
-            passphrase_keychain_id: None,
-            plaintext_passphrase: (!hop.passphrase.is_empty())
-                .then(|| SecretString::from(std::mem::take(&mut hop.passphrase))),
-        },
-        SshAuthTab::TwoFactor => SavedAuth::KeyboardInteractive,
+    let fallback = if let Some(credential_id) = &hop.shared_credential_id {
+        SavedAuth::Shared {
+            credential_id: credential_id.clone(),
+        }
+    } else {
+        match hop.auth_tab {
+            SshAuthTab::Password => SavedAuth::Password {
+                empty_password: hop.empty_password,
+                keychain_id: None,
+                plaintext_password: (!hop.empty_password && !hop.password.is_empty())
+                    .then(|| SecretString::from(std::mem::take(&mut hop.password))),
+            },
+            SshAuthTab::Agent => SavedAuth::Agent,
+            SshAuthTab::DefaultKey => SavedAuth::Key {
+                key_path: String::new(),
+                has_passphrase: !hop.passphrase.is_empty(),
+                passphrase_keychain_id: None,
+                plaintext_passphrase: (!hop.passphrase.is_empty())
+                    .then(|| SecretString::from(std::mem::take(&mut hop.passphrase))),
+            },
+            SshAuthTab::SshKey => SavedAuth::Key {
+                key_path: hop.key_path.trim().to_string(),
+                has_passphrase: !hop.passphrase.is_empty(),
+                passphrase_keychain_id: None,
+                plaintext_passphrase: (!hop.passphrase.is_empty())
+                    .then(|| SecretString::from(std::mem::take(&mut hop.passphrase))),
+            },
+            SshAuthTab::ManagedKey => SavedAuth::ManagedKey {
+                key_id: hop.managed_key_id.trim().to_string(),
+                passphrase_keychain_id: None,
+                plaintext_passphrase: (!hop.passphrase.is_empty())
+                    .then(|| SecretString::from(std::mem::take(&mut hop.passphrase))),
+            },
+            SshAuthTab::Certificate => SavedAuth::Certificate {
+                key_path: hop.key_path.trim().to_string(),
+                cert_path: hop.cert_path.trim().to_string(),
+                has_passphrase: !hop.passphrase.is_empty(),
+                passphrase_keychain_id: None,
+                plaintext_passphrase: (!hop.passphrase.is_empty())
+                    .then(|| SecretString::from(std::mem::take(&mut hop.passphrase))),
+            },
+            SshAuthTab::TwoFactor => SavedAuth::KeyboardInteractive,
+        }
     };
     let auth = saved_authentication_plan(
         fallback,
@@ -335,44 +344,50 @@ pub fn saved_standalone_sftp_secondary_endpoint_from_form(
     let auth = if can_preserve_auth {
         existing.expect("checked above").auth.clone()
     } else {
-        let fallback = match form.auth_tab {
-            SshAuthTab::Password => SavedAuth::Password {
-                empty_password: form.empty_password,
+        let fallback = if let Some(credential_id) = &form.shared_credential_id {
+            SavedAuth::Shared {
+                credential_id: credential_id.clone(),
+            }
+        } else {
+            match form.auth_tab {
+                SshAuthTab::Password => SavedAuth::Password {
+                    empty_password: form.empty_password,
 
-                keychain_id: None,
-                plaintext_password: (form.save_password && !form.password.is_empty())
-                    .then(|| SecretString::from(std::mem::take(&mut form.password))),
-            },
-            SshAuthTab::Agent => SavedAuth::Agent,
-            SshAuthTab::DefaultKey => SavedAuth::Key {
-                key_path: String::new(),
-                has_passphrase: !form.passphrase.is_empty(),
-                passphrase_keychain_id: None,
-                plaintext_passphrase: (!form.passphrase.is_empty())
-                    .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
-            },
-            SshAuthTab::SshKey => SavedAuth::Key {
-                key_path: form.key_path.trim().to_string(),
-                has_passphrase: !form.passphrase.is_empty(),
-                passphrase_keychain_id: None,
-                plaintext_passphrase: (!form.passphrase.is_empty())
-                    .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
-            },
-            SshAuthTab::ManagedKey => SavedAuth::ManagedKey {
-                key_id: form.managed_key_id.trim().to_string(),
-                passphrase_keychain_id: None,
-                plaintext_passphrase: (!form.passphrase.is_empty())
-                    .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
-            },
-            SshAuthTab::Certificate => SavedAuth::Certificate {
-                key_path: form.key_path.trim().to_string(),
-                cert_path: form.cert_path.trim().to_string(),
-                has_passphrase: !form.passphrase.is_empty(),
-                passphrase_keychain_id: None,
-                plaintext_passphrase: (!form.passphrase.is_empty())
-                    .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
-            },
-            SshAuthTab::TwoFactor => SavedAuth::KeyboardInteractive,
+                    keychain_id: None,
+                    plaintext_password: (form.save_password && !form.password.is_empty())
+                        .then(|| SecretString::from(std::mem::take(&mut form.password))),
+                },
+                SshAuthTab::Agent => SavedAuth::Agent,
+                SshAuthTab::DefaultKey => SavedAuth::Key {
+                    key_path: String::new(),
+                    has_passphrase: !form.passphrase.is_empty(),
+                    passphrase_keychain_id: None,
+                    plaintext_passphrase: (!form.passphrase.is_empty())
+                        .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
+                },
+                SshAuthTab::SshKey => SavedAuth::Key {
+                    key_path: form.key_path.trim().to_string(),
+                    has_passphrase: !form.passphrase.is_empty(),
+                    passphrase_keychain_id: None,
+                    plaintext_passphrase: (!form.passphrase.is_empty())
+                        .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
+                },
+                SshAuthTab::ManagedKey => SavedAuth::ManagedKey {
+                    key_id: form.managed_key_id.trim().to_string(),
+                    passphrase_keychain_id: None,
+                    plaintext_passphrase: (!form.passphrase.is_empty())
+                        .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
+                },
+                SshAuthTab::Certificate => SavedAuth::Certificate {
+                    key_path: form.key_path.trim().to_string(),
+                    cert_path: form.cert_path.trim().to_string(),
+                    has_passphrase: !form.passphrase.is_empty(),
+                    passphrase_keychain_id: None,
+                    plaintext_passphrase: (!form.passphrase.is_empty())
+                        .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
+                },
+                SshAuthTab::TwoFactor => SavedAuth::KeyboardInteractive,
+            }
         };
         saved_authentication_plan(
             fallback,
@@ -403,54 +418,60 @@ pub fn saved_standalone_sftp_secondary_endpoint_from_form(
 }
 
 pub fn saved_mosh_auth_from_form(form: &mut NewConnectionForm) -> SavedAuth {
-    let fallback = match form.auth_tab {
-        SshAuthTab::Password => {
-            // Editing follows SSH property semantics: a newly entered password is
-            // an explicit replacement and crosses directly into protected storage.
-            let persist_password = mosh_password_draft_is_persistent(form);
-            let plaintext_password = (persist_password && !form.password.is_empty())
-                .then(|| SecretString::from(std::mem::take(&mut form.password)));
-            SavedAuth::Password {
-                empty_password: form.empty_password,
-
-                // An unchanged edit keeps the protected value by reference; a replacement
-                // reuses that same owner while new profiles honor the save-password choice.
-                keychain_id: persist_password
-                    .then(|| form.saved_password_keychain_id.clone())
-                    .flatten(),
-                plaintext_password,
-            }
+    let fallback = if let Some(credential_id) = &form.shared_credential_id {
+        SavedAuth::Shared {
+            credential_id: credential_id.clone(),
         }
-        SshAuthTab::Agent => SavedAuth::Agent,
-        SshAuthTab::DefaultKey => SavedAuth::Key {
-            key_path: String::new(),
-            has_passphrase: !form.passphrase.is_empty(),
-            passphrase_keychain_id: None,
-            plaintext_passphrase: (!form.passphrase.is_empty())
-                .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
-        },
-        SshAuthTab::SshKey => SavedAuth::Key {
-            key_path: form.key_path.trim().to_string(),
-            has_passphrase: !form.passphrase.is_empty(),
-            passphrase_keychain_id: None,
-            plaintext_passphrase: (!form.passphrase.is_empty())
-                .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
-        },
-        SshAuthTab::ManagedKey => SavedAuth::ManagedKey {
-            key_id: form.managed_key_id.trim().to_string(),
-            passphrase_keychain_id: None,
-            plaintext_passphrase: (!form.passphrase.is_empty())
-                .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
-        },
-        SshAuthTab::Certificate => SavedAuth::Certificate {
-            key_path: form.key_path.trim().to_string(),
-            cert_path: form.cert_path.trim().to_string(),
-            has_passphrase: !form.passphrase.is_empty(),
-            passphrase_keychain_id: None,
-            plaintext_passphrase: (!form.passphrase.is_empty())
-                .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
-        },
-        SshAuthTab::TwoFactor => SavedAuth::KeyboardInteractive,
+    } else {
+        match form.auth_tab {
+            SshAuthTab::Password => {
+                // Editing follows SSH property semantics: a newly entered password is
+                // an explicit replacement and crosses directly into protected storage.
+                let persist_password = mosh_password_draft_is_persistent(form);
+                let plaintext_password = (persist_password && !form.password.is_empty())
+                    .then(|| SecretString::from(std::mem::take(&mut form.password)));
+                SavedAuth::Password {
+                    empty_password: form.empty_password,
+
+                    // An unchanged edit keeps the protected value by reference; a replacement
+                    // reuses that same owner while new profiles honor the save-password choice.
+                    keychain_id: persist_password
+                        .then(|| form.saved_password_keychain_id.clone())
+                        .flatten(),
+                    plaintext_password,
+                }
+            }
+            SshAuthTab::Agent => SavedAuth::Agent,
+            SshAuthTab::DefaultKey => SavedAuth::Key {
+                key_path: String::new(),
+                has_passphrase: !form.passphrase.is_empty(),
+                passphrase_keychain_id: None,
+                plaintext_passphrase: (!form.passphrase.is_empty())
+                    .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
+            },
+            SshAuthTab::SshKey => SavedAuth::Key {
+                key_path: form.key_path.trim().to_string(),
+                has_passphrase: !form.passphrase.is_empty(),
+                passphrase_keychain_id: None,
+                plaintext_passphrase: (!form.passphrase.is_empty())
+                    .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
+            },
+            SshAuthTab::ManagedKey => SavedAuth::ManagedKey {
+                key_id: form.managed_key_id.trim().to_string(),
+                passphrase_keychain_id: None,
+                plaintext_passphrase: (!form.passphrase.is_empty())
+                    .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
+            },
+            SshAuthTab::Certificate => SavedAuth::Certificate {
+                key_path: form.key_path.trim().to_string(),
+                cert_path: form.cert_path.trim().to_string(),
+                has_passphrase: !form.passphrase.is_empty(),
+                passphrase_keychain_id: None,
+                plaintext_passphrase: (!form.passphrase.is_empty())
+                    .then(|| SecretString::from(std::mem::take(&mut form.passphrase))),
+            },
+            SshAuthTab::TwoFactor => SavedAuth::KeyboardInteractive,
+        }
     };
     saved_authentication_plan(
         fallback,
@@ -460,127 +481,59 @@ pub fn saved_mosh_auth_from_form(form: &mut NewConnectionForm) -> SavedAuth {
     )
 }
 
-pub fn runtime_mosh_auth_from_form(form: &mut NewConnectionForm) -> AuthMethod {
-    let fallback = match form.auth_tab {
-        SshAuthTab::Password => {
-            if form.empty_password {
-                form.password.zeroize();
-                AuthMethod::password("")
-            } else if form.password.is_empty() {
-                AuthMethod::password_prompt()
-            } else {
-                AuthMethod::password_secret(take_zeroizing_secret(&mut form.password))
+pub fn runtime_mosh_auth_from_form(
+    form: &mut NewConnectionForm,
+    store: &ConnectionStore,
+) -> Option<AuthMethod> {
+    let fallback = if let Some(credential_id) = &form.shared_credential_id {
+        oxideterm_session_adapter::auth_method_from_saved_auth(
+            store,
+            &SavedAuth::Shared {
+                credential_id: credential_id.clone(),
+            },
+        )?
+    } else {
+        match form.auth_tab {
+            SshAuthTab::Password => {
+                if form.empty_password {
+                    form.password.zeroize();
+                    AuthMethod::password("")
+                } else if form.password.is_empty() {
+                    AuthMethod::password_prompt()
+                } else {
+                    AuthMethod::password_secret(take_zeroizing_secret(&mut form.password))
+                }
             }
+            SshAuthTab::Agent => AuthMethod::Agent,
+            SshAuthTab::DefaultKey => AuthMethod::key_secret(
+                "",
+                (!form.passphrase.is_empty()).then(|| take_zeroizing_secret(&mut form.passphrase)),
+            ),
+            SshAuthTab::SshKey => AuthMethod::key_secret(
+                form.key_path.trim().to_string(),
+                (!form.passphrase.is_empty()).then(|| take_zeroizing_secret(&mut form.passphrase)),
+            ),
+            SshAuthTab::ManagedKey => AuthMethod::managed_key_secret(
+                form.managed_key_id.trim().to_string(),
+                (!form.passphrase.is_empty()).then(|| take_zeroizing_secret(&mut form.passphrase)),
+            ),
+            SshAuthTab::Certificate => AuthMethod::certificate_secret(
+                form.key_path.trim().to_string(),
+                form.cert_path.trim().to_string(),
+                (!form.passphrase.is_empty()).then(|| take_zeroizing_secret(&mut form.passphrase)),
+            ),
+            SshAuthTab::TwoFactor => AuthMethod::KeyboardInteractive,
         }
-        SshAuthTab::Agent => AuthMethod::Agent,
-        SshAuthTab::DefaultKey => AuthMethod::key_secret(
-            "",
-            (!form.passphrase.is_empty()).then(|| take_zeroizing_secret(&mut form.passphrase)),
-        ),
-        SshAuthTab::SshKey => AuthMethod::key_secret(
-            form.key_path.trim().to_string(),
-            (!form.passphrase.is_empty()).then(|| take_zeroizing_secret(&mut form.passphrase)),
-        ),
-        SshAuthTab::ManagedKey => AuthMethod::managed_key_secret(
-            form.managed_key_id.trim().to_string(),
-            (!form.passphrase.is_empty()).then(|| take_zeroizing_secret(&mut form.passphrase)),
-        ),
-        SshAuthTab::Certificate => AuthMethod::certificate_secret(
-            form.key_path.trim().to_string(),
-            form.cert_path.trim().to_string(),
-            (!form.passphrase.is_empty()).then(|| take_zeroizing_secret(&mut form.passphrase)),
-        ),
-        SshAuthTab::TwoFactor => AuthMethod::KeyboardInteractive,
     };
-    runtime_authentication_plan(
+    Some(runtime_authentication_plan(
         fallback,
         form.gssapi_enabled,
         &form.gssapi_server_identity,
         form.gssapi_delegate_credentials,
-    )
+    ))
 }
 
-fn runtime_mosh_auth_from_saved(
-    auth: &SavedAuth,
-    secret: Option<SecretString>,
-) -> Option<AuthMethod> {
-    if let SavedAuth::KerberosPreferred {
-        server_identity,
-        delegate_credentials,
-        fallback,
-    } = auth
-    {
-        return Some(AuthMethod::kerberos_preferred(
-            runtime_mosh_auth_from_saved(fallback, secret)?,
-            server_identity.clone(),
-            *delegate_credentials,
-        ));
-    }
-    let secret = secret.map(SecretString::into_zeroizing);
-    Some(match auth {
-        SavedAuth::Password { .. } => AuthMethod::password_secret(secret?),
-        SavedAuth::Key { key_path, .. } => AuthMethod::key_secret(key_path.clone(), secret),
-        SavedAuth::ManagedKey { key_id, .. } => {
-            AuthMethod::managed_key_secret(key_id.clone(), secret)
-        }
-        SavedAuth::Certificate {
-            key_path,
-            cert_path,
-            ..
-        } => AuthMethod::certificate_secret(key_path.clone(), cert_path.clone(), secret),
-        SavedAuth::KeyboardInteractive => AuthMethod::KeyboardInteractive,
-        SavedAuth::Agent => AuthMethod::Agent,
-        SavedAuth::KerberosPreferred { .. } => unreachable!("handled above"),
-    })
-}
-
-pub fn runtime_mosh_config_from_saved(
-    store: &ConnectionStore,
-    profile: &oxideterm_connections::MoshProfile,
-    mut secrets: SavedMoshProfileRuntimeSecrets,
-    auth_override: Option<AuthMethod>,
-) -> Option<SshConfig> {
-    if secrets.proxy_chain.len() != profile.proxy_chain.len() {
-        return None;
-    }
-    let auth = auth_override
-        .or_else(|| runtime_mosh_auth_from_saved(&profile.auth, secrets.auth.take()))?;
-    let proxy_chain = profile
-        .proxy_chain
-        .iter()
-        .zip(secrets.proxy_chain)
-        .map(|(hop, secret)| {
-            Some(ProxyHopConfig {
-                totp: store.totp_binding(hop.totp_credential_id.as_deref()),
-                host: hop.host.clone(),
-                port: hop.port,
-                username: hop.username.clone(),
-                auth: runtime_mosh_auth_from_saved(&hop.auth, secret)?,
-                agent_forwarding: hop.agent_forwarding,
-                identity_agent: hop.identity_agent.clone(),
-                agent_forwarding_socket: hop.agent_forwarding_socket.clone(),
-                legacy_ssh_compatibility: hop.legacy_ssh_compatibility,
-                ssh_algorithms: hop.ssh_algorithms.clone(),
-                strict_host_key_checking: true,
-                trust_host_key: None,
-                expected_host_key_fingerprint: None,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(SshConfig {
-        host: profile.host.clone(),
-        port: profile.ssh_port,
-        username: profile.username.clone(),
-        auth,
-        proxy_chain: (!proxy_chain.is_empty()).then_some(proxy_chain),
-        identity_agent: profile.identity_agent.clone(),
-        legacy_ssh_compatibility: profile.legacy_ssh_compatibility,
-        ssh_algorithms: profile.ssh_algorithms.clone(),
-        strict_host_key_checking: true,
-        pre_connect_command: profile.pre_connect_command.clone(),
-        ..SshConfig::default()
-    })
-}
+pub use oxideterm_session_adapter::runtime_mosh_config_from_saved;
 
 pub fn mosh_options_from_profile(
     profile: &oxideterm_connections::MoshProfile,
@@ -802,6 +755,14 @@ fn proxy_hop_auth_target_matches(left: &SavedProxyHop, right: &SavedProxyHop) ->
             left.auth.conventional_fallback(),
             right.auth.conventional_fallback(),
         ) {
+            (
+                SavedAuth::Shared {
+                    credential_id: left,
+                },
+                SavedAuth::Shared {
+                    credential_id: right,
+                },
+            ) => left == right,
             (SavedAuth::Password { .. }, SavedAuth::Password { .. })
             | (SavedAuth::KeyboardInteractive, SavedAuth::KeyboardInteractive)
             | (SavedAuth::Agent, SavedAuth::Agent) => true,
@@ -841,7 +802,37 @@ fn proxy_hop_auth_target_matches(left: &SavedProxyHop, right: &SavedProxyHop) ->
         }
 }
 
+pub fn saved_ssh_login_credential_missing(
+    store: &ConnectionStore,
+    connection: &SavedConnection,
+) -> bool {
+    let missing = |auth: &SavedAuth| {
+        auth.shared_credential_id().is_some_and(|id| {
+            store
+                .ssh_login_credential(id)
+                .is_none_or(|credential| credential.validate().is_err())
+        })
+    };
+    if missing(&connection.auth) {
+        return true;
+    }
+    if connection.proxy_command.is_some() {
+        return false;
+    }
+    if connection.proxy_chain.is_empty() {
+        connection
+            .options
+            .jump_host
+            .as_deref()
+            .and_then(|id| store.get(id))
+            .is_some_and(|jump| missing(&jump.auth))
+    } else {
+        connection.proxy_chain.iter().any(|hop| missing(&hop.auth))
+    }
+}
+
 pub enum SavedSshOpen {
+    MissingLoginCredential,
     Authenticate(SavedConnection),
     Connect { config: SshConfig, title: String },
 }
@@ -863,6 +854,9 @@ pub fn prepare_saved_ssh_open(
                 title: connection.name.clone(),
             }
         }
+        None if saved_ssh_login_credential_missing(store, connection) => {
+            SavedSshOpen::MissingLoginCredential
+        }
         _ => SavedSshOpen::Authenticate(connection.clone()),
     };
     Some((plan, open_sftp))
@@ -875,6 +869,24 @@ fn saved_connection_requires_credentials(config: Option<&SshConfig>) -> bool {
 #[cfg(test)]
 mod saved_connection_open_tests {
     use super::*;
+
+    #[test]
+    fn shared_login_missing_from_saved_jump_is_reported_for_open_and_test() {
+        use crate::session_manager::{SavedSshTest, prepare_saved_ssh_test};
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(br#"{"connections":[{"id":"app","name":"Application","host":"app.test","port":22,"username":"operator","auth":{"type":"agent"},"proxy_chain":[{"host":"gateway.test","port":22,"username":"gateway-user","auth":{"type":"shared","credential_id":"removed-login"}}],"created_at":"2026-01-01T00:00:00Z"}]}"#).unwrap();
+        let store = ConnectionStore::load_read_only(file.path()).unwrap();
+        let settings = Default::default();
+        assert!(matches!(
+            prepare_saved_ssh_open(&store, &settings, "app", false),
+            Some((SavedSshOpen::MissingLoginCredential, _))
+        ));
+        let i18n = oxideterm_i18n::I18n::default();
+        assert!(
+            matches!(prepare_saved_ssh_test(&store, &settings, "app", &i18n), SavedSshTest::Missing(message) if message == i18n.t("settings_view.ssh_login.unavailable"))
+        );
+    }
 
     #[test]
     fn missing_credentials_open_the_authentication_form_without_blocking_configured_methods() {

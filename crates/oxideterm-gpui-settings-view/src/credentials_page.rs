@@ -25,6 +25,9 @@ use oxideterm_gpui_ui::{
 };
 use oxideterm_i18n::I18n;
 use std::{collections::HashSet, ops::Deref, rc::Rc};
+mod ssh_login;
+pub(crate) use ssh_login::LOGIN_KEY_SOURCES;
+pub use ssh_login::SshLoginAction;
 mod totp;
 
 const PRIVILEGE_SCOPE_LIST_WIDTH: f32 = 280.0; // Match the current scope rail width on comfortable layouts.
@@ -73,6 +76,7 @@ pub use actions::CredentialOutcome;
 
 #[derive(Clone)]
 pub enum CredentialRequest {
+    Login(SshLoginAction),
     SelectScope(String),
     BeginPrivilege,
     EditPrivilege(String, String),
@@ -109,6 +113,7 @@ impl CredentialPage<'_> {
     ) -> AnyElement {
         use oxideterm_settings_model::SettingsSectionId::*;
         match section {
+            SshLoginCredentials => self.ssh_login(cx),
             PrivilegeCredentials => self.credentials(cx),
             PrivilegeTotp => self.totp(cx),
             _ => div().into_any_element(),

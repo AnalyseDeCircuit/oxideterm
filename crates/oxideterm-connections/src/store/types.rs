@@ -9,6 +9,7 @@ pub const GLOBAL_UPSTREAM_PROXY_PASSWORD_KEYCHAIN_ID: &str = "oxide_global_upstr
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthType {
+    Shared,
     Password,
     Key,
     ManagedKey,
@@ -20,6 +21,7 @@ pub enum AuthType {
 impl AuthType {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Shared => "shared",
             Self::Password => "password",
             Self::Key => "key",
             Self::ManagedKey => "managed_key",
@@ -30,9 +32,12 @@ impl AuthType {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SavedAuth {
+    Shared {
+        credential_id: String,
+    },
     Password {
         #[serde(default, skip_serializing_if = "is_false")]
         empty_password: bool,
@@ -112,6 +117,7 @@ impl SavedAuth {
 
     pub fn auth_type(&self) -> AuthType {
         match self {
+            Self::Shared { .. } => AuthType::Shared,
             Self::Password { .. } => AuthType::Password,
             Self::Key { .. } => AuthType::Key,
             Self::ManagedKey { .. } => AuthType::ManagedKey,
@@ -143,6 +149,14 @@ impl SavedAuth {
             Self::ManagedKey { key_id, .. } => Some(key_id),
             Self::KerberosPreferred { fallback, .. } => fallback.managed_key_id(),
             _ => None,
+        }
+    }
+
+    pub fn shared_credential_id(&self) -> Option<&str> {
+        if let Self::Shared { credential_id } = self.conventional_fallback() {
+            Some(credential_id)
+        } else {
+            None
         }
     }
 
@@ -789,6 +803,8 @@ impl<'de> Deserialize<'de> for SavedPrivilegeCredential {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProxyHopInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_credential_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp_credential_id: Option<String>,
     pub host: String,
     pub port: u16,
@@ -823,6 +839,7 @@ impl From<&SavedProxyHop> for ProxyHopInfo {
             host: hop.host.clone(),
             port: hop.port,
             username: hop.username.clone(),
+            shared_credential_id: hop.auth.shared_credential_id().map(str::to_owned),
             auth_type: hop.auth.auth_type(),
             empty_password: hop.auth.uses_empty_password(),
             key_path: hop.auth.key_path().map(ToOwned::to_owned),
@@ -936,6 +953,8 @@ impl SavedConnection {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConnectionInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_credential_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp_credential_id: Option<String>,
     pub id: String,
@@ -1077,6 +1096,7 @@ impl From<&SavedConnection> for ConnectionInfo {
             host: conn.host.clone(),
             port: conn.port,
             username: conn.username.clone(),
+            shared_credential_id: conn.auth.shared_credential_id().map(str::to_owned),
             auth_type: conn.auth.auth_type(),
             empty_password: conn.auth.uses_empty_password(),
             key_path: conn.auth.key_path().map(ToOwned::to_owned),
@@ -2206,6 +2226,13 @@ impl TelnetProfile {
 }
 
 impl MoshProfile {
+    pub fn ssh_auths(&self) -> impl Iterator<Item = &SavedAuth> {
+        std::iter::once(&self.auth).chain(self.proxy_chain.iter().map(|p| &p.auth))
+    }
+    pub(crate) fn ssh_auths_mut(&mut self) -> impl Iterator<Item = &mut SavedAuth> {
+        std::iter::once(&mut self.auth).chain(self.proxy_chain.iter_mut().map(|p| &mut p.auth))
+    }
+
     pub fn new(
         name: impl Into<String>,
         host: impl Into<String>,
@@ -2291,6 +2318,33 @@ impl MoshProfile {
 }
 
 impl StandaloneSftpProfile {
+    pub fn ssh_auths(&self) -> impl Iterator<Item = &SavedAuth> {
+        std::iter::once(&self.auth)
+            .chain(self.proxy_chain.iter().map(|p| &p.auth))
+            .chain(
+                self.secondary_endpoint
+                    .iter()
+                    .filter(|_| self.transfer_mode == StandaloneSftpTransferMode::RemoteRemote)
+                    .flat_map(|p| {
+                        std::iter::once(&p.auth).chain(p.proxy_chain.iter().map(|h| &h.auth))
+                    }),
+            )
+    }
+    pub(crate) fn ssh_auths_mut(&mut self) -> impl Iterator<Item = &mut SavedAuth> {
+        let remote_remote = self.transfer_mode == StandaloneSftpTransferMode::RemoteRemote;
+        std::iter::once(&mut self.auth)
+            .chain(self.proxy_chain.iter_mut().map(|p| &mut p.auth))
+            .chain(
+                self.secondary_endpoint
+                    .iter_mut()
+                    .filter(move |_| remote_remote)
+                    .flat_map(|p| {
+                        std::iter::once(&mut p.auth)
+                            .chain(p.proxy_chain.iter_mut().map(|h| &mut h.auth))
+                    }),
+            )
+    }
+
     pub fn new(
         name: impl Into<String>,
         host: impl Into<String>,
@@ -2540,6 +2594,8 @@ impl fmt::Debug for SavedConnectionRuntimeSecrets {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConnectionStoreData {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_login_credentials: Vec<SshLoginCredential>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub ssh_identity_generations: std::collections::BTreeMap<String, Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2617,6 +2673,7 @@ pub struct ConnectionStoreData {
 impl Default for ConnectionStoreData {
     fn default() -> Self {
         Self {
+            ssh_login_credentials: Vec::new(),
             plugin_tombstones: Vec::new(),
             ssh_identity_generations: Default::default(),
             plugin_profiles: Vec::new(),
@@ -2796,6 +2853,8 @@ pub struct SavedConnectionSyncRecord {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedConnectionsSyncSnapshot {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_login_credentials: Vec<SshLoginCredential>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plugin_profiles: Vec<PluginConnectionProfile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
