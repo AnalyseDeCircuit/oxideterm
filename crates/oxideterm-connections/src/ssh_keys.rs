@@ -108,7 +108,11 @@ fn xshell_ed25519_private_prefix<'a>(
 /// empty comment string. The key material is intact, but OpenSSH and `ssh-key`
 /// reject the file because the private section ends after a single padding byte.
 /// Rebuild only that exact structure and verify the result before returning it.
-pub fn repair_xshell_openssh_ed25519_private_key(private_key: &str) -> Option<Zeroizing<String>> {
+/// Callers are limited to managed-key import so the normalized text is what gets
+/// persisted; later discovery and authentication then see a well-formed key.
+pub(crate) fn repair_xshell_openssh_ed25519_private_key(
+    private_key: &str,
+) -> Option<Zeroizing<String>> {
     let body = openssh_private_key_body(private_key)?;
     let decoded = Zeroizing::new(BASE64.decode(body.as_bytes()).ok()?);
     let raw = decoded.as_slice();
@@ -235,15 +239,10 @@ pub(crate) fn default_private_key_status(
         return None;
     }
     let key_data = Zeroizing::new(std::fs::read_to_string(path).ok()?);
-    let repaired = repair_xshell_openssh_ed25519_private_key(key_data.as_str());
-    let key_data = repaired
-        .as_deref()
-        .map(String::as_str)
-        .unwrap_or(key_data.as_str());
-    if private_key_text_looks_unsupported_direct_key(key_data) {
+    if private_key_text_looks_unsupported_direct_key(&key_data) {
         return None;
     }
-    match russh::keys::decode_secret_key(key_data, passphrase) {
+    match russh::keys::decode_secret_key(&key_data, passphrase) {
         Ok(_) => Some(DefaultPrivateKeyStatus::Loadable),
         Err(error) if private_key_error_is_passphrase_related(&error) => {
             Some(DefaultPrivateKeyStatus::RequiresPassphrase)

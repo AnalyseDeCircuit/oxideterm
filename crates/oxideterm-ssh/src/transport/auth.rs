@@ -412,14 +412,6 @@ fn decode_private_key_for_auth(
     passphrase: Option<&str>,
 ) -> Result<PrivateKey, SshTransportError> {
     let passphrase_supplied = passphrase.is_some_and(|value| !value.is_empty());
-    // Xshell omits the empty comment string from unencrypted Ed25519 exports.
-    // Normalize that exact structure before the strict parser reports the file
-    // as an unsupported private-key format.
-    let repaired = oxideterm_connections::repair_xshell_openssh_ed25519_private_key(private_key);
-    let private_key = repaired
-        .as_deref()
-        .map(String::as_str)
-        .unwrap_or(private_key);
     let key = russh::keys::decode_secret_key(private_key, passphrase).map_err(|error| {
         let kind = classify_private_key_decode_error(private_key, &error, passphrase_supplied);
         SshTransportError::AuthenticationFailed(private_key_auth_error_message(
@@ -841,97 +833,8 @@ async fn connect_agent_client(
 #[cfg(test)]
 mod private_key_auth_error_tests {
     use super::*;
-    use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
     use rand10::{rand_core::UnwrapErr, rngs::SysRng};
-    use russh::keys::PublicKeyBase64;
     use russh::keys::ssh_key::LineEnding;
-
-    const OPENSSH_PRIVATE_KEY_HEADER: &str = "-----BEGIN OPENSSH PRIVATE KEY-----";
-    const OPENSSH_PRIVATE_KEY_FOOTER: &str = "-----END OPENSSH PRIVATE KEY-----";
-    const OPENSSH_KEY_MAGIC: &[u8] = b"openssh-key-v1\0";
-    const OPENSSH_BLOCK_SIZE: usize = 8;
-    const OPENSSH_PADDING: [u8; OPENSSH_BLOCK_SIZE] = [1, 2, 3, 4, 5, 6, 7, 8];
-
-    fn fixture_read_u32(bytes: &[u8], offset: &mut usize) -> u32 {
-        let value = u32::from_be_bytes(
-            bytes[*offset..*offset + 4]
-                .try_into()
-                .expect("fixture integer"),
-        );
-        *offset += 4;
-        value
-    }
-
-    fn fixture_read_string<'a>(bytes: &'a [u8], offset: &mut usize) -> &'a [u8] {
-        let len = usize::try_from(fixture_read_u32(bytes, offset)).expect("fixture length");
-        let value = &bytes[*offset..*offset + len];
-        *offset += len;
-        value
-    }
-
-    fn xshell_malformed_ed25519_key_text() -> (String, Vec<u8>) {
-        let mut rng = UnwrapErr(SysRng);
-        let key = PrivateKey::random(&mut rng, Algorithm::Ed25519).unwrap();
-        let public_key = key.public_key().public_key_bytes();
-        let valid = key.to_openssh(LineEnding::LF).unwrap().to_string();
-        let body = valid
-            .lines()
-            .filter(|line| !line.starts_with("-----"))
-            .collect::<String>();
-        let raw = BASE64.decode(body).unwrap();
-
-        let mut offset = OPENSSH_KEY_MAGIC.len();
-        let _cipher = fixture_read_string(&raw, &mut offset);
-        let _kdf = fixture_read_string(&raw, &mut offset);
-        let _kdf_options = fixture_read_string(&raw, &mut offset);
-        assert_eq!(fixture_read_u32(&raw, &mut offset), 1);
-        let _outer_public = fixture_read_string(&raw, &mut offset);
-        let private_length_offset = offset;
-        let private_length =
-            usize::try_from(fixture_read_u32(&raw, &mut offset)).expect("fixture private length");
-        let private = &raw[offset..offset + private_length];
-
-        let mut private_offset = 0;
-        let _ = fixture_read_u32(private, &mut private_offset);
-        let _ = fixture_read_u32(private, &mut private_offset);
-        let _ = fixture_read_string(private, &mut private_offset);
-        let _ = fixture_read_string(private, &mut private_offset);
-        let _ = fixture_read_string(private, &mut private_offset);
-        assert_eq!(
-            fixture_read_u32(private, &mut private_offset),
-            0,
-            "fixture comment must be empty"
-        );
-        assert_eq!(
-            &private[private_offset..],
-            &OPENSSH_PADDING
-                [..OPENSSH_BLOCK_SIZE - (private_offset % OPENSSH_BLOCK_SIZE)]
-        );
-
-        // Xshell omits the four-byte empty comment field and repads the section.
-        let mut malformed_private = private[..private_offset - 4].to_vec();
-        let padding_len = OPENSSH_BLOCK_SIZE - (malformed_private.len() % OPENSSH_BLOCK_SIZE);
-        malformed_private.extend_from_slice(&OPENSSH_PADDING[..padding_len]);
-        let mut malformed_raw = raw[..private_length_offset].to_vec();
-        malformed_raw.extend_from_slice(
-            &u32::try_from(malformed_private.len())
-                .expect("malformed private length")
-                .to_be_bytes(),
-        );
-        malformed_raw.extend_from_slice(&malformed_private);
-
-        let encoded = BASE64.encode(malformed_raw);
-        let mut text = String::new();
-        text.push_str(OPENSSH_PRIVATE_KEY_HEADER);
-        text.push('\n');
-        for line in encoded.as_bytes().chunks(70) {
-            text.push_str(std::str::from_utf8(line).expect("fixture base64"));
-            text.push('\n');
-        }
-        text.push_str(OPENSSH_PRIVATE_KEY_FOOTER);
-        text.push('\n');
-        (text, public_key)
-    }
 
     fn generated_key_text(passphrase: Option<&str>) -> String {
         let path = std::env::temp_dir().join(format!(
@@ -977,20 +880,6 @@ mod private_key_auth_error_tests {
                 "{diagnostic}: {error}"
             );
         }
-    }
-
-    #[test]
-    fn auth_accepts_xshell_ed25519_export_missing_comment_field() {
-        let (malformed, expected_public_key) = xshell_malformed_ed25519_key_text();
-        assert!(
-            russh::keys::decode_secret_key(&malformed, None).is_err(),
-            "fixture must reproduce the Xshell parse failure"
-        );
-
-        let key = decode_private_key_for_auth(&malformed, None)
-            .expect("Xshell Ed25519 export should be normalized before decoding");
-        assert_eq!(key.algorithm(), Algorithm::Ed25519);
-        assert_eq!(key.public_key().public_key_bytes(), expected_public_key);
     }
 }
 
