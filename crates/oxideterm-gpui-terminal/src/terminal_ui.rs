@@ -68,6 +68,10 @@ pub enum TerminalBellPolicy {
     Inherit,
     Silent,
     TabHighlight,
+    SoftFlash,
+    EdgeGlow,
+    CursorPulse,
+    HeaderStrip,
 }
 
 #[derive(Clone)]
@@ -201,6 +205,21 @@ impl TerminalUiPreferenceOverrides {
         }
         if let Some(bell_policy) = self.bell_policy {
             preferences.bell_policy = bell_policy;
+        }
+    }
+}
+
+impl TerminalUiPreferences {
+    /// Resolves the effective visual bell style by applying any per-connection
+    /// bell policy override on top of the global terminal bell style.
+    pub fn effective_bell_style(&self) -> TerminalBellStyle {
+        match self.bell_policy {
+            TerminalBellPolicy::Inherit | TerminalBellPolicy::TabHighlight => self.bell_style,
+            TerminalBellPolicy::Silent => TerminalBellStyle::Off,
+            TerminalBellPolicy::SoftFlash => TerminalBellStyle::SoftFlash,
+            TerminalBellPolicy::EdgeGlow => TerminalBellStyle::EdgeGlow,
+            TerminalBellPolicy::CursorPulse => TerminalBellStyle::CursorPulse,
+            TerminalBellPolicy::HeaderStrip => TerminalBellStyle::HeaderStrip,
         }
     }
 }

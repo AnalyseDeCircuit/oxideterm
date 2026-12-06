@@ -7955,6 +7955,18 @@ impl ConnectionFormView {
             ConnectionTerminalBellPolicy::TabHighlight => {
                 self.i18n.t("ssh.form.terminal_bell_tab_highlight")
             }
+            ConnectionTerminalBellPolicy::SoftFlash => {
+                self.i18n.t("settings_view.terminal.bell_style_soft_flash")
+            }
+            ConnectionTerminalBellPolicy::EdgeGlow => {
+                self.i18n.t("settings_view.terminal.bell_style_edge_glow")
+            }
+            ConnectionTerminalBellPolicy::CursorPulse => self
+                .i18n
+                .t("settings_view.terminal.bell_style_cursor_pulse"),
+            ConnectionTerminalBellPolicy::HeaderStrip => self
+                .i18n
+                .t("settings_view.terminal.bell_style_header_strip"),
         };
 
         let mut controls: Vec<AnyElement> = vec![

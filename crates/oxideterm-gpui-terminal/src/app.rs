@@ -2360,9 +2360,7 @@ impl TerminalPane {
         if !preferences.crt_effect {
             self.crt_power_off_started_at = None;
         }
-        if preferences.bell_style == TerminalBellStyle::Off
-            || preferences.bell_policy == TerminalBellPolicy::Silent
-        {
+        if preferences.effective_bell_style() == TerminalBellStyle::Off {
             self.bell_flash_started_at = None;
         }
         self.settings = next_settings;
@@ -4417,7 +4415,7 @@ impl TerminalPane {
                 if self.preferences.bell_policy == TerminalBellPolicy::TabHighlight {
                     cx.emit(TerminalPaneEvent::BellActivity);
                 }
-                let style = self.preferences.bell_style;
+                let style = self.preferences.effective_bell_style();
                 if style == TerminalBellStyle::Off {
                     return TerminalEventEffect::default();
                 }

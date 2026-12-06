@@ -236,6 +236,10 @@ pub enum ConnectionTerminalBellPolicy {
     Inherit,
     Silent,
     TabHighlight,
+    SoftFlash,
+    EdgeGlow,
+    CursorPulse,
+    HeaderStrip,
 }
 
 impl ConnectionTerminalBellPolicy {

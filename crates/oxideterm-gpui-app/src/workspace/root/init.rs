@@ -2115,6 +2115,10 @@ pub(in crate::workspace) fn terminal_preference_overrides(
             ConnectionTerminalBellPolicy::Inherit => TerminalBellPolicy::Inherit,
             ConnectionTerminalBellPolicy::Silent => TerminalBellPolicy::Silent,
             ConnectionTerminalBellPolicy::TabHighlight => TerminalBellPolicy::TabHighlight,
+            ConnectionTerminalBellPolicy::SoftFlash => TerminalBellPolicy::SoftFlash,
+            ConnectionTerminalBellPolicy::EdgeGlow => TerminalBellPolicy::EdgeGlow,
+            ConnectionTerminalBellPolicy::CursorPulse => TerminalBellPolicy::CursorPulse,
+            ConnectionTerminalBellPolicy::HeaderStrip => TerminalBellPolicy::HeaderStrip,
         }),
     }
 }

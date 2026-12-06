@@ -338,7 +338,8 @@ impl Render for TerminalPane {
             let next = settled.saturating_add(super::THEME_DILATION_SETTLE_ROWS_PER_FRAME);
             self.theme_dilation_settle_row = (next < viewport_rows).then_some(next);
         }
-        let bell_duration_ms = terminal_visual_bell_duration_ms(self.preferences.bell_style);
+        let bell_duration_ms =
+            terminal_visual_bell_duration_ms(self.preferences.effective_bell_style());
         let bell_progress = if bell_duration_ms == 0 {
             None
         } else {
@@ -463,7 +464,7 @@ impl Render for TerminalPane {
                 .inset_0()
                 .bg(rgba((self.theme.background << 8) | alpha))
         });
-        let bell_style = self.preferences.bell_style;
+        let bell_style = self.preferences.effective_bell_style();
         let bell_accent = self.theme.tokens.ui.accent;
         let bell_overlay_layer = bell_progress.and_then(|progress| match bell_style {
             TerminalBellStyle::SoftFlash => Some(
