@@ -641,7 +641,7 @@ pub(super) fn render_section(
         }
         SftpOpening | SftpPerformance | SftpConflict => c.settings_sftp_section(section, cx),
         IdeEditing | IdeTypography | IdeAgent | IdeAgentPrivacy => {
-            c.settings_ide_section(section, state.ide_custom, cx)
+            c.settings_ide_section(section, state.ide_custom, false, cx)
         }
         AppearanceTheme | AppearanceBackground | AppearanceLayout | AppearanceEffects
         | AppearanceAppIcon => {

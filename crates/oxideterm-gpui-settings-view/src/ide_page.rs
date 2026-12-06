@@ -1,4 +1,9 @@
 use gpui::{AnyElement, App, div, prelude::*, px, rgb, rgba};
+use oxideterm_gpui_ui::badge::{StatusPillOptions, StatusTone, status_pill};
+use oxideterm_gpui_ui::button::{
+    ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonOptions,
+    toolbar_action_button,
+};
 use oxideterm_gpui_ui::text_input::TextInputContentAlign;
 use oxideterm_settings::PersistedSettings;
 use oxideterm_settings_model::SettingsSectionId;
@@ -19,6 +24,7 @@ impl SettingsControls<'_> {
         &self,
         section: SettingsSectionId,
         custom_cjk: bool,
+        remote_agent_installed: bool,
         cx: &App,
     ) -> AnyElement {
         let settings = self.settings;
@@ -44,7 +50,7 @@ impl SettingsControls<'_> {
                 ]),
             ),
             SettingsSectionId::IdeTypography => self.ide_typography_card(settings, custom_cjk, cx),
-            SettingsSectionId::IdeAgent => self.ide_agent_card(),
+            SettingsSectionId::IdeAgent => self.ide_agent_card(remote_agent_installed),
             SettingsSectionId::IdeAgentPrivacy => self.ide_agent_privacy_card(),
             _ => div().into_any_element(),
         }
@@ -194,7 +200,68 @@ impl SettingsControls<'_> {
         )
     }
 
-    fn ide_agent_card(&self) -> AnyElement {
+    fn ide_agent_card(&self, remote_agent_installed: bool) -> AnyElement {
+        let status_badge = status_pill(
+            self.tokens,
+            self.i18n.t(if remote_agent_installed {
+                "settings_view.general.cli_installed"
+            } else {
+                "settings_view.general.cli_not_installed"
+            }),
+            StatusPillOptions::new(if remote_agent_installed {
+                StatusTone::Success
+            } else {
+                StatusTone::Warning
+            })
+            .compact(),
+        );
+        let dispatch = self.dispatch.clone();
+        let right_controls = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(self.tokens.radii.sm))
+                    .border_1()
+                    .border_color(rgba(
+                        (self.tokens.ui.border << 8)
+                            | IDE_SETTINGS_AGENT_SUBTLE_BORDER_ALPHA as u32,
+                    ))
+                    .bg(rgb(self.tokens.ui.bg_panel))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .child(self.i18n.t("settings_view.ide.agent_binary_size")),
+            )
+            .when(!remote_agent_installed, |el| {
+                el.child(toolbar_action_button(
+                    self.tokens,
+                    self.i18n.t("command_palette.cmd_open_plugin_manager"),
+                    None,
+                    ToolbarButtonOptions {
+                        button: ButtonOptions {
+                            variant: ButtonVariant::Secondary,
+                            size: ButtonSize::Sm,
+                            radius: ButtonRadius::Md,
+                            disabled: false,
+                        },
+                        height: Some(26.0),
+                        padding_x: Some(10.0),
+                        ..ToolbarButtonOptions::default()
+                    },
+                    move |_, window, cx| {
+                        dispatch(
+                            crate::components::SettingsWindowRequest::OpenPluginManager,
+                            window,
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    },
+                ))
+            });
         self.settings_card(
             "settings_view.ide.agent_title",
             "settings_view.ide.agent_description",
@@ -214,9 +281,10 @@ impl SettingsControls<'_> {
                 self.card_separator(),
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap(px(16.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex()
@@ -224,10 +292,17 @@ impl SettingsControls<'_> {
                             .gap(px(4.0))
                             .child(
                                 div()
-                                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(self.tokens.ui.text))
-                                    .child(self.i18n.t("settings_view.ide.agent_supported")),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(self.tokens.ui.text))
+                                            .child(self.i18n.t("settings_view.ide.agent_supported")),
+                                    )
+                                    .child(status_badge),
                             )
                             .child(
                                 div()
@@ -236,21 +311,7 @@ impl SettingsControls<'_> {
                                     .child("x86_64, aarch64 (Linux)"),
                             ),
                     )
-                    .child(
-                        div()
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(self.tokens.radii.sm))
-                            .border_1()
-                            .border_color(rgba(
-                                (self.tokens.ui.border << 8)
-                                    | IDE_SETTINGS_AGENT_SUBTLE_BORDER_ALPHA as u32,
-                            ))
-                            .bg(rgb(self.tokens.ui.bg_panel))
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(self.i18n.t("settings_view.ide.agent_binary_size")),
-                    )
+                    .child(right_controls)
                     .into_any_element(),
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_xs))

@@ -104,7 +104,9 @@ pub enum SettingsPageData<'a> {
         KnowledgePageData<'a>,
     ),
     Sftp,
-    Ide,
+    Ide {
+        remote_agent_installed: bool,
+    },
     Terminal(TerminalSettingsSection),
 }
 
@@ -547,9 +549,14 @@ impl SettingsPageFrame<'_> {
                 )
             }
             SettingsPageData::Sftp => controls.settings_sftp_section(section, cx),
-            SettingsPageData::Ide => {
-                controls.settings_ide_section(section, state.read(cx).ide_cjk_font_custom, cx)
-            }
+            SettingsPageData::Ide {
+                remote_agent_installed,
+            } => controls.settings_ide_section(
+                section,
+                state.read(cx).ide_cjk_font_custom,
+                remote_agent_installed,
+                cx,
+            ),
             SettingsPageData::Terminal(terminal) => {
                 controls.terminal_settings_section(terminal, cx)
             }

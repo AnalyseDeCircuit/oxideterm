@@ -366,14 +366,14 @@ pub fn settings_tab_sections(
 ) -> Vec<SettingsSectionId> {
     match tab {
         SettingsTab::General => vec![
-            SettingsSectionId::GeneralStartup,
-            SettingsSectionId::GeneralWindowBehavior,
-            SettingsSectionId::GeneralAppLock,
             SettingsSectionId::GeneralLanguage,
-            SettingsSectionId::GeneralOfflineMode,
+            SettingsSectionId::GeneralWindowBehavior,
+            SettingsSectionId::GeneralStartup,
+            SettingsSectionId::GeneralAppLock,
             SettingsSectionId::GeneralExternalConnectionUris,
-            SettingsSectionId::GeneralDataDirectory,
             SettingsSectionId::GeneralCliCompanion,
+            SettingsSectionId::GeneralOfflineMode,
+            SettingsSectionId::GeneralDataDirectory,
         ],
         SettingsTab::Portable => vec![SettingsSectionId::PortableRuntime],
         SettingsTab::Terminal => terminal_settings_sections(dynamic.terminal_page).to_vec(),

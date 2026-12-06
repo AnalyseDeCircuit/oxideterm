@@ -255,6 +255,9 @@ impl SettingsSurfaceHost for WorkspaceApp {
     fn knowledge_available(&self, cx: &App) -> bool {
         self.knowledge_has_selected_collection(cx)
     }
+    fn remote_agent_installed(&self, _cx: &App) -> bool {
+        oxideterm_ide_fs::has_plugin_remote_agents()
+    }
     fn terminal_font(
         &self,
         cx: &App,

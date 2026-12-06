@@ -91,6 +91,13 @@ pub fn set_plugin_remote_agents(binaries: Vec<PluginRemoteAgentBinary>) {
     *guard = binaries;
 }
 
+pub fn has_plugin_remote_agents() -> bool {
+    let guard = PLUGIN_REMOTE_AGENTS
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    !guard.is_empty()
+}
+
 fn resolve_agent_binary(target: &str) -> Result<ResolvedAgentBinary, AgentError> {
     let file_name = format!("oxideterm-agent-{target}");
     if let Some(dir) = std::env::var_os("OXIDETERM_AGENT_DIR")

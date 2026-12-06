@@ -23,7 +23,7 @@ impl SettingsControls<'_> {
         let settings = self.settings;
         match section {
             SettingsSectionId::GeneralLanguage => self.settings_card(
-                "settings_view.general.language",
+                "",
                 "",
                 vec![self.select_setting_row(
                     "settings_view.general.language",
@@ -68,7 +68,7 @@ impl SettingsControls<'_> {
                         cx,
                     )
                 };
-                self.settings_card("settings_view.general.offline_mode", "", vec![row])
+                self.settings_card("", "", vec![row])
             }
             SettingsSectionId::GeneralExternalConnectionUris => self.settings_card(
                 "settings_view.general.connection_uri_integration",

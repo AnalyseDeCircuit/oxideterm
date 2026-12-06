@@ -21,7 +21,7 @@ pub use agent::{
     PluginRemoteAgentBinary, ReadFileResult as NodeAgentReadFileResult, RemoteAccess,
     SymbolIndexResult as NodeAgentSymbolIndexResult, SymbolInfo as NodeAgentSymbolInfo,
     SymbolKind as NodeAgentSymbolKind, WriteFileResult as NodeAgentWriteFileResult,
-    set_plugin_remote_agents,
+    has_plugin_remote_agents, set_plugin_remote_agents,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use local::LocalIdeFileSystem;
