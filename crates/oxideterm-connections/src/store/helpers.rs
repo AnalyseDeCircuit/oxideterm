@@ -239,7 +239,18 @@ pub(crate) fn prepare_managed_ssh_key(
     origin: ManagedSshKeyOrigin,
     allow_locked_openssh: bool,
 ) -> Result<ImportedManagedSshKey> {
-    let locked_key = if allow_locked_openssh && passphrase.is_none() {
+    // Store the normalized form so later authentication does not depend on a
+    // decoder-side repair for this Xshell export bug. The repair already
+    // validated and decoded the key, so reuse it instead of decoding again.
+    let (secret, repaired_key) =
+        match crate::ssh_keys::repair_xshell_openssh_ed25519_private_key(secret.expose_secret()) {
+            Some(repaired) => (
+                SecretString::from(repaired.openssh_text),
+                Some(repaired.private_key),
+            ),
+            None => (secret, None),
+        };
+    let locked_key = if repaired_key.is_none() && allow_locked_openssh && passphrase.is_none() {
         // OpenSSH stores the public key alongside the encrypted private data.
         PrivateKey::from_openssh(secret.expose_secret())
             .ok()
@@ -247,7 +258,7 @@ pub(crate) fn prepare_managed_ssh_key(
     } else {
         None
     };
-    let decoded_key = match locked_key {
+    let decoded_key = match repaired_key.or(locked_key) {
         Some(key) => key,
         None => decode_managed_private_key(&secret, passphrase)?,
     };
