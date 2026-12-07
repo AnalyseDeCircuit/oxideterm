@@ -243,6 +243,75 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn interaction_version_tracks_unechoed_input_and_screen_switches_but_not_log_output() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut terminal = TerminalSession::telnet_with_graphics_and_encoding(
+            TelnetSessionConfig {
+                host: "127.0.0.1".into(),
+                port: listener.local_addr().unwrap().port(),
+                pre_connect_command: None,
+                line_endings: Default::default(),
+            },
+            80,
+            24,
+            GraphicsOptions::default(),
+            TerminalEncoding::Utf8,
+            100,
+        );
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let wait_for_text = |terminal: &mut TerminalSession, text: &str| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                terminal.read_pending();
+                if terminal.buffer_text().contains(text) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "missing terminal output {text:?}"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let before = terminal.interaction_version().unwrap();
+        peer.write_all(b"ordinary log output\r\n").unwrap();
+        wait_for_text(&mut terminal, "ordinary log output");
+        assert_eq!(terminal.interaction_version(), Some(before));
+
+        let sends: [fn(&mut TerminalSession) -> Result<()>; 5] = [
+            |s| s.write_input(b"a"),
+            |s| s.write_protocol_bytes(b"b"),
+            |s| s.write_text("c"),
+            |s| s.paste_text("d"),
+            |s| s.paste_line("e\r"),
+        ];
+        let mut previous_input = before.0;
+        for (index, send) in sends.into_iter().enumerate() {
+            send(&mut terminal).unwrap();
+            let (input, grid, switches) = terminal.interaction_version().unwrap();
+            assert!(
+                input > previous_input,
+                "input path {index} kept its old version"
+            );
+            assert_eq!((grid, switches), (before.1, before.2));
+            previous_input = input;
+        }
+        let mut received = [0; 5];
+        peer.read_exact(&mut received).unwrap();
+        assert_eq!(&received, b"abcde");
+
+        peer.write_all(b"\x1b[?1049h\x1b[?1049lprimary restored")
+            .unwrap();
+        wait_for_text(&mut terminal, "primary restored");
+        assert_eq!(
+            terminal.interaction_version(),
+            Some((previous_input, before.1, before.2 + 2))
+        );
+        terminal.shutdown();
+    }
+
     #[tokio::test]
     async fn telnet_worker_uses_authenticated_proxy_and_keeps_telnet_negotiation() {
         use oxideterm_network_proxy::tcp::{

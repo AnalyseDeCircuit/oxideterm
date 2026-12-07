@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::workspace::{
-    WorkspaceNotificationKind, WorkspaceNotificationScope, WorkspaceNotificationSeverity,
+    TerminalLaunchOrigin, WorkspaceNotificationKind, WorkspaceNotificationScope,
+    WorkspaceNotificationSeverity,
     standalone_connections::{StandaloneConnectionKind, StandaloneConnectionLaunch},
 };
 use oxideterm_gpui_connections::profiles::{SavedSshOpen, prepare_saved_ssh_open};
@@ -74,6 +75,26 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.open_runtime_node_form(node_id, true, window, cx);
+    }
+
+    pub(in crate::workspace) fn cancel_new_connection_form(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(op) = self
+            .connection_form_state(cx)
+            .form
+            .as_ref()
+            .and_then(|form| form.discovery_origin.as_ref())
+            .and_then(|origin| {
+                self.public_mcp
+                    .discovery_open_for_instance(&origin.instance_id)
+            })
+        {
+            op.cancel();
+        }
+        self.close_new_connection_form(window, cx);
     }
 
     pub(in crate::workspace) fn close_new_connection_form(
@@ -403,7 +424,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_saved_connection_with_sftp(id, false, window, cx);
+        self.open_saved_connection_with_sftp(id, false, TerminalLaunchOrigin::Manual, window, cx);
     }
 
     /// `open_sftp_on_connect_override` is the Ctrl-click escape hatch; saved
@@ -412,6 +433,7 @@ impl WorkspaceApp {
         &mut self,
         id: &str,
         open_sftp_on_connect_override: bool,
+        origin: TerminalLaunchOrigin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -463,9 +485,10 @@ impl WorkspaceApp {
                     }
                     return;
                 }
-                self.open_saved_connection_prompt(
+                self.open_saved_connection_form(
                     id,
-                    SavedConnectionPromptAction::Connect,
+                    Some(SavedConnectionPromptAction::Connect),
+                    origin,
                     Some(
                         self.i18n
                             .t("sessionManager.edit_properties.password_required"),
@@ -481,6 +504,7 @@ impl WorkspaceApp {
             }
             SavedSshOpen::Connect { config, title } => self.start_saved_connection_flow(
                 id.to_string(),
+                origin,
                 config,
                 title,
                 None,
@@ -513,7 +537,14 @@ impl WorkspaceApp {
             );
             return;
         }
-        self.open_saved_connection_form(id, Some(action), error, window, cx);
+        self.open_saved_connection_form(
+            id,
+            Some(action),
+            TerminalLaunchOrigin::Manual,
+            error,
+            window,
+            cx,
+        );
     }
 
     pub(in crate::workspace) fn open_saved_connection_editor(
@@ -523,13 +554,14 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_saved_connection_form(id, None, error, window, cx);
+        self.open_saved_connection_form(id, None, TerminalLaunchOrigin::Manual, error, window, cx);
     }
 
     fn open_saved_connection_form(
         &mut self,
         id: &str,
         prompt: Option<SavedConnectionPromptAction>,
+        origin: TerminalLaunchOrigin,
         error: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -539,7 +571,7 @@ impl WorkspaceApp {
         }
         self.prepare_modal_interaction_boundary(cx);
         self.connections.flow.update(cx, |flow, cx| {
-            flow.open_saved_form(&self.connection_store, id, prompt, error, cx)
+            flow.open_saved_form(&self.connection_store, id, prompt, origin, error, cx)
         });
         self.focus_connection_form(window, cx);
     }
@@ -627,6 +659,7 @@ impl WorkspaceApp {
             SavedConnectionPromptAction::Connect => {
                 self.start_saved_connection_flow(
                     launch.id,
+                    launch.origin,
                     launch.config,
                     launch.title,
                     launch.auth_to_save,
@@ -697,7 +730,16 @@ impl WorkspaceApp {
                 open_sftp,
             } => {
                 self.remove_inactive_session_tree_node(&node, window, cx);
-                self.start_saved_connection_flow(id, config, title, None, open_sftp, window, cx);
+                self.start_saved_connection_flow(
+                    id,
+                    TerminalLaunchOrigin::Manual,
+                    config,
+                    title,
+                    None,
+                    open_sftp,
+                    window,
+                    cx,
+                );
             }
             AfterSshEdit::Prompt { message } => {
                 self.open_saved_connection_prompt(
@@ -719,6 +761,7 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn start_saved_connection_flow(
         &mut self,
         id: String,
+        origin: TerminalLaunchOrigin,
         config: SshConfig,
         title: String,
         auth_save_target: Option<super::super::password_prompt::SavedAuthSaveTarget>,
@@ -730,6 +773,7 @@ impl WorkspaceApp {
             config,
             title,
             SshConnectionIntent::ConnectSaved {
+                origin,
                 id,
                 auth_save_target,
                 open_sftp_on_connect,

@@ -25,6 +25,7 @@ oxideterm-audit = { path = "../oxideterm-audit" }
 oxideterm-cloud-sync = { path = "../oxideterm-cloud-sync" }
 oxideterm-connection-monitor = { path = "../oxideterm-connection-monitor" }
 oxideterm-connections = { path = "../oxideterm-connections" }
+oxideterm-discovery = { path = "../oxideterm-discovery" }
 oxideterm-editor-core = { path = "../oxideterm-editor-core" }
 oxideterm-forwarding = { path = "../oxideterm-forwarding" }
 oxideterm-ide-core = { path = "../oxideterm-ide-core" }

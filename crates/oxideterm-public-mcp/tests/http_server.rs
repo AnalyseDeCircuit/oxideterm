@@ -18,6 +18,7 @@ async fn loopback_endpoint_rejects_missing_credentials_and_accepts_registered_cl
         .register(
             "HTTP boundary",
             ClientApprovalMode::Standard,
+            false,
             [ToolGroup::Basic],
         )
         .expect("register client");
@@ -60,6 +61,7 @@ async fn tool_dispatch_survives_notifications_business_errors_and_malformed_call
         .register(
             "Dispatch boundary",
             ClientApprovalMode::Unattended,
+            false,
             [ToolGroup::Basic, ToolGroup::NodeSession],
         )
         .expect("register client");
@@ -237,7 +239,7 @@ async fn approval_returns_the_domain_result_on_the_original_http_call() {
         (ClientApprovalMode::Unattended, "touch example", None),
     ] {
         let registered = clients
-            .register("test", mode, [ToolGroup::CommandExecute])
+            .register("test", mode, false, [ToolGroup::CommandExecute])
             .unwrap();
         let auth = Zeroizing::new(format!("Bearer {}", registered.credential.expose()));
         let body = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
@@ -311,6 +313,7 @@ async fn approval_returns_the_domain_result_on_the_original_http_call() {
         .register(
             "disconnect",
             ClientApprovalMode::Standard,
+            false,
             [ToolGroup::NodeSession],
         )
         .unwrap();
@@ -397,6 +400,7 @@ async fn terminal_history_http_preserves_scope_schema_and_domain_errors() {
         .register(
             "History reader",
             ClientApprovalMode::Standard,
+            false,
             [ToolGroup::Basic, ToolGroup::TerminalObserve],
         )
         .unwrap();
@@ -404,6 +408,7 @@ async fn terminal_history_http_preserves_scope_schema_and_domain_errors() {
         .register(
             "No terminal content",
             ClientApprovalMode::Standard,
+            false,
             [ToolGroup::Basic],
         )
         .unwrap();

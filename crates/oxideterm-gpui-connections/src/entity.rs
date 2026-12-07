@@ -857,6 +857,15 @@ impl ConnectionFlowEntity {
         self.host_key_challenge.is_some()
     }
 
+    pub fn host_key_discovery_instance(&self) -> Option<&str> {
+        self.host_key_challenge
+            .as_ref()?
+            .config
+            .discovery_origin
+            .as_ref()
+            .map(|origin| origin.instance_id.as_str())
+    }
+
     pub fn host_key_challenge_intent(&self) -> Option<SshConnectionIntent> {
         self.host_key_challenge
             .as_ref()
@@ -947,6 +956,12 @@ impl ConnectionFlowEntity {
 
     pub fn keyboard_interactive_challenge(&self) -> Option<&KeyboardInteractiveChallenge> {
         self.keyboard_interactive_challenge.as_ref()
+    }
+
+    pub fn set_keyboard_interactive_discovery_instance(&mut self, id: String) {
+        if let Some(challenge) = &mut self.keyboard_interactive_challenge {
+            challenge.discovery_instance = Some(id);
+        }
     }
 
     pub fn focused_keyboard_interactive_prompt(&self) -> Option<usize> {

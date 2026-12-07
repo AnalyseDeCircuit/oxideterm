@@ -539,6 +539,9 @@ impl PublicMcpBackground {
             return;
         }
         let projection = match operation.target {
+            PublicMcpOperationTarget::Discovery(open) => {
+                open.projection(&operation_ref, &self.state)
+            }
             PublicMcpOperationTarget::Command(command_ref) => {
                 handles.commands.get(&command_ref).map(|record| {
                     let stage = match record.state {
@@ -622,6 +625,19 @@ impl PublicMcpBackground {
             return;
         }
         match operation.target {
+            PublicMcpOperationTarget::Discovery(open) => {
+                if !open.permitted(&self.state) {
+                    request.finish(ToolEnvelope::failed(
+                        "The discovery operation is unavailable",
+                    ));
+                } else {
+                    let cancelled = open.cancel();
+                    finish_serialized(
+                        request,
+                        json!({"operation_ref": operation_ref, "cancel_requested":cancelled, "undo_ref":null}),
+                    );
+                }
+            }
             PublicMcpOperationTarget::Command(command_ref) => {
                 let Some(record) = handles.commands.get_mut(&command_ref) else {
                     handles.operations.remove(&operation_ref);

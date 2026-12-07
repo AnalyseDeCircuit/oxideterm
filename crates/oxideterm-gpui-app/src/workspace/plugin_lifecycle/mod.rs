@@ -279,10 +279,12 @@ impl WorkspaceApp {
             host: host.clone(),
             port,
         };
-        match self.create_telnet_terminal_tab(
+        let title = format!("Telnet {}", config.endpoint_label());
+        match self.create_telnet_terminal_tab_with_title(
             config,
             oxideterm_connections::SavedUpstreamProxyPolicy::Direct,
             Default::default(),
+            title,
             window,
             cx,
         ) {

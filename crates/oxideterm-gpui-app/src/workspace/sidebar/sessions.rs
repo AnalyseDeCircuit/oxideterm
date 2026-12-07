@@ -1430,6 +1430,7 @@ impl WorkspaceApp {
         // Keep secret-bearing config out of virtual rows and retained listeners.
         // A disconnected node copies it only at the explicit connect action.
         self.queue_ssh_terminal_tab_for_node_with_mark_used(
+            TerminalLaunchOrigin::Manual,
             node_id,
             post_connect_command,
             config,
@@ -5265,9 +5266,16 @@ mod host_view_render_tests {
                         name: "Machines".into(),
                         ..Default::default()
                     };
-                    ws.create_discovery_terminal_tab(config(), &source, "web".into(), window, cx)
-                        .unwrap()
-                        .0
+                    ws.create_discovery_terminal_tab(
+                        config(),
+                        &source,
+                        "web".into(),
+                        "Machines · web".into(),
+                        window,
+                        cx,
+                    )
+                    .unwrap()
+                    .0
                 };
                 let first = open("one");
                 let sibling = open("one");

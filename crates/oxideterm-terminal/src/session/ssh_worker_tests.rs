@@ -97,6 +97,67 @@ fn wait_until(mut ready: impl FnMut() -> bool) {
 }
 
 #[test]
+fn public_mcp_observed_ssh_input_cannot_follow_a_tui_back_to_the_shell() {
+    let mut fixture = Fixture::new();
+    fixture.send(b"\x1b[?1049hEditor");
+    wait_until(|| fixture.terminal.mode().contains(TermMode::ALT_SCREEN));
+    let screen = || {
+        fixture
+            .terminal
+            .search_source()
+            .unwrap()
+            .history_identity_and_switches()
+    };
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let (id, editor_switch) = screen();
+    fixture.send(b"\x1b[?1049lshell> ");
+    wait_until(|| fixture.terminal.buffer_text().contains("shell>"));
+    let (current_id, shell_switch) = screen();
+    assert!(
+        fixture
+            .terminal
+            .write_observed_ssh_input(b"\x03", false, (0, id, editor_switch), &cancellation)
+            .is_err()
+    );
+    fixture.send(b"\r\n[sudo] password for fixture: ");
+    wait_until(|| {
+        fixture
+            .terminal
+            .buffer_text()
+            .contains("password for fixture:")
+    });
+    // The UI has not consumed the parsed prompt. Normal-screen coordinates are unchanged.
+    assert!(
+        fixture
+            .terminal
+            .write_observed_ssh_input(b"stale", true, (0, current_id, shell_switch), &cancellation)
+            .is_err()
+    );
+    let version = fixture.terminal.automatic_input_count();
+    wait_until(|| {
+        fixture
+            .terminal
+            .write_observed_ssh_input(
+                b"current",
+                true,
+                (version, current_id, shell_switch),
+                &cancellation,
+            )
+            .is_ok()
+    });
+    // SSH orders channel input. An incorrectly retained interrupt would arrive
+    // first or share this delivery with the valid input.
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"current"
+    );
+}
+
+#[test]
 fn closed_shell_reconnect_preserves_output_and_shared_transport_after_failure() {
     let graphics = GraphicsOptions::default();
     let control = graphics.kitty_file_transmission.clone();
@@ -945,12 +1006,21 @@ fn ssh_deferred_shell_starts_after_layout_and_closes_without_stale_events() {
         TerminalEncoding::Utf8,
         100,
     );
+    let mut readiness = terminal.ssh_shell_readiness().unwrap();
     wait_until(|| terminal.is_interactive());
+    assert_eq!(*readiness.borrow_and_update(), SshShellReadiness::Opening);
     assert!(peer.ready.recv_timeout(Duration::from_millis(30)).is_err());
     terminal
         .resize_with_cell_size(TerminalResize::new(100, 30, 8, 16))
         .unwrap();
     peer.ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    peer.runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), readiness.changed())
+            .await
+            .unwrap()
+            .unwrap();
+    });
+    assert_eq!(*readiness.borrow(), SshShellReadiness::Ready);
     assert_eq!(
         peer.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
         b"after-layout\r"
@@ -968,6 +1038,13 @@ fn ssh_deferred_shell_starts_after_layout_and_closes_without_stale_events() {
         b"manual-input"
     );
     terminal.shutdown();
+    peer.runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), readiness.changed())
+            .await
+            .unwrap()
+            .unwrap();
+    });
+    assert_eq!(*readiness.borrow(), SshShellReadiness::Closed);
     wait_until(|| terminal.shared.finished.load(Ordering::Acquire));
     assert!(terminal.take_events().is_empty());
     reap_workers();

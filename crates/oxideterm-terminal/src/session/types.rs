@@ -11,6 +11,14 @@ pub enum TerminalSessionKind {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SshShellReadiness {
+    #[default]
+    Opening,
+    Ready,
+    Closed,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum MoshConnectionStatus {
     #[default]
     Connecting,
@@ -145,6 +153,13 @@ pub trait TerminalSessionBackend: Send {
     fn is_interactive(&self) -> bool {
         self.lifecycle().is_running()
     }
+    /// An SSH worker can already accept PTY sizing while its shell channel is pending.
+    fn ssh_shell_started(&self) -> bool {
+        false
+    }
+    fn ssh_shell_readiness(&self) -> Option<tokio::sync::watch::Receiver<SshShellReadiness>> {
+        None
+    }
     fn process_info(&self) -> TerminalProcessInfo;
     fn launch_shell(&self) -> Option<crate::ShellInfo> {
         None
@@ -178,11 +193,34 @@ pub trait TerminalSessionBackend: Send {
     fn acquire_shell_channel(&mut self) -> Result<crate::ShellChannelAcquisition> {
         bail!("This terminal does not support Shell IDE")
     }
+    /// Includes asynchronously accepted input and semantic prompt changes at the transport.
+    fn automatic_input_count(&self) -> u64 {
+        0
+    }
     fn write_input(&mut self, bytes: &[u8]) -> Result<()>;
     fn reconnect_ssh(&mut self, _config: SshSessionConfig) -> Result<()> {
         bail!("Only SSH terminals support this reconnect operation")
     }
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()>;
+    fn write_observed_local_input(
+        &mut self,
+        _input: &[u8],
+        _text: bool,
+        _observed: (u64, u64, u64),
+        _input_version: Arc<std::sync::atomic::AtomicU64>,
+        _cancelled: tokio_util::sync::CancellationToken,
+    ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
+        bail!("This terminal has no local PTY writer")
+    }
+    fn write_observed_ssh_input(
+        &mut self,
+        _input: &[u8],
+        _text: bool,
+        _observed: (u64, u64, u64),
+        _cancelled: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        bail!("This terminal has no ordered SSH writer")
+    }
     /// Displays bytes on the pane screen only: the payload never reaches the
     /// device, the recorder, or session logs. Raw-stream backends render it
     /// through the same pipeline as device output with recording disabled;

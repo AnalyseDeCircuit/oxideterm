@@ -79,6 +79,39 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::acquire_shell_channel(self)
     }
 
+    fn automatic_input_count(&self) -> u64 {
+        self.prompt_changes.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn write_observed_local_input(
+        &mut self,
+        input: &[u8],
+        text: bool,
+        observed: (u64, u64, u64),
+        input_version: Arc<std::sync::atomic::AtomicU64>,
+        cancelled: tokio_util::sync::CancellationToken,
+    ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
+        let mut encoded = if text {
+            self.input_encoder.encode_text(std::str::from_utf8(input)?)
+        } else {
+            std::borrow::Cow::Borrowed(input)
+        };
+        let commands = if text { self.tmux_display.input_commands(&encoded) } else { self.tmux_display.protocol_commands(&encoded) };
+        let (bytes, tmux_replies) = if let Some(commands) = commands {
+            if let std::borrow::Cow::Owned(encoded) = &mut encoded { zeroize::Zeroize::zeroize(encoded); }
+            anyhow::ensure!(!commands.is_empty(), "The tmux pane is unavailable");
+            let commands = zeroize::Zeroizing::new(commands);
+            (commands.concat(), commands.len())
+        } else {
+            (encoded.into_owned(), 0)
+        };
+        let (reply, completed) = tokio::sync::oneshot::channel();
+        self.notifier.0.send(crate::local_graphics_event_loop::LocalGraphicsMsg::ObservedInput(Box::new(
+            crate::local_graphics_event_loop::LocalObservedInput { bytes: zeroize::Zeroizing::new(bytes), tmux_replies, observed, input_version, cancelled, reply }
+        ))).map_err(|_| anyhow::anyhow!("The local PTY writer is unavailable"))?;
+        Ok(completed)
+    }
+
     fn write_input(&mut self, bytes: &[u8]) -> Result<()> {
         LocalPtySession::write_input(self, bytes)
     }

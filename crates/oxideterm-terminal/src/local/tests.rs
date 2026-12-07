@@ -164,6 +164,72 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn public_mcp_observed_local_pty_input_is_checked_after_pending_output_is_parsed() {
+        use std::time::Duration;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let timeout = Duration::from_secs(5);
+        for (transition, may_send) in [
+            (r"\033[?1049hEditor", false),
+            (r"\r\n[sudo] password for fixture: ", false),
+            (r"\r\nordinary log line\r\n", true),
+        ] {
+            let config = LocalPtyConfig {
+                shell: Some(ShellInfo::new("fixture", "Fixture", "/bin/sh").with_args(vec![
+                    "-c".into(),
+                    r#"stty -echo; printf 'READY\r\n'; IFS= read -r go; printf '%b' "$1"; IFS= read -r received; printf '\r\nRECEIVED=%s\r\n' "$received"; IFS= read -r stay"#.into(),
+                    "fixture".into(), transition.into(),
+                ])),
+                load_profile: false,
+                ..Default::default()
+            };
+            let mut session = TerminalSession::local_with_config_graphics_and_encoding(
+                80, 8, config, Default::default(), Default::default(), 100,
+            ).unwrap();
+            let wait_for = |session: &TerminalSession, text: &str| {
+                let deadline = std::time::Instant::now() + timeout;
+                while !session.snapshot().lines.iter().any(|row|
+                    row.cells.iter().map(|cell| cell.ch).collect::<String>().contains(text)) {
+                    assert!(std::time::Instant::now() < deadline, "PTY did not show {text}");
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            };
+            wait_for(&session, "READY");
+            let (parsing, started) = crossbeam_channel::bounded(1);
+            let (resume, paused) = crossbeam_channel::bounded(1);
+            let first = std::sync::atomic::AtomicBool::new(true);
+            session.set_output_processor(Some(Arc::new(move |output| {
+                if first.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    parsing.send(()).unwrap();
+                    let _ = paused.recv_timeout(timeout);
+                }
+                output.to_vec()
+            })));
+            session.write_input(b"go\n").unwrap();
+            started.recv_timeout(timeout).unwrap();
+            let observed = session.interaction_version().unwrap();
+            let receipt = session.write_observed_local_input(
+                b"probe\n", true, observed, Default::default(),
+            ).unwrap();
+            resume.send(()).unwrap();
+            let delivered = |receipt: tokio::sync::oneshot::Receiver<bool>| runtime.block_on(async {
+                tokio::time::timeout(timeout, receipt).await.unwrap().unwrap_or(false)
+            });
+            assert_eq!(delivered(receipt), may_send, "{transition}");
+            if may_send {
+                wait_for(&session, "RECEIVED=probe");
+            } else {
+                let current = session.interaction_version().unwrap();
+                assert!(delivered(session.write_observed_local_input(
+                    b"fresh\n", true, current, Default::default(),
+                ).unwrap()));
+                wait_for(&session, "RECEIVED=fresh");
+            }
+            session.shutdown();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn local_color_and_size_probes_finish_without_a_ui_event_drain() {
         let expected =
             b"\x1b]10;rgb:3333/3333/3333\x07\x1b]11;rgb:ffff/ffff/ffff\x07\x1b[4;120;800t";

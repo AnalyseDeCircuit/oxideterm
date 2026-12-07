@@ -210,6 +210,12 @@ impl ApprovalStore {
     ) -> Result<ApprovalProjection, ApprovalError> {
         let created_at_ms = unix_time_ms();
         let mut entries = self.entries.lock();
+        if call
+            .checked_terminal_backend()
+            .is_some_and(|backend| backend.is_cancelled())
+        {
+            return Err(ApprovalError::Rejected);
+        }
         expire_entries(&mut entries);
         entries.retain(|_, entry| entry.call.is_some());
         let client_entry_count = entries
@@ -323,44 +329,38 @@ impl ApprovalStore {
     }
 
     pub fn revoke_client(&self, client_ref: &ClientRef) -> usize {
-        let mut entries = self.entries.lock();
-        let mut revoked = 0;
-        for entry in entries.values_mut() {
-            if &entry.projection.client_ref == client_ref
-                && matches!(
-                    entry.projection.status,
-                    ApprovalStatus::Pending | ApprovalStatus::Approved
-                )
-            {
-                entry.projection.status = ApprovalStatus::Rejected;
-                entry.wake(ApprovalStatus::Rejected);
-                entry.call.take();
-                if let Some(mut audit) = entry.audit.take() {
-                    audit.authorization(
-                        oxideterm_audit::AuditAuthorization::Cancelled,
-                        Some("mcp_app_approval"),
-                    );
-                    audit.finish(
-                        oxideterm_audit::AuditOutcome::Cancelled,
-                        oxideterm_audit::AuditEvidence::Lifecycle,
-                        None,
-                        None,
-                    );
-                }
-                revoked += 1;
-            }
-        }
-        revoked
+        self.revoke_matching(client_ref, |_| true)
+    }
+
+    pub fn revoke_terminal_input(
+        &self,
+        client_ref: &ClientRef,
+        terminal: &crate::TerminalRef,
+    ) -> usize {
+        self.revoke_matching(client_ref, |call| match call {
+            PublicToolCall::SubmitTerminal(args) => &args.terminal_ref == terminal,
+            PublicToolCall::ControlTerminal(args) => &args.terminal_ref == terminal,
+            _ => false,
+        })
     }
 
     pub fn revoke_client_tool_group(&self, client_ref: &ClientRef, tool_group: ToolGroup) -> usize {
+        self.revoke_matching(client_ref, |call| {
+            call.required_group() == tool_group
+                || (tool_group == ToolGroup::NodeSession && call.uses_node_resources())
+                || call.additional_required_groups().contains(&tool_group)
+        })
+    }
+
+    fn revoke_matching(
+        &self,
+        client_ref: &ClientRef,
+        matches_call: impl Fn(&PublicToolCall) -> bool,
+    ) -> usize {
         let mut entries = self.entries.lock();
         let mut revoked = 0;
         for entry in entries.values_mut() {
-            let matches_group = entry.call.as_ref().is_some_and(|call| {
-                call.required_group() == tool_group
-                    || call.additional_required_groups().contains(&tool_group)
-            });
+            let matches_group = entry.call.as_ref().is_some_and(&matches_call);
             if &entry.projection.client_ref == client_ref
                 && matches_group
                 && matches!(

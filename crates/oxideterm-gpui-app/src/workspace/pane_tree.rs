@@ -959,6 +959,7 @@ impl WorkspaceApp {
             });
             self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
             self.bind_terminal_location(target.tab_id, pane_id, session_id, cx);
+            self.mark_manual_terminal_split(target.active_pane_id, session_id, cx);
             self.activate_embedded_sftp_sidebar_if_visible(cx);
             self.needs_active_pane_focus = true;
             pane.update(cx, |pane, cx| pane.focus(window, cx));
@@ -994,6 +995,7 @@ impl WorkspaceApp {
         });
         if mounted {
             self.bind_terminal_location(target.tab_id, pane_id, session_id, cx);
+            self.mark_manual_terminal_split(target.active_pane_id, session_id, cx);
             self.activate_embedded_sftp_sidebar_if_visible(cx);
             self.needs_active_pane_focus = true;
             self.focus_active_pane(window, cx);

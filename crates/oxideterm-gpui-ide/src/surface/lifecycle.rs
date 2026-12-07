@@ -1283,7 +1283,7 @@ impl IdeSurface {
             oxideterm_gpui_ui::choice_dialog::ChoiceDialog {
                 title: self.labels.access_modes[1].clone(),
                 description: Some(self.labels.agent_choice_hint.clone()),
-                choices: self.labels.agent_choices.clone(),
+                choices: self.labels.agent_choices.to_vec(),
                 cancel: self.labels.cancel.clone(),
                 confirm: self.labels.confirm.clone(),
             },

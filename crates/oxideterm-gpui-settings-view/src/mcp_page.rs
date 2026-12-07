@@ -209,6 +209,7 @@ pub enum McpSettingsRequest {
     OpenEditor(String),
     SetToolGroup(ClientRef, ToolGroup, bool),
     SetMode(ClientRef, ClientApprovalMode),
+    SetIncludeUserTerminals(ClientRef, bool),
     SetEnabled(ClientRef, bool),
     RemoveClient(ClientRef),
     CloseEditor,
@@ -285,6 +286,23 @@ impl McpSettingsPage<'_> {
             },
         )
     }
+    fn terminal_scope_row(
+        &self,
+        id: &'static str,
+        checked: bool,
+        press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+        cx: &App,
+    ) -> AnyElement {
+        self.setting_row(
+            "settings_view.network.mcp_include_user_terminals",
+            "settings_view.network.mcp_include_user_terminals_hint",
+            checkbox(&self.tokens, id, String::new(), checked)
+                .on_mouse_down(MouseButton::Left, press)
+                .into_any_element(),
+            cx,
+        )
+    }
+
     fn public_mcp_create_client_controls(&self, cx: &App) -> AnyElement {
         let mode = self.state.read(cx).new_mcp_client_mode;
         let mut picker = div().flex().flex_wrap().gap(px(4.0));
@@ -577,7 +595,22 @@ impl McpSettingsPage<'_> {
                 Some(self.i18n.t("settings_view.network.external_clients_hint")),
             ));
 
-        content = content.child(self.public_mcp_create_client_controls(cx));
+        let include = self.state.read(cx).new_mcp_client_include_user_terminals;
+        let state = self.state.downgrade();
+        content = content
+            .child(self.terminal_scope_row(
+                "mcp-create-include-user-terminals",
+                include,
+                move |_, _, cx| {
+                    let _ = state.update(cx, |state, cx| {
+                        state.new_mcp_client_include_user_terminals = !include;
+                        cx.notify();
+                    });
+                    cx.stop_propagation();
+                },
+                cx,
+            ))
+            .child(self.public_mcp_create_client_controls(cx));
 
         if credential_ready {
             content = content.child(
@@ -855,6 +888,15 @@ impl McpSettingsPage<'_> {
                 ),
             )
             .child(self.card_separator())
+            .child(self.terminal_scope_row(
+                "mcp-edit-include-user-terminals",
+                client.include_user_terminals,
+                self.press(McpSettingsRequest::SetIncludeUserTerminals(
+                    client.client_ref.clone(),
+                    !client.include_user_terminals,
+                )),
+                cx,
+            ))
             .child(
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_xs))

@@ -31,6 +31,7 @@ pub struct TelnetSession {
     recording_pending: Option<crate::recording_output::RecordingOutput>,
     connect_audit: Option<oxideterm_audit::AuditOperation>,
     connected: bool,
+    login_input_count: Option<Arc<std::sync::atomic::AtomicU64>>,
     config: TelnetSessionConfig,
     term: Arc<FairMutex<Term<LocalEventListener>>>,
     parser: Processor,
@@ -268,6 +269,9 @@ impl TelnetSession {
             pending
         });
 
+        let login =
+            login.map(|credentials| (credentials, Arc::new(std::sync::atomic::AtomicU64::new(0))));
+        let login_input_count = login.as_ref().map(|(_, count)| count.clone());
         let runtime = Runtime::new().ok();
         if let Some(runtime) = runtime.as_ref() {
             let worker_config = config.clone();
@@ -292,6 +296,7 @@ impl TelnetSession {
             recording_pending,
             connect_audit,
             connected: false,
+            login_input_count,
             config,
             term,
             parser: Processor::new(),
@@ -747,6 +752,12 @@ impl Drop for TelnetSession {
 }
 
 impl TerminalSessionBackend for TelnetSession {
+    fn automatic_input_count(&self) -> u64 {
+        self.login_input_count
+            .as_ref()
+            .map_or(0, |count| count.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
     fn kind(&self) -> TerminalSessionKind {
         TerminalSessionKind::Telnet
     }
@@ -1287,7 +1298,7 @@ fn login_line(value: &[u8]) -> zeroize::Zeroizing<Vec<u8>> {
 
 async fn run_telnet_worker(
     config: TelnetSessionConfig,
-    login: Option<TelnetLoginCredentials>,
+    login: Option<(TelnetLoginCredentials, Arc<std::sync::atomic::AtomicU64>)>,
     upstream_proxy: Option<oxideterm_network_proxy::tcp::UpstreamProxyConfig>,
     encoding: TerminalEncoding,
     initial_resize: TerminalResize,
@@ -1327,9 +1338,12 @@ async fn run_telnet_worker(
     let _ = worker_tx.send_control(TelnetWorkerEvent::Connected);
     let (mut reader, mut writer) = stream.into_split();
     let mut codec = TelnetCodec::new(initial_resize.cols as u16, initial_resize.rows as u16);
-    let mut login = login
-        .map(|credentials| encode_telnet_login(credentials, encoding))
-        .map(TelnetLoginAutomation::new);
+    let mut login = login.map(|(credentials, count)| {
+        (
+            TelnetLoginAutomation::new(encode_telnet_login(credentials, encoding)),
+            count,
+        )
+    });
     let login_timeout = tokio::time::sleep(TELNET_URI_LOGIN_TIMEOUT);
     tokio::pin!(login_timeout);
     let mut buffer = zeroize::Zeroizing::new(vec![0_u8; 8192]);
@@ -1359,7 +1373,7 @@ async fn run_telnet_worker(
                                 return;
                             }
                         }
-                        if let Some(automation) = login.as_mut()
+                        if let Some((automation, count)) = login.as_mut()
                             && let Some(line) = automation.observe(&data)
                         {
                             let encoded = zeroize::Zeroizing::new(codec.encode_client_data(&line));
@@ -1367,6 +1381,7 @@ async fn run_telnet_worker(
                                 let _ = worker_tx.send_control(TelnetWorkerEvent::Closed);
                                 return;
                             }
+                            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             if automation.complete() {
                                 login = None;
                             }
@@ -1524,6 +1539,7 @@ mod telnet_tests {
         }
         peer.join().unwrap();
         assert!(matches!(session.lifecycle, TerminalLifecycle::Exited(None)));
+        assert_eq!(session.automatic_input_count(), 2);
         let page = runtime
             .block_on(client.query(AuditQuery {
                 limit: 20,

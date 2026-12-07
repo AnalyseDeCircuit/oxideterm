@@ -141,6 +141,7 @@ struct StartCommandMetadata {
     reason = "this type exists only to generate the public tool schema"
 )]
 struct SubmitTerminalSchema {
+    input_state: Option<crate::TerminalInputState>,
     terminal_ref: TerminalRef,
     #[serde(default)]
     text: Option<String>,
@@ -176,6 +177,7 @@ struct WorkspaceApplyEditsSchema {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SubmitTerminalMetadata {
+    input_state: Option<crate::TerminalInputState>,
     terminal_ref: TerminalRef,
     #[serde(default)]
     append_enter: bool,
@@ -382,6 +384,8 @@ struct CatalogEntry {
     tool_group: ToolGroup,
     additional_tool_groups: &'static [ToolGroup],
     requires_approval: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    always_confirm_for: Option<&'static str>,
 }
 
 impl PublicMcpService {
@@ -416,7 +420,7 @@ impl PublicMcpService {
     async fn execute_call(
         &self,
         client: &ClientProjection,
-        call: PublicToolCall,
+        mut call: PublicToolCall,
     ) -> CallToolResult {
         if !client.tool_groups.contains(&call.required_group())
             || call
@@ -459,6 +463,67 @@ impl PublicMcpService {
                 "Enable additional tool groups in OxideTerm settings",
             );
         }
+        let input_check = match &call {
+            PublicToolCall::SubmitTerminal(args) => {
+                Some((&args.terminal_ref, &args.input_state, None))
+            }
+            PublicToolCall::ControlTerminal(args) => {
+                Some((&args.terminal_ref, &args.input_state, Some(args.action)))
+            }
+            _ => None,
+        };
+        let confirm_target = if let Some((id, state, control)) = input_check {
+            let check = PublicToolCall::CheckTerminalInput {
+                terminal_ref: id.clone(),
+                input_state: state.clone(),
+                control,
+            };
+            match self
+                .state
+                .broker
+                .execute(
+                    &self.state.clients,
+                    client.approval_mode,
+                    client.client_ref.clone(),
+                    check,
+                    None,
+                )
+                .await
+            {
+                Ok(result) if matches!(result.outcome, ToolOutcome::Failed) => {
+                    return envelope_result(result);
+                }
+                Ok(result) => match result.data.as_ref().and_then(serde_json::Value::as_bool) {
+                    Some(required) => {
+                        let Some(backend) = result.terminal_backend else {
+                            return tool_error(
+                                "terminal_unavailable",
+                                "The terminal backend is unavailable",
+                            );
+                        };
+                        match &mut call {
+                            PublicToolCall::SubmitTerminal(args) => {
+                                args.checked_backend = Some(backend)
+                            }
+                            PublicToolCall::ControlTerminal(args) => {
+                                args.checked_backend = Some(backend)
+                            }
+                            _ => unreachable!(),
+                        }
+                        required
+                    }
+                    None => {
+                        return tool_error(
+                            "terminal_unavailable",
+                            "Could not verify the terminal input target",
+                        );
+                    }
+                },
+                Err(error) => return tool_error("workspace_unavailable", error.to_string()),
+            }
+        } else {
+            matches!(&call, PublicToolCall::OpenTerminal(args) if matches!(args.source, crate::TerminalOpenSource::Discovery { .. }))
+        };
         let (call, confirm_saved_command) = if call.requires_domain_preparation()
             && client.approval_mode == ClientApprovalMode::Standard
         {
@@ -486,11 +551,13 @@ impl PublicMcpService {
         } else {
             (call, false)
         };
-        if (call.requires_approval() || confirm_saved_command)
-            && client.approval_mode == ClientApprovalMode::Standard
+        if confirm_target
+            || ((call.requires_approval() || confirm_saved_command)
+                && client.approval_mode == ClientApprovalMode::Standard)
         {
             let tool_name = call.tool_name();
             let target = call.target_summary();
+            let backend = call.checked_terminal_backend().cloned();
             let approval = match self.state.approvals.stage_waiting(
                 &self.state.broker,
                 client.client_ref.clone(),
@@ -506,7 +573,15 @@ impl PublicMcpService {
                 AuditAuthorization::AppApproval,
                 ToolOutcome::Accepted,
             );
-            let decision = approval.wait().await;
+            let decision = if let Some(backend) = backend {
+                tokio::select! {
+                    biased;
+                    _ = backend.cancelled() => Err(crate::ApprovalError::Rejected),
+                    decision = approval.wait() => decision,
+                }
+            } else {
+                approval.wait().await
+            };
             return match decision {
                 Ok((call, audit)) => self.dispatch_after_approval(client, call, audit).await,
                 Err(error) => tool_error("approval_unavailable", error.to_string()),
@@ -577,12 +652,13 @@ impl PublicMcpService {
         let response = self
             .state
             .broker
-            .execute(
+            .dispatch(
                 &self.state.clients,
                 expected_approval_mode,
                 client_ref.clone(),
                 call,
                 request_context,
+                matches!(authorization, AuditAuthorization::AppApproval),
             )
             .await;
         if matches!(&response, Err(BrokerError::AuthorizationChanged)) {
@@ -794,7 +870,7 @@ impl PublicMcpService {
                     "approval_policy": approval_policy,
                     "enabled_tool_groups": client.tool_groups,
                     "available_tool_groups": ToolGroup::selectable(),
-                    "security": "Bearer authentication, per-client tool groups, app-lock enforcement, secret hard boundaries, and audit remain active in every mode",
+                    "security": "Discovery opens and input to borrowed or discovery terminals require in-app confirmation in every mode. Client grants and app lock still apply.",
                 }))
             }
             "mcp_catalog" => {
@@ -802,6 +878,13 @@ impl PublicMcpService {
                     .into_iter()
                     .filter(|definition| definition.is_visible_to(&client))
                     .map(|definition| CatalogEntry {
+                        always_confirm_for: match definition.tool.name.as_ref() {
+                            "terminals_open" => Some("discovery targets"),
+                            "terminals_submit" | "terminals_control" => {
+                                Some("borrowed or discovery terminals")
+                            }
+                            _ => None,
+                        },
                         name: definition.tool.name.into_owned(),
                         tool_group: definition.group,
                         additional_tool_groups: definition.additional_groups,
@@ -906,10 +989,18 @@ impl PublicMcpService {
             },
             "mcp_commit_action" => self.commit_action(&client, arguments).await,
             "connections_browse" => match parse_arguments::<BrowseConnectionsArgs>(arguments) {
-                Ok(args) => {
+                Ok(args)
+                    if (args.origin.is_some()
+                        || (args.limit.is_none() && args.cursor.is_none()))
+                        && args.limit.is_none_or(|limit| (1..=500).contains(&limit)) =>
+                {
                     self.execute_call(&client, PublicToolCall::BrowseConnections(args))
                         .await
                 }
+                Ok(_) => tool_error(
+                    "invalid_arguments",
+                    "Directory pagination requires origin and a page size between 1 and 500",
+                ),
                 Err(error) => *error,
             },
             "connections_describe" => match parse_arguments::<DescribeConnectionArgs>(arguments) {
@@ -1033,6 +1124,29 @@ impl PublicMcpService {
                 ),
                 Err(error) => *error,
             },
+            "terminals_browse" => {
+                match parse_arguments::<crate::calls::BrowseTerminalsArgs>(arguments) {
+                    Ok(args)
+                        if args.query.as_ref().is_none_or(|q| q.len() <= 1024)
+                            && args.limit.is_none_or(|limit| (1..=500).contains(&limit)) =>
+                    {
+                        self.execute_call(&client, PublicToolCall::BrowseTerminals(args))
+                            .await
+                    }
+                    Ok(_) => tool_error(
+                        "invalid_arguments",
+                        "Invalid terminal directory query or page size",
+                    ),
+                    Err(error) => *error,
+                }
+            }
+            "terminals_release" => match parse_arguments::<TerminalHandleArgs>(arguments) {
+                Ok(args) => {
+                    self.execute_call(&client, PublicToolCall::ReleaseTerminal(args))
+                        .await
+                }
+                Err(error) => *error,
+            },
             "terminals_state" => match parse_arguments::<TerminalHandleArgs>(arguments) {
                 Ok(args) => {
                     self.execute_call(&client, PublicToolCall::TerminalState(args))
@@ -1071,6 +1185,7 @@ impl PublicMcpService {
                     Ok(args)
                         if !args.query.trim().is_empty()
                             && args.query.len() <= TERMINAL_QUERY_LIMIT_BYTES
+                            && args.context_lines.is_none_or(|lines| lines <= 8)
                             && args.limit > 0
                             && args.limit <= TERMINAL_MATCH_LIMIT_MAXIMUM =>
                     {
@@ -1079,7 +1194,7 @@ impl PublicMcpService {
                     }
                     Ok(_) => tool_error(
                         "invalid_arguments",
-                        "The terminal query or match limit is invalid",
+                        "The terminal query, match limit, or context size is invalid (0–8 context lines per side)",
                     ),
                     Err(error) => *error,
                 }
@@ -1701,7 +1816,7 @@ fn tool_definitions() -> Vec<ToolDefinition> {
         ),
         define_tool::<BrowseConnectionsArgs>(
             "connections_browse",
-            "Browse saved connection projections without secret values.",
+            "Browse saved connections. Set origin to saved, discovered or all for bounded pages. Dynamic targets have no known transport before opening and do not match connection_types filters.",
             ToolGroup::ConnectionDirectory,
             true,
             false,
@@ -1813,10 +1928,16 @@ fn tool_definitions() -> Vec<ToolDefinition> {
         ),
         define_tool::<OpenTerminalArgs>(
             "terminals_open",
-            "Open a visible SSH, local, Mosh, Eternal Terminal (ET), Telnet, or serial terminal session.",
+            "Open a visible terminal from a node, saved connection, local shell, or discovery target. Discovery returns an operation_ref after in-app confirmation. Poll mcp_operation for the new terminal_ref.",
             ToolGroup::TerminalSession,
             false,
             true,
+        ),
+        define_tool::<crate::calls::BrowseTerminalsArgs>(
+            "terminals_browse", "List accessible terminal panes and their positions without reading screen contents.", ToolGroup::TerminalObserve, true, false,
+        ),
+        define_tool::<TerminalHandleArgs>(
+            "terminals_release", "Release this client's borrowed terminal reference without closing the pane.", ToolGroup::TerminalObserve, true, false,
         ),
         define_tool::<TerminalHandleArgs>(
             "terminals_state",
@@ -1827,7 +1948,7 @@ fn tool_definitions() -> Vec<ToolDefinition> {
         ),
         define_tool::<ReadTerminalArgs>(
             "terminals_read",
-            "Read the visible viewport with a generation cursor. Use terminals_history for output independent of user scrolling.",
+            "Read the visible viewport with a generation cursor. A live viewport can issue input_state for a borrowed pane. Use terminals_history for output independent of user scrolling.",
             ToolGroup::TerminalObserve,
             true,
             false,
@@ -1841,14 +1962,14 @@ fn tool_definitions() -> Vec<ToolDefinition> {
         ),
         define_tool::<crate::calls::FindTerminalArgs>(
             "terminals_find",
-            "Search the real terminal scrollback and return bounded match coordinates.",
+            "Search literal text in the active or primary terminal buffer. Omit context_lines for coordinates in reading order. Set it to 0–8 to return the newest matches and their surrounding physical rows, within a shared 256 KiB text limit.",
             ToolGroup::TerminalObserve,
             true,
             false,
         ),
         define_tool::<SubmitTerminalSchema>(
             "terminals_submit",
-            "Submit exact text or bytes to a live terminal without claiming command completion.",
+            "Submit exact text or bytes. Borrowed panes require input_state from a recent live viewport. Borrowed and discovery terminals require in-app confirmation.",
             ToolGroup::TerminalInput,
             false,
             true,
@@ -2469,6 +2590,8 @@ fn parse_terminal_submit(
         )));
     }
     Ok(SubmitTerminalArgs {
+        checked_backend: None,
+        input_state: metadata.input_state,
         terminal_ref: metadata.terminal_ref,
         input,
         append_enter: metadata.append_enter,
@@ -3087,11 +3210,21 @@ mod tests {
         .unwrap();
         let clients = Arc::new(ClientRegistry::default());
         let client_a = clients
-            .register("a", ClientApprovalMode::Unattended, [ToolGroup::CloudSync])
+            .register(
+                "a",
+                ClientApprovalMode::Unattended,
+                false,
+                [ToolGroup::CloudSync],
+            )
             .unwrap()
             .projection;
         let client_b = clients
-            .register("b", ClientApprovalMode::Unattended, [ToolGroup::CloudSync])
+            .register(
+                "b",
+                ClientApprovalMode::Unattended,
+                false,
+                [ToolGroup::CloudSync],
+            )
             .unwrap()
             .projection;
         let (broker, mut receiver) = DomainBroker::channel(2);
@@ -3292,6 +3425,7 @@ mod tests {
             .register(
                 "test client".to_string(),
                 ClientApprovalMode::Standard,
+                false,
                 tool_groups,
             )
             .unwrap();
@@ -3354,6 +3488,120 @@ mod tests {
             execution.await.unwrap().structured_content.unwrap()["data"]["command_ref"],
             "fixture"
         );
+    }
+
+    #[tokio::test]
+    async fn unattended_terminal_input_waits_for_app_approval_only_on_a_borrowed_terminal() {
+        const INPUT: &str = "fixture-sensitive-input";
+        let clients = Arc::new(ClientRegistry::default());
+        let client = clients
+            .register(
+                "terminal client",
+                ClientApprovalMode::Unattended,
+                true,
+                [ToolGroup::TerminalInput, ToolGroup::TerminalObserve],
+            )
+            .unwrap()
+            .projection;
+        let (broker, mut receiver) = DomainBroker::channel(4);
+        let state = Arc::new(PublicMcpState {
+            clients,
+            approvals: Arc::default(),
+            audit: Arc::new(AuditStore::new(16)),
+            artifacts: Arc::default(),
+            broker,
+        });
+        let service = PublicMcpService::new(state.clone());
+        for (borrowed, replace_backend) in [(false, false), (true, false), (true, true)] {
+            let terminal = TerminalRef::new();
+            let stamp = borrowed.then(crate::TerminalInputState::new);
+            let args = parse_terminal_submit(
+                json!({"terminal_ref": terminal, "text": INPUT, "append_enter": false, "input_state": stamp})
+                    .as_object().unwrap().clone(),
+            ).unwrap();
+            let execution = tokio::spawn({
+                let service = service.clone();
+                let client = client.clone();
+                async move {
+                    service
+                        .execute_call(&client, PublicToolCall::SubmitTerminal(args))
+                        .await
+                }
+            });
+            let Some(DomainMessage::Request(check)) = receiver.recv().await else {
+                panic!("terminal input must resolve its target before delivery");
+            };
+            assert!(matches!(
+                &check.call,
+                PublicToolCall::CheckTerminalInput { terminal_ref, input_state, control: None }
+                    if terminal_ref == &terminal && input_state == &stamp
+            ));
+            let mut checked = ToolEnvelope::completed(borrowed).unwrap();
+            let backend = tokio_util::sync::CancellationToken::new();
+            checked.terminal_backend = Some(backend.clone());
+            check.finish(checked);
+            if borrowed {
+                assert!(matches!(
+                    receiver.recv().await,
+                    Some(DomainMessage::StateChanged)
+                ));
+                let approval = state.approvals.list().pop().unwrap();
+                assert_eq!(approval.status, crate::ApprovalStatus::Pending);
+                assert_eq!(approval.tool_name, "terminals_submit");
+                assert!(approval.target.contains(terminal.as_str()));
+                assert!(!approval.target.contains(INPUT));
+                assert!(approval.review.command().is_none());
+                if replace_backend {
+                    backend.cancel();
+                    assert_eq!(execution.await.unwrap().is_error, Some(true));
+                    assert!(state.approvals.list().is_empty());
+                    assert!(matches!(
+                        receiver.recv().await,
+                        Some(DomainMessage::StateChanged)
+                    ));
+                    continue;
+                }
+                tokio::select! {
+                    biased;
+                    _ = receiver.recv() => panic!("input reached the workspace before approval"),
+                    () = std::future::ready(()) => {},
+                }
+                state
+                    .approvals
+                    .set_status(&approval.approval_ref, crate::ApprovalStatus::Approved)
+                    .unwrap();
+            }
+            let request = loop {
+                match receiver.recv().await.unwrap() {
+                    DomainMessage::Request(request) => break request,
+                    DomainMessage::StateChanged if borrowed => continue,
+                    DomainMessage::StateChanged => {
+                        panic!("client-owned input unexpectedly requested approval")
+                    }
+                }
+            };
+            assert_eq!(request.was_approved_in_app(), borrowed);
+            let PublicToolCall::SubmitTerminal(args) = &request.call else {
+                panic!("expected terminal input");
+            };
+            assert_eq!(args.terminal_ref, terminal);
+            assert_eq!(args.input_state, stamp);
+            assert_eq!(args.input.as_slice(), INPUT.as_bytes());
+            assert!(args.is_text && !args.append_enter);
+            request.finish(ToolEnvelope::completed(json!({"accepted": true})).unwrap());
+            assert_eq!(
+                execution.await.unwrap().structured_content.unwrap()["data"]["accepted"],
+                true
+            );
+            let records = state.audit.list();
+            let completed = records.last().unwrap();
+            assert_eq!(completed.tool_name, "terminals_submit");
+            assert!(matches!(
+                (borrowed, completed.authorization),
+                (true, AuditAuthorization::AppApproval) | (false, AuditAuthorization::Unattended)
+            ));
+            assert!(!serde_json::to_string(&records).unwrap().contains(INPUT));
+        }
     }
 
     #[test]

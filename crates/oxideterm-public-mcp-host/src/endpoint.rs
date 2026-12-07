@@ -108,11 +108,13 @@ impl PublicMcpHost {
             revealed_credential: None,
             connection_refs: HashMap::new(),
             connection_ids: HashMap::new(),
+            discovery_directories: Default::default(),
             quick_commands: Arc::default(),
             addon_refs: HashMap::new(),
             addon_ids: HashMap::new(),
             sync_handles: Arc::default(),
             terminals: Arc::default(),
+            terminal_pages: HashMap::new(),
             pending_terminal_opens: HashMap::new(),
             recordings: Arc::default(),
             history: Arc::default(),
@@ -199,11 +201,17 @@ impl PublicMcpHost {
         &mut self,
         label: String,
         approval_mode: ClientApprovalMode,
+        include_user_terminals: bool,
     ) -> Result<(), String> {
         let registered = self
             .state
             .clients
-            .register(label, approval_mode, all_tool_groups())
+            .register(
+                label,
+                approval_mode,
+                include_user_terminals,
+                all_tool_groups(),
+            )
             .map_err(|error| error.to_string());
         let registered = match registered {
             Ok(registered) => registered,
@@ -251,6 +259,29 @@ impl PublicMcpHost {
             client_ref,
             "mcp_client_authorization_change",
             Some(if enabled { "enabled" } else { "disabled" }),
+            result.is_ok(),
+        );
+        result
+    }
+
+    pub(crate) fn set_client_include_user_terminals(
+        &self,
+        client_ref: &ClientRef,
+        include: bool,
+    ) -> Result<(), String> {
+        let result = self
+            .state
+            .clients
+            .set_include_user_terminals(client_ref, include)
+            .map_err(|error| error.to_string());
+        audit_public_mcp_client_change(
+            client_ref,
+            "mcp_client_authorization_change",
+            Some(if include {
+                "include_user_terminals"
+            } else {
+                "client_terminals_only"
+            }),
             result.is_ok(),
         );
         result

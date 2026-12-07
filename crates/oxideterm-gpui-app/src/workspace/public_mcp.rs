@@ -22,14 +22,21 @@ mod addons;
 mod cloud_sync;
 mod connections;
 pub(in crate::workspace) mod desktops;
+mod discovery;
 mod forward_port;
 mod history;
 mod quick_commands;
 mod recordings;
+mod terminal_directory;
 pub(in crate::workspace) mod terminals;
 
 pub(in crate::workspace) struct PublicMcpWorkspaceBridge {
     host: PublicMcpHost,
+    // Entries outlive client revocation until the actual UI session closes.
+    terminal_creators: std::collections::HashMap<
+        oxideterm_workspace::TerminalSessionId,
+        (Option<ClientRef>, String),
+    >,
     delivery_task: Option<Task<()>>,
     background_pump: Option<tokio::task::JoinHandle<()>>,
     background: Option<PublicMcpBackground>,
@@ -42,6 +49,7 @@ impl PublicMcpWorkspaceBridge {
     ) -> Self {
         Self {
             host: PublicMcpHost::start(settings_path, runtime),
+            terminal_creators: Default::default(),
             delivery_task: None,
             background_pump: None,
             background: None,
@@ -207,6 +215,19 @@ impl WorkspaceApp {
         self.change_public_mcp_client(client, PublicMcpClientChange::ApprovalMode(mode), cx)
     }
 
+    pub(in crate::workspace) fn set_public_mcp_include_user_terminals(
+        &mut self,
+        client: &ClientRef,
+        include: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.change_public_mcp_client(
+            client,
+            PublicMcpClientChange::IncludeUserTerminals(include),
+            cx,
+        )
+    }
+
     pub(in crate::workspace) fn set_public_mcp_client_tool_group(
         &mut self,
         client: &ClientRef,
@@ -250,7 +271,11 @@ impl WorkspaceApp {
             match effect {
                 RevokeRecordings => self.stop_public_mcp_recordings(client, None, true, cx),
                 StopRecordings => self.stop_public_mcp_recordings(client, None, false, cx),
-                CloseTerminals => self.revoke_public_mcp_client_terminals(client, cx),
+                CloseTerminals => self.revoke_public_mcp_client_terminals(client, None, cx),
+                CloseNodeTerminals(ids) => {
+                    self.revoke_public_mcp_client_terminals(client, Some(ids), cx)
+                }
+                ReleaseBorrowedTerminals => self.release_public_mcp_borrowed_terminals(client),
                 CloseDesktops => self.revoke_public_mcp_client_desktops(client, cx),
                 SetDesktopObservation(enabled) => {
                     self.set_public_mcp_client_desktop_observation(client, enabled, cx)
@@ -269,6 +294,9 @@ impl WorkspaceApp {
         target: &str,
         cx: &App,
     ) -> String {
+        if let Some(label) = self.public_mcp_visible_terminal_label(client_ref, target, cx) {
+            return label;
+        }
         let plugin_registry = self.plugin_entity.read(cx).registry_snapshot();
         self.public_mcp.target_label(
             client_ref,
@@ -364,6 +392,12 @@ impl WorkspaceApp {
                 PublicToolCall::OpenTerminal(_) => {
                     self.handle_public_mcp_terminal_open(request, cx)
                 }
+                PublicToolCall::BrowseTerminals(_) => {
+                    self.handle_public_mcp_terminal_browse(request, cx)
+                }
+                PublicToolCall::ReleaseTerminal(_) => {
+                    self.handle_public_mcp_terminal_release(request)
+                }
                 PublicToolCall::TerminalState(_) => {
                     self.handle_public_mcp_terminal_state(request, cx)
                 }
@@ -375,6 +409,30 @@ impl WorkspaceApp {
                 }
                 PublicToolCall::FindTerminal(_) => {
                     self.handle_public_mcp_terminal_find(request, cx)
+                }
+                PublicToolCall::CheckTerminalInput {
+                    terminal_ref,
+                    input_state,
+                    control,
+                } => {
+                    match self.public_mcp_terminal_input_check(
+                        &request.client_ref,
+                        terminal_ref,
+                        input_state.as_ref(),
+                        *control,
+                        cx,
+                    ) {
+                        Ok(confirm) => {
+                            let mut result = ToolEnvelope::completed(confirm)
+                                .expect("booleans are serializable");
+                            result.terminal_backend = self
+                                .public_mcp
+                                .observable_terminal(&request.client_ref, terminal_ref)
+                                .map(|record| record.backend_lifetime);
+                            request.finish(result);
+                        }
+                        Err(reason) => request.finish(ToolEnvelope::failed(reason)),
+                    }
                 }
                 PublicToolCall::SubmitTerminal(_) => {
                     self.handle_public_mcp_terminal_submit(request, cx)

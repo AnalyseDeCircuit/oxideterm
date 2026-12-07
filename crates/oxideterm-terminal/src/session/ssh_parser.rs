@@ -783,6 +783,68 @@ impl SshParser {
         Ok(())
     }
 
+    pub(super) fn write_observed_input(
+        &mut self,
+        bytes: &[u8],
+        text: bool,
+        cancelled: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            self.transport_running
+                && self.pending_writes.is_empty()
+                && self.tmux_command_queue.is_empty()
+                && !self
+                    .trzsz_consumer
+                    .as_ref()
+                    .is_some_and(TrzszConsumer::is_transferring)
+                && self.modem_consumer.active_transfer_input().is_none(),
+            "The SSH writer is busy"
+        );
+        let tx = self
+            .command_tx
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("SSH terminal is unavailable"))?;
+        let permit = tx
+            .try_reserve()
+            .map_err(|_| anyhow::anyhow!("The SSH writer is busy"))?;
+        let mut encoded = if text {
+            self.input_encoder.encode_text(std::str::from_utf8(bytes)?)
+        } else {
+            std::borrow::Cow::Borrowed(bytes)
+        };
+        let commands = if text {
+            self.tmux_display.input_commands(&encoded)
+        } else {
+            self.tmux_display.protocol_commands(&encoded)
+        };
+        if let Some(commands) = commands {
+            let commands = zeroize::Zeroizing::new(commands);
+            if let std::borrow::Cow::Owned(encoded) = &mut encoded {
+                zeroize::Zeroize::zeroize(encoded);
+            }
+            anyhow::ensure!(
+                !cancelled.is_cancelled(),
+                "The terminal input was cancelled"
+            );
+            anyhow::ensure!(!commands.is_empty(), "The tmux pane is unavailable");
+            // One transport reservation admits the entire tmux input. Each
+            // newline-delimited command still receives its own control reply.
+            permit.send(SshTransportCommand::Data(commands.concat()));
+            for _ in 0..commands.len() {
+                self.tmux_display.register_external_write();
+            }
+        } else {
+            if cancelled.is_cancelled() {
+                if let std::borrow::Cow::Owned(encoded) = &mut encoded {
+                    zeroize::Zeroize::zeroize(encoded);
+                }
+                anyhow::bail!("The terminal input was cancelled")
+            }
+            permit.send(SshTransportCommand::Data(encoded.into_owned()));
+        }
+        Ok(())
+    }
+
     pub(super) fn write_input(&mut self, bytes: &[u8]) -> Result<()> {
         if self
             .shell_channel

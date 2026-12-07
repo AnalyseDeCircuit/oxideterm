@@ -902,6 +902,10 @@ pub(crate) struct TmuxController {
 }
 
 impl TmuxController {
+    pub(crate) fn active_display_term(&self) -> Option<SharedTmuxTerm> {
+        self.display.term()
+    }
+
     pub(crate) fn is_active(&self) -> bool {
         self.display.is_active()
     }

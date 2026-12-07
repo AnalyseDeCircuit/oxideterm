@@ -137,7 +137,7 @@ impl WorkspaceApp {
                 WorkspacePage::CloudSync => self.open_cloud_sync_tab(window, cx),
                 WorkspacePage::Notifications => self.open_notification_center_tab(window, cx),
                 WorkspacePage::LocalTerminal => {
-                    if let Err(error) = self.create_local_terminal_tab(window, cx) {
+                    if let Err(error) = self.create_agent_local_terminal_tab(window, cx) {
                         self.plugin_entity.update(cx, |plugins, _cx| {
                             plugins.registry_mut().record_manager_error(
                                 plugin_id.to_string(),

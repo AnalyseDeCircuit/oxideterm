@@ -451,7 +451,7 @@ impl WorkspaceApp {
             ConnectionsWindowRequest::CancelAuthentication => {
                 self.cancel_keyboard_interactive_challenge(cx);
             }
-            ConnectionsWindowRequest::CloseForm => self.close_new_connection_form(window, cx),
+            ConnectionsWindowRequest::CloseForm => self.cancel_new_connection_form(window, cx),
             ConnectionsWindowRequest::SubmitForm(action) => {
                 self.submit_new_connection_form_with_action(action, window, cx)
             }

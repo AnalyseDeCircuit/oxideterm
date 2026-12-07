@@ -268,6 +268,7 @@ use crate::{
     TerminalFreeTypeMode, TerminalRecording, ToggleFullscreen, ToggleSidebar, ZenMode,
 };
 use crate::{assets::LucideIcon, bundled_fonts};
+use oxideterm_gpui_connections::form_state::TerminalLaunchOrigin;
 use oxideterm_gpui_file_manager::FileManagerViews;
 use oxideterm_gpui_markdown::{
     MarkdownCodeBlockActions, MarkdownMermaidZoomHandler, MarkdownOptions,

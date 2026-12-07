@@ -59,11 +59,70 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         for result in results {
+            if let SshConnectionWorkerResult::Preflight { config, status, .. } = &result
+                && let Some(origin) = &config.discovery_origin
+            {
+                // A late host-key response must never replace a newer user's prompt.
+                if !origin.can_handshake() {
+                    continue;
+                }
+                if let Some(op) = self
+                    .public_mcp
+                    .discovery_open_for_instance(&origin.instance_id)
+                {
+                    if op.is_finished() {
+                        continue;
+                    }
+                    if matches!(
+                        status,
+                        HostKeyStatus::Unknown { .. } | HostKeyStatus::Changed { .. }
+                    ) && self.public_discovery_prompt_busy(window, Some(&origin.instance_id), cx)
+                    {
+                        op.fail("The workspace is busy with another prompt");
+                        continue;
+                    }
+                    if matches!(status, HostKeyStatus::Error { .. }) {
+                        op.fail("The discovery SSH host key could not be verified");
+                        continue;
+                    }
+                }
+            }
+            let discovery_prompt = match &result {
+                SshConnectionWorkerResult::KeyboardInteractivePrompt {
+                    discovery_instance, ..
+                }
+                | SshConnectionWorkerResult::SecurityKeyPrompt {
+                    discovery_instance, ..
+                }
+                | SshConnectionWorkerResult::PasswordPrompt {
+                    discovery_instance, ..
+                } => discovery_instance.clone(),
+                _ => None,
+            };
+            if let Some(instance) = &discovery_prompt {
+                // A late challenge carries its original operation identity even after revocation.
+                let Some(op) = self.public_mcp.discovery_open_for_instance(instance) else {
+                    continue;
+                };
+                if op.is_finished() || !op.target.is_current() {
+                    continue;
+                }
+                if self.public_discovery_prompt_busy(window, Some(instance), cx) {
+                    op.fail("The workspace is busy with another prompt");
+                    continue;
+                }
+                op.set_stage("waiting_for_user");
+            }
             let request = self.connections.flow.update(cx, |flow, cx| {
                 flow.apply_ssh_worker_result(result, &self.i18n, cx)
             });
             if let Some(request) = request {
                 self.dispatch_connections_request(request, Some(window), cx);
+                if let Some(instance) = discovery_prompt {
+                    self.connections.flow.update(cx, |flow, _| {
+                        flow.set_keyboard_interactive_discovery_instance(instance);
+                    });
+                }
             }
         }
     }
@@ -291,6 +350,7 @@ impl WorkspaceApp {
             self.set_connection_status(None, cx);
         }
         let _ = self.queue_ssh_terminal_tab_for_node_with_mark_used(
+            terminal.origin,
             terminal.node_id,
             terminal.config.post_connect_command.clone(),
             terminal.config,
@@ -488,6 +548,7 @@ impl WorkspaceApp {
                 self.open_verified_manual_ssh(config, title, connection_options, window, cx);
             }
             SshConnectionIntent::ConnectSaved {
+                origin,
                 id,
                 auth_save_target,
                 open_sftp_on_connect,
@@ -495,6 +556,7 @@ impl WorkspaceApp {
                 self.connections.finish_verified_saved_form(cx);
                 let _ = self.open_or_create_saved_ssh_terminal_tab(
                     id,
+                    origin,
                     config,
                     title,
                     auth_save_target,
@@ -850,6 +912,7 @@ impl WorkspaceApp {
         let discovery = config.discovery_origin.is_some();
         let post_connect_command = config.post_connect_command.clone();
         if let Err(error) = self.queue_ssh_terminal_tab_for_node_with_mark_used(
+            options.origin,
             node_id,
             post_connect_command,
             config,
