@@ -380,8 +380,12 @@ pub fn apply_connection_import(
 
     let imported = connections.len();
     if imported > 0 {
-        store
-            .upsert_imported_connections_and_managed_keys_transaction(connections, managed_keys)?;
+        store.upsert_imported_connections_and_managed_keys_transaction(
+            connections,
+            managed_keys,
+            Vec::new(),
+            |_| Ok(()),
+        )?;
     }
 
     Ok(ConnectionImportApplyResult {

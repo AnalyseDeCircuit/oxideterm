@@ -502,7 +502,8 @@ fn proxy_chain_metadata(config: &SshConfig) -> Vec<SavedProxyHop> {
 
 fn auth_metadata(auth: &AuthMethod) -> SavedAuth {
     match auth {
-        AuthMethod::Password { .. } => SavedAuth::Password {
+        // Restoring an unsaved workspace draft must not grant access to a catalog credential.
+        AuthMethod::Shared(_) | AuthMethod::Password { .. } => SavedAuth::Password {
             empty_password: false,
 
             keychain_id: None,
@@ -553,6 +554,10 @@ impl StandaloneConnectionRecord {
             StandaloneConnectionLaunch::RestoredMosh { profile } => {
                 let mut form = new_connection::form_from_mosh_profile(profile, String::new());
                 form.mosh_profile_id = None;
+                form.select_login_credential(None);
+                for hop in &mut form.proxy_hops {
+                    hop.select_login_credential(None);
+                }
                 form
             }
             StandaloneConnectionLaunch::RestoredEt { profile } => {

@@ -104,6 +104,7 @@ impl WorkspaceApp {
             settings.terminal_triggers.shell_confirmation_pending = false;
             settings.terminal_triggers.cancel_edit();
             settings.close_navigation_editor(cx);
+            settings.dismiss_ssh_login_editor(cx);
             settings.totp_draft = None;
             settings.totp_error = None;
             settings.close_settings_search(true, cx);

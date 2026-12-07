@@ -1202,12 +1202,15 @@ impl WorkspaceApp {
                 .settings_workspace
                 .read(cx)
                 .settings_entity_focused_input()
-                .is_some_and(SettingsInput::is_vault_password)
+                .is_some_and(|input| {
+                    input.is_vault_password() || input == SettingsInput::LoginSecret
+                })
             {
                 self.ime_marked_text = None;
                 self.clear_ime_selection();
             }
             self.settings_workspace.update(cx, |settings, cx| {
+                settings.dismiss_ssh_login_editor(cx);
                 settings.dismiss_vault_password_dialog(cx);
                 settings.dismiss_release_history_dialog(cx);
             });

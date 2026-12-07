@@ -369,7 +369,10 @@ pub enum DiscoverySshAuth {
     Password,
     DefaultKey,
     KeyFile(String),
-    Certificate { key_path: String, cert_path: String },
+    Certificate {
+        key_path: String,
+        cert_path: String,
+    },
     ManagedKey(String),
     Agent,
     TwoFactor,
@@ -379,6 +382,8 @@ pub enum DiscoverySshAuth {
 #[serde(default, rename_all = "camelCase")]
 pub struct DiscoverySshPreferences {
     pub auth: DiscoverySshAuth,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_credential_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub passphrase_revision: Option<uuid::Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -391,7 +396,10 @@ pub const DISCOVERY_SSH_PASSPHRASE_FIELD: &str = "ssh-passphrase";
 
 impl DiscoverySshPreferences {
     pub fn passphrase_account(&self, source: &str) -> Option<String> {
-        Some(Self::revision_account(source, self.active_passphrase_revision()?))
+        Some(Self::revision_account(
+            source,
+            self.active_passphrase_revision()?,
+        ))
     }
 
     pub(crate) fn revision_account(source: &str, revision: uuid::Uuid) -> String {
@@ -399,11 +407,14 @@ impl DiscoverySshPreferences {
     }
 
     pub(crate) fn active_passphrase_revision(&self) -> Option<uuid::Uuid> {
+        if self.shared_credential_id.is_some() {
+            return None;
+        }
         match self.auth {
-            DiscoverySshAuth::DefaultKey | DiscoverySshAuth::KeyFile(_)
-            | DiscoverySshAuth::ManagedKey(_) | DiscoverySshAuth::Certificate { .. } => {
-                self.passphrase_revision
-            }
+            DiscoverySshAuth::DefaultKey
+            | DiscoverySshAuth::KeyFile(_)
+            | DiscoverySshAuth::ManagedKey(_)
+            | DiscoverySshAuth::Certificate { .. } => self.passphrase_revision,
             _ => None,
         }
     }

@@ -19,10 +19,29 @@ impl ConnectionStore {
     pub fn prepare_resolved_configuration(
         &mut self,
         mut incoming: ResolvedConnectionConfiguration,
+        credentials: &[crate::oxide_file::EncryptedPortableSecret],
+        discovery_uses_login: impl Fn(&str) -> Result<bool>,
     ) -> Result<PreparedSavedConnectionsSync> {
         let gate = self.revision.gate.clone();
         let generation = gate.lock();
         self.refresh_for_write(generation.get())?;
+        self.validate_ssh_login_replacements(
+            &incoming.connections.ssh_login_credentials,
+            credentials,
+        )?;
+        let retained_logins: HashSet<_> = incoming
+            .connections
+            .ssh_login_credentials
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect();
+        for removed in self
+            .ssh_login_credentials()
+            .iter()
+            .filter(|item| !retained_logins.contains(item.id.as_str()))
+        {
+            anyhow::ensure!(!discovery_uses_login(&removed.id)?, "sync_ssh_login_in_use");
+        }
         let checkpoint = self.create_checkpoint()?;
         let old_references = self.credential_reference_ids();
         let mut next = self.data.clone();
@@ -139,6 +158,35 @@ impl ConnectionStore {
                 .unwrap_or_default();
         }
         next.totp_credentials = incoming.connections.totp_credentials;
+        next.ssh_login_credentials = incoming
+            .connections
+            .ssh_login_credentials
+            .into_iter()
+            .map(|item| {
+                let local = self.ssh_login_credential(&item.id);
+                item.accept_portable(local)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        check_profile_login_bindings(
+            incoming
+                .mosh
+                .iter()
+                .flat_map(|p| p.ssh_auths())
+                .chain(incoming.sftp.iter().flat_map(|p| p.ssh_auths())),
+            &next.ssh_login_credentials,
+        )?;
+        for connection in &next.connections {
+            for auth in std::iter::once(&connection.auth)
+                .chain(connection.proxy_chain.iter().map(|p| &p.auth))
+            {
+                if let Some(id) = auth.shared_credential_id() {
+                    anyhow::ensure!(
+                        next.ssh_login_credentials.iter().any(|p| p.id == id),
+                        "Shared SSH login credential is missing"
+                    );
+                }
+            }
+        }
         for profile in &incoming.serial {
             profile.validate()?;
         }
@@ -154,7 +202,8 @@ impl ConnectionStore {
             .retain(|entry| !serial_ids.contains(&entry.id));
         for profile in &self.data.serial_profiles {
             if !serial_ids.contains(&profile.id) {
-                next.serial_tombstones.retain(|entry| entry.id != profile.id);
+                next.serial_tombstones
+                    .retain(|entry| entry.id != profile.id);
                 next.serial_tombstones.push(DeletedConnectionTombstone {
                     id: profile.id.clone(),
                     deleted_at: now,
@@ -227,7 +276,8 @@ impl ConnectionStore {
             .retain(|entry| !telnet_ids.contains(&entry.id));
         for profile in &self.data.telnet_profiles {
             if !telnet_ids.contains(&profile.id) {
-                next.telnet_tombstones.retain(|entry| entry.id != profile.id);
+                next.telnet_tombstones
+                    .retain(|entry| entry.id != profile.id);
                 next.telnet_tombstones.push(DeletedConnectionTombstone {
                     id: profile.id.clone(),
                     deleted_at: now,

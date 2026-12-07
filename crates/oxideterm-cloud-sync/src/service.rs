@@ -338,8 +338,13 @@ pub(crate) fn apply_structured_snapshots_with_credentials(
             let apply_result = (|| -> Result<CloudSyncApplyOutcome> {
                 let connections = if let Some(snapshot) = connections_snapshot {
                     let prepared = connection_store
-                        .prepare_saved_connections_snapshot(snapshot, conflict_strategy)
-                        .context("failed to prepare saved connections cloud sync")?;
+                        .prepare_saved_connections_snapshot_with_credentials(
+                            snapshot,
+                            conflict_strategy,
+                            credentials
+                                .as_ref()
+                                .map_or(&[], |bundle| bundle.secrets.as_slice()),
+                        )?;
                     let outcome = prepared.outcome().clone();
                     prepared_connections = Some(prepared);
                     Some(outcome)

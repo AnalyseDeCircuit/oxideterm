@@ -121,6 +121,8 @@ impl SavedAuthSaveTarget {
         let target = pending.take()?;
         if !configured_credentials_confirmed
             || !target.is_current(connection)
+            || connection.auth.shared_credential_id().is_some()
+            || config.auth.shared_login_credential().is_some()
             || config.host != target.host
             || config.port != target.port
             || config.username != target.username
@@ -180,6 +182,9 @@ pub fn saved_password_target(
     origin: &NodeOrigin,
     prompt: SshPasswordPrompt,
 ) -> Option<SavedPasswordTarget> {
+    if !prompt.allow_profile_save {
+        return None;
+    }
     let slot = match origin {
         NodeOrigin::ManualPreset { hop_index, .. }
             if (*hop_index as usize) < connection.proxy_chain.len() =>
@@ -334,6 +339,7 @@ mod tests {
                 host: "jump.test".into(),
                 port: 22,
                 username: "jump-user".into(),
+                allow_profile_save: true,
             },
         )
         .unwrap();
@@ -357,7 +363,8 @@ mod tests {
     }
 
     #[test]
-    fn password_prompt_target_keeps_saved_identity_and_jump_slot_and_rejects_stale_records() {
+    fn shared_login_prompts_disallow_saving_while_private_prompts_require_matching_identity_and_slot()
+     {
         let mut connection = saved_password_connection();
         connection.auth = SavedAuth::KerberosPreferred {
             server_identity: None,
@@ -383,7 +390,20 @@ mod tests {
                 host: host.into(),
                 port: 22,
                 username: username.into(),
+                allow_profile_save: true,
             };
+            assert!(
+                saved_password_target(
+                    &connection,
+                    node.clone(),
+                    &origin,
+                    SshPasswordPrompt {
+                        allow_profile_save: false,
+                        ..prompt.clone()
+                    }
+                )
+                .is_none()
+            );
             let target =
                 saved_password_target(&connection, node.clone(), &origin, prompt.clone()).unwrap();
             assert_eq!(
@@ -413,7 +433,8 @@ mod tests {
                 SshPasswordPrompt {
                     host: "target.test".into(),
                     port: 22,
-                    username: "user".into()
+                    username: "user".into(),
+                    allow_profile_save: true,
                 },
             )
             .is_none()

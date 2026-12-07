@@ -14,7 +14,15 @@ pub struct DecodedSyncArchiveConnections {
 pub fn decode_archive_sync_connections(
     store: &ConnectionStore,
     connections: Vec<EncryptedConnection>,
+    login_records: Vec<EncryptedSshLoginCredential>,
+    mosh_section: Option<&str>,
+    sftp_section: Option<&str>,
 ) -> Result<DecodedSyncArchiveConnections, OxideFileError> {
+    let needed = referenced_archive_logins(
+        connections.iter(),
+        &login_records,
+        profile_archive_logins_from_sections(mosh_section, sftp_section)?,
+    )?;
     let mut keys = Vec::new();
     let mut records = Vec::new();
     let mut forwards = Vec::new();
@@ -36,6 +44,7 @@ pub fn decode_archive_sync_connections(
             Some(id.clone()),
             &mut ids,
             &mut Vec::new(),
+            &mut ExtractedKeyFiles::default(),
             &OxideImportOptions {
                 restore_managed_key_passphrases: true,
                 ..Default::default()
@@ -51,8 +60,33 @@ pub fn decode_archive_sync_connections(
         records.push(record);
         forwards.extend(incoming_forwards);
     }
+    let mut logins = Vec::new();
+    for mut login in login_records.into_iter().filter(|p| needed.contains(&p.id)) {
+        prepare_sync_auth(&mut login.auth, &mut keys, &mut ids)?;
+        let auth = import_auth(
+            store,
+            login.auth,
+            &mut ids,
+            &mut Vec::new(),
+            &mut ExtractedKeyFiles::default(),
+            &OxideImportOptions {
+                restore_managed_key_passphrases: true,
+                ..Default::default()
+            },
+        )?;
+        let item = crate::SshLoginCredential {
+            expects_secret: login.expects_secret,
+            id: login.id,
+            revision: login.revision,
+            identity_agent: login.identity_agent,
+            name: login.name,
+            auth,
+        };
+        item.validate()?;
+        logins.push(item);
+    }
     let (snapshot, credentials) = store
-        .snapshot_archived_connections(records)
+        .snapshot_archived_connections(records, logins)
         .map_err(|error| OxideFileError::InvalidFormat(error.to_string()))?;
     Ok(DecodedSyncArchiveConnections {
         snapshot,

@@ -82,12 +82,19 @@ impl LocalReplica {
     }
 
     pub fn superseded_publications(&self, now_ms: i64) -> Vec<PublicationId> {
+        // A V3 reader still needs this writer's last compatible causal history.
+        let last_v3 = self.publications.iter().rev().find_map(|(id, _)| {
+            (id.writer == self.writer && id.schema == super::publication::PublicationSchema::V3)
+                .then_some(id)
+        });
         let retained = self.publications.len().saturating_sub(5);
         self.publications
             .iter()
             .take(retained)
             .filter(|(id, time)| {
-                id.writer == self.writer && now_ms.saturating_sub(*time) > 24 * 60 * 60 * 1000
+                id.writer == self.writer
+                    && Some(id) != last_v3
+                    && now_ms.saturating_sub(*time) > 24 * 60 * 60 * 1000
             })
             .map(|(id, _)| id.clone())
             .collect()
@@ -364,4 +371,43 @@ fn validate_record(record: &LocalReplica) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_login_publication_cleanup_preserves_the_last_v3_snapshot() {
+        let mut record = LocalReplica::new();
+        for (index, suffix) in [
+            ".oxide",
+            ".oxide",
+            ".oxide-v4",
+            ".oxide-v4",
+            ".oxide-v4",
+            ".oxide-v4",
+            ".oxide-v4",
+            ".oxide-v4",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = format!(
+                "sync-v3/{}/{}-{}{suffix}",
+                record.writer,
+                index + 1,
+                "a".repeat(64)
+            );
+            record
+                .publications
+                .push((PublicationId::parse(&path).unwrap(), 0));
+        }
+        let removable = record
+            .superseded_publications(i64::MAX)
+            .into_iter()
+            .map(|id| id.sequence)
+            .collect::<Vec<_>>();
+        assert_eq!(removable, [1, 3]);
+    }
 }

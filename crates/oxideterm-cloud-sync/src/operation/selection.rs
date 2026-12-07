@@ -50,8 +50,16 @@ pub(super) fn filter_saved_connection_snapshot(
             .records
             .retain(|record| selected_ids.contains(&record.id));
         let mut credential_ids = BTreeSet::new();
+        let mut ssh_login_ids = BTreeSet::new();
         for record in &snapshot.records {
             if let Some(payload) = &record.payload {
+                ssh_login_ids.extend(payload.shared_credential_id.iter().cloned());
+                ssh_login_ids.extend(
+                    payload
+                        .proxy_chain
+                        .iter()
+                        .filter_map(|p| p.shared_credential_id.clone()),
+                );
                 credential_ids.extend(payload.totp_credential_id.iter().cloned());
                 credential_ids.extend(
                     payload
@@ -64,6 +72,9 @@ pub(super) fn filter_saved_connection_snapshot(
                 credential_ids.extend(options.totp_credential_id.iter().cloned());
             }
         }
+        snapshot
+            .ssh_login_credentials
+            .retain(|p| ssh_login_ids.contains(&p.id));
         snapshot
             .totp_credentials
             .retain(|p| credential_ids.contains(&p.id));

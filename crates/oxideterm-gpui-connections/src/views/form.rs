@@ -47,6 +47,7 @@ use crate::form_model::{
     SavedUpstreamProxyProtocol, StandaloneSftpTransferMode,
 };
 use oxideterm_gpui_settings_view::{
+    components::ssh_auth::{ssh_agent_status, ssh_two_factor_hints},
     terminal_backspace_sequence_label, terminal_delete_sequence_label, terminal_encoding_label,
 };
 use oxideterm_gpui_ui::icons::LucideIcon;
@@ -166,7 +167,7 @@ pub struct FormPluginType {
 }
 
 #[derive(Clone)]
-pub struct FormTotpCredential {
+pub struct FormCredentialOption {
     pub id: String,
     pub name: String,
 }
@@ -195,7 +196,8 @@ pub struct ConnectionFormEnvironment {
     pub browser: Option<BrowserConnectionCapabilities>,
     pub connections: Vec<ConnectionInfo>,
     pub groups: Vec<String>,
-    pub totp: Vec<FormTotpCredential>,
+    pub login_credentials: Vec<FormCredentialOption>,
+    pub totp: Vec<FormCredentialOption>,
     pub keys: Vec<ManagedSshKeyInfo>,
     pub node_titles: HashMap<NodeId, String>,
     pub tunnel: Option<TunnelFormEnvironment>,
@@ -223,10 +225,18 @@ impl ConnectionFormEnvironment {
             connections: store.connection_infos(),
             global_upstream_proxy_configured: settings.network.upstream_proxy.is_some(),
             groups: store.groups().to_vec(),
+            login_credentials: store
+                .ssh_login_credentials()
+                .iter()
+                .map(|credential| FormCredentialOption {
+                    id: credential.id.clone(),
+                    name: credential.name.clone(),
+                })
+                .collect(),
             totp: store
                 .totp_credentials()
                 .iter()
-                .map(|entry| FormTotpCredential {
+                .map(|entry| FormCredentialOption {
                     id: entry.id.clone(),
                     name: entry.name.clone(),
                 })

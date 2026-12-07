@@ -21,6 +21,7 @@ pub struct SegmentedControlOptions {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SegmentedControlLayout {
     Fill,
+    Sunken,
     Compact { width: f32 },
     Underline { width: f32 },
 }
@@ -44,6 +45,11 @@ impl SegmentedControlOptions {
 
     pub const fn has_background_image(mut self, has_background_image: bool) -> Self {
         self.has_background_image = has_background_image;
+        self
+    }
+
+    pub const fn sunken(mut self) -> Self {
+        self.layout = SegmentedControlLayout::Sunken;
         self
     }
 
@@ -109,6 +115,11 @@ pub fn segmented_control(
             .h(px(2.0))
             .rounded_none()
             .bg(rgb(tokens.ui.accent)),
+        SegmentedControlLayout::Sunken => indicator
+            .rounded(px(tokens.radii.sm))
+            .bg(rgb(tokens.ui.bg_card))
+            .border_1()
+            .border_color(rgba((tokens.ui.border << 8) | 0xc0)),
         SegmentedControlLayout::Fill => indicator.bg(rgba((tokens.ui.accent << 8) | 0x26)),
         SegmentedControlLayout::Compact { .. } => indicator
             .border_1()
@@ -132,6 +143,7 @@ pub fn segmented_control(
     }
 
     match options.layout {
+        SegmentedControlLayout::Sunken => sunken_segmented_track(tokens).child(inner.h_full()),
         SegmentedControlLayout::Fill => div()
             .w_full()
             .rounded(px(tokens.radii.lg))
@@ -228,6 +240,27 @@ pub fn estimate_segmented_control_width<'a>(
     }
     let total = (widest_item * count as f32).ceil();
     total.clamp(min_total_width, max_total_width.max(min_total_width))
+}
+
+pub fn sunken_segmented_track(tokens: &ThemeTokens) -> Div {
+    crate::segmented_tabs(tokens)
+        .h(px(tokens.metrics.ui_tabs_list_height + 2.0))
+        .rounded(px(tokens.radii.md))
+        .bg(rgba((tokens.ui.bg_sunken << 8) | 0xc8))
+        .border_1()
+        .border_color(rgba((tokens.ui.border << 8) | 0x66))
+        .p(px(2.0))
+}
+
+pub fn sunken_segmented_item(tokens: &ThemeTokens, label: String, selected: bool) -> Div {
+    crate::segmented_tab(tokens, label, selected)
+        .bg(rgba(0x00000000))
+        .h_full()
+        .min_h_0()
+        .py_0()
+        .whitespace_normal()
+        .text_align(gpui::TextAlign::Center)
+        .line_height(px(tokens.metrics.ui_text_sm + 2.0))
 }
 
 pub fn segmented_control_item(tokens: &ThemeTokens, label: String, active: bool) -> Div {

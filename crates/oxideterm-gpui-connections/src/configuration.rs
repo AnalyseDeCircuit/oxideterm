@@ -113,6 +113,15 @@ pub fn form_from_saved_connection(
                 String::new(),
                 false,
             ),
+            SavedAuth::Shared { .. } => (
+                SshAuthTab::Password,
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                false,
+            ),
             SavedAuth::Agent => (
                 SshAuthTab::Agent,
                 String::new(),
@@ -135,6 +144,7 @@ pub fn form_from_saved_connection(
     form.host = conn.host.clone();
     form.port = conn.port.to_string();
     form.username = conn.username.clone();
+    form.shared_credential_id = conn.auth.shared_credential_id().map(str::to_owned);
     form.auth_tab = auth_tab;
     form.password = password;
     form.saved_password_keychain_id = match conn.auth.conventional_fallback() {
@@ -255,6 +265,7 @@ pub fn form_from_standalone_sftp_profile(
     form.host = profile.host.clone();
     form.port = profile.port.to_string();
     form.username = profile.username.clone();
+    form.shared_credential_id = profile.auth.shared_credential_id().map(str::to_owned);
     form.auth_tab = ssh_auth_tab_from_saved_auth(&profile.auth);
     form.empty_password = profile.auth.uses_empty_password();
     form.saved_password_keychain_id = match profile.auth.conventional_fallback() {
@@ -278,7 +289,7 @@ pub fn form_from_standalone_sftp_profile(
             passphrase_keychain_id,
             ..
         } => passphrase_keychain_id.is_some(),
-        SavedAuth::KeyboardInteractive | SavedAuth::Agent => false,
+        SavedAuth::Shared { .. } | SavedAuth::KeyboardInteractive | SavedAuth::Agent => false,
         SavedAuth::KerberosPreferred { .. } => unreachable!("fallback auth is conventional"),
     };
     form.key_path = profile.auth.key_path().unwrap_or_default().to_string();
@@ -337,6 +348,7 @@ pub fn form_from_standalone_sftp_profile(
         secondary.host = endpoint.host.clone();
         secondary.port = endpoint.port.to_string();
         secondary.username = endpoint.username.clone();
+        secondary.shared_credential_id = endpoint.auth.shared_credential_id().map(str::to_owned);
         secondary.auth_tab = ssh_auth_tab_from_saved_auth(&endpoint.auth);
         secondary.empty_password = endpoint.auth.uses_empty_password();
         secondary.password_keychain_id = match endpoint.auth.conventional_fallback() {
@@ -359,7 +371,7 @@ pub fn form_from_standalone_sftp_profile(
                 passphrase_keychain_id,
                 ..
             } => passphrase_keychain_id.is_some(),
-            SavedAuth::KeyboardInteractive | SavedAuth::Agent => false,
+            SavedAuth::Shared { .. } | SavedAuth::KeyboardInteractive | SavedAuth::Agent => false,
             SavedAuth::KerberosPreferred { .. } => unreachable!("fallback auth is conventional"),
         };
         secondary.key_path = endpoint.auth.key_path().unwrap_or_default().to_string();
@@ -626,6 +638,7 @@ fn proxy_hop_draft_from_form(hop: &mut NewConnectionProxyHop) -> ProxyHopDraft {
         username: hop.username.clone(),
         auth: ConnectionAuthDraft {
             kind: auth_draft_kind(hop.auth_tab),
+            shared_credential_id: hop.shared_credential_id.clone(),
             empty_password: hop.empty_password,
             gssapi_authentication: hop.gssapi_enabled,
             password: take_secret_from_ui_draft(&mut hop.password),
@@ -652,6 +665,7 @@ pub fn auth_draft_from_form(
 ) -> ConnectionAuthDraft {
     ConnectionAuthDraft {
         kind: auth_draft_kind(form.auth_tab),
+        shared_credential_id: form.shared_credential_id.clone(),
         empty_password: form.empty_password,
         gssapi_authentication: form.gssapi_enabled,
         password: if form.auth_tab == SshAuthTab::Password

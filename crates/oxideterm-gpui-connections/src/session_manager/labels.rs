@@ -19,6 +19,7 @@ pub fn auth_label(auth_type: AuthType) -> String {
         AuthType::Certificate => "Certificate",
         AuthType::KeyboardInteractive => "Keyboard Interactive",
         AuthType::Agent => "Agent",
+        AuthType::Shared => "Shared",
     }
     .to_string()
 }

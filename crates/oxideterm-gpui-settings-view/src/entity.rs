@@ -38,6 +38,8 @@ mod portable;
 mod privilege;
 #[cfg(not(target_family = "wasm"))]
 mod release_history;
+mod ssh_login;
+pub(crate) use ssh_login::SshLoginDraft;
 mod totp;
 mod vault;
 use vault::VaultSettingsAction;
@@ -428,6 +430,8 @@ pub struct SettingsWorkspaceEntity {
     pub network_proxy_test_task: Option<Task<()>>,
     pub network_proxy_test_abort: Option<tokio::task::AbortHandle>,
     pub privilege_draft: PrivilegeCredentialDraft,
+    pub(crate) ssh_login_draft: Option<ssh_login::SshLoginDraft>,
+    pub(crate) ssh_login_error: Option<&'static str>,
     pub totp_draft: Option<TotpDraft>,
     pub totp_error: Option<oxideterm_connections::totp::TotpError>,
     pub privilege_error: Option<String>,
@@ -644,6 +648,8 @@ impl SettingsWorkspaceEntity {
             network_proxy_test_task: None,
             network_proxy_test_abort: None,
             privilege_draft: PrivilegeCredentialDraft::default(),
+            ssh_login_draft: None,
+            ssh_login_error: None,
             totp_draft: None,
             totp_error: None,
             privilege_error: None,
@@ -739,6 +745,7 @@ impl SettingsWorkspaceEntity {
         }
         self.dismiss_vault_password_dialog(cx);
         self.dismiss_release_history_dialog(cx);
+        self.dismiss_ssh_login_editor(cx);
         self.totp_draft = None;
         self.totp_error = None;
         if tab != SettingsTab::Discovery {
@@ -2247,6 +2254,17 @@ impl SettingsWorkspaceEntity {
             SettingsInput::NetworkProxyTestHost => Some(&self.network_proxy_test_host),
             SettingsInput::NetworkProxyTestPort => Some(&self.network_proxy_test_port),
             SettingsInput::LocalPrivilegeLabel => Some(&self.privilege_draft.label),
+            SettingsInput::LoginName => self.ssh_login_draft.as_ref().map(|d| d.name.as_str()),
+            SettingsInput::LoginKey => self.ssh_login_draft.as_ref().map(|d| d.key.as_str()),
+            SettingsInput::LoginAgentEndpoint => self
+                .ssh_login_draft
+                .as_ref()
+                .map(|d| d.identity_agent.as_str()),
+            SettingsInput::LoginCertificate => self
+                .ssh_login_draft
+                .as_ref()
+                .map(|d| d.certificate.as_str()),
+            SettingsInput::LoginSecret => self.ssh_login_draft.as_ref().map(|d| d.secret.as_str()),
             SettingsInput::TotpName => self.totp_draft.as_ref().map(|draft| draft.name.as_str()),
             SettingsInput::TotpSecret => {
                 self.totp_draft.as_ref().map(|draft| draft.secret.as_str())
@@ -2344,6 +2362,11 @@ impl SettingsWorkspaceEntity {
             | SettingsInput::NetworkProxyTestHost
             | SettingsInput::NetworkProxyTestPort => true,
             SettingsInput::LocalPrivilegeLabel
+            | SettingsInput::LoginAgentEndpoint
+            | SettingsInput::LoginName
+            | SettingsInput::LoginKey
+            | SettingsInput::LoginCertificate
+            | SettingsInput::LoginSecret
             | SettingsInput::TotpName
             | SettingsInput::TotpSecret
             | SettingsInput::TotpPattern
@@ -2444,9 +2467,24 @@ impl SettingsWorkspaceEntity {
         let Some(value) = self.settings_entity_input_mut(input) else {
             return false;
         };
+        let unchanged = matches!(
+            input,
+            SettingsInput::LoginKey
+                | SettingsInput::LoginCertificate
+                | SettingsInput::DiscoveryField(_)
+                | SettingsInput::DiscoveryMultiline(_)
+        ) && replacement_range.as_ref().map_or(text.is_empty(), |range| {
+            if range.is_empty() {
+                return text.is_empty();
+            }
+            use oxideterm_editor_core::utf16::byte_index_for_utf16;
+            let start = byte_index_for_utf16(value, range.start);
+            let end = byte_index_for_utf16(value, range.end);
+            &value[start..end] == text
+        });
         if input.is_secret() {
             oxideterm_editor_core::utf16::replace_secret_utf16(value, replacement_range, text);
-        } else {
+        } else if !unchanged {
             oxideterm_editor_core::utf16::replace_utf16(value, replacement_range, text);
         }
         if matches!(
@@ -2460,7 +2498,7 @@ impl SettingsWorkspaceEntity {
                 *value = trimmed.to_string();
             }
         }
-        self.clear_settings_entity_input_error(input);
+        self.clear_settings_entity_input_error(input, !unchanged);
         self.apply_active_trigger_input();
         if crate::highlight_page::is_highlight_input(input) {
             cx.emit(SettingsWorkspaceEvent::HighlightDraftChanged(input));
@@ -2480,8 +2518,8 @@ impl SettingsWorkspaceEntity {
         let Some(value) = self.settings_entity_input_mut(input) else {
             return false;
         };
-        value.pop();
-        self.clear_settings_entity_input_error(input);
+        let changed = value.pop().is_some();
+        self.clear_settings_entity_input_error(input, changed);
         self.apply_active_trigger_input();
         if crate::highlight_page::is_highlight_input(input) {
             cx.emit(SettingsWorkspaceEvent::HighlightDraftChanged(input));
@@ -2499,10 +2537,10 @@ impl SettingsWorkspaceEntity {
             })
     }
 
-    fn clear_settings_entity_input_error(&mut self, input: SettingsInput) {
+    fn clear_settings_entity_input_error(&mut self, input: SettingsInput, changed: bool) {
         match input {
             SettingsInput::DiscoveryField(index) | SettingsInput::DiscoveryMultiline(index) => {
-                if let Some(editor) = &mut self.discovery.editor {
+                if changed && let Some(editor) = &mut self.discovery.editor {
                     editor.clear_dependent_secrets(index);
                 }
             }
@@ -2528,6 +2566,20 @@ impl SettingsWorkspaceEntity {
             | SettingsInput::LocalPrivilegeHostPatterns
             | SettingsInput::LocalPrivilegeSecondFactorPatterns
             | SettingsInput::LocalPrivilegeSecondFactorUserHint => self.privilege_error = None,
+            SettingsInput::LoginAgentEndpoint => {
+                if let Some(draft) = &mut self.ssh_login_draft {
+                    draft.refresh_agent_status();
+                }
+                self.ssh_login_error = None;
+            }
+            SettingsInput::LoginKey | SettingsInput::LoginCertificate => {
+                if changed && let Some(draft) = &mut self.ssh_login_draft {
+                    draft.key_picker = None;
+                    draft.clear_key_secret();
+                }
+                self.ssh_login_error = None;
+            }
+            SettingsInput::LoginName | SettingsInput::LoginSecret => self.ssh_login_error = None,
             SettingsInput::TotpName
             | SettingsInput::TotpSecret
             | SettingsInput::TotpPattern
@@ -2606,6 +2658,15 @@ impl SettingsWorkspaceEntity {
             SettingsInput::NetworkProxyTestHost => Some(&mut self.network_proxy_test_host),
             SettingsInput::NetworkProxyTestPort => Some(&mut self.network_proxy_test_port),
             SettingsInput::LocalPrivilegeLabel => Some(&mut self.privilege_draft.label),
+            SettingsInput::LoginName => self.ssh_login_draft.as_mut().map(|d| &mut d.name),
+            SettingsInput::LoginKey => self.ssh_login_draft.as_mut().map(|d| &mut d.key),
+            SettingsInput::LoginAgentEndpoint => {
+                self.ssh_login_draft.as_mut().map(|d| &mut d.identity_agent)
+            }
+            SettingsInput::LoginCertificate => {
+                self.ssh_login_draft.as_mut().map(|d| &mut d.certificate)
+            }
+            SettingsInput::LoginSecret => self.ssh_login_draft.as_mut().map(|d| &mut *d.secret),
             SettingsInput::TotpName => self.totp_draft.as_mut().map(|draft| &mut draft.name),
             SettingsInput::TotpSecret => self.totp_draft.as_mut().map(|draft| &mut *draft.secret),
             SettingsInput::TotpPattern => self.totp_draft.as_mut().map(|draft| &mut draft.pattern),

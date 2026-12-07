@@ -978,6 +978,7 @@ fn auth_fingerprint(auth: &SavedAuth, hasher: &mut std::collections::hash_map::D
             key_path.hash(hasher);
             cert_path.hash(hasher);
         }
+        SavedAuth::Shared { credential_id } => credential_id.hash(hasher),
         SavedAuth::ManagedKey { key_id, .. } => key_id.hash(hasher),
         SavedAuth::KeyboardInteractive | SavedAuth::Agent => {}
         SavedAuth::KerberosPreferred {

@@ -67,7 +67,7 @@ impl CloudSyncBackend {
                         && uuid::Uuid::parse_str(name).is_ok()
                     {
                         folders.push(format!("{folder}/{name}"));
-                    } else if entry.get("file").is_some() && name.ends_with(".oxide") {
+                    } else if entry.get("file").is_some() && PublicationId::has_known_suffix(name) {
                         files.push(format!("{folder}/{name}"));
                     }
                 }

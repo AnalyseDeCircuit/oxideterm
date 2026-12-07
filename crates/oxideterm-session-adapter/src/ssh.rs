@@ -47,7 +47,7 @@ pub fn ssh_config_from_saved_connection_with_auth(
         // instead of silently turning into a direct connection.
         upstream_proxy_config_from_saved_policy(store, settings, &conn.upstream_proxy).ok()?
     };
-    Some(SshConfig {
+    let config = SshConfig {
         totp: store.totp_binding(conn.options.totp_credential_id.as_deref()),
         host: conn.host.clone(),
         port: conn.port,
@@ -79,7 +79,8 @@ pub fn ssh_config_from_saved_connection_with_auth(
         post_connect_command: conn.post_connect_command().map(ToOwned::to_owned),
         pre_connect_command: conn.options.pre_connect_command.clone(),
         ..SshConfig::default()
-    })
+    };
+    Some(config.bind_shared_login_route(store, conn))
 }
 
 pub fn ssh_config_from_saved_connection_with_runtime_secrets(
@@ -149,7 +150,7 @@ pub fn ssh_config_from_saved_connection_with_runtime_secrets(
             runtime_secrets.upstream_proxy.take(),
         )?
     };
-    Some(SshConfig {
+    let config = SshConfig {
         totp: store.totp_binding(conn.options.totp_credential_id.as_deref()),
         host: conn.host.clone(),
         port: conn.port,
@@ -181,7 +182,8 @@ pub fn ssh_config_from_saved_connection_with_runtime_secrets(
         post_connect_command: conn.post_connect_command().map(ToOwned::to_owned),
         pre_connect_command: conn.options.pre_connect_command.clone(),
         ..SshConfig::default()
-    })
+    };
+    Some(config.bind_shared_login_route(store, conn))
 }
 
 /// Materializes one independent SFTP endpoint without assigning NodeRouter ownership.
@@ -192,6 +194,11 @@ pub fn ssh_config_from_standalone_sftp_profile_with_runtime_secrets(
     mut runtime_secrets: SavedStandaloneSftpProfileRuntimeSecrets,
     auth_override: Option<AuthMethod>,
 ) -> Option<SshConfig> {
+    if let Some(endpoint) = &profile.secondary_endpoint {
+        store
+            .validate_ssh_login_route(&endpoint.auth, &endpoint.proxy_chain)
+            .ok()?;
+    }
     let primary = StandaloneSftpEndpoint {
         host: profile.host.clone(),
         port: profile.port,
@@ -223,7 +230,7 @@ pub fn ssh_config_from_standalone_sftp_profile_with_runtime_secrets(
     // The gate belongs to the whole profile launch, not to either endpoint's
     // transport, so it travels on the primary config only.
     config.pre_connect_command = profile.pre_connect_command.clone();
-    Some(config)
+    Some(config.bind_standalone_sftp_login_route(profile, false))
 }
 
 /// Materializes one endpoint of a standalone SFTP profile without NodeRouter ownership.
@@ -235,7 +242,12 @@ pub fn ssh_config_from_standalone_sftp_endpoint_with_runtime_secrets(
     mut runtime_secrets: SavedStandaloneSftpEndpointRuntimeSecrets,
     auth_override: Option<AuthMethod>,
 ) -> Option<SshConfig> {
-    if auth_override.is_some() && runtime_secrets.auth.is_some() {
+    store
+        .validate_ssh_login_route(&endpoint.auth, &endpoint.proxy_chain)
+        .ok()?;
+    if auth_override.as_ref().is_some_and(|auth| {
+        auth.shared_login_credential().is_some() || runtime_secrets.auth.is_some()
+    }) {
         return None;
     }
     if runtime_secrets.proxy_chain.len() != endpoint.proxy_chain.len() {
@@ -379,7 +391,9 @@ fn auth_method_from_saved_auth_with_runtime_secret(
         (SavedAuth::ManagedKey { key_id, .. }, Some(passphrase)) => Some(
             AuthMethod::managed_key_secret(key_id.clone(), Some(passphrase.into_zeroizing())),
         ),
-        (SavedAuth::Agent | SavedAuth::KeyboardInteractive, Some(_)) => None,
+        (SavedAuth::Agent | SavedAuth::KeyboardInteractive | SavedAuth::Shared { .. }, Some(_)) => {
+            None
+        }
         (_, None) => auth_method_from_saved_auth(store, auth),
     }
 }

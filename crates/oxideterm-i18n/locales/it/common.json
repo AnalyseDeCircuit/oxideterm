@@ -321,6 +321,7 @@
     "cloud_sync": {
       "causal": {
         "password_mismatch": "La password attuale non corrisponde a quella di questo spazio di sincronizzazione. Inserisci e salva la password originale prima di cambiarla. Se l’hai dimenticata, usa un nuovo spazio dei nomi e carica la configurazione di questo dispositivo.",
+        "ssh_login_material_pending": "Manca la nuova password SSH o la passphrase della chiave. La credenziale locale è stata conservata. Attiva la sincronizzazione delle credenziali sensibili su entrambi i dispositivi, sincronizza il dispositivo di origine e riprova qui.",
         "protocol_upgrade_required": "Aggiorna il server di sincronizzazione a una versione che supporti il nuovo protocollo di sincronizzazione cloud, quindi riprova.",
         "password_change_pending": "È in sospeso una modifica della password. Riprova con la stessa nuova password.",
         "change_password": "Cambia password di sincronizzazione",

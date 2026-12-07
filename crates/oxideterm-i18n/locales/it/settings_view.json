@@ -1,6 +1,7 @@
 {
   "settings_view": {
     "discovery": {
+      "passphrase_unavailable": "Impossibile leggere la passphrase salvata per la chiave privata SSH.",
       "install_provider_hint": "Installa o attiva un plugin di rilevamento per aggiungere una sorgente.",
       "toggle_failed": "Impossibile modificare lo stato di attivazione della sorgente.",
       "edit_source": "Modifica sorgente",
@@ -47,7 +48,21 @@
     },
     "credentials": {
       "title": "Credenziali",
-      "description": "Gestisci le password di elevazione e i codici di verifica SSH."
+      "description": "Gestisci le credenziali di accesso SSH, le password di elevazione e i codici di verifica SSH."
+    },
+    "ssh_login": {
+      "in_use": "Questa credenziale di accesso SSH è ancora in uso. Prima di eliminarla, rimuovi tutte le associazioni con connessioni e sorgenti di rilevamento.",
+      "title": "Credenziali di accesso SSH",
+      "description": "Gestisci i metodi di accesso SSH per host, host di salto, connessioni SFTP indipendenti, Mosh e sorgenti di rilevamento.",
+      "connection_label": "Credenziale di accesso SSH",
+      "shared": "Credenziale condivisa",
+      "independent": "Configura per questa connessione",
+      "unavailable": "Credenziale SSH non disponibile",
+      "promote": "Crea da una connessione salvata",
+      "forget": "Elimina il segreto salvato",
+      "stale": "La credenziale è cambiata. Riaprila prima di salvare.",
+      "save_failed": "Impossibile salvare la credenziale di accesso SSH. Controlla i campi e l’archivio protetto, quindi riprova.",
+      "delete_failed": "Impossibile eliminare la credenziale di accesso SSH."
     },
     "totp": {
       "connections": "Connessioni",
@@ -70,7 +85,7 @@
       "invalid_secret": "Inserisci una chiave Base32 o un URI TOTP valido.",
       "invalid_parameters": "Specifica un nome, 6 o 8 cifre e un periodo tra 1 e 300 secondi.",
       "invalid_pattern": "Inserisci un’espressione regolare valida che non corrisponda a testo vuoto.",
-      "in_use": "Una connessione usa ancora questa credenziale. Rimuovi prima le associazioni.",
+      "in_use": "Questa credenziale è ancora in uso. Rimuovi tutte le associazioni prima di eliminarla.",
       "unavailable": "La credenziale o la chiave protetta non è disponibile.",
       "save_failed": "Impossibile salvare la credenziale. Controlla l’archivio protetto e riprova.",
       "none": "Nessuna",

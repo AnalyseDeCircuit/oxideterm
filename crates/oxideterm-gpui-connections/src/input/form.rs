@@ -234,6 +234,7 @@ fn connection_field_value_mut(
     form: &mut NewConnectionForm,
     field: NewConnectionField,
 ) -> &mut String {
+    form.unbind_credential_before_endpoint_edit(field);
     match field {
         NewConnectionField::Name => &mut form.name,
         NewConnectionField::LocalCwd => &mut form.local_cwd,

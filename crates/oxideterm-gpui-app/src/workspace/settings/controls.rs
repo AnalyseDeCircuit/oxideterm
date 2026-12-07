@@ -343,7 +343,7 @@ impl WorkspaceApp {
                 collection_scope: ai.knowledge_new_collection_connection_id(),
                 document_format: ai.knowledge_new_document_format(),
             },
-            totp_credentials: self.connection_store.totp_credentials(),
+            store: &self.connection_store,
             shells,
             first_command: commands
                 .first()

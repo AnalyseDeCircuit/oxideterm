@@ -137,6 +137,7 @@ fn is_known_transport_default_port(port: &str) -> bool {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AuthType {
+    Shared,
     Password,
     Key,
     ManagedKey,
@@ -355,6 +356,7 @@ pub struct ConnectionInfo {
     pub username: String,
     pub auth_type: AuthType,
     pub empty_password: bool,
+    pub shared_credential_id: Option<String>,
     pub totp_credential_id: Option<String>,
     pub key_path: Option<String>,
     pub cert_path: Option<String>,

@@ -260,6 +260,30 @@ impl DiscoveryOrigin {
             h == host && *p == port && u.as_ref().is_none_or(|u| u == username)
         })
     }
+
+    /// The host catalog owns the source selection. A provider launch and an edited form cannot grant it.
+    pub fn permits_ssh_login(
+        &self,
+        credential: Option<&str>,
+        host: &str,
+        port: u16,
+        username: &str,
+    ) -> bool {
+        if credential.is_some()
+            && (self.endpoint.is_none()
+                || !self.target_is_current()
+                || !self.matches_endpoint(host, port, username))
+        {
+            return false;
+        }
+        self.catalog
+            .as_ref()
+            .map_or(credential.is_none(), |catalog| {
+                catalog.upgrade().is_some_and(|catalog| {
+                    catalog.permits_ssh_login(&self.source_id, self.epoch, credential)
+                })
+            })
+    }
     pub fn host_authorized(&mut self, lease: DiscoveryLease, authority: CancellationToken) {
         if let ResourceOwnership::Pending(resources) = &mut *self.resources.lock().unwrap() {
             resources.lease = Some(lease);

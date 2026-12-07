@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use crate::sync_v3::{PendingPublication, PublicationId};
+use crate::sync_v3::PendingPublication;
 
 impl CloudSyncBackend {
     pub async fn list_publications(
@@ -25,7 +25,7 @@ impl CloudSyncBackend {
         };
         let mut result = BTreeSet::new();
         for path in paths {
-            if path.ends_with(".oxide") {
+            if PublicationId::has_known_suffix(&path) {
                 result.insert(PublicationId::parse(&path)?);
             }
         }

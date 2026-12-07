@@ -338,6 +338,158 @@ fn preparing_sync_does_not_lock_password_and_old_unused_bindings_can_be_replaced
 }
 
 #[test]
+fn shared_login_publications_merge_later_v3_edits_without_exposing_bindings_to_v3_readers() {
+    use automerge::{Automerge, ROOT, ReadDoc};
+    use oxideterm_connections::oxide_file::{
+        OxideBatchDecryptionContext, OxideBatchEncryptionContext, OxideDocumentKind,
+        open_oxide_document,
+    };
+    use serde::Deserialize;
+
+    let (mut legacy, mut upgraded, baseline, selected) = replicas();
+    let legacy_writer = Uuid::from_u128(1);
+    let upgraded_writer = Uuid::from_u128(2);
+    let encryption = OxideBatchEncryptionContext::new("sync-fixture").unwrap();
+    let mut decryption = OxideBatchDecryptionContext::new("sync-fixture").unwrap();
+    let original =
+        PublishedReplica::encode(upgraded_writer, 1, upgraded.snapshot(), &encryption).unwrap();
+    let binding = FieldValue::encode(&serde_json::json!({
+        "proxy_chain": [{"auth_type": "shared", "shared_credential_id": "jump-login"}]
+    }))
+    .unwrap();
+    let mut bound = baseline.clone();
+    bound.insert(field("configuration"), binding.clone());
+    upgraded
+        .capture_local(&baseline, &bound, &selected)
+        .unwrap();
+    let updated =
+        PublishedReplica::encode(upgraded_writer, 2, upgraded.snapshot(), &encryption).unwrap();
+    let visible_to_v3 = [&original, &updated]
+        .into_iter()
+        .filter(|p| p.path.ends_with(".oxide"))
+        .collect::<Vec<_>>();
+    assert_eq!(visible_to_v3.len(), 1);
+    // Read the released envelope and inspect its causal keys independently of the new decoder.
+    #[derive(Deserialize)]
+    struct V3Envelope {
+        schema: u32,
+        writer: Uuid,
+        sequence: u64,
+        snapshot: V3Snapshot,
+    }
+    #[derive(Deserialize)]
+    struct V3Snapshot {
+        schema: u32,
+        document: Vec<u8>,
+    }
+    let plaintext = open_oxide_document(
+        &visible_to_v3[0].bytes,
+        OxideDocumentKind::SyncSnapshot,
+        &mut decryption,
+    )
+    .unwrap();
+    let envelope: V3Envelope = rmp_serde::from_slice(&plaintext).unwrap();
+    assert_eq!(
+        (
+            envelope.schema,
+            envelope.snapshot.schema,
+            envelope.writer,
+            envelope.sequence
+        ),
+        (3, 3, upgraded_writer, 1)
+    );
+    let document = Automerge::load(&envelope.snapshot.document).unwrap();
+    assert_eq!(document.keys(ROOT).collect::<BTreeSet<_>>(), ["$present", "name", "note"].into_iter().map(|group| {
+        format!(r#"{{"resource":{{"kind":"connection","id":"connection-1"}},"group":"{group}"}}"#)
+    }).collect());
+    let new_id = PublicationId::parse(&updated.path).unwrap();
+    let snapshot = PublishedReplica::decode(&new_id, &updated.bytes, &mut decryption)
+        .unwrap()
+        .snapshot;
+    let forged_v3 = PublicationId::parse(updated.path.strip_suffix("-v4").unwrap()).unwrap();
+    assert!(PublishedReplica::decode(&forged_v3, &updated.bytes, &mut decryption).is_err());
+
+    let renamed = values("Name from V3", "original note");
+    legacy
+        .capture_local(&baseline, &renamed, &selected)
+        .unwrap();
+    let late = PublishedReplica::encode(legacy_writer, 1, legacy.snapshot(), &encryption).unwrap();
+    assert!(late.path.ends_with(".oxide"));
+    let late_id = PublicationId::parse(&late.path).unwrap();
+    let late = PublishedReplica::decode(&late_id, &late.bytes, &mut decryption).unwrap();
+    // A third device can receive both histories independently of listing order.
+    for reverse in [false, true] {
+        let mut receiver = SyncReplica::new(Uuid::from_u128(3));
+        let mut arrivals = [late.snapshot.clone(), snapshot.clone()];
+        if reverse {
+            arrivals.reverse();
+        }
+        for arrival in arrivals {
+            receiver.merge(arrival).unwrap();
+        }
+        let mut expected = renamed.clone();
+        expected.insert(field("configuration"), binding.clone());
+        assert_eq!(
+            receiver.materialize(&SyncValues::new(), &selected).unwrap(),
+            expected
+        );
+        receiver
+            .capture_local(&expected, &renamed, &selected)
+            .unwrap();
+        let next =
+            PublishedReplica::encode(Uuid::from_u128(3), 1, receiver.snapshot(), &encryption)
+                .unwrap();
+        assert!(
+            next.path.ends_with(".oxide-v4"),
+            "removing a binding retains its causal history"
+        );
+    }
+}
+
+#[test]
+fn shared_login_metadata_and_material_publish_outside_the_v3_listing_even_without_a_profile() {
+    use oxideterm_connections::oxide_file::OxideBatchEncryptionContext;
+    let encryption = OxideBatchEncryptionContext::new("sync-fixture").unwrap();
+    let writer = Uuid::from_u128(4);
+    let target =
+        r#"{"owner":{"type":"ssh_login","id":"fleet"},"slot":"primary","identity":"revision"}"#;
+    for (resource, config) in [
+        (
+            SyncResource {
+                kind: ResourceKind::SshLoginCredential,
+                id: "fleet".into(),
+            },
+            serde_json::json!({"revision":"revision","auth":{"type":"password"},"expects_secret":true}),
+        ),
+        (
+            SyncResource {
+                kind: ResourceKind::Credential,
+                id: target.into(),
+            },
+            serde_json::json!({"id":target,"kind":"profile_credential","secret":"fixture"}),
+        ),
+    ] {
+        let presence = SyncField::presence(resource.clone());
+        let configuration = SyncField {
+            resource: resource.clone(),
+            group: "configuration".into(),
+        };
+        let selected = BTreeSet::from([resource]);
+        let fields = [
+            (presence, FieldValue::encode(&true).unwrap()),
+            (configuration, FieldValue::encode(&config).unwrap()),
+        ]
+        .into();
+        let mut replica = SyncReplica::new(writer);
+        replica
+            .capture_local(&SyncValues::new(), &fields, &selected)
+            .unwrap();
+        let pending = PublishedReplica::encode(writer, 1, replica.snapshot(), &encryption).unwrap();
+        assert!(pending.path.ends_with(".oxide-v4"), "{selected:?}");
+    }
+}
+
+#[test]
 fn encrypted_replica_reopens_and_retries_the_exact_pending_publication() {
     use oxideterm_connections::oxide_file::{
         OxideBatchDecryptionContext, OxideBatchEncryptionContext, OxideDocumentKind,
@@ -534,7 +686,7 @@ fn plugin_connections_sync_without_provider_registry_and_keep_unknown_configurat
         .into()
     );
     let prepared = connections
-        .prepare_resolved_configuration(resolved)
+        .prepare_resolved_configuration(resolved, &[], |_| Ok(false))
         .unwrap();
     let mut cleanup = connections
         .commit_prepared_saved_connections_snapshot(prepared)
@@ -561,7 +713,9 @@ fn plugin_connections_sync_without_provider_registry_and_keep_unknown_configurat
     left.capture_local(&merged, &remaining, &selected).unwrap();
     let deleted = left.materialize(&merged, &selected).unwrap();
     let prepared = connections
-        .prepare_resolved_configuration(view.resolved_connections(&deleted).unwrap())
+        .prepare_resolved_configuration(view.resolved_connections(&deleted).unwrap(), &[], |_| {
+            Ok(false)
+        })
         .unwrap();
     let mut cleanup = connections
         .commit_prepared_saved_connections_snapshot(prepared)
@@ -730,7 +884,7 @@ fn domain_mapping_and_recovery_restore_interrupted_writes_then_keep_committed_va
     let journal =
         RecoveryJournal::begin(&store, &local, &connections, &forwards, &settings).unwrap();
     let prepared = connections
-        .prepare_resolved_configuration(resolved)
+        .prepare_resolved_configuration(resolved, &[], |_| Ok(false))
         .unwrap();
     let _cleanup = connections
         .commit_prepared_saved_connections_snapshot(prepared)
@@ -764,7 +918,9 @@ fn domain_mapping_and_recovery_restore_interrupted_writes_then_keep_committed_va
     let mut journal =
         RecoveryJournal::begin(&store, &local, &connections, &forwards, &settings).unwrap();
     let prepared = connections
-        .prepare_resolved_configuration(view.resolved_connections(&desired).unwrap())
+        .prepare_resolved_configuration(view.resolved_connections(&desired).unwrap(), &[], |_| {
+            Ok(false)
+        })
         .unwrap();
     let cleanup = connections
         .commit_prepared_saved_connections_snapshot(prepared)

@@ -341,18 +341,30 @@ impl PublicMcpHost {
                 .get_mosh_profile(id)
                 .cloned()
                 .ok_or("The saved Mosh profile no longer exists")?;
-            let auth = oxideterm_session_adapter::auth_method_from_saved_auth(store, &profile.auth)
-                .ok_or("The saved Mosh profile requires credentials that are not available")?;
-            let config = Box::new(oxideterm_ssh::SshConfig {
-                host: profile.host.clone(),
-                port: profile.ssh_port,
-                username: profile.username.clone(),
-                auth,
-                identity_agent: profile.identity_agent.clone(),
-                legacy_ssh_compatibility: profile.legacy_ssh_compatibility,
-                strict_host_key_checking: true,
-                ..Default::default()
-            });
+            store
+                .validate_ssh_login_route(&profile.auth, &profile.proxy_chain)
+                .map_err(|_| "The saved Mosh profile's SSH login credential is unavailable")?;
+            let secrets = store.load_mosh_profile_runtime_secrets(id).map_err(
+                |_| "The saved Mosh profile requires credentials that are not available",
+            )?;
+            let auth_override = if secrets.auth.is_none()
+                && matches!(
+                    profile.auth.conventional_fallback(),
+                    oxideterm_connections::SavedAuth::Password { .. }
+                ) {
+                oxideterm_session_adapter::auth_method_from_saved_auth(store, &profile.auth)
+            } else {
+                None
+            };
+            let config = Box::new(
+                oxideterm_session_adapter::runtime_mosh_config_from_saved(
+                    store,
+                    &profile,
+                    secrets,
+                    auth_override,
+                )
+                .ok_or("The saved Mosh profile requires credentials that are not available")?,
+            );
             return Ok(PublicMcpSavedTerminal::Mosh { profile, config });
         }
         if let Some(id) = key.strip_prefix(CONNECTION_KEY_ET_PREFIX) {

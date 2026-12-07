@@ -302,7 +302,7 @@ impl<'a> SettingsPageFrame<'a> {
                 SettingsPageData::Connections(host.connections(), host.footer_focus())
             }
             ConnectionsKnownHosts => SettingsPageData::KnownHosts,
-            PrivilegeCredentials | PrivilegeTotp => {
+            SshLoginCredentials | PrivilegeCredentials | PrivilegeTotp => {
                 SettingsPageData::Credentials(host.connections())
             }
             NetworkSharedProxy | NetworkRouting => SettingsPageData::Proxy,

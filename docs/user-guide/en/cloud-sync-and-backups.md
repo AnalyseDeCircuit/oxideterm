@@ -49,6 +49,8 @@ Enter passwords and tokens in the dedicated credential fields. With sensitive sy
 
 ### Add a second device
 
+Upgrade every device in the namespace before syncing a reusable SSH login credential or a profile that uses one. Once a device sends or merges that data, all its subsequent snapshots use the new format. A V3-only device sees the last compatible snapshot from that device, if one exists. After upgrading, use **Synchronize** with the same namespace and password to merge changes made on either version.
+
 1. Install a version that supports the same cloud-sync format.
 2. Open Cloud Sync → Configure. Select the same backend and storage location, including the namespace, branch, bucket, or Gist ID where applicable.
 3. Authenticate this device with the storage provider and enter the **same sync password**. Select the data you want on this device and save the settings.

@@ -925,3 +925,156 @@ fn rdp_proxy_save_edit_and_cloud_credentials_round_trip() {
             .is_err()
     );
 }
+
+#[test]
+fn shared_login_sync_waits_for_matching_password_or_passphrase_before_retiring_local_material() {
+    for use_key in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = ConnectionStore::load(dir.path().join("source.json")).unwrap();
+        let mut target = ConnectionStore::load(dir.path().join("target.json")).unwrap();
+        let auth = |value: Option<&str>| {
+            let draft = value.map(|s| SecretString::from(s.to_owned()));
+            if use_key {
+                SavedAuth::Key {
+                    key_path: "/fixtures/key".into(),
+                    has_passphrase: draft.is_some(),
+                    passphrase_keychain_id: None,
+                    plaintext_passphrase: draft,
+                }
+            } else {
+                SavedAuth::Password {
+                    empty_password: false,
+                    keychain_id: None,
+                    plaintext_password: draft,
+                }
+            }
+        };
+        let read = |store: &ConnectionStore, auth: &SavedAuth| {
+            if use_key {
+                store.get_saved_auth_passphrase(auth).unwrap()
+            } else {
+                store.get_saved_auth_password_optional(auth).unwrap()
+            }
+        };
+        let original = source
+            .save_ssh_login_credential(None, "Deployment", auth(Some("old-fixture-secret")), None)
+            .unwrap();
+        let selection = CredentialSyncSelection {
+            ssh_login_ids: [original.id.clone()].into_iter().collect(),
+            ..Default::default()
+        };
+        let old_secrets = source.export_sync_credentials(&selection, None).unwrap();
+        target
+            .apply_saved_connections_snapshot(
+                source.export_saved_connections_snapshot().unwrap(),
+                SavedConnectionsConflictStrategy::Replace,
+            )
+            .unwrap();
+        let mut seeded = target
+            .prepare_profile_credentials(&old_secrets, &selection, &mut None)
+            .unwrap();
+        target.save().unwrap();
+        target.commit_profile_credentials(&mut seeded).unwrap();
+        let newer = source
+            .save_ssh_login_credential(
+                Some(&original),
+                "Deployment",
+                auth(Some("new-fixture-secret")),
+                None,
+            )
+            .unwrap();
+        let snapshot = source.export_saved_connections_snapshot().unwrap();
+        let metadata = serde_json::to_string(&snapshot).unwrap();
+        let local_refs = collect_keychain_ids_for_auth(&newer.auth);
+        assert!(!metadata.contains("new-fixture-secret") && !metadata.contains(&local_refs[0]));
+        let current = source.export_sync_credentials(&selection, None).unwrap();
+        let mismatched = |owner, slot| {
+            let mut entry = current[0].clone();
+            entry.id = serde_json::to_string(&CredentialTarget {
+                owner,
+                slot,
+                identity: newer.revision.clone(),
+            })
+            .unwrap();
+            vec![entry]
+        };
+        let wrong_slot = mismatched(
+            CredentialOwner::SshLogin(newer.id.clone()),
+            CredentialSlot::Hop(0),
+        );
+        let wrong_owner = mismatched(
+            CredentialOwner::Connection(newer.id.clone()),
+            CredentialSlot::Primary,
+        );
+        let mut empty = current.clone();
+        zeroize::Zeroize::zeroize(&mut empty[0].secret);
+        for secrets in [
+            &[][..],
+            old_secrets.as_slice(),
+            &wrong_slot,
+            &wrong_owner,
+            &empty,
+        ] {
+            let error = target
+                .prepare_saved_connections_snapshot_with_credentials(
+                    snapshot.clone(),
+                    SavedConnectionsConflictStrategy::Replace,
+                    secrets,
+                )
+                .unwrap_err();
+            assert_eq!(error.to_string(), "sync_ssh_login_material_pending");
+            let kept = target.ssh_login_credential(&original.id).unwrap();
+            assert_eq!(kept.revision, original.revision);
+            assert_eq!(
+                read(&target, &kept.auth).unwrap().expose_secret(),
+                "old-fixture-secret"
+            );
+        }
+        let update = target
+            .prepare_saved_connections_snapshot_with_credentials(
+                snapshot,
+                SavedConnectionsConflictStrategy::Replace,
+                &current,
+            )
+            .unwrap();
+        let old = target
+            .prepare_profile_credentials(&old_secrets, &selection, &mut None)
+            .unwrap();
+        assert_eq!(old.summary.skipped, 1);
+        let imported = target.ssh_login_credential(&original.id).unwrap();
+        assert_eq!(imported.revision, newer.revision);
+        assert!(read(&target, &imported.auth).is_none());
+        let mut prepared = target
+            .prepare_profile_credentials(&current, &selection, &mut None)
+            .unwrap();
+        target.save().unwrap();
+        target.commit_profile_credentials(&mut prepared).unwrap();
+        let mut cleanup = target
+            .commit_prepared_saved_connections_snapshot(update)
+            .unwrap();
+
+        target
+            .finalize_saved_connections_sync_cleanup(&mut cleanup)
+            .unwrap();
+        assert_eq!(
+            read(
+                &target,
+                &target.ssh_login_credential(&original.id).unwrap().auth
+            )
+            .unwrap()
+            .expose_secret(),
+            "new-fixture-secret"
+        );
+        source
+            .save_ssh_login_credential(Some(&newer), "Deployment", auth(None), None)
+            .unwrap();
+        target
+            .apply_saved_connections_snapshot(
+                source.export_saved_connections_snapshot().unwrap(),
+                SavedConnectionsConflictStrategy::Replace,
+            )
+            .unwrap();
+        let cleared = target.ssh_login_credential(&original.id).unwrap();
+        assert!(read(&target, &cleared.auth).is_none());
+    }
+}

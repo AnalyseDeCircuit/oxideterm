@@ -8,8 +8,8 @@ use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+mod extracted_files;
+use extracted_files::ExtractedKeyFiles;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -28,12 +28,12 @@ use crate::{
 use super::{
     EncryptedAuth, EncryptedConnection, EncryptedForward, EncryptedManagedKeyMetadata,
     EncryptedPayload, EncryptedPluginSetting, EncryptedPortableSecret,
-    EncryptedPrivilegeCredential, EncryptedProxyHop, EncryptedUpstreamProxyAuth,
-    EncryptedUpstreamProxyConfig, EncryptedUpstreamProxyPolicy, OxideBatchDecryptionContext,
-    OxideBatchEncryptionContext, OxideFile, OxideFileError, OxideMetadata, compute_checksum,
-    decrypt_oxide_file_with_context_and_progress, decrypt_oxide_file_with_progress,
-    encrypt_oxide_file, encrypt_oxide_file_with_context_and_progress,
-    encrypt_oxide_file_with_progress,
+    EncryptedPrivilegeCredential, EncryptedProxyHop, EncryptedSshLoginCredential,
+    EncryptedUpstreamProxyAuth, EncryptedUpstreamProxyConfig, EncryptedUpstreamProxyPolicy,
+    OxideBatchDecryptionContext, OxideBatchEncryptionContext, OxideFile, OxideFileError,
+    OxideMetadata, compute_checksum, decrypt_oxide_file_with_context_and_progress,
+    decrypt_oxide_file_with_progress, encrypt_oxide_file,
+    encrypt_oxide_file_with_context_and_progress, encrypt_oxide_file_with_progress,
 };
 
 const EMBEDDED_KEY_MAX_BYTES: u64 = 1_048_576;

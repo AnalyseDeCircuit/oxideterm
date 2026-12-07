@@ -308,6 +308,16 @@ impl CloudSyncOperationService {
 
         let mut credential_selection = oxideterm_connections::CredentialSyncSelection::default();
         if selection.connections {
+            credential_selection.ssh_login_ids = preview
+                .connections_snapshot
+                .iter()
+                .flat_map(|snapshot| {
+                    snapshot
+                        .ssh_login_credentials
+                        .iter()
+                        .map(|item| item.id.clone())
+                })
+                .collect();
             credential_selection.plugin_connection_ids = preview
                 .connections_snapshot
                 .as_ref()

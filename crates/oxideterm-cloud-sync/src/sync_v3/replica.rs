@@ -9,15 +9,17 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::model::{FieldValue, SyncCandidate, SyncConflict, SyncField, SyncResource, SyncValues};
+use super::publication::PublicationSchema;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ReplicaSnapshot {
-    schema: u32,
+    pub(super) schema: PublicationSchema,
     document: Vec<u8>,
     values: BTreeMap<String, FieldValue>,
 }
 
 pub struct SyncReplica {
+    schema: PublicationSchema,
     document: AutoCommit,
     values: BTreeMap<String, FieldValue>,
 }
@@ -33,19 +35,18 @@ impl SyncReplica {
         let mut document = AutoCommit::new();
         document.set_actor(ActorId::from(writer.as_bytes().as_slice()));
         Self {
+            schema: PublicationSchema::V3,
             document,
             values: BTreeMap::new(),
         }
     }
 
     pub fn load(snapshot: ReplicaSnapshot, writer: Uuid) -> Result<Self> {
-        if snapshot.schema != 3 {
-            bail!("Unsupported cloud sync replica schema");
-        }
         let mut document = AutoCommit::load(&snapshot.document)
             .map_err(|_| anyhow::anyhow!("Invalid cloud sync causal history"))?;
         document.set_actor(ActorId::from(writer.as_bytes().as_slice()));
         let replica = Self {
+            schema: snapshot.schema,
             document,
             values: snapshot.values,
         };
@@ -55,7 +56,7 @@ impl SyncReplica {
 
     pub fn snapshot(&mut self) -> ReplicaSnapshot {
         ReplicaSnapshot {
-            schema: 3,
+            schema: self.schema,
             document: self.document.save(),
             values: self.values.clone(),
         }
@@ -68,6 +69,7 @@ impl SyncReplica {
             .merge(&mut incoming.document)
             .map_err(|_| anyhow::anyhow!("Cannot merge cloud sync causal history"))?;
         self.document.set_actor(writer);
+        self.schema = self.schema.max(incoming.schema);
         self.values.extend(incoming.values);
         Ok(())
     }
@@ -287,6 +289,10 @@ impl SyncReplica {
     }
 
     fn write(&mut self, field: &SyncField, value: Option<&FieldValue>) -> Result<()> {
+        // Snapshots retain history even after a binding is removed or a conflict resolved.
+        if self.schema == PublicationSchema::V3 && super::mapping::requires_v4(field, value)? {
+            self.schema = PublicationSchema::V4;
+        }
         let scalar = if let Some(value) = value {
             let digest = value.digest();
             self.values.insert(digest.clone(), value.clone());

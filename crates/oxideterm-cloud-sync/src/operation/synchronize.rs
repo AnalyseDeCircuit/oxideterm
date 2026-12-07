@@ -679,8 +679,11 @@ impl PreparedSync {
                         journal.defer_managed_cleanup(old);
                     }
                 }
-                let prepared = connections.prepare_resolved_configuration(configuration)?;
-                let cleanup = connections.commit_prepared_saved_connections_snapshot(prepared)?;
+                let prepared = connections.prepare_resolved_configuration(
+                    configuration,
+                    &credentials,
+                    |id| settings_store.discovery_uses_login_credential(id),
+                )?;
                 forwards.replace_resolved_forwards(forward_records, &owners)?;
                 oxideterm_quick_commands::save_snapshot(settings_store.path(), &commands)
                     .map_err(anyhow::Error::msg)?;
@@ -724,6 +727,7 @@ impl PreparedSync {
                     None
                 };
                 crate::sync_v3::auxiliary_secrets::apply(&auxiliary)?;
+                let cleanup = connections.commit_prepared_saved_connections_snapshot(prepared)?;
                 journal.commit(&self.store, &next, Some(cleanup), credential_cleanup)?;
                 Ok(())
             })();
@@ -1336,6 +1340,130 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    fn prepared_publication(
+        store: ReplicaStore,
+        local: LocalReplica,
+        pending: &crate::sync_v3::PendingPublication,
+        scope: crate::SyncScope,
+        preview_values: SyncValues,
+    ) -> PreparedSync {
+        let id = PublicationId::parse(&pending.path).unwrap();
+        let published = PublishedReplica::decode(
+            &id,
+            &pending.bytes,
+            &mut OxideBatchDecryptionContext::new("fixture-password").unwrap(),
+        )
+        .unwrap();
+        let service = CloudSyncOperationService::new();
+        PreparedSync {
+            _permit: service
+                .guard
+                .begin(CloudSyncOperationKind::Upload, false)
+                .unwrap()
+                .unwrap(),
+            store,
+            local,
+            remote: vec![published],
+            upgrade: None,
+            observed: vec![id],
+            backend: service.backend,
+            settings: CloudSyncSettings::default(),
+            secrets: CloudSyncSecrets::default(),
+            scope,
+            filter: Default::default(),
+            recovered: false,
+            resolutions: Vec::new(),
+            preview_values,
+            direction: SyncDirection::Merge,
+        }
+    }
+
+    #[test]
+    fn shared_login_deletion_retries_after_local_discovery_unbinds() {
+        let directory =
+            std::env::temp_dir().join(format!("oxide-sync-discovery-{}", uuid::Uuid::new_v4()));
+        let mut connections = ConnectionStore::load(directory.join("connections.json")).unwrap();
+        let login = connections
+            .save_ssh_login_credential(None, "Fleet", oxideterm_connections::SavedAuth::Agent, None)
+            .unwrap();
+        let forwards = ForwardingRegistry::new_with_store(
+            oxideterm_forwarding::SavedForwardStore::load(directory.join("forwards.json")).unwrap(),
+        );
+        let mut settings = SettingsStore::load_from_path(directory.join("settings.json")).unwrap();
+        let scope = crate::SyncScope::default();
+        let view = ConfigurationView::collect(&connections, &forwards, &settings, &scope).unwrap();
+        let resource = SyncResource {
+            kind: ResourceKind::SshLoginCredential,
+            id: login.id.clone(),
+        };
+        let selected = BTreeSet::from([resource.clone()]);
+        let mut local = LocalReplica::new();
+        let mut replica = SyncReplica::new(local.writer);
+        replica
+            .capture_local(&SyncValues::new(), &view.values, &selected)
+            .unwrap();
+        local.snapshot = replica.snapshot();
+        local.effective = view.values.clone();
+        let writer = uuid::Uuid::new_v4();
+        let mut remote = SyncReplica::load(local.snapshot.clone(), writer).unwrap();
+        let mut removed = view.values.clone();
+        removed.retain(|f, _| f.resource != resource);
+        remote
+            .capture_local(&view.values, &removed, &selected)
+            .unwrap();
+        let pending = PublishedReplica::encode(
+            writer,
+            1,
+            remote.snapshot(),
+            &OxideBatchEncryptionContext::new("fixture-password").unwrap(),
+        )
+        .unwrap();
+        let mut secrets = crate::sync_v3::tests::Secrets::default();
+        let store = ReplicaStore::open(&directory.join("replica"), &mut secrets).unwrap();
+        store.save(&local).unwrap();
+        let prepared =
+            prepared_publication(store, local, &pending, scope.clone(), view.values.clone());
+
+        let mut editor = SettingsStore::load_from_path(settings.path()).unwrap();
+        let mut source = oxideterm_settings::DiscoverySource {
+            id: "inventory".into(),
+            enabled: false,
+            ..Default::default()
+        };
+        source.ssh_preferences.shared_credential_id = Some(login.id.clone());
+        editor.replace_discovery_sources(vec![source]).unwrap();
+        let error = prepared
+            .apply(&mut connections, &forwards, &mut settings)
+            .err()
+            .expect("discovery binding blocks deletion");
+        assert_eq!(error.to_string(), "sync_ssh_login_in_use");
+        assert_eq!(
+            ConnectionStore::load(directory.join("connections.json"))
+                .unwrap()
+                .ssh_login_credential(&login.id),
+            Some(&login)
+        );
+        let store = ReplicaStore::open(&directory.join("replica"), &mut secrets).unwrap();
+        let persisted = store.load().unwrap().unwrap();
+        assert!(persisted.observed.is_empty());
+        assert_eq!(persisted.effective, view.values);
+        editor.replace_discovery_sources(vec![]).unwrap();
+        let retry = prepared_publication(store, persisted, &pending, scope, view.values);
+        let applied = retry
+            .apply(&mut connections, &forwards, &mut settings)
+            .unwrap();
+        let id = PublicationId::parse(&pending.path).unwrap();
+        assert_eq!(applied.local.observed.get(&id.writer), Some(&id));
+        assert!(
+            ConnectionStore::load(directory.join("connections.json"))
+                .unwrap()
+                .ssh_login_credential(&login.id)
+                .is_none()
+        );
+        drop(applied);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn apply_merges_live_owner_edits_and_preserves_excluded_settings() {
         let directory =
@@ -1399,41 +1527,14 @@ mod tests {
         let pending =
             PublishedReplica::encode(uuid::Uuid::new_v4(), 1, remote.snapshot(), &encryption)
                 .unwrap();
-        let id = PublicationId::parse(&pending.path).unwrap();
-        let published = PublishedReplica::decode(
-            &id,
-            &pending.bytes,
-            &mut OxideBatchDecryptionContext::new("fixture-password").unwrap(),
-        )
-        .unwrap();
         let store = ReplicaStore::open(
             &directory.join("replica"),
             &mut crate::sync_v3::tests::Secrets::default(),
         )
         .unwrap();
         store.save(&local).unwrap();
-        let service = CloudSyncOperationService::new();
-        let prepared = PreparedSync {
-            _permit: service
-                .guard
-                .begin(CloudSyncOperationKind::Upload, false)
-                .unwrap()
-                .unwrap(),
-            store,
-            local,
-            remote: vec![published],
-            upgrade: None,
-            observed: vec![id],
-            backend: service.backend,
-            settings: CloudSyncSettings::default(),
-            secrets: CloudSyncSecrets::default(),
-            scope: scope.clone(),
-            filter: Default::default(),
-            recovered: false,
-            resolutions: Vec::new(),
-            preview_values: view.values.clone(),
-            direction: SyncDirection::Merge,
-        };
+        let prepared =
+            prepared_publication(store, local, &pending, scope.clone(), view.values.clone());
         assert_eq!(prepared.summary().unwrap().changed_fields, 1);
         // This edit happens after preparation, while the network phase is away.
         connections

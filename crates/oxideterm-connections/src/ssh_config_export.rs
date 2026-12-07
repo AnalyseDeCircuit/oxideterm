@@ -10,8 +10,8 @@ use serde::Serialize;
 
 use crate::{
     ConnectionX11ForwardingMode, SavedAuth, SavedConnection, SavedProxyHop,
-    SshAlgorithmPreferences, default_ssh_config_path, ssh_config::is_literal_ssh_algorithm,
-    ssh_paths::user_ssh_dir,
+    SshAlgorithmPreferences, SshLoginCredential, default_ssh_config_path,
+    ssh_config::is_literal_ssh_algorithm, ssh_paths::user_ssh_dir,
 };
 
 pub const DEFAULT_SSH_CONFIG_EXPORT_FILENAME: &str = "oxideterm_ssh_config";
@@ -35,7 +35,10 @@ pub struct SshConfigExport {
 ///
 /// Passwords, passphrases, managed private keys, TOTP bindings, manual `ProxyCommand`
 /// values, and free-form notes are intentionally omitted.
-pub fn export_connections_to_ssh_config(connections: &[SavedConnection]) -> SshConfigExport {
+pub fn export_connections_to_ssh_config(
+    connections: &[SavedConnection],
+    logins: &[SshLoginCredential],
+) -> SshConfigExport {
     let mut ordered = connections.iter().collect::<Vec<_>>();
     ordered.sort_by(|left, right| {
         let left_group = left.group.as_deref().unwrap_or("");
@@ -76,7 +79,13 @@ pub fn export_connections_to_ssh_config(connections: &[SavedConnection]) -> SshC
 
     for connection in ordered {
         let host = connection.host.trim();
-        if !is_safe_ssh_token(host) || connection.port == 0 {
+        if !is_safe_ssh_token(host)
+            || connection.port == 0
+            || std::iter::once(&connection.auth)
+                .chain(connection.proxy_chain.iter().map(|h| &h.auth))
+                .filter_map(SavedAuth::shared_credential_id)
+                .any(|id| !logins.iter().any(|p| p.id == id))
+        {
             summary.skipped_invalid += 1;
             continue;
         }
@@ -104,7 +113,13 @@ pub fn export_connections_to_ssh_config(connections: &[SavedConnection]) -> SshC
             let _ = writeln!(content, "    User {username}");
         }
 
-        emit_auth_directives(&connection.auth, &mut content, &mut summary);
+        let signing_agent = emit_auth_directives(
+            &connection.auth,
+            connection.options.identity_agent.as_deref(),
+            logins,
+            &mut content,
+            &mut summary,
+        );
         emit_algorithm_directives(&connection.options.ssh_algorithms, &mut content);
 
         let mut jump_blocks = String::new();
@@ -114,6 +129,8 @@ pub fn export_connections_to_ssh_config(connections: &[SavedConnection]) -> SshC
             &alias,
             &mut used_aliases,
             &mut jump_blocks,
+            logins,
+            &mut summary,
         ) {
             let _ = writeln!(content, "    ProxyJump {proxy_jump}");
         }
@@ -122,15 +139,12 @@ pub fn export_connections_to_ssh_config(connections: &[SavedConnection]) -> SshC
         }
 
         if connection.options.agent_forwarding {
-            content.push_str("    ForwardAgent yes\n");
-        }
-        if let Some(agent) = connection
-            .options
-            .identity_agent
-            .as_deref()
-            .and_then(format_ssh_path_arg)
-        {
-            let _ = writeln!(content, "    IdentityAgent {agent}");
+            emit_agent_forwarding(
+                &mut content,
+                signing_agent,
+                connection.options.identity_agent.as_deref(),
+                connection.options.agent_forwarding_socket.as_deref(),
+            );
         }
         if connection.options.x11_forwarding.enabled {
             content.push_str("    ForwardX11 yes\n");
@@ -174,13 +188,14 @@ pub fn export_connections_to_ssh_config(connections: &[SavedConnection]) -> SshC
 pub fn write_connections_to_ssh_config_file(
     path: &Path,
     connections: &[SavedConnection],
+    logins: &[SshLoginCredential],
 ) -> Result<SshConfigExportSummary> {
     if is_protected_ssh_config_path(path) {
         bail!(
             "Refusing to overwrite ~/.ssh/config directly; export to a separate file and use Include instead"
         );
     }
-    let export = export_connections_to_ssh_config(connections);
+    let export = export_connections_to_ssh_config(connections, logins);
     durable_write(path, export.content.as_bytes())
         .with_context(|| format!("Failed to write OpenSSH config to {}", path.display()))?;
     #[cfg(unix)]
@@ -211,11 +226,13 @@ fn normalize_comparison_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-fn emit_auth_directives(
+fn emit_auth_directives<'a>(
     auth: &SavedAuth,
+    identity_agent: Option<&'a str>,
+    logins: &'a [SshLoginCredential],
     content: &mut String,
     summary: &mut SshConfigExportSummary,
-) {
+) -> Option<&'a str> {
     if let Some((server_identity, delegate_credentials)) = auth.gssapi_options() {
         content.push_str("    GSSAPIAuthentication yes\n");
         if delegate_credentials {
@@ -251,11 +268,60 @@ fn emit_auth_directives(
             // Managed keys live in the protected store and are never exported to ssh_config.
             summary.managed_key_hosts += 1;
         }
+        SavedAuth::Shared { credential_id } => {
+            if let Some(item) = logins.iter().find(|p| p.id == *credential_id) {
+                if item.validate().is_ok() {
+                    let endpoint = if matches!(item.auth, SavedAuth::Agent) {
+                        item.identity_agent.as_deref()
+                    } else {
+                        identity_agent
+                    };
+                    return emit_auth_directives(&item.auth, endpoint, &[], content, summary);
+                }
+            }
+            return None;
+        }
         SavedAuth::Password { .. }
         | SavedAuth::KeyboardInteractive
         | SavedAuth::Agent
         | SavedAuth::KerberosPreferred { .. } => {}
     }
+    if let Some(agent) = identity_agent.and_then(format_ssh_path_arg) {
+        let _ = writeln!(content, "    IdentityAgent {agent}");
+    }
+    identity_agent
+}
+
+fn emit_agent_forwarding(
+    content: &mut String,
+    signing: Option<&str>,
+    inline: Option<&str>,
+    forwarding_socket: Option<&str>,
+) {
+    // ForwardAgent yes follows IdentityAgent in OpenSSH. A reusable signing
+    // credential must never silently become the agent exposed to the remote host.
+    let selector = match forwarding_socket {
+        Some(explicit) => Some(explicit),
+        None if signing == inline => {
+            content.push_str("    ForwardAgent yes\n");
+            return;
+        }
+        None => inline.filter(|agent| !agent.eq_ignore_ascii_case("none")),
+    };
+    let value = selector.and_then(|s| {
+        if s.eq_ignore_ascii_case("yes") || s.eq_ignore_ascii_case("no") {
+            Some(format!("./{s}"))
+        } else if s == "SSH_AUTH_SOCK" {
+            Some("$SSH_AUTH_SOCK".into())
+        } else {
+            format_ssh_path_arg(s)
+        }
+    });
+    let _ = writeln!(
+        content,
+        "    ForwardAgent {}",
+        value.as_deref().unwrap_or("no")
+    );
 }
 
 fn emit_algorithm_directives(preferences: &SshAlgorithmPreferences, content: &mut String) {
@@ -277,6 +343,8 @@ fn format_proxy_jump(
     target_alias: &str,
     used_aliases: &mut HashSet<String>,
     jump_blocks: &mut String,
+    logins: &[SshLoginCredential],
+    summary: &mut SshConfigExportSummary,
 ) -> Option<String> {
     if !proxy_chain.is_empty() {
         let mut hops = Vec::with_capacity(proxy_chain.len());
@@ -288,6 +356,23 @@ fn format_proxy_jump(
             let user = hop.username.trim();
             let mut algorithms = String::new();
             emit_algorithm_directives(&hop.ssh_algorithms, &mut algorithms);
+            if hop.auth.shared_credential_id().is_some() {
+                let signing_agent = emit_auth_directives(
+                    &hop.auth,
+                    hop.identity_agent.as_deref(),
+                    logins,
+                    &mut algorithms,
+                    summary,
+                );
+                if hop.agent_forwarding {
+                    emit_agent_forwarding(
+                        &mut algorithms,
+                        signing_agent,
+                        hop.identity_agent.as_deref(),
+                        hop.agent_forwarding_socket.as_deref(),
+                    );
+                }
+            }
             if !algorithms.is_empty() {
                 // A ProxyJump endpoint cannot carry algorithm directives inline.
                 // Use a dedicated alias so the policy doesn't affect other uses of the host.
@@ -493,7 +578,7 @@ mod tests {
         assert_eq!(saved.proxy_chain[0].ssh_algorithms.cipher, ["sm4-cbc"]);
 
         let export_path = dir.path().join(DEFAULT_SSH_CONFIG_EXPORT_FILENAME);
-        write_connections_to_ssh_config_file(&export_path, &[saved]).unwrap();
+        write_connections_to_ssh_config_file(&export_path, &[saved], &[]).unwrap();
         let exported = std::fs::read_to_string(&export_path).unwrap();
         assert!(exported.contains("    Ciphers sm4-ctr,sm4-cbc\n"));
         assert!(exported.contains("    MACs hmac-sm3,hmac-sm3-etm@openssh.com\n"));
@@ -591,6 +676,7 @@ mod tests {
         let summary = write_connections_to_ssh_config_file(
             &output,
             &[key_conn, password_conn, managed_conn, invalid_conn],
+            &[],
         )
         .unwrap();
 
@@ -660,7 +746,7 @@ mod tests {
     #[test]
     fn ssh_config_export_refuses_to_overwrite_default_ssh_config_path() {
         let protected = default_ssh_config_path();
-        let error = write_connections_to_ssh_config_file(&protected, &[])
+        let error = write_connections_to_ssh_config_file(&protected, &[], &[])
             .expect_err("active ~/.ssh/config must not be overwritten directly");
         assert!(error.to_string().contains("~/.ssh/config"));
     }

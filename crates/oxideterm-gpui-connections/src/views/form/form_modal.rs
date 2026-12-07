@@ -56,6 +56,7 @@ struct ConnectionFormModalSnapshot {
     keep_alive_count_max_text: String,
     active_drawer: Option<crate::form_state::ConnectionFormDrawer>,
     totp_picker_expanded: bool,
+    shared_credential: bool,
     totp_credential_id: Option<String>,
     proxy_hops_len: usize,
     upstream_proxy_policy: NewConnectionUpstreamProxyPolicy,
@@ -150,6 +151,7 @@ impl ConnectionFormModalSnapshot {
             keep_alive_count_max_text: form.keep_alive_count_max_text.clone(),
             active_drawer: form.active_drawer,
             totp_picker_expanded: form.totp_picker_expanded,
+            shared_credential: form.shared_credential_id.is_some(),
             totp_credential_id: form.totp_credential_id.clone(),
             proxy_hops_len: form.proxy_hops.len(),
             upstream_proxy_policy: form.upstream_proxy_policy,
@@ -245,6 +247,16 @@ impl ConnectionFormView {
                 .saved_connection_prompt_action,
         );
         let prompt_mode = mode == NewConnectionFormMode::SavedConnectionPrompt;
+        let shared_prompt = prompt_mode
+            && self
+                .connection_form_state(cx)
+                .editing_saved_connection_id
+                .as_ref()
+                .is_some_and(|id| {
+                    self.environment.connections.iter().any(|connection| {
+                        &connection.id == id && connection.shared_credential_id.is_some()
+                    })
+                });
         let duplicate_mode = mode == NewConnectionFormMode::DuplicateTemplate;
         let edit_properties_mode = mode.submits_saved_connection_properties();
         let reauthentication_mode = self
@@ -1028,6 +1040,9 @@ impl ConnectionFormView {
                                     self.render_connection_hint(self.i18n.t("ssh.form.demo_connection_hint"))
                                 ))
                                 .when(show_general_page && !demo_ssh, |content| content.child({
+                                    let offer_login_credential = (form.discovery && form.shared_credential)
+                                        || (self.offers_login_credentials(cx) && (form.shared_credential || !self.environment.login_credentials.is_empty()));
+                                    let local_auth_tab = (!form.shared_credential).then_some(form.auth_tab);
                                     let selector = self.render_auth_selector(
                                         form.auth_tab,
                                         if prompt_mode {
@@ -1109,12 +1124,13 @@ impl ConnectionFormView {
                                         } else {
                                             14.0
                                         }))
+                                        .when(offer_login_credential, |view| view.child(self.render_connection_credential_select(NewConnectionSelect::LoginCredential, cx)))
                                         .child(if studio_layout.content_width < 420.0 {
                                             div()
                                                 .flex()
                                                 .flex_col()
                                                 .gap(px(8.0))
-                                                .child(div().w_full().min_w_0().child(selector))
+                                                .when(!form.shared_credential, |view| view.child(div().w_full().min_w_0().child(selector)))
                                                 .when_some(totp_toggle_chip, |col, chip| {
                                                     col.child(
                                                         div()
@@ -1129,15 +1145,15 @@ impl ConnectionFormView {
                                                 .flex()
                                                 .items_end()
                                                 .gap(px(10.0))
-                                                .child(div().flex_1().min_w_0().child(selector))
+                                                .when(!form.shared_credential, |view| view.child(div().flex_1().min_w_0().child(selector)))
                                                 .when_some(totp_toggle_chip, |row, chip| {
                                                     row.child(chip)
                                                 })
                                         })
                                         .when(show_totp_select, |content| {
-                                            content.child(self.render_connection_totp_select(false, cx))
+                                            content.child(self.render_connection_credential_select(NewConnectionSelect::Totp, cx))
                                         })
-                                .when(form.auth_tab == SshAuthTab::Password, |content| {
+                                .when(local_auth_tab == Some(SshAuthTab::Password), |content| {
                                     if edit_properties_mode
                                         && form.saved_password_keychain_id.is_some()
                                     {
@@ -1208,7 +1224,7 @@ impl ConnectionFormView {
                                         ))
                                     }
                                 })
-                                .when(form.auth_tab == SshAuthTab::Password && !prompt_mode, |content| {
+                                .when(local_auth_tab == Some(SshAuthTab::Password) && !prompt_mode, |content| {
                                     let shows_save_checkbox = !edit_properties_mode
                                         && !drill_down_mode
                                         && !bootstrap_edit_mode
@@ -1272,7 +1288,7 @@ impl ConnectionFormView {
                                             .child(empty_password_switch)
                                     })
                                 })
-                                .when(prompt_mode, |content| {
+                                .when(prompt_mode && !shared_prompt, |content| {
                                     content.child(self.render_connection_switch_row(
                                         "ssh-save-credentials",
                                         self.i18n.t("ssh.form.save_credentials_after_login"),
@@ -1283,7 +1299,7 @@ impl ConnectionFormView {
                                     ))
                                 })
                                 .when(
-                                    form.auth_tab == SshAuthTab::DefaultKey
+                                    local_auth_tab == Some(SshAuthTab::DefaultKey)
                                         && !prompt_mode
                                         && !edit_properties_mode
                                         && !bootstrap_edit_mode
@@ -1302,12 +1318,12 @@ impl ConnectionFormView {
                                     },
                                 )
                                 .when(
-                                    form.auth_tab == SshAuthTab::SshKey
+                                    local_auth_tab == Some(SshAuthTab::SshKey)
                                         || ((prompt_mode
                                             || edit_properties_mode
                                             || bootstrap_edit_mode
                                             || standalone_sftp_edit_mode)
-                                            && form.auth_tab == SshAuthTab::DefaultKey),
+                                            && local_auth_tab == Some(SshAuthTab::DefaultKey)),
                                     |content| {
                                         let key_label = if drill_down_mode {
                                             self.i18n.t("ssh.drill_down.key_path")
@@ -1368,7 +1384,7 @@ impl ConnectionFormView {
                                             )
                                     },
                                 )
-                                .when(form.auth_tab == SshAuthTab::ManagedKey, |content| {
+                                .when(local_auth_tab == Some(SshAuthTab::ManagedKey), |content| {
                                     content
                                         .child(self.render_managed_key_select(
                                             self.i18n.t("ssh.form.managed_key"),
@@ -1386,7 +1402,7 @@ impl ConnectionFormView {
                                             self.i18n.t("ssh.form.managed_key_hint"),
                                         ))
                                 })
-                                .when(form.auth_tab == SshAuthTab::Certificate, |content| {
+                                .when(local_auth_tab == Some(SshAuthTab::Certificate), |content| {
                                     let content = if prompt_mode {
                                         content
                                     } else {
@@ -1450,7 +1466,7 @@ impl ConnectionFormView {
                                             },
                                         )
                                 })
-                                .when(form.auth_tab == SshAuthTab::Agent, |content| {
+                                .when(local_auth_tab == Some(SshAuthTab::Agent), |content| {
                                     let content = content
                                         .child(self.render_connection_hint(if drill_down_mode {
                                             self.i18n.t("ssh.drill_down.agent_desc")
@@ -1491,21 +1507,11 @@ impl ConnectionFormView {
                                     }
                                 })
                                 .when(
-                                    form.auth_tab == SshAuthTab::TwoFactor
+                                    local_auth_tab == Some(SshAuthTab::TwoFactor)
                                         && !prompt_mode
                                         && !edit_properties_mode,
                                     |content| {
-                                        content
-                                            .child(self.render_connection_hint(
-                                                self.i18n.t("ssh.form.two_factor_desc"),
-                                            ))
-                                            .child(self.render_connection_hint(
-                                                self.i18n.t("ssh.form.two_factor_hint"),
-                                            ))
-                                            .child(self.render_connection_hint_with_color(
-                                                self.i18n.t("ssh.form.two_factor_warning"),
-                                                self.tokens.ui.warning,
-                                            ))
+                                        content.children(ssh_two_factor_hints(&self.tokens, &self.i18n))
                                     },
                                 )
                                 .when(

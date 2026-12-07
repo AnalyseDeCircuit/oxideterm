@@ -11,6 +11,9 @@ pub fn auth_method_from_saved_auth(
     auth: &SavedAuth,
 ) -> Option<AuthMethod> {
     Some(match auth {
+        SavedAuth::Shared { credential_id } => AuthMethod::Shared(
+            oxideterm_ssh::SharedLoginAuth::from_store(store, credential_id)?,
+        ),
         SavedAuth::Password {
             empty_password: true,
             ..

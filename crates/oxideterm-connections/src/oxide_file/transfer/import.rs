@@ -107,6 +107,7 @@ fn apply_oxide_import_with_options_inner(
     };
     let EncryptedPayload {
         mut plugin_profiles,
+        ssh_login_credentials,
         totp_credentials,
         connections,
         app_settings_json,
@@ -200,7 +201,7 @@ fn apply_oxide_import_with_options_inner(
             })?;
         }
     }
-    let mosh_profiles_snapshot = mosh_profiles_json
+    let mut mosh_profiles_snapshot = mosh_profiles_json
         .as_deref()
         .map(|snapshot_json| {
             serde_json::from_str::<MoshProfilesSyncSnapshot>(snapshot_json).map_err(|error| {
@@ -223,7 +224,7 @@ fn apply_oxide_import_with_options_inner(
             })?;
         }
     }
-    let standalone_sftp_profiles_snapshot = standalone_sftp_profiles_json
+    let mut standalone_sftp_profiles_snapshot = standalone_sftp_profiles_json
         .as_deref()
         .map(|snapshot_json| {
             serde_json::from_str::<StandaloneSftpProfilesSyncSnapshot>(snapshot_json).map_err(
@@ -373,6 +374,158 @@ fn apply_oxide_import_with_options_inner(
     let mut imported_connection_ids = HashMap::<String, String>::new();
     let mut restored_managed_keys = HashMap::new();
     let mut imported_managed_keys = Vec::new();
+    let mut extracted_files = ExtractedKeyFiles::default();
+    let planned_connections = selected_connections
+        .iter()
+        .zip(&plans)
+        .filter(|(_, plan)| !matches!(plan, PlannedImportAction::Skip))
+        .map(|(connection, _)| connection);
+    let required_logins =
+        |mosh: Option<&MoshProfilesSyncSnapshot>,
+         sftp: Option<&StandaloneSftpProfilesSyncSnapshot>| {
+            referenced_archive_logins(
+                planned_connections.clone(),
+                &ssh_login_credentials,
+                profile_archive_logins(mosh, sftp),
+            )
+        };
+    let mut mosh = mosh_profiles_snapshot
+        .as_mut()
+        .filter(|_| options.import_mosh_profiles);
+    let mut sftp = standalone_sftp_profiles_snapshot
+        .as_mut()
+        .filter(|_| options.import_standalone_sftp_profiles);
+    // Even stale incoming records must resolve inside their own archive.
+    let mut needed = required_logins(mosh.as_deref(), sftp.as_deref())?;
+    if let Some(snapshot) = mosh.as_deref_mut() {
+        let before = snapshot.records.len();
+        snapshot
+            .records
+            .retain(|p| store.accepts_mosh_profile_update(p, &snapshot.tombstones));
+        result.skipped_mosh_profiles = before - snapshot.records.len();
+    }
+    if let Some(snapshot) = sftp.as_deref_mut() {
+        let before = snapshot.records.len();
+        snapshot
+            .records
+            .retain(|p| store.accepts_sftp_profile_update(p, &snapshot.tombstones));
+        result.skipped_standalone_sftp_profiles = before - snapshot.records.len();
+    }
+    if result.skipped_mosh_profiles != 0 || result.skipped_standalone_sftp_profiles != 0 {
+        // Resolve the surviving owners before extracting any credential or key material.
+        needed = required_logins(mosh.as_deref(), sftp.as_deref())?;
+    }
+    let mut imported_logins = Vec::new();
+    let mut mapped = HashMap::new();
+    for credential in ssh_login_credentials {
+        if !needed.contains(&credential.id) {
+            continue;
+        }
+        let old_id = credential.id;
+        // A partial archive cannot replace authentication used by unrelated local hosts.
+        // A collision is imported into its own identity, even if the archive claims a local revision.
+        let id = if store.ssh_login_credential(&old_id).is_some() {
+            Uuid::new_v4().to_string()
+        } else {
+            old_id.clone()
+        };
+        mapped.insert(old_id, id.clone());
+        let mut counts = SensitiveCredentialImportCounts::default();
+        let auth = match credential.auth {
+            EncryptedAuth::Key {
+                embedded_key: Some(encoded),
+                managed_key: None,
+                passphrase,
+                ..
+            } if options.restore_managed_keys => restore_shared_file_key(
+                store,
+                &mut imported_managed_keys,
+                &credential.name,
+                encoded,
+                None,
+                passphrase,
+                &mut counts,
+            )?,
+            EncryptedAuth::Certificate {
+                embedded_key: Some(encoded),
+                embedded_cert,
+                passphrase,
+                ..
+            } if options.restore_managed_keys => {
+                let certificate = embedded_cert.ok_or_else(|| OxideFileError::InvalidFormat(
+                    "Restoring a shared managed key requires its certificate in the archive. Turn off managed key restoration to retain the certificate file path.".into()
+                ))?;
+                restore_shared_file_key(
+                    store,
+                    &mut imported_managed_keys,
+                    &credential.name,
+                    encoded,
+                    Some(certificate),
+                    passphrase,
+                    &mut counts,
+                )?
+            }
+            auth => {
+                count_sensitive_credentials_for_auth(&auth, &options, &mut counts);
+                import_auth(
+                    store,
+                    auth,
+                    &mut restored_managed_keys,
+                    &mut imported_managed_keys,
+                    &mut extracted_files,
+                    &options,
+                )?
+            }
+        };
+        result.restored_connection_passwords += counts.restored_connection_passwords;
+        result.restored_key_passphrases += counts.restored_key_passphrases;
+        result.restored_managed_keys += counts.restored_managed_keys;
+        result.restored_managed_key_passphrases += counts.restored_managed_key_passphrases;
+        let item = crate::SshLoginCredential {
+            expects_secret: credential.expects_secret,
+            id,
+            name: credential.name,
+            revision: credential.revision,
+            identity_agent: credential.identity_agent,
+            auth,
+        };
+        item.validate()?;
+        imported_logins.push(item);
+    }
+    for connection in &mut selected_connections {
+        for auth in std::iter::once(&mut connection.auth)
+            .chain(connection.proxy_chain.iter_mut().map(|h| &mut h.auth))
+        {
+            if let Some(id) = archive_shared_id_mut(auth)
+                && let Some(next) = mapped.get(id)
+            {
+                id.clone_from(next);
+            }
+        }
+    }
+
+    if options.import_mosh_profiles
+        && let Some(snapshot) = &mut mosh_profiles_snapshot
+    {
+        for profile in &mut snapshot.records {
+            crate::store::make_mosh_profile_portable(profile);
+            for auth in profile.ssh_auths_mut() {
+                remap_profile_login(auth, &mapped)?;
+            }
+        }
+        result.mosh_profiles_json = Some(serde_json::to_string(snapshot)?);
+    }
+    if options.import_standalone_sftp_profiles
+        && let Some(snapshot) = &mut standalone_sftp_profiles_snapshot
+    {
+        for profile in &mut snapshot.records {
+            crate::store::make_standalone_sftp_profile_portable(profile);
+            for auth in profile.ssh_auths_mut() {
+                remap_profile_login(auth, &mapped)?;
+            }
+        }
+        result.standalone_sftp_profiles_json = Some(serde_json::to_string(snapshot)?);
+    }
 
     current_step += 1;
     report_progress("preparing_connections", current_step);
@@ -391,6 +544,7 @@ fn apply_oxide_import_with_options_inner(
                     None,
                     &mut restored_managed_keys,
                     &mut imported_managed_keys,
+                    &mut extracted_files,
                     &options,
                 )?;
                 if options.import_forwards {
@@ -411,6 +565,7 @@ fn apply_oxide_import_with_options_inner(
                     None,
                     &mut restored_managed_keys,
                     &mut imported_managed_keys,
+                    &mut extracted_files,
                     &options,
                 )?;
                 if options.import_forwards {
@@ -432,6 +587,7 @@ fn apply_oxide_import_with_options_inner(
                     Some(existing_id.clone()),
                     &mut restored_managed_keys,
                     &mut imported_managed_keys,
+                    &mut extracted_files,
                     &options,
                 )?;
                 if options.import_forwards {
@@ -456,6 +612,7 @@ fn apply_oxide_import_with_options_inner(
                     Some(existing_id.clone()),
                     &mut restored_managed_keys,
                     &mut imported_managed_keys,
+                    &mut extracted_files,
                     &options,
                 )?;
                 let (saved_connection, forward_records) = saved;
@@ -624,38 +781,6 @@ fn apply_oxide_import_with_options_inner(
                 })?;
         }
         result.skipped_et_profiles = et_count.saturating_sub(result.imported_et_profiles);
-        if let Some(mosh_profiles_snapshot) = mosh_profiles_snapshot {
-            let profile_count = mosh_profiles_snapshot.records.len();
-            if options.import_mosh_profiles {
-                result.imported_mosh_profiles = store
-                    .apply_mosh_profiles_snapshot(mosh_profiles_snapshot)
-                    .map_err(|error| {
-                        OxideFileError::InvalidFormat(format!(
-                            "Failed to import Mosh profiles from .oxide payload: {error}"
-                        ))
-                    })?;
-                result.skipped_mosh_profiles =
-                    profile_count.saturating_sub(result.imported_mosh_profiles);
-            } else {
-                result.skipped_mosh_profiles = profile_count;
-            }
-        }
-        if let Some(standalone_sftp_profiles_snapshot) = standalone_sftp_profiles_snapshot {
-            let profile_count = standalone_sftp_profiles_snapshot.record_count();
-            if options.import_standalone_sftp_profiles {
-                result.imported_standalone_sftp_profiles = store
-                    .apply_standalone_sftp_profiles_snapshot(standalone_sftp_profiles_snapshot)
-                    .map_err(|error| {
-                        OxideFileError::InvalidFormat(format!(
-                            "Failed to import standalone SFTP profiles from .oxide payload: {error}"
-                        ))
-                    })?;
-                result.skipped_standalone_sftp_profiles =
-                    profile_count.saturating_sub(result.imported_standalone_sftp_profiles);
-            } else {
-                result.skipped_standalone_sftp_profiles = profile_count;
-            }
-        }
         if let Some(remote_desktop_profiles_snapshot) = remote_desktop_profiles_snapshot {
             let profile_count = remote_desktop_profiles_snapshot.records.len();
             if options.import_remote_desktop_profiles {
@@ -764,9 +889,45 @@ fn apply_oxide_import_with_options_inner(
                 }
             }
         }
+        // FTP does not use SSH logins and its apply path persists independently.
+        // Apply it before staging any SSH profile that refers to the new catalog.
+        if options.import_standalone_sftp_profiles
+            && let Some(ftp) = standalone_sftp_profiles_snapshot
+                .as_mut()
+                .and_then(|s| s.ftp.take())
+        {
+            let count = ftp.records.len();
+            result.imported_standalone_sftp_profiles = store.apply_ftp_profiles_snapshot(ftp)?;
+            result.skipped_standalone_sftp_profiles +=
+                count.saturating_sub(result.imported_standalone_sftp_profiles);
+        }
         store.upsert_imported_connections_and_managed_keys_transaction(
             connections_to_save,
             imported_managed_keys,
+            imported_logins,
+            |store| {
+                if let Some(snapshot) = mosh_profiles_snapshot {
+                    let count = snapshot.records.len();
+                    if options.import_mosh_profiles {
+                        result.imported_mosh_profiles = store.stage_mosh_profiles(snapshot)?.0;
+                    }
+                    result.skipped_mosh_profiles +=
+                        count.saturating_sub(result.imported_mosh_profiles);
+                }
+                if let Some(snapshot) = standalone_sftp_profiles_snapshot {
+                    let count = snapshot.record_count();
+                    let applied = if options.import_standalone_sftp_profiles {
+                        store
+                            .stage_standalone_sftp_profiles(snapshot.records, snapshot.tombstones)?
+                            .0
+                    } else {
+                        0
+                    };
+                    result.imported_standalone_sftp_profiles += applied;
+                    result.skipped_standalone_sftp_profiles += count.saturating_sub(applied);
+                }
+                Ok(())
+            },
         )?;
         Ok::<(), OxideFileError>(())
     })();
@@ -788,6 +949,7 @@ fn apply_oxide_import_with_options_inner(
         };
     }
 
+    extracted_files.commit();
     if let Some(mut prepared) = prepared_credentials {
         result.restored_profile_credentials += prepared.summary.restored;
         result.cleared_profile_credentials += prepared.summary.cleared;
@@ -918,7 +1080,9 @@ fn count_sensitive_credentials_for_auth(
                 counts.restored_key_passphrases += 1;
             }
         }
-        EncryptedAuth::KeyboardInteractive => {}
+        EncryptedAuth::ManagedKeyReference { .. }
+        | EncryptedAuth::Shared { .. }
+        | EncryptedAuth::KeyboardInteractive => {}
         EncryptedAuth::Agent => {}
         EncryptedAuth::KerberosPreferred { fallback, .. } => {
             count_sensitive_credentials_for_auth(fallback, options, counts);
@@ -975,6 +1139,7 @@ fn encrypted_connection_to_saved(
     id_override: Option<String>,
     restored_managed_keys: &mut HashMap<String, String>,
     imported_managed_keys: &mut Vec<ImportedManagedSshKey>,
+    extracted_files: &mut ExtractedKeyFiles,
     import_options: &OxideImportOptions,
 ) -> Result<(SavedConnection, Vec<OxideForwardRecord>), OxideFileError> {
     let id = id_override.unwrap_or_else(|| Uuid::new_v4().to_string());
@@ -1000,6 +1165,7 @@ fn encrypted_connection_to_saved(
                 conn.auth,
                 restored_managed_keys,
                 imported_managed_keys,
+                extracted_files,
                 import_options,
             )?,
             proxy_chain: conn
@@ -1011,6 +1177,7 @@ fn encrypted_connection_to_saved(
                         hop,
                         restored_managed_keys,
                         imported_managed_keys,
+                        extracted_files,
                         import_options,
                     )
                 })
@@ -1106,6 +1273,7 @@ fn import_proxy_hop(
     hop: EncryptedProxyHop,
     restored_managed_keys: &mut HashMap<String, String>,
     imported_managed_keys: &mut Vec<ImportedManagedSshKey>,
+    extracted_files: &mut ExtractedKeyFiles,
     import_options: &OxideImportOptions,
 ) -> Result<SavedProxyHop, OxideFileError> {
     Ok(SavedProxyHop {
@@ -1118,6 +1286,7 @@ fn import_proxy_hop(
             hop.auth,
             restored_managed_keys,
             imported_managed_keys,
+            extracted_files,
             import_options,
         )?,
         agent_forwarding: false,
@@ -1159,11 +1328,124 @@ fn import_upstream_proxy_auth(auth: EncryptedUpstreamProxyAuth) -> SavedUpstream
     }
 }
 
+fn profile_archive_logins(
+    mosh: Option<&MoshProfilesSyncSnapshot>,
+    sftp: Option<&StandaloneSftpProfilesSyncSnapshot>,
+) -> HashSet<String> {
+    mosh.into_iter()
+        .flat_map(|s| &s.records)
+        .flat_map(|p| p.ssh_auths())
+        .chain(
+            sftp.into_iter()
+                .flat_map(|s| &s.records)
+                .flat_map(|p| p.ssh_auths()),
+        )
+        .filter_map(SavedAuth::shared_credential_id)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn profile_archive_logins_from_sections(
+    mosh: Option<&str>,
+    sftp: Option<&str>,
+) -> Result<HashSet<String>, OxideFileError> {
+    let mosh = mosh
+        .map(serde_json::from_str::<MoshProfilesSyncSnapshot>)
+        .transpose()?;
+    let sftp = sftp
+        .map(serde_json::from_str::<StandaloneSftpProfilesSyncSnapshot>)
+        .transpose()?;
+    Ok(profile_archive_logins(mosh.as_ref(), sftp.as_ref()))
+}
+
+fn remap_profile_login(
+    auth: &mut SavedAuth,
+    mapped: &HashMap<String, String>,
+) -> Result<(), OxideFileError> {
+    match auth {
+        SavedAuth::Shared { credential_id } => {
+            let local = mapped.get(credential_id).ok_or_else(|| {
+                OxideFileError::InvalidFormat(
+                    "Missing shared SSH login credential in archive".into(),
+                )
+            })?;
+            credential_id.clone_from(local);
+        }
+        SavedAuth::KerberosPreferred { fallback, .. } => remap_profile_login(fallback, mapped)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+fn referenced_archive_logins<'a>(
+    connections: impl Iterator<Item = &'a EncryptedConnection>,
+    credentials: &[EncryptedSshLoginCredential],
+    mut needed: HashSet<String>,
+) -> Result<HashSet<String>, OxideFileError> {
+    for conn in connections {
+        for auth in std::iter::once(&conn.auth).chain(conn.proxy_chain.iter().map(|hop| &hop.auth))
+        {
+            let mut conventional = auth;
+            while let EncryptedAuth::KerberosPreferred { fallback, .. } = conventional {
+                conventional = fallback;
+            }
+            if matches!(conventional, EncryptedAuth::ManagedKeyReference { .. }) {
+                return Err(OxideFileError::InvalidFormat(
+                    "Managed key reference outside a shared SSH login credential".into(),
+                ));
+            }
+            if let EncryptedAuth::Shared { credential_id } = conventional {
+                needed.insert(credential_id.clone());
+            }
+        }
+    }
+    // Validate dependencies before preparing any embedded private key files.
+    let mut seen = HashSet::new();
+    for item in credentials.iter().filter(|item| needed.contains(&item.id)) {
+        if item.id.trim().is_empty()
+            || item.name.trim().is_empty()
+            || item.revision.trim().is_empty()
+            || !seen.insert(item.id.as_str())
+            || matches!(
+                item.auth,
+                EncryptedAuth::Shared { .. } | EncryptedAuth::KerberosPreferred { .. }
+            )
+        {
+            return Err(OxideFileError::InvalidFormat(
+                "Invalid SSH login credential in archive".into(),
+            ));
+        }
+    }
+    if seen.len() != needed.len() {
+        return Err(OxideFileError::InvalidFormat(
+            "Referenced SSH login credential is missing from archive".into(),
+        ));
+    }
+    Ok(needed)
+}
+
+fn archive_shared_id(auth: &EncryptedAuth) -> Option<&str> {
+    match auth {
+        EncryptedAuth::Shared { credential_id } => Some(credential_id),
+        EncryptedAuth::KerberosPreferred { fallback, .. } => archive_shared_id(fallback),
+        _ => None,
+    }
+}
+
+fn archive_shared_id_mut(auth: &mut EncryptedAuth) -> Option<&mut String> {
+    match auth {
+        EncryptedAuth::Shared { credential_id } => Some(credential_id),
+        EncryptedAuth::KerberosPreferred { fallback, .. } => archive_shared_id_mut(fallback),
+        _ => None,
+    }
+}
+
 fn import_auth(
     store: &ConnectionStore,
     mut auth: EncryptedAuth,
     restored_managed_keys: &mut HashMap<String, String>,
     imported_managed_keys: &mut Vec<ImportedManagedSshKey>,
+    extracted_files: &mut ExtractedKeyFiles,
     import_options: &OxideImportOptions,
 ) -> Result<SavedAuth, OxideFileError> {
     if import_options.restore_managed_keys
@@ -1186,6 +1468,7 @@ fn import_auth(
             auth,
             restored_managed_keys,
             imported_managed_keys,
+            extracted_files,
             &options,
         );
     }
@@ -1224,7 +1507,7 @@ fn import_auth(
             } else {
                 SavedAuth::Key {
                     key_path: embedded_key
-                        .map(|encoded| extract_embedded_file(&key_path, encoded))
+                        .map(|encoded| extracted_files.extract(&key_path, encoded))
                         .transpose()?
                         .unwrap_or(key_path),
                     has_passphrase: passphrase.is_some(),
@@ -1242,17 +1525,52 @@ fn import_auth(
             managed_key: _,
         } => SavedAuth::Certificate {
             key_path: embedded_key
-                .map(|encoded| extract_embedded_file(&key_path, encoded))
+                .map(|encoded| extracted_files.extract(&key_path, encoded))
                 .transpose()?
                 .unwrap_or(key_path),
             cert_path: embedded_cert
-                .map(|encoded| extract_embedded_file(&cert_path, encoded))
+                .map(|encoded| extracted_files.extract(&cert_path, encoded))
                 .transpose()?
                 .unwrap_or(cert_path),
             has_passphrase: passphrase.is_some(),
             passphrase_keychain_id: None,
             plaintext_passphrase: passphrase.map(SecretString::from),
         },
+        EncryptedAuth::ManagedKeyReference {
+            fingerprint,
+            certificate,
+        } => {
+            // A metadata-only package cannot select a device-local private key by a foreign id.
+            let mut matched = None;
+            if import_options.restore_managed_keys
+                && let Some(fingerprint) = fingerprint
+            {
+                for key in store
+                    .managed_ssh_keys()
+                    .into_iter()
+                    .filter(|p| p.fingerprint == fingerprint)
+                {
+                    if store.managed_ssh_key_metadata(&key.id)?.certificate == certificate {
+                        matched = Some(key.id);
+                        break;
+                    }
+                }
+                if matched.is_none() {
+                    matched = imported_managed_keys
+                        .iter()
+                        .find(|p| {
+                            p.key.fingerprint == fingerprint && p.key.certificate == certificate
+                        })
+                        .map(|p| p.key.id.clone());
+                }
+            }
+            SavedAuth::ManagedKey {
+                key_id: matched.unwrap_or_else(|| Uuid::new_v4().to_string()),
+                passphrase_keychain_id: None,
+                plaintext_passphrase: None,
+            }
+        }
+        EncryptedAuth::Shared { credential_id } => SavedAuth::Shared { credential_id },
         EncryptedAuth::KeyboardInteractive => SavedAuth::KeyboardInteractive,
         EncryptedAuth::Agent => SavedAuth::Agent,
         EncryptedAuth::KerberosPreferred {
@@ -1265,12 +1583,105 @@ fn import_auth(
                 *fallback,
                 restored_managed_keys,
                 imported_managed_keys,
+                extracted_files,
                 import_options,
             )?,
             server_identity,
             delegate_credentials,
         ),
     })
+}
+
+fn restore_shared_file_key(
+    store: &ConnectionStore,
+    staged: &mut Vec<ImportedManagedSshKey>,
+    name: &str,
+    encoded: Zeroizing<String>,
+    certificate: Option<Zeroizing<String>>,
+    passphrase: Option<Zeroizing<String>>,
+    counts: &mut SensitiveCredentialImportCounts,
+) -> Result<SavedAuth, OxideFileError> {
+    // File-key passphrases were already selected at export. Preserve that choice
+    // when relocating the private key into protected storage.
+    counts.restored_managed_keys += 1;
+    counts.restored_managed_key_passphrases += usize::from(passphrase.is_some());
+    let passphrase = passphrase.map(SecretString::from);
+    let decoded = Zeroizing::new(
+        BASE64
+            .decode(encoded.as_bytes())
+            .map_err(|_| OxideFileError::InvalidFormat("Invalid archived key encoding".into()))?,
+    );
+    let private = std::str::from_utf8(&decoded)
+        .map_err(|_| OxideFileError::InvalidFormat("Invalid archived key text".into()))?;
+    let mut prepared = crate::store::prepare_managed_ssh_key(
+        SecretString::from(private),
+        name.to_owned(),
+        passphrase.as_ref(),
+        ManagedSshKeyOrigin::OxideImport,
+        true,
+    )?;
+    if let Some(certificate) = certificate {
+        let bytes = BASE64.decode(certificate.as_bytes()).map_err(|_| {
+            OxideFileError::InvalidFormat("Invalid archived certificate encoding".into())
+        })?;
+        let text = String::from_utf8(bytes).map_err(|_| {
+            OxideFileError::InvalidFormat("Invalid archived certificate text".into())
+        })?;
+        let cert = russh::keys::ssh_key::Certificate::from_openssh(&text).map_err(|_| {
+            OxideFileError::InvalidFormat("Invalid archived SSH certificate".into())
+        })?;
+        let public = russh::keys::PublicKey::from_openssh(&prepared.key.public_key)
+            .map_err(|_| OxideFileError::InvalidFormat("Invalid archived SSH public key".into()))?;
+        if cert.public_key() != public.key_data() {
+            return Err(OxideFileError::InvalidFormat(
+                "Archived certificate does not match its private key".into(),
+            ));
+        }
+        prepared.key.certificate = Some(text);
+    }
+    let key_id = matching_imported_managed_key(
+        store,
+        staged,
+        &prepared.key.fingerprint,
+        prepared.key.certificate.as_deref(),
+    )
+    .unwrap_or_else(|| {
+        let key_id = prepared.key.id.clone();
+        staged.push(prepared);
+        key_id
+    });
+    Ok(SavedAuth::ManagedKey {
+        key_id,
+        passphrase_keychain_id: None,
+        plaintext_passphrase: passphrase,
+    })
+}
+
+fn matching_imported_managed_key(
+    store: &ConnectionStore,
+    staged: &[ImportedManagedSshKey],
+    fingerprint: &str,
+    certificate: Option<&str>,
+) -> Option<String> {
+    store
+        .managed_ssh_keys()
+        .into_iter()
+        .find(|key| {
+            key.fingerprint == fingerprint
+                && store
+                    .managed_ssh_key_metadata(&key.id)
+                    .is_ok_and(|found| found.certificate.as_deref() == certificate)
+        })
+        .map(|key| key.id)
+        .or_else(|| {
+            staged
+                .iter()
+                .find(|entry| {
+                    entry.key.fingerprint == fingerprint
+                        && entry.key.certificate.as_deref() == certificate
+                })
+                .map(|entry| entry.key.id.clone())
+        })
 }
 
 fn prepare_managed_key_restore(
@@ -1300,31 +1711,20 @@ fn prepare_managed_key_restore(
         }));
     }
 
-    if let Some(fingerprint) = metadata.fingerprint.as_deref() {
-        if let Some(existing) = store.managed_ssh_keys().into_iter().find(|key| {
-            key.fingerprint == fingerprint
-                && store
-                    .managed_ssh_key_metadata(&key.id)
-                    .is_ok_and(|key| key.certificate == metadata.certificate)
-        }) {
-            restored_managed_keys.insert(metadata.key_id, existing.id.clone());
-            return Ok(Some(SavedAuth::ManagedKey {
-                key_id: existing.id,
-                passphrase_keychain_id: None,
-                plaintext_passphrase: passphrase.map(SecretString::from),
-            }));
-        }
-
-        if let Some(pending) = imported_managed_keys.iter().find(|entry| {
-            entry.key.fingerprint == fingerprint && entry.key.certificate == metadata.certificate
-        }) {
-            restored_managed_keys.insert(metadata.key_id, pending.key.id.clone());
-            return Ok(Some(SavedAuth::ManagedKey {
-                key_id: pending.key.id.clone(),
-                passphrase_keychain_id: None,
-                plaintext_passphrase: passphrase.map(SecretString::from),
-            }));
-        }
+    if let Some(fingerprint) = metadata.fingerprint.as_deref()
+        && let Some(key_id) = matching_imported_managed_key(
+            store,
+            imported_managed_keys,
+            fingerprint,
+            metadata.certificate.as_deref(),
+        )
+    {
+        restored_managed_keys.insert(metadata.key_id, key_id.clone());
+        return Ok(Some(SavedAuth::ManagedKey {
+            key_id,
+            passphrase_keychain_id: None,
+            plaintext_passphrase: passphrase.map(SecretString::from),
+        }));
     }
 
     let decoded = Zeroizing::new(
@@ -1332,11 +1732,11 @@ fn prepare_managed_key_restore(
             .decode(encoded_key.as_bytes())
             .map_err(|error| OxideFileError::InvalidFormat(error.to_string()))?,
     );
-    let private_key = Zeroizing::new(String::from_utf8(decoded.to_vec()).map_err(|error| {
+    let private_key = std::str::from_utf8(&decoded).map_err(|error| {
         OxideFileError::InvalidFormat(format!(
             "Managed key '{key_path}' is not valid UTF-8: {error}"
         ))
-    })?);
+    })?;
     let key_id = Uuid::new_v4().to_string();
     let secret_id = format!("managed-key-{key_id}");
     let now = Utc::now();
@@ -1365,7 +1765,7 @@ fn prepare_managed_key_restore(
     if key.certificate.is_some() {
         crate::ManagedSshKeySyncRecord {
             metadata: key.clone(),
-            private_key: SecretString::from(private_key.as_str()),
+            private_key: SecretString::from(private_key),
         }
         .validate_certificate()
         .map_err(|error| OxideFileError::InvalidFormat(error.to_string()))?;
@@ -1384,55 +1784,6 @@ fn prepare_managed_key_restore(
     });
     restored_managed_keys.insert(metadata.key_id, key_id);
     Ok(Some(saved_auth))
-}
-
-fn extract_embedded_file(
-    original_path: &str,
-    encoded: Zeroizing<String>,
-) -> Result<String, OxideFileError> {
-    let decoded = Zeroizing::new(
-        BASE64
-            .decode(encoded.as_bytes())
-            .map_err(|error| OxideFileError::InvalidFormat(error.to_string()))?,
-    );
-    let imported_dir = crate::ssh_paths::default_ssh_dir().join("imported");
-    fs::create_dir_all(&imported_dir)?;
-    let base = Path::new(original_path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or("imported-key");
-    let path = unique_imported_path(&imported_dir, base);
-    fs::write(&path, decoded.as_slice())?;
-    #[cfg(unix)]
-    {
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(path.to_string_lossy().to_string())
-}
-
-fn unique_imported_path(dir: &Path, base: &str) -> PathBuf {
-    let initial = dir.join(base);
-    if !initial.exists() {
-        return initial;
-    }
-    let original = PathBuf::from(base);
-    let stem = original
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(base);
-    let ext = original
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| format!(".{e}"))
-        .unwrap_or_default();
-    for index in 1..=1000 {
-        let candidate = dir.join(format!("{stem}_{index}{ext}"));
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    dir.join(format!("{stem}_{}{ext}", Uuid::new_v4()))
 }
 
 fn merge_saved_connection(

@@ -321,6 +321,7 @@
     "cloud_sync": {
       "causal": {
         "password_mismatch": "A senha atual não corresponde à usada neste espaço de sincronização. Digite e salve a senha original antes de alterá-la. Se você a esqueceu, use um novo namespace e envie a configuração deste dispositivo.",
+        "ssh_login_material_pending": "A nova senha SSH ou frase secreta da chave está ausente. A credencial local foi mantida. Ative a sincronização de credenciais sensíveis nos dois dispositivos, sincronize o dispositivo de origem e tente novamente aqui.",
         "protocol_upgrade_required": "Atualize o servidor de sincronização para uma versão compatível com o novo protocolo de sincronização na nuvem e sincronize novamente.",
         "password_change_pending": "Há uma alteração de senha pendente. Tente novamente com a mesma senha nova.",
         "change_password": "Alterar senha de sincronização",

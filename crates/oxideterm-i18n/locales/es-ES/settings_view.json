@@ -1,6 +1,7 @@
 {
   "settings_view": {
     "discovery": {
+      "passphrase_unavailable": "No se pudo leer la frase de contraseña guardada para la clave privada SSH.",
       "install_provider_hint": "Instala o activa un complemento de descubrimiento para añadir una fuente.",
       "toggle_failed": "No se pudo cambiar el estado de activación de la fuente.",
       "edit_source": "Editar fuente",
@@ -47,7 +48,21 @@
     },
     "credentials": {
       "title": "Credenciales",
-      "description": "Gestiona las contraseñas de elevación y los códigos de verificación SSH."
+      "description": "Gestiona las credenciales de acceso SSH, las contraseñas de elevación y los códigos de verificación SSH."
+    },
+    "ssh_login": {
+      "in_use": "Esta credencial de acceso SSH sigue en uso. Desvincúlala de todas las conexiones y fuentes de descubrimiento antes de eliminarla.",
+      "title": "Credenciales de acceso SSH",
+      "description": "Gestiona los métodos de acceso SSH para hosts, servidores intermedios, conexiones SFTP independientes, Mosh y fuentes de descubrimiento.",
+      "connection_label": "Credencial de acceso SSH",
+      "shared": "Credencial compartida",
+      "independent": "Configurar para esta conexión",
+      "unavailable": "Credencial de acceso SSH no disponible",
+      "promote": "Crear desde una conexión guardada",
+      "forget": "Olvidar el secreto guardado",
+      "stale": "La credencial ha cambiado. Vuelve a abrirla antes de guardar.",
+      "save_failed": "No se pudo guardar la credencial de acceso SSH. Comprueba los campos y el almacenamiento protegido y vuelve a intentarlo.",
+      "delete_failed": "No se pudo eliminar la credencial de acceso SSH."
     },
     "totp": {
       "connections": "Conexiones",
@@ -70,7 +85,7 @@
       "invalid_secret": "Introduce una clave Base32 o una URI TOTP válida.",
       "invalid_parameters": "Indica un nombre, 6 u 8 dígitos y un periodo de entre 1 y 300 segundos.",
       "invalid_pattern": "Introduce una expresión regular válida que no coincida con texto vacío.",
-      "in_use": "Una conexión aún usa esta credencial. Elimina primero sus asociaciones.",
+      "in_use": "Esta credencial sigue en uso. Quita todas sus asignaciones antes de eliminarla.",
       "unavailable": "La credencial o su clave protegida no está disponible.",
       "save_failed": "No se pudo guardar la credencial. Comprueba el almacenamiento protegido e inténtalo de nuevo.",
       "none": "Ninguna",

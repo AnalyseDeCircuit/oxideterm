@@ -141,6 +141,8 @@ pub struct OxideMetadata {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct EncryptedPayload {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_login_credentials: Vec<EncryptedSshLoginCredential>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plugin_profiles: Vec<crate::PluginConnectionProfile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub totp_credentials: Vec<crate::totp::TotpCredential>,
@@ -580,8 +582,27 @@ impl fmt::Debug for EncryptedManagedKeyMetadata {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct EncryptedSshLoginCredential {
+    pub id: String,
+    pub name: String,
+    pub revision: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expects_secret: bool,
+    pub auth: EncryptedAuth,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_agent: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EncryptedAuth {
+    ManagedKeyReference {
+        fingerprint: Option<String>,
+        certificate: Option<String>,
+    },
+    Shared {
+        credential_id: String,
+    },
     Password {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         empty_password: bool,
@@ -622,6 +643,8 @@ impl fmt::Debug for EncryptedAuth {
         // Auth material may be decrypted in memory during .oxide import/export,
         // so Debug must describe shape only and never include secret values.
         match self {
+            Self::ManagedKeyReference { .. } => f.write_str("ManagedKeyReference"),
+            Self::Shared { .. } => f.write_str("Shared"),
             Self::Password { .. } => f
                 .debug_struct("Password")
                 .field("password", &"<redacted>")

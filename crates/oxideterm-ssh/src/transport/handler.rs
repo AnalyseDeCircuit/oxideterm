@@ -793,6 +793,16 @@ async fn authenticate_flow(
         auth => auth,
     };
 
+    let resolved;
+    let auth = match auth {
+        AuthMethod::Shared(binding) => {
+            // Only the handshake owns the decrypted value. Router snapshots keep the reference.
+            resolved = binding.resolve_for_handshake().await?;
+            &resolved
+        }
+        auth => auth,
+    };
+
     // Local password requests must bypass server-prompt matching, including
     // when the user has configured a broad TOTP regular expression.
     let password_prompt_handler = prompt_handler;
@@ -816,12 +826,15 @@ async fn authenticate_flow(
                     host: config.host.clone(),
                     port: config.port,
                     username: config.username.clone(),
+                    allow_profile_save: config.auth.shared_login_credential().is_none(),
                 };
                 let response = audit
                     .password_prompt(handler, request)
                     .await
                     .map_err(|error| SshTransportError::AuthenticationFailed(error.to_string()))?;
-                if response.on_authenticated.is_some() {
+                if config.auth.shared_login_credential().is_none()
+                    && response.on_authenticated.is_some()
+                {
                     // The whole authentication flow, including any second factor, owns this secret.
                     *password_to_save = Some(response);
                     &password_to_save.as_ref().unwrap().password
@@ -1036,6 +1049,7 @@ async fn authenticate_flow(
             result
         }
         AuthMethod::KerberosPreferred { .. } => unreachable!("Kerberos plans are unwrapped above"),
+        AuthMethod::Shared(_) => unreachable!("shared credentials cannot contain references"),
     };
 
     if result.success() {
@@ -1060,6 +1074,7 @@ async fn authenticate_flow(
 
 fn auth_method_label(auth: &AuthMethod) -> &'static str {
     match auth {
+        AuthMethod::Shared(_) => "shared-credential",
         AuthMethod::Password { .. } => "password",
         AuthMethod::Key { .. } => "publickey",
         AuthMethod::Agent => "agent",

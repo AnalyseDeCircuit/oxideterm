@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use oxideterm_connections::{
-    ConnectionStore, ConnectionX11ForwardingMode, ConnectionX11ForwardingOptions,
+    ConnectionStore, ConnectionX11ForwardingMode, ConnectionX11ForwardingOptions, SavedAuth,
     SavedProxyCommand, SavedUpstreamProxyProtocol, SecretString, first_available_default_key_path,
 };
 use oxideterm_remote_desktop::RemoteDesktopProtocol;
@@ -140,6 +140,7 @@ pub fn build_ssh_config(
         return Err(i18n.t("ssh.form.validation_required"));
     }
     match form.auth_tab {
+        _ if form.shared_credential_id.is_some() => {}
         SshAuthTab::Password
         | SshAuthTab::Agent
         | SshAuthTab::DefaultKey
@@ -217,38 +218,48 @@ pub fn build_ssh_config(
             }
         }
     };
-    let fallback_auth = match form.auth_tab {
-        SshAuthTab::Password => {
-            if form.empty_password {
-                form.password.zeroize();
-                AuthMethod::password("")
-            } else if form.password.is_empty() {
-                AuthMethod::password_prompt()
-            } else {
-                AuthMethod::password_secret(secret_handoff.zeroizing(&mut form.password))
+    let fallback_auth = if let Some(credential_id) = &form.shared_credential_id {
+        auth_method_from_saved_auth(
+            store,
+            &SavedAuth::Shared {
+                credential_id: credential_id.clone(),
+            },
+        )
+        .ok_or_else(|| i18n.t("settings_view.ssh_login.unavailable"))?
+    } else {
+        match form.auth_tab {
+            SshAuthTab::Password => {
+                if form.empty_password {
+                    form.password.zeroize();
+                    AuthMethod::password("")
+                } else if form.password.is_empty() {
+                    AuthMethod::password_prompt()
+                } else {
+                    AuthMethod::password_secret(secret_handoff.zeroizing(&mut form.password))
+                }
             }
-        }
-        SshAuthTab::Agent => AuthMethod::Agent,
-        SshAuthTab::DefaultKey => {
-            AuthMethod::key_secret("", secret_handoff.zeroizing_non_empty(&mut form.passphrase))
-        }
-        SshAuthTab::SshKey => AuthMethod::key_secret(
-            form.key_path.trim().to_string(),
-            secret_handoff.zeroizing_non_empty(&mut form.passphrase),
-        ),
-        SshAuthTab::ManagedKey => {
-            // Runtime auth carries only the managed-key reference and runtime-owned passphrase.
-            AuthMethod::managed_key_secret(
-                form.managed_key_id.trim().to_string(),
+            SshAuthTab::Agent => AuthMethod::Agent,
+            SshAuthTab::DefaultKey => {
+                AuthMethod::key_secret("", secret_handoff.zeroizing_non_empty(&mut form.passphrase))
+            }
+            SshAuthTab::SshKey => AuthMethod::key_secret(
+                form.key_path.trim().to_string(),
                 secret_handoff.zeroizing_non_empty(&mut form.passphrase),
-            )
+            ),
+            SshAuthTab::ManagedKey => {
+                // Runtime auth carries only the managed-key reference and runtime-owned passphrase.
+                AuthMethod::managed_key_secret(
+                    form.managed_key_id.trim().to_string(),
+                    secret_handoff.zeroizing_non_empty(&mut form.passphrase),
+                )
+            }
+            SshAuthTab::Certificate => AuthMethod::certificate_secret(
+                form.key_path.trim().to_string(),
+                form.cert_path.trim().to_string(),
+                secret_handoff.zeroizing_non_empty(&mut form.passphrase),
+            ),
+            SshAuthTab::TwoFactor => AuthMethod::KeyboardInteractive,
         }
-        SshAuthTab::Certificate => AuthMethod::certificate_secret(
-            form.key_path.trim().to_string(),
-            form.cert_path.trim().to_string(),
-            secret_handoff.zeroizing_non_empty(&mut form.passphrase),
-        ),
-        SshAuthTab::TwoFactor => AuthMethod::KeyboardInteractive,
     };
     let auth = if form.gssapi_enabled {
         AuthMethod::kerberos_preferred(
@@ -274,6 +285,7 @@ pub fn build_ssh_config(
             origin
         }
     });
+    form.confirm_login_credential_endpoints();
     let config = SshConfig {
         discovery_origin,
         totp: store.totp_binding(form.totp_credential_id.as_deref()),
@@ -304,6 +316,9 @@ pub fn build_ssh_config(
             .then(|| form.pre_connect_command.trim().to_string()),
         ..SshConfig::default()
     };
+    if !config.discovery_login_matches_source() {
+        return Err(i18n.t("settings_view.ssh_login.unavailable"));
+    }
     let title = if form.name.trim().is_empty() {
         format!("{username}@{host}")
     } else {
@@ -362,6 +377,26 @@ pub fn saved_proxy_hop_auth_from_store(
         .iter()
         .filter(|hop| hop.complete())
         .map(|hop| {
+            if hop.saved_connection_id.is_empty()
+                && let Some(credential_id) = &hop.shared_credential_id
+            {
+                let shared = SavedAuth::Shared {
+                    credential_id: credential_id.clone(),
+                };
+                let auth = if hop.gssapi_enabled {
+                    SavedAuth::with_kerberos_preferred(
+                        shared,
+                        (!hop.gssapi_server_identity.trim().is_empty())
+                            .then(|| hop.gssapi_server_identity.trim().to_owned()),
+                        hop.gssapi_delegate_credentials,
+                    )
+                } else {
+                    shared
+                };
+                return auth_method_from_saved_auth(connection_store, &auth)
+                    .map(Some)
+                    .ok_or_else(|| missing_credentials_message.to_owned());
+            }
             if hop.saved_connection_id.is_empty() || hop.has_explicit_secret_draft() {
                 return Ok(None);
             }
@@ -382,6 +417,9 @@ pub fn saved_proxy_hop_auth_from_store(
 
 pub fn validate_proxy_chain_form(form: &NewConnectionForm) -> Result<(), String> {
     for hop in form.proxy_hops.iter().filter(|hop| hop.complete()) {
+        if hop.shared_credential_id.is_some() {
+            continue;
+        }
         if hop.auth_tab == SshAuthTab::ManagedKey && hop.managed_key_id.trim().is_empty() {
             return Err("Proxy hop managed key is required".to_string());
         }
@@ -515,6 +553,7 @@ pub fn form_from_runtime_config(
     form.host = config.host.clone();
     form.port = config.port.to_string();
     form.username = config.username.clone();
+    form.shared_credential_id = auth_fields.shared_credential_id;
     form.auth_tab = auth_fields.auth_tab;
     form.password = auth_fields.password;
     form.empty_password = auth_fields.empty_password;
@@ -575,6 +614,8 @@ pub fn form_from_runtime_config(
 pub fn proxy_hop_form_from_runtime_config(config: ProxyHopConfig) -> NewConnectionProxyHop {
     let auth_fields = runtime_auth_form_fields(config.auth);
     NewConnectionProxyHop {
+        login_credential_awaits_endpoint: false,
+        shared_credential_id: auth_fields.shared_credential_id,
         totp_credential_id: config.totp.map(|binding| binding.credential_id),
         totp_picker_expanded: false,
         empty_password: auth_fields.empty_password,
@@ -604,6 +645,7 @@ pub fn proxy_hop_form_from_runtime_config(config: ProxyHopConfig) -> NewConnecti
 }
 
 struct RuntimeAuthFormFields {
+    shared_credential_id: Option<String>,
     auth_tab: SshAuthTab,
     password: String,
     empty_password: bool,
@@ -623,6 +665,7 @@ fn runtime_auth_form_fields(auth: AuthMethod) -> RuntimeAuthFormFields {
             mut password,
             prompt,
         } => RuntimeAuthFormFields {
+            shared_credential_id: None,
             empty_password: !prompt && password.is_empty(),
             auth_tab: SshAuthTab::Password,
             password: std::mem::take(&mut *password),
@@ -639,6 +682,7 @@ fn runtime_auth_form_fields(auth: AuthMethod) -> RuntimeAuthFormFields {
             key_path,
             mut passphrase,
         } if key_path.trim().is_empty() => RuntimeAuthFormFields {
+            shared_credential_id: None,
             empty_password: false,
             auth_tab: SshAuthTab::DefaultKey,
             password: String::new(),
@@ -658,6 +702,7 @@ fn runtime_auth_form_fields(auth: AuthMethod) -> RuntimeAuthFormFields {
             key_path,
             mut passphrase,
         } => RuntimeAuthFormFields {
+            shared_credential_id: None,
             empty_password: false,
             auth_tab: SshAuthTab::SshKey,
             password: String::new(),
@@ -677,6 +722,7 @@ fn runtime_auth_form_fields(auth: AuthMethod) -> RuntimeAuthFormFields {
             key_id,
             mut passphrase,
         } => RuntimeAuthFormFields {
+            shared_credential_id: None,
             empty_password: false,
             auth_tab: SshAuthTab::ManagedKey,
             password: String::new(),
@@ -697,6 +743,7 @@ fn runtime_auth_form_fields(auth: AuthMethod) -> RuntimeAuthFormFields {
             cert_path,
             mut passphrase,
         } => RuntimeAuthFormFields {
+            shared_credential_id: None,
             empty_password: false,
             auth_tab: SshAuthTab::Certificate,
             password: String::new(),
@@ -713,6 +760,7 @@ fn runtime_auth_form_fields(auth: AuthMethod) -> RuntimeAuthFormFields {
             gssapi_delegate_credentials: false,
         },
         AuthMethod::Agent => RuntimeAuthFormFields {
+            shared_credential_id: None,
             empty_password: false,
             auth_tab: SshAuthTab::Agent,
             password: String::new(),
@@ -726,6 +774,7 @@ fn runtime_auth_form_fields(auth: AuthMethod) -> RuntimeAuthFormFields {
             gssapi_delegate_credentials: false,
         },
         AuthMethod::KeyboardInteractive => RuntimeAuthFormFields {
+            shared_credential_id: None,
             empty_password: false,
             auth_tab: SshAuthTab::TwoFactor,
             password: String::new(),
@@ -738,6 +787,11 @@ fn runtime_auth_form_fields(auth: AuthMethod) -> RuntimeAuthFormFields {
             gssapi_server_identity: String::new(),
             gssapi_delegate_credentials: false,
         },
+        AuthMethod::Shared(binding) => {
+            let mut fields = runtime_auth_form_fields(AuthMethod::password_prompt());
+            fields.shared_credential_id = Some(binding.credential_id().to_owned());
+            fields
+        }
         AuthMethod::KerberosPreferred {
             server_identity,
             delegate_credentials,
@@ -783,11 +837,241 @@ mod runtime_save_tests {
         }
     }
 
+    fn standalone_login_store(ids: &[&str]) -> (NamedTempFile, ConnectionStore) {
+        let mut file = NamedTempFile::new().unwrap();
+        let credentials: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                serde_json::json!({
+                    "id": id, "name": id, "revision": "first", "auth": {"type": "agent"}
+                })
+            })
+            .collect();
+        serde_json::to_writer(
+            &mut file,
+            &serde_json::json!({"ssh_login_credentials": credentials}),
+        )
+        .unwrap();
+        let store = ConnectionStore::load_read_only(file.path()).unwrap();
+        (file, store)
+    }
+
+    fn shared_login_hop(host: &str, id: &str) -> NewConnectionProxyHop {
+        let mut hop = NewConnectionProxyHop::new();
+        hop.host = host.into();
+        hop.username = "relay".into();
+        hop.select_login_credential(Some(id.into()));
+        hop
+    }
+
+    fn assert_login_route(
+        config: &SshConfig,
+        host: &str,
+        login: &str,
+        gateway: &str,
+        gateway_login: &str,
+    ) {
+        assert_eq!(
+            (
+                &*config.host,
+                config
+                    .auth
+                    .shared_login_credential()
+                    .unwrap()
+                    .credential_id()
+            ),
+            (host, login)
+        );
+        let [hop] = config.proxy_chain.as_deref().unwrap() else {
+            panic!("expected one gateway")
+        };
+        assert_eq!(
+            (
+                &*hop.host,
+                hop.auth.shared_login_credential().unwrap().credential_id()
+            ),
+            (gateway, gateway_login)
+        );
+    }
+
     #[test]
-    fn discovery_login_uses_its_own_credentials_even_when_a_saved_connection_matches() {
+    fn shared_login_mosh_uses_separate_target_and_gateway_credentials_on_reopen() {
+        use crate::form_state::{NewConnectionSubmitAction, NewConnectionTransport};
+        use crate::submission::{SavedMoshOpen, prepare_mosh_form, prepare_saved_mosh_open};
+        let (_file, mut store) = standalone_login_store(&["app", "jump"]);
+        let i18n = Default::default();
+        let mut form = NewConnectionForm::default();
+        form.transport = NewConnectionTransport::Mosh;
+        form.host = "app.test".into();
+        form.username = "operator".into();
+        form.select_login_credential(Some("app".into()));
+        form.proxy_hops
+            .push(shared_login_hop("bastion.test", "jump"));
+        let (direct, ..) =
+            prepare_mosh_form(&mut form, &store, &i18n, NewConnectionSubmitAction::Connect)
+                .unwrap();
+        assert_login_route(
+            &direct.unwrap().config,
+            "app.test",
+            "app",
+            "bastion.test",
+            "jump",
+        );
+        let (_, request, auth_override) = prepare_mosh_form(
+            &mut form,
+            &store,
+            &i18n,
+            NewConnectionSubmitAction::SaveAndConnect,
+        )
+        .unwrap();
+        assert!(
+            auth_override.is_none(),
+            "shared login must survive Save and Connect"
+        );
+        let (profile, _) = store
+            .upsert_mosh_profile_with_runtime_secrets(request.unwrap())
+            .unwrap();
+        let SavedMoshOpen::Connect(open) =
+            prepare_saved_mosh_open(&store, &profile.id, None, None, &i18n)
+        else {
+            panic!("expected a saved Mosh launch")
+        };
+        assert_login_route(&open.config, "app.test", "app", "bastion.test", "jump");
+    }
+
+    #[gpui::test]
+    fn shared_login_sftp_pair_launch_keeps_each_endpoint_and_its_gateway(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::form_state::{NewConnectionSubmitAction, NewConnectionTransport};
+        use crate::submission::prepare_standalone_sftp_form;
+        use gpui::AppContext;
+        let (_file, mut store) =
+            standalone_login_store(&["left", "right", "left-jump", "right-jump"]);
+        let mut form = NewConnectionForm::default();
+        form.transport = NewConnectionTransport::StandaloneSftp;
+        form.standalone_sftp_transfer_mode =
+            oxideterm_connections::StandaloneSftpTransferMode::RemoteRemote;
+        form.host = "left.test".into();
+        form.username = "source".into();
+        form.select_login_credential(Some("left".into()));
+        form.proxy_hops
+            .push(shared_login_hop("gateway-left.test", "left-jump"));
+        let right = &mut form.standalone_sftp_secondary;
+        right.host = "right.test".into();
+        right.username = "destination".into();
+        right.select_login_credential(Some("right".into()));
+        right
+            .proxy_hops
+            .push(shared_login_hop("gateway-right.test", "right-jump"));
+        let (request, first_override, second_override) = prepare_standalone_sftp_form(
+            &mut form,
+            &store,
+            &Default::default(),
+            NewConnectionSubmitAction::SaveAndConnect,
+        )
+        .unwrap();
+        let (profile, secrets) = store
+            .upsert_standalone_sftp_profile_with_runtime_secrets(request)
+            .unwrap();
+        let entity = cx.new(crate::entity::ConnectionFlowEntity::new);
+        entity.update(cx, |entity, _| {
+            let (left, intent) = entity
+                .prepare_standalone_sftp_launch(
+                    &store,
+                    &Default::default(),
+                    &profile,
+                    secrets,
+                    first_override,
+                    second_override,
+                )
+                .unwrap();
+            assert_login_route(&left, "left.test", "left", "gateway-left.test", "left-jump");
+            let right = entity
+                .accept_sftp_pair_primary(intent.standalone_sftp_pair_launch_token().unwrap(), left)
+                .unwrap();
+            assert_login_route(
+                &right,
+                "right.test",
+                "right",
+                "gateway-right.test",
+                "right-jump",
+            );
+        });
+    }
+
+    #[test]
+    fn shared_login_form_keeps_target_and_jump_references_distinct_for_test_and_save() {
+        let mut file = NamedTempFile::new().unwrap();
+        file.write_all(br#"{"ssh_login_credentials":[{"id":"app-login","name":"Application","revision":"r1","auth":{"type":"agent"}},{"id":"gateway-login","name":"Gateway","revision":"r2","auth":{"type":"agent"}}]}"#).unwrap();
+        let store = ConnectionStore::load_read_only(file.path()).unwrap();
+        let mut form = NewConnectionForm::default();
+        form.host.clear();
+        form.username = "app-user".into();
+        form.password = "discarded private draft".into();
+        form.select_login_credential(Some("app-login".into()));
+        form.focused_field = crate::form_state::NewConnectionField::Host;
+        for part in ["app", ".test"] {
+            crate::form_state::insert_text_into_current_connection_field(&mut form, part);
+        }
+        form.gssapi_enabled = true;
+        form.gssapi_server_identity = "host/app.test".into();
+        let mut hop = NewConnectionProxyHop::new();
+        hop.host = "gateway.test".into();
+        hop.username = "gateway-user".into();
+        hop.select_login_credential(Some("gateway-login".into()));
+        form.proxy_hops.push(hop);
+
+        let (config, _) = build_ssh_config(
+            &mut form,
+            &store,
+            &Default::default(),
+            &Default::default(),
+            RuntimeSecretHandoff::CopyForTest,
+        )
+        .unwrap();
+        assert!(
+            matches!(config.auth, AuthMethod::KerberosPreferred { fallback, server_identity: Some(identity), .. }
+            if identity == "host/app.test" && matches!(&*fallback, AuthMethod::Shared(binding) if binding.credential_id() == "app-login"))
+        );
+        assert!(
+            matches!(&config.proxy_chain.unwrap()[0].auth, AuthMethod::Shared(binding) if binding.credential_id() == "gateway-login")
+        );
+
+        let request = crate::configuration::save_request_from_form_with_proxy_hop_prefix(
+            &mut form,
+            &mut [],
+            None,
+        )
+        .unwrap();
+        assert_eq!(request.auth.shared_credential_id(), Some("app-login"));
+        assert_eq!(
+            request.proxy_chain[0].auth.shared_credential_id(),
+            Some("gateway-login")
+        );
+
+        form.focused_field = crate::form_state::NewConnectionField::Host;
+        form.selected_field = Some(form.focused_field);
+        crate::form_state::insert_text_into_current_connection_field(&mut form, "replacement.test");
+        let (replacement, _) = build_ssh_config(
+            &mut form,
+            &store,
+            &Default::default(),
+            &Default::default(),
+            RuntimeSecretHandoff::Move,
+        )
+        .unwrap();
+        assert!(
+            matches!(replacement.auth, AuthMethod::KerberosPreferred { fallback, .. }
+            if matches!(&*fallback, AuthMethod::Password { prompt: true, password } if password.is_empty()))
+        );
+    }
+
+    #[test]
+    fn discovery_rejects_unbound_shared_login_and_ignores_matching_saved_credentials() {
         let mut file = NamedTempFile::new().unwrap();
         // The legacy inline value avoids invoking the operating system keychain.
-        file.write_all(br#"{"connections":[{"id":"gateway","name":"Gateway","host":"gateway.test","port":2200,"username":"operator","auth":{"type":"password","keychain_id":"login-ref","password":"fixture-login"},"post_connect_command":"run-on-saved-host","options":{"pre_connect_command":"local-before-saved-host","open_sftp_on_connect":true},"created_at":"2026-01-01T00:00:00Z"}]}"#).unwrap();
+        file.write_all(br#"{"ssh_login_credentials":[{"id":"local-login","name":"Local login","revision":"first","auth":{"type":"agent"}}],"connections":[{"id":"gateway","name":"Gateway","host":"gateway.test","port":2200,"username":"operator","auth":{"type":"password","keychain_id":"login-ref","password":"fixture-login"},"post_connect_command":"run-on-saved-host","options":{"pre_connect_command":"local-before-saved-host","open_sftp_on_connect":true},"created_at":"2026-01-01T00:00:00Z"}]}"#).unwrap();
         let store = ConnectionStore::load_read_only(file.path()).unwrap();
         let mut form = NewConnectionForm::default();
         form.port = "2200".into();
@@ -825,6 +1109,36 @@ mod runtime_save_tests {
         .unwrap();
         assert!(
             matches!(config.auth, AuthMethod::Password { password, prompt: false } if password.as_str() == "user-selected")
+        );
+        let i18n = oxideterm_i18n::I18n::default();
+        form.select_login_credential(Some("local-login".into()));
+        assert_eq!(
+            build_ssh_config(
+                &mut form,
+                &store,
+                &Default::default(),
+                &i18n,
+                RuntimeSecretHandoff::Move
+            )
+            .unwrap_err(),
+            i18n.t("settings_view.ssh_login.unavailable")
+        );
+        form.select_login_credential(None);
+        let mut hop = NewConnectionProxyHop::new();
+        hop.host = "gateway.test".into();
+        hop.username = "operator".into();
+        hop.select_login_credential(Some("local-login".into()));
+        form.proxy_hops.push(hop);
+        assert_eq!(
+            build_ssh_config(
+                &mut form,
+                &store,
+                &Default::default(),
+                &i18n,
+                RuntimeSecretHandoff::Move
+            )
+            .unwrap_err(),
+            i18n.t("settings_view.ssh_login.unavailable")
         );
     }
 

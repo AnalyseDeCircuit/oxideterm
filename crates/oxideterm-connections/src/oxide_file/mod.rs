@@ -22,9 +22,10 @@ pub use error::OxideFileError;
 pub use format::{
     EncryptedAuth, EncryptedConnection, EncryptedForward, EncryptedManagedKeyMetadata,
     EncryptedPayload, EncryptedPluginSetting, EncryptedPortableSecret,
-    EncryptedPrivilegeCredential, EncryptedProxyHop, EncryptedUpstreamProxyAuth,
-    EncryptedUpstreamProxyConfig, EncryptedUpstreamProxyPolicy, FileHeader, MAGIC, NONCE_LEN,
-    OxideFile, OxideMetadata, OxideTunnelProfile, SALT_LEN, TAG_LEN, VERSION, kdf_flags,
+    EncryptedPrivilegeCredential, EncryptedProxyHop, EncryptedSshLoginCredential,
+    EncryptedUpstreamProxyAuth, EncryptedUpstreamProxyConfig, EncryptedUpstreamProxyPolicy,
+    FileHeader, MAGIC, NONCE_LEN, OxideFile, OxideMetadata, OxideTunnelProfile, SALT_LEN, TAG_LEN,
+    VERSION, kdf_flags,
 };
 pub use transfer::{
     AppSettingsSectionPreview, DecodedSyncArchiveConnections, ExportPreflightResult, ForwardDetail,
@@ -32,7 +33,8 @@ pub use transfer::{
     OxideExportOptions, OxideForwardRecord, OxideImportOptions, apply_oxide_import,
     apply_oxide_import_with_options, apply_oxide_import_with_options_with_context_and_progress,
     apply_oxide_import_with_options_with_progress, decode_archive_sync_connections,
-    export_connections_to_oxide, export_connections_to_oxide_with_context_and_progress,
+    export_connections_to_oxide, export_connections_to_oxide_for_plugin,
+    export_connections_to_oxide_with_context_and_progress,
     export_connections_to_oxide_with_progress, preflight_export,
     preview_oxide_app_settings_sections, preview_oxide_import,
     preview_oxide_import_with_context_and_progress, preview_oxide_import_with_options,

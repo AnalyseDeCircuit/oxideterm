@@ -1906,6 +1906,7 @@ mod tests {
             connections_snapshot: Some(SavedConnectionsSyncSnapshot {
                 plugin_profiles: Vec::new(),
                 plugin_tombstones: Vec::new(),
+                ssh_login_credentials: Vec::new(),
                 totp_credentials: Vec::new(),
                 local_terminal_profiles: Vec::new(),
                 local_terminal_tombstones: Vec::new(),

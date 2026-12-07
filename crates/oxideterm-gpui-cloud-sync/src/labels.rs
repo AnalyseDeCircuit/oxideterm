@@ -132,6 +132,10 @@ pub fn cloud_sync_error_message_spec(error: &str) -> CloudSyncErrorMessageSpec {
         "password_too_short" => {
             CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.causal.password_too_short")
         }
+        "sync_ssh_login_in_use" => CloudSyncErrorMessageSpec::Key("settings_view.ssh_login.in_use"),
+        "sync_ssh_login_material_pending" => {
+            CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.causal.ssh_login_material_pending")
+        }
         "sync_cleanup_pending" => {
             CloudSyncErrorMessageSpec::Key("plugin.cloud_sync.causal.cleanup_pending")
         }
