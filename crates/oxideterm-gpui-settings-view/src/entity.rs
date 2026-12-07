@@ -2264,10 +2264,7 @@ impl SettingsWorkspaceEntity {
                 .ssh_login_draft
                 .as_ref()
                 .map(|d| d.certificate.as_str()),
-            SettingsInput::LoginSecret => self
-                .ssh_login_draft
-                .as_ref()
-                .map(SshLoginDraft::secret_value),
+            SettingsInput::LoginSecret => self.ssh_login_draft.as_ref().map(|d| d.secret.as_str()),
             SettingsInput::TotpName => self.totp_draft.as_ref().map(|draft| draft.name.as_str()),
             SettingsInput::TotpSecret => {
                 self.totp_draft.as_ref().map(|draft| draft.secret.as_str())
@@ -2669,10 +2666,7 @@ impl SettingsWorkspaceEntity {
             SettingsInput::LoginCertificate => {
                 self.ssh_login_draft.as_mut().map(|d| &mut d.certificate)
             }
-            SettingsInput::LoginSecret => self
-                .ssh_login_draft
-                .as_mut()
-                .map(SshLoginDraft::edit_secret),
+            SettingsInput::LoginSecret => self.ssh_login_draft.as_mut().map(|d| &mut *d.secret),
             SettingsInput::TotpName => self.totp_draft.as_mut().map(|draft| &mut draft.name),
             SettingsInput::TotpSecret => self.totp_draft.as_mut().map(|draft| &mut *draft.secret),
             SettingsInput::TotpPattern => self.totp_draft.as_mut().map(|draft| &mut draft.pattern),

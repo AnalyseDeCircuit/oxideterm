@@ -137,7 +137,13 @@ pub fn finish_causal_sync_state(
     if outcome.published {
         state.last_upload_at = Some(now);
     }
-    state.remote_format = Some("oxide-sync-v3".into());
+    state.remote_format = Some(
+        outcome
+            .publication
+            .as_ref()
+            .map_or("oxide-sync-v3", |id| id.format_name())
+            .into(),
+    );
     state.remote_exists = outcome.downloaded || outcome.publication.is_some();
     state.last_known_remote_revision = outcome.publication.as_ref().map(|id| id.path());
     state.remote_device_id = outcome.publication.as_ref().map(|id| id.writer.to_string());

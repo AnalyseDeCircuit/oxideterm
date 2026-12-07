@@ -342,9 +342,48 @@ impl ConnectionStore {
         snapshot: SavedConnectionsSyncSnapshot,
         strategy: SavedConnectionsConflictStrategy,
     ) -> Result<PreparedSavedConnectionsSync> {
+        self.prepare_saved_connections_snapshot_with_credentials(snapshot, strategy, &[])
+    }
+
+    fn validate_ssh_login_replacements(
+        &self,
+        incoming: &[SshLoginCredential],
+        credentials: &[crate::oxide_file::EncryptedPortableSecret],
+    ) -> Result<()> {
+        for next in incoming.iter().filter(|item| item.expects_secret) {
+            if self.ssh_login_credential(&next.id).is_some_and(|old| {
+                old.revision != next.revision
+                    && !collect_keychain_ids_for_auth(&old.auth).is_empty()
+            }) {
+                // A split metadata/secret download must not retire a still-usable local revision.
+                let target = serde_json::to_string(&CredentialTarget {
+                    owner: CredentialOwner::SshLogin(next.id.clone()),
+                    slot: CredentialSlot::Primary,
+                    identity: next.revision.clone(),
+                })?;
+                anyhow::ensure!(
+                    credentials.iter().any(|s| s.kind == PROFILE_CREDENTIAL_KIND
+                        && s.id == target
+                        && !s.secret.is_empty()),
+                    "sync_ssh_login_material_pending"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn prepare_saved_connections_snapshot_with_credentials(
+        &mut self,
+        snapshot: SavedConnectionsSyncSnapshot,
+        strategy: SavedConnectionsConflictStrategy,
+        credentials: &[crate::oxide_file::EncryptedPortableSecret],
+    ) -> Result<PreparedSavedConnectionsSync> {
         let gate = self.revision.gate.clone();
         let generation = gate.lock();
         self.refresh_for_write(generation.get())?;
+        if strategy == SavedConnectionsConflictStrategy::Replace {
+            self.validate_ssh_login_replacements(&snapshot.ssh_login_credentials, credentials)?;
+        }
         let checkpoint = self.create_checkpoint()?;
         let mut result = ApplySavedConnectionsSyncSnapshotResult::default();
         let mut deleted_connection_ids = Vec::new();
@@ -571,6 +610,19 @@ impl ConnectionStore {
         prepared: PreparedSavedConnectionsSync,
     ) -> Result<SavedConnectionsSyncCleanup> {
         self.ensure_saved_connections_sync_store(&prepared.checkpoint.store_path)?;
+        // Cleanup is safe only after the selected material has actually been restored.
+        for old in &prepared.checkpoint.original_data.ssh_login_credentials {
+            if !collect_keychain_ids_for_auth(&old.auth).is_empty()
+                && let Some(next) = self.ssh_login_credential(&old.id)
+                && next.revision != old.revision
+                && next.expects_secret
+            {
+                anyhow::ensure!(
+                    !collect_keychain_ids_for_auth(&next.auth).is_empty(),
+                    "sync_ssh_login_material_pending"
+                );
+            }
+        }
         Ok(SavedConnectionsSyncCleanup {
             store_path: prepared.checkpoint.store_path,
             outcome: prepared.outcome,
@@ -1047,18 +1099,21 @@ impl ConnectionStore {
         &mut self,
         snapshot: MoshProfilesSyncSnapshot,
     ) -> Result<usize> {
-        self.apply_mosh_profiles_with_staged_logins(snapshot, &[])
+        let (applied, changed) = self.stage_mosh_profiles(snapshot)?;
+        if changed {
+            self.normalize();
+            self.save()?;
+        }
+        Ok(applied)
     }
 
-    pub(crate) fn apply_mosh_profiles_with_staged_logins(
+    pub(crate) fn stage_mosh_profiles(
         &mut self,
         snapshot: MoshProfilesSyncSnapshot,
-        staged: &[SshLoginCredential],
-    ) -> Result<usize> {
+    ) -> Result<(usize, bool)> {
         check_profile_login_bindings(
             snapshot.records.iter().flat_map(|p| p.ssh_auths()),
             self.ssh_login_credentials(),
-            staged,
         )?;
 
         // Mosh snapshots carry portable metadata only; local keychain references stay local.
@@ -1122,12 +1177,7 @@ impl ConnectionStore {
                 applied += 1;
             }
         }
-        changed |= applied > 0;
-        if changed {
-            self.normalize();
-            self.save()?;
-        }
-        Ok(applied)
+        Ok((applied, changed || applied > 0))
     }
 
     pub fn apply_et_profiles_snapshot(
@@ -1229,29 +1279,36 @@ impl ConnectionStore {
         &mut self,
         snapshot: StandaloneSftpProfilesSyncSnapshot,
     ) -> Result<usize> {
-        self.apply_standalone_sftp_profiles_with_staged_logins(snapshot, &[])
-    }
-
-    pub(crate) fn apply_standalone_sftp_profiles_with_staged_logins(
-        &mut self,
-        snapshot: StandaloneSftpProfilesSyncSnapshot,
-        staged: &[SshLoginCredential],
-    ) -> Result<usize> {
-        check_profile_login_bindings(
-            snapshot.records.iter().flat_map(|p| p.ssh_auths()),
-            self.ssh_login_credentials(),
-            staged,
-        )?;
-
         if let Some(ftp) = &snapshot.ftp {
             for profile in &ftp.records {
                 profile.validate()?;
             }
         }
+        let (mut applied, changed) =
+            self.stage_standalone_sftp_profiles(snapshot.records, snapshot.tombstones)?;
+        if let Some(ftp) = snapshot.ftp {
+            applied += self.apply_ftp_profiles_snapshot(ftp)?;
+        }
+        if changed || applied > 0 {
+            self.normalize();
+            self.save()?;
+        }
+        Ok(applied)
+    }
+
+    pub(crate) fn stage_standalone_sftp_profiles(
+        &mut self,
+        records: Vec<StandaloneSftpProfile>,
+        tombstones: Vec<DeletedConnectionTombstone>,
+    ) -> Result<(usize, bool)> {
+        check_profile_login_bindings(
+            records.iter().flat_map(|p| p.ssh_auths()),
+            self.ssh_login_credentials(),
+        )?;
         // Treat every incoming snapshot as portable metadata, even when it came from a .oxide file.
         let mut applied = 0usize;
         let mut changed = false;
-        for tombstone in snapshot.tombstones {
+        for tombstone in tombstones {
             if let Some(local) = self
                 .data
                 .standalone_sftp_tombstones
@@ -1276,7 +1333,7 @@ impl ConnectionStore {
             )
         });
         changed |= self.data.standalone_sftp_profiles.len() != record_count;
-        for mut profile in snapshot.records {
+        for mut profile in records {
             profile.pre_connect_command = None;
             if profile_deleted_by(
                 &profile.id,
@@ -1304,15 +1361,7 @@ impl ConnectionStore {
                 applied += 1;
             }
         }
-        if let Some(ftp) = snapshot.ftp {
-            applied += self.apply_ftp_profiles_snapshot(ftp)?;
-        }
-        changed |= applied > 0;
-        if changed {
-            self.normalize();
-            self.save()?;
-        }
-        Ok(applied)
+        Ok((applied, changed || applied > 0))
     }
 }
 
@@ -1575,11 +1624,10 @@ pub(crate) fn make_mosh_profile_portable(profile: &mut MoshProfile) {
 fn check_profile_login_bindings<'a>(
     auths: impl Iterator<Item = &'a SavedAuth>,
     current: &[SshLoginCredential],
-    staged: &[SshLoginCredential],
 ) -> Result<()> {
     for id in auths.filter_map(SavedAuth::shared_credential_id) {
         anyhow::ensure!(
-            current.iter().chain(staged).any(|p| p.id == id),
+            current.iter().any(|p| p.id == id),
             "Shared SSH login credential is missing"
         );
     }
@@ -1745,6 +1793,7 @@ impl SshLoginCredential {
             id: self.id.clone(),
             name: self.name.clone(),
             revision: self.revision.clone(),
+            expects_secret: self.expects_protected_material(),
             auth: portable_mosh_auth(&self.auth),
             identity_agent: self.identity_agent.clone(),
         }

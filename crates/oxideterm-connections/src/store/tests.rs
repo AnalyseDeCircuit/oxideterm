@@ -247,15 +247,24 @@ mod tests {
                 .is_none()
         );
         store.delete("second").unwrap();
+        store.keychain.fail_next_delete_for_tests();
         store
             .delete_ssh_login_credential(&c.id, &current.revision)
             .unwrap();
-        assert!(
-            ConnectionStore::load_read_only(store.path())
-                .unwrap()
-                .ssh_login_credential(&c.id)
-                .is_none()
+        let committed = ConnectionStore::load_read_only(store.path()).unwrap();
+        assert!(committed.ssh_login_credential(&c.id).is_none());
+        assert_eq!(
+            committed.data.pending_keychain_cleanup,
+            collect_keychain_ids_for_auth(&auth)
         );
+        assert_eq!(
+            store
+                .get_saved_auth_password(&auth)
+                .unwrap()
+                .expose_secret(),
+            "rotated-test-value"
+        );
+        store.retry_persisted_keychain_cleanup().unwrap();
         assert!(
             store
                 .get_saved_auth_password_optional(&auth)
@@ -5494,28 +5503,32 @@ mod tests {
             .unwrap();
 
         let _ = store
-            .prepare_resolved_configuration(ResolvedConnectionConfiguration {
-                connections: SavedConnectionsSyncSnapshot {
-                    plugin_profiles: Vec::new(),
-                    plugin_tombstones: Vec::new(),
-                    ssh_login_credentials: Vec::new(),
-                    totp_credentials: Vec::new(),
-                    revision: "resolved".to_string(),
-                    exported_at: Utc::now().to_rfc3339(),
-                    records: Vec::new(),
-                    local_terminal_profiles: Vec::new(),
-                    local_terminal_tombstones: Vec::new(),
+            .prepare_resolved_configuration(
+                ResolvedConnectionConfiguration {
+                    connections: SavedConnectionsSyncSnapshot {
+                        plugin_profiles: Vec::new(),
+                        plugin_tombstones: Vec::new(),
+                        ssh_login_credentials: Vec::new(),
+                        totp_credentials: Vec::new(),
+                        revision: "resolved".to_string(),
+                        exported_at: Utc::now().to_rfc3339(),
+                        records: Vec::new(),
+                        local_terminal_profiles: Vec::new(),
+                        local_terminal_tombstones: Vec::new(),
+                    },
+                    serial: Vec::new(),
+                    container: vec![kept.clone()],
+                    ble: Vec::new(),
+                    telnet: Vec::new(),
+                    mosh: Vec::new(),
+                    et_profiles: Vec::new(),
+                    sftp: Vec::new(),
+                    ftp: Vec::new(),
+                    remote_desktop: Vec::new(),
                 },
-                serial: Vec::new(),
-                container: vec![kept.clone()],
-                ble: Vec::new(),
-                telnet: Vec::new(),
-                mosh: Vec::new(),
-                et_profiles: Vec::new(),
-                sftp: Vec::new(),
-                ftp: Vec::new(),
-                remote_desktop: Vec::new(),
-            })
+                &[],
+                |_| Ok(false),
+            )
             .unwrap();
         let export = store.export_container_profiles_snapshot().unwrap();
         assert_eq!(

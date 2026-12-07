@@ -384,6 +384,7 @@ pub fn apply_connection_import(
             connections,
             managed_keys,
             Vec::new(),
+            |_| Ok(()),
         )?;
     }
 

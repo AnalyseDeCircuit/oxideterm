@@ -6,6 +6,9 @@ pub struct SshLoginCredential {
     pub id: String,
     pub name: String,
     pub revision: String,
+    /// Travels with the revision even on devices that only receive its metadata.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub expects_secret: bool,
     pub auth: SavedAuth,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_agent: Option<String>,
@@ -22,6 +25,12 @@ impl std::fmt::Debug for SshLoginCredential {
 }
 
 impl SshLoginCredential {
+    pub(crate) fn expects_protected_material(&self) -> bool {
+        self.expects_secret
+            || self.auth.has_secret_draft()
+            || !collect_keychain_ids_for_auth(&self.auth).is_empty()
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             !self.id.trim().is_empty()
@@ -102,6 +111,7 @@ impl ConnectionStore {
             name: name.into(),
             revision: Uuid::new_v4().to_string(),
             auth,
+            expects_secret: false,
             identity_agent: normalize_optional_text(identity_agent),
         };
         credential.validate()?;
@@ -143,14 +153,16 @@ impl ConnectionStore {
             }
         }
         credential.auth = self.materialize_auth(auth, None)?;
+        let new_refs = collect_keychain_ids_for_auth(&credential.auth);
+        credential.expects_secret = !new_refs.is_empty();
         if let Some(old) = &previous
             && !replacement
             && old.auth == credential.auth
             && old.identity_agent == credential.identity_agent
         {
             credential.revision.clone_from(&old.revision);
+            credential.expects_secret |= old.expects_secret;
         }
-        let new_refs = collect_keychain_ids_for_auth(&credential.auth);
         let index = self
             .data
             .ssh_login_credentials
@@ -179,7 +191,8 @@ impl ConnectionStore {
             return Err(error);
         }
         if self.data.pending_keychain_cleanup.len() > cleanup_len {
-            self.retry_persisted_keychain_cleanup()?;
+            // The committed catalog already records the cleanup intent for restart.
+            self.cleanup_queued_keychain_entries();
         }
         Ok(credential)
     }
@@ -208,7 +221,8 @@ impl ConnectionStore {
             self.data.ssh_login_credentials.insert(index, removed);
             return Err(error);
         }
-        self.retry_persisted_keychain_cleanup()
+        self.cleanup_queued_keychain_entries();
+        Ok(())
     }
 
     pub fn promote_ssh_login_credential(
@@ -235,6 +249,7 @@ impl ConnectionStore {
             name: name.trim().to_owned(),
             revision: Uuid::new_v4().to_string(),
             auth: endpoint.auth.conventional_fallback().clone(),
+            expects_secret: !collect_keychain_ids_for_auth(endpoint.auth).is_empty(),
             identity_agent: endpoint
                 .identity_agent
                 .filter(|_| matches!(endpoint.auth.conventional_fallback(), SavedAuth::Agent))

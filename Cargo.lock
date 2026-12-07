@@ -7501,6 +7501,7 @@ dependencies = [
  "tracing",
  "uuid",
  "whoami",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip",
 ]

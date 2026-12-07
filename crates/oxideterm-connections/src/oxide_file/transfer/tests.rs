@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(key.private_key.expose_secret(), private_text.as_str());
         assert!(source.managed_ssh_keys().is_empty());
         payload.checksum = compute_checksum(&payload).unwrap();
-        let bytes = encrypt_oxide_file(&payload, "secret!", metadata)
+        let bytes = encrypt_oxide_file(&payload, "secret!", metadata.clone())
             .unwrap()
             .to_bytes()
             .unwrap();
@@ -363,6 +363,69 @@ mod tests {
             !fs::read_to_string(target.path())
                 .unwrap()
                 .contains("BEGIN OPENSSH PRIVATE KEY")
+        );
+        // PKCS#8 requires the supplied passphrase even to obtain its public key.
+        let mut pkcs8 = Zeroizing::new(Vec::new());
+        russh::keys::encode_pkcs8_pem_encrypted(
+            &private,
+            b"certificate-passphrase",
+            4096,
+            &mut *pkcs8,
+        )
+        .unwrap();
+        let mut auth = std::mem::replace(
+            &mut payload.connections[0].auth,
+            EncryptedAuth::Shared {
+                credential_id: "cert-login".into(),
+            },
+        );
+        let EncryptedAuth::Certificate { embedded_key, .. } = &mut auth else {
+            unreachable!()
+        };
+        *embedded_key = Some(Zeroizing::new(BASE64.encode(&*pkcs8)));
+        payload
+            .ssh_login_credentials
+            .push(EncryptedSshLoginCredential {
+                id: "cert-login".into(),
+                expects_secret: true,
+                name: "Certificate login".into(),
+                revision: "revision".into(),
+                auth,
+                identity_agent: None,
+            });
+        payload.checksum = compute_checksum(&payload).unwrap();
+        let archive = encrypt_oxide_file(&payload, "secret!", metadata)
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let mut shared = temp_store("shared-pkcs8-certificate");
+        apply_oxide_import_with_options(&mut shared, &archive, "secret!", Default::default())
+            .unwrap();
+        let restored = &shared.ssh_login_credential("cert-login").unwrap().auth;
+        let key_id = restored.managed_key_id().unwrap();
+        assert_eq!(
+            shared
+                .managed_ssh_key_metadata(key_id)
+                .unwrap()
+                .certificate
+                .as_deref(),
+            Some(certificate.as_str())
+        );
+        assert_eq!(
+            shared
+                .resolve_managed_ssh_key_private_key(key_id)
+                .unwrap()
+                .expose_secret()
+                .as_bytes(),
+            pkcs8.as_slice()
+        );
+        assert_eq!(
+            shared
+                .get_saved_auth_passphrase(restored)
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "certificate-passphrase"
         );
     }
 
@@ -472,6 +535,39 @@ mod tests {
                 },
             )
             .unwrap();
+            let payload = super::super::crypto::decrypt_oxide_file(
+                &OxideFile::from_bytes(&archive).unwrap(),
+                "archive-pass",
+            )
+            .unwrap();
+            let decoded = decode_archive_sync_connections(
+                &source,
+                payload.connections,
+                payload.ssh_login_credentials,
+                None,
+                None,
+            )
+            .unwrap();
+            let login = &decoded.snapshot.ssh_login_credentials[0];
+            assert_eq!(login.id, credential.id);
+            assert!(
+                login.expects_secret,
+                "metadata-only archives must protect the receiving device's older password"
+            );
+            let target = serde_json::to_string(&crate::CredentialTarget {
+                owner: crate::CredentialOwner::SshLogin(credential.id.clone()),
+                slot: crate::CredentialSlot::Primary,
+                identity: credential.revision.clone(),
+            })
+            .unwrap();
+            assert_eq!(
+                decoded
+                    .credentials
+                    .iter()
+                    .find(|s| s.id == target)
+                    .map(|s| s.secret.as_str()),
+                include_passwords.then_some("fixture-login")
+            );
             // Reimport into the source so an incorrect id match would reuse its protected password.
             let imported_result = apply_oxide_import(
                 &mut source,
@@ -672,15 +768,43 @@ mod tests {
             );
         }
         assert_eq!(source.ssh_login_credentials().len(), 4);
-        let imported = apply_oxide_import(
+        let path = source.path().to_path_buf();
+        let mut checked_before_commit = false;
+        let imported = apply_oxide_import_with_options_with_progress(
             &mut source,
             &archive,
             "archive-pass",
-            ImportConflictStrategy::Merge,
+            OxideImportOptions {
+                conflict_strategy: ImportConflictStrategy::Merge,
+                ..Default::default()
+            },
+            |stage, _, _| {
+                if stage == "applying_connections" {
+                    let durable = ConnectionStore::load_read_only(&path).unwrap();
+                    let mosh = &durable.mosh_profiles()[0];
+                    let sftp = &durable.standalone_sftp_profiles()[0];
+                    let secondary = sftp.secondary_endpoint.as_ref().unwrap();
+                    for (auth, expected) in [
+                        (&mosh.auth, &bindings[0]),
+                        (&mosh.proxy_chain[0].auth, &bindings[1]),
+                        (&sftp.auth, &bindings[0]),
+                        (&sftp.proxy_chain[0].auth, &bindings[1]),
+                        (&secondary.auth, &bindings[2]),
+                        (&secondary.proxy_chain[0].auth, &bindings[3]),
+                    ] {
+                        assert_eq!(auth.shared_credential_id(), expected.shared_credential_id());
+                        let id = auth.shared_credential_id().unwrap();
+                        assert!(durable.ssh_login_credential(id).is_some());
+                    }
+                    checked_before_commit = true;
+                }
+            },
         )
         .unwrap();
+        assert!(checked_before_commit);
         assert_eq!(imported.restored_connection_passwords, 4);
-        let profile = &source.standalone_sftp_profiles()[0];
+        let durable = ConnectionStore::load_read_only(path).unwrap();
+        let profile = &durable.standalone_sftp_profiles()[0];
         let destination = profile.secondary_endpoint.as_ref().unwrap();
         for ((auth, original), name) in [
             &profile.auth,
@@ -693,10 +817,12 @@ mod tests {
         .zip(["primary", "gateway", "secondary", "secondary-gateway"])
         {
             assert_ne!(auth.shared_credential_id(), original.shared_credential_id());
-            let item = source
+            let item = durable
                 .ssh_login_credential(auth.shared_credential_id().unwrap())
                 .unwrap();
             assert_eq!(item.name, name);
+            // Each test store owns its in-memory keychain. Resolve the persisted
+            // reference against the backend that received the import.
             assert_eq!(
                 source
                     .get_saved_auth_password(&item.auth)
@@ -706,15 +832,140 @@ mod tests {
             );
         }
         assert_eq!(
-            source.mosh_profiles()[0].auth.shared_credential_id(),
+            durable.mosh_profiles()[0].auth.shared_credential_id(),
             profile.auth.shared_credential_id()
         );
         assert_eq!(
-            source.mosh_profiles()[0].proxy_chain[0]
+            durable.mosh_profiles()[0].proxy_chain[0]
                 .auth
                 .shared_credential_id(),
             profile.proxy_chain[0].auth.shared_credential_id()
         );
+    }
+
+    #[test]
+    fn shared_login_embedded_private_key_uses_protected_storage_and_rolls_back_extracted_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let basename = format!("shared-{}", Uuid::new_v4());
+        let key_path = dir.path().join(&basename);
+        let mut rng = UnwrapErr(SysRng);
+        let private = PrivateKey::random(&mut rng, Algorithm::Ed25519)
+            .unwrap()
+            .encrypt(&mut rng, "key-passphrase")
+            .unwrap();
+        private
+            .write_openssh_file(&key_path, LineEnding::LF)
+            .unwrap();
+        let private = private.to_openssh(LineEnding::LF).unwrap();
+        let mut source = temp_store("shared-file-source");
+        let credential = source
+            .save_ssh_login_credential(
+                None,
+                "Deploy",
+                SavedAuth::Key {
+                    key_path: key_path.to_string_lossy().into_owned(),
+                    has_passphrase: true,
+                    passphrase_keychain_id: None,
+                    plaintext_passphrase: Some(SecretString::from("key-passphrase")),
+                },
+                None,
+            )
+            .unwrap();
+        let mut connection = saved_connection("shared-owner", "Host");
+        connection.auth = SavedAuth::Shared {
+            credential_id: credential.id.clone(),
+        };
+        connection.proxy_chain.clear();
+        source.upsert_imported_connection(connection).unwrap();
+        let bytes = export_connections_to_oxide(
+            &source,
+            &["shared-owner".into()],
+            "secret!",
+            OxideExportOptions {
+                embed_keys: true,
+                include_key_passphrases: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut target = temp_store("shared-file-target");
+        apply_oxide_import_with_options(&mut target, &bytes, "secret!", Default::default())
+            .unwrap();
+        let restored = &target.ssh_login_credential(&credential.id).unwrap().auth;
+        let key_id = restored
+            .managed_key_id()
+            .expect("default import protects the embedded key");
+        assert_eq!(
+            target
+                .resolve_managed_ssh_key_private_key(key_id)
+                .unwrap()
+                .expose_secret(),
+            private.as_str()
+        );
+        assert_eq!(
+            target
+                .get_saved_auth_passphrase(restored)
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "key-passphrase"
+        );
+
+        let file_options = OxideImportOptions {
+            restore_managed_keys: false,
+            ..Default::default()
+        };
+        let mut target = temp_store("shared-file-extraction");
+        apply_oxide_import_with_options(&mut target, &bytes, "secret!", file_options.clone())
+            .unwrap();
+        let SavedAuth::Key { key_path, .. } =
+            &target.ssh_login_credential(&credential.id).unwrap().auth
+        else {
+            panic!("explicit file import must retain file authentication");
+        };
+        let committed_path = Path::new(key_path);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(committed_path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let file = OxideFile::from_bytes(&bytes).unwrap();
+        let (metadata, mut payload) =
+            super::super::crypto::decrypt_oxide_archive_with_context_and_progress(
+                &file,
+                &mut OxideBatchDecryptionContext::new("secret!").unwrap(),
+                |_| {},
+            )
+            .unwrap();
+        // Force a connection-store failure after extraction and protected-slot preparation.
+        payload.connections[0].group = Some("invalid//group".into());
+        payload.checksum = compute_checksum(&payload).unwrap();
+        let invalid = encrypt_oxide_file(&payload, "secret!", metadata)
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let mut failed = temp_store("shared-file-failed");
+        let error = apply_oxide_import_with_options(&mut failed, &invalid, "secret!", file_options)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("group path cannot contain empty segments")
+        );
+        let remaining: Vec<_> = fs::read_dir(committed_path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().contains(&basename))
+            .collect();
+        assert_eq!(remaining, [committed_path.to_path_buf()]);
+        assert_eq!(
+            fs::read_to_string(committed_path).unwrap(),
+            private.as_str()
+        );
+        fs::remove_file(committed_path).unwrap();
     }
 
     #[test]
@@ -734,6 +985,7 @@ mod tests {
                 decoded,
                 &mut HashMap::new(),
                 &mut Vec::new(),
+                &mut ExtractedKeyFiles::default(),
                 &OxideImportOptions::default(),
             )
             .unwrap();
@@ -1899,7 +2151,10 @@ mod tests {
         let SavedAuth::Key { key_path, .. } = &imported.auth else {
             panic!("disabled managed key restore should extract a key file");
         };
-        assert!(key_path.contains(".ssh/imported"));
+        assert_eq!(
+            Path::new(key_path).parent().unwrap(),
+            crate::ssh_paths::default_ssh_dir().join("imported")
+        );
         assert_eq!(fs::read_to_string(key_path).unwrap(), private_key);
         fs::remove_file(key_path).unwrap();
     }
@@ -2418,6 +2673,25 @@ mod tests {
             .unwrap();
         let ids = ["conn-1".to_string()];
         assert!(preflight_export(&source, &ids, false, false, 0).can_export);
+        let plugin_archive = export_connections_to_oxide_for_plugin(
+            &source,
+            &ids,
+            "archive-pass",
+            OxideExportOptions {
+                embed_keys: true,
+                include_managed_keys: true,
+                include_managed_key_passphrases: true,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        let payload = decrypt_payload(&plugin_archive, "archive-pass").unwrap();
+        assert!(
+            matches!(&payload.ssh_login_credentials[..], [item] if item.id == login.id &&
+            matches!(&item.auth, EncryptedAuth::ManagedKeyReference { fingerprint: Some(fingerprint), .. }
+                if fingerprint == &managed_key.fingerprint))
+        );
         let mut via_jump = saved_connection("via-jump", "Via jump");
         via_jump.auth = SavedAuth::Agent;
         via_jump.options.jump_host = Some(ids[0].clone());

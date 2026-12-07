@@ -313,6 +313,7 @@
     "cloud_sync": {
       "causal": {
         "password_mismatch": "The current password does not match the one used for this sync space. Enter and save the original password before changing it. If you have forgotten it, use a new namespace and upload this device's configuration.",
+        "ssh_login_material_pending": "The updated SSH login secret is missing. Your saved credential was kept. Enable sensitive credential sync on both devices, sync the source device, then retry here.",
         "protocol_upgrade_required": "Update your sync server to a version that supports the new cloud sync protocol, then synchronize again.",
         "password_change_pending": "A password change is pending. Retry with the same new password.",
         "change_password": "Change sync password",

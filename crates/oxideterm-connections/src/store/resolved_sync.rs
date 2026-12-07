@@ -19,10 +19,29 @@ impl ConnectionStore {
     pub fn prepare_resolved_configuration(
         &mut self,
         mut incoming: ResolvedConnectionConfiguration,
+        credentials: &[crate::oxide_file::EncryptedPortableSecret],
+        discovery_uses_login: impl Fn(&str) -> Result<bool>,
     ) -> Result<PreparedSavedConnectionsSync> {
         let gate = self.revision.gate.clone();
         let generation = gate.lock();
         self.refresh_for_write(generation.get())?;
+        self.validate_ssh_login_replacements(
+            &incoming.connections.ssh_login_credentials,
+            credentials,
+        )?;
+        let retained_logins: HashSet<_> = incoming
+            .connections
+            .ssh_login_credentials
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect();
+        for removed in self
+            .ssh_login_credentials()
+            .iter()
+            .filter(|item| !retained_logins.contains(item.id.as_str()))
+        {
+            anyhow::ensure!(!discovery_uses_login(&removed.id)?, "sync_ssh_login_in_use");
+        }
         let checkpoint = self.create_checkpoint()?;
         let old_references = self.credential_reference_ids();
         let mut next = self.data.clone();
@@ -155,7 +174,6 @@ impl ConnectionStore {
                 .flat_map(|p| p.ssh_auths())
                 .chain(incoming.sftp.iter().flat_map(|p| p.ssh_auths())),
             &next.ssh_login_credentials,
-            &[],
         )?;
         for connection in &next.connections {
             for auth in std::iter::once(&connection.auth)

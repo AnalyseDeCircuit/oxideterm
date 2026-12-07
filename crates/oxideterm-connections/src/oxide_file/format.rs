@@ -586,6 +586,8 @@ pub struct EncryptedSshLoginCredential {
     pub id: String,
     pub name: String,
     pub revision: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expects_secret: bool,
     pub auth: EncryptedAuth,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_agent: Option<String>,

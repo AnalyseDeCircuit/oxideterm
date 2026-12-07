@@ -93,7 +93,15 @@ pub fn export_connections_to_oxide(
     password: &str,
     options: OxideExportOptions,
 ) -> Result<Vec<u8>, OxideFileError> {
-    export_connections_to_oxide_inner(store, connection_ids, Some(password), options, None, None)
+    export_connections_to_oxide_inner(
+        store,
+        connection_ids,
+        Some(password),
+        options,
+        None,
+        None,
+        None,
+    )
 }
 
 pub fn export_connections_to_oxide_with_progress<F>(
@@ -111,6 +119,7 @@ where
         connection_ids,
         Some(password),
         options,
+        None,
         None,
         Some(&mut on_progress),
     )
@@ -131,8 +140,37 @@ where
         connection_ids,
         None,
         options,
+        None,
         Some(encryption_context),
         Some(&mut on_progress),
+    )
+}
+
+/// Plugin export options apply to independently configured connections. Following a
+/// shared login reference grants access only to its portable authentication metadata.
+pub fn export_connections_to_oxide_for_plugin(
+    store: &ConnectionStore,
+    connection_ids: &[String],
+    password: &str,
+    options: OxideExportOptions,
+    on_progress: Option<&mut dyn FnMut(&str, usize, usize)>,
+) -> Result<Vec<u8>, OxideFileError> {
+    let metadata_only = OxideExportOptions {
+        embed_keys: false,
+        include_passwords: false,
+        include_key_passphrases: false,
+        include_managed_keys: false,
+        include_managed_key_passphrases: false,
+        ..Default::default()
+    };
+    export_connections_to_oxide_inner(
+        store,
+        connection_ids,
+        Some(password),
+        options,
+        Some(&metadata_only),
+        None,
+        on_progress,
     )
 }
 
@@ -141,6 +179,7 @@ fn export_connections_to_oxide_inner(
     connection_ids: &[String],
     password: Option<&str>,
     mut options: OxideExportOptions,
+    shared_login_options: Option<&OxideExportOptions>,
     encryption_context: Option<&OxideBatchEncryptionContext>,
     mut on_progress: Option<&mut dyn FnMut(&str, usize, usize)>,
 ) -> Result<Vec<u8>, OxideFileError> {
@@ -273,11 +312,12 @@ fn export_connections_to_oxide_inner(
         )?);
         report_progress("collecting_connections");
     }
+    let login_options = shared_login_options.unwrap_or(&options);
     for id in &referenced_login_ids {
         let item = store.ssh_login_credential(id).ok_or_else(|| {
             OxideFileError::InvalidFormat("Referenced SSH login credential is missing".into())
         })?;
-        let archive_auth = if !options.include_managed_keys
+        let archive_auth = if !login_options.include_managed_keys
             && let Some(key_id) = item.auth.managed_key_id()
         {
             let metadata = store
@@ -292,7 +332,7 @@ fn export_connections_to_oxide_inner(
             }
         } else {
             collect_managed_key_id(&item.auth, &mut managed_key_ids);
-            export_auth(store, &item.auth, &options)?
+            export_auth(store, &item.auth, login_options)?
         };
         ssh_login_credentials.insert(
             id.clone(),
@@ -300,6 +340,7 @@ fn export_connections_to_oxide_inner(
                 id: item.id.clone(),
                 name: item.name.clone(),
                 revision: item.revision.clone(),
+                expects_secret: item.expects_protected_material(),
                 identity_agent: item.identity_agent.clone(),
                 auth: archive_auth,
             },

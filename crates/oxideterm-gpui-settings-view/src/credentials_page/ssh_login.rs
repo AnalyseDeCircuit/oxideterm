@@ -12,7 +12,6 @@ use oxideterm_gpui_ui::{
 #[derive(Clone)]
 pub enum SshLoginAction {
     Edit(Option<String>),
-    ToggleSecretVisibility,
     PickSource,
     Promote(
         LoginProfileKind,
@@ -105,9 +104,6 @@ impl CredentialPage<'_> {
         };
         let placeholder = if draft.empty_password {
             String::new()
-        } else if password && retained {
-            self.i18n
-                .t("sessionManager.edit_properties.password_placeholder")
         } else if retained {
             self.i18n.t("plugin.connections.password_unchanged")
         } else if password {
@@ -130,56 +126,17 @@ impl CredentialPage<'_> {
                 },
             ))
         } else {
-            let input = self.field(
+            div().child(self.field(
                 SettingsInput::LoginSecret,
                 "",
                 placeholder,
                 None,
                 TextInputContentAlign::Start,
-                !draft.secret_visible,
+                true,
                 cx,
-            );
-            let show_toggle = password || !retained || !draft.secret.is_empty();
-            div().relative().child(input).when(show_toggle, |row| {
-                row.child(
-                    self.workspace_icon_action_button(
-                        if draft.secret_visible {
-                            "lucide/eye-off.svg"
-                        } else {
-                            "lucide/eye.svg"
-                        },
-                        16.0,
-                        rgb(self.tokens.ui.text_muted),
-                        IconButtonOptions {
-                            loading: draft.password_loading(),
-                            hover_background: Some(rgba((self.tokens.ui.bg_hover << 8) | 0x99)),
-                            ..IconButtonOptions::opaque_toolbar(28.0, ButtonRadius::Sm)
-                        },
-                        self.press(CredentialRequest::Login(
-                            SshLoginAction::ToggleSecretVisibility,
-                        )),
-                        cx,
-                    )
-                    .absolute()
-                    .right(px(4.0))
-                    .top(px(4.0)),
-                )
-            })
+            ))
         };
-        let field = form_field(self.tokens, self.i18n.t(label), input);
-        if password && retained {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(field)
-                .child(self.settings_privilege_hint(
-                    self.i18n.t("sessionManager.edit_properties.password_hint"),
-                ))
-                .into_any_element()
-        } else {
-            field
-        }
+        form_field(self.tokens, self.i18n.t(label), input)
     }
 
     fn auth_tabs(&self, selected: AuthType, choices: &[(AuthType, &str)]) -> Div {
@@ -372,7 +329,6 @@ impl CredentialPage<'_> {
                                 |draft| {
                                     draft.empty_password = !draft.empty_password;
                                     draft.secret = Default::default();
-                                    draft.hide_password_preview();
                                 },
                             ));
                         }
@@ -385,7 +341,6 @@ impl CredentialPage<'_> {
                                 d.forget,
                                 |draft| {
                                     draft.forget = !draft.forget;
-                                    draft.hide_password_preview();
                                 },
                             ));
                         }

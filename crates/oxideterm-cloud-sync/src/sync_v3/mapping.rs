@@ -830,6 +830,31 @@ fn credential_selected(id: &str, scope: &SyncScope, filter: &StructuredUploadIte
     }
 }
 
+pub(super) fn requires_v4(field: &SyncField, value: Option<&FieldValue>) -> Result<bool> {
+    use oxideterm_connections::{CredentialOwner, CredentialTarget};
+
+    match field.resource.kind {
+        ResourceKind::SshLoginCredential => return Ok(true),
+        ResourceKind::Credential => {
+            return Ok(serde_json::from_str::<CredentialTarget>(&field.resource.id)
+                .is_ok_and(|target| matches!(target.owner, CredentialOwner::SshLogin(_))));
+        }
+        ResourceKind::Connection
+        | ResourceKind::Mosh
+        | ResourceKind::Et
+        | ResourceKind::StandaloneSftp
+            if field.group == "configuration" => {}
+        _ => return Ok(false),
+    }
+    let Some(value) = value else { return Ok(false) };
+    let value = PrivateJson(value.decode()?);
+    let mut dependencies = BTreeSet::new();
+    collect_auth_references(&value.0, &mut dependencies);
+    Ok(dependencies
+        .iter()
+        .any(|r| r.kind == ResourceKind::SshLoginCredential))
+}
+
 fn collect_auth_references(value: &Value, resources: &mut BTreeSet<SyncResource>) {
     match value {
         Value::Object(fields) => {
@@ -1101,6 +1126,7 @@ mod tests {
                     id: login.into(),
                     name: login.into(),
                     revision: "current".into(),
+                    expects_secret: true,
                     identity_agent: None,
                     auth,
                 };
@@ -1191,6 +1217,7 @@ mod tests {
                     id: name.into(),
                     name: name.into(),
                     revision: "active".into(),
+                    expects_secret: false,
                     identity_agent: None,
                     auth: SavedAuth::Agent,
                 },

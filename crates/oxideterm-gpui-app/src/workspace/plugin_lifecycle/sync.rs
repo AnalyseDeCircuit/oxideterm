@@ -6,8 +6,8 @@ use std::sync::mpsc;
 use oxideterm_connections::{
     LocalSyncMetadata as SavedConnectionsLocalSyncMetadata, SavedConnectionsSyncSnapshot,
     oxide_file::{
-        ImportConflictStrategy, OxideExportOptions, OxideFile, export_connections_to_oxide,
-        export_connections_to_oxide_with_progress, preflight_export, preview_oxide_import,
+        ImportConflictStrategy, OxideExportOptions, OxideFile,
+        export_connections_to_oxide_for_plugin, preflight_export, preview_oxide_import,
         preview_oxide_import_with_progress,
     },
 };
@@ -243,17 +243,15 @@ pub(super) fn native_plugin_sync_export_oxide_response(
             );
         }
     };
-    let result = if progress_registration_id.is_some() {
-        export_connections_to_oxide_with_progress(
-            connection_store,
-            &connection_ids,
-            &password,
-            options,
-            &mut report_progress,
-        )
-    } else {
-        export_connections_to_oxide(connection_store, &connection_ids, &password, options)
-    };
+    let result = export_connections_to_oxide_for_plugin(
+        connection_store,
+        &connection_ids,
+        &password,
+        options,
+        progress_registration_id
+            .as_ref()
+            .map(|_| &mut report_progress as &mut dyn FnMut(&str, usize, usize)),
+    );
     match result {
         Ok(bytes) => plugin_runtime::PluginResponse::ok(request_id, json!(bytes)),
         Err(error) => native_plugin_sync_oxide_error(request_id, error),

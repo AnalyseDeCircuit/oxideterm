@@ -417,8 +417,24 @@ fn sync_oxide_host_calls_export_validate_and_preview_without_workspace_mutation(
 }
 
 #[test]
-fn sync_plugin_settings_export_filters_selected_plugins_and_revisions() {
-    let connection_store = test_connection_store("sync-plugin-settings");
+fn sync_plugin_export_projects_shared_logins_and_filters_selected_settings() {
+    use oxideterm_connections::oxide_file::EncryptedAuth;
+    let dir = tempfile::tempdir().unwrap();
+    let key_path = dir.path().join("test-key");
+    std::fs::write(&key_path, "synthetic key fixture").unwrap();
+    let catalog = dir.path().join("connections.json");
+    let fixture = serde_json::json!({
+        "connections": [{
+            "id": "conn-1", "name": "Test", "host": "test.invalid", "username": "test",
+            "created_at": "2026-01-01T00:00:00Z", "auth": {"type": "shared", "credential_id": "team"}
+        }],
+        "ssh_login_credentials": [{
+            "id": "team", "name": "Team", "revision": "rev1",
+            "auth": { "type": "key", "key_path": key_path, "has_passphrase": true, "passphrase": "synthetic passphrase" }
+        }]
+    });
+    std::fs::write(&catalog, serde_json::to_vec(&fixture).unwrap()).unwrap();
+    let connection_store = oxideterm_connections::ConnectionStore::load_read_only(catalog).unwrap();
     let plugin_settings = vec![
         oxideterm_connections::oxide_file::EncryptedPluginSetting {
             storage_key: "oxide-plugin-com.example.demo-setting-mode".to_string(),
@@ -431,7 +447,10 @@ fn sync_plugin_settings_export_filters_selected_plugins_and_revisions() {
     ];
 
     let mut export_args = serde_json::json!({
-        "connectionIds": [],
+        "connectionIds": ["conn-1"],
+        "embedKeys": true,
+        "includeManagedKeys": true,
+        "includeManagedKeyPassphrases": true,
         "password": "StrongPass!123",
         "includePluginSettings": true,
         "selectedPluginIds": ["com.example.demo"]
@@ -461,6 +480,13 @@ fn sync_plugin_settings_export_filters_selected_plugins_and_revisions() {
         )
         .unwrap();
     assert_eq!(metadata.plugin_settings_count, Some(1));
+    assert!(matches!(&payload.connections[..], [item]
+        if matches!(&item.auth, EncryptedAuth::Shared { credential_id } if credential_id == "team")));
+    assert!(
+        matches!(&payload.ssh_login_credentials[..], [login] if login.id == "team" &&
+        matches!(&login.auth, EncryptedAuth::Key { key_path: path, passphrase: None, embedded_key: None, .. }
+            if std::path::Path::new(path) == key_path))
+    );
     assert_eq!(
         payload
             .plugin_settings

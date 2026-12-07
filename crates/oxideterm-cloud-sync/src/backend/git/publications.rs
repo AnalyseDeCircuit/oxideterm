@@ -100,7 +100,7 @@ impl CloudSyncBackend {
                         .get("path")
                         .and_then(Value::as_str)
                         .context("Git omitted sync filename")?;
-                    if name.ends_with(".oxide") {
+                    if PublicationId::has_known_suffix(name) {
                         files.push(format!("sync-v3/{writer}/{name}"));
                     }
                 }

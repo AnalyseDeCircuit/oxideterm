@@ -8,8 +8,8 @@ use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+mod extracted_files;
+use extracted_files::ExtractedKeyFiles;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 

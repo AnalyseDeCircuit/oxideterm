@@ -1,10 +1,8 @@
 use super::*;
-mod password_preview;
 use oxideterm_connections::{
     AuthType, ConnectionCredentialSlot, ConnectionStore, LoginProfileKind, SavedAuth,
     SavedSshIdentity, SecretString, SshLoginCredential,
 };
-use password_preview::PasswordPreview;
 
 pub(crate) struct SshLoginDraft {
     pub original: Option<SshLoginCredential>,
@@ -24,8 +22,6 @@ pub(crate) struct SshLoginDraft {
     pub managed: String,
     pub identity_agent: String,
     pub agent_available: Option<bool>,
-    pub secret_visible: bool,
-    password_preview: PasswordPreview,
     pub secret: Zeroizing<String>,
     pub empty_password: bool,
     pub forget: bool,
@@ -40,8 +36,6 @@ impl SshLoginDraft {
             kind,
             identity_agent: endpoint.unwrap_or_default().into(),
             agent_available: None,
-            secret_visible: false,
-            password_preview: PasswordPreview::Hidden,
             default_key: false,
             key_picker: None,
             name: original.map(|entry| entry.name.clone()).unwrap_or_default(),
@@ -72,7 +66,6 @@ impl SshLoginDraft {
         if self.kind != kind {
             self.kind = kind;
             self.refresh_agent_status();
-            self.hide_password_preview();
             self.default_key = false;
             self.key_picker = None;
             self.secret = Zeroizing::new(String::new());
@@ -83,7 +76,6 @@ impl SshLoginDraft {
 
     pub(crate) fn clear_key_secret(&mut self) {
         self.secret = Default::default();
-        self.secret_visible = false;
     }
 
     fn agent_endpoint(&self) -> Option<&str> {
@@ -218,16 +210,9 @@ impl SettingsWorkspaceEntity {
     ) -> bool {
         use crate::credentials_page::SshLoginAction::*;
         self.ssh_login_error = None;
-        if !matches!(action, ToggleSecretVisibility) {
-            self.settings_focused_input = None;
-        }
+        self.settings_focused_input = None;
         let mut changed = false;
         match action {
-            ToggleSecretVisibility => {
-                if let Some(draft) = &mut self.ssh_login_draft {
-                    draft.toggle_secret_visibility(store, cx);
-                }
-            }
             Edit(id) => {
                 let entry = id.as_deref().and_then(|id| store.ssh_login_credential(id));
                 if id.is_none() || entry.is_some() {
@@ -293,6 +278,24 @@ impl SettingsWorkspaceEntity {
 mod tests {
     use super::*;
     use crate::credentials_page::SshLoginAction;
+
+    #[test]
+    fn ssh_login_form_rename_preserves_the_protected_reference_without_loading_the_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        std::fs::write(&path, r#"{"ssh_login_credentials":[{"id":"fleet","name":"Team","revision":"v1","auth":{"type":"password","keychain_id":"existing-item"}}]}"#).unwrap();
+        let mut store = ConnectionStore::load(&path).unwrap();
+        let mut draft = SshLoginDraft::new(store.ssh_login_credential("fleet"));
+        assert!(draft.secret.is_empty());
+        draft.name = "Renamed".into();
+        assert!(draft.save(&mut store));
+        let reloaded = ConnectionStore::load_read_only(&path).unwrap();
+        let saved = reloaded.ssh_login_credential("fleet").unwrap();
+        assert_eq!((&*saved.name, &*saved.revision), ("Renamed", "v1"));
+        assert!(
+            matches!(&saved.auth, SavedAuth::Password { keychain_id: Some(id), .. } if id == "existing-item")
+        );
+    }
 
     #[gpui::test]
     fn ssh_login_form_failed_save_preserves_the_entered_password(cx: &mut gpui::TestAppContext) {

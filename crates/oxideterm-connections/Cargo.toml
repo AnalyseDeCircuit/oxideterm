@@ -40,6 +40,9 @@ totp-rs = { version = "6.0", default-features = false, features = ["std", "otpau
 regex.workspace = true
 zip.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 tempfile = "3"
 rand10.workspace = true

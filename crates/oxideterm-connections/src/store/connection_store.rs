@@ -270,27 +270,30 @@ impl ConnectionStore {
     }
 
     fn retry_persisted_keychain_cleanup(&mut self) -> Result<()> {
-        let original_connection_ids = self.data.pending_keychain_cleanup.clone();
-        let original_privilege_ids = self.data.pending_privilege_keychain_cleanup.clone();
-        if original_connection_ids.is_empty() && original_privilege_ids.is_empty() {
-            return Ok(());
+        if self.cleanup_queued_keychain_entries() {
+            self.save()?;
         }
+        Ok(())
+    }
 
+    fn cleanup_queued_keychain_entries(&mut self) -> bool {
+        let connection_count = self.data.pending_keychain_cleanup.len();
+        let privilege_count = self.data.pending_privilege_keychain_cleanup.len();
+        if connection_count == 0 && privilege_count == 0 {
+            return false;
+        }
         // Imports can reuse a slot whose earlier deletion was deferred. A live
         // reference retires that cleanup request rather than its current secret.
         let active_ids = self.credential_reference_ids();
         let active_privilege_ids = collect_active_privilege_keychain_ids(&self.data);
-        self.data.pending_keychain_cleanup = original_connection_ids
-            .into_iter()
-            .filter(|id| !active_ids.contains(id))
-            .filter(|id| self.keychain.delete(id).is_err())
-            .collect();
-        self.data.pending_privilege_keychain_cleanup = original_privilege_ids
-            .into_iter()
-            .filter(|id| !active_privilege_ids.contains(id))
-            .filter(|id| self.privilege_keychain.delete(id).is_err())
-            .collect();
-        self.save()
+        self.data
+            .pending_keychain_cleanup
+            .retain(|id| !active_ids.contains(id) && self.keychain.delete(id).is_err());
+        self.data.pending_privilege_keychain_cleanup.retain(|id| {
+            !active_privilege_ids.contains(id) && self.privilege_keychain.delete(id).is_err()
+        });
+        connection_count != self.data.pending_keychain_cleanup.len()
+            || privilege_count != self.data.pending_privilege_keychain_cleanup.len()
     }
 
     pub fn upsert(&mut self, request: SaveConnectionRequest) -> Result<ConnectionInfo> {
@@ -3524,6 +3527,7 @@ impl ConnectionStore {
             connections,
             Vec::new(),
             Vec::new(),
+            |_| Ok(()),
         )
     }
 
@@ -3532,6 +3536,7 @@ impl ConnectionStore {
         connections: Vec<SavedConnection>,
         managed_keys: Vec<ImportedManagedSshKey>,
         login_credentials: Vec<SshLoginCredential>,
+        stage_profiles: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<Vec<ConnectionInfo>> {
         let audit = oxideterm_audit::AuditOperation::begin(
             oxideterm_audit::AuditCategory::Configuration,
@@ -3593,6 +3598,7 @@ impl ConnectionStore {
                     touched_keychain_ids.extend(collect_keychain_ids_for_auth(&item.auth));
                     self.data.ssh_login_credentials.push(item);
                 }
+                stage_profiles(self)?;
                 for connection in connections {
                     let staged = self.stage_imported_connection(connection)?;
                     touched_keychain_ids.extend(staged.touched_keychain_ids);

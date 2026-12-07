@@ -44,6 +44,7 @@ pub fn decode_archive_sync_connections(
             Some(id.clone()),
             &mut ids,
             &mut Vec::new(),
+            &mut ExtractedKeyFiles::default(),
             &OxideImportOptions {
                 restore_managed_key_passphrases: true,
                 ..Default::default()
@@ -67,12 +68,14 @@ pub fn decode_archive_sync_connections(
             login.auth,
             &mut ids,
             &mut Vec::new(),
+            &mut ExtractedKeyFiles::default(),
             &OxideImportOptions {
                 restore_managed_key_passphrases: true,
                 ..Default::default()
             },
         )?;
         let item = crate::SshLoginCredential {
+            expects_secret: login.expects_secret,
             id: login.id,
             revision: login.revision,
             identity_agent: login.identity_agent,
