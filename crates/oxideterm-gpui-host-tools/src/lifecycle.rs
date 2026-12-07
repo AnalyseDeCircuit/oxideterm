@@ -9,6 +9,45 @@ impl Drop for HostToolsEntity {
 }
 
 impl HostToolsEntity {
+    /// Applies the tool-specific effects after the window persists its monitoring preference.
+    pub fn monitoring_toggled(
+        &mut self,
+        tool: ContextSidebarTool,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use ContextSidebarTool::*;
+        if !enabled {
+            match tool {
+                Services => self.pause_service_refreshes(),
+                Redis => {
+                    // Dropping queued and running reads makes their deliveries stale.
+                    self.ui.clear_input_focus();
+                    self.host_redis.snapshot_pending = None;
+                    self.host_redis.keys_pending = None;
+                    self.host_redis.snapshot_running = None;
+                    self.host_redis.snapshot_in_flight = false;
+                    self.host_redis.keys_running = None;
+                    self.host_redis.keys_in_flight = false;
+                }
+                _ => {}
+            }
+        } else if self.active_tool() == tool {
+            match tool {
+                Monitor => {
+                    if let Some(id) = self.selected_connection_id_owned() {
+                        self.request_profiler_refresh(id, cx);
+                    }
+                }
+                Container => self.request_container_discovery_if_needed(cx),
+                Gpu | Processes | Docker => {}
+                _ => self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx),
+            }
+        }
+        cx.notify();
+        !enabled && tool == Redis
+    }
+
     /// Container discovery is host-scoped state. Retire the previous host's
     /// engines as soon as the selection moves, so neither a panel render nor a
     /// command builder can resolve an instance that belongs to another host,

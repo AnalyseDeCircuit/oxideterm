@@ -1826,68 +1826,16 @@ impl WorkspaceApp {
             return;
         }
 
-        let connection_monitor_keys_visible = self.context_sidebar_visible()
-            && self.rails.context_panel == ContextSidebarPanel::HostTools
-            && matches!(
-                self.host_tools.read(cx).active_tool(),
-                ContextSidebarTool::Monitor
-                    | ContextSidebarTool::Gpu
-                    | ContextSidebarTool::Processes
-                    | ContextSidebarTool::Services
-                    | ContextSidebarTool::Logs
-                    | ContextSidebarTool::Tmux
-                    | ContextSidebarTool::Docker
-                    | ContextSidebarTool::Container
-                    | ContextSidebarTool::Ports
-                    | ContextSidebarTool::Schedules
-                    | ContextSidebarTool::Filesystems
-                    | ContextSidebarTool::Packages
-                    | ContextSidebarTool::Redis
-            );
-        if connection_monitor_keys_visible && self.handle_connection_monitor_select_key(event, cx) {
+        let selector_visible = self.context_sidebar_visible()
+            && self.rails.context_panel == ContextSidebarPanel::HostTools;
+        if self.handle_host_tools_key(
+            HostToolsKeyRoute::Sidebar { selector_visible },
+            event,
+            window,
+            cx,
+        ) {
             return;
         }
-
-        if self.handle_host_process_search_key(event, cx) {
-            return;
-        }
-        if self.handle_host_docker_search_key(event, cx) {
-            return;
-        }
-        if self.handle_host_container_search_key(event, cx) {
-            return;
-        }
-        if self.handle_host_redis_key(event, cx) {
-            return;
-        }
-        if self.handle_host_service_search_key(event, cx) {
-            return;
-        }
-        if self.handle_host_log_search_key(event, cx) {
-            return;
-        }
-        if self.handle_host_tmux_search_key(event, cx) {
-            return;
-        }
-        if self.handle_host_port_search_key(event, cx) {
-            return;
-        }
-        if self.handle_host_schedule_search_key(event, cx) {
-            return;
-        }
-        if self.handle_host_filesystem_search_key(event, cx) {
-            return;
-        }
-        if self.handle_host_package_search_key(event, cx) {
-            return;
-        }
-        if self.handle_host_tmux_input_dialog_key(event, cx) {
-            return;
-        }
-        if self.handle_host_mux_input_dialog_key(event, window, cx) {
-            return;
-        }
-
         if self.active_surface == ActiveSurface::Settings && self.open_settings_select.is_some() {
             if self
                 .open_settings_select

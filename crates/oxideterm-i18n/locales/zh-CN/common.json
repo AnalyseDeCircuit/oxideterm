@@ -258,10 +258,28 @@
       "navigate_session": "跳转到活动会话",
       "new_terminal": "新建终端",
       "open_sftp": "打开 SFTP",
-      "close_hint": "点击外部关闭"
+      "close_hint": "点击外部关闭",
+      "open_forwards": "打开端口转发",
+      "open_ide": "打开远程 IDE",
+      "disconnect": "断开连接"
     },
     "controls": {
       "instructions": "滚轮缩放 · 拖拽平移 · 双击节点打开菜单"
+    },
+    "canvas": {
+      "local_machine": "此电脑",
+      "no_forwards_session": "活跃会话 · 无端口转发",
+      "jump_hop_prefix": "跳板 #",
+      "forwards_running": "{{active}} 条转发运行中 · {{nodes}} 个活跃节点",
+      "filter_all": "全部",
+      "filter_forwards": "转发",
+      "filter_attention": "异常",
+      "fit_view": "适应视图",
+      "reset_layout": "重置布局",
+      "zoom_in": "放大",
+      "zoom_out": "缩小",
+      "new_connection": "新建连接",
+      "attention_title": "需要关注的连接"
     }
   },
   "plugin": {

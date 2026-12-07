@@ -182,11 +182,4 @@ impl WorkspaceApp {
             docker: host_tools.docker_enabled,
         }
     }
-
-    pub(super) fn monitor_connections(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Vec<MonitorConnectionOption> {
-        self.host_tools.read(cx).monitor_connections()
-    }
 }

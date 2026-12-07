@@ -251,10 +251,28 @@
       "navigate_session": "導覽至使用中的工作階段",
       "new_terminal": "新增終端機",
       "open_sftp": "開啟 SFTP",
-      "close_hint": "點擊外部以關閉"
+      "close_hint": "點擊外部以關閉",
+      "open_forwards": "開啟連接埠轉發",
+      "open_ide": "開啟遠端 IDE",
+      "disconnect": "中斷連線"
     },
     "controls": {
       "instructions": "捲動縮放 · 拖曳平移 · 雙擊節點開啟選單"
+    },
+    "canvas": {
+      "local_machine": "此電腦",
+      "no_forwards_session": "活躍工作階段 · 無連接埠轉發",
+      "jump_hop_prefix": "跳板 #",
+      "forwards_running": "{{active}} 條轉發執行中 · {{nodes}} 個活躍節點",
+      "filter_all": "全部",
+      "filter_forwards": "轉發",
+      "filter_attention": "異常",
+      "fit_view": "符合檢視",
+      "reset_layout": "重設版面",
+      "zoom_in": "放大",
+      "zoom_out": "縮小",
+      "new_connection": "新增連線",
+      "attention_title": "需要注意的連線"
     }
   },
   "shortcuts_modal": {

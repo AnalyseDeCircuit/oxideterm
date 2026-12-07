@@ -23,6 +23,28 @@ pub struct HostToolsPlainTextImeFrame {
     pub update_anchor: Rc<dyn Fn(TextInputAnchor)>,
 }
 
+/// The password renderer receives geometry only; the credential stays in Host Tools.
+pub struct HostToolsSecretImeFrame {
+    pub anchor_id: TextInputAnchorId,
+    pub viewport: TextInputViewport,
+    pub caret_visible: bool,
+    pub selected_range: Option<Range<usize>>,
+    pub active_offset: Option<usize>,
+    pub update_anchor: Rc<dyn Fn(TextInputAnchor)>,
+}
+
+impl HostToolsSecretImeFrame {
+    pub(crate) fn text_input(&self, tokens: &ThemeTokens, view: TextInputView<'_>) -> Div {
+        text_input_with_viewport_and_content_align(
+            tokens,
+            view,
+            TextInputContentAlign::Start,
+            &self.viewport,
+            self.active_offset,
+        )
+    }
+}
+
 impl HostToolsPlainTextImeFrame {
     pub(crate) fn text_input(&self, tokens: &ThemeTokens, view: TextInputView<'_>) -> Div {
         text_input_with_viewport_and_content_align(

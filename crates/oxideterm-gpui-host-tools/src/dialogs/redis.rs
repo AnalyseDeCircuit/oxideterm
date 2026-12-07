@@ -105,6 +105,7 @@ impl HostToolsDialogs {
                         this.host_tools.update(cx, |host_tools, cx| {
                             host_tools.submit_redis_rename(cx);
                         });
+                        this.window.clear_composition(cx);
                         cx.notify();
                     },
                 ))
@@ -203,6 +204,7 @@ impl HostToolsDialogs {
                         this.host_tools.update(cx, |host_tools, cx| {
                             host_tools.submit_redis_ttl(cx);
                         });
+                        this.window.clear_composition(cx);
                         cx.notify();
                     },
                 ))
@@ -216,6 +218,7 @@ impl HostToolsDialogs {
                         this.host_tools.update(cx, |host_tools, cx| {
                             host_tools.submit_redis_ttl_never(cx);
                         });
+                        this.window.clear_composition(cx);
                         cx.notify();
                     },
                 ))
@@ -528,7 +531,7 @@ impl HostToolsDialogs {
         let mut body = div().w_full().min_w_0().p_4().flex().flex_col().gap_2();
         match kind {
             RedisValueWriteKind::String | RedisValueWriteKind::Json => {
-                body = body.child(self.window.scalar_editor(
+                body = body.child(self.scalar_value_input(
                     &value,
                     editor_height,
                     &dialog.editor_scroll,
@@ -742,6 +745,7 @@ impl HostToolsDialogs {
                         this.host_tools.update(cx, |host_tools, cx| {
                             host_tools.submit_redis_set_value(cx);
                         });
+                        this.window.clear_composition(cx);
                         cx.notify();
                     }),
                 ));
@@ -886,6 +890,7 @@ impl HostToolsDialogs {
                         this.host_tools.update(cx, |host_tools, cx| {
                             host_tools.dismiss_redis_value(cx);
                         });
+                        this.window.clear_composition(cx);
                         cx.stop_propagation();
                     }),
                 )
@@ -957,6 +962,7 @@ impl HostToolsDialogs {
                                                 this.host_tools.update(cx, |host_tools, cx| {
                                                     host_tools.dismiss_redis_value(cx);
                                                 });
+                                                this.window.clear_composition(cx);
                                                 cx.stop_propagation();
                                             }),
                                         ),

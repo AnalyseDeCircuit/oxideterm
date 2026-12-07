@@ -251,10 +251,28 @@
       "navigate_session": "활성 세션으로 이동",
       "new_terminal": "새 터미널",
       "open_sftp": "SFTP 열기",
-      "close_hint": "외부를 클릭하여 닫기"
+      "close_hint": "외부를 클릭하여 닫기",
+      "open_forwards": "포트 포워딩 열기",
+      "open_ide": "원격 IDE 열기",
+      "disconnect": "연결 끊기"
     },
     "controls": {
       "instructions": "스크롤로 확대/축소 · 드래그로 이동 · 노드 더블클릭으로 메뉴 열기"
+    },
+    "canvas": {
+      "local_machine": "로컬",
+      "no_forwards_session": "활성 세션 · 포트 포워딩 없음",
+      "jump_hop_prefix": "점프 #",
+      "forwards_running": "{{active}}개 포워딩 실행 중 · {{nodes}}개 활성 노드",
+      "filter_all": "전체",
+      "filter_forwards": "포워딩",
+      "filter_attention": "주의",
+      "fit_view": "화면 맞춤",
+      "reset_layout": "레이아웃 초기화",
+      "zoom_in": "확대",
+      "zoom_out": "축소",
+      "new_connection": "새 연결",
+      "attention_title": "확인이 필요한 연결"
     }
   },
   "shortcuts_modal": {

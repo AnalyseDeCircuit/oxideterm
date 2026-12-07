@@ -92,6 +92,9 @@ pub const HOST_REDIS_VALUE_TEXT_SIZE: f32 = 11.0;
 pub const HOST_REDIS_VALUE_ROW_GAP: f32 = 8.0;
 /// Trailing slack on a scroll band so the last glyph clears the scrollbar.
 pub const HOST_REDIS_VALUE_SCROLL_SLACK: f32 = 16.0;
+// Workspace IME hit-testing uses the same line box and inset as the editor.
+pub const HOST_REDIS_VALUE_EDITOR_LINE_HEIGHT: f32 = 18.0;
+pub const HOST_REDIS_VALUE_EDITOR_VERTICAL_PADDING: f32 = 8.0;
 /// Window width the value dialog keeps free so its borders stay on screen.
 pub const HOST_REDIS_VALUE_DIALOG_VIEWPORT_MARGIN: f32 = 48.0;
 /// Header, footer and window margins around the value dialog body; the body
@@ -251,7 +254,10 @@ pub struct TopologyDragState {
 
 #[derive(Clone)]
 pub struct TopologyNodeMenuState {
+    // Menu coordinates are local to the canvas that received the pointer.
+    pub(crate) canvas_mount: Option<(gpui::EntityId, gpui::WindowId)>,
     pub node_id: Option<NodeId>,
+    pub non_ssh_id: Option<String>,
     pub name: String,
     pub host: String,
     pub view_status: TopologyViewStatus,

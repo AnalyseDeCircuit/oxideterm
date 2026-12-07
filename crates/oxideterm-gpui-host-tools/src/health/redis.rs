@@ -601,7 +601,7 @@ impl HostToolsEntity {
 
     pub fn render_host_redis_panel(
         &self,
-        password_ime: HostToolsPlainTextImeFrame,
+        password_ime: HostToolsSecretImeFrame,
         search_ime: HostToolsPlainTextImeFrame,
         tokens: &ThemeTokens,
         i18n: &I18n,
@@ -800,27 +800,27 @@ impl HostToolsEntity {
 
     fn render_host_redis_password(
         &self,
-        ime: &HostToolsPlainTextImeFrame,
+        ime: &HostToolsSecretImeFrame,
         tokens: &ThemeTokens,
         i18n: &I18n,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let input = ime.input();
-        let anchor_frame = ime.clone();
+        let input = HostToolsTextInput::RedisPassword;
+        let update_anchor = ime.update_anchor.clone();
         text_input_anchor_probe(
-            ime.anchor_id(),
+            ime.anchor_id,
             ime.text_input(
                 tokens,
                 TextInputView {
                     value: self.ui.host_redis_password.as_str(),
                     placeholder: i18n.t("sidebar.host_redis.password_placeholder"),
                     focused: self.ui.input_is_focused(input),
-                    caret_visible: ime.caret_visible(),
+                    caret_visible: ime.caret_visible,
                     // A Redis password is a credential: only the mask is painted.
                     secret: true,
                     selected_all: false,
-                    selected_range: ime.selected_range(),
-                    marked_text: ime.marked_text(),
+                    selected_range: ime.selected_range.clone(),
+                    marked_text: None,
                 },
             )
             .h(px(30.0))
@@ -829,12 +829,10 @@ impl HostToolsEntity {
                 MouseButton::Left,
                 cx.listener(move |host_tools, event: &MouseDownEvent, window, cx| {
                     host_tools.ui.focus_input(input);
+                    cx.notify();
                     window.dispatch_action(
                         Box::new(HostToolsWindowRequest::new(
-                            HostToolsWindowIntent::BeginPlainTextImeSelection {
-                                input,
-                                event: event.clone(),
-                            },
+                            HostToolsWindowIntent::BeginRedisPasswordSelection(event.clone()),
                         )),
                         cx,
                     );
@@ -842,7 +840,7 @@ impl HostToolsEntity {
                 }),
             ),
             move |anchor, _window, _cx| {
-                anchor_frame.update_anchor(anchor);
+                update_anchor(anchor);
             },
         )
         .into_any_element()

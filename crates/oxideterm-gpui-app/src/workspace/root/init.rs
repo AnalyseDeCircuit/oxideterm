@@ -471,6 +471,7 @@ impl WorkspaceApp {
             host_tools.set_messages(host_tools_messages);
             host_tools
         });
+        let host_tools_panel = Self::mount_host_tools_panel(host_tools.clone(), cx);
         let host_tool_dialogs = Self::mount_host_tool_dialogs(
             host_tools.clone(),
             tokens,
@@ -1193,6 +1194,7 @@ impl WorkspaceApp {
             graphics_surface,
             _graphics_subscription: graphics_subscription,
             host_tools,
+            host_tools_panel,
             host_tool_dialogs,
             _host_tools_subscription: host_tools_subscription,
             cloud_sync,

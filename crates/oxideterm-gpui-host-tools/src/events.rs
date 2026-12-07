@@ -61,6 +61,7 @@ pub enum HostToolsWindowIntent {
         input: HostToolsTextInput,
         event: MouseDownEvent,
     },
+    BeginRedisPasswordSelection(MouseDownEvent),
     /// Gives the workspace focus to a secret-capable tmux input without moving its value.
     PrepareTmuxInputDialog,
     /// Resets the shared confirmation focus before showing an Entity-owned tmux action.

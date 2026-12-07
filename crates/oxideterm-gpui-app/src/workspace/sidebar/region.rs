@@ -95,15 +95,11 @@ impl WorkspaceApp {
                             .when(
                                 self.rails.context_panel == ContextSidebarPanel::HostTools,
                                 |header| {
-                                    // The Container tool has no persisted probe
-                                    // to switch off, so it renders no toggle.
-                                    if self.host_tools.read(cx).active_tool()
-                                        == ContextSidebarTool::Container
-                                    {
-                                        header
-                                    } else {
-                                        header.child(self.render_host_tool_monitoring_toggle(cx))
-                                    }
+                                    header.children(oxideterm_gpui_host_tools::render_host_tool_monitoring_toggle(
+                                        self.host_tools.read(cx).active_tool(),
+                                        &self.settings_store.settings().host_tools,
+                                        &self.tokens,
+                                    ))
                                 },
                             ),
                     )
@@ -125,7 +121,7 @@ impl WorkspaceApp {
                                         self.ai.transcript.clone().into_any_element()
                                     }
                                     ContextSidebarPanel::HostTools => {
-                                        self.render_host_tools_context_panel(cx)
+                                        self.host_tools_panel.clone().into_any_element()
                                     }
                                 };
                                 // Content refreshes and virtual-list remounts are not panel

@@ -16,9 +16,9 @@ use oxideterm_ssh::{ConnectionConsumer, SshConnectionHandle, SshConnectionRegist
 
 use crate::{
     ApplySavedForwardsSyncSnapshotResult, ForwardEvent, ForwardEventDeliverySender, ForwardRule,
-    ForwardingError, ForwardingManager, OwnedForwardImportRecord, PersistedForward,
-    PortDetectionProfiler, PortDetectionSnapshot, SavedForwardCheckpoint, SavedForwardError,
-    SavedForwardStore, SavedForwardsSyncSnapshot,
+    ForwardRuleSnapshot, ForwardingError, ForwardingManager, OwnedForwardImportRecord,
+    PersistedForward, PortDetectionProfiler, PortDetectionSnapshot, SavedForwardCheckpoint,
+    SavedForwardError, SavedForwardStore, SavedForwardsSyncSnapshot,
 };
 
 const REGISTRY_RUNNING: u8 = 0;
@@ -454,6 +454,32 @@ impl ForwardingRegistry {
             }
         }
         counts
+    }
+
+    pub fn list_forward_snapshots_by_connection(
+        &self,
+    ) -> HashMap<String, Vec<ForwardRuleSnapshot>> {
+        let mut by_connection: HashMap<String, Vec<ForwardRuleSnapshot>> = HashMap::new();
+        for manager in self.managers.iter() {
+            let snapshots = manager.list_forward_snapshots();
+            if snapshots.is_empty() {
+                continue;
+            }
+            let connection_id = manager.ssh_connection_handle().connection_id().to_owned();
+            by_connection
+                .entry(connection_id)
+                .or_default()
+                .extend(snapshots);
+        }
+        for rules in by_connection.values_mut() {
+            rules.sort_by(|left, right| {
+                left.rule
+                    .bind_port
+                    .cmp(&right.rule.bind_port)
+                    .then_with(|| left.rule.id.cmp(&right.rule.id))
+            });
+        }
+        by_connection
     }
 
     pub fn session_ids(&self) -> Vec<String> {

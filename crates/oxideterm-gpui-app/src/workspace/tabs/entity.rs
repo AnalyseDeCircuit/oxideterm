@@ -17,6 +17,9 @@ pub(in crate::workspace) struct WorkspaceTabHostEntity {
     terminal_locations: HashMap<TerminalSessionId, TerminalLocation>,
     pub(in crate::workspace) local_sessions:
         HashMap<TerminalSessionId, super::super::local_sessions::LocalTerminalInstance>,
+    // A tab keeps its canvas mount when it moves between native windows.
+    pub(in crate::workspace) connection_canvases:
+        HashMap<TabId, Entity<oxideterm_gpui_host_tools::ConnectionCanvasView>>,
     process_close_check_generation: u64,
     process_close_check_task: Option<gpui::Task<()>>,
     process_close_completion: Option<TabCloseProcessCompletion>,
@@ -154,6 +157,7 @@ impl WorkspaceTabHostEntity {
             pane_window_affinities: HashMap::new(),
             terminal_locations: HashMap::new(),
             local_sessions: HashMap::new(),
+            connection_canvases: HashMap::new(),
             process_close_check_generation: 0,
             process_close_check_task: None,
             process_close_completion: None,
@@ -173,6 +177,7 @@ impl WorkspaceTabHostEntity {
         index: usize,
     ) -> Option<TabRemovalTransition> {
         let removed = self.layout.remove_tab_at(index)?;
+        self.connection_canvases.remove(&removed.tab.id);
         Some(TabRemovalTransition {
             mount_cleanup: TabMountCleanupPlan {
                 tab_id: removed.tab.id,

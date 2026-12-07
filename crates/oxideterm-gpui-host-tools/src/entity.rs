@@ -120,6 +120,7 @@ pub struct HostToolsEntity {
     pub topology_transform: TopologyTransform,
     pub(crate) topology_drag: Option<TopologyDragState>,
     pub topology_menu: Option<TopologyNodeMenuState>,
+    pub(crate) runtime_canvas: crate::topology::RuntimeCanvasState,
     compact_monitor_list_state: ListState,
     compact_monitor_list_cache: RefCell<VirtualListSignatureCache>,
     monitor_expanded_cpu_connections: RefCell<HashSet<String>>,
@@ -368,6 +369,7 @@ impl HostToolsEntity {
             topology_transform: TopologyTransform::default(),
             topology_drag: None,
             topology_menu: None,
+            runtime_canvas: crate::topology::RuntimeCanvasState::default(),
             compact_monitor_list_state: tauri_virtual_list_state(
                 0,
                 ListAlignment::Top,
@@ -490,6 +492,7 @@ impl HostToolsEntity {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub fn profiler_registry(&self) -> &ProfilerRegistry {
         &self.profiler_registry
     }

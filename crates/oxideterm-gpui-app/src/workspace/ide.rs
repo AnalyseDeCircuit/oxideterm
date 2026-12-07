@@ -111,6 +111,18 @@ impl IdeWorkspaceEntity {
             .count()
     }
 
+    pub(super) fn open_project_count_for_node(&self, node_id: &NodeId, cx: &App) -> usize {
+        self.tabs_by_node
+            .get(node_id)
+            .map(|tabs| {
+                tabs.iter()
+                    .filter_map(|tab_id| self.surfaces_by_tab.get(tab_id))
+                    .filter(|entry| entry.surface.read(cx).has_open_project())
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
     pub(super) fn shell_surface_for_pane(
         &self,
         pane: oxideterm_workspace::PaneId,

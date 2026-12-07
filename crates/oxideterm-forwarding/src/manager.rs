@@ -13,8 +13,9 @@ use dashmap::DashMap;
 use oxideterm_ssh::{ConnectionConsumer, SshConnectionHandle, SshConnectionRegistry};
 
 use crate::{
-    ForwardEvent, ForwardEventDeliverySender, ForwardRule, ForwardStats, ForwardStatus,
-    ForwardType, ForwardUpdate, ForwardingError, PortDetectionSnapshot, PortDetectionTracker,
+    ForwardEvent, ForwardEventDeliverySender, ForwardRule, ForwardRuleSnapshot, ForwardStats,
+    ForwardStatus, ForwardType, ForwardUpdate, ForwardingError, PortDetectionSnapshot,
+    PortDetectionTracker,
     detection::{
         PORT_SCAN_MAX_OUTPUT_SIZE, PORT_SCAN_TIMEOUT_SECS, REMOTE_OS_PROBE_TIMEOUT_SECS,
         REMOTE_OS_PROBE_UNIX, REMOTE_OS_PROBE_WINDOWS, RemotePortScanPlatform,
@@ -589,6 +590,56 @@ impl ForwardingManager {
         rules.extend(self.stopped_forwards.iter().map(|entry| entry.clone()));
         rules.sort_by(|left, right| left.id.cmp(&right.id));
         rules
+    }
+
+    /// Collects active and stopped forwards together with live byte/connection counters
+    /// without triggering event delivery side effects.
+    pub fn list_forward_snapshots(&self) -> Vec<ForwardRuleSnapshot> {
+        let connection_id = self.ssh_connection_handle().connection_id().to_owned();
+        let mut snapshots = Vec::new();
+        snapshots.extend(self.local_forwards.iter().map(|entry| ForwardRuleSnapshot {
+            session_id: self.session_id.clone(),
+            connection_id: connection_id.clone(),
+            rule: entry.rule(),
+            stats: entry.stats(),
+        }));
+        snapshots.extend(
+            self.remote_forwards
+                .iter()
+                .map(|entry| ForwardRuleSnapshot {
+                    session_id: self.session_id.clone(),
+                    connection_id: connection_id.clone(),
+                    rule: entry.rule(),
+                    stats: entry.stats(),
+                }),
+        );
+        snapshots.extend(
+            self.dynamic_forwards
+                .iter()
+                .map(|entry| ForwardRuleSnapshot {
+                    session_id: self.session_id.clone(),
+                    connection_id: connection_id.clone(),
+                    rule: entry.rule(),
+                    stats: entry.stats(),
+                }),
+        );
+        snapshots.extend(
+            self.stopped_forwards
+                .iter()
+                .map(|entry| ForwardRuleSnapshot {
+                    session_id: self.session_id.clone(),
+                    connection_id: connection_id.clone(),
+                    rule: entry.clone(),
+                    stats: ForwardStats::default(),
+                }),
+        );
+        snapshots.sort_by(|left, right| {
+            left.rule
+                .bind_port
+                .cmp(&right.rule.bind_port)
+                .then_with(|| left.rule.id.cmp(&right.rule.id))
+        });
+        snapshots
     }
 
     pub fn get_stats(&self, rule_id: &str) -> Result<ForwardStats, ForwardingError> {

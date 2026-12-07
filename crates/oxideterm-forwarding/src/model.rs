@@ -55,6 +55,15 @@ pub struct ForwardUpdate {
     pub description: Option<String>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardRuleSnapshot {
+    pub session_id: String,
+    pub connection_id: String,
+    pub rule: ForwardRule,
+    pub stats: ForwardStats,
+}
+
 fn normalize_forward_host(host: impl Into<String>) -> String {
     let host = host.into();
     let trimmed = host.trim();

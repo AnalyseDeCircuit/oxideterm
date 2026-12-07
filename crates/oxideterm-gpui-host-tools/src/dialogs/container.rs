@@ -448,7 +448,7 @@ impl HostToolsDialogs {
             submit_disabled,
             None,
             |this, _event, window, cx| {
-                this.window.submit_container(window, cx);
+                this.submit_input(HostToolsWindowModalSnapshot::ContainerInput, window, cx);
             },
             cx,
         );
@@ -460,6 +460,7 @@ impl HostToolsDialogs {
                         this.host_tools.update(cx, |host_tools, cx| {
                             host_tools.dismiss_container_input_dialog(cx);
                         });
+                        this.window.clear_composition(cx);
                         cx.stop_propagation();
                     }),
                 )

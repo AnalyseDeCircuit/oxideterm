@@ -421,8 +421,7 @@ impl HostToolsEntity {
             .t(host_tmux_input_description_key(&kind))
             .replace("{{name}}", &session_name)
             .replace("{{target}}", &target_label);
-        // The secret-bearing input stays materialized by WorkspaceApp; the Entity
-        // receives only the element and safe labels, never a cloned input value.
+        // The window wires up IME geometry; the draft stays in this entity.
         oxideterm_gpui_ui::modal::dialog_content(tokens)
             .w(px(HOST_TMUX_INPUT_DIALOG_WIDTH))
             .child(

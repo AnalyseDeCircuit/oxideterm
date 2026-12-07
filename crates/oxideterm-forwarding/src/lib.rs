@@ -49,7 +49,9 @@ pub(crate) use error::{tauri_dynamic_bind_error, tauri_local_bind_error};
 pub use events::{ForwardEvent, ForwardEventDeliverySender};
 #[cfg(feature = "runtime")]
 pub use manager::ForwardingManager;
-pub use model::{ForwardRule, ForwardStats, ForwardStatus, ForwardType, ForwardUpdate};
+pub use model::{
+    ForwardRule, ForwardRuleSnapshot, ForwardStats, ForwardStatus, ForwardType, ForwardUpdate,
+};
 #[cfg(feature = "runtime")]
 pub use profiler::PortDetectionProfiler;
 #[cfg(feature = "runtime")]

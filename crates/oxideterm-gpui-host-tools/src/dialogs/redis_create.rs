@@ -375,6 +375,7 @@ impl HostToolsDialogs {
                 this.host_tools.update(cx, |host_tools, cx| {
                     host_tools.submit_redis_create_key(cx);
                 });
+                this.window.clear_composition(cx);
                 cx.notify();
             },
             cx,

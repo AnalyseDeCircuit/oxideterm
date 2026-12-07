@@ -1,4 +1,4 @@
-//! Window overlays for the container and Redis panels.
+//! Host Tools overlays occupy one contiguous span of the desktop portal stack.
 use super::*;
 use gpui::{Entity, Render};
 use oxideterm_gpui_ui::button::{
@@ -7,7 +7,10 @@ use oxideterm_gpui_ui::button::{
 };
 use std::hash::{Hash, Hasher};
 
+mod confirm;
 mod container;
+mod editors;
+mod multiplexer;
 mod redis;
 mod redis_create;
 
@@ -18,14 +21,16 @@ pub trait HostToolDialogWindow {
         value: &str,
         placeholder: String,
         height: f32,
-        cx: &mut App,
+        cx: &App,
     ) -> AnyElement;
-    fn scalar_editor(
+    fn multiline_input(
         &self,
+        input: HostToolsTextInput,
         value: &str,
-        height: f32,
-        scroll: &gpui::ScrollHandle,
-        cx: &mut App,
+        placeholder: Option<String>,
+        min_content_width: Option<f32>,
+        viewport: gpui::Stateful<gpui::Div>,
+        cx: &App,
     ) -> AnyElement;
     fn selection(
         &self,
@@ -37,8 +42,9 @@ pub trait HostToolDialogWindow {
         font: Option<SharedString>,
         cx: &mut App,
     ) -> AnyElement;
+    fn terminal_available(&self, connection_id: &str, cx: &App) -> bool;
     fn clear_composition(&self, cx: &mut App);
-    fn submit_container(&self, window: &mut Window, cx: &mut App);
+    fn clear_confirm_focus(&self, cx: &mut App);
 }
 
 pub struct HostToolsDialogs {
@@ -85,14 +91,6 @@ impl HostToolsDialogs {
         self.focus = focus;
     }
 
-    pub fn visible(host: &HostToolsEntity) -> bool {
-        host.ui.host_container_input_dialog.is_some()
-            || host.host_container.text_dialog.is_some()
-            || host.redis_value_dialog_open()
-            || host.redis_delete_open()
-            || host.redis_create_key_open()
-    }
-
     fn input(
         &self,
         input: HostToolsTextInput,
@@ -101,8 +99,27 @@ impl HostToolsDialogs {
         height: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.window
-            .input(input, value.as_ref(), placeholder, height, cx)
+        match input {
+            HostToolsTextInput::ContainerRunPorts | HostToolsTextInput::ContainerRunVolumes => {
+                self.render_container_run_spec_area(input, value.as_ref(), placeholder, cx)
+            }
+            _ => self
+                .window
+                .input(input, value.as_ref(), placeholder, height, cx),
+        }
+    }
+
+    fn submit_input(
+        &self,
+        modal: HostToolsWindowModalSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.host_tools.update(cx, |host, cx| {
+            host.submit_dialog_input(modal, &self.i18n, window, cx)
+        }) {
+            self.window.clear_composition(cx);
+        }
     }
 
     fn footer_button(
@@ -136,21 +153,36 @@ impl HostToolsDialogs {
 
 impl Render for HostToolsDialogs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let delete = self.host_tools.update(cx, |host, cx| {
-            host.render_host_redis_delete_dialog(&self.tokens, &self.i18n, self.focus, cx)
-        });
         div()
             .absolute()
             .top_0()
             .left_0()
             .size_full()
+            .children(self.render_existing_confirm(ConfirmPortal::Process, cx))
+            .children(self.render_package_confirm(cx))
+            .children(self.render_existing_confirm(ConfirmPortal::Docker, cx))
+            .children(self.render_logs_dialog(LogsPortal::Docker, cx))
+            .children(self.render_container_confirm(cx))
             .children(self.render_host_container_text_dialog(cx))
             .children(self.render_host_container_input_dialog(cx))
             .children(self.render_host_redis_value_dialog(window, cx))
-            .children(delete)
+            .children(self.render_existing_confirm(ConfirmPortal::RedisDelete, cx))
             .children(self.render_host_redis_create_key_dialog(cx))
+            .children(self.render_existing_confirm(ConfirmPortal::Service, cx))
+            .children(self.render_logs_dialog(LogsPortal::Service, cx))
+            .children(self.render_tmux_confirm(cx))
+            .children(self.render_multiplexer_input(HostToolsWindowModalSnapshot::TmuxInput, cx))
+            .children(self.render_existing_confirm(ConfirmPortal::Mux, cx))
+            .children(self.render_multiplexer_input(HostToolsWindowModalSnapshot::MuxInput, cx))
+            .children(self.host_tools.update(cx, |host, cx| {
+                host.render_mux_read_dialog(&self.tokens, &self.i18n, self.mono_font.clone(), cx)
+            }))
+            .children(self.render_existing_confirm(ConfirmPortal::Schedule, cx))
+            .children(self.render_logs_dialog(LogsPortal::Schedule, cx))
     }
 }
+
+use confirm::{ConfirmPortal, LogsPortal};
 
 fn selection_group(scope: &str, key: impl Hash) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();

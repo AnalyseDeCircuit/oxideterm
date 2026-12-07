@@ -210,13 +210,15 @@ impl WorkspaceApp {
                     // frame boundary.
                     return;
                 };
-                self.terminal_command_sender.update(cx, |sender, cx| {
-                    sender.set_compact_focused(false, cx);
-                });
-                self.ime_marked_text = None;
-                self.show_active_input_caret(cx);
-                window.focus(&self.focus_handle, cx);
-                self.begin_ime_selection_from_mouse_down(target, &event, window, cx);
+                self.begin_host_tools_ime_selection(target, &event, window, cx);
+            }
+            HostToolsWindowIntent::BeginRedisPasswordSelection(event) => {
+                self.begin_host_tools_ime_selection(
+                    WorkspaceImeTarget::HostRedisPassword,
+                    &event,
+                    window,
+                    cx,
+                );
             }
             HostToolsWindowIntent::PrepareTmuxInputDialog => {
                 // Only focus state crosses this boundary; the zeroizing input stays in the Entity.

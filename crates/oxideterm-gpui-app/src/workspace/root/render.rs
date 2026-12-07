@@ -277,16 +277,9 @@ impl WorkspaceApp {
                 (TabKind::Onboarding, _) => self.render_onboarding_tab(),
                 (TabKind::FileManager, _) => self.render_file_manager_surface(window, cx),
                 (TabKind::Graphics, _) => self.render_graphics_surface(),
-                (TabKind::Runtime, _) => self.render_connection_runtime_surface(cx),
-                (TabKind::ConnectionPool, _) => {
-                    // Old workspaces may restore the retired connection-pool tab.
-                    // Keep it readable by showing the runtime overview instead.
-                    self.host_tools.update(cx, |host_tools, _cx| {
-                        host_tools.reset_runtime_section();
-                    });
-                    self.render_connection_runtime_surface(cx)
+                (TabKind::Runtime | TabKind::ConnectionPool | TabKind::Topology, _) => {
+                    self.render_connection_canvas(*tab_id, tab_kind, cx)
                 }
-                (TabKind::Topology, _) => self.render_topology_surface(cx),
                 (TabKind::NotificationCenter, _) => self.render_notification_center_surface(cx),
                 (TabKind::Sftp, _) => self.render_sftp_surface(window, cx),
                 (TabKind::Ide, _) => self.render_ide_surface(cx),
@@ -591,37 +584,8 @@ impl WorkspaceApp {
             {
                 window.prevent_default();
                 cx.stop_propagation();
-            } else if this.handle_host_process_search_key(event, cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-            } else if this.handle_host_docker_search_key(event, cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-            } else if this.handle_host_container_search_key(event, cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-            } else if this.handle_host_service_search_key(event, cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-            } else if this.handle_host_log_search_key(event, cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-            } else if this.handle_host_tmux_search_key(event, cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-            } else if this.handle_host_port_search_key(event, cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-            } else if this.handle_host_schedule_search_key(event, cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-            } else if this.handle_host_filesystem_search_key(event, cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-            } else if this.handle_host_redis_key(event, cx) {
-                window.prevent_default();
-                cx.stop_propagation();
-            } else if this.handle_host_package_search_key(event, cx) {
+            } else if this.handle_host_tools_key(HostToolsKeyRoute::FocusedInput, event, window, cx)
+            {
                 window.prevent_default();
                 cx.stop_propagation();
             } else if this.handle_cloud_sync_select_key(event, cx) {
@@ -1339,74 +1303,9 @@ impl WorkspaceApp {
             .when(tab_close_confirm_open, |root| {
                 root.child(self.render_tab_close_confirm_dialog(cx))
             })
+            // Host Tools owns the paint order inside this contiguous portal span.
             .at(DesktopPortal::HostProcessConfirm as u16)
-            .when_some(
-                self.render_host_process_confirm_dialog(cx),
-                |root, dialog| root.child(dialog),
-            )
-            .at(DesktopPortal::HostPackageConfirm as u16)
-            .when_some(
-                self.render_host_package_confirm_dialog(cx),
-                |root, dialog| root.child(dialog),
-            )
-            .at(DesktopPortal::HostDockerConfirm as u16)
-            .when_some(
-                self.render_host_docker_confirm_dialog(cx),
-                |root, dialog| root.child(dialog),
-            )
-            .at(DesktopPortal::HostDockerLogs as u16)
-            .when_some(self.render_host_docker_logs_dialog(cx), |root, dialog| {
-                root.child(dialog)
-            })
-            .at(DesktopPortal::HostContainerConfirm as u16)
-            .when_some(
-                self.render_host_container_confirm_dialog(cx),
-                |root, dialog| root.child(dialog),
-            )
-            .at(DesktopPortal::HostContainerText as u16)
-            .when(oxideterm_gpui_host_tools::HostToolsDialogs::visible(self.host_tools.read(cx)), |root| {
-                let focus = self.standard_confirm_focus();
-                self.host_tool_dialogs.update(cx, |view,_| view.sync_window(self.tokens, &self.i18n, settings_mono_font_family(self.settings_store.settings()), focus));
-                root.child(self.host_tool_dialogs.clone())
-            })
-            .at(DesktopPortal::HostServiceConfirm as u16)
-            .when_some(
-                self.render_host_service_confirm_dialog(cx),
-                |root, dialog| root.child(dialog),
-            )
-            .at(DesktopPortal::HostServiceLogs as u16)
-            .when_some(self.render_host_service_logs_dialog(cx), |root, dialog| {
-                root.child(dialog)
-            })
-            .at(DesktopPortal::HostTmuxConfirm as u16)
-            .when_some(self.render_host_tmux_confirm_dialog(cx), |root, dialog| {
-                root.child(dialog)
-            })
-            .at(DesktopPortal::HostTmuxInput as u16)
-            .when_some(self.render_host_tmux_input_dialog(cx), |root, dialog| {
-                root.child(dialog)
-            })
-            .at(DesktopPortal::HostMuxConfirm as u16)
-            .when_some(self.render_host_mux_confirm_dialog(cx), |root, dialog| {
-                root.child(dialog)
-            })
-            .at(DesktopPortal::HostMuxInput as u16)
-            .when_some(self.render_host_mux_input_dialog(cx), |root, dialog| {
-                root.child(dialog)
-            })
-            .at(DesktopPortal::HostMuxRead as u16)
-            .when_some(self.render_host_mux_read_dialog(cx), |root, dialog| {
-                root.child(dialog)
-            })
-            .at(DesktopPortal::HostScheduleConfirm as u16)
-            .when_some(
-                self.render_host_schedule_confirm_dialog(cx),
-                |root, dialog| root.child(dialog),
-            )
-            .at(DesktopPortal::HostScheduleLogs as u16)
-            .when_some(self.render_host_schedule_logs_dialog(cx), |root, dialog| {
-                root.child(dialog)
-            })
+            .child(self.host_tools_portal(cx))
             .at(DesktopPortal::NativePluginConfirm as u16)
             .when_some(
                 self.render_native_plugin_confirm_dialog(cx),

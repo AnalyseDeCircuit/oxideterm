@@ -251,10 +251,28 @@
       "navigate_session": "Vai alla Sessione Attiva",
       "new_terminal": "Nuovo Terminale",
       "open_sftp": "Apri SFTP",
-      "close_hint": "Clicca fuori per chiudere"
+      "close_hint": "Clicca fuori per chiudere",
+      "open_forwards": "Apri inoltri",
+      "open_ide": "Apri IDE",
+      "disconnect": "Disconnetti"
     },
     "controls": {
       "instructions": "Scorri per zoomare · Trascina per spostare · Doppio clic sul nodo per menu"
+    },
+    "canvas": {
+      "local_machine": "Locale",
+      "no_forwards_session": "Sessione attiva · Nessun inoltro",
+      "jump_hop_prefix": "Salto #",
+      "forwards_running": "{{active}} inoltri attivi · {{nodes}} nodi attivi",
+      "filter_all": "Tutti",
+      "filter_forwards": "Inoltri",
+      "filter_attention": "Attenzione",
+      "fit_view": "Adatta vista",
+      "reset_layout": "Reimposta layout",
+      "zoom_in": "Ingrandisci",
+      "zoom_out": "Riduci",
+      "new_connection": "Nuova connessione",
+      "attention_title": "Connessioni che richiedono attenzione"
     }
   },
   "shortcuts_modal": {

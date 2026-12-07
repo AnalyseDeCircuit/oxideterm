@@ -1,0 +1,887 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::collections::{HashMap, HashSet};
+
+use crate::{
+    ConnectionTopologyConsumerSummary, ConnectionTopologyNode, ConnectionTopologySnapshot,
+    ConnectionTopologyStatus, TopologyViewStatus, matrix_view_status,
+};
+
+pub const CANVAS_LOCAL_NODE_ID: &str = "__local__";
+pub const CANVAS_LOCAL_WIDTH: f32 = 248.0;
+pub const CANVAS_LOCAL_HEADER_HEIGHT: f32 = 44.0;
+pub const CANVAS_LOCAL_MIN_HEIGHT: f32 = 168.0;
+pub const CANVAS_LOCAL_PORT_SLOT_HEIGHT: f32 = 26.0;
+pub const CANVAS_LOCAL_PORT_TOP_PAD: f32 = 54.0;
+
+pub const CANVAS_HOST_WIDTH: f32 = 368.0;
+pub const CANVAS_HOST_HEADER_HEIGHT: f32 = 52.0;
+pub const CANVAS_HOST_NO_FORWARDS_FOOTER_HEIGHT: f32 = 38.0;
+pub const CANVAS_HOST_SECTION_LABEL_HEIGHT: f32 = 22.0;
+pub const CANVAS_HOST_FORWARD_ROW_HEIGHT: f32 = 54.0;
+pub const CANVAS_HOST_FORWARD_ANCHOR_IN_ROW: f32 = 27.0;
+pub const CANVAS_HOST_BOTTOM_PAD: f32 = 6.0;
+
+pub const CANVAS_COLUMN_GAP_X: f32 = 112.0;
+pub const CANVAS_ROW_GAP_Y: f32 = 20.0;
+pub const CANVAS_HOP_GAP_X: f32 = 84.0;
+pub const CANVAS_MARGIN: f32 = 48.0;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CanvasSide {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CanvasForwardKind {
+    Local,
+    Remote,
+    Dynamic,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CanvasForwardState {
+    Active,
+    Starting,
+    Stopped,
+    Error,
+    Suspended,
+}
+
+impl CanvasForwardState {
+    pub fn is_live(self) -> bool {
+        matches!(self, Self::Active | Self::Starting)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CanvasForwardInput {
+    pub id: String,
+    pub session_id: String,
+    pub description: String,
+    pub kind: CanvasForwardKind,
+    pub bind_address: String,
+    pub bind_port: u16,
+    pub target_host: String,
+    pub target_port: u16,
+    pub state: CanvasForwardState,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    pub active_connections: u64,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CanvasHostMeta {
+    pub display_name: Option<String>,
+    pub node_id: Option<String>,
+    /// Canonical non-SSH session key (`standalone:<id>`, `ftp:<key>`, `container:<key>`).
+    pub non_ssh_id: Option<String>,
+    pub protocol_badge: Option<String>,
+    pub detail_subtitle: Option<String>,
+    pub ide_count: usize,
+    pub forwards: Vec<CanvasForwardInput>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasForwardRule {
+    pub id: String,
+    pub session_id: String,
+    pub description: String,
+    pub kind: CanvasForwardKind,
+    pub bind_address: String,
+    pub bind_port: u16,
+    pub target_host: String,
+    pub target_port: u16,
+    pub state: CanvasForwardState,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    pub active_connections: u64,
+    pub row_y_offset: f32,
+    pub port_anchor_y: f32,
+    pub host_side: CanvasSide,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasLocalPortHandle {
+    pub forward_id: String,
+    pub connection_id: String,
+    pub port: u16,
+    pub kind: CanvasForwardKind,
+    pub state: CanvasForwardState,
+    pub side: CanvasSide,
+    pub anchor_y: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasLocalHub {
+    pub id: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub active_forward_count: usize,
+    pub total_forward_count: usize,
+    pub left_handles: Vec<CanvasLocalPortHandle>,
+    pub right_handles: Vec<CanvasLocalPortHandle>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasHostNode {
+    pub connection_id: String,
+    pub parent_connection_id: Option<String>,
+    pub node_id: Option<String>,
+    pub non_ssh_id: Option<String>,
+    pub protocol_badge: Option<String>,
+    pub detail_subtitle: Option<String>,
+    pub display_name: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub status: ConnectionTopologyStatus,
+    pub view_status: TopologyViewStatus,
+    pub depth: usize,
+    pub ref_count: u64,
+    pub consumers: ConnectionTopologyConsumerSummary,
+    pub ide_count: usize,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub facing_local_side: CanvasSide,
+    pub forwards: Vec<CanvasForwardRule>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CanvasWireKind {
+    Forward {
+        forward_id: String,
+        session_id: String,
+        kind: CanvasForwardKind,
+        bind_port: u16,
+        target_port: u16,
+        state: CanvasForwardState,
+        active_connections: u64,
+        bytes_total: u64,
+    },
+    SshTunnel {
+        is_jump: bool,
+        status: TopologyViewStatus,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasWire {
+    pub id: String,
+    pub from_node_id: String,
+    pub to_node_id: String,
+    pub from_x: f32,
+    pub from_y: f32,
+    pub to_x: f32,
+    pub to_y: f32,
+    pub from_side: CanvasSide,
+    pub to_side: CanvasSide,
+    pub kind: CanvasWireKind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConnectionCanvasLayout {
+    pub local: CanvasLocalHub,
+    pub hosts: Vec<CanvasHostNode>,
+    pub wires: Vec<CanvasWire>,
+    pub min_x: f32,
+    pub min_y: f32,
+    pub max_x: f32,
+    pub max_y: f32,
+    pub active_forward_count: usize,
+    pub total_forward_count: usize,
+    pub attention_count: usize,
+}
+
+impl ConnectionCanvasLayout {
+    pub fn bounds_width(&self) -> f32 {
+        (self.max_x - self.min_x).max(1.0)
+    }
+
+    pub fn bounds_height(&self) -> f32 {
+        (self.max_y - self.min_y).max(1.0)
+    }
+
+    pub fn build(
+        snapshot: &ConnectionTopologySnapshot,
+        host_meta: &HashMap<String, CanvasHostMeta>,
+        drag_offsets: &HashMap<String, (f32, f32)>,
+    ) -> Self {
+        let mut visible_nodes: Vec<&ConnectionTopologyNode> = snapshot
+            .nodes
+            .iter()
+            .filter(|node| runtime_canvas_visible(node.status))
+            .collect();
+
+        visible_nodes.sort_by(|left, right| {
+            left.depth
+                .cmp(&right.depth)
+                .then_with(|| left.host.cmp(&right.host))
+                .then_with(|| left.port.cmp(&right.port))
+                .then_with(|| left.connection_id.cmp(&right.connection_id))
+        });
+
+        let visible_ids: HashSet<&str> = visible_nodes
+            .iter()
+            .map(|node| node.connection_id.as_str())
+            .collect();
+
+        let mut children_by_parent: HashMap<&str, Vec<&ConnectionTopologyNode>> = HashMap::new();
+        let mut roots: Vec<&ConnectionTopologyNode> = Vec::new();
+
+        for node in &visible_nodes {
+            match node
+                .parent_connection_id
+                .as_deref()
+                .filter(|parent| visible_ids.contains(parent))
+            {
+                Some(parent_id) => {
+                    children_by_parent.entry(parent_id).or_default().push(*node);
+                }
+                None => roots.push(*node),
+            }
+        }
+
+        // Left-to-right hop-layered flow: Local gateway sits at the left spine,
+        // direct SSH roots occupy Column 1, and jump-host downstreams step rightward.
+        let mut base_positions: HashMap<String, (f32, f32, f32)> = HashMap::new();
+        let mut cursor_y = 0.0_f32;
+        for (idx, root) in roots.iter().enumerate() {
+            if idx > 0 {
+                cursor_y += CANVAS_ROW_GAP_Y;
+            }
+            cursor_y += place_subtree_ltr(
+                root,
+                0,
+                cursor_y,
+                host_meta,
+                &children_by_parent,
+                &mut base_positions,
+            );
+        }
+        let total_span_h = cursor_y.max(0.0);
+        for (_, y, _) in base_positions.values_mut() {
+            *y -= total_span_h * 0.5;
+        }
+
+        let local_offset = drag_offsets
+            .get(CANVAS_LOCAL_NODE_ID)
+            .copied()
+            .unwrap_or((0.0, 0.0));
+        let local_x = local_offset.0;
+        let local_center_x = local_x + CANVAS_LOCAL_WIDTH * 0.5;
+
+        let mut active_forward_count = 0usize;
+        let mut total_forward_count = 0usize;
+        let mut attention_count = 0usize;
+
+        let mut hosts = Vec::with_capacity(visible_nodes.len());
+        let mut host_index_by_id: HashMap<String, usize> = HashMap::new();
+
+        for node in &visible_nodes {
+            let meta = host_meta.get(&node.connection_id);
+            let fwd_count = meta.map(|m| m.forwards.len()).unwrap_or(0);
+            let height = host_card_height(fwd_count);
+            let (base_x, base_y, _) = base_positions.get(&node.connection_id).copied().unwrap_or((
+                column_x_ltr(0),
+                0.0,
+                height,
+            ));
+            let drag = drag_offsets
+                .get(&node.connection_id)
+                .copied()
+                .unwrap_or((0.0, 0.0));
+            let x = base_x + drag.0;
+            let y = base_y + drag.1;
+            let host_center_x = x + CANVAS_HOST_WIDTH * 0.5;
+            let facing_local_side = if host_center_x < local_center_x {
+                CanvasSide::Right
+            } else {
+                CanvasSide::Left
+            };
+
+            let view_status = matrix_view_status(node.status);
+            if matches!(
+                node.status,
+                ConnectionTopologyStatus::Reconnecting
+                    | ConnectionTopologyStatus::LinkDown
+                    | ConnectionTopologyStatus::Error
+            ) {
+                attention_count += 1;
+            }
+
+            let mut forwards = Vec::with_capacity(fwd_count);
+            if let Some(meta) = meta {
+                for (row_idx, fwd) in meta.forwards.iter().enumerate() {
+                    total_forward_count += 1;
+                    if fwd.state.is_live() {
+                        active_forward_count += 1;
+                    }
+                    let row_y_offset = CANVAS_HOST_HEADER_HEIGHT
+                        + CANVAS_HOST_SECTION_LABEL_HEIGHT
+                        + (row_idx as f32 * CANVAS_HOST_FORWARD_ROW_HEIGHT);
+                    let port_anchor_y = row_y_offset + CANVAS_HOST_FORWARD_ANCHOR_IN_ROW;
+                    forwards.push(CanvasForwardRule {
+                        id: fwd.id.clone(),
+                        session_id: fwd.session_id.clone(),
+                        description: fwd.description.clone(),
+                        kind: fwd.kind,
+                        bind_address: fwd.bind_address.clone(),
+                        bind_port: fwd.bind_port,
+                        target_host: fwd.target_host.clone(),
+                        target_port: fwd.target_port,
+                        state: fwd.state,
+                        bytes_sent: fwd.bytes_sent,
+                        bytes_received: fwd.bytes_received,
+                        active_connections: fwd.active_connections,
+                        row_y_offset,
+                        port_anchor_y,
+                        host_side: facing_local_side,
+                    });
+                }
+            }
+
+            let display_name = meta
+                .and_then(|m| m.display_name.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| node.host.clone());
+
+            host_index_by_id.insert(node.connection_id.clone(), hosts.len());
+            hosts.push(CanvasHostNode {
+                connection_id: node.connection_id.clone(),
+                parent_connection_id: node.parent_connection_id.clone(),
+                node_id: meta.and_then(|m| m.node_id.clone()),
+                non_ssh_id: meta.and_then(|m| m.non_ssh_id.clone()),
+                protocol_badge: meta.and_then(|m| m.protocol_badge.clone()),
+                detail_subtitle: meta.and_then(|m| m.detail_subtitle.clone()),
+                display_name,
+                host: node.host.clone(),
+                port: node.port,
+                username: node.username.clone(),
+                status: node.status,
+                view_status,
+                depth: node.depth,
+                ref_count: node.ref_count,
+                consumers: node.consumers.clone(),
+                ide_count: meta.map(|m| m.ide_count).unwrap_or(0),
+                x,
+                y,
+                width: CANVAS_HOST_WIDTH,
+                height,
+                facing_local_side,
+                forwards,
+            });
+        }
+
+        // Order port anchors on Local Gateway edges by target row Y so wires stay untangled.
+        let mut left_entries: Vec<(
+            f32,
+            String,
+            String,
+            u16,
+            CanvasForwardKind,
+            CanvasForwardState,
+        )> = Vec::new();
+        let mut right_entries: Vec<(
+            f32,
+            String,
+            String,
+            u16,
+            CanvasForwardKind,
+            CanvasForwardState,
+        )> = Vec::new();
+
+        for host in &hosts {
+            let local_side = opposite_side(host.facing_local_side);
+            for fwd in &host.forwards {
+                let target_y = host.y + fwd.port_anchor_y;
+                let entry = (
+                    target_y,
+                    fwd.id.clone(),
+                    host.connection_id.clone(),
+                    fwd.bind_port,
+                    fwd.kind,
+                    fwd.state,
+                );
+                match local_side {
+                    CanvasSide::Left => left_entries.push(entry),
+                    CanvasSide::Right => right_entries.push(entry),
+                }
+            }
+        }
+
+        left_entries.sort_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then_with(|| a.3.cmp(&b.3))
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        right_entries.sort_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then_with(|| a.3.cmp(&b.3))
+                .then_with(|| a.1.cmp(&b.1))
+        });
+
+        let max_side_ports = left_entries.len().max(right_entries.len());
+        let local_height = if max_side_ports == 0 {
+            CANVAS_LOCAL_MIN_HEIGHT
+        } else {
+            (CANVAS_LOCAL_PORT_TOP_PAD
+                + (max_side_ports as f32 * CANVAS_LOCAL_PORT_SLOT_HEIGHT)
+                + 16.0)
+                .max(CANVAS_LOCAL_MIN_HEIGHT)
+        };
+        let local_y = -local_height * 0.5 + local_offset.1;
+
+        let build_handles = |entries: Vec<(
+            f32,
+            String,
+            String,
+            u16,
+            CanvasForwardKind,
+            CanvasForwardState,
+        )>,
+                             side: CanvasSide| {
+            entries
+                .into_iter()
+                .enumerate()
+                .map(|(idx, (_, forward_id, connection_id, port, kind, state))| {
+                    CanvasLocalPortHandle {
+                        forward_id,
+                        connection_id,
+                        port,
+                        kind,
+                        state,
+                        side,
+                        anchor_y: CANVAS_LOCAL_PORT_TOP_PAD
+                            + (idx as f32 + 0.5) * CANVAS_LOCAL_PORT_SLOT_HEIGHT,
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let left_handles = build_handles(left_entries, CanvasSide::Left);
+        let right_handles = build_handles(right_entries, CanvasSide::Right);
+
+        let mut local_anchor_by_fwd: HashMap<&str, (CanvasSide, f32)> = HashMap::new();
+        for handle in &left_handles {
+            local_anchor_by_fwd.insert(
+                handle.forward_id.as_str(),
+                (CanvasSide::Left, handle.anchor_y),
+            );
+        }
+        for handle in &right_handles {
+            local_anchor_by_fwd.insert(
+                handle.forward_id.as_str(),
+                (CanvasSide::Right, handle.anchor_y),
+            );
+        }
+
+        let mut wires = Vec::new();
+        for host in &hosts {
+            if let Some(parent_id) = &host.parent_connection_id
+                && let Some(&parent_idx) = host_index_by_id.get(parent_id)
+            {
+                let parent = &hosts[parent_idx];
+                let parent_center_x = parent.x + parent.width * 0.5;
+                let child_center_x = host.x + host.width * 0.5;
+                let (from_side, to_side) = if child_center_x >= parent_center_x {
+                    (CanvasSide::Right, CanvasSide::Left)
+                } else {
+                    (CanvasSide::Left, CanvasSide::Right)
+                };
+                wires.push(CanvasWire {
+                    id: format!("jump:{parent_id}->{}", host.connection_id),
+                    from_node_id: parent_id.clone(),
+                    to_node_id: host.connection_id.clone(),
+                    from_x: match from_side {
+                        CanvasSide::Left => parent.x,
+                        CanvasSide::Right => parent.x + parent.width,
+                    },
+                    from_y: parent.y + CANVAS_HOST_HEADER_HEIGHT * 0.5,
+                    to_x: match to_side {
+                        CanvasSide::Left => host.x,
+                        CanvasSide::Right => host.x + host.width,
+                    },
+                    to_y: host.y + CANVAS_HOST_HEADER_HEIGHT * 0.5,
+                    from_side,
+                    to_side,
+                    kind: CanvasWireKind::SshTunnel {
+                        is_jump: true,
+                        status: host.view_status,
+                    },
+                });
+            } else if host.forwards.is_empty() {
+                let from_side = opposite_side(host.facing_local_side);
+                let to_side = host.facing_local_side;
+                wires.push(CanvasWire {
+                    id: format!("ssh:local->{}", host.connection_id),
+                    from_node_id: CANVAS_LOCAL_NODE_ID.to_string(),
+                    to_node_id: host.connection_id.clone(),
+                    from_x: match from_side {
+                        CanvasSide::Left => local_x,
+                        CanvasSide::Right => local_x + CANVAS_LOCAL_WIDTH,
+                    },
+                    from_y: local_y + CANVAS_LOCAL_HEADER_HEIGHT * 0.5,
+                    to_x: match to_side {
+                        CanvasSide::Left => host.x,
+                        CanvasSide::Right => host.x + host.width,
+                    },
+                    to_y: host.y + CANVAS_HOST_HEADER_HEIGHT * 0.5,
+                    from_side,
+                    to_side,
+                    kind: CanvasWireKind::SshTunnel {
+                        is_jump: false,
+                        status: host.view_status,
+                    },
+                });
+            }
+
+            for fwd in &host.forwards {
+                let (local_side, local_anchor_y) = local_anchor_by_fwd
+                    .get(fwd.id.as_str())
+                    .copied()
+                    .unwrap_or((
+                        opposite_side(host.facing_local_side),
+                        CANVAS_LOCAL_HEADER_HEIGHT * 0.5,
+                    ));
+                let from_x = match local_side {
+                    CanvasSide::Left => local_x,
+                    CanvasSide::Right => local_x + CANVAS_LOCAL_WIDTH,
+                };
+                let to_x = match fwd.host_side {
+                    CanvasSide::Left => host.x,
+                    CanvasSide::Right => host.x + host.width,
+                };
+                wires.push(CanvasWire {
+                    id: format!("fwd:{}:{}", host.connection_id, fwd.id),
+                    from_node_id: CANVAS_LOCAL_NODE_ID.to_string(),
+                    to_node_id: host.connection_id.clone(),
+                    from_x,
+                    from_y: local_y + local_anchor_y,
+                    to_x,
+                    to_y: host.y + fwd.port_anchor_y,
+                    from_side: local_side,
+                    to_side: fwd.host_side,
+                    kind: CanvasWireKind::Forward {
+                        forward_id: fwd.id.clone(),
+                        session_id: fwd.session_id.clone(),
+                        kind: fwd.kind,
+                        bind_port: fwd.bind_port,
+                        target_port: fwd.target_port,
+                        state: fwd.state,
+                        active_connections: fwd.active_connections,
+                        bytes_total: fwd.bytes_sent.saturating_add(fwd.bytes_received),
+                    },
+                });
+            }
+        }
+
+        let mut min_x = local_x;
+        let mut min_y = local_y;
+        let mut max_x = local_x + CANVAS_LOCAL_WIDTH;
+        let mut max_y = local_y + local_height;
+        for host in &hosts {
+            min_x = min_x.min(host.x);
+            min_y = min_y.min(host.y);
+            max_x = max_x.max(host.x + host.width);
+            max_y = max_y.max(host.y + host.height);
+        }
+
+        Self {
+            local: CanvasLocalHub {
+                id: CANVAS_LOCAL_NODE_ID.to_string(),
+                x: local_x,
+                y: local_y,
+                width: CANVAS_LOCAL_WIDTH,
+                height: local_height,
+                active_forward_count,
+                total_forward_count,
+                left_handles,
+                right_handles,
+            },
+            hosts,
+            wires,
+            min_x: min_x - CANVAS_MARGIN,
+            min_y: min_y - CANVAS_MARGIN,
+            max_x: max_x + CANVAS_MARGIN,
+            max_y: max_y + CANVAS_MARGIN,
+            active_forward_count,
+            total_forward_count,
+            attention_count,
+        }
+    }
+}
+
+pub fn runtime_canvas_visible(status: ConnectionTopologyStatus) -> bool {
+    !matches!(
+        status,
+        ConnectionTopologyStatus::Disconnected | ConnectionTopologyStatus::Unknown
+    )
+}
+
+pub fn host_card_height(forward_count: usize) -> f32 {
+    if forward_count == 0 {
+        CANVAS_HOST_HEADER_HEIGHT + CANVAS_HOST_NO_FORWARDS_FOOTER_HEIGHT
+    } else {
+        CANVAS_HOST_HEADER_HEIGHT
+            + CANVAS_HOST_SECTION_LABEL_HEIGHT
+            + (forward_count as f32 * CANVAS_HOST_FORWARD_ROW_HEIGHT)
+            + CANVAS_HOST_BOTTOM_PAD
+    }
+}
+
+fn opposite_side(side: CanvasSide) -> CanvasSide {
+    match side {
+        CanvasSide::Left => CanvasSide::Right,
+        CanvasSide::Right => CanvasSide::Left,
+    }
+}
+
+fn column_x_ltr(depth_from_root: usize) -> f32 {
+    CANVAS_LOCAL_WIDTH
+        + CANVAS_COLUMN_GAP_X
+        + (depth_from_root as f32 * (CANVAS_HOST_WIDTH + CANVAS_HOP_GAP_X))
+}
+
+fn place_subtree_ltr(
+    node: &ConnectionTopologyNode,
+    depth_from_root: usize,
+    top_y: f32,
+    host_meta: &HashMap<String, CanvasHostMeta>,
+    children_by_parent: &HashMap<&str, Vec<&ConnectionTopologyNode>>,
+    positions: &mut HashMap<String, (f32, f32, f32)>,
+) -> f32 {
+    let fwd_count = host_meta
+        .get(&node.connection_id)
+        .map(|m| m.forwards.len())
+        .unwrap_or(0);
+    let self_h = host_card_height(fwd_count);
+    let x = column_x_ltr(depth_from_root);
+
+    let Some(children) = children_by_parent.get(node.connection_id.as_str()) else {
+        positions.insert(node.connection_id.clone(), (x, top_y, self_h));
+        return self_h;
+    };
+
+    let mut cursor_y = top_y;
+    for (idx, child) in children.iter().enumerate() {
+        if idx > 0 {
+            cursor_y += CANVAS_ROW_GAP_Y;
+        }
+        cursor_y += place_subtree_ltr(
+            child,
+            depth_from_root + 1,
+            cursor_y,
+            host_meta,
+            children_by_parent,
+            positions,
+        );
+    }
+    let children_span = (cursor_y - top_y).max(self_h);
+    let centered_y = top_y + (children_span - self_h) * 0.5;
+    positions.insert(node.connection_id.clone(), (x, centered_y, self_h));
+    children_span
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ConnectionTopologyEdge;
+
+    fn sample_node(
+        id: &str,
+        parent: Option<&str>,
+        host: &str,
+        status: ConnectionTopologyStatus,
+        depth: usize,
+    ) -> ConnectionTopologyNode {
+        ConnectionTopologyNode {
+            connection_id: id.to_string(),
+            parent_connection_id: parent.map(ToOwned::to_owned),
+            host: host.to_string(),
+            port: 22,
+            username: "tester".to_string(),
+            status,
+            depth,
+            ref_count: 1,
+            consumers: ConnectionTopologyConsumerSummary {
+                terminals: 1,
+                sftp: 0,
+                port_forwards: 0,
+                ide: 0,
+                node_router: 0,
+                public_mcp: 0,
+                other: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn canvas_layout_balances_hosts_and_projects_forward_and_jump_wires() {
+        let snapshot = ConnectionTopologySnapshot::new(
+            vec![
+                sample_node(
+                    "conn-a",
+                    None,
+                    "edge.example",
+                    ConnectionTopologyStatus::Active,
+                    0,
+                ),
+                sample_node(
+                    "conn-b",
+                    None,
+                    "lab.example",
+                    ConnectionTopologyStatus::Active,
+                    0,
+                ),
+                sample_node(
+                    "conn-c",
+                    Some("conn-b"),
+                    "inner.example",
+                    ConnectionTopologyStatus::Reconnecting,
+                    1,
+                ),
+                sample_node(
+                    "conn-dead",
+                    None,
+                    "closed.example",
+                    ConnectionTopologyStatus::Disconnected,
+                    0,
+                ),
+            ],
+            vec![ConnectionTopologyEdge {
+                parent_connection_id: "conn-b".to_string(),
+                child_connection_id: "conn-c".to_string(),
+            }],
+        );
+
+        let mut meta = HashMap::new();
+        meta.insert(
+            "conn-a".to_string(),
+            CanvasHostMeta {
+                display_name: Some("edge-node".to_string()),
+                node_id: Some("node-a".to_string()),
+                ide_count: 1,
+                forwards: vec![
+                    CanvasForwardInput {
+                        id: "fwd-1".to_string(),
+                        session_id: "node-a".to_string(),
+                        description: "SOCKS5".to_string(),
+                        kind: CanvasForwardKind::Dynamic,
+                        bind_address: "127.0.0.1".to_string(),
+                        bind_port: 1080,
+                        target_host: String::new(),
+                        target_port: 0,
+                        state: CanvasForwardState::Active,
+                        bytes_sent: 128,
+                        bytes_received: 512,
+                        active_connections: 1,
+                    },
+                    CanvasForwardInput {
+                        id: "fwd-2".to_string(),
+                        session_id: "node-a".to_string(),
+                        description: "Webhook".to_string(),
+                        kind: CanvasForwardKind::Remote,
+                        bind_address: "127.0.0.1".to_string(),
+                        bind_port: 8080,
+                        target_host: "127.0.0.1".to_string(),
+                        target_port: 18080,
+                        state: CanvasForwardState::Stopped,
+                        bytes_sent: 0,
+                        bytes_received: 0,
+                        active_connections: 0,
+                    },
+                ],
+                ..Default::default()
+            },
+        );
+
+        let layout = ConnectionCanvasLayout::build(&snapshot, &meta, &HashMap::new());
+        assert_eq!(layout.hosts.len(), 3);
+        assert_eq!(layout.active_forward_count, 1);
+        assert_eq!(layout.total_forward_count, 2);
+        assert_eq!(layout.attention_count, 1);
+
+        let host_a = layout
+            .hosts
+            .iter()
+            .find(|h| h.connection_id == "conn-a")
+            .unwrap();
+        let host_b = layout
+            .hosts
+            .iter()
+            .find(|h| h.connection_id == "conn-b")
+            .unwrap();
+        let host_c = layout
+            .hosts
+            .iter()
+            .find(|h| h.connection_id == "conn-c")
+            .unwrap();
+        // Left-to-right flow: Local gateway -> depth 0 hosts -> depth 1 jump downstream
+        assert!(layout.local.x + layout.local.width < host_a.x);
+        assert_eq!(host_a.x, host_b.x);
+        assert!(host_b.x + host_b.width < host_c.x);
+
+        assert!(layout.local.left_handles.is_empty());
+        assert_eq!(layout.local.right_handles.len(), 2);
+        // 2 forwards for conn-a + 1 backbone SSH link for conn-b + 1 jump link conn-b->conn-c
+        assert_eq!(layout.wires.len(), 4);
+    }
+
+    #[test]
+    fn canvas_layout_updates_anchor_sides_when_host_dragged_across_local_hub() {
+        let snapshot = ConnectionTopologySnapshot::new(
+            vec![sample_node(
+                "conn-a",
+                None,
+                "single.example",
+                ConnectionTopologyStatus::Active,
+                0,
+            )],
+            vec![],
+        );
+        let mut meta = HashMap::new();
+        meta.insert(
+            "conn-a".to_string(),
+            CanvasHostMeta {
+                display_name: None,
+                node_id: Some("node-a".to_string()),
+                ide_count: 0,
+                forwards: vec![CanvasForwardInput {
+                    id: "fwd-1".to_string(),
+                    session_id: "node-a".to_string(),
+                    description: "VNC".to_string(),
+                    kind: CanvasForwardKind::Local,
+                    bind_address: "127.0.0.1".to_string(),
+                    bind_port: 15900,
+                    target_host: "127.0.0.1".to_string(),
+                    target_port: 5900,
+                    state: CanvasForwardState::Active,
+                    bytes_sent: 10,
+                    bytes_received: 20,
+                    active_connections: 1,
+                }],
+                ..Default::default()
+            },
+        );
+
+        let default_layout = ConnectionCanvasLayout::build(&snapshot, &meta, &HashMap::new());
+        assert_eq!(default_layout.hosts[0].facing_local_side, CanvasSide::Left);
+        assert_eq!(default_layout.local.right_handles.len(), 1);
+
+        let mut offsets = HashMap::new();
+        offsets.insert("conn-a".to_string(), (-900.0, 0.0));
+        let dragged_layout = ConnectionCanvasLayout::build(&snapshot, &meta, &offsets);
+        assert_eq!(dragged_layout.hosts[0].facing_local_side, CanvasSide::Right);
+        assert_eq!(dragged_layout.local.left_handles.len(), 1);
+        assert!(dragged_layout.local.right_handles.is_empty());
+    }
+}

@@ -574,7 +574,7 @@ impl Monitor {
             });
         } else if key == "backspace" {
             self.entity.update(cx, |e, cx| {
-                let mut value = current_input_value(e, input);
+                let mut value = Zeroizing::new(current_input_value(e, input));
                 let len = value.encode_utf16().count();
                 value.pop();
                 e.replace_text_input(input, Some(0..len), &value);
@@ -586,7 +586,7 @@ impl Monitor {
             && !text.chars().any(char::is_control)
         {
             self.entity.update(cx, |e, cx| {
-                let mut value = current_input_value(e, input);
+                let mut value = Zeroizing::new(current_input_value(e, input));
                 let len = value.encode_utf16().count();
                 value.push_str(text);
                 e.replace_text_input(input, Some(0..len), &value);
@@ -871,7 +871,18 @@ impl Render for Monitor {
                 })
             }
             ContextSidebarTool::Redis => {
-                let password = self.plain_ime(HostToolsTextInput::RedisPassword, cx);
+                let password = HostToolsSecretImeFrame {
+                    anchor_id: TextInputAnchorId(0),
+                    viewport: TextInputViewport::default(),
+                    caret_visible: self
+                        .entity
+                        .read(cx)
+                        .ui
+                        .input_is_focused(HostToolsTextInput::RedisPassword),
+                    selected_range: None,
+                    active_offset: None,
+                    update_anchor: Rc::new(|_| {}),
+                };
                 let search = self.plain_ime(HostToolsTextInput::RedisSearch, cx);
                 self.entity.update(cx, |s, cx| {
                     s.render_host_redis_panel(

@@ -251,10 +251,28 @@
       "navigate_session": "Điều hướng đến phiên hoạt động",
       "new_terminal": "Terminal mới",
       "open_sftp": "Mở SFTP",
-      "close_hint": "Nhấn ra ngoài để đóng"
+      "close_hint": "Nhấn ra ngoài để đóng",
+      "open_forwards": "Mở chuyển tiếp cổng",
+      "open_ide": "Mở IDE",
+      "disconnect": "Ngắt kết nối"
     },
     "controls": {
       "instructions": "Cuộn để zoom · Kéo để di chuyển · Nhấn đúp vào nút để mở menu"
+    },
+    "canvas": {
+      "local_machine": "Cục bộ",
+      "no_forwards_session": "Phiên hoạt động · Không có chuyển tiếp",
+      "jump_hop_prefix": "Chặng #",
+      "forwards_running": "{{active}} chuyển tiếp đang chạy · {{nodes}} nút hoạt động",
+      "filter_all": "Tất cả",
+      "filter_forwards": "Chuyển tiếp",
+      "filter_attention": "Cảnh báo",
+      "fit_view": "Vừa khung hình",
+      "reset_layout": "Đặt lại bố cục",
+      "zoom_in": "Phóng to",
+      "zoom_out": "Thu nhỏ",
+      "new_connection": "Kết nối mới",
+      "attention_title": "Kết nối cần chú ý"
     }
   },
   "shortcuts_modal": {

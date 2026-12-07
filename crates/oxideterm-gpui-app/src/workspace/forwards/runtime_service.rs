@@ -2621,6 +2621,19 @@ mod tests {
                 service.registry.active_forward_counts_by_connection(),
                 HashMap::from([(connection.to_owned(), 2)])
             );
+            let snapshots = service.registry.list_forward_snapshots_by_connection();
+            let conn_snapshots = snapshots.get(connection).unwrap();
+            assert_eq!(conn_snapshots.len(), 2);
+            assert!(conn_snapshots.iter().any(|snap| {
+                snap.rule.id == running.id
+                    && snap.rule.status == oxideterm_forwarding::ForwardStatus::Active
+                    && snap.session_id == ForwardingRuntimeService::session_id_for_node(&node)
+            }));
+            assert!(conn_snapshots.iter().any(|snap| {
+                snap.rule.id == other.id
+                    && snap.rule.status == oxideterm_forwarding::ForwardStatus::Active
+                    && snap.session_id == ForwardingRuntimeService::session_id_for_node(&sibling)
+            }));
             assert_eq!(
                 handle
                     .info()
@@ -2636,7 +2649,7 @@ mod tests {
                     node,
                     None,
                     ForwardingRuntimeOperation::Stop {
-                        forward_id: running.id,
+                        forward_id: running.id.clone(),
                     },
                     None,
                 )
@@ -2645,6 +2658,27 @@ mod tests {
             assert_eq!(
                 service.registry.active_forward_counts_by_connection(),
                 HashMap::from([(connection.to_owned(), 1)])
+            );
+            let after_stop = service.registry.list_forward_snapshots_by_connection();
+            let after_conn = after_stop.get(connection).unwrap();
+            assert_eq!(after_conn.len(), 2);
+            assert_eq!(
+                after_conn
+                    .iter()
+                    .find(|snap| snap.rule.id == running.id)
+                    .unwrap()
+                    .rule
+                    .status,
+                oxideterm_forwarding::ForwardStatus::Stopped
+            );
+            assert_eq!(
+                after_conn
+                    .iter()
+                    .find(|snap| snap.rule.id == other.id)
+                    .unwrap()
+                    .rule
+                    .status,
+                oxideterm_forwarding::ForwardStatus::Active
             );
             assert!(second.get_stats(&other.id).is_ok());
             assert_eq!(

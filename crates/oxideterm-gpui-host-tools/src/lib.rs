@@ -2,6 +2,11 @@
 
 mod bridge;
 pub use bridge::*;
+mod canvas;
+pub use canvas::{
+    CanvasFrameInput, CanvasPoolEntry, CanvasTopologyFrame, CanvasViewBindings,
+    CanvasWindowRequest, ConnectionCanvasView,
+};
 mod delivery;
 mod dialogs;
 pub use dialogs::{HostToolDialogWindow, HostToolsDialogs};
@@ -13,11 +18,22 @@ mod filesystem_panel;
 mod filesystem_state;
 mod health;
 mod helpers;
+mod key_handling;
+pub use key_handling::{HostToolsConfirmKey, HostToolsKeyOutcome, HostToolsKeyRoute};
 mod lifecycle;
 mod multiplexer;
+mod panel;
+pub use panel::{
+    HostToolsContextPanelView, HostToolsPanelFrame, HostToolsPanelWindow,
+    render_host_tool_monitoring_toggle,
+};
 pub mod rail;
 mod topology;
-pub use topology::{topology_canvas, topology_node};
+pub use topology::{
+    CanvasActions, CanvasLabels, LocalGatewayTelemetry, RuntimeCanvasFilter, RuntimeCanvasState,
+    canvas_view_status_color, forward_wire_color, render_canvas_minimap, render_host_matrix_card,
+    render_local_hub_card, runtime_canvas_backdrop_and_wires, topology_canvas, topology_node,
+};
 mod types;
 mod window_text;
 
@@ -119,7 +135,9 @@ pub use helpers::{
 };
 pub use multiplexer::{mux_input_placeholder_key, mux_input_title_key};
 pub use types::*;
-pub use window_text::{HostToolsPlainTextImeFrame, HostToolsText, HostToolsTextRole};
+pub use window_text::{
+    HostToolsPlainTextImeFrame, HostToolsSecretImeFrame, HostToolsText, HostToolsTextRole,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContextSidebarTool {

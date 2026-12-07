@@ -251,10 +251,28 @@
       "navigate_session": "Zur aktiven Sitzung navigieren",
       "new_terminal": "Neues Terminal",
       "open_sftp": "SFTP öffnen",
-      "close_hint": "Außerhalb klicken zum Schließen"
+      "close_hint": "Außerhalb klicken zum Schließen",
+      "open_forwards": "Weiterleitungen öffnen",
+      "open_ide": "IDE öffnen",
+      "disconnect": "Trennen"
     },
     "controls": {
       "instructions": "Scrollen zum Zoomen · Ziehen zum Verschieben · Doppelklick auf Knoten für Menü"
+    },
+    "canvas": {
+      "local_machine": "Lokal",
+      "no_forwards_session": "Aktive Sitzung · Keine Weiterleitungen",
+      "jump_hop_prefix": "Hop #",
+      "forwards_running": "{{active}} Weiterleitungen aktiv · {{nodes}} aktive Knoten",
+      "filter_all": "Alle",
+      "filter_forwards": "Weiterleitungen",
+      "filter_attention": "Warnungen",
+      "fit_view": "Einpassen",
+      "reset_layout": "Layout zurücksetzen",
+      "zoom_in": "Vergrößern",
+      "zoom_out": "Verkleinern",
+      "new_connection": "Neue Verbindung",
+      "attention_title": "Verbindungen mit Problemen"
     }
   },
   "shortcuts_modal": {

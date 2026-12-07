@@ -1,26 +1,20 @@
 use super::*;
 use oxideterm_gpui_host_tools::*;
 
-mod health;
-mod helpers;
+mod canvas_bridge;
+mod host_tools_bridge;
 mod lifecycle;
-mod modal_keys;
-mod multiplexer;
-mod runtime;
-mod topology;
-
-use helpers::*;
 
 pub(in crate::workspace) use oxideterm_gpui_host_tools::LOCAL_HOST_CONNECTION_ID;
 pub(super) use oxideterm_gpui_host_tools::{
-    ConnectionRuntimeSection, HostSnapshotFeedback, HostToolsEntity, HostToolsEvent,
+    ConnectionRuntimeSection, HostToolsEntity, HostToolsEvent, HostToolsKeyRoute,
     HostToolsMessages, HostToolsNotice, HostToolsTextInput, HostToolsWindowIntent,
     HostToolsWindowModalSnapshot, HostToolsWindowRequest, ScheduleActionNoticeKind,
 };
 
 impl WorkspaceApp {
-    fn host_tools_selectable_text(&self, cx: &mut Context<Self>) -> HostToolsText {
-        let state = self.selectable_text_render_state(cx);
+    fn host_tools_text_for_entity(&self, owner: Entity<Self>, cx: &App) -> HostToolsText {
+        let state = self.selectable_text_render_state_for_entity(owner, cx);
         let group = selectable_text::selectable_document_group_id();
         HostToolsText::new(move |role, scope, key, text, color, cx| {
             let role = match role {

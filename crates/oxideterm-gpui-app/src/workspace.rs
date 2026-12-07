@@ -117,7 +117,7 @@ use gpui::{
     UniformListScrollHandle, Window, anchored, canvas, deferred, div, prelude::*, px, relative,
     rgb, rgba, svg,
 };
-use oxideterm_connection_monitor::{ConnectionPoolEntryState, ConnectionPoolEntrySummary};
+use oxideterm_connection_monitor::ConnectionPoolEntryState;
 use oxideterm_connections::{
     ConnectionStore, ConnectionTerminalBellPolicy, ConnectionTerminalOptions,
     ConnectionTerminalSessionLogPolicy, MoshIpFamily as SavedMoshIpFamily, MoshPredictionMode,
@@ -223,8 +223,8 @@ use oxideterm_workspace::{
 };
 
 use self::connection_monitor::{
-    ConnectionRuntimeSection, HostToolsEntity, HostToolsEvent, HostToolsMessages,
-    HostToolsWindowIntent, HostToolsWindowRequest,
+    ConnectionRuntimeSection, HostToolsEntity, HostToolsEvent, HostToolsKeyRoute,
+    HostToolsMessages, HostToolsWindowIntent, HostToolsWindowRequest,
 };
 use self::graphics::GraphicsWorkspaceEntity;
 use self::ime::{
@@ -624,6 +624,7 @@ pub(crate) struct WorkspaceApp {
     graphics_surface: Entity<graphics::GraphicsSurfaceView>,
     _graphics_subscription: Subscription,
     host_tools: Entity<HostToolsEntity>,
+    host_tools_panel: Entity<oxideterm_gpui_host_tools::HostToolsContextPanelView>,
     host_tool_dialogs: Entity<oxideterm_gpui_host_tools::HostToolsDialogs>,
     _host_tools_subscription: Subscription,
     cloud_sync: Entity<cloud_sync::CloudSyncWorkspaceEntity>,

@@ -251,10 +251,28 @@
       "navigate_session": "アクティブセッションに移動",
       "new_terminal": "新規ターミナル",
       "open_sftp": "SFTPを開く",
-      "close_hint": "外側をクリックして閉じる"
+      "close_hint": "外側をクリックして閉じる",
+      "open_forwards": "ポートフォワードを開く",
+      "open_ide": "リモート IDE を開く",
+      "disconnect": "切断"
     },
     "controls": {
       "instructions": "スクロールでズーム · ドラッグでパン · ノードをダブルクリックでメニュー"
+    },
+    "canvas": {
+      "local_machine": "ローカル",
+      "no_forwards_session": "アクティブセッション · 転送なし",
+      "jump_hop_prefix": "経由 #",
+      "forwards_running": "{{active}} 件の転送が稼働中 · {{nodes}} ノード",
+      "filter_all": "すべて",
+      "filter_forwards": "転送",
+      "filter_attention": "要注意",
+      "fit_view": "全体表示",
+      "reset_layout": "レイアウトをリセット",
+      "zoom_in": "拡大",
+      "zoom_out": "縮小",
+      "new_connection": "新規接続",
+      "attention_title": "注意が必要な接続"
     }
   },
   "shortcuts_modal": {

@@ -218,6 +218,26 @@ impl ForwardingWorkspaceEntity {
         );
     }
 
+    pub(in crate::workspace) fn request_node_operation(
+        &mut self,
+        node_id: NodeId,
+        owner_connection_id: Option<String>,
+        message_key: &'static str,
+        operation: ForwardingRuntimeOperation,
+    ) {
+        // Canvas toggles operate directly against the connection's forwarding manager
+        // even when no dedicated Forwards tab is mounted for that node.
+        self.runtime_service.submit_operation(
+            TabId(0),
+            node_id,
+            owner_connection_id,
+            message_key,
+            false,
+            operation,
+            self.worker_tx.clone(),
+        );
+    }
+
     pub(in crate::workspace) fn operation_pending(&self, id: TabId, cx: &App) -> bool {
         self.page_for(id, cx)
             .is_some_and(ForwardsPageState::pending)

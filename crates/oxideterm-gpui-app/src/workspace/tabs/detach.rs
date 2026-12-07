@@ -1772,16 +1772,9 @@ impl WorkspaceApp {
         match (kind, root_pane) {
             (TabKind::FileManager, _) => self.render_file_manager_surface(window, cx),
             (TabKind::Graphics, _) => self.render_graphics_surface(),
-            (TabKind::Runtime, _) => self.render_connection_runtime_surface(cx),
-            (TabKind::ConnectionPool, _) => {
-                // Detached windows can outlive the UI route that created them.
-                // Preserve compatibility by rendering the runtime overview.
-                self.host_tools.update(cx, |host_tools, _cx| {
-                    host_tools.reset_runtime_section();
-                });
-                self.render_connection_runtime_surface(cx)
+            (TabKind::Runtime | TabKind::ConnectionPool | TabKind::Topology, _) => {
+                self.render_connection_canvas(tab_id, kind, cx)
             }
-            (TabKind::Topology, _) => self.render_topology_surface(cx),
             (TabKind::NotificationCenter, _) => self.render_notification_center_surface(cx),
             (TabKind::SessionManager, _) => self.render_session_manager_surface(window, cx),
             (TabKind::PluginManager, _) => self.render_plugin_manager_surface(cx),

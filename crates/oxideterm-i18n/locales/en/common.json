@@ -258,10 +258,28 @@
       "navigate_session": "Navigate to Active Session",
       "new_terminal": "New Terminal",
       "open_sftp": "Open SFTP",
-      "close_hint": "Click outside to close"
+      "close_hint": "Click outside to close",
+      "open_forwards": "Open Forwards",
+      "open_ide": "Open IDE",
+      "disconnect": "Disconnect"
     },
     "controls": {
       "instructions": "Scroll to zoom · Drag to pan · Double-click node for menu"
+    },
+    "canvas": {
+      "local_machine": "Local",
+      "no_forwards_session": "Active session · No forwards",
+      "jump_hop_prefix": "Hop #",
+      "forwards_running": "{{active}} forwards active · {{nodes}} live nodes",
+      "filter_all": "All",
+      "filter_forwards": "Forwards",
+      "filter_attention": "Attention",
+      "fit_view": "Fit view",
+      "reset_layout": "Reset layout",
+      "zoom_in": "Zoom in",
+      "zoom_out": "Zoom out",
+      "new_connection": "New Connection",
+      "attention_title": "Connections Needing Attention"
     }
   },
   "plugin": {
