@@ -124,7 +124,9 @@ rustPlatform.buildRustPackage {
     #    the matching entry below with the `got:` sha256 output.
     # 4. Run `nix flake check -L` to ensure package checks pass.
     outputHashes = {
-      "russh-0.65.0" = "sha256-1PUooricsd02sjf/bQukGDgM/w0+dqj555bpxF6K1dA=";
+      "nix-0.26.4" = "sha256-4tNa0Vz4ks4Z5mVfGaPCx6rVS6FHPDq7lhgkGlEk454=";
+      "russh-0.66.1" = "sha256-gAlCgxwYlKSomqzl0+hQdbCtLilYsoKKwweLx8z0+5k=";
+      "ssh-key-0.7.0-rc.13" = "sha256-o7UgccdXGTBL5ETrIpjTXQW421flMCiuwFJ7lELEiwk=";
     };
   };
 
