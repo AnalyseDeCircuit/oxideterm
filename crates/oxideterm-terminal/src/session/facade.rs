@@ -596,7 +596,8 @@ impl TerminalSession {
             .search_source()?
             .history_identity_and_switches();
         Some((
-            self.input_version.load(std::sync::atomic::Ordering::Acquire)
+            self.input_version
+                .load(std::sync::atomic::Ordering::Acquire)
                 .wrapping_add(self.backend.automatic_input_count()),
             identity,
             switches,
@@ -605,7 +606,8 @@ impl TerminalSession {
 
     fn accepted_input(&mut self, has_input: bool) {
         if has_input {
-            self.input_version.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            self.input_version
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         }
     }
 
@@ -683,9 +685,13 @@ impl TerminalSession {
         text: bool,
         observed: (u64, u64, u64),
         cancelled: tokio_util::sync::CancellationToken,
-    ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
+    ) -> Result<tokio::sync::oneshot::Receiver<crate::ObservedInputOutcome>> {
         self.backend.write_observed_input(
-            input, text, observed, self.input_version.clone(), cancelled,
+            input,
+            text,
+            observed,
+            self.input_version.clone(),
+            cancelled,
         )
     }
 
@@ -716,7 +722,8 @@ impl TerminalSession {
         &mut self,
         rules: Option<Arc<oxideterm_terminal_triggers::CompiledTriggerSet>>,
     ) {
-        self.backend.set_trigger_rules(rules.filter(|rules| rules.has_output_triggers()));
+        self.backend
+            .set_trigger_rules(rules.filter(|rules| rules.has_output_triggers()));
     }
 
     pub fn serial_runtime_options(&self) -> Option<SerialRuntimeOptions> {

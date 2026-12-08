@@ -6,7 +6,11 @@ use std::{
 };
 use tokio::runtime::Runtime;
 
+type PtyGate = tokio::sync::oneshot::Sender<tokio::sync::oneshot::Sender<()>>;
+
 struct Peer {
+    hold_pty: crossbeam_channel::Receiver<PtyGate>,
+    closed: crossbeam_channel::Sender<ChannelId>,
     ready: crossbeam_channel::Sender<(server::Handle, ChannelId)>,
     input: crossbeam_channel::Sender<(Vec<u8>, Instant)>,
     resize: crossbeam_channel::Sender<(u32, u32)>,
@@ -60,11 +64,24 @@ impl server::Handler for Peer {
         _: &[(Pty, u32)],
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        if let Ok(gate) = self.hold_pty.try_recv() {
+            let (resume, wait) = tokio::sync::oneshot::channel();
+            let _ = gate.send(resume);
+            let _ = wait.await;
+        }
         if self.refuse == Some("pty") {
             session.channel_failure(channel)
         } else {
             session.channel_success(channel)
         }
+    }
+    async fn channel_close(
+        &mut self,
+        channel: ChannelId,
+        _: &mut server::Session,
+    ) -> Result<(), Self::Error> {
+        let _ = self.closed.send(channel);
+        Ok(())
     }
     async fn shell_request(
         &mut self,
@@ -162,6 +179,10 @@ impl server::Handler for Peer {
 }
 
 pub struct SshPeer {
+    #[allow(dead_code)]
+    pub hold_pty: crossbeam_channel::Sender<PtyGate>,
+    #[allow(dead_code)]
+    pub closed: crossbeam_channel::Receiver<ChannelId>,
     pub runtime: Arc<Runtime>,
     pub config: Option<SshConfig>,
     pub registry: oxideterm_ssh::SshConnectionRegistry,
@@ -180,6 +201,13 @@ impl SshPeer {
         Self::with_requests(auth_delay, None)
     }
     pub fn with_requests(auth_delay: Duration, refuse: Option<&'static str>) -> Self {
+        Self::with_server_config(auth_delay, refuse, server::Config::default())
+    }
+    pub fn with_server_config(
+        auth_delay: Duration,
+        refuse: Option<&'static str>,
+        config: server::Config,
+    ) -> Self {
         let runtime = Arc::new(Runtime::new().unwrap());
         let listener = runtime
             .block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))
@@ -195,8 +223,10 @@ impl SshPeer {
         let config = Arc::new(server::Config {
             keys: vec![key],
             auth_rejection_time: Duration::ZERO,
-            ..Default::default()
+            ..config
         });
+        let (closed_tx, closed) = crossbeam_channel::unbounded();
+        let (hold_pty, pty_gate) = crossbeam_channel::unbounded();
         let (ready_tx, ready_rx) = crossbeam_channel::unbounded();
         let (input_tx, input) = crossbeam_channel::unbounded();
         let (resize_tx, resize) = crossbeam_channel::unbounded();
@@ -207,6 +237,8 @@ impl SshPeer {
                 config,
                 socket,
                 Peer {
+                    closed: closed_tx,
+                    hold_pty: pty_gate,
                     ready: ready_tx,
                     input: input_tx,
                     resize: resize_tx,
@@ -233,6 +265,8 @@ impl SshPeer {
         let registry = oxideterm_ssh::SshConnectionRegistry::new(Default::default());
         registry.set_task_runtime(runtime.handle().clone());
         Self {
+            hold_pty,
+            closed,
             runtime,
             config: Some(config),
             registry,

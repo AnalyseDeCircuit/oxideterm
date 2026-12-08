@@ -126,12 +126,6 @@ impl WorkspaceApp {
     }
 
     fn clear_discovery_prompts(&mut self, instance: &str, cx: &mut Context<Self>) {
-        let owns_form = self
-            .connection_form_state(cx)
-            .form
-            .as_ref()
-            .and_then(|f| f.discovery_origin.as_ref())
-            .is_some_and(|o| o.instance_id == instance);
         self.connections.flow.update(cx, |flow, cx| {
             if flow
                 .keyboard_interactive_challenge()
@@ -142,9 +136,7 @@ impl WorkspaceApp {
             if flow.host_key_discovery_instance() == Some(instance) {
                 flow.clear_host_key_challenge(cx);
             }
-            if owns_form {
-                flow.begin_connection_form_exit(Duration::ZERO, cx);
-            }
+            flow.dismiss_discovery_form(instance, cx);
         });
     }
 
@@ -217,108 +209,5 @@ impl WorkspaceApp {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::workspace::{
-        WorkspaceWindowShell, session_manager::tests::isolated_workspace_fixture,
-    };
-    use gpui::AppContext;
-
-    #[gpui::test]
-    fn public_mcp_closing_discovery_window_releases_only_its_ssh_form(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_MCP_DISCOVERY_WINDOW") else {
-            return;
-        };
-        cx.executor().allow_parking();
-        let origin = cx.add_window(|window, cx| {
-            let ws = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
-            WorkspaceWindowShell::new(ws, window, cx)
-        });
-        let ws = origin
-            .read_with(cx, |shell, _| shell.session_entity())
-            .unwrap();
-        let survivor =
-            cx.add_window(|window, cx| WorkspaceWindowShell::new(ws.clone(), window, cx));
-        let kept = survivor
-            .update(cx, |_, window, cx| {
-                ws.update(cx, |this, cx| {
-                    this.create_local_terminal_tab_with_config(
-                        Default::default(),
-                        "keep".into(),
-                        window,
-                        cx,
-                    )
-                    .unwrap();
-                    let pane = this.active_pane_id(cx).unwrap();
-                    let session = this
-                        .tab_host
-                        .read(cx)
-                        .terminal_session_id_for_pane(pane)
-                        .unwrap();
-                    (
-                        session,
-                        this.terminal_pane_for_session(session, cx)
-                            .unwrap()
-                            .read(cx)
-                            .shared_session(),
-                    )
-                })
-            })
-            .unwrap();
-        let token = tokio_util::sync::CancellationToken::new();
-        let (instance, _watch) = origin
-            .update(cx, |_, window, cx| {
-                ws.update(cx, |this, cx| {
-                    this.open_new_connection_form(window, cx);
-                    let pending = oxideterm_discovery::DiscoveryOrigin::new(
-                        "fleet".into(),
-                        "one".into(),
-                        uuid::Uuid::new_v4(),
-                    );
-                    let instance = pending.instance_id.clone();
-                    this.update_connection_form_state(cx, |state| {
-                        state.form.as_mut().unwrap().discovery_origin = Some(pending)
-                    });
-                    let token = token.clone();
-                    (
-                        instance.clone(),
-                        this.watch_discovery_prompt_window(
-                            window,
-                            Some(instance),
-                            move || {
-                                token.cancel();
-                                true
-                            },
-                            cx,
-                        ),
-                    )
-                })
-            })
-            .unwrap();
-        origin
-            .update(cx, |_, window, _| window.remove_window())
-            .unwrap();
-        cx.run_until_parked();
-        assert!(token.is_cancelled());
-        survivor
-            .update(cx, |_, window, cx| {
-                ws.update(cx, |this, cx| {
-                    assert!(this.connection_form_state(cx).form.is_none());
-                    this.open_new_connection_form(window, cx);
-                    this.update_connection_form_state(cx, |state| {
-                        state.form.as_mut().unwrap().host = "surviving-draft".into()
-                    });
-                    this.clear_discovery_prompts(&instance, cx);
-                    let pane = this.terminal_pane_for_session(kept.0, cx).unwrap();
-                    assert!(Arc::ptr_eq(&kept.1, &pane.read(cx).shared_session()));
-                    assert_eq!(
-                        this.connection_form_state(cx).form.as_ref().unwrap().host,
-                        "surviving-draft"
-                    );
-                })
-            })
-            .unwrap();
-    }
-}
+#[path = "discovery_tests.rs"]
+mod tests;

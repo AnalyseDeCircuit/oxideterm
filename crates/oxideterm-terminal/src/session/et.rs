@@ -107,7 +107,7 @@ impl EtTerminalSession {
             None,
         );
         let (tx, commands) = tokio::sync::mpsc::channel(32);
-        parser_state.command_tx = Some(tx);
+        parser_state.command_tx = Some(tx.into());
         parser_state.set_recording_context(audit.as_ref());
         let (event_tx, events) = crate::backpressure::byte_bounded_channel_with_activity(
             crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
@@ -820,10 +820,10 @@ async fn run_et_terminal_worker(
                             Some(SshTransportCommand::Data(bytes)) => client.send_input(bytes).await,
                             Some(SshTransportCommand::TrackedData { mut bytes, guard: None, completed }) => {
                                 let result = client.send_input(std::mem::take(&mut *bytes)).await;
-                                completed(result.is_ok());
+                                completed(if result.is_ok() { oxideterm_ssh::SshTrackedWriteOutcome::Completed } else { oxideterm_ssh::SshTrackedWriteOutcome::Rejected });
                                 result
                             }
-                            Some(SshTransportCommand::TrackedData { completed, .. }) => { completed(false); continue; }
+                            Some(SshTransportCommand::TrackedData { completed, .. }) => { completed(oxideterm_ssh::SshTrackedWriteOutcome::Rejected); continue; }
                             Some(SshTransportCommand::Resize { cols, rows }) => client.resize(cols, rows).await,
                             Some(SshTransportCommand::Close) | None => return true,
                         };

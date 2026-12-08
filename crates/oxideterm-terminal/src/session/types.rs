@@ -10,6 +10,19 @@ pub enum TerminalSessionKind {
     ContainerExec,
 }
 
+impl TerminalSessionKind {
+    pub const fn supports_observed_input(self) -> bool {
+        matches!(self, Self::LocalPty | Self::SshPty | Self::Telnet)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservedInputOutcome {
+    Rejected,
+    PartiallyDelivered,
+    Accepted,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SshShellReadiness {
     #[default]
@@ -65,8 +78,7 @@ pub enum SerialControlLine {
     RequestToSend,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, Default)]
 pub enum SerialLineEnding {
     Lf,
     CrLf,
@@ -75,9 +87,7 @@ pub enum SerialLineEnding {
     None,
 }
 
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, Default)]
 pub enum SerialDisplayMode {
     #[default]
     Text,
@@ -85,15 +95,12 @@ pub enum SerialDisplayMode {
     Mixed,
 }
 
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, Default)]
 pub enum SerialSendMode {
     #[default]
     Text,
     Hex,
 }
-
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SerialRuntimeOptions {
@@ -209,7 +216,7 @@ pub trait TerminalSessionBackend: Send {
         _observed: (u64, u64, u64),
         _input_version: Arc<std::sync::atomic::AtomicU64>,
         _cancelled: tokio_util::sync::CancellationToken,
-    ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
+    ) -> Result<tokio::sync::oneshot::Receiver<ObservedInputOutcome>> {
         bail!("This terminal has no guarded input writer")
     }
     /// Displays bytes on the pane screen only: the payload never reaches the
@@ -252,11 +259,7 @@ pub trait TerminalSessionBackend: Send {
     fn serial_control_state(&self) -> Option<SerialControlState> {
         None
     }
-    fn set_serial_control_line(
-        &mut self,
-        _line: SerialControlLine,
-        _asserted: bool,
-    ) -> Result<()> {
+    fn set_serial_control_line(&mut self, _line: SerialControlLine, _asserted: bool) -> Result<()> {
         bail!("Serial control lines are only supported by serial sessions")
     }
     fn send_serial_break(&mut self) -> Result<()> {
@@ -328,8 +331,17 @@ pub trait TerminalSessionBackend: Send {
     fn tmux_state(&self) -> Option<crate::TmuxUiState> {
         None
     }
-    fn tmux_action(&mut self, _action: crate::TmuxAction, audit: oxideterm_audit::AuditOperation) -> Result<bool> {
-        audit.finish(oxideterm_audit::AuditOutcome::Unchanged, oxideterm_audit::AuditEvidence::Dispatch, None, None);
+    fn tmux_action(
+        &mut self,
+        _action: crate::TmuxAction,
+        audit: oxideterm_audit::AuditOperation,
+    ) -> Result<bool> {
+        audit.finish(
+            oxideterm_audit::AuditOutcome::Unchanged,
+            oxideterm_audit::AuditEvidence::Dispatch,
+            None,
+            None,
+        );
         Ok(false)
     }
     fn tmux_separator_at(&self, _col: usize, _row: usize) -> Option<crate::TmuxSeparator> {
@@ -403,9 +415,17 @@ pub trait TerminalSessionBackend: Send {
         &self,
         previous: &TerminalSnapshot,
         allow_defer: bool,
-    ) -> Option<(TerminalSnapshot, Option<crate::TerminalSelectionRange>, TermMode)> {
+    ) -> Option<(
+        TerminalSnapshot,
+        Option<crate::TerminalSelectionRange>,
+        TermMode,
+    )> {
         let _ = allow_defer;
-        Some((self.snapshot_incremental(previous), self.selection(), self.mode()))
+        Some((
+            self.snapshot_incremental(previous),
+            self.selection(),
+            self.mode(),
+        ))
     }
     fn snapshot_with_display_offset(
         &self,
@@ -419,7 +439,9 @@ pub trait TerminalSessionBackend: Send {
     fn terminate_active_task(&mut self) -> Result<()>;
     fn kill_active_task(&mut self) -> Result<()>;
     fn shutdown(&mut self);
-    fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> { None }
+    fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        None
+    }
     fn ssh_connection_handle(&self) -> Option<SshConnectionHandle> {
         None
     }

@@ -429,7 +429,8 @@ impl WorkspaceApp {
                 }
                 // Keep commands out of tab titles, saved shell identities and split metadata.
                 let title = self.local_terminal_tab_title();
-                self.create_local_terminal_tab_with_config(config, title, window, cx)
+                self.create_local_terminal_tab_with_owned_session(config, title, window, cx)
+                    .map(|_| ())
             }
             NativeConnectionLaunch::SavedConnection(launch) => {
                 self.open_saved_connection_with_sftp(
@@ -1182,7 +1183,6 @@ impl WorkspaceApp {
             cx,
         );
         self.bind_terminal_location(tab_id, pane_id, session_id, cx);
-        self.mark_manual_terminal_created(session_id, cx);
         let surface = standalone_connections::StandaloneConnectionSurface::Terminal(session_id);
         self.standalone_connections
             .bind_surface_for_attempt(&connection_attempt_id, surface);
@@ -1247,7 +1247,6 @@ impl WorkspaceApp {
             cx,
         );
         self.bind_terminal_location(tab_id, pane_id, session_id, cx);
-        self.mark_manual_terminal_created(session_id, cx);
         let surface = standalone_connections::StandaloneConnectionSurface::Terminal(session_id);
         self.standalone_connections
             .bind_surface_for_attempt(connection_attempt_id, surface);
@@ -1790,6 +1789,7 @@ impl WorkspaceApp {
             config,
             title,
             SshConnectionIntent::Mosh(MoshConnectionOptions {
+                origin: TerminalLaunchOrigin::Other,
                 saved_profile_id: None,
                 server_executable: oxideterm_mosh::DEFAULT_MOSH_SERVER_EXECUTABLE.to_string(),
                 udp_host_override: None,
@@ -1829,6 +1829,7 @@ impl WorkspaceApp {
             config,
             title,
             SshConnectionIntent::Et(EtConnectionOptions {
+                origin: TerminalLaunchOrigin::Other,
                 saved_profile_id: None,
                 et_port: launch.et_port,
                 et_host_override: None,

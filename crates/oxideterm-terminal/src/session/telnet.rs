@@ -26,6 +26,7 @@ const TELNET_URI_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_
 const TELNET_URI_PROMPT_TAIL_LIMIT: usize = 256;
 
 pub struct TelnetSession {
+    shutdown_token: tokio_util::sync::CancellationToken,
     audit: Option<oxideterm_audit::AuditContext>,
     recording_sink: Option<oxideterm_audit::RecordingSink>,
     recording_pending: Option<crate::recording_output::RecordingOutput>,
@@ -66,7 +67,8 @@ enum TelnetCommand {
     Observed {
         bytes: zeroize::Zeroizing<Vec<u8>>,
         claim: Box<dyn FnOnce(u64, &mut dyn FnMut() -> bool) -> bool + Send>,
-        reply: tokio::sync::oneshot::Sender<bool>,
+        cancelled: tokio_util::sync::CancellationToken,
+        reply: tokio::sync::oneshot::Sender<ObservedInputOutcome>,
     },
     Control(TelnetControlCommand),
     Resize {
@@ -280,6 +282,7 @@ impl TelnetSession {
         let login =
             login.map(|credentials| (credentials, Arc::new(std::sync::atomic::AtomicU64::new(0))));
         let login_input_count = login.as_ref().map(|(_, count)| count.clone());
+        let shutdown_token = tokio_util::sync::CancellationToken::new();
         let runtime = Runtime::new().ok();
         if let Some(runtime) = runtime.as_ref() {
             let worker_config = config.clone();
@@ -290,6 +293,7 @@ impl TelnetSession {
                 encoding,
                 resize,
                 command_rx,
+                shutdown_token.clone(),
                 worker_tx,
             ));
         } else {
@@ -299,6 +303,7 @@ impl TelnetSession {
         }
 
         Self {
+            shutdown_token,
             audit,
             recording_sink,
             recording_pending,
@@ -850,7 +855,7 @@ impl TerminalSessionBackend for TelnetSession {
         (version, identity, switches): (u64, u64, u64),
         input_version: Arc<std::sync::atomic::AtomicU64>,
         cancelled: tokio_util::sync::CancellationToken,
-    ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
+    ) -> Result<tokio::sync::oneshot::Receiver<crate::ObservedInputOutcome>> {
         anyhow::ensure!(
             self.connected
                 && self.lifecycle.is_running()
@@ -870,6 +875,7 @@ impl TerminalSessionBackend for TelnetSession {
         let login = self.login_input_count.clone();
         let term = Arc::downgrade(&self.term);
         let parsed_output = self.parsed_output.clone();
+        let claim_token = cancelled.clone();
         let claim = Box::new(move |received_output, write: &mut dyn FnMut() -> bool| {
             use std::sync::atomic::Ordering::{AcqRel, Acquire};
             let Some(term) = term.upgrade() else {
@@ -878,7 +884,7 @@ impl TerminalSessionBackend for TelnetSession {
             let term = term.lock();
             let expected =
                 version.wrapping_sub(login.as_ref().map_or(0, |count| count.load(Acquire)));
-            if cancelled.is_cancelled()
+            if claim_token.is_cancelled()
                 || parsed_output.load(Acquire) != received_output
                 || (term.history_identity(), term.history_switches()) != (identity, switches)
                 || input_version
@@ -901,6 +907,7 @@ impl TerminalSessionBackend for TelnetSession {
         self.send_command(TelnetCommand::Observed {
             bytes: zeroize::Zeroizing::new(bytes),
             claim,
+            cancelled,
             reply,
         })?;
         Ok(receipt)
@@ -1230,6 +1237,7 @@ impl TerminalSessionBackend for TelnetSession {
     }
 
     fn shutdown(&mut self) {
+        self.shutdown_token.cancel();
         if matches!(self.lifecycle, TerminalLifecycle::Closed) {
             return;
         }
@@ -1370,6 +1378,47 @@ fn login_line(value: &[u8]) -> zeroize::Zeroizing<Vec<u8>> {
     line
 }
 
+// A session can drop its private runtime while a short socket write is suspended.
+struct PartialTelnetWrite(Option<tokio::sync::oneshot::Sender<ObservedInputOutcome>>);
+
+impl Drop for PartialTelnetWrite {
+    fn drop(&mut self) {
+        if let Some(reply) = self.0.take() {
+            let _ = reply.send(ObservedInputOutcome::PartiallyDelivered);
+        }
+    }
+}
+
+async fn finish_observed_telnet_write(
+    writer: &mut (impl tokio::io::AsyncWrite + Unpin),
+    bytes: &[u8],
+    mut offset: usize,
+    cancelled: &tokio_util::sync::CancellationToken,
+    shutdown: &tokio_util::sync::CancellationToken,
+    reply: tokio::sync::oneshot::Sender<ObservedInputOutcome>,
+) -> std::io::Result<()> {
+    let mut receipt = PartialTelnetWrite(Some(reply));
+    while offset < bytes.len() {
+        let result = tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => return Ok(()),
+            _ = shutdown.cancelled() => return Ok(()),
+            _ = receipt.0.as_mut().unwrap().closed() => return Ok(()),
+            result = writer.write(&bytes[offset..]) => result,
+        };
+        match result? {
+            0 => return Err(std::io::ErrorKind::WriteZero.into()),
+            n => offset += n,
+        }
+    }
+    let _ = receipt
+        .0
+        .take()
+        .unwrap()
+        .send(ObservedInputOutcome::Accepted);
+    Ok(())
+}
+
 async fn run_telnet_worker(
     config: TelnetSessionConfig,
     login: Option<(TelnetLoginCredentials, Arc<std::sync::atomic::AtomicU64>)>,
@@ -1377,6 +1426,7 @@ async fn run_telnet_worker(
     encoding: TerminalEncoding,
     initial_resize: TerminalResize,
     mut command_rx: tokio::sync::mpsc::Receiver<TelnetCommand>,
+    shutdown_token: tokio_util::sync::CancellationToken,
     worker_tx: crate::backpressure::ByteBoundedSender<TelnetWorkerEvent>,
 ) {
     if let Some(command) = config.pre_connect_command.clone()
@@ -1425,6 +1475,7 @@ async fn run_telnet_worker(
     let mut received_output = 0_u64;
     loop {
         tokio::select! {
+            _ = shutdown_token.cancelled() => break,
             sent = async {
                 match &mut pending_output {
                     Some(send) => send.await,
@@ -1477,27 +1528,30 @@ async fn run_telnet_worker(
             }
             command = command_rx.recv() => {
                 match command {
-                    Some(TelnetCommand::Observed { bytes, claim, reply }) => {
+                    Some(TelnetCommand::Observed { bytes, claim, cancelled, reply }) => {
+                        use ObservedInputOutcome::Rejected;
                         let encoded = zeroize::Zeroizing::new(codec.encode_client_data(&bytes));
-                        let mut written = Ok(0);
-                        if reply.is_closed()
-                            || !claim(received_output, &mut || { written = writer.try_write(&encoded); matches!(written, Ok(n) if n > 0) }) {
-                            let _ = reply.send(false);
+                        let mut first = Ok(0);
+                        if shutdown_token.is_cancelled() || reply.is_closed()
+                            || !claim(received_output, &mut || {
+                                if shutdown_token.is_cancelled() || reply.is_closed() { return false; }
+                                first = writer.try_write(&encoded);
+                                matches!(first, Ok(n) if n > 0)
+                            }) {
+                            let _ = reply.send(Rejected);
                             continue;
                         }
-                        // A busy socket refuses this observation instead of replaying it after a wait.
-                        match written {
-                            Ok(n) if n > 0 => {
-                                let ok = writer.write_all(&encoded[n..]).await.is_ok();
-                                let _ = reply.send(ok);
-                                if !ok { let _ = worker_tx.send_control(TelnetWorkerEvent::Closed); break; }
+                        let failed = match first {
+                            Ok(0) => { let _ = reply.send(Rejected); false }
+                            Ok(n) => finish_observed_telnet_write(&mut writer, &encoded, n, &cancelled, &shutdown_token, reply).await.is_err(),
+                            Err(error) => {
+                                let _ = reply.send(Rejected);
+                                error.kind() != std::io::ErrorKind::WouldBlock
                             }
-                            Err(error) if error.kind() != std::io::ErrorKind::WouldBlock => {
-                                let _ = reply.send(false);
-                                let _ = worker_tx.send_control(TelnetWorkerEvent::Closed);
-                                break;
-                            }
-                            _ => { let _ = reply.send(false); }
+                        };
+                        if failed {
+                            let _ = worker_tx.send_control(TelnetWorkerEvent::Closed);
+                            break;
                         }
                     }
                     Some(TelnetCommand::Data(bytes)) => {
@@ -1569,6 +1623,41 @@ mod telnet_tests {
         }
     }
 
+    #[tokio::test]
+    async fn observed_telnet_short_write_drops_the_remainder_on_cancellation() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut writer, mut peer) = tokio::io::duplex(3);
+        let input = b"abcdef";
+        let n = writer.write(input).await.unwrap();
+        assert_eq!(n, 3);
+        let token = tokio_util::sync::CancellationToken::new();
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let (reply, receipt) = tokio::sync::oneshot::channel();
+        let mut resume = Box::pin(finish_observed_telnet_write(
+            &mut writer,
+            input,
+            n,
+            &token,
+            &shutdown,
+            reply,
+        ));
+        tokio::select! {
+            biased;
+            _ = &mut resume => panic!("full socket accepted the remainder"),
+            _ = std::future::ready(()) => {}
+        }
+        token.cancel();
+        resume.await.unwrap();
+        assert_eq!(
+            receipt.await.unwrap(),
+            ObservedInputOutcome::PartiallyDelivered
+        );
+        drop(writer);
+        let mut received = Vec::new();
+        peer.read_to_end(&mut received).await.unwrap();
+        assert_eq!(received, b"abc");
+    }
+
     #[test]
     fn public_mcp_telnet_writer_rechecks_revocation_before_sending_escaped_data() {
         use std::io::{Read, Write};
@@ -1608,7 +1697,10 @@ mod telnet_tests {
             .unwrap();
         token.cancel();
         drop(grid);
-        assert!(!stale.blocking_recv().unwrap());
+        assert_eq!(
+            stale.blocking_recv().unwrap(),
+            crate::ObservedInputOutcome::Rejected
+        );
         // Hold the request between enqueue and delivery so the parser can catch up with a log line.
         let (staged, mut queued) = tokio::sync::mpsc::channel(1);
         let transport = std::mem::replace(&mut session.command_tx, staged);
@@ -1644,20 +1736,29 @@ mod telnet_tests {
                 Default::default(),
             )
             .unwrap();
-        assert!(!unread.blocking_recv().unwrap());
+        assert_eq!(
+            unread.blocking_recv().unwrap(),
+            crate::ObservedInputOutcome::Rejected
+        );
         while !session.buffer_text().contains("ordinary log") {
             assert!(Instant::now() < until);
             session.read_pending();
         }
         session.send_command(queued.try_recv().unwrap()).unwrap();
-        assert!(receipt.blocking_recv().unwrap());
+        assert_eq!(
+            receipt.blocking_recv().unwrap(),
+            crate::ObservedInputOutcome::Accepted
+        );
         let mut received = [0; 3];
         peer.read_exact(&mut received).unwrap();
         assert_eq!(received, [255, 255, b'!']);
         let stale = session
             .write_observed_input(b"duplicate", true, observed, version, Default::default())
             .unwrap();
-        assert!(!stale.blocking_recv().unwrap());
+        assert_eq!(
+            stale.blocking_recv().unwrap(),
+            crate::ObservedInputOutcome::Rejected
+        );
     }
 
     #[test]

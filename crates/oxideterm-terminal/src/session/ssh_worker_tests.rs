@@ -124,7 +124,10 @@ fn public_mcp_observed_ssh_input_cannot_follow_a_tui_back_to_the_shell() {
             cancellation.clone(),
         )
         .unwrap();
-    assert!(!stale.blocking_recv().unwrap());
+    assert_eq!(
+        stale.blocking_recv().unwrap(),
+        crate::ObservedInputOutcome::Rejected
+    );
     fixture.send(b"\r\n[sudo] password for fixture: ");
     wait_until(|| {
         fixture
@@ -142,7 +145,10 @@ fn public_mcp_observed_ssh_input_cannot_follow_a_tui_back_to_the_shell() {
             cancellation.clone(),
         )
         .unwrap();
-    assert!(!stale.blocking_recv().unwrap());
+    assert_eq!(
+        stale.blocking_recv().unwrap(),
+        crate::ObservedInputOutcome::Rejected
+    );
     let version = fixture.terminal.automatic_input_count();
     // Stall the ordered writer so revocation happens after the second message is queued.
     let (blocked, wait) = std::sync::mpsc::sync_channel(0);
@@ -175,7 +181,10 @@ fn public_mcp_observed_ssh_input_cannot_follow_a_tui_back_to_the_shell() {
         .unwrap();
     cancellation.cancel();
     release.send(()).unwrap();
-    assert!(!cancelled.blocking_recv().unwrap());
+    assert_eq!(
+        cancelled.blocking_recv().unwrap(),
+        crate::ObservedInputOutcome::Rejected
+    );
     assert_eq!(
         fixture
             .input
@@ -194,7 +203,10 @@ fn public_mcp_observed_ssh_input_cannot_follow_a_tui_back_to_the_shell() {
             Default::default(),
         )
         .unwrap();
-    assert!(receipt.blocking_recv().unwrap());
+    assert_eq!(
+        receipt.blocking_recv().unwrap(),
+        crate::ObservedInputOutcome::Accepted
+    );
     // SSH orders channel input. An incorrectly retained interrupt would arrive
     // first or share this delivery with the valid input.
     assert_eq!(
@@ -1071,6 +1083,112 @@ fn public_mcp_ssh_readiness_reports_refused_pty_and_shell() {
         term.shutdown();
         wait_until(|| term.shared.finished.load(Ordering::Acquire));
     }
+}
+
+#[test]
+fn observed_ssh_write_reports_partial_delivery_and_rejects_an_exhausted_window() {
+    use oxideterm_ssh::SshTrackedWriteOutcome;
+    // With a one-byte window russh's half-window threshold never grants more credit.
+    let mut peer = ssh_peer::SshPeer::with_server_config(
+        Duration::ZERO,
+        None,
+        server::Config {
+            window_size: 1,
+            ..Default::default()
+        },
+    );
+    let client = oxideterm_ssh::SshTransportClient::new(peer.config.take().unwrap());
+    let handle = peer
+        .runtime
+        .block_on(client.connect_shell_with_registry(
+            peer.registry.clone(),
+            ConnectionConsumer::Terminal("one-byte-window".into()),
+        ))
+        .unwrap();
+    let send = |bytes: &[u8], token: tokio_util::sync::CancellationToken| {
+        let (reply, received) = std::sync::mpsc::channel();
+        handle
+            .command_tx
+            .try_send(SshTransportCommand::TrackedData {
+                bytes: Zeroizing::new(bytes.to_vec()),
+                guard: Some((
+                    token,
+                    Box::new(|write| {
+                        write();
+                        true
+                    }),
+                )),
+                completed: Box::new(move |outcome| {
+                    let _ = reply.send(outcome);
+                }),
+            })
+            .unwrap();
+        received
+    };
+    let timeout = Duration::from_secs(5);
+    let token = tokio_util::sync::CancellationToken::new();
+    let partial = send(b"abc", token.clone());
+    assert_eq!(peer.input.recv_timeout(timeout).unwrap().0, b"a");
+    token.cancel();
+    assert_eq!(
+        partial.recv_timeout(timeout).unwrap(),
+        SshTrackedWriteOutcome::PartiallyDelivered(1)
+    );
+    let rejected = send(b"new", Default::default());
+    assert_eq!(
+        rejected.recv_timeout(timeout).unwrap(),
+        SshTrackedWriteOutcome::Rejected
+    );
+}
+
+#[test]
+fn ssh_deferred_consumer_close_during_pty_ack_preserves_the_pooled_shell() {
+    let mut fixture = Fixture::new();
+    let connection = fixture.terminal.ssh_connection_handle().unwrap();
+    fixture.runtime.block_on(async {
+        let pending = oxideterm_ssh::SshTransportClient::connect_shell_on_existing_connection(
+            fixture.registry.clone(),
+            connection.connection_id().to_string(),
+            ConnectionConsumer::Terminal("pending".into()),
+            0,
+            0,
+        )
+        .await
+        .unwrap();
+        let (gate, wait) = tokio::sync::oneshot::channel();
+        fixture.server.hold_pty.send(gate).unwrap();
+        pending
+            .command_tx
+            .send(SshTransportCommand::Resize { cols: 80, rows: 24 })
+            .await
+            .unwrap();
+        let resume = tokio::time::timeout(Duration::from_secs(5), wait)
+            .await
+            .unwrap()
+            .unwrap();
+        drop(pending);
+        resume.send(()).unwrap();
+    });
+    // The server processes requests for the abandoned channel before its close.
+    let closed = fixture
+        .server
+        .closed
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert_ne!(closed, fixture.channel);
+    assert!(
+        fixture.server.ready.is_empty(),
+        "the cancelled channel requested a shell"
+    );
+    fixture.terminal.write_text("survived").unwrap();
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"survived"
+    );
 }
 
 #[test]

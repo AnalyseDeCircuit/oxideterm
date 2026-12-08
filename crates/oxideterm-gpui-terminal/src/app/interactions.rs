@@ -10,8 +10,8 @@ use gpui::{
 };
 use oxideterm_settings::TerminalRightClickAction;
 use oxideterm_terminal::{
-    TermMode, TerminalEditorApplication, TerminalEditorClipboardOperation, TerminalRow,
-    TerminalSearchMatch, TerminalSessionKind, TerminalSnapshot,
+    ObservedInputOutcome, TermMode, TerminalEditorApplication, TerminalEditorClipboardOperation,
+    TerminalRow, TerminalSearchMatch, TerminalSnapshot,
 };
 use oxideterm_terminal_unicode::visual_line_for_row;
 use unicode_segmentation::UnicodeSegmentation;
@@ -797,7 +797,9 @@ impl TerminalPane {
 
     pub fn public_mcp_input_stamp(&self) -> Option<[u64; 4]> {
         let terminal = self.terminal.lock();
-        if !self.terminal_accepts_input_with_interactive_state(terminal.is_interactive()) {
+        if !terminal.kind().supports_observed_input()
+            || !self.terminal_accepts_input_with_interactive_state(terminal.is_interactive())
+        {
             return None;
         }
         let (input, backend, screen) = terminal.interaction_version()?;
@@ -813,7 +815,8 @@ impl TerminalPane {
         let alternate = terminal.mode().contains(TermMode::ALT_SCREEN);
         let stamp = before
             .filter(|v| {
-                self.terminal_accepts_input_with_interactive_state(terminal.is_interactive())
+                terminal.kind().supports_observed_input()
+                    && self.terminal_accepts_input_with_interactive_state(terminal.is_interactive())
                     && Some(*v) == terminal.interaction_version()
             })
             .map(|(input, backend, buffer)| {
@@ -833,69 +836,41 @@ impl TerminalPane {
         expected: Option<[u64; 4]>,
         cancellation: tokio_util::sync::CancellationToken,
         cx: &mut Context<Self>,
-    ) -> gpui::Task<bool> {
+    ) -> gpui::Task<ObservedInputOutcome> {
+        use ObservedInputOutcome::{Accepted, Rejected};
         if cancellation.is_cancelled() || input.is_empty() || !self.terminal_accepts_input() {
-            return gpui::Task::ready(false);
+            return gpui::Task::ready(Rejected);
         }
-        // Approval covers these exact bytes and this pane. Plugin replacement,
-        // command history and broadcast would widen that consent.
-        let written = {
-            let mut terminal = self.terminal.lock();
-            if !terminal.is_interactive()
-                || expected.is_some_and(|[input, backend, screen, prompt]| {
-                    self.privilege_prompt_generation() != prompt
-                        || terminal.interaction_version() != Some((input, backend, screen))
-                })
-            {
-                return gpui::Task::ready(false);
-            }
-            if matches!(
-                terminal.kind(),
-                TerminalSessionKind::LocalPty
-                    | TerminalSessionKind::SshPty
-                    | TerminalSessionKind::Telnet
-            ) {
-                let version = expected
-                    .map(|[input, backend, screen, _]| (input, backend, screen))
-                    .or_else(|| terminal.interaction_version());
-                let Some(version) = version else {
-                    return gpui::Task::ready(false);
-                };
-                let Ok(receipt) =
-                    terminal.write_observed_input(input, is_text, version, cancellation.clone())
-                else {
-                    return gpui::Task::ready(false);
-                };
-                let input = Zeroizing::new(input.to_vec());
-                return cx.spawn(async move |pane, cx| {
-                    let accepted = receipt.await.unwrap_or(false);
-                    if accepted {
-                        let _ =
-                            pane.update(cx, |pane, cx| pane.observe_accepted_mcp_input(&input, cx));
-                    }
-                    accepted
-                });
-            }
-            if is_text {
-                let Ok(text) = std::str::from_utf8(input) else {
-                    return gpui::Task::ready(false);
-                };
-                if terminal.kind() == TerminalSessionKind::Serial {
-                    terminal.send_serial_text(text)
-                } else {
-                    terminal.write_text(text)
-                }
-            } else if terminal.kind() == TerminalSessionKind::Serial {
-                terminal.send_serial_bytes(input)
-            } else {
-                terminal.write_protocol_bytes(input)
-            }
+        let mut terminal = self.terminal.lock();
+        if !terminal.kind().supports_observed_input()
+            || !terminal.is_interactive()
+            || expected.is_some_and(|[input, backend, screen, prompt]| {
+                self.privilege_prompt_generation() != prompt
+                    || terminal.interaction_version() != Some((input, backend, screen))
+            })
+        {
+            return gpui::Task::ready(Rejected);
+        }
+        let Some(version) = expected
+            .map(|[input, backend, screen, _]| (input, backend, screen))
+            .or_else(|| terminal.interaction_version())
+        else {
+            return gpui::Task::ready(Rejected);
         };
-        if written.is_err() {
-            return gpui::Task::ready(false);
-        }
-        self.observe_accepted_mcp_input(input, cx);
-        gpui::Task::ready(true)
+        // Approval covers these exact bytes, not plugin replacement or broadcast.
+        let Ok(receipt) = terminal.write_observed_input(input, is_text, version, cancellation)
+        else {
+            return gpui::Task::ready(Rejected);
+        };
+        drop(terminal);
+        let input = Zeroizing::new(input.to_vec());
+        cx.spawn(async move |pane, cx| {
+            let outcome = receipt.await.unwrap_or(Rejected);
+            if outcome == Accepted {
+                let _ = pane.update(cx, |pane, cx| pane.observe_accepted_mcp_input(&input, cx));
+            }
+            outcome
+        })
     }
 
     fn observe_accepted_mcp_input(&mut self, input: &[u8], cx: &mut Context<Self>) {

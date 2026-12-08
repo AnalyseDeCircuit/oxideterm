@@ -350,7 +350,10 @@ impl WorkspaceApp {
                                 break DiscoveryFailure::StaleTarget;
                             }
                         }
-                        let title = mcp.as_ref().and_then(|op| op.title.clone()).unwrap_or_else(|| format!("{} · {}", source.name, target.label));
+                        let title = match &mcp {
+                            Some(op) => op.title.clone().unwrap_or_else(|| format!("{} · {}", op.target.source_name, op.target.label)),
+                            None => format!("{} · {}", source.name, target.label),
+                        };
                         match launch {
                             DiscoveryLaunch::Terminal { args } => {
                                 let _ = workspace.update_in(cx, |this, window, cx| {

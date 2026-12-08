@@ -95,7 +95,7 @@ pub(crate) struct LocalObservedInput {
     pub(crate) observed: (u64, u64, u64),
     pub(crate) input_version: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) cancelled: tokio_util::sync::CancellationToken,
-    pub(crate) reply: oneshot::Sender<bool>,
+    pub(crate) reply: oneshot::Sender<crate::ObservedInputOutcome>,
 }
 
 impl LocalObservedInput {
@@ -569,6 +569,8 @@ where
                             Writing::new(Cow::Owned(std::mem::take(&mut *input.bytes)));
                         writing.observed = Some(input);
                         state.write_list.push_back(writing);
+                    } else {
+                        let _ = input.reply.send(crate::ObservedInputOutcome::Rejected);
                     }
                 }
                 LocalGraphicsMsg::Input(input) => {
@@ -875,7 +877,14 @@ where
                 claimed = Some(user_version);
             }
             'write_one: loop {
-                match self.pty.writer().write(current.remaining_bytes()) {
+                let Some(result) = current.write_next(self.pty.writer()) else {
+                    if let (Some(input), Some(version)) = (&current.observed, claimed) {
+                        input.release_unwritten_version(version);
+                    }
+                    state.goto_next();
+                    continue 'write_many;
+                };
+                match result {
                     Ok(0) => {
                         if let (Some(input), Some(version)) = (&current.observed, claimed) {
                             input.release_unwritten_version(version);
@@ -1509,6 +1518,18 @@ impl Writing {
         self.written += amount;
     }
 
+    fn write_next(&self, writer: &mut (impl Write + ?Sized)) -> Option<io::Result<usize>> {
+        if self
+            .observed
+            .as_ref()
+            .is_some_and(|input| input.cancelled.is_cancelled() || input.reply.is_closed())
+        {
+            None
+        } else {
+            Some(writer.write(self.remaining_bytes()))
+        }
+    }
+
     fn remaining_bytes(&self) -> &[u8] {
         &self.source[self.written..]
     }
@@ -1525,7 +1546,15 @@ impl Writing {
 impl Drop for Writing {
     fn drop(&mut self) {
         if let Some(input) = self.observed.take() {
-            let _ = input.reply.send(self.finished());
+            use crate::ObservedInputOutcome::*;
+            let outcome = if self.finished() {
+                Accepted
+            } else if self.written > 0 {
+                PartiallyDelivered
+            } else {
+                Rejected
+            };
+            let _ = input.reply.send(outcome);
             if let Cow::Owned(bytes) = &mut self.source {
                 bytes.zeroize();
             }
@@ -1585,6 +1614,35 @@ impl<T> PeekableReceiver<T> {
 mod tests {
     use super::*;
     use oxideterm_modem_transfer::ModemIo;
+
+    #[test]
+    fn observed_local_short_write_discards_the_cancelled_suffix() {
+        let (reply, receipt) = oneshot::channel();
+        let cancelled = tokio_util::sync::CancellationToken::new();
+        let mut writing = Writing::new(Cow::Owned(b"abcdef".to_vec()));
+        writing.observed = Some(Box::new(LocalObservedInput {
+            bytes: Default::default(),
+            tmux_replies: Default::default(),
+            observed: (0, 0, 0),
+            input_version: Default::default(),
+            cancelled: cancelled.clone(),
+            reply,
+        }));
+        let mut delivered = [0; 6];
+        let n = writing
+            .write_next(&mut &mut delivered[..2])
+            .unwrap()
+            .unwrap();
+        writing.advance(n);
+        cancelled.cancel();
+        assert!(writing.write_next(&mut &mut delivered[n..]).is_none());
+        drop(writing);
+        assert_eq!(delivered, *b"ab\0\0\0\0");
+        assert_eq!(
+            receipt.blocking_recv().unwrap(),
+            crate::ObservedInputOutcome::PartiallyDelivered
+        );
+    }
 
     #[test]
     fn completed_local_modem_write_releases_backpressure_on_drop() {

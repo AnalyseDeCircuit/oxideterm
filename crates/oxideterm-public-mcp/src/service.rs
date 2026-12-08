@@ -521,8 +521,30 @@ impl PublicMcpService {
                 },
                 Err(error) => return tool_error("workspace_unavailable", error.to_string()),
             }
+        } else if let PublicToolCall::OpenTerminal(args) = &call
+            && let crate::TerminalOpenSource::Discovery { target_ref } = &args.source
+        {
+            let check = PublicToolCall::CheckDiscoveryTarget {
+                target_ref: target_ref.clone(),
+            };
+            match self
+                .state
+                .broker
+                .execute(
+                    &self.state.clients,
+                    client.approval_mode,
+                    client.client_ref.clone(),
+                    check,
+                    None,
+                )
+                .await
+            {
+                Ok(result) if matches!(result.outcome, ToolOutcome::Completed) => true,
+                Ok(result) => return envelope_result(result),
+                Err(error) => return tool_error("workspace_unavailable", error.to_string()),
+            }
         } else {
-            matches!(&call, PublicToolCall::OpenTerminal(args) if matches!(args.source, crate::TerminalOpenSource::Discovery { .. }))
+            false
         };
         let (call, confirm_saved_command) = if call.requires_domain_preparation()
             && client.approval_mode == ClientApprovalMode::Standard
@@ -3483,10 +3505,11 @@ mod tests {
         assert!(
             matches!(&request.call, PublicToolCall::PreparedQuickCommandRun(args) if args.command.as_str() == "uptime")
         );
-        request.finish(ToolEnvelope::completed(json!({"command_ref":"fixture"})).unwrap());
+        let command_ref = crate::CommandRef::new();
+        request.finish(ToolEnvelope::completed(json!({"command_ref":command_ref})).unwrap());
         assert_eq!(
             execution.await.unwrap().structured_content.unwrap()["data"]["command_ref"],
-            "fixture"
+            command_ref.as_str()
         );
     }
 

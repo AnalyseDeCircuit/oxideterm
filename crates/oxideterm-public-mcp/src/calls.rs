@@ -1915,6 +1915,9 @@ pub enum PublicToolCall {
     ReleaseNode(ReleaseNodeArgs),
     DisconnectNode(DisconnectNodeArgs),
     OpenTerminal(OpenTerminalArgs),
+    CheckDiscoveryTarget {
+        target_ref: crate::DiscoveryTargetRef,
+    },
     BrowseTerminals(BrowseTerminalsArgs),
     ReleaseTerminal(TerminalHandleArgs),
     TerminalState(TerminalHandleArgs),
@@ -2018,7 +2021,7 @@ impl PublicToolCall {
             Self::InspectNode(_) => "nodes_inspect",
             Self::ReleaseNode(_) => "nodes_release",
             Self::DisconnectNode(_) => "nodes_disconnect",
-            Self::OpenTerminal(_) => "terminals_open",
+            Self::CheckDiscoveryTarget { .. } | Self::OpenTerminal(_) => "terminals_open",
             Self::BrowseTerminals(_) => "terminals_browse",
             Self::ReleaseTerminal(_) => "terminals_release",
             Self::TerminalState(_) => "terminals_state",
@@ -2119,9 +2122,10 @@ impl PublicToolCall {
             | Self::InspectNode(_)
             | Self::ReleaseNode(_)
             | Self::DisconnectNode(_) => ToolGroup::NodeSession,
-            Self::OpenTerminal(_) | Self::ResizeTerminal(_) | Self::CloseTerminal(_) => {
-                ToolGroup::TerminalSession
-            }
+            Self::CheckDiscoveryTarget { .. }
+            | Self::OpenTerminal(_)
+            | Self::ResizeTerminal(_)
+            | Self::CloseTerminal(_) => ToolGroup::TerminalSession,
             Self::BrowseTerminals(_)
             | Self::ReleaseTerminal(_)
             | Self::TerminalState(_)
@@ -2396,6 +2400,7 @@ impl PublicToolCall {
             Self::InspectNode(args) => args.node_ref.to_string(),
             Self::ReleaseNode(args) => args.node_ref.to_string(),
             Self::DisconnectNode(args) => args.node_ref.to_string(),
+            Self::CheckDiscoveryTarget { target_ref } => target_ref.to_string(),
             Self::OpenTerminal(args) => match &args.source {
                 TerminalOpenSource::Node { node_ref } => node_ref.to_string(),
                 TerminalOpenSource::Connection { connection_ref } => connection_ref.to_string(),

@@ -246,6 +246,7 @@ async fn approval_returns_the_domain_result_on_the_original_http_call() {
             "name":"commands_start","arguments":{"node_ref":"node_00000000000000000000000000000000","command":command}
         }}).to_string();
         let execute = send_request(port, Some(&auth), &body, Some("2025-06-18"));
+        let command_ref = oxideterm_public_mcp::CommandRef::new();
         let user_and_host = async {
             if let Some(decision) = decision {
                 loop {
@@ -278,7 +279,7 @@ async fn approval_returns_the_domain_result_on_the_original_http_call() {
                         matches!(&request.call, PublicToolCall::StartCommand(args) if args.command.as_str() == command)
                     );
                     request.finish(
-                        ToolEnvelope::completed(json!({"command_ref":"dispatched"})).unwrap(),
+                        ToolEnvelope::completed(json!({"command_ref":command_ref})).unwrap(),
                     );
                     break;
                 }
@@ -295,7 +296,7 @@ async fn approval_returns_the_domain_result_on_the_original_http_call() {
         } else {
             assert_eq!(
                 result["structuredContent"]["data"]["command_ref"],
-                "dispatched"
+                command_ref.as_str()
             );
         }
         if mode == ClientApprovalMode::Unattended {

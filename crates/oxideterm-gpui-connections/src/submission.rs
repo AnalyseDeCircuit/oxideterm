@@ -1610,6 +1610,7 @@ pub fn prepare_mosh_form(
         form.name.trim().to_string()
     };
     let options = MoshConnectionOptions {
+        origin: form.terminal_origin,
         saved_profile_id: form
             .standalone_connection_id
             .as_ref()

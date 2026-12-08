@@ -410,6 +410,19 @@ impl WorkspaceApp {
                 PublicToolCall::FindTerminal(_) => {
                     self.handle_public_mcp_terminal_find(request, cx)
                 }
+                PublicToolCall::CheckDiscoveryTarget { target_ref } => {
+                    let available = self
+                        .public_mcp
+                        .resolve_discovery_target(&request.client_ref, target_ref)
+                        .is_some();
+                    if available {
+                        finish_serialized(request, serde_json::Value::Bool(true));
+                    } else {
+                        request.finish(ToolEnvelope::failed(
+                            "The discovery target changed or is unavailable",
+                        ));
+                    }
+                }
                 PublicToolCall::CheckTerminalInput {
                     terminal_ref,
                     input_state,

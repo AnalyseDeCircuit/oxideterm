@@ -175,16 +175,37 @@ async fn request_x11_forwarding_for_shell(
     validate_x11_forwarding_response(response)
 }
 
+async fn while_channel_open<T>(
+    shutdown: &tokio_util::sync::CancellationToken,
+    step: impl Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        _ = shutdown.cancelled() => None,
+        result = step => Some(result),
+    }
+}
+
+fn shell_cancelled() -> SshTransportError {
+    SshTransportError::Channel("terminal consumer closed".into())
+}
+
+const SHELL_CONFIRM_TIMEOUT: Duration = Duration::from_secs(10);
+
 // A channel request acknowledgement is independent of output. Retain early banners in
 // wire order, with the same bounded waiting policy for quiet and noisy peers.
 async fn confirm_shell_channel_request(
+    shutdown: &tokio_util::sync::CancellationToken,
     channel: &mut russh::Channel<client::Msg>,
     request: &'static str,
     early: &mut Zeroizing<Vec<u8>>,
 ) -> Result<(), SshTransportError> {
-    let result = timeout(Duration::from_secs(10), async {
+    let result = timeout(SHELL_CONFIRM_TIMEOUT, async {
         loop {
-            match channel.wait().await {
+            match while_channel_open(shutdown, channel.wait())
+                .await
+                .ok_or_else(shell_cancelled)?
+            {
                 Some(ChannelMsg::Success) => return Ok(()),
                 Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, ext: 1 })
                     if data.len() <= (256 * 1024usize).saturating_sub(early.len()) =>
@@ -213,36 +234,49 @@ async fn confirm_shell_channel_request(
 }
 
 async fn open_pty_channel(
+    shutdown: &tokio_util::sync::CancellationToken,
     pooled: &Arc<PooledSshConnection>,
     cols: u32,
     rows: u32,
     pty_modes: &[(Pty, u32)],
     early: &mut Zeroizing<Vec<u8>>,
 ) -> Result<russh::Channel<client::Msg>, (&'static str, SshTransportError)> {
-    let mut channel = pooled
-        .target
-        .channel_open_session()
-        .await
-        .map_err(|error| {
-            (
-                "open-channel",
-                SshTransportError::Channel(error.to_string()),
-            )
-        })?;
-    if let Err(error) = channel
-        .request_pty(true, "xterm-256color", cols, rows, 0, 0, pty_modes)
-        .await
+    let mut opening = std::pin::pin!(pooled.target.channel_open_session());
+    let mut started = false;
+    let mut channel = tokio::select! {
+        biased;
+        _ = shutdown.cancelled() => {
+            // russh exposes the channel ID only on confirmation. Reap an in-flight
+            // open without requesting a PTY or retaining the node indefinitely.
+            if started && let Ok(Ok(late)) = timeout(SHELL_CONFIRM_TIMEOUT, opening.as_mut()).await {
+                let _ = late.close().await;
+            }
+            return Err(("open-channel", shell_cancelled()));
+        }
+        result = async { started = true; opening.as_mut().await } => {
+            result.map_err(|error| ("open-channel", SshTransportError::Channel(error.to_string())))?
+        }
+    };
+    let requested = while_channel_open(
+        shutdown,
+        channel.request_pty(true, "xterm-256color", cols, rows, 0, 0, pty_modes),
+    )
+    .await;
+    if let Err(error) = requested
+        .map(|result| result.map_err(|e| SshTransportError::Channel(e.to_string())))
+        .unwrap_or_else(|| Err(shell_cancelled()))
     {
         let _ = channel.close().await;
-        return Err(("request-pty", SshTransportError::Channel(error.to_string())));
+        return Err(("request-pty", error));
     }
-    confirm_shell_channel_request(&mut channel, "PTY", early)
+    confirm_shell_channel_request(shutdown, &mut channel, "PTY", early)
         .await
         .map_err(|error| ("request-pty", error))?;
     Ok(channel)
 }
 
 async fn open_interactive_shell_channel(
+    shutdown: &tokio_util::sync::CancellationToken,
     pooled: &Arc<PooledSshConnection>,
     cols: u32,
     rows: u32,
@@ -272,7 +306,10 @@ async fn open_interactive_shell_channel(
     // optional, so local preparation failures must not block the regular shell.
     let mut x11_status = None;
     let prepared_x11 = match x11_forwarding {
-        Some(policy) => match prepare_x11_material(policy).await {
+        Some(policy) => match while_channel_open(shutdown, prepare_x11_material(policy))
+            .await
+            .ok_or_else(|| ("x11", shell_cancelled()))?
+        {
             Ok(prepared) => Some(prepared),
             Err(failure) => {
                 x11_status = Some(X11ForwardingStatus::Unavailable(failure));
@@ -295,7 +332,7 @@ async fn open_interactive_shell_channel(
         },
         None => None,
     };
-    let mut channel = match open_pty_channel(pooled, cols, rows, pty_modes, early).await {
+    let mut channel = match open_pty_channel(shutdown, pooled, cols, rows, pty_modes, early).await {
         Ok(channel) => channel,
         Err(error) => {
             if let Some(audit) = x11_audit.take() {
@@ -317,7 +354,16 @@ async fn open_interactive_shell_channel(
             prepared,
             x11_connection_owner,
         );
-        if let Err(failure) = request_x11_forwarding_for_shell(&mut channel, &request).await {
+        let Some(result) = while_channel_open(
+            shutdown,
+            request_x11_forwarding_for_shell(&mut channel, &request),
+        )
+        .await
+        else {
+            let _ = channel.close().await;
+            return Err(("x11", shell_cancelled()));
+        };
+        if let Err(failure) = result {
             x11_status = Some(X11ForwardingStatus::Unavailable(failure));
             if let Some(audit) = x11_audit.take() {
                 audit.finish(
@@ -335,7 +381,7 @@ async fn open_interactive_shell_channel(
             tracing::warn!(reason = ?failure, "X11 forwarding is unavailable; continuing with a regular SSH shell");
             let _ = channel.close().await;
             zeroize::Zeroize::zeroize(&mut **early);
-            channel = open_pty_channel(pooled, cols, rows, pty_modes, early).await?;
+            channel = open_pty_channel(shutdown, pooled, cols, rows, pty_modes, early).await?;
         } else {
             x11_status = Some(X11ForwardingStatus::Accepted);
             if let Some(audit) = x11_audit.take() {
@@ -352,9 +398,18 @@ async fn open_interactive_shell_channel(
     if agent_forwarding {
         // OpenSSH accepts Agent forwarding once per physical connection. Serialize
         // first-time requests so concurrently opened PTYs also reuse that acceptance.
-        let _request = pooled.agent_forwarding_request.lock().await;
+        let Some(_request) =
+            while_channel_open(shutdown, pooled.agent_forwarding_request.lock()).await
+        else {
+            let _ = channel.close().await;
+            return Err(("request-agent-forwarding", shell_cancelled()));
+        };
         if !pooled.agent_forwarding_accepted.load(Ordering::Acquire) {
-            if let Err(error) = request_agent_forwarding_for_shell(&mut channel).await {
+            if let Err(error) =
+                while_channel_open(shutdown, request_agent_forwarding_for_shell(&mut channel))
+                    .await
+                    .unwrap_or_else(|| Err(shell_cancelled()))
+            {
                 let _ = channel.close().await;
                 return Err(("request-agent-forwarding", error));
             }
@@ -367,6 +422,7 @@ async fn open_interactive_shell_channel(
 }
 
 async fn open_plain_shell(
+    shutdown: &tokio_util::sync::CancellationToken,
     pooled: &Arc<PooledSshConnection>,
     cols: u32,
     rows: u32,
@@ -385,6 +441,7 @@ async fn open_plain_shell(
 > {
     let mut early = Zeroizing::new(Vec::new());
     let (mut channel, x11_route_guard, x11_status) = open_interactive_shell_channel(
+        shutdown,
         pooled,
         cols,
         rows,
@@ -400,22 +457,31 @@ async fn open_plain_shell(
     // This marker belongs to this PTY channel, not the shared physical node.
     // Servers may reject optional environment requests; private editor OSC then
     // stays disabled while the regular shell and standard OSC 7 remain usable.
-    if channel
-        .set_env(
+    let Some(env_result) = while_channel_open(
+        shutdown,
+        channel.set_env(
             false,
             OXIDETERM_PRIVATE_OSC_SESSION_ENV,
             OXIDETERM_PRIVATE_OSC_SESSION_VALUE,
-        )
-        .await
-        .is_err()
-    {
+        ),
+    )
+    .await
+    else {
+        let _ = channel.close().await;
+        return Err(shell_cancelled());
+    };
+    if env_result.is_err() {
         tracing::debug!("optional SSH shell integration marker could not be requested");
     }
-    if let Err(error) = channel.request_shell(true).await {
+    let Some(result) = while_channel_open(shutdown, channel.request_shell(true)).await else {
+        let _ = channel.close().await;
+        return Err(shell_cancelled());
+    };
+    if let Err(error) = result {
         let _ = channel.close().await;
         return Err(SshTransportError::Channel(error.to_string()));
     }
-    confirm_shell_channel_request(&mut channel, "shell", &mut early).await?;
+    confirm_shell_channel_request(shutdown, &mut channel, "shell", &mut early).await?;
     Ok((channel, x11_route_guard, x11_status, early))
 }
 
@@ -1990,6 +2056,11 @@ impl SshTransportClient {
         // permit stays attached until the terminal finishes processing a chunk,
         // so a slow or hidden pane cannot accumulate tens of MiB per session.
         let (output_tx, output_rx) = ssh_output_channel();
+        let shutdown = output_rx.cancelled.clone();
+        let command_tx = SshCommandSender {
+            tx: command_tx,
+            shutdown: Some(Arc::new(ChannelShutdown(shutdown.clone()))),
+        };
         let task_session_id = session_id.clone();
         let x11_forwarding = request_config.x11_forwarding();
         let shell_config = request_config.config();
@@ -2039,6 +2110,7 @@ impl SshTransportClient {
         } else {
             Some(
                 open_plain_shell(
+                    &shutdown,
                     &pooled,
                     initial_cols,
                     initial_rows,
@@ -2080,6 +2152,8 @@ impl SshTransportClient {
                 opened_shell
             } else {
                 let (pty_cols, pty_rows) = tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => return,
                     command = command_rx.recv() => {
                         match command {
                             Some(SshTransportCommand::Resize { cols, rows }) => {
@@ -2120,6 +2194,7 @@ impl SshTransportClient {
                 let open_result = {
                     let shell_config = request_config.config();
                     open_plain_shell(
+                        &shutdown,
                         &pooled,
                         pty_cols,
                         pty_rows,
@@ -2136,6 +2211,9 @@ impl SshTransportClient {
                 match open_result {
                     Ok(opened_shell) => opened_shell,
                     Err(error) => {
+                        if shutdown.is_cancelled() {
+                            return;
+                        }
                         if ssh_channel_error_is_transport_lost(&error.to_string()) {
                             mark_transport_lost(format!("deferred shell startup failed: {error}"))
                                 .await;
@@ -2149,6 +2227,10 @@ impl SshTransportClient {
                     }
                 }
             };
+            if shutdown.is_cancelled() {
+                let _ = channel.close().await;
+                return;
+            }
             // Share the result with this terminal only, using its existing activity wake.
             if !early.is_empty() {
                 output_batcher.push(&early);
@@ -2179,6 +2261,7 @@ impl SshTransportClient {
                 }
                 let flush_deadline = output_batcher.flush_due();
                 tokio::select! {
+                    _ = shutdown.cancelled() => { cancelled = true; let _ = channel.eof().await; break; },
                     sent = async {
                         match &mut pending_output {
                             Some(send) => send.await,
@@ -2219,40 +2302,88 @@ impl SshTransportClient {
                             }
                             SshTransportCommand::TrackedData { bytes, guard, completed } => {
                                 use std::task::Poll;
-                                use tokio::io::AsyncWriteExt;
-                                let mut writer = channel.make_writer();
-                                let result = if let Some((token, mut guard)) = guard {
-                                    if remote_closed || pending_output.is_some() || !output_batcher.pending.is_empty() {
-                                        completed(false);
+                                use SshTrackedWriteOutcome::*;
+                                let mut offset = 0;
+                                let mut failed = None;
+                                let (token, mut guard) = match guard {
+                                    Some((token, guard)) => (token, Some(guard)),
+                                    None => (shutdown.clone(), None),
+                                };
+                                if guard.is_some() && (pending_output.is_some() || !output_batcher.pending.is_empty()) {
+                                    completed(Rejected);
+                                    continue;
+                                }
+                                while offset < bytes.len() && !remote_closed {
+                                    // Check credit before constructing ChannelTx: dropping a pending writer
+                                    // during window exhaustion must not debit the pinned russh channel.
+                                    let writable = tokio::select! {
+                                        biased;
+                                        _ = shutdown.cancelled() => break,
+                                        _ = token.cancelled() => break,
+                                        size = channel.writable_packet_size() => size,
+                                    };
+                                    if writable == 0 {
+                                        if offset == 0 && guard.is_some() { break; }
+                                        if let Some(send) = pending_output.as_mut() {
+                                            let sent = tokio::select! {
+                                                biased;
+                                                _ = shutdown.cancelled() => break,
+                                                _ = token.cancelled() => break,
+                                                sent = send => sent,
+                                            };
+                                            pending_output = None;
+                                            if sent.is_err() { break; }
+                                        }
+                                        let message = tokio::select! {
+                                            biased;
+                                            _ = shutdown.cancelled() => break,
+                                            _ = token.cancelled() => break,
+                                            message = channel.wait() => message,
+                                        };
+                                        match message {
+                                            None | Some(ChannelMsg::Eof | ChannelMsg::Close) => remote_closed = true,
+                                            Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, ext: 1 }) => {
+                                                output_batcher.push(&data);
+                                                if let Some(bytes) = output_batcher.take_flush() {
+                                                    pending_output = Some(Box::pin(output_tx.send(bytes)));
+                                                }
+                                            }
+                                            _ => {}
+                                        }
                                         continue;
                                     }
-                                    let first = std::future::poll_fn(|cx| {
+                                    let end = offset + writable.min(bytes.len() - offset);
+                                    let mut writer = channel.make_writer();
+                                    let write = std::future::poll_fn(|cx| {
                                         let mut poll = Poll::Pending;
-                                        let allowed = guard(&mut || {
-                                            poll = Pin::new(&mut writer).poll_write(cx, &bytes);
+                                        let mut attempt = || {
+                                            poll = Pin::new(&mut writer).poll_write(cx, &bytes[offset..end]);
                                             matches!(poll, Poll::Ready(Ok(n)) if n > 0)
-                                        });
-                                        if allowed { poll } else { Poll::Ready(Ok(0)) }
+                                        };
+                                        if offset == 0 && let Some(guard) = guard.as_mut() {
+                                            if !guard(&mut attempt) { return Poll::Ready(Ok(0)); }
+                                        } else { attempt(); }
+                                        poll
                                     });
-                                    let n = tokio::select! {
+                                    match tokio::select! {
                                         biased;
-                                        _ = token.cancelled() => Ok(0),
-                                        n = first => n,
-                                    };
-                                    match n {
-                                        Ok(0) => { completed(false); continue; }
-                                        Ok(n) => writer.write_all(&bytes[n..]).await,
-                                        Err(error) => Err(error),
+                                        _ = shutdown.cancelled() => break,
+                                        _ = token.cancelled() => break,
+                                        n = write => n,
+                                    } {
+                                        Ok(0) => break,
+                                        Ok(n) => offset += n,
+                                        Err(error) => { failed = Some(error); break; }
                                     }
-                                } else {
-                                    writer.write_all(&bytes).await
-                                };
-                                completed(result.is_ok());
-                                if let Err(error) = result {
-                                    mark_transport_lost(format!("terminal input write failed: {error}")).await;
+                                }
+                                completed(if offset == bytes.len() { Completed } else if offset == 0 { Rejected } else { PartiallyDelivered(offset) });
+                                if let Some(error) = failed {
+                                    if pooled.is_closed().await {
+                                        mark_transport_lost(format!("terminal input write failed: {error}")).await;
+                                    }
                                     break;
                                 }
-                                output_batcher.note_interaction();
+                                if offset > 0 { output_batcher.note_interaction(); }
                             }
                             SshTransportCommand::Resize { cols, rows } => {
                                 output_batcher.note_interaction();

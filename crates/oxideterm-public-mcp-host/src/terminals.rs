@@ -377,7 +377,8 @@ pub fn terminal_projection(
     };
     let owned = record.borrowed_backend.is_none();
     let observe = groups.contains(&ToolGroup::TerminalObserve);
-    let input = groups.contains(&ToolGroup::TerminalInput) && (owned || observe);
+    let input = groups.contains(&ToolGroup::TerminalInput)
+        && (owned || (observe && session_kind.supports_observed_input()));
     let manage = owned && groups.contains(&ToolGroup::TerminalSession);
     let mut projection = json!({
         "terminal_ref": terminal_ref,

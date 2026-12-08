@@ -336,7 +336,8 @@ impl WorkspaceApp {
             .clients
             .get(client)
             .ok_or("The client is unavailable")?;
-        if !policy.enabled
+        if !pane.read(cx).session_kind().supports_observed_input()
+            || !policy.enabled
             || !policy.include_user_terminals
             || ![ToolGroup::TerminalInput, ToolGroup::TerminalObserve]
                 .iter()
@@ -494,6 +495,44 @@ mod tests {
                     load_profile: false,
                     ..Default::default()
                 };
+                let browse = |ws: &mut WorkspaceApp, cx: &App| {
+                    let rows = ws.visible_mcp_terminals(cx);
+                    ws.public_mcp
+                        .browse_visible_terminals(
+                            &client,
+                            &BrowseTerminalsArgs {
+                                query: None,
+                                cursor: None,
+                                limit: None,
+                            },
+                            rows,
+                        )
+                        .unwrap()
+                };
+                let before_cli = browse(ws, cx);
+                let audit =
+                    oxideterm_audit::AuditService::start(_dir.join("cli-audit.db")).unwrap();
+                let mut parent = oxideterm_audit::AuditContext::new(
+                    audit.client(),
+                    oxideterm_audit::AuditSource::Cli,
+                );
+                parent.parent_id = Some("handoff".into());
+                for context in [None, Some(&parent)] {
+                    let launch = oxideterm_ssh_launch::LocalTerminalLaunch::resolve(
+                        Some(_dir.clone()),
+                        Default::default(),
+                    )
+                    .unwrap();
+                    oxideterm_audit::AuditContext::with_sync_request(context, || {
+                        ws.open_native_connection_launch(
+                            oxideterm_ssh_launch::NativeConnectionLaunch::Local(launch),
+                            window,
+                            cx,
+                        )
+                        .unwrap();
+                    });
+                    assert_eq!(browse(ws, cx), before_cli);
+                }
                 let mut manual = Vec::new();
                 for _ in 0..2 {
                     ws.create_local_terminal_tab_with_config(
@@ -599,6 +638,60 @@ mod tests {
                     .unwrap();
                 assert_eq!(child_pane, ws.tab_host.read(cx).panes()[&child]);
                 assert_eq!(tab["origin"], "user");
+
+                ws.create_container_terminal_tab_for_connection(
+                    oxideterm_docker::ContainerConnectionConfig {
+                        engine: oxideterm_docker::EngineTarget::DockerSocket {
+                            socket_path: _dir.join("fixture.sock").display().to_string(),
+                        },
+                        container_id: "fixture".into(),
+                        label: "Container".into(),
+                        namespace: None,
+                        pod_container: None,
+                        user: None,
+                        working_dir: None,
+                        launch: oxideterm_docker::ContainerLaunchMode::Shell { shell: None },
+                    },
+                    Default::default(),
+                    "Container".into(),
+                    None,
+                    window,
+                    cx,
+                )
+                .unwrap();
+                let page = browse(ws, cx);
+                let row = page["terminals"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["name"] == "Container")
+                    .unwrap();
+                let id: TerminalRef = serde_json::from_value(row["terminal_ref"].clone()).unwrap();
+                let (record, pane) = ws
+                    .public_mcp_observed_terminal_pane(&client, &id, cx)
+                    .unwrap();
+                let pane = pane.read(cx);
+                let state = oxideterm_public_mcp_host::terminal_projection(
+                    &record,
+                    &id,
+                    (80, 24),
+                    false,
+                    pane.session_kind(),
+                    None,
+                    pane.shared_session(),
+                    &ws.public_mcp
+                        .state
+                        .clients
+                        .get(&client)
+                        .unwrap()
+                        .tool_groups,
+                );
+                assert_eq!(state["capabilities"]["input"], false);
+                assert_eq!(state["capabilities"]["interrupt"], false);
+                assert_eq!(
+                    ws.public_mcp_terminal_input_check(&client, &id, None, None, cx),
+                    Err("This action is unavailable for the borrowed terminal".into())
+                );
             })
         });
     }

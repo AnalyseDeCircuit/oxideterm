@@ -114,6 +114,7 @@ pub struct PendingStandaloneSftpPairLaunch {
 /// Non-secret Mosh launch settings travel through SSH host-key preflight.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MoshConnectionOptions {
+    pub origin: crate::form_state::TerminalLaunchOrigin,
     pub saved_profile_id: Option<String>,
     pub server_executable: String,
     pub udp_host_override: Option<String>,
@@ -211,6 +212,7 @@ impl std::fmt::Debug for EtJumphostConnectionOptions {
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct EtConnectionOptions {
+    pub origin: crate::form_state::TerminalLaunchOrigin,
     pub saved_profile_id: Option<String>,
     pub et_port: u16,
     pub et_host_override: Option<String>,

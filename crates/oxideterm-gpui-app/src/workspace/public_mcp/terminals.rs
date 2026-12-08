@@ -359,19 +359,15 @@ impl WorkspaceApp {
         request: DomainRequest,
         terminal_ref: TerminalRef,
         result_field: &'static str,
-        accepted: gpui::Task<bool>,
+        accepted: gpui::Task<oxideterm_terminal::ObservedInputOutcome>,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |_, _| {
-            if accepted.await {
-                finish_serialized(
-                    request,
-                    json!({"terminal_ref":terminal_ref, (result_field):true}),
-                );
-            } else {
-                request.finish(ToolEnvelope::failed(
-                    "The terminal rejected the approved input",
-                ));
+            use oxideterm_terminal::ObservedInputOutcome::*;
+            match accepted.await {
+                Accepted => finish_serialized(request, json!({"terminal_ref":terminal_ref, (result_field):true})),
+                PartiallyDelivered => request.finish(ToolEnvelope::failed("Only part of the approved input was delivered; read the terminal before retrying")),
+                Rejected => request.finish(ToolEnvelope::failed("The terminal rejected the approved input")),
             }
         })
         .detach();

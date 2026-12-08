@@ -708,6 +708,7 @@ pub fn et_options_from_profile(profile: &SavedEtProfile) -> anyhow::Result<EtCon
             .collect()
     }
     Ok(EtConnectionOptions {
+        origin: crate::form_state::TerminalLaunchOrigin::Manual,
         saved_profile_id: Some(profile.id.clone()),
         et_port: profile.et_port,
         et_host_override: profile.et_host_override.clone(),
@@ -729,6 +730,7 @@ pub fn mosh_options_from_profile(
     profile: &oxideterm_connections::MoshProfile,
 ) -> MoshConnectionOptions {
     MoshConnectionOptions {
+        origin: crate::form_state::TerminalLaunchOrigin::Manual,
         saved_profile_id: Some(profile.id.clone()),
         server_executable: profile.server_executable.clone(),
         udp_host_override: profile.udp_host_override.clone(),

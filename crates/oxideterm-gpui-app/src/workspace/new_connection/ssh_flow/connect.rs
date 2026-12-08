@@ -602,6 +602,7 @@ impl WorkspaceApp {
                 }
                 self.connections.finish_verified_saved_form(cx);
 
+                let origin = options.origin;
                 let launch = options.into_verified_terminal(config);
                 let bootstrap_context = MoshBootstrapContext {
                     registry: self.ssh_registry.clone(),
@@ -633,6 +634,11 @@ impl WorkspaceApp {
                     cx,
                 ) {
                     Ok(session_id) => {
+                        if origin == crate::workspace::TerminalLaunchOrigin::Manual
+                            && public_mcp_open_token.is_none()
+                        {
+                            self.mark_manual_terminal_created(session_id, cx);
+                        }
                         if let Some(saved_profile_id) = launch.saved_profile_id {
                             self.register_terminal_saved_connection(
                                 session_id,
@@ -723,6 +729,7 @@ impl WorkspaceApp {
                 let attempt = attempt.to_owned();
                 self.connections.finish_verified_saved_form(cx);
 
+                let origin = options.origin;
                 let launch = options.into_verified_terminal(config);
                 let bootstrap_context = EtBootstrapContext {
                     registry: self.ssh_registry.clone(),
@@ -755,6 +762,11 @@ impl WorkspaceApp {
                     cx,
                 ) {
                     Ok(session_id) => {
+                        if origin == crate::workspace::TerminalLaunchOrigin::Manual
+                            && launch.public_mcp_open_token.is_none()
+                        {
+                            self.mark_manual_terminal_created(session_id, cx);
+                        }
                         if let Some(saved_profile_id) = launch.saved_profile_id {
                             self.register_terminal_saved_connection(
                                 session_id,

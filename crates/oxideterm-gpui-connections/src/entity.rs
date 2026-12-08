@@ -586,6 +586,33 @@ impl ConnectionFlowEntity {
         self.pending_sftp_pair_launches.remove(token)
     }
 
+    pub fn dismiss_discovery_form(
+        &mut self,
+        discovery_instance: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self
+            .form
+            .form
+            .as_ref()
+            .and_then(|form| form.discovery_origin.as_ref())
+            .is_some_and(|origin| origin.instance_id == discovery_instance)
+        {
+            return false;
+        }
+        self.form.close_select();
+        self.password_load_task = None;
+        self.connection_form_exit_task = None;
+        self.jump_server_exit_task = None;
+        self.path_picker_task = None;
+        // Dropping this draft zeroizes its secrets; unrelated challenges keep their owners.
+        self.form.clear();
+        self.form.presence.reopen();
+        cx.emit(ConnectionFlowEvent::ConnectionFormClosed);
+        cx.notify();
+        true
+    }
+
     pub fn begin_connection_form_exit(&mut self, delay: Duration, cx: &mut Context<Self>) -> bool {
         let Some(generation) = self.form.presence.begin_exit() else {
             return false;

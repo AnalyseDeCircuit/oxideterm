@@ -9,7 +9,7 @@ pub(super) struct SshParser {
     endpoint: String,
     // The session updates this on EOF/close; parsing cannot revive a retired transport.
     pub(super) transport_running: bool,
-    pub(super) command_tx: Option<tokio::sync::mpsc::Sender<SshTransportCommand>>,
+    pub(super) command_tx: Option<oxideterm_ssh::SshCommandSender>,
     pub(super) term: Arc<FairMutex<Term<LocalEventListener>>>,
     parser: Processor,
     pub(super) event_rx: LocalEventReceiver,
@@ -254,7 +254,7 @@ impl SshParser {
                 bytes: zeroize::Zeroizing::new(command),
                 guard: None,
                 completed: Box::new(move |written| {
-                    if written {
+                    if written == oxideterm_ssh::SshTrackedWriteOutcome::Completed {
                         match reply {
                             crate::tmux::ReplyTag::PendingExternal => {
                                 display.register_external_write()
@@ -809,7 +809,7 @@ impl SshParser {
         text: bool,
         cancelled: tokio_util::sync::CancellationToken,
         guard: oxideterm_ssh::SshWriteGuard,
-    ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
+    ) -> Result<tokio::sync::oneshot::Receiver<crate::ObservedInputOutcome>> {
         anyhow::ensure!(self.observed_writer_available(), "The SSH writer is busy");
         let tx = self
             .command_tx
@@ -830,7 +830,17 @@ impl SshParser {
                 zeroize::Zeroize::zeroize(encoded);
             }
             anyhow::ensure!(!commands.is_empty(), "The tmux pane is unavailable");
-            (zeroize::Zeroizing::new(commands).concat(), replies)
+            let commands = zeroize::Zeroizing::new(commands);
+            let mut end = 0;
+            let replies = commands
+                .iter()
+                .zip(replies)
+                .map(|(command, tag)| {
+                    end += command.len();
+                    (end, tag)
+                })
+                .collect();
+            (commands.concat(), replies)
         } else {
             (encoded.into_owned(), Vec::new())
         };
@@ -840,12 +850,16 @@ impl SshParser {
             bytes: zeroize::Zeroizing::new(bytes),
             guard: Some((cancelled, guard)),
             completed: Box::new(move |written| {
-                if written {
-                    for tag in replies {
-                        display.register_written_reply(crate::tmux::ReplyTag::External(tag));
-                    }
+                use oxideterm_ssh::SshTrackedWriteOutcome::*;
+                let (end, outcome) = match written {
+                    Rejected => (0, crate::ObservedInputOutcome::Rejected),
+                    PartiallyDelivered(n) => (n, crate::ObservedInputOutcome::PartiallyDelivered),
+                    Completed => (usize::MAX, crate::ObservedInputOutcome::Accepted),
+                };
+                for (_, tag) in replies.into_iter().take_while(|(offset, _)| *offset <= end) {
+                    display.register_written_reply(crate::tmux::ReplyTag::External(tag));
                 }
-                let _ = reply.send(written);
+                let _ = reply.send(outcome);
             }),
         });
         Ok(receipt)

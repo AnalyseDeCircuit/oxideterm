@@ -499,7 +499,7 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
             if writable_task.as_ref().is_none_or(|task| task.is_finished()) {
                 let wake = shared.wake.clone();
                 writable_task = Some(runtime.spawn(async move {
-                    let _ = sender.reserve_owned().await;
+                    sender.wait_writable().await;
                     wake.notify();
                 }));
             }
@@ -879,7 +879,7 @@ impl TerminalSessionBackend for SshPtySession {
         (version, backend, screen): (u64, u64, u64),
         input_version: Arc<std::sync::atomic::AtomicU64>,
         cancelled: tokio_util::sync::CancellationToken,
-    ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
+    ) -> Result<tokio::sync::oneshot::Receiver<crate::ObservedInputOutcome>> {
         let owner = Arc::downgrade(&self.shared);
         let cancellation = cancelled.clone();
         let guard = Box::new(move |write: &mut dyn FnMut() -> bool| {

@@ -117,10 +117,10 @@ impl TerminalSearchSource {
                 // A match cannot begin in an implicit tail that lacks its first character.
                 // Keep enough columns for a match that began in the stored prefix.
                 let columns = if !wrapped(row)
-                    && row
-                        .last()
-                        .is_some_and(|cell| !cell_chars(cell).any(|c| c == pattern.chars[0]))
-                {
+                    && row.last().is_some_and(|cell| {
+                        cell.zerowidth().is_none_or(<[char]>::is_empty)
+                            && cell_chars(cell).next() != Some(pattern.chars[0])
+                    }) {
                     row.len()
                         .min(row.stored_columns().saturating_add(pattern.chars.len()))
                 } else {
@@ -256,6 +256,31 @@ impl TerminalSearchSource {
 #[cfg(test)]
 mod tests {
     use crate::TerminalSession;
+
+    #[test]
+    fn bounded_terminal_find_charges_combining_context_characters() {
+        let mut term = TerminalSession::recording_playback(16, 3, Default::default(), 10);
+        term.feed_recording_output(
+            ("x".to_owned() + &"\u{301}".repeat(64) + "\r\nmatch").as_bytes(),
+        );
+        let source = term.search_source().unwrap();
+        let term = source.term.lock();
+        let mut rows = Default::default();
+        let mut truncated = false;
+        let mut work = 4;
+        super::add_row(
+            term.grid(),
+            0,
+            None,
+            &mut 256,
+            &mut work,
+            &mut rows,
+            &mut truncated,
+        );
+        assert_eq!(rows[&0].text.as_str(), "x\u{301}\u{301}\u{301}");
+        assert!(rows[&0].truncated && truncated);
+        assert_eq!(work, 0);
+    }
 
     #[test]
     fn bounded_terminal_find_marks_partial_scans_and_retains_wrapped_coordinates() {
@@ -463,61 +488,68 @@ fn add_row(
     let row = &grid[Line(line)];
     let soft_wrapped = wrapped(row);
     let columns = if !soft_wrapped
-        && row
-            .last()
-            .is_some_and(|cell| cell_chars(cell).all(|ch| ch == ' '))
-    {
+        && row.last().is_some_and(|cell| {
+            matches!(cell.c, ' ' | '\0') && cell.zerowidth().is_none_or(<[char]>::is_empty)
+        }) {
         row.stored_columns()
     } else {
         row.len()
     };
-    if columns > *work {
-        *truncated = true;
-        return;
-    }
-    *work -= columns;
-    let end = if soft_wrapped {
-        row.len()
-    } else {
-        row.iter()
-            .take(columns)
-            .rposition(|cell| !spacer(cell) && cell_chars(cell).any(|ch| ch != ' '))
-            .map_or(0, |col| col + 1)
-    };
-    let byte_len = |start: usize| {
-        row.iter()
-            .take(end)
-            .skip(start)
-            .filter(|cell| !spacer(*cell))
-            .flat_map(cell_chars)
-            .map(char::len_utf8)
-            .sum::<usize>()
-    };
-    let full_bytes = byte_len(0);
-    if full_bytes != 0 && *remaining == 0 {
-        *truncated = true;
-        return;
-    }
-    // If a row cannot fit, keep the actual hit instead of returning only an unrelated prefix.
-    let start_col = if full_bytes > *remaining {
-        match_col.unwrap_or(0)
-    } else {
-        0
-    };
-    let mut text = Zeroizing::new(String::with_capacity(full_bytes.min(*remaining)));
-    for ch in row
-        .iter()
-        .take(end)
-        .skip(start_col)
-        .filter(|cell| !spacer(*cell))
-        .flat_map(cell_chars)
-    {
-        if ch.len_utf8() > *remaining - text.len() {
-            break;
+    // Give the match first claim on both budgets. Include its prefix only if it fits in full.
+    let hit = match_col.unwrap_or(0).min(columns);
+    let mut extract = |start, end, limit: usize, trim_tail: bool| {
+        let mut text = Zeroizing::new(String::new());
+        let mut spaces = 0usize;
+        for cell in row.iter().skip(start).take(end - start) {
+            if *work == 0 {
+                return (text, true);
+            }
+            if spacer(cell) {
+                *work -= 1;
+                continue;
+            }
+            let partial_cell = cell.zerowidth().map_or(0, <[char]>::len) >= *work;
+            for ch in cell_chars(cell).take(*work) {
+                *work -= 1;
+                if trim_tail && ch == ' ' {
+                    spaces += 1;
+                    continue;
+                }
+                let room = limit - text.len();
+                text.extend(std::iter::repeat_n(' ', spaces.min(room)));
+                if ch.len_utf8() > limit - text.len() {
+                    return (text, true);
+                }
+                spaces = 0;
+                text.push(ch);
+            }
+            if partial_cell {
+                return (text, true);
+            }
         }
-        text.push(ch);
+        (text, false)
+    };
+    let (mut text, mut clipped) = extract(hit, columns, *remaining, !soft_wrapped);
+    let mut start_col = hit;
+    if hit != 0 && !clipped {
+        let (mut prefix, lost) = extract(
+            0,
+            hit,
+            *remaining - text.len(),
+            !soft_wrapped && text.is_empty(),
+        );
+        if lost {
+            clipped = true;
+        } else {
+            prefix.push_str(&text);
+            text = prefix;
+            start_col = 0;
+        }
     }
-    let clipped = start_col != 0 || text.len() < full_bytes;
+    if text.is_empty() && clipped {
+        *truncated = true;
+        return;
+    }
     *remaining -= text.len();
     *truncated |= clipped;
     rows.insert(
