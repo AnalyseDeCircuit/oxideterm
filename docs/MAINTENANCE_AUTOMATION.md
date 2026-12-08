@@ -70,13 +70,15 @@ the App can see only the intended repository. Shadow triage does not request an 
 
 ## Workflows
 
-### Maintenance Automation
+### Issue Automation
 
-`.github/workflows/maintenance-automation.yml` runs on issue creation, edits, reopen events, and
-label changes. Manual dispatch supports:
+`.github/workflows/issue-automation.yml` consolidates issue quality gating, stable version checks,
+scheduled stale-issue cleanup, and read-only shadow triage. It runs on issue creation, edits, reopen
+events, label changes, and a daily schedule. Manual dispatch supports:
 
 - an `issue_number` to replay shadow analysis;
-- `verify_app` to validate the App installation without writing repository state.
+- `verify_app` to validate the App installation without writing repository state;
+- `close_stale` to run stale-issue cleanup on demand.
 
 Every issue has its own concurrency group. Runs are serialized rather than cancelled so an edit
 cannot interrupt cleanup of a previous raw issue context.
