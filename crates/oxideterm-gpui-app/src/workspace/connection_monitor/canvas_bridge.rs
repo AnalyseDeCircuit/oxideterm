@@ -160,22 +160,42 @@ impl WorkspaceApp {
                 })
                 .unwrap_or_default();
 
-            let protocol_badge = if node_id.is_none()
-                && node.consumers.sftp > 0
-                && node.consumers.terminals == 0
-                && forwards.is_empty()
-            {
-                Some("SFTP".to_string())
+            let standalone_sftp = if node_id.is_none() {
+                self.standalone_sftp_sessions
+                    .iter()
+                    .find(|(_, runtime)| runtime.connection_id == node.connection_id)
+                    .map(|(endpoint_id, runtime)| {
+                        (
+                            format!("standalone-sftp:{endpoint_id}"),
+                            runtime.title.clone(),
+                        )
+                    })
             } else {
-                Some("SSH".to_string())
+                None
             };
+            let (non_ssh_id, display_name, protocol_badge) =
+                if let Some((non_ssh_id, sftp_title)) = standalone_sftp {
+                    (
+                        Some(non_ssh_id),
+                        display_name.or(Some(sftp_title)),
+                        Some("SFTP".to_string()),
+                    )
+                } else if node_id.is_none()
+                    && node.consumers.sftp > 0
+                    && node.consumers.terminals == 0
+                    && forwards.is_empty()
+                {
+                    (None, display_name, Some("SFTP".to_string()))
+                } else {
+                    (None, display_name, Some("SSH".to_string()))
+                };
 
             host_meta.insert(
                 node.connection_id.clone(),
                 CanvasHostMeta {
                     display_name,
                     node_id: node_id.map(|id| id.0),
-                    non_ssh_id: None,
+                    non_ssh_id,
                     protocol_badge,
                     detail_subtitle: None,
                     ide_count,

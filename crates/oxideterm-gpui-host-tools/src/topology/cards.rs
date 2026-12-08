@@ -457,9 +457,20 @@ pub fn render_host_matrix_card(
         .flex_col()
         .on_mouse_down(MouseButton::Left, {
             let conn_id = conn_id.clone();
+            let on_select = on_select.clone();
             move |event, window, cx| {
                 on_select(conn_id.clone(), cx);
                 on_begin_drag(conn_id.clone(), event, window, cx);
+                cx.stop_propagation();
+            }
+        })
+        .on_mouse_down(MouseButton::Right, {
+            let conn_id = conn_id.clone();
+            let host_clone = host.clone();
+            let on_open_node_menu = actions.on_open_node_menu.clone();
+            move |event, window, cx| {
+                on_select(conn_id.clone(), cx);
+                on_open_node_menu(host_clone.clone(), event, window, cx);
                 cx.stop_propagation();
             }
         })
@@ -763,7 +774,13 @@ pub fn render_host_matrix_card(
     card = card.child(header);
 
     if host.forwards.is_empty() {
+        let is_ssh_node = host.node_id.is_some();
         let status_label = host_status_text(host.status, labels);
+        let footer_text = if is_ssh_node {
+            format!("{} · {}", status_label, labels.no_forwards_session)
+        } else {
+            status_label.to_string()
+        };
         let footer = div()
             .h(px(CANVAS_HOST_NO_FORWARDS_FOOTER_HEIGHT * k))
             .w_full()
@@ -789,20 +806,22 @@ pub fn render_host_matrix_card(
                         div()
                             .text_size(px(scaled_text(10.5, k)))
                             .text_color(rgb(theme.text_muted))
-                            .child(format!("{} · {}", status_label, labels.no_forwards_session)),
+                            .child(footer_text),
                     ),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .font_family(mono_family.clone())
-                    .text_size(px(scaled_text(10.0, k)))
-                    .text_color(rgb(theme.text_muted))
-                    .child(format!(
-                        "T:{} SFTP:{}",
-                        host.consumers.terminals, host.consumers.sftp
-                    )),
-            );
+            .when(is_ssh_node, |footer| {
+                footer.child(
+                    div()
+                        .flex_none()
+                        .font_family(mono_family.clone())
+                        .text_size(px(scaled_text(10.0, k)))
+                        .text_color(rgb(theme.text_muted))
+                        .child(format!(
+                            "T:{} SFTP:{}",
+                            host.consumers.terminals, host.consumers.sftp
+                        )),
+                )
+            });
         card = card.child(footer);
     } else {
         let active_cnt = host.forwards.iter().filter(|f| f.state.is_live()).count();
