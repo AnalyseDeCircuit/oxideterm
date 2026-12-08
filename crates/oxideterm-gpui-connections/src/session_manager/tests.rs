@@ -1,7 +1,8 @@
 use super::*;
 use chrono::Utc;
 use oxideterm_connections::{
-    AuthType, ConnectionInfo, SavedAuth, SavedConnection, SavedUpstreamProxyPolicy, SecretString,
+    AuthType, ConnectionInfo, ConnectionStore, SaveRemoteDesktopProfileRequest,
+    SaveTelnetProfileRequest, SavedAuth, SavedConnection, SavedUpstreamProxyPolicy, SecretString,
     SshConfigHost,
 };
 use std::collections::{HashMap, HashSet};
@@ -731,5 +732,71 @@ fn shift_range_selection_selects_contiguous_visible_rows() {
     assert_eq!(
         session_manager_selection_range(&[], &target("a"), &target("a")),
         None,
+    );
+}
+
+#[test]
+fn session_targets_in_group_returns_nested_members_of_every_openable_type() {
+    use SessionManagerOpenTarget as Open;
+    let directory = tempfile::tempdir().unwrap();
+    let store_path = directory.path().join("connections.json");
+    // Saved connections ride the persisted store format; other profile types go
+    // through their upsert requests so fixture fields stay compiler-checked.
+    std::fs::write(
+        &store_path,
+        br#"{"connections":[
+            {"id":"edge-1","name":"Edge","host":"edge.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Production","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"core-1","name":"Core","host":"core.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Production/Core","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"sibling-1","name":"Sibling","host":"sibling.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Production-Backup","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"free-1","name":"Free","host":"free.test","port":22,"username":"ops","auth":{"type":"agent"},"created_at":"2026-01-01T00:00:00Z"}
+        ]}"#,
+    )
+    .unwrap();
+    let mut store = ConnectionStore::load(&store_path).unwrap();
+    store
+        .upsert_telnet_profile(SaveTelnetProfileRequest {
+            id: Some("router-1".into()),
+            name: "Router".into(),
+            group: Some("Production".into()),
+            host: "router.test".into(),
+            port: 23,
+            ..SaveTelnetProfileRequest::default()
+        })
+        .unwrap();
+    store
+        .upsert_remote_desktop_profile(SaveRemoteDesktopProfileRequest {
+            id: Some("desktop-1".into()),
+            name: "Desktop".into(),
+            group: Some("Production/Core".into()),
+            protocol: oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp,
+            host: "desktop.test".into(),
+            port: 3389,
+            ..SaveRemoteDesktopProfileRequest::default()
+        })
+        .unwrap();
+
+    // Direct members, nested-subgroup members and other profile types all
+    // appear in the store's normalized order (name-sorted per profile family,
+    // families in enumeration order), while a prefix sibling group, ungrouped
+    // rows and tunnels stay out (tunnels are not enumerable from the store).
+    assert_eq!(
+        session_targets_in_group(&store, "Production"),
+        vec![
+            Open::Connection("core-1".into()),
+            Open::Connection("edge-1".into()),
+            Open::Telnet("router-1".into()),
+            Open::RemoteDesktop("desktop-1".into()),
+        ]
+    );
+    assert_eq!(
+        session_targets_in_group(&store, "Production/Core"),
+        vec![
+            Open::Connection("core-1".into()),
+            Open::RemoteDesktop("desktop-1".into()),
+        ]
+    );
+    assert_eq!(
+        session_targets_in_group(&store, "Production-Backup"),
+        vec![Open::Connection("sibling-1".into())]
     );
 }

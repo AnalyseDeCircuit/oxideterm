@@ -129,6 +129,7 @@ pub enum CatalogAction {
     NewGroup,
     NewSubgroup(String),
     RenameGroup(String),
+    ConnectGroup(String),
     Move {
         targets: Vec<SessionManagerSelectionTarget>,
         group: Option<String>,

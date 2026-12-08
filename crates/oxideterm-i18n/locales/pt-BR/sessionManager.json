@@ -28,6 +28,7 @@
       "no_groups": "Nenhum grupo foi criado ainda.",
       "delete_group": "Excluir grupo",
       "new_subgroup": "Novo subgrupo",
+      "connect_group": "Conectar grupo",
       "confirm_delete_group": "Excluir o grupo \"{{name}}\"? As sessões salvas deste grupo e de seus subgrupos serão movidas para Sem grupo."
     },
     "table": {
@@ -81,6 +82,7 @@
       "connections_deleted": "{{count}} conexões excluídas",
       "connection_duplicated": "Conexão duplicada",
       "connection_not_found": "Conexão salva não encontrada",
+      "connect_group_skipped": "Alguns perfis precisam de credenciais ou atenção antes de conectar: {{names}}",
       "group_created": "Grupo criado",
       "create_group_failed": "Falha ao criar grupo",
       "group_renamed": "Grupo renomeado",

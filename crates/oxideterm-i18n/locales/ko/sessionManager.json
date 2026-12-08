@@ -28,6 +28,7 @@
       "no_groups": "아직 생성된 그룹이 없습니다.",
       "delete_group": "그룹 삭제",
       "new_subgroup": "하위 그룹 만들기",
+      "connect_group": "그룹 연결",
       "confirm_delete_group": "그룹 \"{{name}}\"을(를) 삭제하시겠습니까? 이 그룹과 하위 그룹의 저장된 세션은 미분류로 이동됩니다."
     },
     "table": {
@@ -81,6 +82,7 @@
       "connections_deleted": "{{count}}개 연결이 삭제되었습니다",
       "connection_duplicated": "연결이 복제되었습니다",
       "connection_not_found": "저장된 연결을 찾을 수 없습니다",
+      "connect_group_skipped": "일부 프로필은 연결 전에 자격 증명 또는 확인이 필요합니다: {{names}}",
       "group_created": "그룹이 생성되었습니다",
       "create_group_failed": "그룹 생성에 실패했습니다",
       "group_renamed": "그룹 이름이 변경되었습니다",

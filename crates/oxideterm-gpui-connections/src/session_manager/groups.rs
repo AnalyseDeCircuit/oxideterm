@@ -183,6 +183,44 @@ pub fn session_group_tree(
     super::catalog::group_tree_from_paths(paths)
 }
 
+/// Openable targets displayed under `group`, covering the group itself plus
+/// nested subgroups, in store order. Forwards live in the forward store, so
+/// tunnels never leak into a group connect.
+pub fn session_targets_in_group(
+    store: &ConnectionStore,
+    group: &str,
+) -> Vec<SessionManagerOpenTarget> {
+    // A group connect must open exactly the rows the catalog shows beneath the
+    // group, using the same nested-path rule as delete_group.
+    let mut targets = Vec::new();
+    macro_rules! push_members {
+        ($profiles:expr, $variant:ident) => {
+            for profile in $profiles {
+                if profile
+                    .group
+                    .as_deref()
+                    .is_some_and(|path| session_group_path_is_within(path, group))
+                {
+                    targets.push(SessionManagerOpenTarget::$variant(profile.id.clone()));
+                }
+            }
+        };
+    }
+    push_members!(store.connections(), Connection);
+    push_members!(store.serial_profiles(), Serial);
+    push_members!(store.ble_profiles(), Ble);
+    push_members!(store.local_terminal_profiles(), LocalTerminal);
+    push_members!(store.telnet_profiles(), Telnet);
+    push_members!(store.ftp_profiles(), Ftp);
+    push_members!(store.mosh_profiles(), Mosh);
+    push_members!(store.et_profiles(), Et);
+    push_members!(store.standalone_sftp_profiles(), StandaloneSftp);
+    push_members!(store.remote_desktop_profiles(), RemoteDesktop);
+    push_members!(store.plugin_profiles(), Plugin);
+    push_members!(store.container_profiles(), Container);
+    targets
+}
+
 pub struct CatalogGroups<'a> {
     pub manager: &'a Entity<SessionManagerState>,
     pub store: &'a mut ConnectionStore,

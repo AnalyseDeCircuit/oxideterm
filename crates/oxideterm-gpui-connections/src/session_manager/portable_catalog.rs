@@ -499,6 +499,21 @@ impl PortableCatalogView {
                 }
                 return;
             }
+            A::ConnectGroup(group) => {
+                for row in self.data.items.clone() {
+                    // Tunnels stay out of a group connect and keep their own
+                    // batch start, mirroring the desktop store enumeration.
+                    if !matches!(row.target, SessionManagerOpenTarget::Tunnel(_))
+                        && row.in_group(Some(&group))
+                    {
+                        cx.emit(E::Connect {
+                            target: row.target,
+                            open_sftp: false,
+                        });
+                    }
+                }
+                return;
+            }
             A::Move { targets, group } => E::MoveToGroup { targets, group },
             A::MoveSelected(group) => {
                 let targets = self

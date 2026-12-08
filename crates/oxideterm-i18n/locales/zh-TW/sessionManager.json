@@ -28,6 +28,7 @@
       "no_groups": "尚未建立任何群組。",
       "delete_group": "刪除群組",
       "new_subgroup": "新建子群組",
+      "connect_group": "連線分組",
       "confirm_delete_group": "刪除群組 \"{{name}}\"？此群組及其巢狀群組中的已儲存工作階段將移至未分組。"
     },
     "table": {
@@ -81,6 +82,7 @@
       "connections_deleted": "已刪除 {{count}} 個連線",
       "connection_duplicated": "連線已複製",
       "connection_not_found": "找不到已儲存的連線",
+      "connect_group_skipped": "部分設定在連線前需要憑證或需要處理：{{names}}",
       "group_created": "群組已建立",
       "create_group_failed": "建立群組失敗",
       "group_renamed": "群組已重新命名",

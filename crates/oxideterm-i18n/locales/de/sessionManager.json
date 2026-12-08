@@ -28,6 +28,7 @@
       "no_groups": "Es wurden noch keine Gruppen erstellt.",
       "delete_group": "Gruppe löschen",
       "new_subgroup": "Neue Untergruppe",
+      "connect_group": "Gruppe verbinden",
       "confirm_delete_group": "Gruppe \"{{name}}\" löschen? Gespeicherte Sitzungen dieser Gruppe und ihrer Untergruppen werden in Nicht gruppiert verschoben."
     },
     "table": {
@@ -81,6 +82,7 @@
       "connections_deleted": "{{count}} Verbindungen gelöscht",
       "connection_duplicated": "Verbindung dupliziert",
       "connection_not_found": "Gespeicherte Verbindung wurde nicht gefunden",
+      "connect_group_skipped": "Einige Profile benötigen Zugangsdaten oder eine Korrektur, bevor sie verbunden werden: {{names}}",
       "group_created": "Gruppe erstellt",
       "create_group_failed": "Gruppe konnte nicht erstellt werden",
       "group_renamed": "Gruppe umbenannt",
