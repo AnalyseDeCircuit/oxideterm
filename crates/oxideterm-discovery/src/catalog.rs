@@ -92,6 +92,42 @@ pub struct CatalogSnapshot {
     pub failure: Option<DiscoveryFailure>,
 }
 
+/// Directory projections hold no provider configuration or ownership of the target.
+#[derive(Clone)]
+pub struct DiscoveredTargetBinding {
+    pub source_id: String,
+    pub target_id: String,
+    pub source_name: String,
+    pub label: String,
+    pub group_paths: Vec<Vec<String>>,
+    pub incarnation: Uuid,
+    generation: Weak<()>,
+    invalidation: watch::Receiver<()>,
+}
+
+impl DiscoveredTargetBinding {
+    pub fn is_current(&self) -> bool {
+        self.generation.strong_count() > 0
+    }
+
+    pub async fn invalidated(&self) {
+        let _ = self.invalidation.clone().changed().await;
+    }
+
+    pub fn same_instance(&self, other: &Self) -> bool {
+        self.generation.ptr_eq(&other.generation)
+    }
+}
+
+pub struct DirectorySourceSnapshot {
+    pub name: String,
+    pub available: bool,
+    pub complete: bool,
+    pub refreshing: bool,
+    pub failed: bool,
+    pub targets: Vec<DiscoveredTargetBinding>,
+}
+
 /// Held by an open request until its last provider cleanup reply or process termination.
 pub struct DiscoveryPendingOpen {
     _owner: watch::Sender<()>,
@@ -113,10 +149,30 @@ struct Slot {
     epoch: Uuid,
 }
 
-#[derive(Default)]
 struct DirectoryTarget {
+    incarnation: Uuid,
+    alive: watch::Sender<()>,
     generation: Arc<()>,
     revision: Option<String>,
+}
+
+impl Default for DirectoryTarget {
+    fn default() -> Self {
+        Self {
+            incarnation: Uuid::new_v4(),
+            alive: watch::channel(()).0,
+            generation: Arc::new(()),
+            revision: None,
+        }
+    }
+}
+
+impl DirectoryTarget {
+    fn invalidate(&mut self) {
+        self.incarnation = Uuid::new_v4();
+        self.generation = Arc::new(());
+        self.alive = watch::channel(()).0;
+    }
 }
 
 impl Slot {
@@ -449,6 +505,52 @@ impl DiscoveryService {
         entries
     }
 
+    /// Capture labels and target generations under the same lock so a replacement
+    /// cannot inherit a reference originally presented for a different asset.
+    pub fn directory_snapshot(&self) -> Vec<DirectorySourceSnapshot> {
+        self.sources
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|s| s.source.enabled)
+            .map(|slot| {
+                let available = slot.provider.is_some() && !slot.suspended;
+                let targets = slot
+                    .snapshot
+                    .targets
+                    .iter()
+                    .filter(|_| available)
+                    .filter_map(|target| {
+                        Some(DiscoveredTargetBinding {
+                            source_id: slot.source.id.clone(),
+                            target_id: target.id.clone(),
+                            source_name: slot.source.name.clone(),
+                            label: target.label.clone(),
+                            group_paths: target
+                                .group_paths
+                                .iter()
+                                .map(|path| path.iter().map(|g| g.label.clone()).collect())
+                                .collect(),
+                            invalidation: slot.directory_targets.get(&target.id)?.alive.subscribe(),
+                            incarnation: slot.directory_targets.get(&target.id)?.incarnation,
+                            generation: Arc::downgrade(
+                                &slot.directory_targets.get(&target.id)?.generation,
+                            ),
+                        })
+                    })
+                    .collect();
+                DirectorySourceSnapshot {
+                    name: slot.source.name.clone(),
+                    available,
+                    complete: slot.snapshot.complete,
+                    refreshing: slot.snapshot.refreshing,
+                    failed: slot.snapshot.failure.is_some(),
+                    targets,
+                }
+            })
+            .collect()
+    }
+
     /// Reconcile each installed declaration with the locally approved fields before scheduling.
     pub fn configure_saved(
         self: &Arc<Self>,
@@ -521,7 +623,7 @@ impl DiscoveryService {
                     if changed_config || changed_open_preferences {
                         slot.epoch = Uuid::new_v4();
                         for target in slot.directory_targets.values_mut() {
-                            target.generation = Arc::new(());
+                            target.invalidate();
                         }
                         slot.authority.cancel();
                         slot.authority = slot.cancel.child_token();
@@ -733,7 +835,7 @@ impl DiscoveryService {
                                 let mut target =
                                     slot.directory_targets.remove(&entry.id).unwrap_or_default();
                                 if target.revision != entry.target_revision {
-                                    target.generation = Arc::new(());
+                                    target.invalidate();
                                     target.revision.clone_from(&entry.target_revision);
                                 }
                                 (entry.id.clone(), target)

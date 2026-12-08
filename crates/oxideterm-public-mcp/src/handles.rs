@@ -14,7 +14,7 @@ pub enum HandleParseError {
 
 macro_rules! opaque_handle {
     ($name:ident, $prefix:literal) => {
-        #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+        #[derive(Clone, PartialEq, Eq, Hash, Serialize, JsonSchema)]
         #[serde(transparent)]
         pub struct $name(String);
 
@@ -49,6 +49,14 @@ macro_rules! opaque_handle {
             }
         }
 
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                String::deserialize(deserializer)?
+                    .parse()
+                    .map_err(serde::de::Error::custom)
+            }
+        }
+
         impl FromStr for $name {
             type Err = HandleParseError;
 
@@ -65,8 +73,11 @@ macro_rules! opaque_handle {
 
 opaque_handle!(ClientRef, "client_");
 opaque_handle!(ConnectionRef, "connection_");
+opaque_handle!(DiscoveryTargetRef, "discovery_target_");
+opaque_handle!(DirectoryCursor, "directory_page_");
 opaque_handle!(NodeRef, "node_");
 opaque_handle!(TerminalRef, "terminal_");
+opaque_handle!(TerminalInputState, "input_state_");
 opaque_handle!(RecordingRef, "recording_");
 opaque_handle!(DesktopRef, "desktop_");
 opaque_handle!(CommandRef, "command_");

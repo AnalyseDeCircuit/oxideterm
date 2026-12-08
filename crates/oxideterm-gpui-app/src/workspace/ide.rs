@@ -667,7 +667,7 @@ impl WorkspaceApp {
             ChoiceDialog {
                 title: labels.access_title.clone(),
                 description: None,
-                choices: labels.access_modes.clone(),
+                choices: labels.access_modes.to_vec(),
                 cancel: labels.cancel.clone(),
                 confirm: labels.confirm.clone(),
             },
@@ -686,7 +686,7 @@ impl WorkspaceApp {
                                 ChoiceDialog {
                                     title: labels.access_modes[1].clone(),
                                     description: Some(labels.agent_choice_hint.clone()),
-                                    choices: labels.agent_choices.clone(),
+                                    choices: labels.agent_choices.to_vec(),
                                     cancel: labels.cancel.clone(),
                                     confirm: labels.confirm.clone(),
                                 },

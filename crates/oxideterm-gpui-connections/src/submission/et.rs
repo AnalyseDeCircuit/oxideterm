@@ -337,6 +337,7 @@ impl EtDraftSettings {
             None
         };
         let options = EtConnectionOptions {
+            origin: form.terminal_origin,
             saved_profile_id: form.et_profile_id.clone(),
             et_port: self.et_port,
             et_host_override: trimmed_option(&form.et_host_override),

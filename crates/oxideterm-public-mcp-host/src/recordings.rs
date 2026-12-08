@@ -136,7 +136,18 @@ impl PublicMcpHost {
             let _ = self.stop_recording(client, &id, runtime, &mut pane);
         }
         if forget {
-            self.forget_client_recordings(client);
+            if let Some(terminal) = terminal {
+                let mut recordings = self.recordings.lock();
+                for (_, record) in recordings.extract_if(|_, record| {
+                    &record.client_ref == client && &record.terminal_ref == terminal
+                }) {
+                    for artifact in record.artifact_refs {
+                        self.state.artifacts.revoke(client, &artifact);
+                    }
+                }
+            } else {
+                self.forget_client_recordings(client);
+            }
         }
     }
 

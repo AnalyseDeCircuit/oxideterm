@@ -73,6 +73,15 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn cancel_host_key_challenge(&mut self, cx: &mut Context<Self>) {
+        if let Some(op) = self
+            .connections
+            .flow
+            .read(cx)
+            .host_key_discovery_instance()
+            .and_then(|id| self.public_mcp.discovery_open_for_instance(id))
+        {
+            op.cancel();
+        }
         let delay = oxideterm_gpui_ui::motion::duration(
             &self.tokens,
             oxideterm_gpui_ui::motion::MotionDuration::Overlay,

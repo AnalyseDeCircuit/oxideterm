@@ -876,6 +876,7 @@ impl WorkspaceApp {
         );
         self.start_saved_connection_flow(
             resource_ref.id().to_string(),
+            TerminalLaunchOrigin::Other,
             config,
             title,
             None,
@@ -1298,7 +1299,7 @@ impl WorkspaceApp {
         };
         match &planned {
             AiAppSurface::LocalTerminal(_) => {
-                if let Err(error) = self.create_local_terminal_tab(window, cx) {
+                if let Err(error) = self.create_agent_local_terminal_tab(window, cx) {
                     return snapshot.fail(
                         "Failed to open local terminal.",
                         "open_local_terminal_failed",

@@ -65,7 +65,7 @@ impl WorkspaceApp {
             ChoiceDialog {
                 title: self.i18n.t("terminal.shell_ide.convert"),
                 description: Some(self.i18n.t("terminal.shell_ide.confirm")),
-                choices: [
+                choices: vec![
                     self.i18n.t("terminal.shell_ide.commands"),
                     self.i18n.t("terminal.shell_ide.agent"),
                 ],

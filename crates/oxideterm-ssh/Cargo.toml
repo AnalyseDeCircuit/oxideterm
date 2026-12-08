@@ -34,6 +34,7 @@ ssh-encoding.workspace = true
 tempfile = "3.23"
 thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 zeroize.workspace = true

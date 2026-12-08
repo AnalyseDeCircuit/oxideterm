@@ -99,6 +99,16 @@ impl WorkspaceApp {
         &mut self,
         cx: &mut Context<Self>,
     ) {
+        if let Some(op) = self
+            .connections
+            .flow
+            .read(cx)
+            .keyboard_interactive_challenge()
+            .and_then(|challenge| challenge.discovery_instance.as_deref())
+            .and_then(|id| self.public_mcp.discovery_open_for_instance(id))
+        {
+            op.cancel();
+        }
         let delay = oxideterm_gpui_ui::motion::duration(
             &self.tokens,
             oxideterm_gpui_ui::motion::MotionDuration::Overlay,

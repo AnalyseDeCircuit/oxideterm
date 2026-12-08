@@ -150,6 +150,7 @@ impl ConnectionFlowEntity {
             Result::KeyboardInteractivePrompt {
                 request,
                 response_tx,
+                ..
             } => self
                 .open_keyboard_interactive_challenge(request, response_tx, cx)
                 .then_some(Request::FocusAuthentication),
@@ -161,6 +162,7 @@ impl ConnectionFlowEntity {
                 touch,
                 retry,
                 response_tx,
+                ..
             } => {
                 let request = KeyboardInteractivePromptRequest {
                     flow_id: flow_id.clone(),
@@ -200,6 +202,7 @@ impl ConnectionFlowEntity {
                 node_id,
                 prompt,
                 response_tx,
+                ..
             } => Some(Request::PasswordPrompt {
                 node_id,
                 prompt,

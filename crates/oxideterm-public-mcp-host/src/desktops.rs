@@ -310,7 +310,7 @@ impl PublicMcpBackground {
                 }
                 if let Some(audit) = audit.take() { audit.finish(AuditOutcome::Succeeded, AuditEvidence::Protocol, None, Some(png.len() as u64)); }
                 request.finish(ToolEnvelope {
-                    prepared_quick_command: None,
+                    terminal_backend: None, prepared_quick_command: None,
                     outcome: ToolOutcome::Completed, error: None,
                     data: Some(json!({"desktop_ref":desktop_ref, "generation":generation, "graphics_epoch":graphics_epoch, "width":size.width, "height":size.height})),
                     inline_png: Some(oxideterm_public_mcp::calls::InlinePng(png)),

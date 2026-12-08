@@ -57,6 +57,14 @@ The inventory below describes the required semantics, not a claim that a source
 merge has already passed platform validation. Review the final diff for each
 category and record any upstream-equivalent replacement explicitly.
 
+### Window prompt ownership
+
+`Window::has_pending_prompt` includes platform-native prompts until the platform
+answers, even if the original caller stops waiting. A rendered prompt restores
+focus and closes only if its own view still occupies the window's prompt slot.
+This lets a cancelled discovery request dismiss its account picker without
+interrupting another interaction in the same window.
+
 ### 0.3.12 integration
 
 - Apple text shaping moved from `gpui_macos/src/text_system.rs` to

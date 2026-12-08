@@ -1366,6 +1366,7 @@ pub struct Window {
     pending_modifier: ModifierState,
     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
     prompt: Option<RenderablePromptHandle>,
+    native_prompt_lifetime: Rc<()>,
     pub(crate) client_inset: Option<Pixels>,
     /// The hitbox that has captured the pointer, if any.
     /// While captured, mouse events route to this hitbox regardless of hit testing.
@@ -2563,6 +2564,7 @@ impl Window {
             pending_modifier: ModifierState::default(),
             pending_input_observers: SingleSubscriberSet::new(),
             prompt: None,
+            native_prompt_lifetime: Rc::new(()),
             client_inset: None,
             image_cache_stack: Vec::new(),
             captured_hitbox: None,
@@ -7962,6 +7964,20 @@ impl Window {
             PromptBuilder::Default => self
                 .platform_window
                 .prompt(level, message, detail, &answers)
+                .map(|native| {
+                    // A native sheet can outlive the caller waiting for its answer.
+                    let lifetime = self.native_prompt_lifetime.clone();
+                    let (sender, response) = oneshot::channel();
+                    cx.spawn(async move |_| {
+                        let answer = native.await;
+                        drop(lifetime);
+                        if let Ok(index) = answer {
+                            let _ = sender.send(index);
+                        }
+                    })
+                    .detach();
+                    response
+                })
                 .unwrap_or_else(|| {
                     self.build_custom_prompt(&prompt_builder, level, message, detail, &answers, cx)
                 }),
@@ -7997,6 +8013,11 @@ impl Window {
     /// [`App::set_prompt_builder`]), not for platform-native prompt dialogs.
     pub fn has_active_prompt(&self) -> bool {
         self.prompt.is_some()
+    }
+
+    /// Whether an in-window prompt or a platform prompt is awaiting an answer.
+    pub fn has_pending_prompt(&self) -> bool {
+        self.has_active_prompt() || Rc::strong_count(&self.native_prompt_lifetime) > 1
     }
 
     /// Returns the current context stack.

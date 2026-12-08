@@ -55,6 +55,17 @@ pub struct BrowseConnectionsArgs {
     pub query: Option<String>,
     #[serde(default)]
     pub connection_types: Vec<String>,
+    pub origin: Option<ConnectionDirectoryOrigin>,
+    pub limit: Option<u32>,
+    pub cursor: Option<crate::DirectoryCursor>,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionDirectoryOrigin {
+    Saved,
+    Discovered,
+    All,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -786,8 +797,15 @@ pub struct DisconnectNodeArgs {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TerminalOpenSource {
-    Node { node_ref: NodeRef },
-    Connection { connection_ref: ConnectionRef },
+    Discovery {
+        target_ref: crate::DiscoveryTargetRef,
+    },
+    Node {
+        node_ref: NodeRef,
+    },
+    Connection {
+        connection_ref: ConnectionRef,
+    },
     Local,
 }
 
@@ -800,6 +818,14 @@ pub struct OpenTerminalArgs {
     pub rows: u16,
     #[serde(default)]
     pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowseTerminalsArgs {
+    pub query: Option<String>,
+    pub cursor: Option<crate::DirectoryCursor>,
+    pub limit: Option<u16>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -818,15 +844,44 @@ pub struct ReadTerminalArgs {
     pub tail: bool,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalFindBuffer {
+    Active,
+    Primary,
+}
+
+#[derive(Clone, Deserialize, JsonSchema)]
 pub struct FindTerminalArgs {
     pub terminal_ref: TerminalRef,
     pub query: String,
     #[serde(default = "default_terminal_match_limit")]
     pub limit: u32,
+    pub buffer: Option<TerminalFindBuffer>,
+    /// Return matching physical rows and this many neighbors per side, newest matches first.
+    pub context_lines: Option<u8>,
+}
+
+impl Drop for FindTerminalArgs {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.query);
+    }
+}
+
+impl fmt::Debug for FindTerminalArgs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FindTerminalArgs")
+            .field("terminal_ref", &self.terminal_ref)
+            .field("limit", &self.limit)
+            .field("buffer", &self.buffer)
+            .field("context_lines", &self.context_lines)
+            .finish_non_exhaustive()
+    }
 }
 
 pub struct SubmitTerminalArgs {
+    pub(crate) checked_backend: Option<tokio_util::sync::CancellationToken>,
+    pub input_state: Option<crate::TerminalInputState>,
     pub terminal_ref: TerminalRef,
     pub input: Zeroizing<Vec<u8>>,
     pub append_enter: bool,
@@ -883,6 +938,9 @@ pub enum TerminalControlAction {
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct ControlTerminalArgs {
+    #[serde(skip)]
+    pub(crate) checked_backend: Option<tokio_util::sync::CancellationToken>,
+    pub input_state: Option<crate::TerminalInputState>,
     pub terminal_ref: TerminalRef,
     pub action: TerminalControlAction,
 }
@@ -1857,10 +1915,21 @@ pub enum PublicToolCall {
     ReleaseNode(ReleaseNodeArgs),
     DisconnectNode(DisconnectNodeArgs),
     OpenTerminal(OpenTerminalArgs),
+    CheckDiscoveryTarget {
+        target_ref: crate::DiscoveryTargetRef,
+    },
+    BrowseTerminals(BrowseTerminalsArgs),
+    ReleaseTerminal(TerminalHandleArgs),
     TerminalState(TerminalHandleArgs),
     ReadTerminal(ReadTerminalArgs),
     TerminalHistory(crate::history::HistoryArgs),
     FindTerminal(FindTerminalArgs),
+    // The broker validates the live target before staging input. No payload is copied here.
+    CheckTerminalInput {
+        terminal_ref: TerminalRef,
+        input_state: Option<crate::TerminalInputState>,
+        control: Option<TerminalControlAction>,
+    },
     SubmitTerminal(SubmitTerminalArgs),
     ResizeTerminal(ResizeTerminalArgs),
     ControlTerminal(ControlTerminalArgs),
@@ -1952,12 +2021,19 @@ impl PublicToolCall {
             Self::InspectNode(_) => "nodes_inspect",
             Self::ReleaseNode(_) => "nodes_release",
             Self::DisconnectNode(_) => "nodes_disconnect",
-            Self::OpenTerminal(_) => "terminals_open",
+            Self::CheckDiscoveryTarget { .. } | Self::OpenTerminal(_) => "terminals_open",
+            Self::BrowseTerminals(_) => "terminals_browse",
+            Self::ReleaseTerminal(_) => "terminals_release",
             Self::TerminalState(_) => "terminals_state",
             Self::ReadTerminal(_) => "terminals_read",
             Self::TerminalHistory(_) => "terminals_history",
             Self::FindTerminal(_) => "terminals_find",
-            Self::SubmitTerminal(_) => "terminals_submit",
+            Self::CheckTerminalInput {
+                control: Some(_), ..
+            } => "terminals_control",
+            Self::CheckTerminalInput { control: None, .. } | Self::SubmitTerminal(_) => {
+                "terminals_submit"
+            }
             Self::ResizeTerminal(_) => "terminals_resize",
             Self::ControlTerminal(_) => "terminals_control",
             Self::CloseTerminal(_) => "terminals_close",
@@ -2046,14 +2122,19 @@ impl PublicToolCall {
             | Self::InspectNode(_)
             | Self::ReleaseNode(_)
             | Self::DisconnectNode(_) => ToolGroup::NodeSession,
-            Self::OpenTerminal(_) | Self::ResizeTerminal(_) | Self::CloseTerminal(_) => {
-                ToolGroup::TerminalSession
-            }
-            Self::TerminalState(_)
+            Self::CheckDiscoveryTarget { .. }
+            | Self::OpenTerminal(_)
+            | Self::ResizeTerminal(_)
+            | Self::CloseTerminal(_) => ToolGroup::TerminalSession,
+            Self::BrowseTerminals(_)
+            | Self::ReleaseTerminal(_)
+            | Self::TerminalState(_)
             | Self::ReadTerminal(_)
             | Self::FindTerminal(_)
             | Self::TerminalHistory(_) => ToolGroup::TerminalObserve,
-            Self::SubmitTerminal(_) | Self::ControlTerminal(_) => ToolGroup::TerminalInput,
+            Self::CheckTerminalInput { .. }
+            | Self::SubmitTerminal(_)
+            | Self::ControlTerminal(_) => ToolGroup::TerminalInput,
             Self::RecordingsControl(_) | Self::RecordingsStatus(_) => ToolGroup::RecordingControl,
             Self::RecordingsSearch(_) | Self::RecordingsExport(_) => ToolGroup::RecordingContent,
             Self::OpenDesktop(_) | Self::ReconnectDesktop(_) | Self::CloseDesktop(_) => {
@@ -2111,6 +2192,35 @@ impl PublicToolCall {
         }
     }
 
+    /// A node revoke invalidates these in-flight operations even when their public tool
+    /// group is a separate capability. Independent artifacts and terminals remain usable.
+    pub(crate) fn uses_node_resources(&self) -> bool {
+        matches!(
+            self.required_group(),
+            ToolGroup::NodeSession
+                | ToolGroup::CommandExecute
+                | ToolGroup::CommandObserve
+                | ToolGroup::QuickCommandExecute
+                | ToolGroup::FileRead
+                | ToolGroup::FileWrite
+                | ToolGroup::WorkspaceRead
+                | ToolGroup::WorkspaceEdit
+                | ToolGroup::ForwardRead
+                | ToolGroup::ForwardManage
+        ) || matches!(
+            self,
+            Self::TransferStart(_) | Self::TransferStatus(_) | Self::TransferCancel(_)
+        ) || matches!(self, Self::OpenTerminal(args) if matches!(args.source, TerminalOpenSource::Node { .. }))
+    }
+
+    pub(crate) fn checked_terminal_backend(&self) -> Option<&tokio_util::sync::CancellationToken> {
+        match self {
+            Self::SubmitTerminal(args) => args.checked_backend.as_ref(),
+            Self::ControlTerminal(args) => args.checked_backend.as_ref(),
+            _ => None,
+        }
+    }
+
     pub fn additional_required_groups(&self) -> &'static [ToolGroup] {
         match self {
             Self::DesktopAct(_) => &[ToolGroup::DesktopObserve, ToolGroup::ArtifactTransfer],
@@ -2134,6 +2244,16 @@ impl PublicToolCall {
             Self::TransferStart(StartTransferArgs::Download { .. }) => &[ToolGroup::FileRead],
             Self::WorkspaceMount(_) => &[ToolGroup::FileRead],
             Self::WorkspaceApplyEdits(_) => &[ToolGroup::FileWrite],
+            Self::CheckTerminalInput {
+                input_state: Some(_),
+                ..
+            } => &[ToolGroup::TerminalObserve],
+            Self::SubmitTerminal(args) if args.input_state.is_some() => {
+                &[ToolGroup::TerminalObserve]
+            }
+            Self::ControlTerminal(args) if args.input_state.is_some() => {
+                &[ToolGroup::TerminalObserve]
+            }
             Self::Revert(_) => &[ToolGroup::CloudSync],
             _ => &[],
         }
@@ -2280,15 +2400,21 @@ impl PublicToolCall {
             Self::InspectNode(args) => args.node_ref.to_string(),
             Self::ReleaseNode(args) => args.node_ref.to_string(),
             Self::DisconnectNode(args) => args.node_ref.to_string(),
+            Self::CheckDiscoveryTarget { target_ref } => target_ref.to_string(),
             Self::OpenTerminal(args) => match &args.source {
                 TerminalOpenSource::Node { node_ref } => node_ref.to_string(),
                 TerminalOpenSource::Connection { connection_ref } => connection_ref.to_string(),
                 TerminalOpenSource::Local => "local terminal".to_owned(),
+                TerminalOpenSource::Discovery { target_ref } => target_ref.to_string(),
             },
-            Self::TerminalState(args) | Self::CloseTerminal(args) => args.terminal_ref.to_string(),
+            Self::BrowseTerminals(_) => "terminal directory".to_owned(),
+            Self::ReleaseTerminal(args) | Self::TerminalState(args) | Self::CloseTerminal(args) => {
+                args.terminal_ref.to_string()
+            }
             Self::ReadTerminal(args) => args.terminal_ref.to_string(),
             Self::TerminalHistory(args) => args.target(),
             Self::FindTerminal(args) => args.terminal_ref.to_string(),
+            Self::CheckTerminalInput { terminal_ref, .. } => terminal_ref.to_string(),
             Self::SubmitTerminal(args) => format!(
                 "{} {} {} bytes append_enter={}",
                 args.terminal_ref,
@@ -2580,6 +2706,9 @@ impl fmt::Debug for InlinePng {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolEnvelope {
+    /// Carries the preflight backend binding across approval without exposing it on the wire.
+    #[serde(skip)]
+    pub terminal_backend: Option<tokio_util::sync::CancellationToken>,
     /// Passed from workspace preparation to the approval policy, never to the wire.
     #[serde(skip)]
     pub prepared_quick_command: Option<(PreparedQuickCommandRunArgs, bool)>,
@@ -2596,6 +2725,7 @@ impl ToolEnvelope {
     pub fn completed(data: impl Serialize) -> Result<Self, serde_json::Error> {
         Ok(Self {
             outcome: ToolOutcome::Completed,
+            terminal_backend: None,
             prepared_quick_command: None,
             inline_png: None,
             data: Some(serde_json::to_value(data)?),
@@ -2606,6 +2736,7 @@ impl ToolEnvelope {
     pub fn failed(error: impl Into<String>) -> Self {
         Self {
             outcome: ToolOutcome::Failed,
+            terminal_backend: None,
             prepared_quick_command: None,
             inline_png: None,
             data: None,
@@ -2616,6 +2747,7 @@ impl ToolEnvelope {
     pub fn accepted(data: impl Serialize) -> Result<Self, serde_json::Error> {
         Ok(Self {
             outcome: ToolOutcome::Accepted,
+            terminal_backend: None,
             prepared_quick_command: None,
             inline_png: None,
             data: Some(serde_json::to_value(data)?),

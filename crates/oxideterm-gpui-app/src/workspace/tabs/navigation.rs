@@ -399,7 +399,7 @@ impl WorkspaceApp {
             return Err(anyhow::anyhow!("workspace runtime is shutting down"));
         }
         if let Some(origin) = self.node_router.runtime_store().discovery_origin(node_id) {
-            origin.finish_open_request();
+            origin.hand_off_open_request();
         }
         if let Some(node) = self.ssh_nodes.get_mut(node_id)
             && !node.terminal_ids.contains(&session_id)

@@ -356,6 +356,7 @@ impl WorkspaceApp {
                             cx,
                         );
                     }
+                    self.mark_manual_terminal_created(session_id, cx);
                 }),
             StandaloneReconnectPlan::Container {
                 config,

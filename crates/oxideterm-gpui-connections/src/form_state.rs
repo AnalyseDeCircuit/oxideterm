@@ -907,7 +907,16 @@ pub enum ConnectionFormDrawer {
     StandaloneSftpSecondary,
 }
 
+/// An asynchronous launch retains the initiator even after its UI or plugin request returns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TerminalLaunchOrigin {
+    Manual,
+    #[default]
+    Other,
+}
+
 pub struct NewConnectionForm {
+    pub terminal_origin: TerminalLaunchOrigin,
     #[cfg(not(target_family = "wasm"))]
     pub discovery_origin: Option<oxideterm_discovery::DiscoveryOrigin>,
     #[cfg(not(target_family = "wasm"))]
@@ -1630,6 +1639,7 @@ impl fmt::Debug for NewConnectionForm {
 impl Default for NewConnectionForm {
     fn default() -> Self {
         Self {
+            terminal_origin: TerminalLaunchOrigin::Manual,
             tunnel_target_host: String::new(),
             tunnel_target_port: String::new(),
             shared_credential_id: None,

@@ -98,7 +98,8 @@ pub use remote_shell_integration::{
     remove_remote_shell_integration,
 };
 pub use search::{
-    TerminalSearchOptions, TerminalSearchQuery, TerminalSearchResult, TerminalSearchSource,
+    TerminalFindContextRow, TerminalFindResult, TerminalSearchOptions, TerminalSearchQuery,
+    TerminalSearchResult, TerminalSearchSource,
 };
 pub use selection::TerminalSelectionRange;
 // Re-exported so UI layers can hold the scan adapter without depending on
@@ -113,14 +114,14 @@ pub use session::{
     BleGattServiceInfo, BleResolveError, BleResolveStage, BleResolvedLink, BleSessionConfig,
     DockerExecSessionConfig, EtConnectionStatus, EtTerminalConfig, EtTerminalSession,
     EtTerminalStatus, EtTunnelStatus, MoshConnectionStatus, MoshPredictionDisplay,
-    MoshTerminalConfig, SerialControlLine, SerialControlState, SerialDisplayMode, SerialError,
-    SerialErrorCode, SerialFlowControl, SerialLineEnding, SerialParity, SerialPortInfo,
-    SerialRuntimeOptions, SerialSendMode, SerialSessionConfig, SshPtySession, SshSessionConfig,
-    TelnetControlCommand, TelnetLineEndings, TelnetLoginCredentials, TelnetSessionConfig,
-    TerminalDrainBudget, TerminalDrainReport, TerminalMagicKind, TerminalOutputProcessor,
-    TerminalResize, TerminalSession, TerminalSessionBackend, TerminalSessionKind,
-    TerminalSessionStatus, ble_device_reservation_label, ble_resolve_profile_to_session,
-    serial_list_ports,
+    MoshTerminalConfig, ObservedInputOutcome, SerialControlLine, SerialControlState,
+    SerialDisplayMode, SerialError, SerialErrorCode, SerialFlowControl, SerialLineEnding,
+    SerialParity, SerialPortInfo, SerialRuntimeOptions, SerialSendMode, SerialSessionConfig,
+    SshPtySession, SshSessionConfig, SshShellReadiness, TelnetControlCommand, TelnetLineEndings,
+    TelnetLoginCredentials, TelnetSessionConfig, TerminalDrainBudget, TerminalDrainReport,
+    TerminalMagicKind, TerminalOutputProcessor, TerminalResize, TerminalSession,
+    TerminalSessionBackend, TerminalSessionKind, TerminalSessionStatus,
+    ble_device_reservation_label, ble_resolve_profile_to_session, serial_list_ports,
 };
 pub use shell_completion::{
     LocalShellHistoryFile, TerminalShellParseResult, TerminalShellToken,

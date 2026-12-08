@@ -81,16 +81,24 @@ impl WorkspaceApp {
     ) {
         match request {
             McpSettingsRequest::CreateClient => {
-                let mode = self.settings_workspace.read(cx).new_mcp_client_mode;
+                let draft = self.settings_workspace.read(cx);
+                let mode = draft.new_mcp_client_mode;
+                let include = draft.new_mcp_client_include_user_terminals;
                 let label = format!(
                     "{} {}",
                     self.i18n.t("settings_view.network.external_client_name"),
                     self.public_mcp.clients().len() + 1
                 );
-                if let Err(error) = self.public_mcp.create_client(label, mode) {
-                    self.public_mcp.record_action_error(error);
+                match self.public_mcp.create_client(label, mode, include) {
+                    Ok(()) => self.settings_workspace.update(cx, |settings, cx| {
+                        settings.new_mcp_client_include_user_terminals = false;
+                        cx.notify();
+                    }),
+                    Err(error) => {
+                        self.public_mcp.record_action_error(error);
+                        self.settings_workspace.update(cx, |_, cx| cx.notify());
+                    }
                 }
-                self.settings_workspace.update(cx, |_, cx| cx.notify());
             }
             McpSettingsRequest::ApplyPort => {
                 let draft = self.public_mcp.port_draft().trim().to_owned();
@@ -158,6 +166,13 @@ impl WorkspaceApp {
                     next_approval_mode,
                     cx,
                 ) {
+                    self.public_mcp.record_action_error(error);
+                }
+                self.settings_workspace.update(cx, |_, cx| cx.notify());
+            }
+            McpSettingsRequest::SetIncludeUserTerminals(client, include) => {
+                if let Err(error) = self.set_public_mcp_include_user_terminals(&client, include, cx)
+                {
                     self.public_mcp.record_action_error(error);
                 }
                 self.settings_workspace.update(cx, |_, cx| cx.notify());

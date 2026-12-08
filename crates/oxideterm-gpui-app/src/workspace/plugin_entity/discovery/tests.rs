@@ -34,7 +34,14 @@ fn discovery_pty_reconnect_uses_the_original_pane_and_history(cx: &mut TestAppCo
                 ..Default::default()
             };
             let (session, original) = ws
-                .create_discovery_terminal_tab(config(), &source, "web".into(), window, cx)
+                .create_discovery_terminal_tab(
+                    config(),
+                    &source,
+                    "web".into(),
+                    "Fixture · web".into(),
+                    window,
+                    cx,
+                )
                 .unwrap();
             let pane_id = ws.active_pane_id(cx).unwrap();
             ws.tab_host.read(cx).panes()[&pane_id]
@@ -43,7 +50,14 @@ fn discovery_pty_reconnect_uses_the_original_pane_and_history(cx: &mut TestAppCo
                     pane.set_discovery_reopen_label("Reopen".into(), cx)
                 });
             let (_, sibling) = ws
-                .create_discovery_terminal_tab(config(), &source, "web".into(), window, cx)
+                .create_discovery_terminal_tab(
+                    config(),
+                    &source,
+                    "web".into(),
+                    "Fixture · web".into(),
+                    window,
+                    cx,
+                )
                 .unwrap();
             (
                 session,
@@ -145,6 +159,7 @@ fn discovery_pty_survives_background_reattachment_and_releases_on_exit(cx: &mut 
                         ..Default::default()
                     },
                     "Database".into(),
+                    "Inventory · Database".into(),
                     window,
                     cx,
                 )

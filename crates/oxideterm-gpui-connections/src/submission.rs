@@ -48,6 +48,7 @@ use crate::{
 };
 
 pub struct SavedPromptLaunch {
+    pub origin: crate::form_state::TerminalLaunchOrigin,
     pub id: String,
     pub config: SshConfig,
     pub title: String,
@@ -220,6 +221,7 @@ impl ConnectionFlowEntity {
         store: &ConnectionStore,
         id: &str,
         prompt: Option<crate::SavedConnectionPromptAction>,
+        origin: crate::form_state::TerminalLaunchOrigin,
         error: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -227,6 +229,7 @@ impl ConnectionFlowEntity {
             return false;
         };
         let mut form = crate::configuration::form_from_saved_connection(connection, error);
+        form.terminal_origin = origin;
         form.saved_identity = store.saved_ssh_identity(id);
         if prompt.is_some() {
             // Prompt answers belong to this attempt and must never change the shared owner.
@@ -252,6 +255,7 @@ impl ConnectionFlowEntity {
         let action = self.form.saved_connection_prompt_action?;
         let id = self.form.editing_saved_connection_id.clone()?;
         let form = self.form.form.as_mut()?;
+        let origin = form.terminal_origin;
         let open_sftp = form.open_sftp_on_connect;
         let connection = store.get(&id);
         if connection.is_some_and(|connection| {
@@ -320,6 +324,7 @@ impl ConnectionFlowEntity {
             Test => Default::default(),
         };
         Some(SavedPromptLaunch {
+            origin,
             id,
             config,
             title,
@@ -388,6 +393,12 @@ impl ConnectionFlowEntity {
             handoff.auth_override,
         )
         .ok_or_else(missing)?;
+        let origin = self
+            .form
+            .form
+            .as_ref()
+            .map(|f| f.terminal_origin)
+            .unwrap_or_default();
         let intent = if let Some((parent_id, prefix_count)) = parent {
             if prefix_count > 0 {
                 let chain = config
@@ -405,6 +416,7 @@ impl ConnectionFlowEntity {
                 parent_id,
                 saved_connection_id: Some(connection.id.clone()),
                 terminal_options: SshTerminalConnectionOptions {
+                    origin,
                     terminal: connection.options.terminal.clone(),
                     dedicated_new_terminal_connection: connection
                         .options
@@ -415,6 +427,7 @@ impl ConnectionFlowEntity {
             }
         } else {
             SshConnectionIntent::ConnectSaved {
+                origin,
                 id: connection.id.clone(),
                 auth_save_target: None,
                 open_sftp_on_connect: connection.options.open_sftp_on_connect,
@@ -1597,6 +1610,7 @@ pub fn prepare_mosh_form(
         form.name.trim().to_string()
     };
     let options = MoshConnectionOptions {
+        origin: form.terminal_origin,
         saved_profile_id: form
             .standalone_connection_id
             .as_ref()

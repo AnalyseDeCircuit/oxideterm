@@ -27,6 +27,7 @@ pub(crate) struct SshPtyCore {
     runtime: Option<Arc<Runtime>>,
     connect_task: Option<tokio::task::JoinHandle<()>>,
     consumed_sequence: u64,
+    worker_control_pending: bool,
     last_parse_completed: Option<Instant>,
     connect_rx: Receiver<Result<SshPtyHandle, String>>,
     handle: Option<SshPtyHandle>,
@@ -141,6 +142,7 @@ impl SshPtyCore {
             runtime,
             connect_task: None,
             consumed_sequence: 0,
+            worker_control_pending: false,
             last_parse_completed: None,
             connect_rx,
             handle: None,
@@ -566,6 +568,13 @@ impl TerminalSessionBackend for SshPtyCore {
 
     fn is_interactive(&self) -> bool {
         self.lifecycle.is_running() && self.handle.is_some()
+    }
+    fn ssh_shell_started(&self) -> bool {
+        self.lifecycle.is_running()
+            && self
+                .handle
+                .as_ref()
+                .is_some_and(SshPtyHandle::shell_started)
     }
 
     fn process_info(&self) -> TerminalProcessInfo {

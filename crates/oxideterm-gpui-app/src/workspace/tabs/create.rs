@@ -429,10 +429,17 @@ impl WorkspaceApp {
                 }
                 // Keep commands out of tab titles, saved shell identities and split metadata.
                 let title = self.local_terminal_tab_title();
-                self.create_local_terminal_tab_with_config(config, title, window, cx)
+                self.create_local_terminal_tab_with_owned_session(config, title, window, cx)
+                    .map(|_| ())
             }
             NativeConnectionLaunch::SavedConnection(launch) => {
-                self.open_saved_connection(&launch.saved_connection_id, window, cx);
+                self.open_saved_connection_with_sftp(
+                    &launch.saved_connection_id,
+                    false,
+                    TerminalLaunchOrigin::Other,
+                    window,
+                    cx,
+                );
                 Ok(())
             }
             NativeConnectionLaunch::Ssh(launch) => self.open_temporary_ssh_launch(launch, cx),
@@ -506,8 +513,27 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        self.create_local_terminal_tab_with_owned_session(terminal_config, title, window, cx)
-            .map(|_| ())
+        let (id, _) =
+            self.create_local_terminal_tab_with_owned_session(terminal_config, title, window, cx)?;
+        self.mark_manual_terminal_created(id, cx);
+        Ok(())
+    }
+
+    pub(in crate::workspace) fn create_agent_local_terminal_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        if self.onboarding_disclaimer_locked() {
+            return Ok(());
+        }
+        self.create_local_terminal_tab_with_owned_session(
+            self.local_terminal_config(),
+            self.local_terminal_tab_title(),
+            window,
+            cx,
+        )
+        .map(|_| ())
     }
 
     pub(in crate::workspace) fn create_local_terminal_tab_with_owned_session(
@@ -527,6 +553,7 @@ impl WorkspaceApp {
         terminal_config: LocalPtyConfig,
         source: &oxideterm_discovery::DiscoverySource,
         target_label: String,
+        title: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(TerminalSessionId, SharedTerminalSession)> {
@@ -539,7 +566,7 @@ impl WorkspaceApp {
                 source_name: source.name.clone(),
                 target_label: target_label.clone(),
             }),
-            title: format!("{} · {}", source.name, target_label),
+            title,
             shell: None,
             cwd: None,
             remove_env: Vec::new(),
@@ -614,14 +641,16 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> Result<TerminalSessionId> {
         let title = format!("Telnet {}", config.endpoint_label());
-        self.create_telnet_terminal_tab_with_title(
+        let session = self.create_telnet_terminal_tab_with_title(
             config,
             upstream_proxy,
             terminal_options,
             title,
             window,
             cx,
-        )
+        )?;
+        self.mark_manual_terminal_created(session, cx);
+        Ok(session)
     }
 
     pub(in crate::workspace) fn create_telnet_terminal_tab_with_title(
@@ -878,6 +907,7 @@ impl WorkspaceApp {
             cx,
         );
         self.bind_terminal_location(tab_id, pane_id, session_id, cx);
+        self.mark_manual_terminal_created(session_id, cx);
         let surface = standalone_connections::StandaloneConnectionSurface::Terminal(session_id);
         self.standalone_connections
             .bind_surface_for_attempt(&connection_attempt_id, surface);
@@ -1016,6 +1046,7 @@ impl WorkspaceApp {
             cx,
         );
         self.bind_terminal_location(tab_id, pane_id, session_id, cx);
+        self.mark_manual_terminal_created(session_id, cx);
         let surface = standalone_connections::StandaloneConnectionSurface::Terminal(session_id);
         self.standalone_connections
             .bind_surface_for_attempt(&connection_attempt_id, surface);
@@ -1090,6 +1121,7 @@ impl WorkspaceApp {
             cx,
         );
         self.bind_terminal_location(tab_id, pane_id, session_id, cx);
+        self.mark_manual_terminal_created(session_id, cx);
         self.set_main_window_active_tab(Some(tab_id), cx);
         self.active_surface = ActiveSurface::Terminal;
         // Creation bypasses sync_active_tab_surface, so node ownership must be
@@ -1234,6 +1266,7 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn open_or_create_saved_ssh_terminal_tab(
         &mut self,
         saved_connection_id: String,
+        origin: TerminalLaunchOrigin,
         config: SshConfig,
         title: String,
         mut auth_save_target: Option<new_connection::SavedAuthSaveTarget>,
@@ -1304,6 +1337,7 @@ impl WorkspaceApp {
                 // to createTerminalForNode even when the live node already exists.
                 let post_connect_command = config.post_connect_command.clone();
                 self.queue_ssh_terminal_tab_for_node_with_mark_used(
+                    origin,
                     node_id,
                     post_connect_command,
                     node_config,
@@ -1348,6 +1382,7 @@ impl WorkspaceApp {
             }
             let post_connect_command = target_config.post_connect_command.clone();
             self.queue_ssh_terminal_tab_for_node_with_mark_used(
+                origin,
                 target_node_id,
                 post_connect_command,
                 target_config,
@@ -1414,6 +1449,7 @@ impl WorkspaceApp {
                     // applies the saved connection's current terminal command.
                     let post_connect_command = config.post_connect_command.clone();
                     self.queue_ssh_terminal_tab_for_node_with_mark_used(
+                        origin,
                         existing_node_id,
                         post_connect_command,
                         node_config,
@@ -1442,6 +1478,7 @@ impl WorkspaceApp {
             let cleanup_node_id = node_id.clone();
             let post_connect_command = config.post_connect_command.clone();
             let result = self.queue_ssh_terminal_tab_for_node_with_mark_used(
+                origin,
                 node_id,
                 post_connect_command,
                 config,
@@ -1677,6 +1714,7 @@ impl WorkspaceApp {
         let queue_outcome = self.workspace_runtime.update(cx, |runtime, runtime_cx| {
             runtime.queue_ssh_terminal_open(
                 runtime_entity::PendingSshTerminalOpen {
+                    origin: TerminalLaunchOrigin::Other,
                     reconnect_session_id: None,
                     node_id: node_id.clone(),
                     post_connect_command: None,
@@ -1751,6 +1789,7 @@ impl WorkspaceApp {
             config,
             title,
             SshConnectionIntent::Mosh(MoshConnectionOptions {
+                origin: TerminalLaunchOrigin::Other,
                 saved_profile_id: None,
                 server_executable: oxideterm_mosh::DEFAULT_MOSH_SERVER_EXECUTABLE.to_string(),
                 udp_host_override: None,
@@ -1790,6 +1829,7 @@ impl WorkspaceApp {
             config,
             title,
             SshConnectionIntent::Et(EtConnectionOptions {
+                origin: TerminalLaunchOrigin::Other,
                 saved_profile_id: None,
                 et_port: launch.et_port,
                 et_host_override: None,
@@ -2148,6 +2188,7 @@ impl WorkspaceApp {
 
     fn create_initial_ssh_terminal_tab_for_existing_node(
         &mut self,
+        launch_origin: TerminalLaunchOrigin,
         node_id: &NodeId,
         post_connect_command: Option<String>,
         title: String,
@@ -2155,6 +2196,24 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<TerminalSessionId> {
+        let origin = self.node_router.runtime_store().discovery_origin(node_id);
+        // Revocation removes the public operation before an already queued UI result can arrive.
+        if origin.as_ref().is_some_and(|origin| !origin.usable()) {
+            anyhow::bail!("The discovery open is no longer authorized");
+        }
+        let mcp = origin
+            .as_ref()
+            .and_then(|origin| {
+                self.public_mcp
+                    .discovery_open_for_instance(&origin.instance_id)
+            })
+            .filter(|op| op.session().is_none());
+        if mcp
+            .as_ref()
+            .is_some_and(|op| op.is_finished() || !op.target.is_current())
+        {
+            anyhow::bail!("The discovery open is no longer authorized");
+        }
         let session_id = self
             .create_ssh_terminal_tab_for_existing_node_with_policy(
                 node_id,
@@ -2165,10 +2224,19 @@ impl WorkspaceApp {
                 cx,
             )
             .inspect_err(|_| {
+                if let Some(op) = &mcp {
+                    op.fail("The discovery SSH terminal could not be created");
+                }
                 if let Some(origin) = self.node_router.runtime_store().discovery_origin(node_id) {
                     origin.finish_open_request();
                 }
             })?;
+        if let Some(op) = mcp {
+            self.bind_public_discovery_terminal(&op, session_id, cx);
+            return Ok(session_id);
+        } else if launch_origin == TerminalLaunchOrigin::Manual {
+            self.mark_manual_terminal_created(session_id, cx);
+        }
         self.maybe_open_sftp_after_terminal_open(
             node_id,
             session_id,
@@ -2278,6 +2346,7 @@ impl WorkspaceApp {
             window,
             cx,
         )?;
+        self.mark_manual_terminal_created(session_id, cx);
         self.maybe_open_sftp_after_terminal_open(
             &node_id,
             session_id,
@@ -2310,6 +2379,7 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn queue_ssh_terminal_tab_for_node_with_mark_used(
         &mut self,
+        origin: TerminalLaunchOrigin,
         node_id: NodeId,
         post_connect_command: Option<String>,
         config: SshConfig,
@@ -2340,6 +2410,7 @@ impl WorkspaceApp {
                 .is_some_and(|connection| connection.options.open_sftp_on_connect);
         if self.node_is_ready_for_terminal(&node_id) {
             self.create_initial_ssh_terminal_tab_for_existing_node(
+                origin,
                 &node_id,
                 post_connect_command,
                 title,
@@ -2365,6 +2436,7 @@ impl WorkspaceApp {
                 .clone()
                 .or_else(|| saved_connection_id.clone())
                 .map(|id| SshConnectionIntent::ConnectSaved {
+                    origin,
                     id,
                     auth_save_target: None,
                     open_sftp_on_connect,
@@ -2376,6 +2448,7 @@ impl WorkspaceApp {
                         .map(|node| node.terminal_options.clone())
                         .unwrap_or_default();
                     SshConnectionIntent::Connect(SshTerminalConnectionOptions {
+                        origin,
                         terminal: terminal_options,
                         dedicated_new_terminal_connection: self
                             .ssh_nodes
@@ -2404,6 +2477,7 @@ impl WorkspaceApp {
         let queue_outcome = self.workspace_runtime.update(cx, |runtime, runtime_cx| {
             runtime.queue_ssh_terminal_open(
                 runtime_entity::PendingSshTerminalOpen {
+                    origin,
                     reconnect_session_id: None,
                     node_id: node_id.clone(),
                     post_connect_command,
@@ -2466,6 +2540,7 @@ impl WorkspaceApp {
                 continue;
             }
             if let Err(error) = self.create_initial_ssh_terminal_tab_for_existing_node(
+                request.origin,
                 &request.node_id,
                 request.post_connect_command,
                 request.title,

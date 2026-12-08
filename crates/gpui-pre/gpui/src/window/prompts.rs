@@ -40,11 +40,19 @@ impl PromptHandle {
         let mut sender = Some(self.sender);
         let previous_focus = window.focused(cx);
         let window_handle = window.window_handle();
+        let prompt_id = view.entity_id();
         cx.subscribe(&view, move |_: Entity<V>, e: &PromptResponse, cx| {
             if let Some(sender) = sender.take() {
                 sender.send(e.0).ok();
                 window_handle
                     .update(cx, |_, window, cx| {
+                        if !window
+                            .prompt
+                            .as_ref()
+                            .is_some_and(|current| current.view.any_view().entity_id() == prompt_id)
+                        {
+                            return;
+                        }
                         window.prompt.take();
                         if let Some(previous_focus) = &previous_focus {
                             window.focus(previous_focus, cx);

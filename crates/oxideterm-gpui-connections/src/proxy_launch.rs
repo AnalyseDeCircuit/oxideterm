@@ -28,6 +28,7 @@ pub struct ProxyExpansion {
 }
 
 pub struct ReadyProxyTerminal {
+    pub origin: crate::form_state::TerminalLaunchOrigin,
     pub node_id: NodeId,
     pub config: SshConfig,
     pub title: String,
@@ -214,20 +215,27 @@ impl ConnectionFlowEntity {
                         .map(|state| state.config)
                     {
                         let mut saved_id = None;
-                        let (options, open_sftp, save_after_open) = match run.intent {
+                        let (origin, options, open_sftp, save_after_open) = match run.intent {
                             SshConnectionIntent::Connect(options) => {
                                 let open_sftp = options.open_sftp_on_connect;
-                                (Some(options), open_sftp, run.save_after_open)
+                                (
+                                    options.origin,
+                                    Some(options),
+                                    open_sftp,
+                                    run.save_after_open,
+                                )
                             }
                             SshConnectionIntent::ConnectSaved {
                                 id,
                                 open_sftp_on_connect,
+                                origin,
                                 ..
                             } => {
                                 let options =
                                     store
                                         .get(&id)
                                         .map(|connection| SshTerminalConnectionOptions {
+                                            origin,
                                             terminal: connection.options.terminal.clone(),
                                             dedicated_new_terminal_connection: connection
                                                 .options
@@ -238,7 +246,7 @@ impl ConnectionFlowEntity {
                                                 .ssh_channel_strategy,
                                         });
                                 saved_id = Some(id);
-                                (options, open_sftp_on_connect, None)
+                                (origin, options, open_sftp_on_connect, None)
                             }
                             _ => {
                                 return Some(Request::FinishProxyChain {
@@ -252,6 +260,7 @@ impl ConnectionFlowEntity {
                             self.clear_form_after_submit(cx);
                         }
                         Some(ReadyProxyTerminal {
+                            origin,
                             node_id: target_node_id,
                             config,
                             title: run.title,

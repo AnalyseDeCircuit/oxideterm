@@ -64,6 +64,7 @@ const PTY_CHILD_EVENT_TOKEN: usize = 1;
 
 pub(crate) enum LocalGraphicsMsg {
     Input(Cow<'static, [u8]>),
+    ObservedInput(Box<LocalObservedInput>),
     ControlInput(Cow<'static, [u8]>, Option<crate::tmux::ExternalReply>),
     AcquireShell(Box<LocalShellAcquisition>),
     ShellInput {
@@ -85,6 +86,28 @@ pub(crate) enum LocalGraphicsMsg {
     },
     FinishModemTransfer,
     InterruptModemTransfer,
+}
+
+/// The reader compares the displayed terminal and prompt state immediately before its first write.
+pub(crate) struct LocalObservedInput {
+    pub(crate) bytes: Zeroizing<Vec<u8>>,
+    pub(crate) tmux_replies: VecDeque<(usize, crate::tmux::ExternalReply)>,
+    pub(crate) observed: (u64, u64, u64),
+    pub(crate) input_version: Arc<std::sync::atomic::AtomicU64>,
+    pub(crate) cancelled: tokio_util::sync::CancellationToken,
+    pub(crate) reply: oneshot::Sender<crate::ObservedInputOutcome>,
+}
+
+impl LocalObservedInput {
+    fn release_unwritten_version(&self, previous: u64) {
+        // Preserve any real keystroke accepted concurrently with a refused first write.
+        let _ = self.input_version.compare_exchange(
+            previous.wrapping_add(1),
+            previous,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        );
+    }
 }
 
 pub(crate) struct LocalShellAcquisition {
@@ -127,6 +150,7 @@ pub(crate) struct LocalGraphicsEventLoop<U: EventListener> {
     encoding: TerminalEncoding,
     recording_sink: Option<oxideterm_audit::RecordingSink>,
     tmux_controller: Option<crate::tmux::TmuxController>,
+    pub(crate) prompt_changes: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl<U> LocalGraphicsEventLoop<U>
@@ -176,6 +200,7 @@ where
             encoding,
             recording_sink,
             tmux_controller: Some(tmux_controller),
+            prompt_changes: Default::default(),
         })
     }
 
@@ -197,6 +222,7 @@ where
                 let _ = event_tx.send(TerminalEvent::EncodingHint(hint));
             }
         };
+        let prompt_changes = Cell::new(0u64);
         let mut observe_decoded = |decoded: &[u8]| {
             if let Some(stream) = state.trigger_stream.as_mut() {
                 stream.observe_bytes(decoded, |matched| {
@@ -204,6 +230,7 @@ where
                 });
             }
             for event in state.privilege_prompt.observe(decoded) {
+                prompt_changes.set(prompt_changes.get().wrapping_add(1));
                 let _ = event_tx.send(TerminalEvent::PrivilegePrompt(event));
             }
         };
@@ -296,6 +323,11 @@ where
             }
         }
 
+        if prompt_changes.get() != 0 {
+            // Commit the prompt and its screen together, before releasing the grid lock.
+            self.prompt_changes
+                .fetch_add(prompt_changes.get(), std::sync::atomic::Ordering::Release);
+        }
         state.push_priority_writes(priority_writes);
 
         let graphics_changed = !graphics_events.is_empty();
@@ -524,6 +556,21 @@ where
                         let _ = self.event_tx.send(TerminalEvent::ProcessingFailed);
                         self.event_proxy.send_event(Event::Wakeup);
                         return false;
+                    }
+                }
+                LocalGraphicsMsg::ObservedInput(mut input) => {
+                    if !child_exited
+                        && !input.cancelled.is_cancelled()
+                        && !input.reply.is_closed()
+                        && !state.shell_channel_active()
+                        && !state.needs_write()
+                    {
+                        let mut writing =
+                            Writing::new(Cow::Owned(std::mem::take(&mut *input.bytes)));
+                        writing.observed = Some(input);
+                        state.write_list.push_back(writing);
+                    } else {
+                        let _ = input.reply.send(crate::ObservedInputOutcome::Rejected);
                     }
                 }
                 LocalGraphicsMsg::Input(input) => {
@@ -788,14 +835,82 @@ where
                 state.goto_next();
                 continue;
             }
+            let mut claimed = None;
+            if let Some(input) = current.observed.as_ref()
+                && current.written == 0
+            {
+                let screen = state
+                    .tmux_controller
+                    .as_ref()
+                    .and_then(|c| c.active_display_term())
+                    .map(|term| {
+                        let term = term.lock();
+                        (term.history_identity(), term.history_switches())
+                    })
+                    .unwrap_or_else(|| {
+                        let term = self.terminal.lock();
+                        (term.history_identity(), term.history_switches())
+                    });
+                let (input_version, identity, switches) = input.observed;
+                let user_version = input_version.wrapping_sub(
+                    self.prompt_changes
+                        .load(std::sync::atomic::Ordering::Acquire),
+                );
+                if input.cancelled.is_cancelled()
+                    || input.reply.is_closed()
+                    || state.shell_channel_active()
+                    || state.modem_consumer.active_transfer().is_some()
+                    || (identity, switches) != screen
+                    || input
+                        .input_version
+                        .compare_exchange(
+                            user_version,
+                            user_version.wrapping_add(1),
+                            std::sync::atomic::Ordering::AcqRel,
+                            std::sync::atomic::Ordering::Acquire,
+                        )
+                        .is_err()
+                {
+                    state.goto_next();
+                    continue;
+                }
+                claimed = Some(user_version);
+            }
             'write_one: loop {
-                match self.pty.writer().write(current.remaining_bytes()) {
+                let Some(result) = current.write_next(self.pty.writer()) else {
+                    if let (Some(input), Some(version)) = (&current.observed, claimed) {
+                        input.release_unwritten_version(version);
+                    }
+                    state.goto_next();
+                    continue 'write_many;
+                };
+                match result {
                     Ok(0) => {
+                        if let (Some(input), Some(version)) = (&current.observed, claimed) {
+                            input.release_unwritten_version(version);
+                            state.goto_next();
+                            continue 'write_many;
+                        }
                         state.set_current(Some(current));
                         break 'write_many;
                     }
                     Ok(n) => {
                         current.advance(n);
+                        claimed = None;
+                        if let Some(input) = current.observed.as_mut() {
+                            while input
+                                .tmux_replies
+                                .front()
+                                .is_some_and(|(end, _)| *end <= current.written)
+                            {
+                                let (_, tag) = input.tmux_replies.pop_front().unwrap();
+                                if let Some(controller) = &state.tmux_controller {
+                                    controller.register_written_reply(
+                                        crate::tmux::ReplyTag::External(tag),
+                                    );
+                                }
+                            }
+                        }
                         if current.finished() {
                             if let Some(reply) = current.tmux_reply.take() {
                                 if let Some(controller) = state.tmux_controller.as_ref() {
@@ -818,6 +933,14 @@ where
                         }
                     }
                     Err(err) => {
+                        if let (Some(input), Some(version)) = (&current.observed, claimed) {
+                            input.release_unwritten_version(version);
+                            if matches!(err.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock)
+                            {
+                                state.goto_next();
+                                continue 'write_many;
+                            }
+                        }
                         state.set_current(Some(current));
                         match err.kind() {
                             ErrorKind::Interrupted | ErrorKind::WouldBlock => break 'write_many,
@@ -1012,10 +1135,17 @@ where
                         }
                     }
 
-                    if modem_writes_queued && let Err(error) = self.pty_write(&mut state) {
+                    state.ensure_next();
+                    let check_observed = state
+                        .writing
+                        .as_ref()
+                        .is_some_and(|write| write.observed.is_some());
+                    if (modem_writes_queued || check_observed)
+                        && let Err(error) = self.pty_write(&mut state)
+                    {
                         tracing::error!(
                             %error,
-                            "local graphics event loop modem PTY write failed"
+                            "local graphics event loop PTY write failed"
                         );
                         break 'event_loop;
                     }
@@ -1094,6 +1224,7 @@ struct Writing {
     modem_completion: Option<(ModemTransfer, usize)>,
     tmux_reply: Option<TmuxWriteReply>,
     shell_completion: Option<(String, oneshot::Sender<()>)>,
+    observed: Option<Box<LocalObservedInput>>,
 }
 
 enum TmuxWriteReply {
@@ -1367,6 +1498,7 @@ impl Writing {
             modem_completion: None,
             tmux_reply: None,
             shell_completion: None,
+            observed: None,
         }
     }
 
@@ -1378,11 +1510,24 @@ impl Writing {
             modem_completion: Some((transfer, byte_len)),
             tmux_reply: None,
             shell_completion: None,
+            observed: None,
         }
     }
 
     fn advance(&mut self, amount: usize) {
         self.written += amount;
+    }
+
+    fn write_next(&self, writer: &mut (impl Write + ?Sized)) -> Option<io::Result<usize>> {
+        if self
+            .observed
+            .as_ref()
+            .is_some_and(|input| input.cancelled.is_cancelled() || input.reply.is_closed())
+        {
+            None
+        } else {
+            Some(writer.write(self.remaining_bytes()))
+        }
     }
 
     fn remaining_bytes(&self) -> &[u8] {
@@ -1400,6 +1545,20 @@ impl Writing {
 
 impl Drop for Writing {
     fn drop(&mut self) {
+        if let Some(input) = self.observed.take() {
+            use crate::ObservedInputOutcome::*;
+            let outcome = if self.finished() {
+                Accepted
+            } else if self.written > 0 {
+                PartiallyDelivered
+            } else {
+                Rejected
+            };
+            let _ = input.reply.send(outcome);
+            if let Cow::Owned(bytes) = &mut self.source {
+                bytes.zeroize();
+            }
+        }
         if let Some((_, written)) = self.shell_completion.take() {
             if self.finished() {
                 let _ = written.send(());
@@ -1455,6 +1614,35 @@ impl<T> PeekableReceiver<T> {
 mod tests {
     use super::*;
     use oxideterm_modem_transfer::ModemIo;
+
+    #[test]
+    fn observed_local_short_write_discards_the_cancelled_suffix() {
+        let (reply, receipt) = oneshot::channel();
+        let cancelled = tokio_util::sync::CancellationToken::new();
+        let mut writing = Writing::new(Cow::Owned(b"abcdef".to_vec()));
+        writing.observed = Some(Box::new(LocalObservedInput {
+            bytes: Default::default(),
+            tmux_replies: Default::default(),
+            observed: (0, 0, 0),
+            input_version: Default::default(),
+            cancelled: cancelled.clone(),
+            reply,
+        }));
+        let mut delivered = [0; 6];
+        let n = writing
+            .write_next(&mut &mut delivered[..2])
+            .unwrap()
+            .unwrap();
+        writing.advance(n);
+        cancelled.cancel();
+        assert!(writing.write_next(&mut &mut delivered[n..]).is_none());
+        drop(writing);
+        assert_eq!(delivered, *b"ab\0\0\0\0");
+        assert_eq!(
+            receipt.blocking_recv().unwrap(),
+            crate::ObservedInputOutcome::PartiallyDelivered
+        );
+    }
 
     #[test]
     fn completed_local_modem_write_releases_backpressure_on_drop() {

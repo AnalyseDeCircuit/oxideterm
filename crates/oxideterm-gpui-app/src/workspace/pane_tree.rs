@@ -959,6 +959,7 @@ impl WorkspaceApp {
             });
             self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
             self.bind_terminal_location(target.tab_id, pane_id, session_id, cx);
+            self.mark_manual_terminal_split(target.active_pane_id, session_id, cx);
             self.activate_embedded_sftp_sidebar_if_visible(cx);
             self.needs_active_pane_focus = true;
             pane.update(cx, |pane, cx| pane.focus(window, cx));
@@ -994,6 +995,7 @@ impl WorkspaceApp {
         });
         if mounted {
             self.bind_terminal_location(target.tab_id, pane_id, session_id, cx);
+            self.mark_manual_terminal_split(target.active_pane_id, session_id, cx);
             self.activate_embedded_sftp_sidebar_if_visible(cx);
             self.needs_active_pane_focus = true;
             self.focus_active_pane(window, cx);
@@ -1054,6 +1056,16 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.remove_terminal_pane_in_tab(tab_id, active_pane_id, Some(window), cx);
+    }
+
+    pub(in crate::workspace) fn remove_terminal_pane_in_tab(
+        &mut self,
+        tab_id: TabId,
+        active_pane_id: PaneId,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some((_, surface)) = self
             .ide_workspace
             .read(cx)
@@ -1072,7 +1084,15 @@ impl WorkspaceApp {
             return;
         };
         if root.pane_count() == 1 {
-            self.close_tab_by_id(tab_id, window, cx);
+            if let Some(window) = window {
+                self.close_tab_by_id(tab_id, window, cx);
+            } else if let Some(index) = self.tabs(cx).iter().position(|tab| tab.id == tab_id)
+                && let Some(transition) = self
+                    .tab_host
+                    .update(cx, |host, _| host.remove_tab_at(index))
+            {
+                self.finish_tab_removal(transition, None, None, cx);
+            }
             return;
         }
         let session_id = Some(session_id);
@@ -1102,7 +1122,9 @@ impl WorkspaceApp {
             if self.active_tab_id(cx) == Some(tab_id) {
                 self.sync_active_tab_surface(cx);
             }
-            if self.active_tab_id(cx) == Some(tab_id) || self.tab_host.read(cx).is_detached(tab_id)
+            if let Some(window) = window
+                && (self.active_tab_id(cx) == Some(tab_id)
+                    || self.tab_host.read(cx).is_detached(tab_id))
             {
                 self.focus_tab_terminal(tab_id, window, cx);
             }

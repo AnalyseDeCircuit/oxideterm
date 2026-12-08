@@ -215,6 +215,7 @@ impl WorkspaceApp {
                 let shell_id = config.shell.as_ref().map(|shell| shell.id.clone());
                 let (session_id, _) =
                     self.create_local_terminal_tab_with_owned_session(config, title, window, cx)?;
+                self.mark_manual_terminal_created(session_id, cx);
                 if let Some(id) = profile_id.as_deref() {
                     self.expanded_ssh_nodes.insert(local_profile_node_id(id));
                 }
@@ -411,6 +412,7 @@ impl WorkspaceApp {
             });
         match result {
             Ok((session_id, _)) => {
+                self.mark_manual_terminal_created(session_id, cx);
                 self.bind_local_profile(session_id, Some(profile.id.clone()), cx);
                 self.show_local_profile_session(&profile.id, cx);
                 self.expanded_ssh_nodes

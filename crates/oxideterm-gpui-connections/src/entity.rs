@@ -586,6 +586,33 @@ impl ConnectionFlowEntity {
         self.pending_sftp_pair_launches.remove(token)
     }
 
+    pub fn dismiss_discovery_form(
+        &mut self,
+        discovery_instance: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self
+            .form
+            .form
+            .as_ref()
+            .and_then(|form| form.discovery_origin.as_ref())
+            .is_some_and(|origin| origin.instance_id == discovery_instance)
+        {
+            return false;
+        }
+        self.form.close_select();
+        self.password_load_task = None;
+        self.connection_form_exit_task = None;
+        self.jump_server_exit_task = None;
+        self.path_picker_task = None;
+        // Dropping this draft zeroizes its secrets; unrelated challenges keep their owners.
+        self.form.clear();
+        self.form.presence.reopen();
+        cx.emit(ConnectionFlowEvent::ConnectionFormClosed);
+        cx.notify();
+        true
+    }
+
     pub fn begin_connection_form_exit(&mut self, delay: Duration, cx: &mut Context<Self>) -> bool {
         let Some(generation) = self.form.presence.begin_exit() else {
             return false;
@@ -857,6 +884,15 @@ impl ConnectionFlowEntity {
         self.host_key_challenge.is_some()
     }
 
+    pub fn host_key_discovery_instance(&self) -> Option<&str> {
+        self.host_key_challenge
+            .as_ref()?
+            .config
+            .discovery_origin
+            .as_ref()
+            .map(|origin| origin.instance_id.as_str())
+    }
+
     pub fn host_key_challenge_intent(&self) -> Option<SshConnectionIntent> {
         self.host_key_challenge
             .as_ref()
@@ -947,6 +983,12 @@ impl ConnectionFlowEntity {
 
     pub fn keyboard_interactive_challenge(&self) -> Option<&KeyboardInteractiveChallenge> {
         self.keyboard_interactive_challenge.as_ref()
+    }
+
+    pub fn set_keyboard_interactive_discovery_instance(&mut self, id: String) {
+        if let Some(challenge) = &mut self.keyboard_interactive_challenge {
+            challenge.discovery_instance = Some(id);
+        }
     }
 
     pub fn focused_keyboard_interactive_prompt(&self) -> Option<usize> {

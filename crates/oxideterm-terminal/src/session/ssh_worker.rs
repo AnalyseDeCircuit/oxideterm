@@ -24,12 +24,26 @@ struct Controls {
 
 struct Status {
     shell_owned: Option<tokio::sync::watch::Receiver<bool>>,
+    interaction_changes: u64,
     audit: Option<oxideterm_audit::AuditContext>,
     title: Option<String>,
     lifecycle: TerminalLifecycle,
     interactive: bool,
+    shell_started: bool,
     mode: TermMode,
     connection: Option<SshConnectionHandle>,
+}
+
+impl Status {
+    fn shell_readiness(&self) -> SshShellReadiness {
+        if !self.lifecycle.is_running() {
+            SshShellReadiness::Closed
+        } else if self.shell_started {
+            SshShellReadiness::Ready
+        } else {
+            SshShellReadiness::Opening
+        }
+    }
 }
 
 struct Shared {
@@ -44,6 +58,7 @@ struct Shared {
     events: Mutex<Vec<TerminalEvent>>,
     event_bytes: std::sync::atomic::AtomicUsize,
     status: Mutex<Status>,
+    shell_readiness: tokio::sync::watch::Sender<SshShellReadiness>,
     tmux_display: Arc<crate::tmux::TmuxDisplay>,
     ready_trzsz: Mutex<VecDeque<TrzszTransfer>>,
     wake: crate::activity::TerminalActivitySender,
@@ -133,10 +148,12 @@ impl SshPtySession {
         let wake_rx = core.activity_receiver();
         let status = Status {
             shell_owned: None,
+            interaction_changes: 0,
             audit: core.audit_context(),
             title: core.title(),
             lifecycle: core.lifecycle(),
             interactive: core.is_interactive(),
+            shell_started: core.ssh_shell_started(),
             mode: core.mode(),
             connection: core.ssh_connection_handle(),
         };
@@ -153,6 +170,7 @@ impl SshPtySession {
             report: Default::default(),
             events: Default::default(),
             event_bytes: Default::default(),
+            shell_readiness: tokio::sync::watch::channel(status.shell_readiness()).0,
             status: Mutex::new(status),
             ready_trzsz: Default::default(),
             ui,
@@ -474,13 +492,14 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                     .expect("SSH parser report")
                     .mark_changed();
             }
+            core.worker_control_pending = control.is_some();
             publish(shared, &mut core);
         }
         if let Some((sender, runtime)) = wait_writer {
             if writable_task.as_ref().is_none_or(|task| task.is_finished()) {
                 let wake = shared.wake.clone();
                 writable_task = Some(runtime.spawn(async move {
-                    let _ = sender.reserve_owned().await;
+                    sender.wait_writable().await;
                     wake.notify();
                 }));
             }
@@ -605,8 +624,14 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) {
                 status.title = Some(title.clone());
             }
         }
+        let previous = status.shell_readiness();
         status.lifecycle = core.lifecycle();
         status.interactive = core.is_interactive();
+        status.shell_started = core.ssh_shell_started();
+        let current = status.shell_readiness();
+        if previous != current {
+            shared.shell_readiness.send_replace(current);
+        }
         if !core.parser_state.shell_channel_active() {
             status.shell_owned = None;
         }
@@ -620,7 +645,11 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) {
     }
     if !core.parser_state.pending_events.is_empty() {
         let mut events = shared.events.lock().expect("SSH parser events");
+        let mut prompts = 0u64;
         for event in core.take_events() {
+            if matches!(event, TerminalEvent::PrivilegePrompt(_)) {
+                prompts += 1;
+            }
             if matches!(event, TerminalEvent::Wakeup)
                 && matches!(events.last(), Some(TerminalEvent::Wakeup))
             {
@@ -630,6 +659,12 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) {
                 .event_bytes
                 .fetch_add(event_bytes(&event), Ordering::Release);
             events.push(event);
+        }
+        drop(events);
+        if prompts != 0 {
+            // A protected writer sees prompt changes even before the UI handles the event.
+            let mut status = shared.status.lock().expect("SSH parser status");
+            status.interaction_changes = status.interaction_changes.wrapping_add(prompts);
         }
     }
     if shared.report.lock().expect("SSH parser report").changed
@@ -738,6 +773,18 @@ impl TerminalSessionBackend for SshPtySession {
                 .expect("SSH parser status")
                 .interactive
     }
+    fn ssh_shell_readiness(&self) -> Option<tokio::sync::watch::Receiver<SshShellReadiness>> {
+        Some(self.shared.shell_readiness.subscribe())
+    }
+    fn ssh_shell_started(&self) -> bool {
+        !self.shared.cancelled.load(Ordering::Acquire)
+            && self
+                .shared
+                .status
+                .lock()
+                .expect("SSH parser status")
+                .shell_started
+    }
 
     fn process_info(&self) -> TerminalProcessInfo {
         self.shared.core.lock().process_info()
@@ -759,6 +806,14 @@ impl TerminalSessionBackend for SshPtySession {
             .is_some_and(|released| !*released.borrow())
     }
 
+    fn automatic_input_count(&self) -> u64 {
+        self.shared
+            .status
+            .lock()
+            .expect("SSH parser status")
+            .interaction_changes
+    }
+
     fn acquire_shell_channel(&mut self) -> Result<crate::ShellChannelAcquisition> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let owner = Arc::downgrade(&self.shared);
@@ -767,8 +822,9 @@ impl TerminalSessionBackend for SshPtySession {
             if let Ok(channel) = &mut result {
                 if let Some(shared) = owner.upgrade() {
                     // Input gating and startup completion observe the same exact lease release.
-                    shared.status.lock().expect("SSH parser status").shell_owned =
-                        Some(channel.release_receiver());
+                    let mut status = shared.status.lock().expect("SSH parser status");
+                    status.interaction_changes = status.interaction_changes.wrapping_add(1);
+                    status.shell_owned = Some(channel.release_receiver());
                 }
                 channel.set_audit_context(core.audit_context());
                 let released_owner = owner.clone();
@@ -814,6 +870,72 @@ impl TerminalSessionBackend for SshPtySession {
         let bytes = Zeroizing::new(bytes.to_vec());
         let cost = bytes.len();
         self.enqueue_input(cost, move |core| core.write_protocol_bytes(&bytes))
+    }
+
+    fn write_observed_input(
+        &mut self,
+        input: &[u8],
+        text: bool,
+        (version, backend, screen): (u64, u64, u64),
+        input_version: Arc<std::sync::atomic::AtomicU64>,
+        cancelled: tokio_util::sync::CancellationToken,
+    ) -> Result<tokio::sync::oneshot::Receiver<crate::ObservedInputOutcome>> {
+        let owner = Arc::downgrade(&self.shared);
+        let cancellation = cancelled.clone();
+        let guard = Box::new(move |write: &mut dyn FnMut() -> bool| {
+            let Some(shared) = owner.upgrade() else {
+                return false;
+            };
+            let core = shared.core.lock();
+            let queue = shared.controls.lock().expect("SSH parser controls");
+            let automatic = shared
+                .status
+                .lock()
+                .expect("SSH parser status")
+                .interaction_changes;
+            let expected = version.wrapping_sub(automatic);
+            if cancellation.is_cancelled()
+                || shared.cancelled.load(Ordering::Acquire)
+                || shared.finished.load(Ordering::Acquire)
+                || shared.failed.load(Ordering::Acquire)
+                || core.worker_control_pending
+                || !queue.queue.is_empty()
+                || !core.is_interactive()
+                || core.shell_channel_owned()
+                || !core.parser_state.observed_writer_available()
+                || !shared
+                    .output_boundary
+                    .lock()
+                    .expect("SSH output boundary")
+                    .as_ref()
+                    .is_some_and(|boundary| core.consumed_sequence >= boundary.capture())
+                || !core
+                    .search_source()
+                    .is_some_and(|s| s.history_identity_and_switches() == (backend, screen))
+                || input_version
+                    .compare_exchange(
+                        expected,
+                        expected.wrapping_add(1),
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
+                    .is_err()
+            {
+                return false;
+            }
+            if !write() {
+                let _ = input_version.compare_exchange(
+                    expected.wrapping_add(1),
+                    expected,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
+            true
+        });
+        let mut core = self.shared.core.lock();
+        core.parser_state
+            .write_observed_input(input, text, cancelled, guard)
     }
 
     fn write_text(&mut self, text: &str) -> Result<()> {

@@ -122,7 +122,11 @@ impl ConnectionFlowEntity {
         if self.preflight_owns_form(config.discovery_origin.as_ref()) {
             self.clear_connected_form(cx);
         }
-        self.clear_host_key_challenge(cx);
+        if config.discovery_origin.as_ref().is_none_or(|origin| {
+            self.host_key_discovery_instance() == Some(origin.instance_id.as_str())
+        }) {
+            self.clear_host_key_challenge(cx);
+        }
         if config
             .proxy_chain
             .as_ref()
