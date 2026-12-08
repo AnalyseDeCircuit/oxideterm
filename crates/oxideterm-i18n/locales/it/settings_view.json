@@ -486,7 +486,7 @@
       "adaptive_renderer_always60": "Sempre 60Hz",
       "adaptive_renderer_off": "Disattivato (scrittura diretta)",
       "show_performance_overlay": "Mostra overlay prestazioni terminale",
-      "show_performance_overlay_hint": "Mostra il livello di rendering corrente (B=boost/N=normale/I=inattivo), gli eventi di scrittura al secondo e i byte in attesa nell'angolo del terminale",
+      "show_performance_overlay_hint": "Mostra un HUD comprimibile nell'angolo del terminale con livello di rendering, tempo frame, latenza di input, righe di cronologia e diagnostica I/O",
       "highlight_tab_on_new_output": "Evidenzia le schede con nuovo output",
       "highlight_tab_on_new_output_hint": "Usa un colore evidente per l’icona e il titolo delle schede terminale in background quando arriva un nuovo output",
       "cursor": "Cursore",

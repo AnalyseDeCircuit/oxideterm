@@ -1024,7 +1024,7 @@ impl Render for TerminalPane {
             })
             .when_some(autosuggest_overlay, |pane, overlay| pane.child(overlay))
             .when(self.preferences.show_performance_overlay, |pane| {
-                pane.child(self.render_terminal_performance_overlay())
+                pane.child(self.render_terminal_performance_overlay(cx))
             })
             .when(
                 self.command_actions_available(terminal_mode)
@@ -3383,98 +3383,575 @@ impl TerminalPane {
             .cloned()
     }
 
-    fn render_terminal_performance_overlay(&self) -> AnyElement {
+    fn render_terminal_performance_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let stats = self.render_stats;
-        let backend = match self.session_kind() {
-            TerminalSessionKind::LocalPty => "L",
-            TerminalSessionKind::SshPty => "SSH",
-            TerminalSessionKind::Telnet => "TN",
-            TerminalSessionKind::Mosh => "M",
-            TerminalSessionKind::Et => "ET",
-            TerminalSessionKind::Serial => "SER",
-            TerminalSessionKind::Ble => "BLE",
-            TerminalSessionKind::ContainerExec => "CT",
-        };
+        let tokens = self.theme.tokens;
+        let labels = &self.preferences.performance_overlay_labels;
+        let scrollback_lines = self.displayed_snapshot().scrollback_lines;
+        let frame_micros = stats
+            .snapshot_micros
+            .saturating_add(stats.layout_micros)
+            .saturating_add(stats.paint_micros);
+        let tier_color = stats.tier.semantic_color(&tokens);
+        let tier_label = stats.tier.localized_label(labels).to_string();
+        let backend_label = performance_backend_label(self.session_kind(), labels).to_string();
+        let top_offset = TERMINAL_PERFORMANCE_OVERLAY_INSET + self.terminal_chrome_height();
+        let frame_color = performance_frame_color(frame_micros, &tokens);
+        let cache_color = performance_cache_color(
+            stats.layout_cache_hit_percent,
+            stats.layout_micros > 0 || stats.paint_micros > 0,
+            &tokens,
+        );
+        let pending_color = performance_pending_color(stats.pending_bytes, &tokens);
+
+        if !self.performance_overlay_expanded {
+            let expand_label = labels.expand.clone();
+            return div()
+                .id("terminal-perf-overlay-pill")
+                .absolute()
+                .top(px(top_offset))
+                .right(px(TERMINAL_PERFORMANCE_OVERLAY_INSET))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(9.0))
+                .py(px(4.0))
+                .rounded(px(tokens.radii.md))
+                .border_1()
+                .border_color(rgb(tokens.ui.border))
+                .bg(rgba((tokens.ui.bg_elevated << 8) | 0xeb))
+                .hover(|pill| pill.bg(rgba((tokens.ui.bg_hover << 8) | 0xf2)))
+                .shadow_md()
+                .cursor_pointer()
+                .text_size(px(11.0))
+                .line_height(px(15.0))
+                .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                .role(gpui::Role::Button)
+                .aria_label(expand_label.clone())
+                .aria_expanded(false)
+                .tooltip(move |_, cx| {
+                    oxideterm_gpui_ui::tooltip::tooltip_view(tokens, expand_label.clone(), None, cx)
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.performance_overlay_expanded = true;
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(MouseButton::Right, |_event, _window, cx: &mut App| {
+                    cx.stop_propagation();
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .child(div().size(px(6.0)).rounded(px(999.0)).bg(rgb(tier_color)))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(tier_color))
+                                .child(tier_label),
+                        )
+                        .child(
+                            div()
+                                .px(px(4.0))
+                                .py(px(1.0))
+                                .rounded(px(tokens.radii.sm))
+                                .bg(rgb(tokens.ui.bg_sunken))
+                                .text_size(px(10.0))
+                                .text_color(rgb(tokens.ui.text_secondary))
+                                .child(backend_label),
+                        ),
+                )
+                .child(div().w(px(1.0)).h(px(11.0)).bg(rgb(tokens.ui.divider)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_color(rgb(tokens.ui.text_muted))
+                                .child(labels.frame.clone()),
+                        )
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(frame_color))
+                                .child(format_perf_duration_micros(frame_micros)),
+                        ),
+                )
+                .child(div().text_color(rgb(tokens.ui.divider)).child("·"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_color(rgb(tokens.ui.text_muted))
+                                .child(labels.cache_hit.clone()),
+                        )
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(cache_color))
+                                .child(format!("{}%", stats.layout_cache_hit_percent)),
+                        ),
+                )
+                .child(div().text_color(rgb(tokens.ui.divider)).child("·"))
+                .child(
+                    div()
+                        .text_color(rgb(tokens.ui.text_secondary))
+                        .child(format!("{}/s", stats.writes_per_sec)),
+                )
+                .child(div().text_color(rgb(tokens.ui.divider)).child("·"))
+                .child(
+                    div()
+                        .text_color(rgb(tokens.ui.text_secondary))
+                        .child(format!(
+                            "{} {}",
+                            format_perf_count(scrollback_lines),
+                            labels.lines_unit
+                        )),
+                )
+                .when(stats.pending_bytes > 0, |pill| {
+                    pill.child(div().text_color(rgb(tokens.ui.divider)).child("·"))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(pending_color))
+                                .child(format_perf_byte_size(stats.pending_bytes)),
+                        )
+                })
+                .child(
+                    gpui::svg()
+                        .path("lucide/chevron-right.svg")
+                        .size(px(12.0))
+                        .text_color(rgb(tokens.ui.text_muted)),
+                )
+                .into_any_element();
+        }
+
+        let copy_label = labels.copy.clone();
+        let collapse_label = labels.collapse.clone();
+        let cache_ratio = (f32::from(stats.layout_cache_hit_percent) / 100.0).clamp(0.0, 1.0);
+        let p50_color = performance_latency_color(stats.input_latency_p50_micros, &tokens);
+        let p95_color = performance_latency_color(stats.input_latency_p95_micros, &tokens);
+        let p99_color = performance_latency_color(stats.input_latency_p99_micros, &tokens);
+        let has_scroll = stats.scroll_snapshot_micros > 0 || stats.scroll_snapshot_count > 0;
+        let has_search = stats.search_micros > 0;
+        let has_image = stats.image_prepare_micros > 0;
+
+        let copy_button = icon_button(
+            &tokens,
+            gpui::svg()
+                .path("lucide/copy.svg")
+                .size(px(12.0))
+                .text_color(rgb(tokens.ui.text_muted))
+                .into_any_element(),
+            IconButtonOptions::opaque_toolbar(20.0, ButtonRadius::Sm),
+        )
+        .id("terminal-perf-overlay-copy")
+        .flex_none()
+        .role(gpui::Role::Button)
+        .aria_label(copy_label.clone())
+        .tooltip(move |_, cx| {
+            oxideterm_gpui_ui::tooltip::tooltip_view(tokens, copy_label.clone(), None, cx)
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _event, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                this.copy_performance_overlay_snapshot(cx);
+            }),
+        );
+
+        let collapse_button = icon_button(
+            &tokens,
+            gpui::svg()
+                .path("lucide/chevron-down.svg")
+                .size(px(13.0))
+                .text_color(rgb(tokens.ui.text_muted))
+                .into_any_element(),
+            IconButtonOptions::opaque_toolbar(20.0, ButtonRadius::Sm),
+        )
+        .id("terminal-perf-overlay-collapse")
+        .flex_none()
+        .role(gpui::Role::Button)
+        .aria_label(collapse_label.clone())
+        .aria_expanded(true)
+        .tooltip(move |_, cx| {
+            oxideterm_gpui_ui::tooltip::tooltip_view(tokens, collapse_label.clone(), None, cx)
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _event, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                this.performance_overlay_expanded = false;
+                cx.notify();
+            }),
+        );
+
         div()
+            .id("terminal-perf-overlay-card")
             .absolute()
-            .top(px(TERMINAL_PERFORMANCE_OVERLAY_INSET))
+            .top(px(top_offset))
             .right(px(TERMINAL_PERFORMANCE_OVERLAY_INSET))
+            .w(px(284.0))
             .flex()
             .flex_col()
-            .items_start()
-            .px(px(8.0))
-            .py(px(2.0))
-            .rounded(px(4.0))
+            .gap(px(8.0))
+            .p(px(10.0))
+            .rounded(px(tokens.radii.md))
             .border_1()
-            .border_color(rgba(0xffffff33))
-            .bg(rgba(0x0d0f12dd))
-            .text_size(px(10.0))
+            .border_color(rgb(tokens.ui.border))
+            .bg(rgba((tokens.ui.bg_elevated << 8) | 0xf2))
+            .shadow_lg()
+            .text_size(px(11.0))
+            .line_height(px(15.0))
             .font_features(oxideterm_gpui_ui::tabular_nums_features())
-            .font_family(SharedString::from(self.preferences.font_family.clone()))
+            .on_mouse_down(MouseButton::Left, |_event, _window, cx: &mut App| {
+                cx.stop_propagation();
+            })
+            .on_mouse_down(MouseButton::Right, |_event, _window, cx: &mut App| {
+                cx.stop_propagation();
+            })
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
-                    .line_height(px(16.0))
+                    .justify_between()
+                    .gap(px(8.0))
+                    .pb(px(6.0))
+                    .border_b_1()
+                    .border_color(rgb(tokens.ui.divider))
                     .child(
                         div()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(stats.tier.color()))
-                            .child(stats.tier.label()),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _event, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    this.performance_overlay_expanded = false;
+                                    cx.notify();
+                                }),
+                            )
+                            .child(div().size(px(7.0)).rounded(px(999.0)).bg(rgb(tier_color)))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(tier_color))
+                                    .child(tier_label),
+                            )
+                            .child(
+                                div()
+                                    .px(px(5.0))
+                                    .py(px(1.0))
+                                    .rounded(px(tokens.radii.sm))
+                                    .bg(rgb(tokens.ui.bg_sunken))
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(tokens.ui.text_secondary))
+                                    .child(backend_label),
+                            ),
                     )
                     .child(
                         div()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgba(0xe6e8eb99))
-                            .child(backend),
-                    )
-                    .child(div().text_color(rgba(0xe6e8eb99)).child("|"))
-                    .child(
-                        div()
-                            .text_color(rgb(self.theme.foreground))
-                            .child(stats.writes_per_sec.to_string()),
-                    )
-                    .child(div().text_color(rgba(0xe6e8eb99)).child("wps"))
-                    .child(div().text_color(rgba(0xe6e8eb99)).child("·"))
-                    .child(
-                        div()
-                            .text_color(rgba(0xe6e8eb99))
-                            .child(format!("{}b", stats.pending_bytes)),
+                            .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .child(copy_button)
+                            .child(collapse_button),
                     ),
             )
+            // Render pipeline section
             .child(
                 div()
-                    .line_height(px(16.0))
-                    .text_color(rgba(0xe6e8eb99))
-                    .child(format!(
-                        "d{} d95{} db{} dc{} dp{} dl{} l95{}us",
-                        stats.drain_micros,
-                        stats.drain_p95_micros,
-                        stats.drained_bytes,
-                        stats.max_data_chunk_bytes,
-                        stats.output_processing_micros,
-                        stats.terminal_lock_wait_micros,
-                        stats.input_latency_p95_micros,
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(performance_section_title(&labels.section_render, &tokens))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .text_color(rgb(tokens.ui.text_muted))
+                                            .child(labels.frame.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(frame_color))
+                                            .child(format_perf_duration_micros(frame_micros)),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .text_size(px(10.0))
+                                    .child(
+                                        div()
+                                            .text_color(rgb(tokens.ui.text_muted))
+                                            .child(labels.cache_hit.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(cache_color))
+                                            .child(format!("{}%", stats.layout_cache_hit_percent)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .h(px(3.0))
+                                    .w_full()
+                                    .rounded(px(999.0))
+                                    .bg(rgb(tokens.ui.bg_sunken))
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(cache_ratio))
+                                            .rounded(px(999.0))
+                                            .bg(rgb(cache_color)),
+                                    ),
+                            ),
+                    )
+                    .child(performance_metric_pair(
+                        (
+                            &labels.snapshot,
+                            format_perf_duration_micros(stats.snapshot_micros),
+                            tokens.ui.text,
+                        ),
+                        (
+                            &labels.layout,
+                            format_perf_duration_micros(stats.layout_micros),
+                            tokens.ui.text,
+                        ),
+                        &tokens,
+                    ))
+                    .child(performance_metric_pair(
+                        (
+                            &labels.paint,
+                            format_perf_duration_micros(stats.paint_micros),
+                            tokens.ui.text,
+                        ),
+                        (
+                            &labels.scrollback,
+                            format!(
+                                "{} {}",
+                                format_perf_count(scrollback_lines),
+                                labels.lines_unit
+                            ),
+                            tokens.ui.text,
+                        ),
+                        &tokens,
                     )),
             )
+            .child(div().h(px(1.0)).w_full().bg(rgb(tokens.ui.divider)))
+            // Input latency percentiles
             .child(
                 div()
-                    .line_height(px(16.0))
-                    .text_color(rgba(0xe6e8eb99))
-                    .child(format!(
-                        "s{} ly{} p{} c{}% ss{}#{} q{} i{}",
-                        stats.snapshot_micros,
-                        stats.layout_micros,
-                        stats.paint_micros,
-                        stats.layout_cache_hit_percent,
-                        stats.scroll_snapshot_micros,
-                        stats.scroll_snapshot_count,
-                        stats.search_micros,
-                        stats.image_prepare_micros,
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(performance_section_title(&labels.section_input, &tokens))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .child(performance_latency_tile(
+                                "P50",
+                                format_perf_optional_duration(stats.input_latency_p50_micros),
+                                p50_color,
+                                &tokens,
+                            ))
+                            .child(performance_latency_tile(
+                                "P95",
+                                format_perf_optional_duration(stats.input_latency_p95_micros),
+                                p95_color,
+                                &tokens,
+                            ))
+                            .child(performance_latency_tile(
+                                "P99",
+                                format_perf_optional_duration(stats.input_latency_p99_micros),
+                                p99_color,
+                                &tokens,
+                            )),
+                    ),
+            )
+            .child(div().h(px(1.0)).w_full().bg(rgb(tokens.ui.divider)))
+            // I/O and drain section
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(performance_section_title(&labels.section_io, &tokens))
+                    .child(performance_metric_pair(
+                        (
+                            &labels.writes_per_sec,
+                            format!("{}/s", stats.writes_per_sec),
+                            tokens.ui.text,
+                        ),
+                        (
+                            &labels.pending,
+                            format_perf_byte_size(stats.pending_bytes),
+                            pending_color,
+                        ),
+                        &tokens,
+                    ))
+                    .child(performance_metric_pair(
+                        (
+                            &labels.drained,
+                            format_perf_byte_size(stats.drained_bytes),
+                            tokens.ui.text,
+                        ),
+                        (
+                            &labels.max_chunk,
+                            format_perf_byte_size(stats.max_data_chunk_bytes),
+                            tokens.ui.text,
+                        ),
+                        &tokens,
+                    ))
+                    .child(performance_metric_pair(
+                        (
+                            &labels.drain,
+                            format_perf_duration_micros(stats.drain_micros),
+                            tokens.ui.text,
+                        ),
+                        (
+                            &labels.drain_p95,
+                            format_perf_duration_micros(stats.drain_p95_micros),
+                            tokens.ui.text,
+                        ),
+                        &tokens,
+                    ))
+                    .child(performance_metric_pair(
+                        (
+                            &labels.processing,
+                            format_perf_duration_micros(stats.output_processing_micros),
+                            tokens.ui.text,
+                        ),
+                        (
+                            &labels.lock_wait,
+                            format_perf_duration_micros(stats.terminal_lock_wait_micros),
+                            if stats.terminal_lock_wait_micros >= 2_000 {
+                                tokens.ui.warning
+                            } else {
+                                tokens.ui.text
+                            },
+                        ),
+                        &tokens,
+                    )),
+            )
+            .child(div().h(px(1.0)).w_full().bg(rgb(tokens.ui.divider)))
+            // Auxiliary activity timings
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(performance_section_title(&labels.section_activity, &tokens))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(tokens.ui.text_muted))
+                                    .child(labels.scroll_snapshot.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb(if has_scroll {
+                                        tokens.ui.text
+                                    } else {
+                                        tokens.ui.text_muted
+                                    }))
+                                    .child(format!(
+                                        "{} (#{})",
+                                        format_perf_duration_micros(stats.scroll_snapshot_micros),
+                                        stats.scroll_snapshot_count
+                                    )),
+                            ),
+                    )
+                    .child(performance_metric_pair(
+                        (
+                            &labels.search,
+                            format_perf_duration_micros(stats.search_micros),
+                            if has_search {
+                                tokens.ui.text
+                            } else {
+                                tokens.ui.text_muted
+                            },
+                        ),
+                        (
+                            &labels.image_prepare,
+                            format_perf_duration_micros(stats.image_prepare_micros),
+                            if has_image {
+                                tokens.ui.text
+                            } else {
+                                tokens.ui.text_muted
+                            },
+                        ),
+                        &tokens,
                     )),
             )
             .into_any_element()
+    }
+
+    fn copy_performance_overlay_snapshot(&self, cx: &mut Context<Self>) {
+        let stats = self.render_stats;
+        let labels = &self.preferences.performance_overlay_labels;
+        let scrollback_lines = self.displayed_snapshot().scrollback_lines;
+        let summary = format_performance_overlay_snapshot(
+            self.session_kind(),
+            &stats,
+            scrollback_lines,
+            labels,
+        );
+        cx.write_to_clipboard(ClipboardItem::new_string(summary));
+        if let Some(sink) = &self.preferences.notice_sink {
+            sink(TerminalNotice {
+                title: labels.copied.clone(),
+                description: None,
+                variant: TerminalNoticeVariant::Success,
+                progress: None,
+                status_text: None,
+            });
+        }
     }
 
     fn render_command_mark_actions(
@@ -3597,6 +4074,252 @@ impl TerminalPane {
 }
 
 use oxideterm_gpui_background::background_layer as terminal_background_layer;
+
+fn performance_backend_label<'a>(
+    kind: TerminalSessionKind,
+    labels: &'a TerminalPerformanceOverlayLabels,
+) -> &'a str {
+    match kind {
+        TerminalSessionKind::LocalPty => &labels.backend_local,
+        TerminalSessionKind::SshPty => &labels.backend_ssh,
+        TerminalSessionKind::Telnet => &labels.backend_telnet,
+        TerminalSessionKind::Mosh => &labels.backend_mosh,
+        TerminalSessionKind::Et => &labels.backend_et,
+        TerminalSessionKind::Serial => &labels.backend_serial,
+        TerminalSessionKind::Ble => &labels.backend_ble,
+        TerminalSessionKind::ContainerExec => &labels.backend_container,
+    }
+}
+
+fn format_perf_duration_micros(micros: u64) -> String {
+    if micros < 1_000 {
+        format!("{micros} µs")
+    } else if micros < 10_000 {
+        format!("{:.2} ms", micros as f64 / 1_000.0)
+    } else if micros < 100_000 {
+        format!("{:.1} ms", micros as f64 / 1_000.0)
+    } else if micros < 1_000_000 {
+        format!("{:.0} ms", micros as f64 / 1_000.0)
+    } else {
+        format!("{:.2} s", micros as f64 / 1_000_000.0)
+    }
+}
+
+fn format_perf_optional_duration(micros: u64) -> String {
+    if micros == 0 {
+        "—".to_string()
+    } else {
+        format_perf_duration_micros(micros)
+    }
+}
+
+fn format_perf_byte_size(bytes: usize) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.2} MiB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+fn format_perf_count(value: usize) -> String {
+    let digits = value.to_string();
+    let len = digits.len();
+    if len <= 3 {
+        return digits;
+    }
+    let mut out = String::with_capacity(len + (len - 1) / 3);
+    for (idx, ch) in digits.chars().enumerate() {
+        if idx > 0 && (len - idx).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn performance_frame_color(frame_micros: u64, tokens: &oxideterm_theme::ThemeTokens) -> u32 {
+    if frame_micros >= 16_000 {
+        tokens.ui.error
+    } else if frame_micros >= 8_000 {
+        tokens.ui.warning
+    } else {
+        tokens.ui.text
+    }
+}
+
+fn performance_latency_color(latency_micros: u64, tokens: &oxideterm_theme::ThemeTokens) -> u32 {
+    if latency_micros == 0 {
+        tokens.ui.text_muted
+    } else if latency_micros >= 50_000 {
+        tokens.ui.error
+    } else if latency_micros >= 20_000 {
+        tokens.ui.warning
+    } else {
+        tokens.ui.text
+    }
+}
+
+fn performance_pending_color(pending_bytes: usize, tokens: &oxideterm_theme::ThemeTokens) -> u32 {
+    if pending_bytes == 0 {
+        tokens.ui.text_muted
+    } else if pending_bytes >= 256 * 1024 {
+        tokens.ui.error
+    } else if pending_bytes >= 64 * 1024 {
+        tokens.ui.warning
+    } else {
+        tokens.ui.text
+    }
+}
+
+fn performance_cache_color(
+    hit_percent: u8,
+    has_samples: bool,
+    tokens: &oxideterm_theme::ThemeTokens,
+) -> u32 {
+    if !has_samples && hit_percent == 0 {
+        tokens.ui.text_muted
+    } else if hit_percent >= 80 {
+        tokens.ui.success
+    } else if hit_percent >= 50 {
+        tokens.ui.warning
+    } else {
+        tokens.ui.error
+    }
+}
+
+fn performance_section_title(title: &str, tokens: &oxideterm_theme::ThemeTokens) -> gpui::Div {
+    div()
+        .text_size(px(10.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(tokens.ui.text_muted))
+        .child(title.to_string())
+}
+
+fn performance_metric_pair(
+    left: (&str, String, u32),
+    right: (&str, String, u32),
+    tokens: &oxideterm_theme::ThemeTokens,
+) -> gpui::Div {
+    let metric_cell = |(label, value, color): (&str, String, u32)| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(10.0))
+                    .text_color(rgb(tokens.ui.text_muted))
+                    .child(label.to_string()),
+            )
+            .child(div().flex_none().text_color(rgb(color)).child(value))
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .child(metric_cell(left))
+        .child(metric_cell(right))
+}
+
+fn performance_latency_tile(
+    label: &'static str,
+    value: String,
+    color: u32,
+    tokens: &oxideterm_theme::ThemeTokens,
+) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(2.0))
+        .py(px(4.0))
+        .px(px(6.0))
+        .rounded(px(tokens.radii.sm))
+        .bg(rgb(tokens.ui.bg_sunken))
+        .child(
+            div()
+                .text_size(px(9.5))
+                .text_color(rgb(tokens.ui.text_muted))
+                .child(label),
+        )
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(color))
+                .child(value),
+        )
+}
+
+fn format_performance_overlay_snapshot(
+    kind: TerminalSessionKind,
+    stats: &TerminalRenderStats,
+    scrollback_lines: usize,
+    labels: &TerminalPerformanceOverlayLabels,
+) -> String {
+    let frame_micros = stats
+        .snapshot_micros
+        .saturating_add(stats.layout_micros)
+        .saturating_add(stats.paint_micros);
+    format!(
+        "[{tier} · {backend}]\n\
+         {section_render}: {frame}={frame_val} ({snapshot}={snap_val}, {layout}={layout_val}, {paint}={paint_val}), {cache}={cache_val}%, {history}={history_val} {lines_unit}\n\
+         {section_input}: P50={p50}, P95={p95}, P99={p99}\n\
+         {section_io}: {wps}={wps_val}/s, {pending}={pending_val}, {drained}={drained_val}, {max_chunk}={chunk_val}, {drain}={drain_val} (P95={drain_p95}), {parse}={parse_val}, {lock}={lock_val}\n\
+         {section_activity}: {scroll}={scroll_val} (#{scroll_cnt}), {search}={search_val}, {image}={image_val}",
+        tier = stats.tier.localized_label(labels),
+        backend = performance_backend_label(kind, labels),
+        section_render = labels.section_render,
+        frame = labels.frame,
+        frame_val = format_perf_duration_micros(frame_micros),
+        snapshot = labels.snapshot,
+        snap_val = format_perf_duration_micros(stats.snapshot_micros),
+        layout = labels.layout,
+        layout_val = format_perf_duration_micros(stats.layout_micros),
+        paint = labels.paint,
+        paint_val = format_perf_duration_micros(stats.paint_micros),
+        cache = labels.cache_hit,
+        cache_val = stats.layout_cache_hit_percent,
+        history = labels.scrollback,
+        history_val = format_perf_count(scrollback_lines),
+        lines_unit = labels.lines_unit,
+        section_input = labels.section_input,
+        p50 = format_perf_optional_duration(stats.input_latency_p50_micros),
+        p95 = format_perf_optional_duration(stats.input_latency_p95_micros),
+        p99 = format_perf_optional_duration(stats.input_latency_p99_micros),
+        section_io = labels.section_io,
+        wps = labels.writes_per_sec,
+        wps_val = stats.writes_per_sec,
+        pending = labels.pending,
+        pending_val = format_perf_byte_size(stats.pending_bytes),
+        drained = labels.drained,
+        drained_val = format_perf_byte_size(stats.drained_bytes),
+        max_chunk = labels.max_chunk,
+        chunk_val = format_perf_byte_size(stats.max_data_chunk_bytes),
+        drain = labels.drain,
+        drain_val = format_perf_duration_micros(stats.drain_micros),
+        drain_p95 = format_perf_duration_micros(stats.drain_p95_micros),
+        parse = labels.processing,
+        parse_val = format_perf_duration_micros(stats.output_processing_micros),
+        lock = labels.lock_wait,
+        lock_val = format_perf_duration_micros(stats.terminal_lock_wait_micros),
+        section_activity = labels.section_activity,
+        scroll = labels.scroll_snapshot,
+        scroll_val = format_perf_duration_micros(stats.scroll_snapshot_micros),
+        scroll_cnt = stats.scroll_snapshot_count,
+        search = labels.search,
+        search_val = format_perf_duration_micros(stats.search_micros),
+        image = labels.image_prepare,
+        image_val = format_perf_duration_micros(stats.image_prepare_micros),
+    )
+}
 
 #[cfg(test)]
 mod tests {

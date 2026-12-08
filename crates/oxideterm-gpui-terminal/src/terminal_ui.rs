@@ -122,6 +122,7 @@ pub struct TerminalUiPreferences {
     pub command_history: SharedTerminalCommandHistory,
     pub terminal_encoding: TerminalEncoding,
     pub show_performance_overlay: bool,
+    pub performance_overlay_labels: TerminalPerformanceOverlayLabels,
     pub theme: TerminalUiTheme,
     pub render_policy: EffectiveRenderPolicy,
     pub background: Option<TerminalBackgroundPreferences>,
@@ -277,6 +278,7 @@ impl Default for TerminalUiPreferences {
             command_history: SharedTerminalCommandHistory::default(),
             terminal_encoding: TerminalEncoding::Utf8,
             show_performance_overlay: false,
+            performance_overlay_labels: TerminalPerformanceOverlayLabels::default(),
             theme: TerminalUiTheme::default(),
             render_policy: EffectiveRenderPolicy::quality(),
             background: None,
@@ -317,19 +319,107 @@ pub(crate) enum TerminalRenderTier {
 }
 
 impl TerminalRenderTier {
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn localized_label<'a>(
+        self,
+        labels: &'a TerminalPerformanceOverlayLabels,
+    ) -> &'a str {
         match self {
-            Self::Boost => "B",
-            Self::Normal => "N",
-            Self::Idle => "I",
+            Self::Boost => &labels.tier_boost,
+            Self::Normal => &labels.tier_normal,
+            Self::Idle => &labels.tier_idle,
         }
     }
 
-    pub(crate) fn color(self) -> u32 {
+    pub(crate) fn semantic_color(self, tokens: &oxideterm_theme::ThemeTokens) -> u32 {
         match self {
-            Self::Boost => 0x22c55e,
-            Self::Normal => 0xfacc15,
-            Self::Idle => 0x94a3b8,
+            Self::Boost => tokens.ui.success,
+            Self::Normal => tokens.ui.warning,
+            Self::Idle => tokens.ui.text_muted,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TerminalPerformanceOverlayLabels {
+    pub tier_boost: String,
+    pub tier_normal: String,
+    pub tier_idle: String,
+    pub backend_local: String,
+    pub backend_ssh: String,
+    pub backend_telnet: String,
+    pub backend_mosh: String,
+    pub backend_et: String,
+    pub backend_serial: String,
+    pub backend_ble: String,
+    pub backend_container: String,
+    pub expand: String,
+    pub collapse: String,
+    pub copy: String,
+    pub copied: String,
+    pub section_render: String,
+    pub section_input: String,
+    pub section_io: String,
+    pub section_activity: String,
+    pub frame: String,
+    pub snapshot: String,
+    pub layout: String,
+    pub paint: String,
+    pub cache_hit: String,
+    pub scrollback: String,
+    pub writes_per_sec: String,
+    pub pending: String,
+    pub drained: String,
+    pub max_chunk: String,
+    pub drain: String,
+    pub drain_p95: String,
+    pub processing: String,
+    pub lock_wait: String,
+    pub scroll_snapshot: String,
+    pub search: String,
+    pub image_prepare: String,
+    pub lines_unit: String,
+}
+
+impl Default for TerminalPerformanceOverlayLabels {
+    fn default() -> Self {
+        Self {
+            tier_boost: "Boost".to_string(),
+            tier_normal: "Normal".to_string(),
+            tier_idle: "Idle".to_string(),
+            backend_local: "Local".to_string(),
+            backend_ssh: "SSH".to_string(),
+            backend_telnet: "Telnet".to_string(),
+            backend_mosh: "Mosh".to_string(),
+            backend_et: "ET".to_string(),
+            backend_serial: "Serial".to_string(),
+            backend_ble: "BLE".to_string(),
+            backend_container: "Container".to_string(),
+            expand: "Expand diagnostics".to_string(),
+            collapse: "Collapse diagnostics".to_string(),
+            copy: "Copy snapshot".to_string(),
+            copied: "Diagnostics snapshot copied".to_string(),
+            section_render: "Render".to_string(),
+            section_input: "Input Latency".to_string(),
+            section_io: "I/O & Drain".to_string(),
+            section_activity: "Activity".to_string(),
+            frame: "Frame".to_string(),
+            snapshot: "Snapshot".to_string(),
+            layout: "Layout".to_string(),
+            paint: "Paint".to_string(),
+            cache_hit: "Cache".to_string(),
+            scrollback: "History".to_string(),
+            writes_per_sec: "Writes/s".to_string(),
+            pending: "Queued".to_string(),
+            drained: "Drained".to_string(),
+            max_chunk: "Max Chunk".to_string(),
+            drain: "Drain".to_string(),
+            drain_p95: "Drain P95".to_string(),
+            processing: "Parse".to_string(),
+            lock_wait: "Lock Wait".to_string(),
+            scroll_snapshot: "Scroll".to_string(),
+            search: "Search".to_string(),
+            image_prepare: "Image".to_string(),
+            lines_unit: "lines".to_string(),
         }
     }
 }

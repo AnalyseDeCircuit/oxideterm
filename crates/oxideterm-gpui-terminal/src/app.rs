@@ -662,6 +662,7 @@ pub struct TerminalPane {
     process_info_refresh_in_flight: bool,
     last_process_info_refresh_requested: Instant,
     render_stats: TerminalRenderStats,
+    performance_overlay_expanded: bool,
     #[cfg(feature = "bench")]
     benchmark_performance_metrics_enabled: bool,
     #[cfg(feature = "bench")]
@@ -1539,6 +1540,7 @@ impl TerminalPane {
                 .checked_sub(ACTIVE_PROCESS_INFO_REFRESH_INTERVAL)
                 .unwrap_or_else(Instant::now),
             render_stats: TerminalRenderStats::default(),
+            performance_overlay_expanded: false,
             #[cfg(feature = "bench")]
             benchmark_performance_metrics_enabled: false,
             #[cfg(feature = "bench")]
