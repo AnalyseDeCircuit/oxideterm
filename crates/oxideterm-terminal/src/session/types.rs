@@ -202,7 +202,7 @@ pub trait TerminalSessionBackend: Send {
         bail!("Only SSH terminals support this reconnect operation")
     }
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()>;
-    fn write_observed_local_input(
+    fn write_observed_input(
         &mut self,
         _input: &[u8],
         _text: bool,
@@ -210,16 +210,7 @@ pub trait TerminalSessionBackend: Send {
         _input_version: Arc<std::sync::atomic::AtomicU64>,
         _cancelled: tokio_util::sync::CancellationToken,
     ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
-        bail!("This terminal has no local PTY writer")
-    }
-    fn write_observed_ssh_input(
-        &mut self,
-        _input: &[u8],
-        _text: bool,
-        _observed: (u64, u64, u64),
-        _cancelled: &tokio_util::sync::CancellationToken,
-    ) -> Result<()> {
-        bail!("This terminal has no ordered SSH writer")
+        bail!("This terminal has no guarded input writer")
     }
     /// Displays bytes on the pane screen only: the payload never reaches the
     /// device, the recorder, or session logs. Raw-stream backends render it

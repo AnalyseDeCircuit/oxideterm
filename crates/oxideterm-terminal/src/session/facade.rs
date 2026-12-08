@@ -584,7 +584,11 @@ impl TerminalSession {
 
     /// A read-authorized action must still target the same grid and accepted input history.
     pub fn interaction_version(&self) -> Option<(u64, u64, u64)> {
-        if self.backend.shell_channel_owned() {
+        if self.backend_lifetime.is_cancelled()
+            || !self.is_interactive()
+            || self.backend.shell_channel_owned()
+            || (self.kind() == TerminalSessionKind::SshPty && !self.ssh_shell_started())
+        {
             return None;
         }
         let (identity, switches) = self
@@ -673,33 +677,16 @@ impl TerminalSession {
         Ok(lease)
     }
 
-    pub fn write_observed_local_input(
+    pub fn write_observed_input(
         &mut self,
         input: &[u8],
         text: bool,
         observed: (u64, u64, u64),
         cancelled: tokio_util::sync::CancellationToken,
     ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
-        self.backend.write_observed_local_input(
+        self.backend.write_observed_input(
             input, text, observed, self.input_version.clone(), cancelled,
         )
-    }
-
-    pub fn write_observed_ssh_input(
-        &mut self,
-        input: &[u8],
-        text: bool,
-        (version, backend, screen): (u64, u64, u64),
-        cancelled: &tokio_util::sync::CancellationToken,
-    ) -> Result<()> {
-        self.backend.write_observed_ssh_input(
-            input,
-            text,
-            (version.wrapping_sub(self.input_version.load(std::sync::atomic::Ordering::Acquire)), backend, screen),
-            cancelled,
-        )?;
-        self.accepted_input(!input.is_empty());
-        Ok(())
     }
 
     /// Live link state for BLE terminals; `None` for every other backend.

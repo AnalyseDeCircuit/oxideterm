@@ -32,14 +32,27 @@ impl DiscoveryProvider for Inventory {
                         format!("asset-{index}")
                     },
                     label: if index == 0 {
-                        "Beta".into()
+                        "Beta token=hidden-label".into()
                     } else {
                         format!("Pool {index:04}")
                     },
                     detail: (index == 0).then(|| "internal detail".into()),
                     scope: None,
                     tags: vec![],
-                    group_paths: vec![],
+                    group_paths: if index == 0 {
+                        vec![vec![
+                            oxideterm_discovery::DiscoveryGroupSegment {
+                                id: "group-one".into(),
+                                label: "group ssh://u:pw@host?x=hidden-query".into(),
+                            },
+                            oxideterm_discovery::DiscoveryGroupSegment {
+                                id: "group-two".into(),
+                                label: "区".repeat(100),
+                            },
+                        ]]
+                    } else {
+                        Vec::new()
+                    },
                     target_revision: None,
                 })
                 .collect(),
@@ -70,7 +83,7 @@ async fn inventory(
     settings
         .replace_discovery_sources(vec![DiscoverySource {
             id: "inventory".into(),
-            name: "Fleet".into(),
+            name: "Fleet password=hidden-source".into(),
             plugin_id: Some("fixture".into()),
             provider_id: "inventory".into(),
             ..Default::default()
@@ -135,10 +148,42 @@ fn discovery_directory_pages_saved_and_live_assets_without_retargeting_old_handl
         .await;
         host.read_connection_directory(&backend, &store, &service, req);
         let page = result.await.unwrap().data.unwrap();
-        assert_eq!(page["discovered_targets"][0]["name"], "Beta");
-        assert_eq!(page["discovered_targets"][0]["source"], "Fleet");
+        assert_eq!(
+            page["discovered_targets"][0]["name"],
+            "Beta token=[REDACTED]"
+        );
+        assert_eq!(
+            page["discovered_targets"][0]["source"],
+            "Fleet password=[REDACTED]"
+        );
         assert!(!page.to_string().contains("private-asset-42"));
         assert!(!page.to_string().contains("internal detail"));
+        assert_eq!(page["sources"][0]["source"], "Fleet password=[REDACTED]");
+        assert_eq!(
+            page["discovered_targets"][0]["group_paths"][0][0],
+            "group [URI]"
+        );
+        assert_eq!(
+            page["discovered_targets"][0]["group_paths"][0][1],
+            "区".repeat(42)
+        );
+        for secret in ["hidden-label", "hidden-source", "hidden-query"] {
+            let (req, result) = queued_request(
+                &host,
+                &mut receiver,
+                &client,
+                PublicToolCall::BrowseConnections(BrowseConnectionsArgs {
+                    query: Some(secret.into()),
+                    ..args.clone()
+                }),
+            )
+            .await;
+            host.read_connection_directory(&backend, &store, &service, req);
+            assert_eq!(
+                result.await.unwrap().data.unwrap()["discovered_targets"],
+                json!([])
+            );
+        }
         let target: DiscoveryTargetRef =
             serde_json::from_value(page["discovered_targets"][0]["target_ref"].clone()).unwrap();
         assert!(
@@ -198,7 +243,10 @@ fn discovery_directory_pages_saved_and_live_assets_without_retargeting_old_handl
             host.read_connection_directory(&backend, &store, &service, req);
             let page = result.await.unwrap().data.unwrap();
             if first_asset.is_none() {
-                assert_eq!(page["discovered_targets"][0]["name"], "Beta");
+                assert_eq!(
+                    page["discovered_targets"][0]["name"],
+                    "Beta token=[REDACTED]"
+                );
                 let reference: DiscoveryTargetRef =
                     serde_json::from_value(page["discovered_targets"][0]["target_ref"].clone())
                         .unwrap();

@@ -94,8 +94,8 @@ pub use transport::{
     RemoteForwardedTcpIp, SshCommandChannel, SshCommandExecution, SshCommandOutput,
     SshForwardStream, SshOutputBoundary, SshOutputCancellation, SshOutputChunk, SshPasswordPrompt,
     SshPasswordResponse, SshPromptError, SshPromptHandler, SshPtyHandle, SshSecretCommandOutput,
-    SshShellChannel, SshTransportClient, SshTransportCommand, SshTransportError, X11ForwardHandler,
-    X11ForwardedChannel, X11ForwardingFailure, X11ForwardingStatus,
+    SshShellChannel, SshTransportClient, SshTransportCommand, SshTransportError, SshWriteGuard,
+    X11ForwardHandler, X11ForwardedChannel, X11ForwardingFailure, X11ForwardingStatus,
 };
 pub use upstream_proxy::{
     UpstreamProxyAuth, UpstreamProxyConfig, UpstreamProxyError, UpstreamProxyProtocol,

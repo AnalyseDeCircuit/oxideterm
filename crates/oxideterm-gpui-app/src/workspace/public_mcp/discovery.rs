@@ -68,57 +68,84 @@ impl WorkspaceApp {
             cx,
         );
         let released = open.clone();
-        let owner = cx.on_release(move |_, _| {
-            released.cancel();
-        });
+        let owner = self.watch_discovery_prompt_window(
+            window,
+            open.instance(),
+            move || released.cancel(),
+            cx,
+        );
         let guard = WindowOpen(open);
-        cx.spawn_in(window, async move |workspace, cx| {
+        cx.spawn(async move |workspace, cx| {
             let _owner = owner;
             let op = &guard.0;
             tokio::select! {
                 _ = op.wait_finished() => {},
                 _ = op.target.invalidated() => op.fail("The discovery target is no longer available"),
             }
-            let _ = workspace.update_in(cx, |this, window, cx| {
-                        if op.cancel_transport.is_cancelled() {
-                            if let Some(session) = op.session()
-                                && {
-                                    let tabs = this.tab_host.read(cx);
-                                    tabs.terminal_location(session)
-                                        .and_then(|l| {
-                                            tabs.terminal_pane_for_target(l.pane_id, session)
-                                        })
-                                        .is_some_and(|p| {
-                                            op.owns_backend(&p.read(cx).shared_session())
-                                        })
-                                }
-                            {
-                                this.close_terminal_session(session, window, cx);
-                            }
-                            if let Some(instance) = op.instance() {
-                                let owns_form = this
-                                    .connection_form_state(cx)
-                                    .form
-                                    .as_ref()
-                                    .and_then(|f| f.discovery_origin.as_ref())
-                                    .is_some_and(|o| o.instance_id == instance);
-                                this.connections.flow.update(cx, |flow, cx| {
-                                    if flow.keyboard_interactive_challenge().is_some_and(|challenge| challenge.discovery_instance.as_deref() == Some(instance.as_str())) {
-                                        flow.cancel_keyboard_interactive_challenge(Duration::ZERO, cx);
-                                    }
-                                    if owns_form {
-                                        flow.begin_connection_form_exit(Duration::ZERO, cx);
-                                    }
-                                    if flow.host_key_discovery_instance() == Some(instance.as_str())
-                                    {
-                                        flow.clear_host_key_challenge(cx);
-                                    }
-                                });
-                            }
-                        }
-            });
+            if op.cancel_transport.is_cancelled() {
+                let _ = workspace.update(cx, |this, cx| {
+                    if let Some(instance) = op.instance() {
+                        this.clear_discovery_prompts(&instance, cx);
+                    }
+                    if let Some(session) = op.session()
+                        && let Some(location) = this.tab_host.read(cx).terminal_location(session)
+                        && this.terminal_pane_for_session(session, cx).is_some_and(|p| op.owns_backend(&p.read(cx).shared_session()))
+                    {
+                        this.remove_terminal_pane_in_tab(location.tab_id, location.pane_id, None, cx);
+                    }
+                });
+            }
         })
         .detach();
+    }
+
+    fn watch_discovery_prompt_window(
+        &self,
+        window: &Window,
+        mut instance: Option<String>,
+        cancel: impl FnOnce() -> bool + 'static,
+        cx: &Context<Self>,
+    ) -> gpui::Subscription {
+        let owner = window.window_handle().window_id();
+        let workspace = cx.weak_entity();
+        let mut cancel = Some(cancel);
+        cx.on_window_closed(move |cx, closed| {
+            if closed == owner
+                && let Some(cancel) = cancel.take()
+                && cancel()
+                && let Some(instance) = instance.take()
+            {
+                // Fence delivery in the close callback. Entity updates can safely run after it.
+                let workspace = workspace.clone();
+                cx.defer(move |cx| {
+                    let _ = workspace
+                        .update(cx, |this, cx| this.clear_discovery_prompts(&instance, cx));
+                });
+            }
+        })
+    }
+
+    fn clear_discovery_prompts(&mut self, instance: &str, cx: &mut Context<Self>) {
+        let owns_form = self
+            .connection_form_state(cx)
+            .form
+            .as_ref()
+            .and_then(|f| f.discovery_origin.as_ref())
+            .is_some_and(|o| o.instance_id == instance);
+        self.connections.flow.update(cx, |flow, cx| {
+            if flow
+                .keyboard_interactive_challenge()
+                .is_some_and(|c| c.discovery_instance.as_deref() == Some(instance))
+            {
+                flow.cancel_keyboard_interactive_challenge(Duration::ZERO, cx);
+            }
+            if flow.host_key_discovery_instance() == Some(instance) {
+                flow.clear_host_key_challenge(cx);
+            }
+            if owns_form {
+                flow.begin_connection_form_exit(Duration::ZERO, cx);
+            }
+        });
     }
 
     pub(in crate::workspace) fn bind_public_discovery_terminal(
@@ -186,5 +213,112 @@ impl WorkspaceApp {
             self.register_public_mcp_discovery_terminal(&op.client, session, title, cx)
                 .map_err(|_| "The new discovery terminal is no longer available")
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::{
+        WorkspaceWindowShell, session_manager::tests::isolated_workspace_fixture,
+    };
+    use gpui::AppContext;
+
+    #[gpui::test]
+    fn public_mcp_closing_discovery_window_releases_only_its_ssh_form(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_MCP_DISCOVERY_WINDOW") else {
+            return;
+        };
+        cx.executor().allow_parking();
+        let origin = cx.add_window(|window, cx| {
+            let ws = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(ws, window, cx)
+        });
+        let ws = origin
+            .read_with(cx, |shell, _| shell.session_entity())
+            .unwrap();
+        let survivor =
+            cx.add_window(|window, cx| WorkspaceWindowShell::new(ws.clone(), window, cx));
+        let kept = survivor
+            .update(cx, |_, window, cx| {
+                ws.update(cx, |this, cx| {
+                    this.create_local_terminal_tab_with_config(
+                        Default::default(),
+                        "keep".into(),
+                        window,
+                        cx,
+                    )
+                    .unwrap();
+                    let pane = this.active_pane_id(cx).unwrap();
+                    let session = this
+                        .tab_host
+                        .read(cx)
+                        .terminal_session_id_for_pane(pane)
+                        .unwrap();
+                    (
+                        session,
+                        this.terminal_pane_for_session(session, cx)
+                            .unwrap()
+                            .read(cx)
+                            .shared_session(),
+                    )
+                })
+            })
+            .unwrap();
+        let token = tokio_util::sync::CancellationToken::new();
+        let (instance, _watch) = origin
+            .update(cx, |_, window, cx| {
+                ws.update(cx, |this, cx| {
+                    this.open_new_connection_form(window, cx);
+                    let pending = oxideterm_discovery::DiscoveryOrigin::new(
+                        "fleet".into(),
+                        "one".into(),
+                        uuid::Uuid::new_v4(),
+                    );
+                    let instance = pending.instance_id.clone();
+                    this.update_connection_form_state(cx, |state| {
+                        state.form.as_mut().unwrap().discovery_origin = Some(pending)
+                    });
+                    let token = token.clone();
+                    (
+                        instance.clone(),
+                        this.watch_discovery_prompt_window(
+                            window,
+                            Some(instance),
+                            move || {
+                                token.cancel();
+                                true
+                            },
+                            cx,
+                        ),
+                    )
+                })
+            })
+            .unwrap();
+        origin
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        assert!(token.is_cancelled());
+        survivor
+            .update(cx, |_, window, cx| {
+                ws.update(cx, |this, cx| {
+                    assert!(this.connection_form_state(cx).form.is_none());
+                    this.open_new_connection_form(window, cx);
+                    this.update_connection_form_state(cx, |state| {
+                        state.form.as_mut().unwrap().host = "surviving-draft".into()
+                    });
+                    this.clear_discovery_prompts(&instance, cx);
+                    let pane = this.terminal_pane_for_session(kept.0, cx).unwrap();
+                    assert!(Arc::ptr_eq(&kept.1, &pane.read(cx).shared_session()));
+                    assert_eq!(
+                        this.connection_form_state(cx).form.as_ref().unwrap().host,
+                        "surviving-draft"
+                    );
+                })
+            })
+            .unwrap();
     }
 }

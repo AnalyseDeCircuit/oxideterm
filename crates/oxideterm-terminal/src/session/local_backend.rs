@@ -83,7 +83,7 @@ impl TerminalSessionBackend for LocalPtySession {
         self.prompt_changes.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    fn write_observed_local_input(
+    fn write_observed_input(
         &mut self,
         input: &[u8],
         text: bool,
@@ -96,14 +96,23 @@ impl TerminalSessionBackend for LocalPtySession {
         } else {
             std::borrow::Cow::Borrowed(input)
         };
-        let commands = if text { self.tmux_display.input_commands(&encoded) } else { self.tmux_display.protocol_commands(&encoded) };
-        let (bytes, tmux_replies) = if let Some(commands) = commands {
+        let commands = self.tmux_display.observed_commands(&encoded, text);
+        let (bytes, tmux_replies) = if let Some((commands, replies)) = commands {
             if let std::borrow::Cow::Owned(encoded) = &mut encoded { zeroize::Zeroize::zeroize(encoded); }
             anyhow::ensure!(!commands.is_empty(), "The tmux pane is unavailable");
             let commands = zeroize::Zeroizing::new(commands);
-            (commands.concat(), commands.len())
+            let mut end = 0;
+            let replies = commands
+                .iter()
+                .zip(replies)
+                .map(|(command, reply)| {
+                    end += command.len();
+                    (end, reply)
+                })
+                .collect();
+            (commands.concat(), replies)
         } else {
-            (encoded.into_owned(), 0)
+            (encoded.into_owned(), Default::default())
         };
         let (reply, completed) = tokio::sync::oneshot::channel();
         self.notifier.0.send(crate::local_graphics_event_loop::LocalGraphicsMsg::ObservedInput(Box::new(

@@ -312,30 +312,38 @@ impl TmuxDisplay {
     }
 
     pub(crate) fn input_commands(&self, bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
-        let state = self
-            .state
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !state.ready {
-            return state.active.then(Vec::new);
-        }
-        let Some(pane) = state.pane else {
-            return Some(Vec::new());
-        };
-        let mut commands = encoded_input_commands(pane, bytes, state.route_keys_through_client);
-        let mut replies = commands
-            .iter()
-            .map(|_| ExternalReply::Ignore)
-            .collect::<VecDeque<_>>();
-        if state.pane_modes.get(&pane) == Some(&true) {
-            commands.push(format!("capture-pane -p -e -t {pane}\n").into_bytes());
-            replies.push_back(ExternalReply::Capture(pane));
-        }
+        let (commands, replies) = self.observed_commands(bytes, true)?;
         self.external_replies
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(|p| p.into_inner())
             .extend(replies);
         Some(commands)
+    }
+
+    // Guarded input can be refused after encoding. Its reply tags travel with the bytes.
+    pub(crate) fn observed_commands(
+        &self,
+        bytes: &[u8],
+        text: bool,
+    ) -> Option<(Vec<Vec<u8>>, Vec<ExternalReply>)> {
+        let state = self.state.read().unwrap_or_else(|p| p.into_inner());
+        if !state.ready {
+            return state.active.then(|| (Vec::new(), Vec::new()));
+        }
+        let Some(pane) = state.pane else {
+            return Some((Vec::new(), Vec::new()));
+        };
+        let mut commands = if text {
+            encoded_input_commands(pane, bytes, state.route_keys_through_client)
+        } else {
+            pane_reply_commands(pane, bytes)
+        };
+        let mut replies: Vec<_> = commands.iter().map(|_| ExternalReply::Ignore).collect();
+        if text && state.pane_modes.get(&pane) == Some(&true) {
+            commands.push(format!("capture-pane -p -e -t {pane}\n").into_bytes());
+            replies.push(ExternalReply::Capture(pane));
+        }
+        Some((commands, replies))
     }
 
     pub(crate) fn paste_commands(&self, bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
@@ -2439,6 +2447,46 @@ mod tests {
             .unwrap();
         controller.pending_queries.clear();
         display.written_replies.lock().unwrap().clear();
+        // Refusing encoded input must leave the next pane's capture associated with its owner.
+        {
+            let mut state = display.state.write().unwrap();
+            state.ready = true;
+            state.pane = Some(PaneId(3));
+            state.pane_modes.insert(PaneId(3), true);
+        }
+        drop(display.observed_commands(b"x", true).unwrap());
+        controller.ensure_pane(PaneId(7), 80, 24);
+        {
+            let mut state = display.state.write().unwrap();
+            state.pane = Some(PaneId(7));
+            state.pane_modes.insert(PaneId(7), true);
+        }
+        let commands = display.input_commands(b"y").unwrap();
+        assert_eq!(commands.last().unwrap(), b"capture-pane -p -e -t %7\n");
+        for _ in &commands {
+            display.register_external_write();
+        }
+        for _ in 1..commands.len() {
+            controller
+                .advance(b"%begin 1 1 1\n%end 1 1 1\n", |_| {}, false, |_| {})
+                .unwrap();
+        }
+        controller
+            .advance(
+                b"%begin 1 2 1\nCURRENT\n%end 1 2 1\n",
+                |_| {},
+                false,
+                |_| {},
+            )
+            .unwrap();
+        let pane = controller.panes.get(&PaneId(7)).unwrap().term.lock();
+        let contents: String = pane.grid()[alacritty_terminal::index::Line(0)]
+            .iter()
+            .take(7)
+            .map(|cell| cell.c)
+            .collect();
+        assert_eq!(contents, "CURRENT");
+        drop(pane);
         display.expect_ignored_replies(1);
         display.register_external_write();
         let internal = controller

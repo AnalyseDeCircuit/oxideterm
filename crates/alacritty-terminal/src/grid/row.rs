@@ -249,6 +249,13 @@ impl<T: GridCell> Row<T> {
             tail_len,
         }
     }
+    /// Columns after this prefix repeat the final stored cell.
+    pub fn stored_columns(&self) -> usize {
+        self.packed
+            .as_ref()
+            .map_or(self.inner.len(), |packed| packed.len())
+    }
+
     /// Exact ASCII columns when available; the last byte repeats through the logical tail.
     pub fn ascii_prefix(&self) -> Option<&str> {
         self.packed.as_ref()?.ascii_prefix()

@@ -91,7 +91,7 @@ pub(crate) enum LocalGraphicsMsg {
 /// The reader compares the displayed terminal and prompt state immediately before its first write.
 pub(crate) struct LocalObservedInput {
     pub(crate) bytes: Zeroizing<Vec<u8>>,
-    pub(crate) tmux_replies: usize,
+    pub(crate) tmux_replies: VecDeque<(usize, crate::tmux::ExternalReply)>,
     pub(crate) observed: (u64, u64, u64),
     pub(crate) input_version: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) cancelled: tokio_util::sync::CancellationToken,
@@ -886,21 +886,23 @@ where
                         break 'write_many;
                     }
                     Ok(n) => {
-                        if current.written == 0
-                            && let Some(input) = current.observed.take()
-                        {
-                            current.observed_replies = Some(input.tmux_replies);
-                            let _ = input.reply.send(true);
-                        }
                         current.advance(n);
-                        if current.finished() {
-                            if let Some(count) = current.observed_replies
-                                && let Some(controller) = &state.tmux_controller
+                        claimed = None;
+                        if let Some(input) = current.observed.as_mut() {
+                            while input
+                                .tmux_replies
+                                .front()
+                                .is_some_and(|(end, _)| *end <= current.written)
                             {
-                                for _ in 0..count {
-                                    controller.register_external_write();
+                                let (_, tag) = input.tmux_replies.pop_front().unwrap();
+                                if let Some(controller) = &state.tmux_controller {
+                                    controller.register_written_reply(
+                                        crate::tmux::ReplyTag::External(tag),
+                                    );
                                 }
                             }
+                        }
+                        if current.finished() {
                             if let Some(reply) = current.tmux_reply.take() {
                                 if let Some(controller) = state.tmux_controller.as_ref() {
                                     match reply {
@@ -1214,7 +1216,6 @@ struct Writing {
     tmux_reply: Option<TmuxWriteReply>,
     shell_completion: Option<(String, oneshot::Sender<()>)>,
     observed: Option<Box<LocalObservedInput>>,
-    observed_replies: Option<usize>,
 }
 
 enum TmuxWriteReply {
@@ -1489,7 +1490,6 @@ impl Writing {
             tmux_reply: None,
             shell_completion: None,
             observed: None,
-            observed_replies: None,
         }
     }
 
@@ -1502,7 +1502,6 @@ impl Writing {
             tmux_reply: None,
             shell_completion: None,
             observed: None,
-            observed_replies: None,
         }
     }
 
@@ -1525,10 +1524,11 @@ impl Writing {
 
 impl Drop for Writing {
     fn drop(&mut self) {
-        if (self.observed.is_some() || self.observed_replies.is_some())
-            && let Cow::Owned(bytes) = &mut self.source
-        {
-            bytes.zeroize();
+        if let Some(input) = self.observed.take() {
+            let _ = input.reply.send(self.finished());
+            if let Cow::Owned(bytes) = &mut self.source {
+                bytes.zeroize();
+            }
         }
         if let Some((_, written)) = self.shell_completion.take() {
             if self.finished() {

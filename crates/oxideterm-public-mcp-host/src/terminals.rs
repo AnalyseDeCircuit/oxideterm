@@ -240,6 +240,8 @@ impl PublicMcpBackground {
                 request.finish(ToolEnvelope::failed("The terminal backend is unavailable"));
                 return;
             };
+            let mut truncated = result.truncated;
+            let mut remaining = 512 * 1024 - 256; // Reserve the fixed response fields and terminal reference.
             let matches = result
                 .matches
                 .into_iter()
@@ -255,6 +257,7 @@ impl PublicMcpBackground {
                         })).collect::<Vec<_>>(),
                     })
                 })
+                .take_while(|entry| fits_find_response(entry, &mut remaining, &mut truncated))
                 .collect::<Vec<_>>();
             let mut value = json!({
                 "terminal_ref": terminal_ref,
@@ -262,27 +265,30 @@ impl PublicMcpBackground {
                 "truncated": result.truncated,
             });
             if args.context_lines.is_some() {
-                value["context"] = serde_json::Value::Array(
-                    result
-                        .context
-                        .into_iter()
-                        .map(|mut row| {
-                            let mut entry = json!({
-                                "line": row.line, "start_col": row.start_col,
-                                "soft_wrapped": row.soft_wrapped, "truncated": row.truncated,
-                            });
-                            entry["text"] =
-                                serde_json::Value::String(std::mem::take(&mut *row.text));
-                            entry
-                        })
-                        .collect(),
-                );
+                let mut rows = Vec::new();
+                for mut row in result.context.into_iter().rev() {
+                    let mut entry = json!({
+                        "line": row.line, "start_col": row.start_col,
+                        "soft_wrapped": row.soft_wrapped, "truncated": row.truncated,
+                    });
+                    entry["text"] = serde_json::Value::String(std::mem::take(&mut *row.text));
+                    if !fits_find_response(&entry, &mut remaining, &mut truncated) {
+                        if let serde_json::Value::String(text) = &mut entry["text"] {
+                            zeroize::Zeroize::zeroize(text);
+                        }
+                        break;
+                    }
+                    rows.push(entry);
+                }
+                rows.reverse();
+                value["context"] = serde_json::Value::Array(rows);
                 value["buffer"] = json!(if result.alternate {
                     "alternate"
                 } else {
                     "primary"
                 });
             }
+            value["truncated"] = json!(truncated);
             let suspended = backend.admission.lock();
             let denial = if *suspended {
                 Some("The OxideTerm workspace is locked")
@@ -308,6 +314,33 @@ impl PublicMcpBackground {
             }
             finish_serialized(request, value);
         });
+    }
+}
+
+fn fits_find_response(
+    entry: &serde_json::Value,
+    remaining: &mut usize,
+    truncated: &mut bool,
+) -> bool {
+    // Count JSON escaping and punctuation without copying sensitive text into a scratch buffer.
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut size = Count(1);
+    serde_json::to_writer(&mut size, entry).expect("JSON value is serializable");
+    if let Some(left) = remaining.checked_sub(size.0) {
+        *remaining = left;
+        true
+    } else {
+        *truncated = true;
+        false
     }
 }
 

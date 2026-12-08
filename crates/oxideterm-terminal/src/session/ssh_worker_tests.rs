@@ -113,12 +113,18 @@ fn public_mcp_observed_ssh_input_cannot_follow_a_tui_back_to_the_shell() {
     fixture.send(b"\x1b[?1049lshell> ");
     wait_until(|| fixture.terminal.buffer_text().contains("shell>"));
     let (current_id, shell_switch) = screen();
-    assert!(
-        fixture
-            .terminal
-            .write_observed_ssh_input(b"\x03", false, (0, id, editor_switch), &cancellation)
-            .is_err()
-    );
+    let input_version = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let stale = fixture
+        .terminal
+        .write_observed_input(
+            b"\x03",
+            false,
+            (0, id, editor_switch),
+            input_version.clone(),
+            cancellation.clone(),
+        )
+        .unwrap();
+    assert!(!stale.blocking_recv().unwrap());
     fixture.send(b"\r\n[sudo] password for fixture: ");
     wait_until(|| {
         fixture
@@ -126,25 +132,69 @@ fn public_mcp_observed_ssh_input_cannot_follow_a_tui_back_to_the_shell() {
             .buffer_text()
             .contains("password for fixture:")
     });
-    // The UI has not consumed the parsed prompt. Normal-screen coordinates are unchanged.
-    assert!(
-        fixture
-            .terminal
-            .write_observed_ssh_input(b"stale", true, (0, current_id, shell_switch), &cancellation)
-            .is_err()
-    );
+    let stale = fixture
+        .terminal
+        .write_observed_input(
+            b"stale",
+            true,
+            (0, current_id, shell_switch),
+            input_version.clone(),
+            cancellation.clone(),
+        )
+        .unwrap();
+    assert!(!stale.blocking_recv().unwrap());
     let version = fixture.terminal.automatic_input_count();
-    wait_until(|| {
+    // Stall the ordered writer so revocation happens after the second message is queued.
+    let (blocked, wait) = std::sync::mpsc::sync_channel(0);
+    let (release, resume) = std::sync::mpsc::sync_channel(0);
+    fixture
+        .terminal
+        .shared
+        .core
+        .lock()
+        .parser_state
+        .send_command(SshTransportCommand::TrackedData {
+            bytes: Zeroizing::new(b"barrier".to_vec()),
+            guard: None,
+            completed: Box::new(move |_| {
+                blocked.send(()).unwrap();
+                resume.recv().unwrap();
+            }),
+        })
+        .unwrap();
+    wait.recv_timeout(Duration::from_secs(5)).unwrap();
+    let cancelled = fixture
+        .terminal
+        .write_observed_input(
+            b"revoked",
+            true,
+            (version, current_id, shell_switch),
+            input_version.clone(),
+            cancellation.clone(),
+        )
+        .unwrap();
+    cancellation.cancel();
+    release.send(()).unwrap();
+    assert!(!cancelled.blocking_recv().unwrap());
+    assert_eq!(
         fixture
-            .terminal
-            .write_observed_ssh_input(
-                b"current",
-                true,
-                (version, current_id, shell_switch),
-                &cancellation,
-            )
-            .is_ok()
-    });
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"barrier"
+    );
+    let receipt = fixture
+        .terminal
+        .write_observed_input(
+            b"current",
+            true,
+            (version, current_id, shell_switch),
+            input_version.clone(),
+            Default::default(),
+        )
+        .unwrap();
+    assert!(receipt.blocking_recv().unwrap());
     // SSH orders channel input. An incorrectly retained interrupt would arrive
     // first or share this delivery with the valid input.
     assert_eq!(
@@ -988,6 +1038,39 @@ fn ssh_close_during_authentication_releases_the_startup_consumer() {
     assert!(terminal.take_events().is_empty());
     assert!(peer.ready.try_recv().is_err());
     reap_workers();
+}
+
+#[test]
+fn public_mcp_ssh_readiness_reports_refused_pty_and_shell() {
+    for request in ["pty", "shell"] {
+        let mut peer = ssh_peer::SshPeer::with_requests(Duration::ZERO, Some(request));
+        let config = SshSessionConfig::from(peer.config.take().unwrap())
+            .with_runtime(peer.runtime.clone())
+            .with_deferred_pty(true);
+        let mut term = SshPtySession::new(
+            config,
+            80,
+            24,
+            Default::default(),
+            TerminalEncoding::Utf8,
+            100,
+        );
+        let mut readiness = term.ssh_shell_readiness().unwrap();
+        wait_until(|| term.is_interactive());
+        assert_eq!(*readiness.borrow_and_update(), SshShellReadiness::Opening);
+        term.resize_with_cell_size(TerminalResize::new(100, 30, 8, 16))
+            .unwrap();
+        peer.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), readiness.changed())
+                .await
+                .unwrap()
+                .unwrap();
+        });
+        assert_eq!(*readiness.borrow(), SshShellReadiness::Closed, "{request}");
+        assert!(peer.ready.try_recv().is_err());
+        term.shutdown();
+        wait_until(|| term.shared.finished.load(Ordering::Acquire));
+    }
 }
 
 #[test]

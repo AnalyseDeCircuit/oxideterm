@@ -175,13 +175,51 @@ async fn request_x11_forwarding_for_shell(
     validate_x11_forwarding_response(response)
 }
 
+// A channel request acknowledgement is independent of output. Retain early banners in
+// wire order, with the same bounded waiting policy for quiet and noisy peers.
+async fn confirm_shell_channel_request(
+    channel: &mut russh::Channel<client::Msg>,
+    request: &'static str,
+    early: &mut Zeroizing<Vec<u8>>,
+) -> Result<(), SshTransportError> {
+    let result = timeout(Duration::from_secs(10), async {
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::Success) => return Ok(()),
+                Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, ext: 1 })
+                    if data.len() <= (256 * 1024usize).saturating_sub(early.len()) =>
+                {
+                    early.extend_from_slice(&data)
+                }
+                Some(ChannelMsg::WindowAdjusted { .. } | ChannelMsg::XonXoff { .. }) => {}
+                _ => {
+                    return Err(SshTransportError::Channel(format!(
+                        "SSH {request} request was not accepted"
+                    )));
+                }
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        Err(SshTransportError::Channel(format!(
+            "SSH {request} confirmation timed out"
+        )))
+    });
+    if result.is_err() {
+        let _ = channel.close().await;
+    }
+    result
+}
+
 async fn open_pty_channel(
     pooled: &Arc<PooledSshConnection>,
     cols: u32,
     rows: u32,
     pty_modes: &[(Pty, u32)],
+    early: &mut Zeroizing<Vec<u8>>,
 ) -> Result<russh::Channel<client::Msg>, (&'static str, SshTransportError)> {
-    let channel = pooled
+    let mut channel = pooled
         .target
         .channel_open_session()
         .await
@@ -192,12 +230,15 @@ async fn open_pty_channel(
             )
         })?;
     if let Err(error) = channel
-        .request_pty(false, "xterm-256color", cols, rows, 0, 0, pty_modes)
+        .request_pty(true, "xterm-256color", cols, rows, 0, 0, pty_modes)
         .await
     {
         let _ = channel.close().await;
         return Err(("request-pty", SshTransportError::Channel(error.to_string())));
     }
+    confirm_shell_channel_request(&mut channel, "PTY", early)
+        .await
+        .map_err(|error| ("request-pty", error))?;
     Ok(channel)
 }
 
@@ -210,6 +251,7 @@ async fn open_interactive_shell_channel(
     x11_forwarding: Option<X11ForwardPolicy>,
     x11_route_id: &str,
     x11_connection_owner: Option<X11ConnectionOwner>,
+    early: &mut Zeroizing<Vec<u8>>,
 ) -> Result<
     (
         russh::Channel<client::Msg>,
@@ -253,7 +295,7 @@ async fn open_interactive_shell_channel(
         },
         None => None,
     };
-    let mut channel = match open_pty_channel(pooled, cols, rows, pty_modes).await {
+    let mut channel = match open_pty_channel(pooled, cols, rows, pty_modes, early).await {
         Ok(channel) => channel,
         Err(error) => {
             if let Some(audit) = x11_audit.take() {
@@ -292,7 +334,8 @@ async fn open_interactive_shell_channel(
             drop(guard);
             tracing::warn!(reason = ?failure, "X11 forwarding is unavailable; continuing with a regular SSH shell");
             let _ = channel.close().await;
-            channel = open_pty_channel(pooled, cols, rows, pty_modes).await?;
+            zeroize::Zeroize::zeroize(&mut **early);
+            channel = open_pty_channel(pooled, cols, rows, pty_modes, early).await?;
         } else {
             x11_status = Some(X11ForwardingStatus::Accepted);
             if let Some(audit) = x11_audit.take() {
@@ -336,10 +379,12 @@ async fn open_plain_shell(
         russh::Channel<client::Msg>,
         Option<X11ForwardRouteGuard>,
         Option<X11ForwardingStatus>,
+        Zeroizing<Vec<u8>>,
     ),
     SshTransportError,
 > {
-    let (channel, x11_route_guard, x11_status) = open_interactive_shell_channel(
+    let mut early = Zeroizing::new(Vec::new());
+    let (mut channel, x11_route_guard, x11_status) = open_interactive_shell_channel(
         pooled,
         cols,
         rows,
@@ -348,6 +393,7 @@ async fn open_plain_shell(
         x11_forwarding,
         x11_route_id,
         x11_connection_owner,
+        &mut early,
     )
     .await
     .map_err(|(_, error)| error)?;
@@ -365,11 +411,12 @@ async fn open_plain_shell(
     {
         tracing::debug!("optional SSH shell integration marker could not be requested");
     }
-    if let Err(error) = channel.request_shell(false).await {
+    if let Err(error) = channel.request_shell(true).await {
         let _ = channel.close().await;
         return Err(SshTransportError::Channel(error.to_string()));
     }
-    Ok((channel, x11_route_guard, x11_status))
+    confirm_shell_channel_request(&mut channel, "shell", &mut early).await?;
+    Ok((channel, x11_route_guard, x11_status, early))
 }
 
 fn begin_connection_audit(
@@ -2026,8 +2073,9 @@ impl SshTransportClient {
                     }
                 }
             };
-            let (mut channel, _x11_route_guard, forwarding_status) = if let Some(opened_shell) =
-                opened_shell
+            let (mut channel, _x11_route_guard, forwarding_status, early) = if let Some(
+                opened_shell,
+            ) = opened_shell
             {
                 opened_shell
             } else {
@@ -2043,7 +2091,7 @@ impl SshTransportClient {
                                     .await;
                                 return;
                             }
-                            Some(SshTransportCommand::Data(_)) => {
+                            Some(SshTransportCommand::Data(_) | SshTransportCommand::TrackedData { .. }) => {
                                 tracing::warn!(
                                     "data arrived before deferred SSH PTY resize for session {}, using fallback 120x40",
                                     task_session_id
@@ -2102,6 +2150,10 @@ impl SshTransportClient {
                 }
             };
             // Share the result with this terminal only, using its existing activity wake.
+            if !early.is_empty() {
+                output_batcher.push(&early);
+            }
+            drop(early);
             *task_x11_status.lock() = forwarding_status;
             task_shell_started.store(true, Ordering::Release);
             let callback = output_tx.activity_callback.read().clone();
@@ -2164,6 +2216,43 @@ impl SshTransportClient {
                                     .await;
                                     break;
                                 }
+                            }
+                            SshTransportCommand::TrackedData { bytes, guard, completed } => {
+                                use std::task::Poll;
+                                use tokio::io::AsyncWriteExt;
+                                let mut writer = channel.make_writer();
+                                let result = if let Some((token, mut guard)) = guard {
+                                    if remote_closed || pending_output.is_some() || !output_batcher.pending.is_empty() {
+                                        completed(false);
+                                        continue;
+                                    }
+                                    let first = std::future::poll_fn(|cx| {
+                                        let mut poll = Poll::Pending;
+                                        let allowed = guard(&mut || {
+                                            poll = Pin::new(&mut writer).poll_write(cx, &bytes);
+                                            matches!(poll, Poll::Ready(Ok(n)) if n > 0)
+                                        });
+                                        if allowed { poll } else { Poll::Ready(Ok(0)) }
+                                    });
+                                    let n = tokio::select! {
+                                        biased;
+                                        _ = token.cancelled() => Ok(0),
+                                        n = first => n,
+                                    };
+                                    match n {
+                                        Ok(0) => { completed(false); continue; }
+                                        Ok(n) => writer.write_all(&bytes[n..]).await,
+                                        Err(error) => Err(error),
+                                    }
+                                } else {
+                                    writer.write_all(&bytes).await
+                                };
+                                completed(result.is_ok());
+                                if let Err(error) = result {
+                                    mark_transport_lost(format!("terminal input write failed: {error}")).await;
+                                    break;
+                                }
+                                output_batcher.note_interaction();
                             }
                             SshTransportCommand::Resize { cols, rows } => {
                                 output_batcher.note_interaction();

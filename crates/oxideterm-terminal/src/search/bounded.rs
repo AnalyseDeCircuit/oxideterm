@@ -11,6 +11,11 @@ use alacritty_terminal::{
 use std::collections::{BTreeMap, VecDeque};
 use zeroize::Zeroizing;
 
+// Charge wrap probes and searched cells even on a miss. Context extraction has its
+// own allowance so matches at the scan boundary can still return neighboring rows.
+const SCAN_WORK: usize = 128 * 1024;
+const MAX_RANGES: usize = 4096;
+
 pub struct TerminalFindContextRow {
     pub line: i32,
     pub start_col: usize,
@@ -59,7 +64,9 @@ impl TerminalSearchSource {
         }
         let mut cursor = if newest { bottom } else { top };
         let mut matched_positions = VecDeque::with_capacity(pattern.chars.len());
-        while if newest {
+        let mut work = SCAN_WORK;
+        let mut ranges = 0;
+        'scan: while if newest {
             cursor > top
         } else {
             cursor < bottom
@@ -75,6 +82,11 @@ impl TerminalSearchSource {
                     if cancelled() {
                         return None;
                     }
+                    if work == 0 {
+                        result.truncated = true;
+                        break 'scan;
+                    }
+                    work -= 1;
                     first -= 1;
                 }
                 (first, cursor)
@@ -84,6 +96,11 @@ impl TerminalSearchSource {
                     if cancelled() {
                         return None;
                     }
+                    if work == 0 {
+                        result.truncated = true;
+                        break;
+                    }
+                    work -= 1;
                     end += 1;
                 }
                 (cursor, end)
@@ -91,12 +108,33 @@ impl TerminalSearchSource {
             cursor = if newest { first } else { end };
             matched_positions.clear();
             let capacity = limit - result.matches.len();
-            let mut group = VecDeque::new();
+            let mut group: VecDeque<TerminalSearchMatch> = VecDeque::new();
             'group: for line in first..end {
                 if cancelled() {
                     return None;
                 }
-                for (col, cell) in grid[Line(line)].iter().enumerate() {
+                let row = &grid[Line(line)];
+                // A match cannot begin in an implicit tail that lacks its first character.
+                // Keep enough columns for a match that began in the stored prefix.
+                let columns = if !wrapped(row)
+                    && row
+                        .last()
+                        .is_some_and(|cell| !cell_chars(cell).any(|c| c == pattern.chars[0]))
+                {
+                    row.len()
+                        .min(row.stored_columns().saturating_add(pattern.chars.len()))
+                } else {
+                    row.len()
+                };
+                for (col, cell) in row.iter().take(columns).enumerate() {
+                    if work == 0 {
+                        if newest {
+                            group.clear();
+                        }
+                        result.truncated = true;
+                        break 'group;
+                    }
+                    work -= 1;
                     if spacer(cell) {
                         continue;
                     }
@@ -107,7 +145,17 @@ impl TerminalSearchSource {
                             1
                         })
                     .min(grid.columns());
-                    for ch in cell_chars(cell) {
+                    for (index, ch) in cell_chars(cell).enumerate() {
+                        if index > 0 {
+                            if work == 0 {
+                                if newest {
+                                    group.clear();
+                                }
+                                result.truncated = true;
+                                break 'group;
+                            }
+                            work -= 1;
+                        }
                         if !pattern.advance(ch, (line, col, end_col), &mut matched_positions) {
                             continue;
                         }
@@ -116,7 +164,7 @@ impl TerminalSearchSource {
                             if !newest || capacity == 0 {
                                 break 'group;
                             }
-                            group.pop_front();
+                            ranges -= group.pop_front().unwrap().ranges.len();
                         }
                         // Only the matched characters need a coordinate map, even when the
                         // entire scrollback consists of one soft-wrapped logical line.
@@ -126,6 +174,19 @@ impl TerminalSearchSource {
                             pattern.chars.len(),
                             grid.columns(),
                         ) {
+                            if ranges + hit.ranges.len() > MAX_RANGES {
+                                result.truncated = true;
+                                if !newest {
+                                    break 'group;
+                                }
+                                while ranges + hit.ranges.len() > MAX_RANGES {
+                                    let Some(old) = group.pop_front() else {
+                                        break 'group;
+                                    };
+                                    ranges -= old.ranges.len();
+                                }
+                            }
+                            ranges += hit.ranges.len();
                             group.push_back(hit);
                         }
                         matched_positions.clear();
@@ -144,6 +205,7 @@ impl TerminalSearchSource {
         if let Some(radius) = context_lines {
             let mut rows = BTreeMap::new();
             let mut remaining = byte_limit;
+            let mut context_work = SCAN_WORK;
             // Newer hits have first claim on the shared byte budget. A row appears only once
             // even if several matched spans or neighboring context windows cover it.
             for hit in &result.matches {
@@ -156,6 +218,7 @@ impl TerminalSearchSource {
                         range.line,
                         Some(range.start_col),
                         &mut remaining,
+                        &mut context_work,
                         &mut rows,
                         &mut result.truncated,
                     );
@@ -173,6 +236,7 @@ impl TerminalSearchSource {
                                 line,
                                 None,
                                 &mut remaining,
+                                &mut context_work,
                                 &mut rows,
                                 &mut result.truncated,
                             );
@@ -192,6 +256,33 @@ impl TerminalSearchSource {
 #[cfg(test)]
 mod tests {
     use crate::TerminalSession;
+
+    #[test]
+    fn bounded_terminal_find_marks_partial_scans_and_retains_wrapped_coordinates() {
+        let mut term = TerminalSession::recording_playback(32, 8, Default::default(), 10000);
+        term.feed_recording_output("ab".repeat(150000).as_bytes());
+        term.feed_recording_output(b"\r\n");
+        term.feed_recording_output((".".repeat(30) + "needle").as_bytes());
+        let source = term.search_source().unwrap();
+        for context in [None, Some(0)] {
+            let miss = source
+                .find_literal("missing", true, context, 500, 256 * 1024, &|| false)
+                .unwrap();
+            assert!(miss.matches.is_empty() && miss.truncated);
+        }
+        let result = source
+            .find_literal("needle", true, Some(0), 1, 256, &|| false)
+            .unwrap();
+        assert_eq!(
+            result.matches[0]
+                .ranges
+                .iter()
+                .map(|r| (r.start_col, r.end_col))
+                .collect::<Vec<_>>(),
+            [(30, 32), (0, 4)]
+        );
+        assert!(result.truncated);
+    }
 
     #[test]
     fn bounded_terminal_find_reads_the_latest_primary_context_without_repeating_shared_rows() {
@@ -362,6 +453,7 @@ fn add_row(
     line: i32,
     match_col: Option<usize>,
     remaining: &mut usize,
+    work: &mut usize,
     rows: &mut BTreeMap<i32, TerminalFindContextRow>,
     truncated: &mut bool,
 ) {
@@ -370,10 +462,25 @@ fn add_row(
     }
     let row = &grid[Line(line)];
     let soft_wrapped = wrapped(row);
+    let columns = if !soft_wrapped
+        && row
+            .last()
+            .is_some_and(|cell| cell_chars(cell).all(|ch| ch == ' '))
+    {
+        row.stored_columns()
+    } else {
+        row.len()
+    };
+    if columns > *work {
+        *truncated = true;
+        return;
+    }
+    *work -= columns;
     let end = if soft_wrapped {
         row.len()
     } else {
         row.iter()
+            .take(columns)
             .rposition(|cell| !spacer(cell) && cell_chars(cell).any(|ch| ch != ' '))
             .map_or(0, |col| col + 1)
     };

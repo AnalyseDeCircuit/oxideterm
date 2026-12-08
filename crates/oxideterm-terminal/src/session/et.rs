@@ -818,6 +818,12 @@ async fn run_et_terminal_worker(
                         activity.notify();
                         let result = match command {
                             Some(SshTransportCommand::Data(bytes)) => client.send_input(bytes).await,
+                            Some(SshTransportCommand::TrackedData { mut bytes, guard: None, completed }) => {
+                                let result = client.send_input(std::mem::take(&mut *bytes)).await;
+                                completed(result.is_ok());
+                                result
+                            }
+                            Some(SshTransportCommand::TrackedData { completed, .. }) => { completed(false); continue; }
                             Some(SshTransportCommand::Resize { cols, rows }) => client.resize(cols, rows).await,
                             Some(SshTransportCommand::Close) | None => return true,
                         };

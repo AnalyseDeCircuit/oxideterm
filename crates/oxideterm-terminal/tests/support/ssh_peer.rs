@@ -12,6 +12,7 @@ struct Peer {
     resize: crossbeam_channel::Sender<(u32, u32)>,
     forwards: std::collections::HashSet<ChannelId>,
     auth_delay: Duration,
+    refuse: Option<&'static str>,
     #[cfg(target_os = "macos")]
     sessions: std::collections::HashMap<ChannelId, Channel<server::Msg>>,
     #[cfg(target_os = "macos")]
@@ -59,7 +60,11 @@ impl server::Handler for Peer {
         _: &[(Pty, u32)],
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
-        session.channel_success(channel)
+        if self.refuse == Some("pty") {
+            session.channel_failure(channel)
+        } else {
+            session.channel_success(channel)
+        }
     }
     async fn shell_request(
         &mut self,
@@ -68,6 +73,11 @@ impl server::Handler for Peer {
     ) -> Result<(), Self::Error> {
         #[cfg(target_os = "macos")]
         self.sessions.remove(&channel);
+        if self.refuse == Some("shell") {
+            return session.channel_failure(channel);
+        }
+        // A PTY server may announce flow control before acknowledging the shell.
+        session.xon_xoff_request(channel, true)?;
         session.channel_success(channel)?;
         self.ready.send((session.handle(), channel)).unwrap();
         Ok(())
@@ -167,6 +177,9 @@ impl SshPeer {
         Self::with_auth_delay(Duration::ZERO)
     }
     pub fn with_auth_delay(auth_delay: Duration) -> Self {
+        Self::with_requests(auth_delay, None)
+    }
+    pub fn with_requests(auth_delay: Duration, refuse: Option<&'static str>) -> Self {
         let runtime = Arc::new(Runtime::new().unwrap());
         let listener = runtime
             .block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))
@@ -199,6 +212,7 @@ impl SshPeer {
                     resize: resize_tx,
                     forwards: Default::default(),
                     auth_delay,
+                    refuse,
                     #[cfg(target_os = "macos")]
                     sessions: Default::default(),
                     #[cfg(target_os = "macos")]

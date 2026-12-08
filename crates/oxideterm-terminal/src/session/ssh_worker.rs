@@ -872,51 +872,70 @@ impl TerminalSessionBackend for SshPtySession {
         self.enqueue_input(cost, move |core| core.write_protocol_bytes(&bytes))
     }
 
-    fn write_observed_ssh_input(
+    fn write_observed_input(
         &mut self,
         input: &[u8],
         text: bool,
-        (grants, backend, screen): (u64, u64, u64),
-        cancelled: &tokio_util::sync::CancellationToken,
-    ) -> Result<()> {
-        // Worker controls normally return on enqueue. A borrowed viewport's
-        // approval must instead be checked at admission to the ordered writer.
-        let mut core = self
-            .shared
-            .core
-            .try_lock_unfair()
-            .ok_or_else(|| anyhow::anyhow!("SSH terminal is busy"))?;
-        let queue = self.shared.controls.lock().expect("SSH parser controls");
-        anyhow::ensure!(
-            !self.shared.cancelled.load(Ordering::Acquire)
-                && !self.shared.finished.load(Ordering::Acquire)
-                && !self.shared.failed.load(Ordering::Acquire)
-                && !core.worker_control_pending
-                && queue.queue.is_empty()
-                && self
-                    .shared
+        (version, backend, screen): (u64, u64, u64),
+        input_version: Arc<std::sync::atomic::AtomicU64>,
+        cancelled: tokio_util::sync::CancellationToken,
+    ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
+        let owner = Arc::downgrade(&self.shared);
+        let cancellation = cancelled.clone();
+        let guard = Box::new(move |write: &mut dyn FnMut() -> bool| {
+            let Some(shared) = owner.upgrade() else {
+                return false;
+            };
+            let core = shared.core.lock();
+            let queue = shared.controls.lock().expect("SSH parser controls");
+            let automatic = shared
+                .status
+                .lock()
+                .expect("SSH parser status")
+                .interaction_changes;
+            let expected = version.wrapping_sub(automatic);
+            if cancellation.is_cancelled()
+                || shared.cancelled.load(Ordering::Acquire)
+                || shared.finished.load(Ordering::Acquire)
+                || shared.failed.load(Ordering::Acquire)
+                || core.worker_control_pending
+                || !queue.queue.is_empty()
+                || !core.is_interactive()
+                || core.shell_channel_owned()
+                || !core.parser_state.observed_writer_available()
+                || !shared
                     .output_boundary
                     .lock()
                     .expect("SSH output boundary")
                     .as_ref()
-                    .is_some_and(|boundary| core.consumed_sequence >= boundary.capture()),
-            "SSH terminal has unprocessed changes"
-        );
-        anyhow::ensure!(
-            core.is_interactive()
-                && !core.shell_channel_owned()
-                && self.automatic_input_count() == grants
-                && core
+                    .is_some_and(|boundary| core.consumed_sequence >= boundary.capture())
+                || !core
                     .search_source()
-                    .is_some_and(|s| s.history_identity_and_switches() == (backend, screen)),
-            "The observed SSH screen is no longer current"
-        );
-        anyhow::ensure!(
-            !cancelled.is_cancelled(),
-            "The terminal input was cancelled"
-        );
+                    .is_some_and(|s| s.history_identity_and_switches() == (backend, screen))
+                || input_version
+                    .compare_exchange(
+                        expected,
+                        expected.wrapping_add(1),
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
+                    .is_err()
+            {
+                return false;
+            }
+            if !write() {
+                let _ = input_version.compare_exchange(
+                    expected.wrapping_add(1),
+                    expected,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
+            true
+        });
+        let mut core = self.shared.core.lock();
         core.parser_state
-            .write_observed_input(input, text, cancelled)
+            .write_observed_input(input, text, cancelled, guard)
     }
 
     fn write_text(&mut self, text: &str) -> Result<()> {

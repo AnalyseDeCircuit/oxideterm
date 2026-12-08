@@ -69,6 +69,31 @@ enum Row {
     Discovered(DiscoveredTargetBinding),
 }
 
+// A provider controls every display string. Project it before filtering as queries can
+// otherwise probe values that never appear in a directory response.
+fn display_text(raw: &str) -> String {
+    let cleaned = zeroize::Zeroizing::new(
+        raw.chars()
+            .filter(|c| c.is_whitespace() || !c.is_control())
+            .collect::<String>(),
+    );
+    let redacted = oxideterm_audit::redact(&cleaned);
+    let mut text = String::new();
+    for word in redacted.split_whitespace() {
+        if !text.is_empty() && text.len() < 128 {
+            text.push(' ');
+        }
+        let word = if word.contains("://") { "[URI]" } else { word };
+        for ch in word.chars() {
+            if text.len() + ch.len_utf8() > 128 {
+                return text;
+            }
+            text.push(ch);
+        }
+    }
+    text
+}
+
 impl Row {
     fn key(&self) -> (&str, &str, &str, &str) {
         match self {
@@ -111,13 +136,25 @@ pub(super) fn page(
         } else {
             "loading"
         };
-        states.push(json!({"source": source.name, "status": status, "has_complete_snapshot": source.complete}));
+        states.push(json!({"source": display_text(&source.name), "status": status, "has_complete_snapshot": source.complete}));
         // Transport is negotiated during prepareOpen; the listing cannot promise SSH.
         if types.is_empty() {
             rows.extend(
                 source
                     .targets
                     .into_iter()
+                    .map(|mut t| {
+                        t.label = display_text(&t.label);
+                        t.source_name = display_text(&t.source_name);
+                        t.group_paths.truncate(16);
+                        for path in &mut t.group_paths {
+                            path.truncate(8);
+                            for segment in path {
+                                *segment = display_text(segment);
+                            }
+                        }
+                        t
+                    })
                     .filter(|t| {
                         query.is_empty()
                             || std::iter::once(&t.label)

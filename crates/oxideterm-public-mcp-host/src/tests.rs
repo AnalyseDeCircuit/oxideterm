@@ -2130,3 +2130,54 @@ async fn terminal_find_never_publishes_a_replaced_owned_backend_under_its_stable
         "ERR new transport"
     );
 }
+
+#[tokio::test]
+async fn terminal_find_limits_the_serialized_page_including_coordinates_and_context() {
+    let (_dir, host, background, client, mut requests) =
+        dispatch_fixture(&[ToolGroup::TerminalObserve]);
+    let reference = TerminalRef::new();
+    let session_id = TerminalSessionId(37);
+    let mut term =
+        oxideterm_terminal::TerminalSession::recording_playback(10, 8, Default::default(), 10000);
+    let block = "ERR\r\n".to_owned() + &"ctx\r\n".repeat(16);
+    term.feed_recording_output(block.repeat(499).as_bytes());
+    term.feed_recording_output(b"final ERR");
+    let lifetime = term.backend_lifetime();
+    let term = Arc::new(Mutex::new(term));
+    host.register_terminal(
+        reference.clone(),
+        PublicMcpTerminalRecord {
+            backend_lifetime: lifetime.clone(),
+            borrowed_backend: None,
+            discovered: false,
+            input_state: None,
+            client_ref: client.clone(),
+            session_id,
+            transport: "ssh",
+            title: "fixture".into(),
+            node_ref: None,
+        },
+    );
+    let (req, answer) = queued_request(
+        &host,
+        &mut requests,
+        &client,
+        PublicToolCall::FindTerminal(oxideterm_public_mcp::calls::FindTerminalArgs {
+            terminal_ref: reference,
+            query: "ERR".into(),
+            limit: 500,
+            buffer: None,
+            context_lines: Some(8),
+        }),
+    )
+    .await;
+    background.find_terminal(req, session_id, lifetime, term.clone());
+    let page = answer.await.unwrap().data.unwrap();
+    assert_eq!(page["truncated"], true);
+    assert_eq!(page["matches"][0]["ranges"][0]["start_col"], 6);
+    assert_eq!(
+        page["context"].as_array().unwrap().last().unwrap()["text"],
+        "final ERR"
+    );
+    assert!(serde_json::to_vec(&page).unwrap().len() <= 512 * 1024);
+}

@@ -40,7 +40,7 @@ pub(super) struct SshParser {
     tmux_command_queue: VecDeque<(Vec<u8>, Option<crate::tmux::ReplyTag>)>,
 }
 
-pub(super) struct PendingWrite(SshTransportCommand, Option<crate::tmux::ReplyTag>);
+pub(super) struct PendingWrite(SshTransportCommand);
 
 impl PendingWrite {
     fn take(&mut self) -> SshTransportCommand {
@@ -236,7 +236,7 @@ impl SshParser {
         if self.command_tx.is_none() {
             bail!("SSH PTY backend for {} is still connecting", self.endpoint);
         }
-        self.pending_writes.push_back(PendingWrite(command, None));
+        self.pending_writes.push_back(PendingWrite(command));
         self.flush_pending_writes()
     }
 
@@ -248,8 +248,26 @@ impl SshParser {
         if self.command_tx.is_none() {
             bail!("SSH PTY backend for {} is still connecting", self.endpoint);
         }
-        self.pending_writes
-            .push_back(PendingWrite(SshTransportCommand::Data(command), reply));
+        let display = self.tmux_display.clone();
+        let command = if let Some(reply) = reply {
+            SshTransportCommand::TrackedData {
+                bytes: zeroize::Zeroizing::new(command),
+                guard: None,
+                completed: Box::new(move |written| {
+                    if written {
+                        match reply {
+                            crate::tmux::ReplyTag::PendingExternal => {
+                                display.register_external_write()
+                            }
+                            reply => display.register_written_reply(reply),
+                        }
+                    }
+                }),
+            }
+        } else {
+            SshTransportCommand::Data(command)
+        };
+        self.pending_writes.push_back(PendingWrite(command));
         self.flush_pending_writes()
     }
 
@@ -259,16 +277,7 @@ impl SshParser {
         };
         while let Some(mut pending) = self.pending_writes.pop_front() {
             match sender.try_send(pending.take()) {
-                Ok(()) => {
-                    if let Some(reply) = pending.1.take() {
-                        match reply {
-                            crate::tmux::ReplyTag::PendingExternal => {
-                                self.tmux_display.register_external_write()
-                            }
-                            query => self.tmux_display.register_written_reply(query),
-                        }
-                    }
-                }
+                Ok(()) => {}
                 Err(tokio::sync::mpsc::error::TrySendError::Full(command)) => {
                     pending.0 = command;
                     self.pending_writes.push_front(pending);
@@ -783,23 +792,25 @@ impl SshParser {
         Ok(())
     }
 
+    pub(super) fn observed_writer_available(&self) -> bool {
+        self.transport_running
+            && self.pending_writes.is_empty()
+            && self.tmux_command_queue.is_empty()
+            && !self
+                .trzsz_consumer
+                .as_ref()
+                .is_some_and(TrzszConsumer::is_transferring)
+            && self.modem_consumer.active_transfer_input().is_none()
+    }
+
     pub(super) fn write_observed_input(
         &mut self,
         bytes: &[u8],
         text: bool,
-        cancelled: &tokio_util::sync::CancellationToken,
-    ) -> Result<()> {
-        anyhow::ensure!(
-            self.transport_running
-                && self.pending_writes.is_empty()
-                && self.tmux_command_queue.is_empty()
-                && !self
-                    .trzsz_consumer
-                    .as_ref()
-                    .is_some_and(TrzszConsumer::is_transferring)
-                && self.modem_consumer.active_transfer_input().is_none(),
-            "The SSH writer is busy"
-        );
+        cancelled: tokio_util::sync::CancellationToken,
+        guard: oxideterm_ssh::SshWriteGuard,
+    ) -> Result<tokio::sync::oneshot::Receiver<bool>> {
+        anyhow::ensure!(self.observed_writer_available(), "The SSH writer is busy");
         let tx = self
             .command_tx
             .as_ref()
@@ -812,37 +823,32 @@ impl SshParser {
         } else {
             std::borrow::Cow::Borrowed(bytes)
         };
-        let commands = if text {
-            self.tmux_display.input_commands(&encoded)
-        } else {
-            self.tmux_display.protocol_commands(&encoded)
-        };
-        if let Some(commands) = commands {
-            let commands = zeroize::Zeroizing::new(commands);
+        let (bytes, replies) = if let Some((commands, replies)) =
+            self.tmux_display.observed_commands(&encoded, text)
+        {
             if let std::borrow::Cow::Owned(encoded) = &mut encoded {
                 zeroize::Zeroize::zeroize(encoded);
             }
-            anyhow::ensure!(
-                !cancelled.is_cancelled(),
-                "The terminal input was cancelled"
-            );
             anyhow::ensure!(!commands.is_empty(), "The tmux pane is unavailable");
-            // One transport reservation admits the entire tmux input. Each
-            // newline-delimited command still receives its own control reply.
-            permit.send(SshTransportCommand::Data(commands.concat()));
-            for _ in 0..commands.len() {
-                self.tmux_display.register_external_write();
-            }
+            (zeroize::Zeroizing::new(commands).concat(), replies)
         } else {
-            if cancelled.is_cancelled() {
-                if let std::borrow::Cow::Owned(encoded) = &mut encoded {
-                    zeroize::Zeroize::zeroize(encoded);
+            (encoded.into_owned(), Vec::new())
+        };
+        let display = self.tmux_display.clone();
+        let (reply, receipt) = tokio::sync::oneshot::channel();
+        permit.send(SshTransportCommand::TrackedData {
+            bytes: zeroize::Zeroizing::new(bytes),
+            guard: Some((cancelled, guard)),
+            completed: Box::new(move |written| {
+                if written {
+                    for tag in replies {
+                        display.register_written_reply(crate::tmux::ReplyTag::External(tag));
+                    }
                 }
-                anyhow::bail!("The terminal input was cancelled")
-            }
-            permit.send(SshTransportCommand::Data(encoded.into_owned()));
-        }
-        Ok(())
+                let _ = reply.send(written);
+            }),
+        });
+        Ok(receipt)
     }
 
     pub(super) fn write_input(&mut self, bytes: &[u8]) -> Result<()> {

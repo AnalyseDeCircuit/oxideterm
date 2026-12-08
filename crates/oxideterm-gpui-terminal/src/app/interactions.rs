@@ -796,7 +796,11 @@ impl TerminalPane {
     }
 
     pub fn public_mcp_input_stamp(&self) -> Option<[u64; 4]> {
-        let (input, backend, screen) = self.terminal.lock().interaction_version()?;
+        let terminal = self.terminal.lock();
+        if !self.terminal_accepts_input_with_interactive_state(terminal.is_interactive()) {
+            return None;
+        }
+        let (input, backend, screen) = terminal.interaction_version()?;
         Some([input, backend, screen, self.privilege_prompt_generation()])
     }
 
@@ -808,7 +812,10 @@ impl TerminalPane {
         let screen = terminal.snapshot();
         let alternate = terminal.mode().contains(TermMode::ALT_SCREEN);
         let stamp = before
-            .filter(|v| Some(*v) == terminal.interaction_version())
+            .filter(|v| {
+                self.terminal_accepts_input_with_interactive_state(terminal.is_interactive())
+                    && Some(*v) == terminal.interaction_version()
+            })
             .map(|(input, backend, buffer)| {
                 [input, backend, buffer, self.privilege_prompt_generation()]
             });
@@ -842,29 +849,26 @@ impl TerminalPane {
             {
                 return gpui::Task::ready(false);
             }
-            if terminal.kind() == TerminalSessionKind::LocalPty {
+            if matches!(
+                terminal.kind(),
+                TerminalSessionKind::LocalPty
+                    | TerminalSessionKind::SshPty
+                    | TerminalSessionKind::Telnet
+            ) {
                 let version = expected
                     .map(|[input, backend, screen, _]| (input, backend, screen))
                     .or_else(|| terminal.interaction_version());
                 let Some(version) = version else {
                     return gpui::Task::ready(false);
                 };
-                let Ok(receipt) = terminal.write_observed_local_input(
-                    input,
-                    is_text,
-                    version,
-                    cancellation.clone(),
-                ) else {
+                let Ok(receipt) =
+                    terminal.write_observed_input(input, is_text, version, cancellation.clone())
+                else {
                     return gpui::Task::ready(false);
                 };
                 let input = Zeroizing::new(input.to_vec());
                 return cx.spawn(async move |pane, cx| {
-                    let cancelled = cancellation.cancelled();
-                    futures::pin_mut!(cancelled);
-                    let accepted = match futures::future::select(receipt, cancelled).await {
-                        futures::future::Either::Left((Ok(true), _)) => true,
-                        _ => false,
-                    };
+                    let accepted = receipt.await.unwrap_or(false);
                     if accepted {
                         let _ =
                             pane.update(cx, |pane, cx| pane.observe_accepted_mcp_input(&input, cx));
@@ -872,15 +876,7 @@ impl TerminalPane {
                     accepted
                 });
             }
-            if terminal.kind() == TerminalSessionKind::SshPty {
-                let version = expected
-                    .map(|[input, backend, screen, _]| (input, backend, screen))
-                    .or_else(|| terminal.interaction_version());
-                let Some(version) = version else {
-                    return gpui::Task::ready(false);
-                };
-                terminal.write_observed_ssh_input(input, is_text, version, &cancellation)
-            } else if is_text {
+            if is_text {
                 let Ok(text) = std::str::from_utf8(input) else {
                     return gpui::Task::ready(false);
                 };

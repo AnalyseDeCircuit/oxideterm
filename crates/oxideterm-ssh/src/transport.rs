@@ -350,11 +350,32 @@ impl std::fmt::Debug for SshSecretCommandOutput {
     }
 }
 
-#[derive(Debug)]
+// The guard runs around a synchronous poll of the first write. A pending writer must
+// revalidate when woken, and no parser lock is held across a network await.
+pub type SshWriteGuard = Box<dyn FnMut(&mut dyn FnMut() -> bool) -> bool + Send>;
+
 pub enum SshTransportCommand {
     Data(Vec<u8>),
-    Resize { cols: u16, rows: u16 },
+    TrackedData {
+        bytes: Zeroizing<Vec<u8>>,
+        guard: Option<(tokio_util::sync::CancellationToken, SshWriteGuard)>,
+        completed: Box<dyn FnOnce(bool) + Send>,
+    },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     Close,
+}
+
+impl std::fmt::Debug for SshTransportCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Data(_) | Self::TrackedData { .. } => f.write_str("SSH terminal data"),
+            Self::Resize { cols, rows } => f.debug_tuple("Resize").field(cols).field(rows).finish(),
+            Self::Close => f.write_str("Close"),
+        }
+    }
 }
 
 fn ssh_channel_error_is_transport_lost(error: &str) -> bool {

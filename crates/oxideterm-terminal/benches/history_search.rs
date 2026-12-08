@@ -81,6 +81,29 @@ fn compare_public_terminal_find() {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--public-find-budget") {
+        for (case, input) in [
+            ("long-history", ("x".repeat(119) + "\r\n").repeat(10_000)),
+            ("long-wrap", "x".repeat(1_200_000)),
+        ] {
+            let mut term = TerminalSession::recording_playback(120, 24, Default::default(), 12_000);
+            term.feed_recording_output(input.as_bytes());
+            let source = term.search_source().unwrap();
+            for sample in 1..=3 {
+                let start = Instant::now();
+                let result = source
+                    .find_literal("absent", true, Some(1), 500, 256 * 1024, &|| false)
+                    .unwrap();
+                println!(
+                    "{case},{sample},{} us,{} hits,truncated={}",
+                    start.elapsed().as_micros(),
+                    result.matches.len(),
+                    result.truncated
+                );
+            }
+        }
+        return;
+    }
     if std::env::args().any(|arg| arg == "--public-find") {
         return compare_public_terminal_find();
     }

@@ -207,9 +207,9 @@ mod tests {
             session.write_input(b"go\n").unwrap();
             started.recv_timeout(timeout).unwrap();
             let observed = session.interaction_version().unwrap();
-            let receipt = session.write_observed_local_input(
-                b"probe\n", true, observed, Default::default(),
-            ).unwrap();
+            let receipt = session
+                .write_observed_input(b"probe\n", true, observed, Default::default())
+                .unwrap();
             resume.send(()).unwrap();
             let delivered = |receipt: tokio::sync::oneshot::Receiver<bool>| runtime.block_on(async {
                 tokio::time::timeout(timeout, receipt).await.unwrap().unwrap_or(false)
@@ -219,12 +219,29 @@ mod tests {
                 wait_for(&session, "RECEIVED=probe");
             } else {
                 let current = session.interaction_version().unwrap();
-                assert!(delivered(session.write_observed_local_input(
-                    b"fresh\n", true, current, Default::default(),
-                ).unwrap()));
+                assert!(delivered(
+                    session
+                        .write_observed_input(b"fresh\n", true, current, Default::default(),)
+                        .unwrap()
+                ));
                 wait_for(&session, "RECEIVED=fresh");
             }
-            session.shutdown();
+            session.write_input(b"done\n").unwrap();
+            let deadline = std::time::Instant::now() + timeout;
+            while session.is_interactive() {
+                session.read_pending();
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(session.interaction_version(), None);
+            wait_for(
+                &session,
+                if may_send {
+                    "RECEIVED=probe"
+                } else {
+                    "RECEIVED=fresh"
+                },
+            );
         }
     }
 
