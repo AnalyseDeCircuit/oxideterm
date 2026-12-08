@@ -149,7 +149,11 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::tmux_state(self)
     }
 
-    fn tmux_action(&mut self, action: crate::TmuxAction, audit: oxideterm_audit::AuditOperation) -> Result<bool> {
+    fn tmux_action(
+        &mut self,
+        action: crate::TmuxAction,
+        audit: oxideterm_audit::AuditOperation,
+    ) -> Result<bool> {
         LocalPtySession::tmux_action(self, action, audit)
     }
 
@@ -217,6 +221,13 @@ impl TerminalSessionBackend for LocalPtySession {
         Some(LocalPtySession::search_source(self))
     }
 
+    fn try_memory_bytes_into(
+        &self,
+        seen_image_buffers: &mut std::collections::HashSet<usize>,
+    ) -> Option<usize> {
+        LocalPtySession::try_memory_bytes_into(self, seen_image_buffers)
+    }
+
     fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>) {
         LocalPtySession::set_selection(self, selection);
     }
@@ -270,7 +281,11 @@ impl TerminalSessionBackend for LocalPtySession {
         &self,
         previous: &TerminalSnapshot,
         allow_defer: bool,
-    ) -> Option<(TerminalSnapshot, Option<crate::TerminalSelectionRange>, TermMode)> {
+    ) -> Option<(
+        TerminalSnapshot,
+        Option<crate::TerminalSelectionRange>,
+        TermMode,
+    )> {
         LocalPtySession::try_render_snapshot(self, previous, allow_defer)
     }
 

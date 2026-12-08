@@ -486,7 +486,7 @@
       "adaptive_renderer_always60": "Immer 60Hz",
       "adaptive_renderer_off": "Aus (Direktschreiben)",
       "show_performance_overlay": "Terminal-Leistungsanzeige anzeigen",
-      "show_performance_overlay_hint": "Zeigt ein einklappbares HUD in der Terminalecke mit Renderstufe, Frame-Zeit, Eingabelatenz, Verlaufszeilen und I/O-Diagnose an",
+      "show_performance_overlay_hint": "Zeigt ein einklappbares HUD in der Terminalecke mit Renderstufe, Frame-Zeit, Terminal-Speicher, Eingabelatenz, Verlaufszeilen und I/O-Diagnose an",
       "highlight_tab_on_new_output": "Tabs bei neuer Ausgabe hervorheben",
       "highlight_tab_on_new_output_hint": "Symbol und Titel von Terminal-Tabs im Hintergrund bei neuer Ausgabe farblich hervorheben",
       "cursor": "Cursor",

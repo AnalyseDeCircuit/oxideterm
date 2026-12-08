@@ -691,6 +691,7 @@
       "paint": "Disegno",
       "cache_hit": "Cache",
       "scrollback": "Cronologia",
+      "memory": "Mem. terminale",
       "writes_per_sec": "Scritt./s",
       "pending": "In coda",
       "drained": "Svuotato",

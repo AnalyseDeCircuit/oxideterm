@@ -1051,6 +1051,16 @@ impl TerminalSessionBackend for SshPtySession {
         self.shared.core.lock().search_source()
     }
 
+    fn try_memory_bytes_into(
+        &self,
+        seen_image_buffers: &mut std::collections::HashSet<usize>,
+    ) -> Option<usize> {
+        self.shared
+            .core
+            .try_lock_unfair()?
+            .try_memory_bytes_into(seen_image_buffers)
+    }
+
     fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>) {
         self.enqueue_control(0, move |core| {
             core.set_selection(selection);

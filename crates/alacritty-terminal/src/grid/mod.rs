@@ -180,6 +180,11 @@ impl<T: GridCell + Default> Grid<T> {
         self.max_scroll_limit = history_size;
     }
 
+    /// Approximate total bytes allocated for visible and scrollback rows in this grid.
+    pub fn memory_bytes(&self) -> usize {
+        self.raw.memory_bytes()
+    }
+
     pub fn scroll_display(&mut self, scroll: Scroll) {
         self.display_offset = match scroll {
             Scroll::Delta(count) => {

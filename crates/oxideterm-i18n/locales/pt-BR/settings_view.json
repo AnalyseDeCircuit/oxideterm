@@ -486,7 +486,7 @@
       "adaptive_renderer_always60": "Sempre 60Hz",
       "adaptive_renderer_off": "Desativado (escrita direta)",
       "show_performance_overlay": "Mostrar sobreposição de desempenho do terminal",
-      "show_performance_overlay_hint": "Exibe um HUD recolhível no canto do terminal com nível de renderização, tempo de quadro, latência de entrada, linhas de histórico e diagnóstico de E/S",
+      "show_performance_overlay_hint": "Exibe um HUD recolhível no canto do terminal com nível de renderização, tempo de quadro, memória do terminal, latência de entrada, linhas de histórico e diagnóstico de E/S",
       "highlight_tab_on_new_output": "Destacar abas com nova saída",
       "highlight_tab_on_new_output_hint": "Usar uma cor de destaque no ícone e no título das abas de terminal em segundo plano quando houver nova saída",
       "cursor": "Cursor",

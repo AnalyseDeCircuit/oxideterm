@@ -486,7 +486,7 @@
       "adaptive_renderer_always60": "Luôn 60Hz",
       "adaptive_renderer_off": "Tắt (ghi trực tiếp)",
       "show_performance_overlay": "Hiển thị lớp phủ hiệu năng terminal",
-      "show_performance_overlay_hint": "Hiển thị HUD có thể thu gọn ở góc terminal với mức kết xuất, thời gian khung hình, độ trễ nhập, số dòng lịch sử và chẩn đoán I/O",
+      "show_performance_overlay_hint": "Hiển thị HUD có thể thu gọn ở góc terminal với mức kết xuất, thời gian khung hình, bộ nhớ terminal, độ trễ nhập, số dòng lịch sử và chẩn đoán I/O",
       "highlight_tab_on_new_output": "Làm nổi bật tab có đầu ra mới",
       "highlight_tab_on_new_output_hint": "Dùng màu nổi bật cho biểu tượng và tiêu đề của tab terminal nền khi có đầu ra mới",
       "cursor": "Con trỏ",

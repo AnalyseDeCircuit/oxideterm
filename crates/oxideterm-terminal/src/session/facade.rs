@@ -616,7 +616,8 @@ impl TerminalSession {
         &mut self,
         rules: Option<Arc<oxideterm_terminal_triggers::CompiledTriggerSet>>,
     ) {
-        self.backend.set_trigger_rules(rules.filter(|rules| rules.has_output_triggers()));
+        self.backend
+            .set_trigger_rules(rules.filter(|rules| rules.has_output_triggers()));
     }
 
     pub fn serial_runtime_options(&self) -> Option<SerialRuntimeOptions> {
@@ -953,6 +954,15 @@ impl TerminalSession {
 
     pub fn search_source(&self) -> Option<crate::TerminalSearchSource> {
         self.backend.search_source()
+    }
+
+    /// Best-effort non-blocking estimate of grid, graphics, and tmux bytes for this terminal,
+    /// deduplicating source image buffers into `seen_image_buffers`.
+    pub fn try_memory_bytes_into(
+        &self,
+        seen_image_buffers: &mut std::collections::HashSet<usize>,
+    ) -> Option<usize> {
+        self.backend.try_memory_bytes_into(seen_image_buffers)
     }
 
     pub fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>) {

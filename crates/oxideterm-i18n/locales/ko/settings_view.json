@@ -486,7 +486,7 @@
       "adaptive_renderer_always60": "항상 60Hz",
       "adaptive_renderer_off": "꺼짐 (직접 쓰기)",
       "show_performance_overlay": "터미널 성능 오버레이 표시",
-      "show_performance_overlay_hint": "터미널 모서리에 접을 수 있는 성능 HUD를 표시하여 렌더링 단계, 프레임 시간, 입력 지연, 기록 줄 수, I/O 진단을 확인합니다",
+      "show_performance_overlay_hint": "터미널 모서리에 접을 수 있는 성능 HUD를 표시하여 렌더링 단계, 프레임 시간, 터미널 메모리, 입력 지연, 기록 줄 수, I/O 진단을 확인합니다",
       "highlight_tab_on_new_output": "새 출력이 있는 탭 강조",
       "highlight_tab_on_new_output_hint": "백그라운드 터미널에 새 출력이 도착하면 탭 아이콘과 제목을 눈에 띄는 색상으로 표시합니다",
       "cursor": "커서",

@@ -691,6 +691,7 @@
       "paint": "绘制",
       "cache_hit": "缓存命中",
       "scrollback": "历史行数",
+      "memory": "终端内存",
       "writes_per_sec": "写入/秒",
       "pending": "待处理",
       "drained": "本批排空",

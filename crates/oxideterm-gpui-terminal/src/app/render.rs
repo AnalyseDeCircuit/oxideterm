@@ -402,6 +402,7 @@ impl Render for TerminalPane {
                 let _ = weak.update(cx, |this, cx| {
                     this.image_cache
                         .finish_preparations(&image_requests, prepared);
+                    this.memory_stats_dirty = true;
                     this.render_stats.image_prepare_micros =
                         elapsed.as_micros().min(u128::from(u64::MAX)) as u64;
                     cx.notify();
@@ -413,6 +414,10 @@ impl Render for TerminalPane {
             .image_cache
             .cached_images(&snapshot.images, decode_images);
         self.drop_retired_images(window, cx);
+        if self.preferences.show_performance_overlay {
+            // Sample after folded/smooth-scroll snapshots and image cache retirements settle.
+            self.refresh_terminal_memory_stats_if_due(now, self.render_stats.memory_bytes == 0);
+        }
         let row_timestamps = self
             .terminal_timestamps_enabled
             .then(|| self.row_timestamps.clone());
@@ -1333,7 +1338,11 @@ impl TerminalPane {
     }
 
     fn drop_retired_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for image in self.image_cache.take_retired_images() {
+        let retired = self.image_cache.take_retired_images();
+        if !retired.is_empty() {
+            self.memory_stats_dirty = true;
+        }
+        for image in retired {
             // GPUI keeps painted RenderImage values in the window sprite atlas
             // until the owner explicitly drops the image id.
             cx.drop_image(image, Some(window));
@@ -3403,6 +3412,12 @@ impl TerminalPane {
             &tokens,
         );
         let pending_color = performance_pending_color(stats.pending_bytes, &tokens);
+        let memory_color = performance_memory_color(stats.memory_bytes, &tokens);
+        let memory_display = if stats.memory_bytes == 0 {
+            "—".to_string()
+        } else {
+            format_perf_byte_size(stats.memory_bytes)
+        };
 
         if !self.performance_overlay_expanded {
             let expand_label = labels.expand.clone();
@@ -3508,6 +3523,12 @@ impl TerminalPane {
                     div()
                         .text_color(rgb(tokens.ui.text_secondary))
                         .child(format!("{}/s", stats.writes_per_sec)),
+                )
+                .child(div().text_color(rgb(tokens.ui.divider)).child("·"))
+                .child(
+                    div()
+                        .text_color(rgb(memory_color))
+                        .child(memory_display.clone()),
                 )
                 .child(div().text_color(rgb(tokens.ui.divider)).child("·"))
                 .child(
@@ -3763,17 +3784,27 @@ impl TerminalPane {
                             format_perf_duration_micros(stats.paint_micros),
                             tokens.ui.text,
                         ),
-                        (
-                            &labels.scrollback,
-                            format!(
+                        (&labels.memory, memory_display, memory_color),
+                        &tokens,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(tokens.ui.text_muted))
+                                    .child(labels.scrollback.clone()),
+                            )
+                            .child(div().text_color(rgb(tokens.ui.text)).child(format!(
                                 "{} {}",
                                 format_perf_count(scrollback_lines),
                                 labels.lines_unit
-                            ),
-                            tokens.ui.text,
-                        ),
-                        &tokens,
-                    )),
+                            ))),
+                    ),
             )
             .child(div().h(px(1.0)).w_full().bg(rgb(tokens.ui.divider)))
             // Input latency percentiles
@@ -4173,6 +4204,18 @@ fn performance_pending_color(pending_bytes: usize, tokens: &oxideterm_theme::The
     }
 }
 
+fn performance_memory_color(memory_bytes: usize, tokens: &oxideterm_theme::ThemeTokens) -> u32 {
+    if memory_bytes == 0 {
+        tokens.ui.text_muted
+    } else if memory_bytes >= 256 * 1024 * 1024 {
+        tokens.ui.error
+    } else if memory_bytes >= 64 * 1024 * 1024 {
+        tokens.ui.warning
+    } else {
+        tokens.ui.text
+    }
+}
+
 fn performance_cache_color(
     hit_percent: u8,
     has_samples: bool,
@@ -4270,7 +4313,7 @@ fn format_performance_overlay_snapshot(
         .saturating_add(stats.paint_micros);
     format!(
         "[{tier} · {backend}]\n\
-         {section_render}: {frame}={frame_val} ({snapshot}={snap_val}, {layout}={layout_val}, {paint}={paint_val}), {cache}={cache_val}%, {history}={history_val} {lines_unit}\n\
+         {section_render}: {frame}={frame_val} ({snapshot}={snap_val}, {layout}={layout_val}, {paint}={paint_val}), {cache}={cache_val}%, {memory}={memory_val}, {history}={history_val} {lines_unit}\n\
          {section_input}: P50={p50}, P95={p95}, P99={p99}\n\
          {section_io}: {wps}={wps_val}/s, {pending}={pending_val}, {drained}={drained_val}, {max_chunk}={chunk_val}, {drain}={drain_val} (P95={drain_p95}), {parse}={parse_val}, {lock}={lock_val}\n\
          {section_activity}: {scroll}={scroll_val} (#{scroll_cnt}), {search}={search_val}, {image}={image_val}",
@@ -4287,6 +4330,12 @@ fn format_performance_overlay_snapshot(
         paint_val = format_perf_duration_micros(stats.paint_micros),
         cache = labels.cache_hit,
         cache_val = stats.layout_cache_hit_percent,
+        memory = labels.memory,
+        memory_val = if stats.memory_bytes == 0 {
+            "—".to_string()
+        } else {
+            format_perf_byte_size(stats.memory_bytes)
+        },
         history = labels.scrollback,
         history_val = format_perf_count(scrollback_lines),
         lines_unit = labels.lines_unit,

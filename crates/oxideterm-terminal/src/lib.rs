@@ -135,6 +135,7 @@ pub use shell_integration::{
 };
 
 pub use oxideterm_terminal_emulator::TerminalPalette;
+pub use oxideterm_terminal_emulator::terminal_image_data_bytes;
 use oxideterm_terminal_emulator::{
     TerminalGraphicsState, TerminalSize,
     convert::{

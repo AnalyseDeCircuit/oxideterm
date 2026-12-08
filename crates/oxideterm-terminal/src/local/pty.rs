@@ -1067,6 +1067,22 @@ impl LocalPtySession {
         TerminalSearchSource::new(self.display_term(), self.size.cols)
     }
 
+    /// Best-effort non-blocking estimate of outer grid, graphics, and tmux pane memory.
+    pub fn try_memory_bytes_into(
+        &self,
+        seen_image_buffers: &mut std::collections::HashSet<usize>,
+    ) -> Option<usize> {
+        let grid_bytes = self.term.try_lock_unfair()?.memory_bytes();
+        let tmux_bytes = self
+            .tmux_display
+            .try_memory_bytes_into(seen_image_buffers)?;
+        Some(
+            grid_bytes
+                .saturating_add(self.graphics.memory_bytes_into(seen_image_buffers))
+                .saturating_add(tmux_bytes),
+        )
+    }
+
     pub fn clear_buffer(&mut self) {
         let term = self.display_term();
         let mut term = term.lock();

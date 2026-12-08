@@ -691,6 +691,7 @@
       "paint": "Paint",
       "cache_hit": "Cache",
       "scrollback": "History",
+      "memory": "Terminal Mem",
       "writes_per_sec": "Writes/s",
       "pending": "Queued",
       "drained": "Drained",

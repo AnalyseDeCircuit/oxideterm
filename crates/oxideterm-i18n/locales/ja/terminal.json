@@ -691,6 +691,7 @@
       "paint": "ペイント",
       "cache_hit": "キャッシュ",
       "scrollback": "履歴行数",
+      "memory": "端末メモリ",
       "writes_per_sec": "書込/秒",
       "pending": "待機中",
       "drained": "処理済",

@@ -230,6 +230,13 @@ impl<T: GridCell> Storage<T> {
         self.inner.rotate_left(self.zero);
         self.zero = 0;
     }
+
+    /// Approximate total bytes allocated for this ring buffer and its stored rows.
+    pub(super) fn memory_bytes(&self) -> usize {
+        let row_slots = self.inner.capacity() * mem::size_of::<Row<T>>();
+        let row_heaps: usize = self.inner.iter().map(Row::heap_bytes).sum();
+        row_slots.saturating_add(row_heaps)
+    }
 }
 
 impl<T: GridCell> Index<Line> for Storage<T> {

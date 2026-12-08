@@ -691,6 +691,7 @@
       "paint": "페인트",
       "cache_hit": "캐시 적중",
       "scrollback": "기록 줄 수",
+      "memory": "터미널 메모리",
       "writes_per_sec": "쓰기/초",
       "pending": "대기 중",
       "drained": "처리됨",

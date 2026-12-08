@@ -573,6 +573,13 @@ impl TerminalSessionBackend for EtTerminalSession {
         ))
     }
 
+    fn try_memory_bytes_into(
+        &self,
+        seen_image_buffers: &mut std::collections::HashSet<usize>,
+    ) -> Option<usize> {
+        self.parser_state.try_memory_bytes_into(seen_image_buffers)
+    }
+
     fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>) {
         crate::selection::set_term_selection(
             &mut self.parser_state.display_term().lock(),

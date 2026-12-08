@@ -691,6 +691,7 @@
       "paint": "Pintura",
       "cache_hit": "Cache",
       "scrollback": "Histórico",
+      "memory": "Mem. terminal",
       "writes_per_sec": "Escr./s",
       "pending": "Na fila",
       "drained": "Drenado",

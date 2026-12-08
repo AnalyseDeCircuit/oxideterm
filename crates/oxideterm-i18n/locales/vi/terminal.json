@@ -691,6 +691,7 @@
       "paint": "Vẽ",
       "cache_hit": "Bộ đệm",
       "scrollback": "Số dòng lịch sử",
+      "memory": "Bộ nhớ term.",
       "writes_per_sec": "Ghi/giây",
       "pending": "Đang chờ",
       "drained": "Đã xả",

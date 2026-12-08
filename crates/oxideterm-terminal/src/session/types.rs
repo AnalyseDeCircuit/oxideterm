@@ -57,8 +57,7 @@ pub enum SerialControlLine {
     RequestToSend,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, Default)]
 pub enum SerialLineEnding {
     Lf,
     CrLf,
@@ -67,9 +66,7 @@ pub enum SerialLineEnding {
     None,
 }
 
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, Default)]
 pub enum SerialDisplayMode {
     #[default]
     Text,
@@ -77,15 +74,12 @@ pub enum SerialDisplayMode {
     Mixed,
 }
 
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, Default)]
 pub enum SerialSendMode {
     #[default]
     Text,
     Hex,
 }
-
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SerialRuntimeOptions {
@@ -223,11 +217,7 @@ pub trait TerminalSessionBackend: Send {
     fn serial_control_state(&self) -> Option<SerialControlState> {
         None
     }
-    fn set_serial_control_line(
-        &mut self,
-        _line: SerialControlLine,
-        _asserted: bool,
-    ) -> Result<()> {
+    fn set_serial_control_line(&mut self, _line: SerialControlLine, _asserted: bool) -> Result<()> {
         bail!("Serial control lines are only supported by serial sessions")
     }
     fn send_serial_break(&mut self) -> Result<()> {
@@ -299,8 +289,17 @@ pub trait TerminalSessionBackend: Send {
     fn tmux_state(&self) -> Option<crate::TmuxUiState> {
         None
     }
-    fn tmux_action(&mut self, _action: crate::TmuxAction, audit: oxideterm_audit::AuditOperation) -> Result<bool> {
-        audit.finish(oxideterm_audit::AuditOutcome::Unchanged, oxideterm_audit::AuditEvidence::Dispatch, None, None);
+    fn tmux_action(
+        &mut self,
+        _action: crate::TmuxAction,
+        audit: oxideterm_audit::AuditOperation,
+    ) -> Result<bool> {
+        audit.finish(
+            oxideterm_audit::AuditOutcome::Unchanged,
+            oxideterm_audit::AuditEvidence::Dispatch,
+            None,
+            None,
+        );
         Ok(false)
     }
     fn tmux_separator_at(&self, _col: usize, _row: usize) -> Option<crate::TmuxSeparator> {
@@ -335,6 +334,14 @@ pub trait TerminalSessionBackend: Send {
     fn search_matches(&self, query: &str) -> Vec<TerminalSearchMatch>;
     fn search_source(&self) -> Option<crate::TerminalSearchSource> {
         None
+    }
+    /// Best-effort non-blocking estimate of grid, graphics, and tmux pane memory,
+    /// deduplicating source image pixel buffers into `seen_image_buffers`.
+    fn try_memory_bytes_into(
+        &self,
+        _seen_image_buffers: &mut std::collections::HashSet<usize>,
+    ) -> Option<usize> {
+        self.search_source()?.try_memory_bytes()
     }
     fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>);
     fn selection(&self) -> Option<crate::TerminalSelectionRange>;
@@ -374,9 +381,17 @@ pub trait TerminalSessionBackend: Send {
         &self,
         previous: &TerminalSnapshot,
         allow_defer: bool,
-    ) -> Option<(TerminalSnapshot, Option<crate::TerminalSelectionRange>, TermMode)> {
+    ) -> Option<(
+        TerminalSnapshot,
+        Option<crate::TerminalSelectionRange>,
+        TermMode,
+    )> {
         let _ = allow_defer;
-        Some((self.snapshot_incremental(previous), self.selection(), self.mode()))
+        Some((
+            self.snapshot_incremental(previous),
+            self.selection(),
+            self.mode(),
+        ))
     }
     fn snapshot_with_display_offset(
         &self,
@@ -390,7 +405,9 @@ pub trait TerminalSessionBackend: Send {
     fn terminate_active_task(&mut self) -> Result<()>;
     fn kill_active_task(&mut self) -> Result<()>;
     fn shutdown(&mut self);
-    fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> { None }
+    fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        None
+    }
     fn ssh_connection_handle(&self) -> Option<SshConnectionHandle> {
         None
     }

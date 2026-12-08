@@ -118,6 +118,29 @@ impl TerminalGraphicsState {
         self.placements.clear();
     }
 
+    /// Approximate heap bytes retained by stored source images and placements,
+    /// deduplicating shared pixel buffers into `seen_buffers`.
+    pub fn memory_bytes_into(&self, seen_buffers: &mut std::collections::HashSet<usize>) -> usize {
+        let map_overhead = self.images.capacity()
+            * (std::mem::size_of::<TerminalImageId>()
+                + std::mem::size_of::<Arc<TerminalImageData>>());
+        let placement_bytes =
+            self.placements.capacity() * std::mem::size_of::<TerminalImagePlacement>();
+        let mut image_bytes = 0usize;
+        for image in self.images.values() {
+            image_bytes =
+                image_bytes.saturating_add(terminal_image_data_bytes(image, seen_buffers));
+        }
+        map_overhead
+            .saturating_add(placement_bytes)
+            .saturating_add(image_bytes)
+    }
+
+    pub fn memory_bytes(&self) -> usize {
+        let mut seen = std::collections::HashSet::with_capacity(self.images.len());
+        self.memory_bytes_into(&mut seen)
+    }
+
     fn allocate_image_version(&mut self) -> u64 {
         // A global content revision avoids retaining a tombstone for every image id ever seen.
         let version = self.next_image_version;
@@ -192,6 +215,34 @@ impl TerminalGraphicsState {
     fn remove_image(&mut self, id: TerminalImageId) {
         self.images.remove(&id);
     }
+}
+
+pub fn terminal_image_data_bytes(
+    image: &TerminalImageData,
+    seen_buffers: &mut std::collections::HashSet<usize>,
+) -> usize {
+    if !seen_buffers.insert(std::ptr::from_ref(image) as usize) {
+        return 0;
+    }
+    let mut total = std::mem::size_of::<TerminalImageData>();
+    let rgba_ptr = Arc::as_ptr(&image.rgba) as *const () as usize;
+    if seen_buffers.insert(rgba_ptr) {
+        total = total.saturating_add(image.rgba.len());
+    }
+    total = total.saturating_add(
+        image.frames.capacity()
+            * std::mem::size_of::<oxideterm_terminal_graphics::TerminalImageFrame>(),
+    );
+    for frame in &image.frames {
+        let frame_ptr = Arc::as_ptr(&frame.rgba) as *const () as usize;
+        if seen_buffers.insert(frame_ptr) {
+            total = total.saturating_add(frame.rgba.len());
+        }
+    }
+    if let Some(name) = &image.name {
+        total = total.saturating_add(name.capacity());
+    }
+    total
 }
 
 pub(crate) fn resolve_sixel_backgrounds(

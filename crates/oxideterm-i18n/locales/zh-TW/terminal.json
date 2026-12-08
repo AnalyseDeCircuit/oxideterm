@@ -691,6 +691,7 @@
       "paint": "繪製",
       "cache_hit": "快取命中",
       "scrollback": "歷史行數",
+      "memory": "終端記憶體",
       "writes_per_sec": "寫入/秒",
       "pending": "待處理",
       "drained": "本批排空",

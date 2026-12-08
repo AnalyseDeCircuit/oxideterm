@@ -54,6 +54,11 @@ impl TerminalSearchSource {
     pub fn resolve_search_result(&self, result: TerminalSearchResult) -> Vec<TerminalSearchMatch> {
         result.resolve(|| self.term.lock())
     }
+
+    /// Non-blocking snapshot of the underlying terminal grid memory usage.
+    pub fn try_memory_bytes(&self) -> Option<usize> {
+        self.term.try_lock_unfair().map(|term| term.memory_bytes())
+    }
 }
 
 #[cfg(test)]

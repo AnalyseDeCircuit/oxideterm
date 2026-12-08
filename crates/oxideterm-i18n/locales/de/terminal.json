@@ -691,6 +691,7 @@
       "paint": "Zeichnen",
       "cache_hit": "Cache",
       "scrollback": "Verlauf",
+      "memory": "Terminal-Speicher",
       "writes_per_sec": "Schreib./s",
       "pending": "Wartend",
       "drained": "Geleert",

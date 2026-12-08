@@ -1703,6 +1703,7 @@ impl WorkspaceApp {
                 paint: self.i18n.t("terminal.performance_overlay.paint"),
                 cache_hit: self.i18n.t("terminal.performance_overlay.cache_hit"),
                 scrollback: self.i18n.t("terminal.performance_overlay.scrollback"),
+                memory: self.i18n.t("terminal.performance_overlay.memory"),
                 writes_per_sec: self.i18n.t("terminal.performance_overlay.writes_per_sec"),
                 pending: self.i18n.t("terminal.performance_overlay.pending"),
                 drained: self.i18n.t("terminal.performance_overlay.drained"),

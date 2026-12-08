@@ -366,6 +366,7 @@ pub struct TerminalPerformanceOverlayLabels {
     pub paint: String,
     pub cache_hit: String,
     pub scrollback: String,
+    pub memory: String,
     pub writes_per_sec: String,
     pub pending: String,
     pub drained: String,
@@ -408,6 +409,7 @@ impl Default for TerminalPerformanceOverlayLabels {
             paint: "Paint".to_string(),
             cache_hit: "Cache".to_string(),
             scrollback: "History".to_string(),
+            memory: "Terminal Mem".to_string(),
             writes_per_sec: "Writes/s".to_string(),
             pending: "Queued".to_string(),
             drained: "Drained".to_string(),
@@ -446,6 +448,7 @@ pub(crate) struct TerminalRenderStats {
     pub input_latency_p50_micros: u64,
     pub input_latency_p95_micros: u64,
     pub input_latency_p99_micros: u64,
+    pub memory_bytes: usize,
 }
 
 impl Default for TerminalRenderStats {
@@ -471,6 +474,7 @@ impl Default for TerminalRenderStats {
             input_latency_p50_micros: 0,
             input_latency_p95_micros: 0,
             input_latency_p99_micros: 0,
+            memory_bytes: 0,
         }
     }
 }

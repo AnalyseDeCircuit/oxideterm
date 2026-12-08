@@ -253,6 +253,15 @@ impl<T: GridCell> Row<T> {
     pub fn ascii_prefix(&self) -> Option<&str> {
         self.packed.as_ref()?.ascii_prefix()
     }
+    /// Heap bytes owned by this row outside the inline `Row<T>` slot itself.
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.inner.capacity() * std::mem::size_of::<T>()
+            + self.packed.as_ref().map_or(0, |packed| {
+                packed
+                    .bytes()
+                    .saturating_sub(std::mem::size_of::<T::History>())
+            })
+    }
     pub fn is_clear(&self) -> bool
     where
         T: GridCell,

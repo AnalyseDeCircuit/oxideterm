@@ -691,6 +691,7 @@
       "paint": "Peinture",
       "cache_hit": "Cache",
       "scrollback": "Historique",
+      "memory": "Mémoire term.",
       "writes_per_sec": "Écr./s",
       "pending": "En attente",
       "drained": "Vidé",

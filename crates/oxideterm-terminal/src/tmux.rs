@@ -200,6 +200,41 @@ impl TmuxDisplay {
             .clone()
     }
 
+    /// Best-effort non-blocking sum of all active tmux pane grids, graphics stores,
+    /// and cached pane snapshots. Returns `None` if any lock is contended.
+    pub(crate) fn try_memory_bytes_into(
+        &self,
+        seen_image_buffers: &mut std::collections::HashSet<usize>,
+    ) -> Option<usize> {
+        let state = self.state.try_read().ok()?;
+        if !state.active {
+            return Some(0);
+        }
+        let mut total = 0usize;
+        for pane in state.panes.values() {
+            let term = pane.term.try_lock_unfair()?;
+            total = total.saturating_add(term.memory_bytes());
+            let graphics = pane.graphics.try_lock().ok()?;
+            total = total.saturating_add(graphics.memory_bytes_into(seen_image_buffers));
+        }
+        let cache = self.snapshot_cache.try_lock().ok()?;
+        let mut seen_rows = std::collections::HashSet::new();
+        for snapshot in cache.values() {
+            total = total.saturating_add(
+                snapshot.lines.capacity() * std::mem::size_of::<crate::TerminalRow>(),
+            );
+            for row in &snapshot.lines {
+                let ptr = Arc::as_ptr(&row.cells) as usize;
+                if seen_rows.insert(ptr) {
+                    total = total.saturating_add(
+                        row.cells.capacity() * std::mem::size_of::<crate::TerminalCell>(),
+                    );
+                }
+            }
+        }
+        Some(total)
+    }
+
     fn is_ready(&self) -> bool {
         self.state
             .read()
