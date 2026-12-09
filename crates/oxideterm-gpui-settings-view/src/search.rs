@@ -1187,10 +1187,14 @@ mod settings_search_tests {
                 "{query}"
             );
         }
-        for query in ["Memory Diagnostics", "Custom Environment Variables"] {
+        // Removed controls must not reappear as entries even when a live control's
+        // hint mentions overlapping terms such as terminal memory and diagnostics.
+        for removed_label in ["Memory Diagnostics", "Custom Environment Variables"] {
             assert!(
-                settings_search_results(&i18n, query).is_empty(),
-                "unexpected unavailable setting: {query}"
+                !settings_search_results(&i18n, removed_label)
+                    .iter()
+                    .any(|result| result.label == removed_label),
+                "unexpected unavailable setting: {removed_label}"
             );
         }
     }
