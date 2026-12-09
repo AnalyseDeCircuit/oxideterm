@@ -117,6 +117,7 @@ pub struct MoshConnectionOptions {
     pub origin: crate::form_state::TerminalLaunchOrigin,
     pub saved_profile_id: Option<String>,
     pub server_executable: String,
+    pub default_project_directory: Option<String>,
     pub udp_host_override: Option<String>,
     pub udp_port: SavedMoshUdpPortSelection,
     pub ip_family: SavedMoshIpFamily,
@@ -133,6 +134,7 @@ impl MoshConnectionOptions {
     pub fn into_verified_terminal(self, ssh: SshConfig) -> VerifiedMoshTerminal {
         let mut bootstrap = oxideterm_mosh::MoshBootstrapConfig::new("pending", ssh);
         bootstrap.server_executable = self.server_executable;
+        bootstrap.default_project_directory = self.default_project_directory;
         bootstrap.udp_host_override = self.udp_host_override;
         bootstrap.udp_port = match self.udp_port {
             SavedMoshUdpPortSelection::Automatic => oxideterm_mosh::MoshUdpPortSelection::Automatic,
@@ -224,6 +226,7 @@ pub struct EtConnectionOptions {
     pub tunnels: Vec<oxideterm_et::EtTunnelSpec>,
     pub reverse_tunnels: Vec<oxideterm_et::EtTunnelSpec>,
     pub post_connect_command: Option<String>,
+    pub default_project_directory: Option<String>,
     pub terminal: ConnectionTerminalOptions,
     pub public_mcp_open_token: Option<String>,
     pub runtime_connection_attempt_id: Option<String>,
@@ -267,6 +270,7 @@ impl EtConnectionOptions {
             tunnels: self.tunnels,
             reverse_tunnels: self.reverse_tunnels,
             post_connect_command: self.post_connect_command,
+            default_project_directory: self.default_project_directory,
             terminal: self.terminal,
             saved_profile_id: self.saved_profile_id,
             public_mcp_open_token: self.public_mcp_open_token,
@@ -281,6 +285,7 @@ pub struct VerifiedEtTerminal {
     pub tunnels: Vec<oxideterm_et::EtTunnelSpec>,
     pub reverse_tunnels: Vec<oxideterm_et::EtTunnelSpec>,
     pub post_connect_command: Option<String>,
+    pub default_project_directory: Option<String>,
     pub terminal: ConnectionTerminalOptions,
     pub saved_profile_id: Option<String>,
     pub public_mcp_open_token: Option<String>,

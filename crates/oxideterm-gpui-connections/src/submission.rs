@@ -1620,6 +1620,7 @@ pub fn prepare_mosh_form(
             .as_ref()
             .and(form.mosh_profile_id.clone()),
         server_executable: server_executable.clone(),
+        default_project_directory: form.normalized_project_directory(),
         udp_host_override: (!form.mosh_udp_host.trim().is_empty())
             .then(|| form.mosh_udp_host.trim().to_string()),
         udp_port,
@@ -1738,6 +1739,7 @@ pub fn prepare_mosh_form(
         auth,
         proxy_chain,
         server_executable,
+        default_project_directory: options.default_project_directory,
         udp_host_override: options.udp_host_override,
         udp_port,
         ip_family: options.ip_family,

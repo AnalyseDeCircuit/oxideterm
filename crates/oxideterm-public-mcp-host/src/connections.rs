@@ -365,6 +365,9 @@ fn save_profile(
                         .unwrap_or(DEFAULT_X11_UNTRUSTED_TIMEOUT_SECONDS),
                 },
                 post_connect_command: profile.post_connect_command.clone(),
+                default_project_directory: profile.default_project_directory.clone().or_else(
+                    || existing.and_then(|saved| saved.options.default_project_directory.clone()),
+                ),
                 // ConnectionManage does not authorize writing a host-local command.
                 pre_connect_command: existing
                     .and_then(|connection| connection.options.pre_connect_command.clone()),
@@ -460,6 +463,9 @@ fn save_profile(
                     auth: saved_auth(&profile.auth, existing.map(|profile| &profile.auth))?,
                     proxy_chain,
                     server_executable: profile.server_executable.clone(),
+                    default_project_directory: profile.default_project_directory.clone().or_else(
+                        || existing.and_then(|saved| saved.default_project_directory.clone()),
+                    ),
                     udp_host_override: profile.udp_host_override.clone(),
                     udp_port: match profile.udp_port {
                         PublicMoshUdpPortSelection::Automatic => MoshUdpPortSelection::Automatic,
@@ -546,6 +552,9 @@ fn save_profile(
                     et_port: profile.et_port,
                     et_host_override: profile.et_host_override.clone(),
                     server_executable: profile.server_executable.clone(),
+                    default_project_directory: profile.default_project_directory.clone().or_else(
+                        || existing.and_then(|saved| saved.default_project_directory.clone()),
+                    ),
                     server_fifo: profile.server_fifo.clone(),
                     ip_family: match profile.ip_family {
                         PublicEtIpFamily::Auto => EtIpFamily::Auto,
@@ -1249,6 +1258,7 @@ pub(super) fn ssh_connection_projection(
             "untrusted_timeout_seconds": connection.options.x11_forwarding.untrusted_timeout_seconds,
         },
         "post_connect_command": connection.post_connect_command(),
+        "default_project_directory": connection.default_project_directory(),
         "terminal": terminal_options_projection(&connection.options.terminal),
         "last_used_at": connection.last_used_at.map(|time| time.to_rfc3339()),
     })

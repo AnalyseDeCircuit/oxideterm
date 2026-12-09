@@ -117,6 +117,7 @@ fn connection_sync_record(
             legacy_ssh_compatibility: false,
             ssh_algorithms: oxideterm_connections::SshAlgorithmPreferences::default(),
             post_connect_command: None,
+            default_project_directory: None,
             pre_connect_command: None,
         }),
         options: Some(options),

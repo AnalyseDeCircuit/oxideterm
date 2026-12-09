@@ -522,6 +522,8 @@ struct ConnectionOptionsBeforeSshAlgorithms<'a> {
     x11_forwarding: &'a ConnectionX11ForwardingOptions,
     #[serde(skip_serializing_if = "Option::is_none")]
     post_connect_command: Option<&'a str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_project_directory: Option<&'a str>,
     #[serde(skip_serializing_if = "terminal_options_are_inherited")]
     terminal: &'a ConnectionTerminalOptions,
 }
@@ -542,6 +544,7 @@ impl<'a> From<&'a ConnectionOptions> for ConnectionOptionsBeforeSshAlgorithms<'a
             open_sftp_on_connect: options.open_sftp_on_connect,
             x11_forwarding: &options.x11_forwarding,
             post_connect_command: options.post_connect_command.as_deref(),
+            default_project_directory: options.default_project_directory.as_deref(),
             terminal: &options.terminal,
         }
     }

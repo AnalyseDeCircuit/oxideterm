@@ -137,6 +137,7 @@ pub struct ConnectionDraft {
     pub ssh_channel_strategy: crate::SshChannelStrategy,
     pub x11_forwarding: crate::ConnectionX11ForwardingOptions,
     pub post_connect_command: String,
+    pub default_project_directory: Option<String>,
     pub pre_connect_command: String,
     pub terminal: ConnectionTerminalOptions,
 }
@@ -324,6 +325,9 @@ pub fn save_request_from_draft(
         x11_forwarding: draft.x11_forwarding,
         post_connect_command: (!draft.post_connect_command.trim().is_empty())
             .then(|| draft.post_connect_command.trim().to_string()),
+        default_project_directory: crate::store::normalize_optional_text(
+            draft.default_project_directory,
+        ),
         terminal: draft.terminal,
     })
 }
@@ -781,6 +785,7 @@ mod tests {
             disable_sftp_on_connect: false,
             ssh_channel_strategy: crate::SshChannelStrategy::default(),
             post_connect_command: String::new(),
+            default_project_directory: None,
             pre_connect_command: String::new(),
             terminal: ConnectionTerminalOptions::default(),
         };

@@ -260,6 +260,15 @@ impl ConnectionFormView {
             ))
             .child(self.render_connection_hint(self.i18n.t("et.form.tunnels_hint")))
             .child(self.form_hairline())
+            .child(
+                self.et_field(
+                    "ssh.form.default_project_directory",
+                    self.i18n
+                        .t("ssh.form.default_project_directory_placeholder"),
+                    DefaultProjectDirectory,
+                    cx,
+                ),
+            )
             .child(self.render_connection_pre_connect_command(cx))
             .child(self.et_field(
                 "ssh.form.post_connect_command",

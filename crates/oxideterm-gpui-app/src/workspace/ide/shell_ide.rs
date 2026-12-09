@@ -59,6 +59,7 @@ impl WorkspaceApp {
         else {
             return;
         };
+        let fallback_cwd = self.pane_default_project_directory(pane_id, cx);
         let source_session = pane.read(cx).shared_session();
         let prompt = choice_dialog(
             self.tokens,
@@ -136,7 +137,7 @@ impl WorkspaceApp {
                     channel.retain_terminal(owner);
                     let mut released = channel.release_receiver();
                     let opened = fs
-                        .from_shell_channel(channel, access, Some(progress_tx))
+                        .from_shell_channel(channel, access, fallback_cwd, Some(progress_tx))
                         .await;
                     if opened.is_err() {
                         // A transport error can precede its asynchronous PTY cleanup.

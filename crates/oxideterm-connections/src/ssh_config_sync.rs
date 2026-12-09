@@ -483,6 +483,7 @@ mod tests {
                 open_sftp_on_connect: false,
                 ssh_channel_strategy: crate::SshChannelStrategy::default(),
                 post_connect_command: None,
+                default_project_directory: None,
                 terminal: ConnectionTerminalOptions::default(),
             })
             .unwrap();

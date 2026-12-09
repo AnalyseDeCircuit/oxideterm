@@ -457,7 +457,9 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let remote_path = self.active_ssh_terminal_cwd_path_for_node(&node_id, cx);
+        let remote_path = self
+            .active_ssh_terminal_cwd_path_for_node(&node_id, cx)
+            .or_else(|| self.ssh_node_default_project_directory(&node_id));
         self.open_sftp_with_preference(node_id, remote_path, window, cx);
     }
 

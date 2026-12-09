@@ -536,6 +536,7 @@ fn jump_hop_uses_saved_connection_metadata_without_secrets() {
         legacy_ssh_compatibility: true,
         ssh_algorithms: oxideterm_connections::SshAlgorithmPreferences::default(),
         post_connect_command: None,
+        default_project_directory: None,
         pre_connect_command: None,
     };
     let mut hop = NewConnectionProxyHop::new();

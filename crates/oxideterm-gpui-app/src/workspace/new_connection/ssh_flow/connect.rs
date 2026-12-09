@@ -758,6 +758,7 @@ impl WorkspaceApp {
                     reverse_tunnels: launch.reverse_tunnels,
                     env: Default::default(),
                     post_connect_command: launch.post_connect_command,
+                    default_project_directory: launch.default_project_directory,
                     task_runtime: self.workspace_runtime.read(cx).task_runtime(),
                 };
                 match self.create_et_terminal_tab_for_connection(

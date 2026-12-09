@@ -1815,6 +1815,7 @@ impl WorkspaceApp {
                 origin: TerminalLaunchOrigin::Other,
                 saved_profile_id: None,
                 server_executable: oxideterm_mosh::DEFAULT_MOSH_SERVER_EXECUTABLE.to_string(),
+                default_project_directory: None,
                 udp_host_override: None,
                 udp_port: SavedMoshUdpPortSelection::Automatic,
                 ip_family: SavedMoshIpFamily::Auto,
@@ -1878,6 +1879,7 @@ impl WorkspaceApp {
                 tunnels: Vec::new(),
                 reverse_tunnels: Vec::new(),
                 post_connect_command: None,
+                default_project_directory: None,
                 terminal: ConnectionTerminalOptions::default(),
                 public_mcp_open_token: None,
                 runtime_connection_attempt_id: None,
@@ -2128,6 +2130,7 @@ impl WorkspaceApp {
         }
         .with_terminal_route(connection_id, Some(admission))
         .with_post_connect_command(post_connect_command)
+        .with_default_project_directory(self.ssh_node_default_project_directory(node_id))
         // Both policies keep remounted tabs on the deferred PTY boundary
         // so authentication cannot briefly start at a fallback size.
         .with_deferred_pty(true)

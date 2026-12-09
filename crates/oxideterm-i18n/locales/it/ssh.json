@@ -171,6 +171,8 @@
       "gssapi_server_identity_hint": "Lascia vuoto per usare host/<host SSH>. Specifica l’identità completa con un alias o bilanciatore.",
       "gssapi_delegate_credentials": "Delega le credenziali Kerberos a questo server",
       "gssapi_delegation_warning": "Delega solo a server attendibili. L’host remoto può usare le credenziali delegate per accedere ad altri servizi Kerberos.",
+      "default_project_directory": "Directory di progetto predefinita",
+      "default_project_directory_placeholder": "/srv/app",
       "post_connect_command": "Esegui dopo la connessione",
       "post_connect_command_hint": "Facoltativo. Viene eseguito una volta dopo l’apertura della shell interattiva.",
       "pre_connect_command": "Esegui prima della connessione (solo su questo dispositivo)",

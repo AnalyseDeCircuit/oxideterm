@@ -3409,6 +3409,7 @@ impl ConnectionFormView {
         udp_host: &str,
         udp_port: &str,
         locale: &str,
+        default_project_directory: &str,
         layout: composer::StudioLayoutMetrics,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -3544,6 +3545,17 @@ impl ConnectionFormView {
             .child(self.form_hairline())
             .child(self.render_bootstrap_kerberos(cx))
             .child(self.form_hairline())
+            .child(
+                self.render_connection_field(
+                    self.i18n.t("ssh.form.default_project_directory"),
+                    default_project_directory,
+                    self.i18n
+                        .t("ssh.form.default_project_directory_placeholder"),
+                    NewConnectionField::DefaultProjectDirectory,
+                    false,
+                    cx,
+                ),
+            )
             .child(self.render_connection_pre_connect_command(cx))
             .into_any_element()
     }

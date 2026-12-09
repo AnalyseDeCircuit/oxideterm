@@ -33,6 +33,7 @@ struct ConnectionFormModalSnapshot {
     empty_password: bool,
     group: String,
     notes: String,
+    default_project_directory: String,
     post_connect_command: String,
     pre_connect_command: String,
     proxy_command_enabled: bool,
@@ -106,6 +107,7 @@ impl ConnectionFormModalSnapshot {
                 || !form.et_disconnect_timeout_secs.is_empty()
                 || !form.et_tunnels.is_empty()
                 || !form.et_reverse_tunnels.is_empty()
+                || !form.default_project_directory.trim().is_empty()
                 || !form.pre_connect_command.is_empty()
                 || !form.post_connect_command.is_empty()
                 || !form.identity_agent.is_empty()
@@ -127,6 +129,7 @@ impl ConnectionFormModalSnapshot {
             empty_password: form.empty_password,
             group: form.group.clone(),
             notes: form.notes.clone(),
+            default_project_directory: form.default_project_directory.clone(),
             post_connect_command: form.post_connect_command.clone(),
             pre_connect_command: form.pre_connect_command.clone(),
             proxy_command_enabled: form.proxy_command_enabled,
@@ -174,6 +177,7 @@ impl ConnectionFormModalSnapshot {
             .filter(|customized| *customized)
             .count(),
             terminal_customized: form.terminal != Default::default()
+                || !form.default_project_directory.trim().is_empty()
                 || !form.pre_connect_command.trim().is_empty()
                 || !form.post_connect_command.trim().is_empty(),
             #[cfg(target_family = "wasm")]
@@ -1733,6 +1737,7 @@ impl ConnectionFormView {
                                         !form.mosh_udp_host.trim().is_empty()
                                         || !form.mosh_udp_port.trim().is_empty()
                                         || !form.mosh_locale.trim().is_empty()
+                                        || !form.default_project_directory.trim().is_empty()
                                         || !form.pre_connect_command.trim().is_empty()
                                         || form.mosh_server_executable.trim() != "mosh-server"
                                         || form.gssapi_enabled
@@ -1873,6 +1878,16 @@ impl ConnectionFormView {
                                                             .flex_col()
                                                             .gap(px(12.0))
                                                             .child(self.render_connection_field(
+                                                                self.i18n.t("ssh.form.default_project_directory"),
+                                                                &form.default_project_directory,
+                                                                self.i18n.t(
+                                                                    "ssh.form.default_project_directory_placeholder",
+                                                                ),
+                                                                NewConnectionField::DefaultProjectDirectory,
+                                                                false,
+                                                                cx,
+                                                            ))
+                                                            .child(self.render_connection_field(
                                                                 self.i18n.t("ssh.form.pre_connect_command"),
                                                                 &form.pre_connect_command,
                                                                 self.i18n.t(
@@ -1938,6 +1953,7 @@ impl ConnectionFormView {
                                                 &form.mosh_udp_host,
                                                 &form.mosh_udp_port,
                                                 &form.mosh_locale,
+                                                &form.default_project_directory,
                                                 studio_layout,
                                                 cx,
                                             ))

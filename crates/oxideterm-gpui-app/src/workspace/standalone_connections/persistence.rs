@@ -211,6 +211,7 @@ impl LaunchSnapshot {
                 profile.id = record.id.clone();
                 profile.proxy_chain = proxy_chain_metadata(config);
                 profile.server_executable = options.server_executable.clone();
+                profile.default_project_directory = options.default_project_directory.clone();
                 profile.udp_host_override = options.udp_host_override.clone();
                 profile.udp_port = options.udp_port;
                 profile.ip_family = options.ip_family;
@@ -235,6 +236,7 @@ impl LaunchSnapshot {
                 profile.et_port = options.et_port;
                 profile.et_host_override = options.et_host_override.clone();
                 profile.server_executable = options.server_executable.clone();
+                profile.default_project_directory = options.default_project_directory.clone();
                 profile.server_fifo = options.server_fifo.clone();
                 profile.ip_family = options.ip_family;
                 profile.disconnect_timeout_secs = options.disconnect_timeout_secs;

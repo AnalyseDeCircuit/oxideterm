@@ -170,6 +170,10 @@ pub fn form_from_saved_connection(
     form.icon = conn.icon.clone().unwrap_or_default();
     form.tags = conn.tags.clone();
     form.post_connect_command = conn.post_connect_command().unwrap_or_default().to_string();
+    form.default_project_directory = conn
+        .default_project_directory()
+        .unwrap_or_default()
+        .to_string();
     form.pre_connect_command = conn.options.pre_connect_command.clone().unwrap_or_default();
     form.proxy_command_enabled = conn.proxy_command.is_some();
     form.proxy_command_keychain_id = conn
@@ -628,6 +632,7 @@ fn connection_draft_from_form_with_proxy_hop_prefix(
         ssh_channel_strategy: form.ssh_channel_strategy,
         x11_forwarding: form.x11_forwarding,
         post_connect_command: form.post_connect_command.clone(),
+        default_project_directory: form.normalized_project_directory(),
         pre_connect_command: form.pre_connect_command.clone(),
         terminal: form.terminal.clone(),
     }

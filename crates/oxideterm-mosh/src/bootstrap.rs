@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
+use oxideterm_environment::{current_directory_cd_command, shell_quote};
 use oxideterm_ssh::{
     ConnectionConsumer, ManagedKeyResolver, SshConfig, SshConnectionRegistry, SshPromptHandler,
     SshSecretCommandOutput, SshTransportClient, SshTransportError,
@@ -92,6 +93,7 @@ pub struct MoshBootstrapConfig {
     pub session_id: String,
     pub ssh: SshConfig,
     pub server_executable: String,
+    pub default_project_directory: Option<String>,
     pub udp_host_override: Option<String>,
     pub udp_port: MoshUdpPortSelection,
     pub ip_family: MoshIpFamily,
@@ -109,6 +111,7 @@ impl MoshBootstrapConfig {
             session_id: session_id.into(),
             ssh,
             server_executable: DEFAULT_MOSH_SERVER_EXECUTABLE.to_string(),
+            default_project_directory: None,
             udp_host_override: None,
             udp_port: MoshUdpPortSelection::Automatic,
             ip_family: MoshIpFamily::Auto,
@@ -172,6 +175,8 @@ pub enum MoshBootstrapError {
     EmptySessionId,
     #[error("Mosh server executable is empty")]
     EmptyServerExecutable,
+    #[error("Mosh project directory contains a control character")]
+    InvalidProjectDirectory,
     #[error("Mosh color count must be greater than zero")]
     InvalidColorCount,
     #[error("Mosh bootstrap terminal size must be greater than zero")]
@@ -197,7 +202,6 @@ pub async fn bootstrap_mosh(
     config: MoshBootstrapConfig,
     context: MoshBootstrapContext,
 ) -> Result<MoshBootstrapResult, MoshBootstrapError> {
-    validate_config(&config)?;
     let command = build_server_command(&config)?;
     tracing::info!(
         session_id = %config.session_id,
@@ -278,6 +282,13 @@ fn validate_config(config: &MoshBootstrapConfig) -> Result<(), MoshBootstrapErro
     if config.server_executable.trim().is_empty() {
         return Err(MoshBootstrapError::EmptyServerExecutable);
     }
+    if config
+        .default_project_directory
+        .as_deref()
+        .is_some_and(|dir| dir.chars().any(char::is_control))
+    {
+        return Err(MoshBootstrapError::InvalidProjectDirectory);
+    }
     if config.color_count == 0 {
         return Err(MoshBootstrapError::InvalidColorCount);
     }
@@ -303,6 +314,7 @@ fn valid_locale_name(name: &str) -> bool {
 }
 
 fn build_server_command(config: &MoshBootstrapConfig) -> Result<String, MoshBootstrapError> {
+    validate_config(config)?;
     let mut arguments = vec![
         config.server_executable.clone(),
         "new".to_string(),
@@ -318,15 +330,19 @@ fn build_server_command(config: &MoshBootstrapConfig) -> Result<String, MoshBoot
         arguments.push("-l".to_string());
         arguments.push(format!("{name}={value}"));
     }
-    Ok(arguments
+    let command = arguments
         .iter()
         .map(|argument| shell_quote(argument))
         .collect::<Vec<_>>()
-        .join(" "))
-}
-
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+        .join(" ");
+    match config
+        .default_project_directory
+        .as_deref()
+        .and_then(current_directory_cd_command)
+    {
+        Some(cd) => Ok(format!("{cd} 2>/dev/null || true; {command}")),
+        None => Ok(command),
+    }
 }
 
 fn parse_server_output(
@@ -431,11 +447,19 @@ mod tests {
             end: 60_010,
         };
         config.locale_assignments = vec![("LANG".to_string(), "en_US.UTF-8'x".to_string())];
+        config.default_project_directory = Some("~/team's project".into());
 
         assert_eq!(
             build_server_command(&config).expect("command must build"),
-            "'/opt/Mosh Server/bin/mosh-server' 'new' '-c' '256' '-s' '-p' '60000:60010' '-l' 'LANG=en_US.UTF-8'\\''x'"
+            "cd \"$HOME\"/'team'\\''s project' 2>/dev/null || true; '/opt/Mosh Server/bin/mosh-server' 'new' '-c' '256' '-s' '-p' '60000:60010' '-l' 'LANG=en_US.UTF-8'\\''x'"
         );
+        for invalid in ["a\0b", "a\rb", "a\nb"] {
+            config.default_project_directory = Some(invalid.into());
+            assert!(matches!(
+                build_server_command(&config),
+                Err(MoshBootstrapError::InvalidProjectDirectory)
+            ));
+        }
     }
 
     #[test]

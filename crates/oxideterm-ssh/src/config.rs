@@ -174,6 +174,8 @@ pub struct SshConfig {
     pub x11_forwarding: Option<X11ForwardPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_connect_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_directory: Option<String>,
     /// Local command that must succeed before this attempt opens a transport.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_connect_command: Option<String>,
@@ -226,6 +228,10 @@ impl fmt::Debug for SshConfig {
                 .count(),
             )
             .field("x11_forwarding", &self.x11_forwarding)
+            .field(
+                "default_project_directory_configured",
+                &self.default_project_directory.is_some(),
+            )
             .field(
                 "post_connect_command_configured",
                 &self.post_connect_command.is_some(),
@@ -714,6 +720,7 @@ impl Default for SshConfig {
             ssh_algorithms: SshAlgorithmPreferences::default(),
             x11_forwarding: None,
             post_connect_command: None,
+            default_project_directory: None,
             pre_connect_command: None,
             pre_connect_completed: false,
         }

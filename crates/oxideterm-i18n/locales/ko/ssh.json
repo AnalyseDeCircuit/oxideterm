@@ -171,6 +171,8 @@
       "gssapi_server_identity_hint": "비워 두면 host/<SSH 호스트>를 사용합니다. 별칭이나 로드 밸런서를 통할 때 전체 ID를 지정하세요.",
       "gssapi_delegate_credentials": "이 서버에 Kerberos 자격 증명 위임",
       "gssapi_delegation_warning": "신뢰할 수 있는 서버에만 위임하세요. 원격 호스트가 위임된 자격 증명으로 다른 Kerberos 서비스에 접근할 수 있습니다.",
+      "default_project_directory": "기본 프로젝트 디렉터리",
+      "default_project_directory_placeholder": "/srv/app",
       "post_connect_command": "연결 후 실행",
       "post_connect_command_hint": "선택 사항입니다. 대화형 셸이 열린 뒤 한 번 실행됩니다.",
       "pre_connect_command": "연결 전 실행 (이 기기에서만)",

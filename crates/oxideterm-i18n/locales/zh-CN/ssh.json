@@ -116,6 +116,8 @@
       "legacy_ssh_compatibility_hint": "默认关闭。仅为此连接启用较旧算法，例如 SHA-1 DH、CBC 加密和 SHA-1 MAC。",
       "save_connection": "保存连接以便将来使用",
       "save_connection_hint": "首次使用默认关闭，之后将记住您的选择。",
+      "default_project_directory": "默认项目目录",
+      "default_project_directory_placeholder": "/srv/app",
       "post_connect_command": "连接后执行",
       "post_connect_command_placeholder": "cd /srv/app",
       "post_connect_command_hint": "可选。交互式 Shell 打开后自动执行一次。",

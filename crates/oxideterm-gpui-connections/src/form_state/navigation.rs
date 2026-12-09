@@ -233,6 +233,19 @@ pub fn next_connection_field(
     if gssapi_enabled {
         fields.insert(6, NewConnectionField::GssapiServerIdentity);
     }
+    if matches!(
+        transport,
+        NewConnectionTransport::Ssh | NewConnectionTransport::Mosh
+    ) {
+        if let Some(index) = fields
+            .iter()
+            .position(|field| *field == NewConnectionField::PreConnectCommand)
+        {
+            fields.insert(index, NewConnectionField::DefaultProjectDirectory);
+        } else {
+            fields.push(NewConnectionField::DefaultProjectDirectory);
+        }
+    }
     if transport == NewConnectionTransport::Mosh {
         fields.retain(|field| {
             !matches!(
@@ -381,6 +394,7 @@ pub(crate) fn next_et_connection_field(
                 EtDisconnectTimeout,
                 EtTunnels,
                 EtReverseTunnels,
+                DefaultProjectDirectory,
                 PreConnectCommand,
                 PostConnectCommand,
             ];

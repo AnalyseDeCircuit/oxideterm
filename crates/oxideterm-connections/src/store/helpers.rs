@@ -122,7 +122,7 @@ fn non_empty<'a>(value: &'a str, label: &str) -> Result<&'a str> {
     Ok(value)
 }
 
-fn normalize_optional_text(value: Option<String>) -> Option<String> {
+pub(crate) fn normalize_optional_text(value: Option<String>) -> Option<String> {
     value.and_then(|value| {
         let value = value.trim().to_string();
         (!value.is_empty()).then_some(value)

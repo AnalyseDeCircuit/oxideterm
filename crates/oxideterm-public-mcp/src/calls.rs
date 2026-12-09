@@ -267,6 +267,8 @@ pub struct PublicSshProfile {
     pub x11_forwarding: PublicX11ForwardingOptions,
     #[serde(default)]
     pub post_connect_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_directory: Option<String>,
     #[serde(default)]
     pub terminal: PublicTerminalOptions,
 }
@@ -390,6 +392,8 @@ pub struct PublicMoshProfile {
     pub proxy_chain: Vec<PublicProxyHopProfile>,
     #[serde(default = "default_mosh_server")]
     pub server_executable: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_directory: Option<String>,
     #[serde(default)]
     pub udp_host_override: Option<String>,
     #[serde(default)]
@@ -483,6 +487,8 @@ pub struct PublicEtProfile {
     pub et_host_override: Option<String>,
     #[serde(default = "default_et_server")]
     pub server_executable: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_directory: Option<String>,
     #[serde(default)]
     pub server_fifo: Option<String>,
     #[serde(default)]

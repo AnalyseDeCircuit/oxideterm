@@ -26,6 +26,7 @@ pub struct SshSessionConfig {
     runtime: Option<Arc<tokio::runtime::Runtime>>,
     defer_pty_until_resize: bool,
     post_connect_command: Option<String>,
+    default_project_directory: Option<String>,
 }
 
 const POST_CONNECT_COMMAND_MAX_BYTES: usize = 8192;
@@ -84,6 +85,7 @@ impl SshSessionConfig {
             runtime: None,
             defer_pty_until_resize: false,
             post_connect_command: None,
+            default_project_directory: None,
         }
     }
 
@@ -114,6 +116,7 @@ impl SshSessionConfig {
             runtime: None,
             defer_pty_until_resize: false,
             post_connect_command: None,
+            default_project_directory: None,
         }
     }
 
@@ -197,6 +200,11 @@ impl SshSessionConfig {
         self
     }
 
+    pub fn with_default_project_directory(mut self, directory: Option<String>) -> Self {
+        self.default_project_directory = directory;
+        self
+    }
+
     pub fn defer_pty_until_resize(&self) -> bool {
         self.defer_pty_until_resize
     }
@@ -210,13 +218,17 @@ impl SshSessionConfig {
     }
 
     pub fn post_connect_input(&self) -> Result<Option<Vec<u8>>, String> {
-        normalize_post_connect_command(self.post_connect_command.as_deref())
+        terminal_startup_input(
+            self.default_project_directory.as_deref(),
+            self.post_connect_command.as_deref(),
+        )
     }
 }
 
 impl From<oxideterm_ssh::SshConfig> for SshSessionConfig {
     fn from(mut config: oxideterm_ssh::SshConfig) -> Self {
         let post_connect_command = config.post_connect_command.take();
+        let default_project_directory = config.default_project_directory.take();
         Self {
             host: config.host.clone(),
             port: config.port,
@@ -232,20 +244,31 @@ impl From<oxideterm_ssh::SshConfig> for SshSessionConfig {
             runtime: None,
             defer_pty_until_resize: false,
             post_connect_command,
+            default_project_directory,
         }
     }
 }
 
-fn normalize_post_connect_command(command: Option<&str>) -> Result<Option<Vec<u8>>, String> {
-    let Some(command) = command.map(str::trim).filter(|value| !value.is_empty()) else {
+fn terminal_startup_input(
+    directory: Option<&str>,
+    command: Option<&str>,
+) -> Result<Option<Vec<u8>>, String> {
+    let cd = directory.and_then(oxideterm_environment::current_directory_cd_command);
+    let command = command.unwrap_or_default().trim();
+    if cd.is_none() && command.is_empty() {
         return Ok(None);
-    };
+    }
 
-    // Each logical line is sent as an Enter key to the remote PTY.
+    // Enter the directory in the login shell, before a command can attach to an existing tmux session.
+    let prefix = cd
+        .as_deref()
+        .into_iter()
+        .flat_map(|cd| cd.bytes().chain(std::iter::once(b'\r')));
+    let capacity = cd.as_ref().map_or(0, |cd| cd.len() + 1) + command.len();
     let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(
-        command.len().min(POST_CONNECT_COMMAND_MAX_BYTES) + 1,
+        capacity.min(POST_CONNECT_COMMAND_MAX_BYTES) + 1,
     ));
-    let mut input = command.bytes().peekable();
+    let mut input = prefix.chain(command.bytes()).peekable();
     while let Some(byte) = input.next() {
         if byte == b'\r' {
             input.next_if_eq(&b'\n');
@@ -269,7 +292,7 @@ fn normalize_post_connect_command(command: Option<&str>) -> Result<Option<Vec<u8
 
 #[cfg(test)]
 mod ssh_config_tests {
-    use super::{SshSessionConfig, normalize_post_connect_command};
+    use super::{SshSessionConfig, terminal_startup_input};
     use oxideterm_ssh::{SshConfig, X11ForwardPolicy};
 
     #[test]
@@ -280,7 +303,33 @@ mod ssh_config_tests {
             (Some("   "), None),
             (None, None),
         ] {
-            assert_eq!(normalize_post_connect_command(input).unwrap(), expected);
+            assert_eq!(terminal_startup_input(None, input).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn project_directory_precedes_tmux_attach_and_rejects_control_characters() {
+        let command = Some("tmux attach -t dev");
+        for (directory, command, expected) in [
+            (
+                "/srv/work tree",
+                command,
+                &b"cd '/srv/work tree'\rtmux attach -t dev\r"[..],
+            ),
+            ("~", None, b"cd ~\r"),
+            ("/srv/dir\nwhoami", command, b"tmux attach -t dev\r"),
+            ("/srv/dir\r", command, b"tmux attach -t dev\r"),
+            ("/srv/dir\0", command, b"tmux attach -t dev\r"),
+        ] {
+            let session = SshSessionConfig::from(SshConfig {
+                default_project_directory: Some(directory.into()),
+                post_connect_command: command.map(str::to_owned),
+                ..SshConfig::default()
+            });
+            assert_eq!(
+                session.post_connect_input().unwrap().as_deref(),
+                Some(expected)
+            );
         }
     }
 

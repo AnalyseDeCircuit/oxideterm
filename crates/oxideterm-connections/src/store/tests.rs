@@ -100,6 +100,7 @@ mod tests {
                 terminal: Default::default(),
                 pre_connect_command: None,
                 post_connect_command: Some("cd /srv".into()),
+                default_project_directory: Some("  /srv/project  ".into()),
             })
             .unwrap();
         assert!(store.mark_et_profile_used("shell-et").unwrap());
@@ -118,12 +119,24 @@ mod tests {
         assert_eq!(profile.group.as_deref(), Some("Servers"));
         assert_eq!(profile.post_connect_command.as_deref(), Some("cd /srv"));
         assert_eq!(
+            profile.default_project_directory.as_deref(),
+            Some("/srv/project")
+        );
+        assert_eq!(
             profile.reverse_tunnels[0].destination,
             SavedEtTunnelEndpoint::Unix {
                 path: "/tmp/service.sock".into(),
             }
         );
         assert!(profile.last_used_at.is_some());
+
+        let mut update = reloaded.export_et_profiles_snapshot().unwrap();
+        update.records[0].default_project_directory = None;
+        reloaded.apply_et_profiles_snapshot(update).unwrap();
+        let updated = reloaded.get_et_profile("shell-et").unwrap();
+        assert_eq!(updated.default_project_directory, None);
+        assert_eq!(updated.post_connect_command.as_deref(), Some("cd /srv"));
+
         assert!(reloaded.delete_et_profile("shell-et").unwrap());
         let snapshot = reloaded.export_et_profiles_snapshot().unwrap();
         assert_eq!(snapshot.tombstones[0].id, "shell-et");
@@ -168,6 +181,7 @@ mod tests {
             open_sftp_on_connect: false,
             ssh_channel_strategy: SshChannelStrategy::default(),
             post_connect_command: None,
+            default_project_directory: None,
             terminal: ConnectionTerminalOptions::default(),
         }
     }
@@ -460,6 +474,7 @@ mod tests {
     fn mosh_request(id: &str, auth: SavedAuth) -> SaveMoshProfileRequest {
         SaveMoshProfileRequest {
             pre_connect_command: None,
+            default_project_directory: None,
             id: Some(id.to_string()),
             name: "Mobile shell".to_string(),
             group: None,
@@ -3817,6 +3832,7 @@ mod tests {
             disable_sftp_on_connect: true,
             ssh_channel_strategy: SshChannelStrategy::DedicatedPerConsumer,
             post_connect_command: Some("uname -a".to_string()),
+            default_project_directory: Some("/srv/application".into()),
             pre_connect_command: None,
             terminal: ConnectionTerminalOptions::default(),
         };
@@ -3863,6 +3879,10 @@ mod tests {
         assert_eq!(
             imported.options.post_connect_command.as_deref(),
             Some("uname -a")
+        );
+        assert_eq!(
+            imported.default_project_directory(),
+            Some("/srv/application")
         );
         let SavedUpstreamProxyPolicy::Custom { proxy } = &imported.upstream_proxy else {
             panic!("custom upstream proxy should survive sync");

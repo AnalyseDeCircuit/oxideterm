@@ -423,6 +423,8 @@ impl ConnectionStore {
             // readable for old native plaintext stores but is no longer emitted.
             options.post_connect_command = post_connect_command;
             options.pre_connect_command = normalize_optional_text(request.pre_connect_command);
+            options.default_project_directory =
+                normalize_optional_text(request.default_project_directory);
             let connection = SavedConnection {
                 id: id.clone(),
                 version: existing
@@ -2188,6 +2190,8 @@ impl ConnectionStore {
             profile.legacy_ssh_compatibility = request.legacy_ssh_compatibility;
             profile.terminal = request.terminal;
             profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
+            profile.default_project_directory =
+                normalize_optional_text(request.default_project_directory);
             profile.updated_at = now;
             profile.validate()?;
 
@@ -2510,6 +2514,8 @@ impl ConnectionStore {
             profile.terminal = request.terminal;
             profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
             profile.post_connect_command = normalize_optional_text(request.post_connect_command);
+            profile.default_project_directory =
+                normalize_optional_text(request.default_project_directory);
             profile.updated_at = now;
             profile.validate()?;
             let prior_auth = existing

@@ -578,6 +578,7 @@ mod tests {
             legacy_ssh_compatibility: false,
             ssh_algorithms: oxideterm_connections::SshAlgorithmPreferences::default(),
             post_connect_command: Some("export TOKEN=private".to_string()),
+            default_project_directory: None,
             pre_connect_command: Some("export TOKEN=private".to_string()),
         };
 

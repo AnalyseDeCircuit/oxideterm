@@ -1146,6 +1146,8 @@ fn encrypted_connection_to_saved(
     let credential_connection_id = id.clone();
     let forward_records = import_forwards(&id, conn.forwards);
     let mut options = conn.options;
+    options.default_project_directory =
+        crate::store::normalize_optional_text(options.default_project_directory);
     // Imported files cannot opt in to local command execution.
     options.pre_connect_command = None;
     options.jump_host = None;
@@ -1876,6 +1878,9 @@ fn merge_options(
     existing.post_connect_command = imported
         .post_connect_command
         .or(existing.post_connect_command);
+    existing.default_project_directory = imported
+        .default_project_directory
+        .or(existing.default_project_directory);
     if !imported.terminal.inherits_application_defaults() {
         // Explicit imported host overrides replace the destination defaults as one unit.
         existing.terminal = imported.terminal;

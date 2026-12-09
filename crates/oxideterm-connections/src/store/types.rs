@@ -449,6 +449,8 @@ pub struct ConnectionOptions {
     pub x11_forwarding: ConnectionX11ForwardingOptions,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_connect_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_directory: Option<String>,
     /// Local command that must succeed before this profile opens a transport.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_connect_command: Option<String>,
@@ -999,6 +1001,10 @@ impl SavedConnection {
             .as_deref()
             .or(self.options.post_connect_command.as_deref())
     }
+
+    pub fn default_project_directory(&self) -> Option<&str> {
+        self.options.default_project_directory.as_deref()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1049,6 +1055,8 @@ pub struct ConnectionInfo {
     pub ssh_algorithms: SshAlgorithmPreferences,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_connect_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_directory: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_connect_command: Option<String>,
 }
@@ -1176,6 +1184,7 @@ impl From<&SavedConnection> for ConnectionInfo {
             legacy_ssh_compatibility: conn.options.legacy_ssh_compatibility,
             ssh_algorithms: conn.options.ssh_algorithms.clone(),
             post_connect_command: conn.post_connect_command().map(ToOwned::to_owned),
+            default_project_directory: conn.default_project_directory().map(ToOwned::to_owned),
             pre_connect_command: conn.options.pre_connect_command.clone(),
         }
     }
@@ -1712,6 +1721,8 @@ pub struct MoshProfile {
     /// Local command that must succeed before the SSH bootstrap starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_connect_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_directory: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1747,6 +1758,7 @@ pub struct SaveMoshProfileRequest {
     pub ssh_algorithms: SshAlgorithmPreferences,
     pub terminal: ConnectionTerminalOptions,
     pub pre_connect_command: Option<String>,
+    pub default_project_directory: Option<String>,
 }
 
 /// Carries a newly saved Mosh auth secret directly into one bootstrap attempt.
@@ -1863,6 +1875,8 @@ pub struct SavedEtProfile {
     pub pre_connect_command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_connect_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_directory: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1902,6 +1916,7 @@ pub struct SaveEtProfileRequest {
     pub terminal: ConnectionTerminalOptions,
     pub pre_connect_command: Option<String>,
     pub post_connect_command: Option<String>,
+    pub default_project_directory: Option<String>,
 }
 
 /// Carries ET authentication secrets directly into one bootstrap attempt.
@@ -2484,6 +2499,7 @@ impl MoshProfile {
             ssh_algorithms: SshAlgorithmPreferences::default(),
             terminal: ConnectionTerminalOptions::default(),
             pre_connect_command: None,
+            default_project_directory: None,
             created_at: now,
             updated_at: now,
             last_used_at: None,
@@ -2602,6 +2618,7 @@ impl SavedEtProfile {
             terminal: ConnectionTerminalOptions::default(),
             pre_connect_command: None,
             post_connect_command: None,
+            default_project_directory: None,
             created_at: now,
             updated_at: now,
             last_used_at: None,
@@ -2882,6 +2899,7 @@ pub struct SaveConnectionRequest<Sftp = bool> {
     pub ssh_channel_strategy: SshChannelStrategy,
     pub x11_forwarding: ConnectionX11ForwardingOptions,
     pub post_connect_command: Option<String>,
+    pub default_project_directory: Option<String>,
     pub pre_connect_command: Option<String>,
     pub terminal: ConnectionTerminalOptions,
 }

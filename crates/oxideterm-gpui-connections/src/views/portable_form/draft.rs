@@ -14,6 +14,7 @@ pub struct PortableConnectionDraft {
     pub icon_background_color: String,
     pub terminal: ConnectionTerminalOptions,
     pub pre_connect_command: String,
+    pub default_project_directory: Option<String>,
     pub profile_id: Option<String>,
     pub protocol: PortableProtocolDraft,
 }
@@ -664,8 +665,14 @@ impl PortableConnectionDraft {
         };
         Ok(Self {
             profile_id,
-            protocol,
             pre_connect_command: f.pre_connect_command.clone(),
+            default_project_directory: match &protocol {
+                PortableProtocolDraft::Ssh(..)
+                | PortableProtocolDraft::Et { .. }
+                | PortableProtocolDraft::Mosh { .. } => f.normalized_project_directory(),
+                _ => None,
+            },
+            protocol,
             terminal: f.terminal.clone(),
             name: name.clone(),
             group: f.group.clone(),

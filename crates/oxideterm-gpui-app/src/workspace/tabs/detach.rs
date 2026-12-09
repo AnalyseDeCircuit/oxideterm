@@ -2494,6 +2494,7 @@ mod tests {
                         ssh_channel_strategy: Default::default(),
                         x11_forwarding: Default::default(),
                         post_connect_command: None,
+                        default_project_directory: None,
                         pre_connect_command: None,
                         terminal: Default::default(),
                     })

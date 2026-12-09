@@ -1375,6 +1375,22 @@ impl WorkspaceApp {
         resolve_ssh_node_post_connect_command(saved_connection, &self.node_router, node_id)
     }
 
+    pub(in crate::workspace) fn ssh_node_default_project_directory(
+        &self,
+        node_id: &NodeId,
+    ) -> Option<String> {
+        if let Some(id) = self.ssh_nodes.get(node_id)?.saved_connection_id.as_deref() {
+            return self
+                .connection_store
+                .get(id)?
+                .default_project_directory()
+                .map(str::to_owned);
+        }
+        self.node_router
+            .node_runtime_snapshot(node_id)
+            .and_then(|mut snapshot| snapshot.config.default_project_directory.take())
+    }
+
     /// Ctrl-clicking "New Terminal" forces the same SFTP-alongside-terminal
     /// behavior as opening a connection with the per-connection option.
     pub(in crate::workspace) fn queue_ssh_terminal_tab_for_sidebar_node_with_sftp(
