@@ -35,7 +35,7 @@ pub fn ai_chat_prompt_key_action(
     None
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AiSidebarInput {
     Composer,
     Rename,
@@ -43,10 +43,12 @@ pub enum AiSidebarInput {
     ModelSearch,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AiSidebarKey {
     Pass,
     Handled,
     ClearComposition,
+    CompletedAutocomplete,
     BackspaceComposition(AiSidebarInput),
     LiteralSpace(AiSidebarInput),
     Newline,
@@ -196,7 +198,7 @@ impl AiWorkspaceEntity {
                     .min(autocomplete.len() - 1);
                 self.apply_chat_autocomplete(&autocomplete[index]);
                 cx.notify();
-                return ClearComposition;
+                return CompletedAutocomplete;
             }
             Some(AiChatPromptKeyAction::Submit) => return Submit,
             Some(AiChatPromptKeyAction::Newline) => return Newline,
@@ -287,4 +289,80 @@ fn key_backspace(
 
 fn ai_text_input_space_inserts_literal(platform: bool, control: bool, alt: bool) -> bool {
     !platform && !control && !alt
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::AppContext as _;
+    use oxideterm_ai::AiAutocompleteKind;
+
+    #[gpui::test]
+    fn accepting_autocomplete_signals_caret_advancement_separately_from_escape(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let runtime = std::sync::Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("test runtime"),
+        );
+        let entity = cx
+            .new(|cx| AiWorkspaceEntity::new(runtime, oxideterm_ai::AiProviderKeyStore::new(), cx));
+        let candidates = [
+            AiAutocompleteCandidate {
+                kind: AiAutocompleteKind::Participant,
+                name: "terminal".into(),
+                description: String::new(),
+                description_is_i18n_key: false,
+                accepts_value: false,
+            },
+            AiAutocompleteCandidate {
+                kind: AiAutocompleteKind::Slash,
+                name: "explain".into(),
+                description: String::new(),
+                description_is_i18n_key: false,
+                accepts_value: false,
+            },
+            AiAutocompleteCandidate {
+                kind: AiAutocompleteKind::Reference,
+                name: "selection".into(),
+                description: String::new(),
+                description_is_i18n_key: false,
+                accepts_value: false,
+            },
+        ];
+
+        for (prefix, candidate, expected) in [
+            ("@", &candidates[0], "@terminal "),
+            ("/", &candidates[1], "/explain "),
+            ("#", &candidates[2], "#selection "),
+        ] {
+            let effect = entity.update(cx, |ai, cx| {
+                ai.focus_chat_input();
+                ai.set_chat_draft(prefix.into());
+                ai.handle_sidebar_key(
+                    &Keystroke::parse("enter").unwrap(),
+                    true,
+                    false,
+                    std::slice::from_ref(candidate),
+                    cx,
+                )
+            });
+            assert_eq!(effect, AiSidebarKey::CompletedAutocomplete);
+            entity.read_with(cx, |ai, _| assert_eq!(ai.chat_ui().draft, expected));
+        }
+
+        let escape_effect = entity.update(cx, |ai, cx| {
+            ai.set_chat_draft("@".into());
+            ai.handle_sidebar_key(
+                &Keystroke::parse("escape").unwrap(),
+                false,
+                false,
+                &candidates[..1],
+                cx,
+            )
+        });
+        assert_eq!(escape_effect, AiSidebarKey::ClearComposition);
+        entity.read_with(cx, |ai, _| assert_eq!(ai.chat_ui().draft, "@"));
+    }
 }

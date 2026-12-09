@@ -81,6 +81,21 @@ impl WorkspaceApp {
             })
     }
 
+    pub(in crate::workspace) fn finish_ai_chat_autocomplete(&mut self, cx: &mut Context<Self>) {
+        self.ime_marked_text = None;
+        let caret = self
+            .ai
+            .state
+            .read(cx)
+            .chat_ui()
+            .draft
+            .encode_utf16()
+            .count();
+        self.set_ime_selection_from_anchor(WorkspaceImeTarget::AiChatInput, caret, caret);
+        self.show_active_input_caret(cx);
+        self.notify_ime_target(WorkspaceImeTarget::AiChatInput, cx);
+    }
+
     pub(in crate::workspace) fn apply_ai_chat_autocomplete_candidate(
         &mut self,
         candidate: &AiAutocompleteCandidate,
@@ -90,7 +105,7 @@ impl WorkspaceApp {
             ai.apply_chat_autocomplete(candidate);
             cx.notify();
         });
-        self.ime_marked_text = None;
+        self.finish_ai_chat_autocomplete(cx);
     }
 }
 
