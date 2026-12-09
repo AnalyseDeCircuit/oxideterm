@@ -8,6 +8,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sftp_on_connect_policy_preserves_legacy_json_and_resolves_global_default() {
+        use ConnectionSftpOnConnectPolicy::{Disabled, Enabled, Inherit};
+
+        for (json, policy, expected) in [
+            (r#"{}"#, Inherit, [false, true]),
+            (r#"{"open_sftp_on_connect":false}"#, Inherit, [false, true]),
+            (r#"{"open_sftp_on_connect":true}"#, Enabled, [true, true]),
+            (
+                r#"{"disable_sftp_on_connect":true}"#,
+                Disabled,
+                [false, false],
+            ),
+            (
+                r#"{"open_sftp_on_connect":true,"disable_sftp_on_connect":true}"#,
+                Enabled,
+                [true, true],
+            ),
+        ] {
+            let mut options: ConnectionOptions = serde_json::from_str(json).unwrap();
+            assert_eq!(options.sftp_on_connect_policy(), policy, "{json}");
+            assert_eq!(
+                [false, true].map(|global| options.resolves_open_sftp_on_connect(global)),
+                expected,
+                "{json}",
+            );
+
+            options.set_sftp_on_connect_policy(policy);
+            let saved = serde_json::to_value(options).unwrap();
+            assert_eq!(
+                saved.get("open_sftp_on_connect"),
+                (policy == Enabled).then_some(&serde_json::Value::Bool(true))
+            );
+            assert_eq!(
+                saved.get("disable_sftp_on_connect"),
+                (policy == Disabled).then_some(&serde_json::Value::Bool(true))
+            );
+            let restored: ConnectionOptions = serde_json::from_value(saved).unwrap();
+            assert_eq!(restored.sftp_on_connect_policy(), policy, "{json}");
+        }
+    }
+
+    #[test]
     fn legacy_store_loads_without_et_and_reopens_saved_et_transport_settings() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("connections.json");
@@ -3772,6 +3814,7 @@ mod tests {
             },
             dedicated_new_terminal_connection: true,
             open_sftp_on_connect: false,
+            disable_sftp_on_connect: true,
             ssh_channel_strategy: SshChannelStrategy::DedicatedPerConsumer,
             post_connect_command: Some("uname -a".to_string()),
             pre_connect_command: None,
@@ -3813,6 +3856,10 @@ mod tests {
             }
         );
         assert!(imported.options.dedicated_new_terminal_connection);
+        assert_eq!(
+            imported.options.sftp_on_connect_policy(),
+            ConnectionSftpOnConnectPolicy::Disabled
+        );
         assert_eq!(
             imported.options.post_connect_command.as_deref(),
             Some("uname -a")

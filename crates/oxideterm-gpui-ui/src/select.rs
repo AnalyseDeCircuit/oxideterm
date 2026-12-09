@@ -260,6 +260,7 @@ pub enum SelectAnchorId {
     NewConnectionBleDisplayMode,
     NewConnectionTerminalSemanticScheme,
     NewConnectionTerminalHighlightRuleSet,
+    NewConnectionSftpOnConnect,
     NewConnectionTerminalSessionLogPolicy,
     NewConnectionTerminalBellPolicy,
     NewConnectionX11Mode,

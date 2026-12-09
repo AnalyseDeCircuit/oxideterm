@@ -1634,6 +1634,8 @@
       "tool_policy_send_conversation_message": "Nachrichten an andere Gespräche senden"
     },
     "sftp": {
+      "auto_open_on_connect": "SFTP bei SSH-Verbindung automatisch öffnen",
+      "auto_open_on_connect_hint": "Gilt für Verbindungen, die die globale Einstellung verwenden.",
       "unlimited_placeholder": "0 = unbegrenzt",
       "performance": "Übertragungsleistung",
       "opening": "Öffnen & Übertragungsmethode",

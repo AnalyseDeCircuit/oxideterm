@@ -181,7 +181,7 @@ impl WorkspaceApp {
         mut config: SshConfig,
         title: String,
         intent: SshConnectionIntent,
-        save: Option<SaveConnectionRequest>,
+        save: Option<SaveConnectionWithSftpPolicy>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -231,7 +231,7 @@ impl WorkspaceApp {
         mut config: SshConfig,
         title: String,
         intent: SshConnectionIntent,
-        save: Option<SaveConnectionRequest>,
+        save: Option<SaveConnectionWithSftpPolicy>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -268,7 +268,7 @@ impl WorkspaceApp {
         target: NodeId,
         title: String,
         intent: SshConnectionIntent,
-        save: &mut Option<SaveConnectionRequest>,
+        save: &mut Option<SaveConnectionWithSftpPolicy>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -339,6 +339,13 @@ impl WorkspaceApp {
             self.sync_session_retention(cx);
             return;
         };
+        let open_sftp = terminal.force_open_sftp
+            || terminal
+                .options
+                .as_ref()
+                .map(|options| options.sftp_on_connect_policy)
+                .unwrap_or_default()
+                .resolve(self.settings_store.settings().sftp.auto_open_on_connect);
         if let Some(options) = terminal.options
             && let Some(node) = self.ssh_nodes.get_mut(&terminal.node_id)
         {
@@ -358,7 +365,7 @@ impl WorkspaceApp {
             terminal.saved_id.clone(),
             terminal.saved_id,
             terminal.save_after_open,
-            terminal.open_sftp,
+            open_sftp,
             window,
             cx,
         );
@@ -932,7 +939,9 @@ impl WorkspaceApp {
             None,
             None,
             None,
-            options.open_sftp_on_connect,
+            options
+                .sftp_on_connect_policy
+                .resolve(self.settings_store.settings().sftp.auto_open_on_connect),
             window,
             cx,
         ) && discovery

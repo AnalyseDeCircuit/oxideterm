@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use gpui::Context;
-use oxideterm_connections::{ConnectionStore, SaveConnectionRequest};
+use oxideterm_connections::{ConnectionStore, SaveConnectionWithSftpPolicy};
 use oxideterm_i18n::I18n;
 use oxideterm_ssh::{
     NativeSessionTreeConnectAction, NativeSessionTreeConnectEndpoint, NativeSessionTreeConnectPlan,
@@ -23,7 +23,7 @@ pub struct ProxyExpansion {
     endpoints: Vec<NativeSessionTreeConnectEndpoint>,
     title: String,
     intent: SshConnectionIntent,
-    save_after_open: Option<SaveConnectionRequest>,
+    save_after_open: Option<SaveConnectionWithSftpPolicy>,
     upstream_proxy: Option<UpstreamProxyConfig>,
 }
 
@@ -34,8 +34,8 @@ pub struct ReadyProxyTerminal {
     pub title: String,
     pub saved_id: Option<String>,
     pub options: Option<SshTerminalConnectionOptions>,
-    pub save_after_open: Option<SaveConnectionRequest>,
-    pub open_sftp: bool,
+    pub save_after_open: Option<SaveConnectionWithSftpPolicy>,
+    pub force_open_sftp: bool,
 }
 
 impl ProxyExpansion {
@@ -43,7 +43,7 @@ impl ProxyExpansion {
         config: &mut SshConfig,
         title: String,
         intent: SshConnectionIntent,
-        save_after_open: Option<SaveConnectionRequest>,
+        save_after_open: Option<SaveConnectionWithSftpPolicy>,
     ) -> Self {
         Self {
             endpoints: proxy_session_tree_endpoints(config),
@@ -113,7 +113,7 @@ impl ConnectionFlowEntity {
         target_node_id: NodeId,
         title: String,
         intent: SshConnectionIntent,
-        save_after_open: &mut Option<SaveConnectionRequest>,
+        save_after_open: &mut Option<SaveConnectionWithSftpPolicy>,
         chain_locked: bool,
         nodes_locked: impl FnOnce(&[NodeId]) -> bool,
         endpoint: impl Fn(&NodeId) -> Option<NativeSessionTreeConnectEndpoint>,
@@ -215,15 +215,9 @@ impl ConnectionFlowEntity {
                         .map(|state| state.config)
                     {
                         let mut saved_id = None;
-                        let (origin, options, open_sftp, save_after_open) = match run.intent {
+                        let (origin, options, force_open_sftp, save_after_open) = match run.intent {
                             SshConnectionIntent::Connect(options) => {
-                                let open_sftp = options.open_sftp_on_connect;
-                                (
-                                    options.origin,
-                                    Some(options),
-                                    open_sftp,
-                                    run.save_after_open,
-                                )
+                                (options.origin, Some(options), false, run.save_after_open)
                             }
                             SshConnectionIntent::ConnectSaved {
                                 id,
@@ -240,7 +234,9 @@ impl ConnectionFlowEntity {
                                             dedicated_new_terminal_connection: connection
                                                 .options
                                                 .dedicated_new_terminal_connection,
-                                            open_sftp_on_connect,
+                                            sftp_on_connect_policy: connection
+                                                .options
+                                                .sftp_on_connect_policy(),
                                             ssh_channel_strategy: connection
                                                 .options
                                                 .ssh_channel_strategy,
@@ -267,7 +263,7 @@ impl ConnectionFlowEntity {
                             saved_id,
                             options,
                             save_after_open,
-                            open_sftp,
+                            force_open_sftp,
                         })
                     } else {
                         report = Some("target node was not materialized".to_owned());

@@ -4,7 +4,7 @@
 #[cfg(test)]
 use oxideterm_connections::SavedMoshProfileRuntimeSecrets;
 use oxideterm_connections::{
-    ConnectionStore, SaveConnectionRequest, SavedAuth, SavedConnection, SavedProxyCommand,
+    ConnectionStore, SaveConnectionWithSftpPolicy, SavedAuth, SavedConnection, SavedProxyCommand,
     SavedProxyHop, SavedUpstreamProxyAuth, SavedUpstreamProxyConfig, SavedUpstreamProxyPolicy,
     SecretString, StandaloneSftpEndpoint,
 };
@@ -769,7 +769,7 @@ pub fn saved_proxy_hop_auth_copies(
 }
 
 pub fn apply_saved_proxy_hop_auth_copies(
-    request: &mut SaveConnectionRequest,
+    request: &mut SaveConnectionWithSftpPolicy,
     runtime_proxy_hop_count: usize,
     auth_copies: Vec<Option<SavedAuth>>,
 ) {
@@ -1036,7 +1036,10 @@ pub fn prepare_saved_ssh_open(
     open_sftp_override: bool,
 ) -> Option<(SavedSshOpen, bool)> {
     let connection = store.get(id)?;
-    let open_sftp = open_sftp_override || connection.options.open_sftp_on_connect;
+    let open_sftp = open_sftp_override
+        || connection
+            .options
+            .resolves_open_sftp_on_connect(settings.sftp.auto_open_on_connect);
     let config =
         oxideterm_session_adapter::ssh_config_from_saved_connection(store, settings, connection);
     let plan = match config {

@@ -1263,6 +1263,20 @@ impl WorkspaceApp {
         Ok(session_id)
     }
 
+    pub(in crate::workspace) fn resolve_open_sftp_on_connect(
+        &self,
+        saved_connection_id: Option<&str>,
+        ctrl_override: bool,
+    ) -> bool {
+        let global = self.settings_store.settings().sftp.auto_open_on_connect;
+        ctrl_override
+            || saved_connection_id
+                .and_then(|id| self.connection_store.get(id))
+                .map_or(global, |connection| {
+                    connection.options.resolves_open_sftp_on_connect(global)
+                })
+    }
+
     pub(in crate::workspace) fn open_or_create_saved_ssh_terminal_tab(
         &mut self,
         saved_connection_id: String,
@@ -1274,11 +1288,10 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let open_sftp_on_connect = open_sftp_on_connect_override
-            || self
-                .connection_store
-                .get(&saved_connection_id)
-                .is_some_and(|connection| connection.options.open_sftp_on_connect);
+        let open_sftp_on_connect = self.resolve_open_sftp_on_connect(
+            Some(&saved_connection_id),
+            open_sftp_on_connect_override,
+        );
         let (
             saved_terminal_options,
             saved_dedicated_new_terminal_connection,
@@ -1560,10 +1573,11 @@ impl WorkspaceApp {
         &mut self,
         saved_connection_id: &str,
         connection: &oxideterm_connections::SavedConnection,
+        open_sftp_on_connect: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(session_id) = self.ssh_nodes.iter().find_map(|(node_id, node)| {
+        let Some((node_id, session_id)) = self.ssh_nodes.iter().find_map(|(node_id, node)| {
             // Missing credentials may focus only the terminal already owned by
             // this exact saved route; endpoint equality cannot establish ownership.
             let matching_saved_node = indexed_saved_node_matches_saved_connection(
@@ -1590,6 +1604,7 @@ impl WorkspaceApp {
             (matching_saved_node && runtime_ready)
                 .then_some(session_id)
                 .flatten()
+                .map(|session| (node_id.clone(), session))
         }) else {
             return false;
         };
@@ -1598,6 +1613,13 @@ impl WorkspaceApp {
             return false;
         }
         let _ = self.connection_store.mark_used(saved_connection_id);
+        self.maybe_open_sftp_after_terminal_open(
+            &node_id,
+            session_id,
+            open_sftp_on_connect,
+            window,
+            cx,
+        );
         true
     }
 
@@ -1711,6 +1733,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let node_id = self.materialize_ssh_root_node(config, title.clone(), None);
+        let open_sftp_on_connect = self.resolve_open_sftp_on_connect(None, false);
         let queue_outcome = self.workspace_runtime.update(cx, |runtime, runtime_cx| {
             runtime.queue_ssh_terminal_open(
                 runtime_entity::PendingSshTerminalOpen {
@@ -1722,7 +1745,7 @@ impl WorkspaceApp {
                     save_after_open: None,
                     cleanup_node_id: Some(node_id.clone()),
                     title,
-                    open_sftp_on_connect: false,
+                    open_sftp_on_connect,
                 },
                 runtime_cx,
             )
@@ -2332,13 +2355,12 @@ impl WorkspaceApp {
         if !self.node_is_ready_for_terminal(&node_id) {
             return Err(anyhow::anyhow!("SSH node {} is not ready", node_id.0));
         }
-        let open_sftp_on_connect = open_sftp_on_connect
-            || self
-                .ssh_nodes
+        let open_sftp_on_connect = self.resolve_open_sftp_on_connect(
+            self.ssh_nodes
                 .get(&node_id)
-                .and_then(|node| node.saved_connection_id.as_deref())
-                .and_then(|id| self.connection_store.get(id))
-                .is_some_and(|connection| connection.options.open_sftp_on_connect);
+                .and_then(|node| node.saved_connection_id.as_deref()),
+            open_sftp_on_connect,
+        );
         let session_id = self.create_ssh_terminal_tab_for_existing_node(
             &node_id,
             post_connect_command,
@@ -2359,7 +2381,7 @@ impl WorkspaceApp {
 
     fn save_connection_after_terminal_open(
         &mut self,
-        request: SaveConnectionRequest,
+        request: SaveConnectionWithSftpPolicy,
         cx: &mut Context<Self>,
     ) {
         // Tauri opens the terminal first and treats save failures as a toast,
@@ -2386,8 +2408,8 @@ impl WorkspaceApp {
         title: String,
         saved_connection_id: Option<String>,
         mark_used_connection_id: Option<String>,
-        mut save_after_open: Option<SaveConnectionRequest>,
-        open_sftp_on_connect_override: bool,
+        mut save_after_open: Option<SaveConnectionWithSftpPolicy>,
+        open_sftp_on_connect: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
@@ -2403,11 +2425,6 @@ impl WorkspaceApp {
         if let Some(saved_connection_id) = saved_connection_id.as_deref() {
             self.associate_existing_node_with_saved_connection(&node_id, saved_connection_id);
         }
-        let open_sftp_on_connect = open_sftp_on_connect_override
-            || saved_connection_id
-                .as_deref()
-                .and_then(|id| self.connection_store.get(id))
-                .is_some_and(|connection| connection.options.open_sftp_on_connect);
         if self.node_is_ready_for_terminal(&node_id) {
             self.create_initial_ssh_terminal_tab_for_existing_node(
                 origin,
@@ -2454,7 +2471,11 @@ impl WorkspaceApp {
                             .ssh_nodes
                             .get(&node_id)
                             .is_some_and(|node| node.dedicated_new_terminal_connection),
-                        open_sftp_on_connect,
+                        sftp_on_connect_policy: if open_sftp_on_connect {
+                            oxideterm_connections::ConnectionSftpOnConnectPolicy::Enabled
+                        } else {
+                            oxideterm_connections::ConnectionSftpOnConnectPolicy::Disabled
+                        },
                         ssh_channel_strategy: self
                             .ssh_nodes
                             .get(&node_id)

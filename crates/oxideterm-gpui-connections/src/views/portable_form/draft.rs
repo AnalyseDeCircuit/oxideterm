@@ -129,7 +129,7 @@ pub struct PortableEtJumphostDraft {
 pub struct PortableSshOptions {
     pub x11: ConnectionX11ForwardingOptions,
     pub dedicated_new_terminal_connection: bool,
-    pub open_sftp_on_connect: bool,
+    pub sftp_on_connect_policy: ConnectionSftpOnConnectPolicy,
     pub channel_strategy: SshChannelStrategy,
     pub post_connect_command: String,
     pub agent_forwarding: bool,
@@ -425,7 +425,7 @@ impl PortableConnectionDraft {
                         PortableSshOptions {
                             x11: f.x11_forwarding,
                             dedicated_new_terminal_connection: f.dedicated_new_terminal_connection,
-                            open_sftp_on_connect: f.open_sftp_on_connect,
+                            sftp_on_connect_policy: f.sftp_on_connect_policy,
                             channel_strategy: f.ssh_channel_strategy,
                             post_connect_command: f.post_connect_command.clone(),
                             agent_forwarding: f.agent_forwarding,

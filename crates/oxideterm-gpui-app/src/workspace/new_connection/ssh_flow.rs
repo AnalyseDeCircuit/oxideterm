@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use gpui::{App, Context, Window};
-use oxideterm_connections::SaveConnectionRequest;
+use oxideterm_connections::SaveConnectionWithSftpPolicy;
 use oxideterm_et::EtBootstrapContext;
 use oxideterm_mosh::MoshBootstrapContext;
 use oxideterm_remote_desktop::RemoteDesktopSecret;

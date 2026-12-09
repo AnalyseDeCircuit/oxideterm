@@ -23,7 +23,7 @@ pub struct SshTerminalConnectionOptions {
     pub terminal: ConnectionTerminalOptions,
     pub dedicated_new_terminal_connection: bool,
     /// One-shot/per-connection intent to open SFTP alongside the first terminal.
-    pub open_sftp_on_connect: bool,
+    pub sftp_on_connect_policy: oxideterm_connections::ConnectionSftpOnConnectPolicy,
     pub ssh_channel_strategy: SshChannelStrategy,
 }
 
@@ -34,7 +34,7 @@ impl SshTerminalConnectionOptions {
             origin: form.terminal_origin,
             terminal: form.terminal.clone(),
             dedicated_new_terminal_connection: form.dedicated_new_terminal_connection,
-            open_sftp_on_connect: form.open_sftp_on_connect,
+            sftp_on_connect_policy: form.sftp_on_connect_policy,
             ssh_channel_strategy: form.ssh_channel_strategy,
         }
     }

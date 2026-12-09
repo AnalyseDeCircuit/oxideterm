@@ -122,7 +122,7 @@ use oxideterm_connections::{
     ConnectionStore, ConnectionTerminalBellPolicy, ConnectionTerminalOptions,
     ConnectionTerminalSessionLogPolicy, MoshIpFamily as SavedMoshIpFamily, MoshPredictionMode,
     MoshUdpPortSelection as SavedMoshUdpPortSelection, PrivilegePromptType, PrivilegeResponseMode,
-    SaveConnectionRequest, SavedPrivilegeCredential, SshConfigSyncService,
+    SaveConnectionWithSftpPolicy, SavedPrivilegeCredential, SshConfigSyncService,
 };
 use oxideterm_forwarding::{
     ForwardEventDeliverySender, ForwardStatus, ForwardingRegistry, SavedForwardStore,

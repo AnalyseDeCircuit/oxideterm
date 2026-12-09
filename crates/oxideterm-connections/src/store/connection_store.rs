@@ -296,14 +296,17 @@ impl ConnectionStore {
             || privilege_count != self.data.pending_privilege_keychain_cleanup.len()
     }
 
-    pub fn upsert(&mut self, request: SaveConnectionRequest) -> Result<ConnectionInfo> {
+    pub fn upsert(
+        &mut self,
+        request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
+    ) -> Result<ConnectionInfo> {
         self.upsert_with_runtime_secrets(request)
             .map(|(connection, _secrets)| connection)
     }
 
     pub fn upsert_with_runtime_secrets(
         &mut self,
-        request: SaveConnectionRequest,
+        request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
     ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
         let gate = self.revision.gate.clone();
         let generation = gate.lock();
@@ -370,7 +373,10 @@ impl ConnectionStore {
             options.ssh_algorithms = request.ssh_algorithms;
             options.totp_credential_id = request.totp_credential_id;
             options.dedicated_new_terminal_connection = request.dedicated_new_terminal_connection;
-            options.open_sftp_on_connect = request.open_sftp_on_connect;
+            let policy = request
+                .open_sftp_on_connect
+                .policy_on_save(options.sftp_on_connect_policy());
+            options.set_sftp_on_connect_policy(policy);
             options.ssh_channel_strategy = request.ssh_channel_strategy;
             options.x11_forwarding = request.x11_forwarding;
             if options.ssh_channel_strategy.requires_dedicated_consumers() {

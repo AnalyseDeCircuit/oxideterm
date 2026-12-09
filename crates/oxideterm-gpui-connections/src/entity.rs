@@ -15,7 +15,7 @@ use super::{
 };
 use crate::launch::PendingStandaloneSftpPairLaunch;
 use gpui::{Context, EventEmitter, Task};
-use oxideterm_connections::{SaveConnectionRequest, SecretString};
+use oxideterm_connections::{SaveConnectionWithSftpPolicy, SecretString};
 use oxideterm_editor_core::utf16::replace_utf16;
 use oxideterm_ssh::{
     HostKeyStatus, KeyboardInteractivePromptRequest, NativeSessionTreeConnectAction,
@@ -30,7 +30,7 @@ pub struct NativeProxyConnectRun {
     pub plan: NativeSessionTreeConnectPlan,
     pub title: String,
     pub intent: SshConnectionIntent,
-    pub save_after_open: Option<SaveConnectionRequest>,
+    pub save_after_open: Option<SaveConnectionWithSftpPolicy>,
     pub upstream_proxy: Option<UpstreamProxyConfig>,
 }
 

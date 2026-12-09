@@ -469,20 +469,13 @@ impl WorkspaceApp {
                 );
             }
             SavedSshOpen::Authenticate(conn) => {
-                if self.try_reuse_active_saved_connection_terminal(id, &conn, window, cx) {
-                    if open_sftp_on_connect
-                        && let Some(node_id) = self.indexed_saved_ssh_node_for_connection(id, &conn)
-                        && let Some(session_id) = self
-                            .workspace_runtime
-                            .read(cx)
-                            .ssh_terminal_session_ids_for_node(&node_id)
-                            .first()
-                            .copied()
-                    {
-                        self.maybe_open_sftp_after_terminal_open(
-                            &node_id, session_id, true, window, cx,
-                        );
-                    }
+                if self.try_reuse_active_saved_connection_terminal(
+                    id,
+                    &conn,
+                    open_sftp_on_connect,
+                    window,
+                    cx,
+                ) {
                     return;
                 }
                 self.open_saved_connection_form(
@@ -496,7 +489,7 @@ impl WorkspaceApp {
                     window,
                     cx,
                 );
-                if open_sftp_on_connect {
+                if open_sftp_on_connect_override {
                     self.connections
                         .flow
                         .update(cx, |flow, cx| flow.enable_prompt_sftp(cx));

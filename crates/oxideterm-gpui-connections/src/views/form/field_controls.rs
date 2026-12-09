@@ -1,6 +1,7 @@
 use super::*;
 use crate::form_model::{
-    ConnectionTerminalBellPolicy, ConnectionTerminalSessionLogPolicy, SshChannelStrategy,
+    ConnectionSftpOnConnectPolicy, ConnectionTerminalBellPolicy,
+    ConnectionTerminalSessionLogPolicy, SshChannelStrategy,
 };
 use gpui::{App, CursorStyle, InteractiveElement};
 use oxideterm_remote_desktop::RemoteDesktopRdpNetworkProfile;
@@ -1546,6 +1547,7 @@ impl ConnectionFormView {
                     | NewConnectionSelect::BleDisplayMode
                     | NewConnectionSelect::TerminalSemanticScheme
                     | NewConnectionSelect::TerminalHighlightRuleSet
+                    | NewConnectionSelect::SftpOnConnect
                     | NewConnectionSelect::TerminalSessionLogPolicy
                     | NewConnectionSelect::TerminalBellPolicy
                     | NewConnectionSelect::X11ForwardingMode
@@ -8283,22 +8285,37 @@ impl ConnectionFormView {
             .into_any_element()
     }
 
-    fn render_open_sftp_switch(
-        &self,
-        open_sftp_on_connect: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.render_connection_switch_row_with_help(
-            "new-connection-open-sftp-help",
-            "new-connection-open-sftp",
-            "ssh.form.open_sftp_on_connect",
-            "ssh.form.open_sftp_on_connect_hint",
-            open_sftp_on_connect,
-            false,
-            |form| {
-                form.open_sftp_on_connect = !form.open_sftp_on_connect;
-            },
-            cx,
+    pub(super) fn sftp_on_connect_label(&self, policy: ConnectionSftpOnConnectPolicy) -> String {
+        self.i18n.t(match policy {
+            ConnectionSftpOnConnectPolicy::Inherit => "ssh.form.open_sftp_on_connect_inherit",
+            ConnectionSftpOnConnectPolicy::Enabled => "ssh.form.open_sftp_on_connect_always",
+            ConnectionSftpOnConnectPolicy::Disabled => "ssh.form.open_sftp_on_connect_never",
+        })
+    }
+
+    fn render_sftp_on_connect_select(&self, cx: &mut Context<Self>) -> AnyElement {
+        let policy = self
+            .connection_form_state(cx)
+            .form
+            .as_ref()
+            .map(|form| form.sftp_on_connect_policy)
+            .unwrap_or_default();
+        form_field(
+            &self.tokens,
+            self.render_connection_label_with_help(
+                "new-connection-open-sftp-help",
+                "new-connection-open-sftp-tooltip",
+                "ssh.form.open_sftp_on_connect",
+                "ssh.form.open_sftp_on_connect_hint",
+                cx,
+            ),
+            self.render_new_connection_select_control(
+                NewConnectionSelect::SftpOnConnect,
+                self.sftp_on_connect_label(policy),
+                false,
+                false,
+                cx,
+            ),
         )
     }
 
@@ -8310,12 +8327,7 @@ impl ConnectionFormView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.environment.browser.is_some() {
-            let checked = self
-                .connection_form_state(cx)
-                .form
-                .as_ref()
-                .is_some_and(|form| form.open_sftp_on_connect);
-            return self.render_open_sftp_switch(checked, cx);
+            return self.render_sftp_on_connect_select(cx);
         }
         let guomi_preset = self.capabilities.guomi_preset.clone();
         let has_guomi_preset = !guomi_preset.is_default();
@@ -8326,7 +8338,6 @@ impl ConnectionFormView {
             x11_forwarding,
             ssh_channel_strategy,
             dedicated_new_terminal_connection,
-            open_sftp_on_connect,
             gssapi_enabled,
             gssapi_server_identity,
             gssapi_delegate_credentials,
@@ -8341,7 +8352,6 @@ impl ConnectionFormView {
                 form.x11_forwarding,
                 form.ssh_channel_strategy,
                 form.dedicated_new_terminal_connection,
-                form.open_sftp_on_connect,
                 form.gssapi_enabled,
                 form.gssapi_server_identity.clone(),
                 form.gssapi_delegate_credentials,
@@ -8641,7 +8651,7 @@ impl ConnectionFormView {
                 cx,
             ))
             .child(self.form_hairline())
-            .child(self.render_open_sftp_switch(open_sftp_on_connect, cx))
+            .child(self.render_sftp_on_connect_select(cx))
             .child(self.form_hairline())
             .child(self.render_connection_switch_row_with_help(
                 "new-connection-agent-forwarding-help",

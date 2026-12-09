@@ -5,7 +5,7 @@ use oxideterm_connections::{ConnectionTerminalOptions, SavedProxyHop};
 fn save_request_from_form(
     form: &mut NewConnectionForm,
     id: Option<String>,
-) -> anyhow::Result<SaveConnectionRequest> {
+) -> anyhow::Result<SaveConnectionWithSftpPolicy> {
     save_request_from_form_with_proxy_hop_prefix(form, &mut [], id)
 }
 
@@ -264,8 +264,14 @@ fn edit_properties_preserves_transport_policy_and_terminal_overrides() {
     assert_eq!(request.ssh_algorithms.mac, ["hmac-sha1"]);
     assert!(form.dedicated_new_terminal_connection);
     assert!(request.dedicated_new_terminal_connection);
-    assert!(form.open_sftp_on_connect);
-    assert!(request.open_sftp_on_connect);
+    assert_eq!(
+        form.sftp_on_connect_policy,
+        oxideterm_connections::ConnectionSftpOnConnectPolicy::Enabled
+    );
+    assert_eq!(
+        request.open_sftp_on_connect,
+        oxideterm_connections::ConnectionSftpOnConnectPolicy::Enabled
+    );
     assert_eq!(form.terminal, saved_connection.options.terminal);
     assert_eq!(request.terminal, saved_connection.options.terminal);
 }

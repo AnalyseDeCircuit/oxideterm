@@ -144,7 +144,7 @@ impl ConnectionStore {
 
     pub fn upsert_confirmed_profile_edit(
         &mut self,
-        request: super::SaveConnectionRequest,
+        request: super::SaveConnectionRequest<impl super::SftpOnConnectUpdate>,
         expected: Option<SavedSshIdentity>,
     ) -> Result<super::ConnectionInfo> {
         let gate = self.revision.gate.clone();

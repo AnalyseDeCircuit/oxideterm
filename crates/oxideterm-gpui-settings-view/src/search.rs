@@ -653,6 +653,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             SettingsSectionId::SftpOpening,
             "settings_view.sftp.opening",
             &[
+                "settings_view.sftp.auto_open_on_connect",
+                "settings_view.sftp.auto_open_on_connect_hint",
                 "settings_view.sftp.presentation",
                 "settings_view.sftp.presentation_hint",
                 "settings_view.sftp.protocol",

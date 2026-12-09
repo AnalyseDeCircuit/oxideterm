@@ -1634,6 +1634,8 @@
       "tool_policy_send_conversation_message": "Gửi tin nhắn đến các hội thoại khác"
     },
     "sftp": {
+      "auto_open_on_connect": "Tự động mở SFTP khi kết nối SSH",
+      "auto_open_on_connect_hint": "Áp dụng cho các kết nối sử dụng cài đặt chung.",
       "unlimited_placeholder": "0 = không giới hạn",
       "performance": "Hiệu suất truyền",
       "opening": "Cách mở và phương thức truyền",

@@ -221,6 +221,9 @@
       "save_and_connect": "Guardar y conectar",
       "runtime_node_missing": "El nodo SSH en ejecución ya no está disponible",
       "open_sftp_on_connect": "Abrir el panel SFTP con la conexión",
+      "open_sftp_on_connect_inherit": "Usar el ajuste global",
+      "open_sftp_on_connect_always": "Siempre",
+      "open_sftp_on_connect_never": "Nunca",
       "open_sftp_on_connect_hint": "Abre el explorador SFTP al abrir un terminal de esta conexión. Ctrl+clic en «Conectar» o «Nueva terminal» para forzarlo una vez."
     },
     "auth": {

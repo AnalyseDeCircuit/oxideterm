@@ -486,6 +486,7 @@ mod tests {
                 x11_forwarding: crate::ConnectionX11ForwardingOptions::default(),
                 dedicated_new_terminal_connection: false,
                 open_sftp_on_connect: false,
+                disable_sftp_on_connect: false,
                 ssh_channel_strategy: crate::SshChannelStrategy::default(),
                 post_connect_command: None,
                 pre_connect_command: None,
@@ -2963,6 +2964,19 @@ mod tests {
             open_sftp_on_connect: true,
             ..Default::default()
         };
-        assert!(merge_options(existing, ConnectionOptions::default(), false).open_sftp_on_connect);
+        assert!(
+            merge_options(existing.clone(), ConnectionOptions::default(), false).open_sftp_on_connect
+        );
+
+        let disabled = ConnectionOptions {
+            disable_sftp_on_connect: true,
+            ..Default::default()
+        };
+        let merged = merge_options(existing, disabled, false);
+        let merged = merge_options(merged, ConnectionOptions::default(), false);
+        assert_eq!(
+            merged.sftp_on_connect_policy(),
+            crate::ConnectionSftpOnConnectPolicy::Disabled
+        );
     }
 }

@@ -1634,6 +1634,8 @@
       "tool_policy_send_conversation_message": "다른 대화로 메시지 보내기"
     },
     "sftp": {
+      "auto_open_on_connect": "SSH 연결 시 SFTP 자동 열기",
+      "auto_open_on_connect_hint": "전역 설정을 따르는 연결에 적용됩니다.",
       "unlimited_placeholder": "0 = 무제한",
       "performance": "전송 성능",
       "opening": "열기 및 전송 방식",

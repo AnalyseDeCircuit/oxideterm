@@ -1839,6 +1839,10 @@ fn merge_options(
     imported: ConnectionOptions,
     imported_has_proxy_chain: bool,
 ) -> ConnectionOptions {
+    let policy = imported.sftp_on_connect_policy();
+    if policy != crate::ConnectionSftpOnConnectPolicy::Inherit {
+        existing.set_sftp_on_connect_policy(policy);
+    }
     if imported.connect_timeout_seconds.is_some() {
         existing.connect_timeout_seconds = imported.connect_timeout_seconds;
     }
@@ -1861,7 +1865,7 @@ fn merge_options(
     }
     existing.legacy_ssh_compatibility |= imported.legacy_ssh_compatibility;
     existing.dedicated_new_terminal_connection |= imported.dedicated_new_terminal_connection;
-    existing.open_sftp_on_connect |= imported.open_sftp_on_connect;
+
     if imported.ssh_channel_strategy.requires_dedicated_consumers() {
         existing.ssh_channel_strategy = imported.ssh_channel_strategy;
     }

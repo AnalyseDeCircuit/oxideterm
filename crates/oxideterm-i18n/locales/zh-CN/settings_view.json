@@ -1634,6 +1634,8 @@
       "tool_policy_send_conversation_message": "向其他对话发送消息"
     },
     "sftp": {
+      "auto_open_on_connect": "SSH 连接时自动打开 SFTP",
+      "auto_open_on_connect_hint": "适用于选择“跟随全局设置”的连接。",
       "unlimited_placeholder": "0 = 不限速",
       "performance": "传输性能",
       "opening": "打开与传输方式",

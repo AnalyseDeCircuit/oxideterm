@@ -256,7 +256,9 @@ impl ConnectionFlowEntity {
         let id = self.form.editing_saved_connection_id.clone()?;
         let form = self.form.form.as_mut()?;
         let origin = form.terminal_origin;
-        let open_sftp = form.open_sftp_on_connect;
+        let open_sftp = form
+            .sftp_on_connect_policy
+            .resolve(settings.sftp.auto_open_on_connect);
         let connection = store.get(&id);
         if connection.is_some_and(|connection| {
             crate::profiles::saved_ssh_login_credential_missing(store, connection)
@@ -421,7 +423,7 @@ impl ConnectionFlowEntity {
                     dedicated_new_terminal_connection: connection
                         .options
                         .dedicated_new_terminal_connection,
-                    open_sftp_on_connect: connection.options.open_sftp_on_connect,
+                    sftp_on_connect_policy: connection.options.sftp_on_connect_policy(),
                     ssh_channel_strategy: connection.options.ssh_channel_strategy,
                 },
             }
@@ -430,7 +432,9 @@ impl ConnectionFlowEntity {
                 origin,
                 id: connection.id.clone(),
                 auth_save_target: None,
-                open_sftp_on_connect: connection.options.open_sftp_on_connect,
+                open_sftp_on_connect: connection
+                    .options
+                    .resolves_open_sftp_on_connect(settings.sftp.auto_open_on_connect),
             }
         };
         if let Some(form) = self.form.form.as_mut() {
@@ -1095,7 +1099,7 @@ pub fn prepare_ssh_profile_update(
     source_id: &str,
     duplicate: bool,
     i18n: &I18n,
-) -> anyhow::Result<oxideterm_connections::SaveConnectionRequest> {
+) -> anyhow::Result<oxideterm_connections::SaveConnectionWithSftpPolicy> {
     let source = store
         .get(source_id)
         .ok_or_else(|| anyhow::anyhow!("Source connection is no longer available"))?;

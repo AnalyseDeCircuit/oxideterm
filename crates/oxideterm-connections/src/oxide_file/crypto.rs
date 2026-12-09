@@ -430,6 +430,10 @@ fn verify_checksum(payload: &EncryptedPayload) -> Result<(), OxideFileError> {
     if payload.version <= 2
         && payload.ssh_login_credentials.is_empty()
         && has_only_default_ssh_algorithm_preferences
+        && payload
+            .connections
+            .iter()
+            .all(|connection| !connection.options.disable_sftp_on_connect)
         && compute_checksum_before_ssh_algorithms(payload)? == payload.checksum
     {
         return Ok(());

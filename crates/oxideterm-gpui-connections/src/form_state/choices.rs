@@ -172,6 +172,34 @@ pub enum ConnectionTerminalDeleteSequence {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ConnectionSftpOnConnectPolicy {
+    #[default]
+    Inherit,
+    Enabled,
+    Disabled,
+}
+
+impl ConnectionSftpOnConnectPolicy {
+    pub fn from_flags(open: bool, disable: bool) -> Self {
+        if open {
+            Self::Enabled
+        } else if disable {
+            Self::Disabled
+        } else {
+            Self::Inherit
+        }
+    }
+
+    pub fn resolve(self, global_default: bool) -> bool {
+        match self {
+            Self::Inherit => global_default,
+            Self::Enabled => true,
+            Self::Disabled => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ConnectionTerminalSessionLogPolicy {
     #[default]
     Inherit,

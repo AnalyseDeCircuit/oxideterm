@@ -221,6 +221,9 @@
       "save_and_connect": "Save & Connect",
       "runtime_node_missing": "Runtime SSH node is no longer available",
       "open_sftp_on_connect": "Open SFTP panel with the connection",
+      "open_sftp_on_connect_inherit": "Follow global setting",
+      "open_sftp_on_connect_always": "Always",
+      "open_sftp_on_connect_never": "Never",
       "open_sftp_on_connect_hint": "Automatically opens the SFTP browser for this connection. Ctrl-click Connect or New Terminal to force it for one session."
     },
     "auth": {
