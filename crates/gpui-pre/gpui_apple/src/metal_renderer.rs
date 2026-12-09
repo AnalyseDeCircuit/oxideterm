@@ -69,6 +69,8 @@ const SHADERS_SOURCE_FILE: &str = include_str!(concat!(env!("OUT_DIR"), "/stitch
 const PATH_SAMPLE_COUNT: u32 = 4;
 /// Metal requires the offset a buffer is bound at to be 256-byte aligned.
 const INSTANCE_BUFFER_ALIGNMENT: usize = 256;
+const DEFAULT_INSTANCE_BUFFER_SIZE: usize = 256 * 1024;
+const MAX_POOLED_INSTANCE_BUFFERS: usize = 2;
 const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
 
 pub type Context = Arc<Mutex<InstanceBufferPool>>;
@@ -79,6 +81,23 @@ pub type Renderer = MetalRenderer;
 /// render inline (unblurred at the inner level) rather than allocating unbounded VRAM. Must match
 /// the wgpu backend's `MAX_FILTER_DEPTH` so nested blur renders consistently across platforms.
 const MAX_FILTER_DEPTH: usize = 2;
+
+fn filter_group_depth(boundaries: &[FilterBoundary]) -> usize {
+    let mut depth = 0usize;
+    let mut peak = 0;
+    for boundary in boundaries {
+        if boundary.is_start {
+            depth += 1;
+            if depth == MAX_FILTER_DEPTH {
+                return depth;
+            }
+            peak = peak.max(depth);
+        } else {
+            depth = depth.saturating_sub(1);
+        }
+    }
+    peak
+}
 
 pub fn new_renderer(
     context: self::Context,
@@ -91,13 +110,17 @@ pub fn new_renderer(
 pub struct InstanceBufferPool {
     buffer_size: usize,
     buffers: Vec<InstanceBuffer>,
+    low_usage_frames: u32,
+    low_usage_peak: usize,
 }
 
 impl Default for InstanceBufferPool {
     fn default() -> Self {
         Self {
-            buffer_size: 2 * 1024 * 1024,
+            buffer_size: DEFAULT_INSTANCE_BUFFER_SIZE,
             buffers: Vec::new(),
+            low_usage_frames: 0,
+            low_usage_peak: 0,
         }
     }
 }
@@ -114,6 +137,26 @@ impl InstanceBufferPool {
     pub(crate) fn reset(&mut self, buffer_size: usize) {
         self.buffer_size = buffer_size;
         self.buffers.clear();
+        self.low_usage_frames = 0;
+        self.low_usage_peak = 0;
+    }
+
+    fn record_frame_usage(&mut self, used_bytes: usize) {
+        if self.buffer_size > DEFAULT_INSTANCE_BUFFER_SIZE && used_bytes <= self.buffer_size / 4 {
+            self.low_usage_frames += 1;
+            self.low_usage_peak = self.low_usage_peak.max(used_bytes);
+            if self.low_usage_frames >= 4 {
+                let target = self.low_usage_peak.saturating_mul(2).next_power_of_two();
+                self.reset(
+                    target
+                        .min(self.buffer_size / 2)
+                        .max(DEFAULT_INSTANCE_BUFFER_SIZE),
+                );
+            }
+        } else {
+            self.low_usage_frames = 0;
+            self.low_usage_peak = 0;
+        }
     }
 
     fn acquire(
@@ -142,7 +185,7 @@ impl InstanceBufferPool {
     }
 
     fn release(&mut self, buffer: InstanceBuffer) {
-        if buffer.size == self.buffer_size {
+        if buffer.size == self.buffer_size && self.buffers.len() < MAX_POOLED_INSTANCE_BUFFERS {
             self.buffers.push(buffer)
         }
     }
@@ -749,33 +792,47 @@ impl MetalRenderer {
         if self.scene_color_texture.is_some() || self.intermediate_texture_size.is_none() {
             return Ok(());
         }
-        let make_color_texture = |width: usize, height: usize| -> Result<_> {
-            let descriptor = MTLTextureDescriptor::new();
-            // Dimensions are positive and bounded by the drawable size.
-            unsafe {
-                descriptor.setWidth(width.max(1));
-                descriptor.setHeight(height.max(1));
-            }
-            descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-            descriptor.setStorageMode(MTLStorageMode::Private);
-            descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
-            self.device
-                .newTextureWithDescriptor(&descriptor)
-                .context("allocating filter texture")
-        };
         let width = size.width.0 as usize;
         let height = size.height.0 as usize;
-        let scene_color = make_color_texture(width, height)?;
-        let groups = (0..MAX_FILTER_DEPTH)
-            .map(|_| make_color_texture(width, height))
-            .collect::<Result<Vec<_>>>()?;
-        let ping = make_color_texture(width / 2, height / 2)?;
-        let pong = make_color_texture(width / 2, height / 2)?;
+        let scene_color = self.make_filter_texture(width, height)?;
+        let ping = self.make_filter_texture(width / 2, height / 2)?;
+        let pong = self.make_filter_texture(width / 2, height / 2)?;
         self.scene_color_texture = Some(scene_color);
-        self.group_textures = groups;
         self.blur_ping_texture = Some(ping);
         self.blur_pong_texture = Some(pong);
         Ok(())
+    }
+
+    fn ensure_filter_group_textures(
+        &mut self,
+        size: Size<DevicePixels>,
+        needed_depth: usize,
+    ) -> Result<()> {
+        self.group_textures.truncate(needed_depth);
+        while self.group_textures.len() < needed_depth {
+            let texture = self.make_filter_texture(size.width.0 as usize, size.height.0 as usize)?;
+            self.group_textures.push(texture);
+        }
+        Ok(())
+    }
+
+    fn make_filter_texture(
+        &self,
+        width: usize,
+        height: usize,
+    ) -> Result<Retained<ProtocolObject<dyn MTLTexture>>> {
+        let descriptor = MTLTextureDescriptor::new();
+        // Half-resolution blur targets still need at least one texel per dimension.
+        unsafe {
+            descriptor.setWidth(width.max(1));
+            descriptor.setHeight(height.max(1));
+        }
+        descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        descriptor.setStorageMode(MTLStorageMode::Private);
+        descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+        self.device
+            .newTextureWithDescriptor(&descriptor)
+            .context("allocating filter texture")
     }
 
     pub fn update_transparency(&mut self, transparent: bool) {
@@ -1056,11 +1113,26 @@ impl MetalRenderer {
         self.update_intermediate_texture_size(viewport_size);
         if !scene.paths.is_empty() {
             self.ensure_path_intermediate_textures(viewport_size)?;
+        } else {
+            self.path_intermediate_texture = None;
+            self.path_intermediate_msaa_texture = None;
         }
         let use_offscreen =
             !scene.backdrop_filters.is_empty() || !scene.filter_boundaries.is_empty();
         if use_offscreen {
             self.ensure_filter_intermediate_textures(viewport_size)?;
+        } else {
+            self.scene_color_texture = None;
+            self.blur_ping_texture = None;
+            self.blur_pong_texture = None;
+        }
+        if scene.filter_boundaries.is_empty() {
+            self.group_textures.clear();
+        } else {
+            self.ensure_filter_group_textures(
+                viewport_size,
+                filter_group_depth(&scene.filter_boundaries),
+            )?;
         }
 
         // Render the scene into an offscreen color texture (so filters can sample it), then
@@ -2387,7 +2459,7 @@ impl InstanceBufferWriter {
 
     fn grow(&mut self, required: usize) -> Result<()> {
         let mut pool = self.pool.lock();
-        let buffer_size = (pool.buffer_size * 2)
+        let buffer_size = (pool.buffer_size.max(self.current.size) * 2)
             .max(required.next_power_of_two())
             .min(MAX_INSTANCE_BUFFER_SIZE);
         anyhow::ensure!(
@@ -2417,6 +2489,7 @@ impl InstanceBufferWriter {
             filled,
             current,
             offset,
+            pool,
             ..
         } = self;
 
@@ -2438,6 +2511,8 @@ impl InstanceBufferWriter {
             }
         }
 
+        let used_bytes = offset + filled.iter().map(|(_, written)| *written).sum::<usize>();
+        pool.lock().record_frame_usage(used_bytes);
         // Metal retains encoded resources until the command buffer completes.
         // Only the final, largest buffer is worth keeping in the pool.
         drop(filled);
@@ -3003,52 +3078,103 @@ mod tests {
     }
 
     #[test]
-    fn intermediate_textures_follow_scene_demand_and_resize() {
-        let instance_buffer_pool = Arc::new(Mutex::new(InstanceBufferPool::default()));
-        let mut renderer = MetalRenderer::new_headless(instance_buffer_pool).unwrap();
+    fn intermediate_textures_follow_scene_demand_and_resize() -> Result<()> {
+        let mut renderer = MetalRenderer::new_headless(Default::default())?;
         let initial_size = size(DevicePixels(64), DevicePixels(48));
-
-        // A valid drawable size and an ordinary scene must not allocate intermediate textures.
-        renderer.update_drawable_size(initial_size);
-        renderer
-            .render_scene_to_image(&Scene::default(), initial_size)
-            .unwrap();
-        assert!(renderer.path_intermediate_texture.is_none());
-        assert!(renderer.scene_color_texture.is_none());
-        assert!(renderer.blur_ping_texture.is_none());
-        assert!(renderer.blur_pong_texture.is_none());
-        assert!(renderer.group_textures.is_empty());
-
-        renderer
-            .ensure_path_intermediate_textures(initial_size)
-            .unwrap();
+        renderer.ensure_path_intermediate_textures(initial_size)?;
         assert!(renderer.path_intermediate_texture.is_some());
         assert!(renderer.scene_color_texture.is_none());
         assert!(renderer.group_textures.is_empty());
 
-        renderer
-            .ensure_filter_intermediate_textures(initial_size)
-            .unwrap();
+        let bounds = Bounds::new(
+            Default::default(),
+            size(ScaledPixels(32.0), ScaledPixels(24.0)),
+        );
+        let boundary = FilterBoundary {
+            order: 0,
+            bounds,
+            content_mask: ContentMask { bounds },
+            corner_radii: Default::default(),
+            corner_shape: 0,
+            filters: Default::default(),
+            opacity: 1.0,
+            clip_rounded: true,
+            is_start: true,
+        };
+        for (depth, expected_groups) in [(3, 2), (1, 1)] {
+            let mut content = Scene::default();
+            for is_start in [true, false] {
+                for _ in 0..depth {
+                    content.insert_primitive(FilterBoundary {
+                        is_start,
+                        ..boundary.clone()
+                    });
+                }
+            }
+            content.finish();
+            renderer.render_scene(&content, initial_size)?;
+            assert_eq!(renderer.group_textures.len(), expected_groups);
+        }
+        let mut backdrop = Scene::default();
+        backdrop.insert_primitive(gpui::BackdropFilter {
+            order: 0,
+            bounds,
+            content_mask: ContentMask { bounds },
+            corner_radii: Default::default(),
+            corner_shape: 0,
+            filters: vec![ScaledFilter::Blur(ScaledPixels(3.0))].into(),
+            opacity: 1.0,
+        });
+        backdrop.finish();
+        renderer.render_scene(&backdrop, initial_size)?;
+        assert!(renderer.path_intermediate_texture.is_none());
+        assert!(renderer.path_intermediate_msaa_texture.is_none());
         assert!(renderer.scene_color_texture.is_some());
         assert!(renderer.blur_ping_texture.is_some());
         assert!(renderer.blur_pong_texture.is_some());
-        assert_eq!(renderer.group_textures.len(), MAX_FILTER_DEPTH);
+        assert!(renderer.group_textures.is_empty());
 
         let resized = size(DevicePixels(96), DevicePixels(72));
         renderer.update_drawable_size(resized);
-        assert!(renderer.path_intermediate_texture.is_none());
         assert!(renderer.scene_color_texture.is_none());
-        assert!(renderer.group_textures.is_empty());
-
-        renderer
-            .ensure_filter_intermediate_textures(resized)
-            .unwrap();
-        assert!(renderer.path_intermediate_texture.is_none());
+        renderer.render_scene(&backdrop, resized)?;
         assert_eq!(
             renderer.scene_color_texture.as_ref().unwrap().width(),
             resized.width.0 as usize
         );
-        assert_eq!(renderer.group_textures.len(), MAX_FILTER_DEPTH);
+        renderer.render_scene(&Scene::default(), resized)?;
+        assert!(renderer.scene_color_texture.is_none());
+        assert!(renderer.blur_ping_texture.is_none());
+        assert!(renderer.blur_pong_texture.is_none());
+        assert!(renderer.group_textures.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn instance_pool_shrinks_after_quiet_frames_and_caps_idle_buffers() -> Result<()> {
+        let device = MetalRenderer::create_device()?;
+        let mut pool = InstanceBufferPool::default();
+        pool.reset(2 * 1024 * 1024);
+        let in_flight = pool.acquire(&device, true)?;
+        for usage in [0, 1024 * 1024, 200 * 1024, 0, 0] {
+            pool.record_frame_usage(usage);
+        }
+        assert_eq!(pool.buffer_size, 2 * 1024 * 1024);
+        pool.record_frame_usage(0);
+        assert_eq!(pool.buffer_size, 512 * 1024);
+        pool.release(in_flight);
+        assert!(pool.buffers.is_empty());
+
+        let buffers = [
+            pool.acquire(&device, true)?,
+            pool.acquire(&device, true)?,
+            pool.acquire(&device, true)?,
+        ];
+        for buffer in buffers {
+            pool.release(buffer);
+        }
+        assert_eq!(pool.buffers.len(), 2);
+        Ok(())
     }
 }
 
