@@ -108,13 +108,11 @@ impl SftpDialogView {
                                 MouseButton::Left,
                                 cx.listener(move |this, _event, _window, cx| {
                                     this.sftp_view().update(cx, |sftp_view, cx| {
-                                        // Drive selection is committed navigation, so refresh the
-                                        // file list and reset selection state through one path.
-                                        let _ = BrowseAudit::capture().run(path.clone(), |path| {
-                                            sftp_view.set_input_focus(None, cx);
-                                            sftp_view.apply_local_path(path)
-                                        });
-                                        cx.notify();
+                                        sftp_view.open_picked_local_folder(
+                                            path.clone(),
+                                            BrowseAudit::capture(),
+                                            cx,
+                                        );
                                     });
                                     this.send(SftpDialogRequest::Close, _window, cx);
                                     cx.stop_propagation();

@@ -88,6 +88,7 @@ pub enum SftpBrowserRequest {
     Preview(SftpPane, SftpFileEntry),
     Extract(SftpFileEntry),
     SaveBookmark,
+    ToggleBookmarkSyncBrowsing(String),
     RemoveBookmark(String),
     DismissOutside,
     InputPressed(SftpInput, MouseDownEvent),
@@ -374,8 +375,16 @@ impl SftpBrowserView {
     }
 
     fn navigate_path(&self, pane: SftpPane, target: &str, cx: &mut App) {
-        let path = self.sftp_view().read(cx).navigation_target(pane, target);
-        self.set_path(pane, path, cx);
+        let load = self.sftp_view().update(cx, |state, cx| {
+            let path = state.navigation_target(pane, target);
+            if target == "~" {
+                // Home is an explicit jump even if it happens to be an ancestor.
+                state.change_path(pane, path, None, cx)
+            } else {
+                state.set_path(pane, path, cx)
+            }
+        });
+        self.apply_path_load(load, cx);
     }
 
     fn render_path_completion_overlay(

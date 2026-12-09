@@ -378,7 +378,7 @@ impl SftpBrowserView {
         let viewport = window.viewport_size();
         let menu_width = oxideterm_gpui_ui::estimate_menu_width(
             &self.tokens,
-            ui.size(SFTP_CONTEXT_MENU_WIDTH),
+            ui.size(224.0),
             ui.size(320.0),
             true,
             [
@@ -544,7 +544,44 @@ impl SftpBrowserView {
         };
         let row_bookmark = bookmark.clone();
         let edit_bookmark = bookmark.clone();
+        let sync_id = bookmark.id.clone();
         let delete_id = bookmark.id;
+
+        let tokens = self.tokens;
+        let tooltip = self.i18n.t(if bookmark.sync_browsing {
+            "sftp.bookmarks.disable_sync_browsing"
+        } else {
+            "sftp.bookmarks.enable_sync_browsing"
+        });
+        let sync = icon_button(
+            &tokens,
+            render_lucide_icon(
+                LucideIcon::Link2,
+                ui.size(SFTP_ICON_SM),
+                rgb(if bookmark.sync_browsing {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                }),
+            ),
+            IconButtonOptions::opaque_toolbar(20.0, ButtonRadius::Sm),
+        )
+        .id((gpui::ElementId::from("sftp-bookmark-sync"), sync_id.clone()))
+        .tooltip(move |_, cx| {
+            oxideterm_gpui_ui::tooltip::tooltip_view(tokens, tooltip.clone(), None, cx)
+        })
+        .flex_none()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.send(
+                    SftpBrowserRequest::ToggleBookmarkSyncBrowsing(sync_id.clone()),
+                    None,
+                    cx,
+                );
+                cx.stop_propagation();
+            }),
+        );
 
         let pencil = div()
             .flex_none()
@@ -628,6 +665,7 @@ impl SftpBrowserView {
                     .truncate()
                     .child(row_bookmark.name.clone()),
             )
+            .child(sync)
             .child(pencil)
             .child(trash);
 
@@ -637,12 +675,25 @@ impl SftpBrowserView {
             false,
             style,
             move |this, _event, _window, cx| {
-                this.set_path(SftpPane::Local, row_bookmark.local_path.clone(), cx);
-                this.set_path(SftpPane::Remote, row_bookmark.remote_path.clone(), cx);
-                this.sftp_view().update(cx, |sftp, cx| {
+                let load = this.sftp_view().update(cx, |sftp, cx| {
+                    if sftp.pair_primary_remote_id.is_some() {
+                        return None;
+                    }
+                    // A bookmark supplies both destinations; neither is relative to the old pair.
+                    sftp.change_path(SftpPane::Local, row_bookmark.local_path.clone(), None, cx);
+                    let load = sftp.change_path(
+                        SftpPane::Remote,
+                        row_bookmark.remote_path.clone(),
+                        None,
+                        cx,
+                    );
+                    sftp.sync_browsing = row_bookmark.sync_browsing && !this.sidebar;
                     sftp.bookmark_menu = None;
-                    cx.notify();
+                    Some(load)
                 });
+                if let Some(load) = load {
+                    this.apply_path_load(load, cx);
+                }
             },
             cx,
         )

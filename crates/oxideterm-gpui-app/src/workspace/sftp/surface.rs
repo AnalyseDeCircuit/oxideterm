@@ -305,6 +305,12 @@ impl WorkspaceApp {
             }
             SftpBrowserRequest::Extract(file) => self.extract_remote_sftp_archive(file, cx),
             SftpBrowserRequest::SaveBookmark => self.save_current_sftp_bookmark(cx),
+            SftpBrowserRequest::ToggleBookmarkSyncBrowsing(id) => {
+                let result = self
+                    .sftp_bookmarks
+                    .update(cx, |bookmarks, cx| bookmarks.toggle_sync_browsing(&id, cx));
+                self.sftp_bookmark_write_result(result, cx);
+            }
             SftpBrowserRequest::RemoveBookmark(id) => {
                 let result = self
                     .sftp_bookmarks
@@ -352,9 +358,17 @@ impl WorkspaceApp {
             view.remote_path.trim().to_owned(),
         );
         let remote_key = self.sftp_bookmark_key_for_remote(remote);
+        let sync_browsing = view.sync_browsing;
         let template = self.i18n.t("sftp.bookmarks.default_name");
         match self.sftp_bookmarks.update(cx, |bookmarks, cx| {
-            bookmarks.save_paths(remote_key, local_path, remote_path, &template, cx)
+            bookmarks.save_paths(
+                remote_key,
+                local_path,
+                remote_path,
+                sync_browsing,
+                &template,
+                cx,
+            )
         }) {
             Ok(true) => self.push_sftp_toast(
                 self.i18n.t("sftp.bookmarks.saved"),

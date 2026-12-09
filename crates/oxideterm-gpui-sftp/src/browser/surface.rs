@@ -820,6 +820,9 @@ impl SftpBrowserView {
 
         if pane == SftpPane::Remote {
             header = header.child(self.render_sftp_bookmarks_button(cx));
+            if self.sftp_pair_primary_remote_id(cx).is_none() {
+                header = header.child(self.render_sftp_sync_browsing_button(cx));
+            }
         }
 
         if selected_count > 0 {

@@ -319,6 +319,7 @@ impl Browser {
                 }
                 Err(error) => {
                     rows.clear();
+                    s.sync_browsing = false;
                     s.init_error = Some(SftpViewError::Directory(format!("{path}: {error}")));
                 }
             }
@@ -366,27 +367,17 @@ impl Browser {
         });
     }
     pub(super) fn navigate(&mut self, pane: SftpPane, path: String, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, _| {
+        let load = self.state.update(cx, |s, cx| {
             s.init_error = None;
-            match pane {
-                SftpPane::Remote => {
-                    if s.remote_path != path {
-                        s.clear_sftp_tree_state();
-                    }
-                    s.apply_remote_path(path);
-                    s.remote_loading = false;
-                    s.remote_load_pending = false;
-                }
-                SftpPane::Local if s.pair_primary_remote_id.is_some() => {
-                    s.apply_pair_primary_path(path);
-                    s.pair_primary_loading = false;
-                }
-                SftpPane::Local => {
-                    let _ = s.apply_local_path(path);
-                }
+            if pane == SftpPane::Remote && s.remote_path != path {
+                s.clear_sftp_tree_state();
             }
+            s.set_path(pane, path, cx)
         });
-        self.reload(pane, cx);
+        match load {
+            SftpPathLoad::Local | SftpPathLoad::PairPrimary => self.reload(SftpPane::Local, cx),
+            SftpPathLoad::Remote => self.reload(SftpPane::Remote, cx),
+        }
     }
     pub(crate) fn dirty_preview(&self, cx: &App) -> Option<String> {
         let s = self.state.read(cx);
@@ -638,11 +629,13 @@ impl Browser {
             SaveBookmark => {
                 let s = self.state.read(cx);
                 let paths = (s.local_path.clone(), s.remote_path.clone());
+                let sync_browsing = s.sync_browsing;
                 let result = self.bookmarks.update(cx, |b, cx| {
                     b.save_paths(
                         self.bookmark_key(),
                         paths.0,
                         paths.1,
+                        sync_browsing,
                         &self.i18n.t("sftp.bookmarks.default_name"),
                         cx,
                     )
@@ -655,22 +648,20 @@ impl Browser {
                         cx,
                     ),
                     Ok(false) => (),
-                    Err(e) => self.notice(
-                        self.i18n.t("sftp.bookmarks.save_failed"),
-                        Some(e.to_string()),
-                        TerminalNoticeVariant::Error,
-                        cx,
-                    ),
+                    Err(e) => self.bookmark_write_error(e, cx),
+                }
+            }
+            ToggleBookmarkSyncBrowsing(id) => {
+                if let Err(error) = self
+                    .bookmarks
+                    .update(cx, |b, cx| b.toggle_sync_browsing(&id, cx))
+                {
+                    self.bookmark_write_error(error, cx);
                 }
             }
             RemoveBookmark(id) => {
                 if let Err(error) = self.bookmarks.update(cx, |b, cx| b.remove(&id, cx)) {
-                    self.notice(
-                        self.i18n.t("sftp.bookmarks.save_failed"),
-                        Some(error.to_string()),
-                        TerminalNoticeVariant::Error,
-                        cx,
-                    );
+                    self.bookmark_write_error(error, cx);
                 }
             }
             Extract(file) => {
@@ -944,6 +935,15 @@ impl Browser {
             _ => {}
         }
         true
+    }
+
+    fn bookmark_write_error(&mut self, error: std::io::Error, cx: &mut Context<Self>) {
+        self.notice(
+            self.i18n.t("sftp.bookmarks.save_failed"),
+            Some(error.to_string()),
+            TerminalNoticeVariant::Error,
+            cx,
+        );
     }
 
     fn load_path(&mut self, load: SftpPathLoad, cx: &mut Context<Self>) {

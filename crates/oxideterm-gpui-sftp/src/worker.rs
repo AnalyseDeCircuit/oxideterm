@@ -74,6 +74,13 @@ impl SftpWorkspaceEntity {
     }
 
     pub fn activate_view(&mut self, surface_id: SftpSurfaceId, remote_id: SftpRemoteId) {
+        if self.current_surface_id != Some(surface_id)
+            || self.current_remote_id.as_ref() != Some(&remote_id)
+        {
+            self.sync_browsing = false;
+            self.bookmark_menu = None;
+            self.folder_picker_task = None;
+        }
         self.pair_primary_remote_id = None;
         self.pair_primary_loading = false;
         self.current_surface_id = Some(surface_id);
@@ -145,6 +152,9 @@ impl SftpWorkspaceEntity {
         self.completion_selection.remove(&SftpPane::Local);
         self.local_path_completion.dismiss();
         self.pair_primary_remote_id = Some(primary_remote_id.clone());
+        self.sync_browsing = false;
+        self.bookmark_menu = None;
+        self.folder_picker_task = None;
         let path = primary_initial_path
             .filter(|path| !path.trim().is_empty())
             .or_else(|| self.local_path_by_remote.get(&primary_remote_id).cloned())
@@ -176,6 +186,7 @@ impl SftpWorkspaceEntity {
                 .insert(remote_id.clone(), self.remote_path.clone());
         }
         self.current_surface_id = None;
+        self.sync_browsing = false;
         self.current_remote_id = None;
         self.pair_primary_remote_id = None;
         self.pair_primary_loading = false;
@@ -275,6 +286,7 @@ impl SftpWorkspaceEntity {
                     self.remote_loading = true;
                     self.init_error = None;
                 } else {
+                    self.sync_browsing = false;
                     self.remote_load_retry_count = 0;
                     self.remote_load_retry_task = None;
                     tracing::warn!(

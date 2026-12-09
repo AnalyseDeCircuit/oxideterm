@@ -16,6 +16,8 @@ pub struct SftpPathBookmark {
     pub remote_path: String,
     #[serde(rename = "remoteKey")]
     pub remote_key: String,
+    #[serde(default, rename = "syncBrowsing")]
+    pub sync_browsing: bool,
     #[serde(rename = "createdAt")]
     pub created_at: u64,
 }
@@ -116,6 +118,7 @@ mod tests {
             local_path: format!("/local/{id}"),
             remote_path: format!("/remote/{id}"),
             remote_key: remote_key.to_string(),
+            sync_browsing: false,
             created_at: 1,
         }
     }
@@ -187,6 +190,7 @@ mod tests {
         ];
         let mut expected = bookmarks.clone();
         expected[0].created_at = 10;
+        expected[0].sync_browsing = true;
         expected[1].created_at = 20;
 
         save_sftp_path_bookmarks(&settings_path, &expected).expect("save bookmarks");
@@ -196,10 +200,18 @@ mod tests {
         assert!(text.contains("\"remotePath\""));
         assert!(text.contains("\"remoteKey\""));
         assert!(text.contains("\"createdAt\""));
+        assert!(text.contains("\"syncBrowsing\": true"));
         assert!(text.starts_with("[\n  {\n    \"id\": \"one\""));
 
         let loaded = load_sftp_path_bookmarks(&settings_path);
         assert_eq!(loaded, expected);
+        let legacy = br#"[{"id":"one","name":"Work","localPath":"/local/one","remotePath":"/remote/one","remoteKey":"saved:a","createdAt":1}]"#;
+        std::fs::write(sftp_path_bookmarks_path(&settings_path), legacy)
+            .expect("write legacy file");
+        assert_eq!(
+            load_sftp_path_bookmarks(&settings_path),
+            [bookmark("one", "Work", "saved:a")]
+        );
         std::fs::remove_dir_all(&directory).expect("remove temp directory");
     }
 }

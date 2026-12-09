@@ -13,6 +13,55 @@ mod tests {
     use gpui::TestAppContext;
 
     #[test]
+    fn synchronized_browsing_mirrors_only_ancestor_and_descendant_moves() {
+        for (old, new, counterpart, remote, expected) in [
+            ("/", "/src", "/srv", true, Some("/srv/src")),
+            (
+                "/work/",
+                "/work/src/ui/",
+                "/srv/",
+                true,
+                Some("/srv/src/ui"),
+            ),
+            (
+                r"C:\site",
+                "C:/site/src/ui",
+                "/var/www",
+                true,
+                Some("/var/www/src/ui"),
+            ),
+            (
+                "/var/www",
+                "/var/www/src/ui",
+                r"C:\site",
+                false,
+                Some(r"C:\site\src\ui"),
+            ),
+            (
+                r"C:\site\src",
+                r"C:\site",
+                "/var/www/src",
+                true,
+                Some("/var/www"),
+            ),
+            ("/a/b/c", "/a", r"C:\site\src", false, Some(r"C:\")),
+            ("/var/www", "/etc", "/site", false, None),
+            ("/site", "/site-old/assets", "/srv", true, None),
+            ("/site", "~", "/srv", true, None),
+            ("C:/site", "D:/site/src", "/srv", true, None),
+            (r"C:\site\", "C:/site", "/srv", true, None),
+            ("/site/", "/site", "/srv", true, None),
+            ("/a/b/c", "/a", "/src", false, None),
+        ] {
+            assert_eq!(
+                synchronized_counterpart_path(old, new, counterpart, remote).as_deref(),
+                expected,
+                "{old} -> {new} with counterpart {counterpart}"
+            );
+        }
+    }
+
+    #[test]
     fn sidebar_interactions_suspend_directory_following() {
         let mut sidebar = SftpWorkspaceEntity::default();
         assert!(!sidebar.is_busy_for_auto_follow());
@@ -175,6 +224,73 @@ pub struct SftpCompletionLoad {
     pub parent_path: String,
 }
 
+/// Mirror only moves along a single directory branch, never a jump to another root.
+pub fn synchronized_counterpart_path(
+    old_source: &str,
+    new_source: &str,
+    counterpart_current: &str,
+    counterpart_is_remote: bool,
+) -> Option<String> {
+    fn parts(path: &str) -> Option<Vec<&str>> {
+        if !oxideterm_sftp::is_absolute_remote_path(path) || path.starts_with("//") {
+            return None;
+        }
+        let drive = !path.starts_with('/');
+        let (root, tail) = if drive { path.split_at(2) } else { ("/", path) };
+        let mut parts = vec![root];
+        for part in tail
+            .split(|c| c == '/' || (drive && c == '\\'))
+            .filter(|p| !p.is_empty())
+        {
+            // Resolving dot segments across symlinks requires the source filesystem.
+            if matches!(part, "." | "..") {
+                return None;
+            }
+            parts.push(part);
+        }
+        Some(parts)
+    }
+    let old = parts(old_source)?;
+    let new = parts(new_source)?;
+    let counterpart = parts(counterpart_current)?;
+    let drive = counterpart[0] != "/";
+    let separator = if drive && !counterpart_is_remote && counterpart_current.contains('\\') {
+        '\\'
+    } else {
+        '/'
+    };
+    let mut path = counterpart_current.to_owned();
+    if let Some(children) = new.strip_prefix(old.as_slice()) {
+        if children.is_empty() {
+            return None;
+        }
+        if drive {
+            path = path.replace(['/', '\\'], &separator.to_string());
+        }
+        for child in children {
+            if child.contains('\\') && (drive || counterpart_is_remote) {
+                return None;
+            }
+            if !path.ends_with(separator) {
+                path.push(separator);
+            }
+            path.push_str(child);
+        }
+    } else {
+        let levels = old.strip_prefix(new.as_slice())?.len();
+        if levels >= counterpart.len() {
+            return None;
+        }
+        for _ in 0..levels {
+            path = parent_path(&path, counterpart_is_remote && !drive);
+        }
+        if drive && separator == '/' {
+            path = path.replace('\\', "/");
+        }
+    }
+    Some(path)
+}
+
 pub enum SftpPathLoad {
     Local,
     Remote,
@@ -312,7 +428,7 @@ impl SftpWorkspaceEntity {
         let load = self.set_path(pane, parent.clone(), cx);
         self.completion_selection
             .insert(pane, (parent, candidate.name));
-        if matches!(load, SftpPathLoad::Local) {
+        if pane == SftpPane::Local && self.pair_primary_remote_id.is_none() {
             self.select_completed_path(pane);
         }
         Some(load)
@@ -349,40 +465,120 @@ impl SftpWorkspaceEntity {
         path: String,
         cx: &mut Context<Self>,
     ) -> SftpPathLoad {
+        let mirrored = self.mirrored_path(pane, &path);
+        self.change_path(pane, path, mirrored, cx)
+    }
+
+    fn mirrored_path(&self, pane: SftpPane, path: &str) -> Option<String> {
+        if self.sync_browsing
+            && self.pair_primary_remote_id.is_none()
+            && matches!(self.current_surface_id, Some(SftpSurfaceId::Tab(_)))
+        {
+            let (old, counterpart) = match pane {
+                SftpPane::Local => (&self.local_path, &self.remote_path),
+                SftpPane::Remote => (&self.remote_path, &self.local_path),
+            };
+            synchronized_counterpart_path(old, path, counterpart, pane == SftpPane::Local)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn open_picked_local_folder(
+        &mut self,
+        path: String,
+        audit: BrowseAudit,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_input_focus(None, cx);
+        let mirrored = self.mirrored_path(SftpPane::Local, &path);
+        if matches!(
+            self.browse_local_directory(path, mirrored, audit),
+            SftpPathLoad::Remote
+        ) && let (Some(surface_id), Some(remote_id)) =
+            (self.current_surface_id, self.current_remote_id.clone())
+        {
+            self.request_remote_load();
+            cx.emit(SftpWorkspaceEvent::RemoteLoadReady {
+                surface_id,
+                remote_id,
+                delivery: self.worker_sender(),
+            });
+        }
+        cx.notify();
+    }
+
+    fn browse_local_directory(
+        &mut self,
+        path: String,
+        mirrored: Option<String>,
+        audit: BrowseAudit,
+    ) -> SftpPathLoad {
+        if let Some(remote_id) = self.current_remote_id.clone() {
+            self.local_path_by_remote.insert(remote_id, path.clone());
+        }
+        if audit.run(path, |path| self.apply_local_path(path)).is_err() {
+            self.sync_browsing = false;
+        } else if let Some(remote) = mirrored {
+            self.set_remote_browse_path(remote);
+            return SftpPathLoad::Remote;
+        }
+        SftpPathLoad::Local
+    }
+
+    pub(crate) fn change_path(
+        &mut self,
+        pane: SftpPane,
+        path: String,
+        mirrored: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> SftpPathLoad {
         self.set_input_focus(None, cx);
         let load = match pane {
             SftpPane::Local if self.pair_primary_remote_id.is_some() => {
                 self.apply_pair_primary_path(path);
                 SftpPathLoad::PairPrimary
             }
-            SftpPane::Local => {
-                if let Some(remote_id) = self.current_remote_id.clone() {
-                    self.local_path_by_remote.insert(remote_id, path.clone());
-                }
-                let _ = BrowseAudit::capture().run(path, |path| self.apply_local_path(path));
-                SftpPathLoad::Local
-            }
+            SftpPane::Local => self.browse_local_directory(path, mirrored, BrowseAudit::capture()),
             SftpPane::Remote => {
-                #[cfg(not(target_family = "wasm"))]
-                {
-                    let request = oxideterm_audit::AuditContext::current_request().or_else(|| {
-                        oxideterm_audit::AuditContext::current().map(|mut context| {
-                            context.source = oxideterm_audit::AuditSource::User;
-                            context
-                        })
+                self.set_remote_browse_path(path);
+                if let Some(local) = mirrored {
+                    // Keep the last usable listing when the matching local directory is missing.
+                    let result = BrowseAudit::capture().run(local, |path| {
+                        let files = self.local_host.list(&path)?;
+                        if let Some(id) = &self.current_remote_id {
+                            self.local_path_by_remote.insert(id.clone(), path.clone());
+                        }
+                        self.apply_local_listing(path, files);
+                        Ok::<_, std::io::Error>(())
                     });
-                    self.remote_browse_request = self
-                        .current_remote_id
-                        .clone()
-                        .zip(request)
-                        .map(|(remote_id, context)| (remote_id, path.clone(), context));
+                    if result.is_err() {
+                        self.sync_browsing = false;
+                    }
                 }
-                self.apply_remote_path(path);
                 SftpPathLoad::Remote
             }
         };
         cx.notify();
         load
+    }
+
+    fn set_remote_browse_path(&mut self, path: String) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let request = oxideterm_audit::AuditContext::current_request().or_else(|| {
+                oxideterm_audit::AuditContext::current().map(|mut context| {
+                    context.source = oxideterm_audit::AuditSource::User;
+                    context
+                })
+            });
+            self.remote_browse_request = self
+                .current_remote_id
+                .clone()
+                .zip(request)
+                .map(|(remote_id, context)| (remote_id, path.clone(), context));
+        }
+        self.apply_remote_path(path);
     }
 
     pub fn committed_path_input(&self, pane: SftpPane) -> String {

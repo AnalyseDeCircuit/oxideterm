@@ -224,6 +224,39 @@ impl SftpBrowserView {
         )
     }
 
+    pub(super) fn render_sftp_sync_browsing_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ui = self.sftp_ui_metrics();
+        let theme = self.tokens.ui;
+        let active = self.sftp_view().read(cx).sync_browsing;
+        let mut title = self.i18n.t(if active {
+            "sftp.toolbar.sync_browsing_on"
+        } else {
+            "sftp.toolbar.sync_browsing_off"
+        });
+        title.push('\n');
+        title.push_str(&self.i18n.t("sftp.toolbar.sync_browsing_hint"));
+        self.workspace_tooltip_icon_button(
+            LucideIcon::Link2,
+            ui.size(SFTP_ICON_SM),
+            rgb(if active { theme.accent } else { theme.text }),
+            IconButtonOptions {
+                background: active.then(|| rgb(theme.shell_active_bg())),
+                ..IconButtonOptions::opaque_toolbar(ui.size(SFTP_TOOL_BUTTON), ButtonRadius::Md)
+            },
+            title,
+            "sftp-sync-browsing",
+            true,
+            cx.listener(|this, _, _, cx| {
+                this.sftp_view().update(cx, |sftp, cx| {
+                    sftp.sync_browsing = !sftp.sync_browsing;
+                    cx.notify();
+                });
+                cx.stop_propagation();
+            }),
+            cx.entity(),
+        )
+    }
+
     pub(super) fn render_sftp_bookmarks_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let ui = self.sftp_ui_metrics();
         // A remote-to-remote pair has no local pane; the saved pair would be
