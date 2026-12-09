@@ -10,14 +10,14 @@ use crate::{
 
 pub const CANVAS_LOCAL_NODE_ID: &str = "__local__";
 pub const CANVAS_LOCAL_WIDTH: f32 = 248.0;
-pub const CANVAS_LOCAL_HEADER_HEIGHT: f32 = 44.0;
-pub const CANVAS_LOCAL_MIN_HEIGHT: f32 = 168.0;
+pub const CANVAS_LOCAL_HEADER_HEIGHT: f32 = 40.0;
+pub const CANVAS_LOCAL_MIN_HEIGHT: f32 = 152.0;
 pub const CANVAS_LOCAL_PORT_SLOT_HEIGHT: f32 = 26.0;
-pub const CANVAS_LOCAL_PORT_TOP_PAD: f32 = 54.0;
+pub const CANVAS_LOCAL_PORT_TOP_PAD: f32 = 50.0;
 
-pub const CANVAS_HOST_WIDTH: f32 = 368.0;
-pub const CANVAS_HOST_HEADER_HEIGHT: f32 = 52.0;
-pub const CANVAS_HOST_NO_FORWARDS_FOOTER_HEIGHT: f32 = 38.0;
+pub const CANVAS_HOST_WIDTH: f32 = 348.0;
+pub const CANVAS_HOST_HEADER_HEIGHT: f32 = 50.0;
+pub const CANVAS_HOST_NO_FORWARDS_FOOTER_HEIGHT: f32 = 32.0;
 pub const CANVAS_HOST_SECTION_LABEL_HEIGHT: f32 = 22.0;
 pub const CANVAS_HOST_FORWARD_ROW_HEIGHT: f32 = 54.0;
 pub const CANVAS_HOST_FORWARD_ANCHOR_IN_ROW: f32 = 27.0;
@@ -28,10 +28,18 @@ pub const CANVAS_ROW_GAP_Y: f32 = 20.0;
 pub const CANVAS_HOP_GAP_X: f32 = 84.0;
 pub const CANVAS_MARGIN: f32 = 48.0;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum CanvasSide {
     Left,
     Right,
+    Top,
+    Bottom,
+}
+
+impl CanvasSide {
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -413,7 +421,9 @@ impl ConnectionCanvasLayout {
                 );
                 match local_side {
                     CanvasSide::Left => left_entries.push(entry),
-                    CanvasSide::Right => right_entries.push(entry),
+                    CanvasSide::Right | CanvasSide::Top | CanvasSide::Bottom => {
+                        right_entries.push(entry)
+                    }
                 }
             }
         }
@@ -484,66 +494,161 @@ impl ConnectionCanvasLayout {
             );
         }
 
-        let mut wires = Vec::new();
+        let local_rect = CanvasRect {
+            x: local_x,
+            y: local_y,
+            width: CANVAS_LOCAL_WIDTH,
+            height: local_height,
+        };
+        let host_rect = |host: &CanvasHostNode| CanvasRect {
+            x: host.x,
+            y: host.y,
+            width: host.width,
+            height: host.height,
+        };
+
+        // Collect all tunnel (non-forward) wires first with 4-way smart sides, then
+        // distribute anchors cleanly along each occupied card edge so parallel wires
+        // never stack on one pixel or cross unnecessarily.
+        struct PendingTunnelWire {
+            id: String,
+            from_node_id: String,
+            to_node_id: String,
+            from_rect: CanvasRect,
+            to_rect: CanvasRect,
+            from_side: CanvasSide,
+            to_side: CanvasSide,
+            is_jump: bool,
+            status: TopologyViewStatus,
+        }
+
+        let mut pending_tunnels = Vec::new();
         for host in &hosts {
             if let Some(parent_id) = &host.parent_connection_id
                 && let Some(&parent_idx) = host_index_by_id.get(parent_id)
             {
                 let parent = &hosts[parent_idx];
-                let parent_center_x = parent.x + parent.width * 0.5;
-                let child_center_x = host.x + host.width * 0.5;
-                let (from_side, to_side) = if child_center_x >= parent_center_x {
-                    (CanvasSide::Right, CanvasSide::Left)
-                } else {
-                    (CanvasSide::Left, CanvasSide::Right)
-                };
-                wires.push(CanvasWire {
+                let from_rect = host_rect(parent);
+                let to_rect = host_rect(host);
+                let (from_side, to_side) = choose_connection_sides(from_rect, to_rect);
+                pending_tunnels.push(PendingTunnelWire {
                     id: format!("jump:{parent_id}->{}", host.connection_id),
                     from_node_id: parent_id.clone(),
                     to_node_id: host.connection_id.clone(),
-                    from_x: match from_side {
-                        CanvasSide::Left => parent.x,
-                        CanvasSide::Right => parent.x + parent.width,
-                    },
-                    from_y: parent.y + CANVAS_HOST_HEADER_HEIGHT * 0.5,
-                    to_x: match to_side {
-                        CanvasSide::Left => host.x,
-                        CanvasSide::Right => host.x + host.width,
-                    },
-                    to_y: host.y + CANVAS_HOST_HEADER_HEIGHT * 0.5,
+                    from_rect,
+                    to_rect,
                     from_side,
                     to_side,
-                    kind: CanvasWireKind::SshTunnel {
-                        is_jump: true,
-                        status: host.view_status,
-                    },
+                    is_jump: true,
+                    status: host.view_status,
                 });
             } else if host.forwards.is_empty() {
-                let from_side = opposite_side(host.facing_local_side);
-                let to_side = host.facing_local_side;
-                wires.push(CanvasWire {
+                let to_rect = host_rect(host);
+                let (from_side, to_side) = choose_connection_sides(local_rect, to_rect);
+                pending_tunnels.push(PendingTunnelWire {
                     id: format!("ssh:local->{}", host.connection_id),
                     from_node_id: CANVAS_LOCAL_NODE_ID.to_string(),
                     to_node_id: host.connection_id.clone(),
-                    from_x: match from_side {
-                        CanvasSide::Left => local_x,
-                        CanvasSide::Right => local_x + CANVAS_LOCAL_WIDTH,
-                    },
-                    from_y: local_y + CANVAS_LOCAL_HEADER_HEIGHT * 0.5,
-                    to_x: match to_side {
-                        CanvasSide::Left => host.x,
-                        CanvasSide::Right => host.x + host.width,
-                    },
-                    to_y: host.y + CANVAS_HOST_HEADER_HEIGHT * 0.5,
+                    from_rect: local_rect,
+                    to_rect,
                     from_side,
                     to_side,
-                    kind: CanvasWireKind::SshTunnel {
-                        is_jump: false,
-                        status: host.view_status,
-                    },
+                    is_jump: false,
+                    status: host.view_status,
                 });
             }
+        }
 
+        // Group tunnel endpoints by (node_id, side) and sort each edge's slots by the
+        // opposite endpoint's center coordinate so wires fan out in natural visual order.
+        let mut edge_slots: HashMap<(String, CanvasSide), Vec<(f32, usize, bool)>> = HashMap::new();
+        for (idx, tunnel) in pending_tunnels.iter().enumerate() {
+            let from_sort_key = if tunnel.from_side.is_vertical() {
+                tunnel.to_rect.center_x()
+            } else {
+                tunnel.to_rect.center_y()
+            };
+            edge_slots
+                .entry((tunnel.from_node_id.clone(), tunnel.from_side))
+                .or_default()
+                .push((from_sort_key, idx, true));
+
+            let to_sort_key = if tunnel.to_side.is_vertical() {
+                tunnel.from_rect.center_x()
+            } else {
+                tunnel.from_rect.center_y()
+            };
+            edge_slots
+                .entry((tunnel.to_node_id.clone(), tunnel.to_side))
+                .or_default()
+                .push((to_sort_key, idx, false));
+        }
+
+        let mut from_anchors = vec![(0.0_f32, 0.0_f32); pending_tunnels.len()];
+        let mut to_anchors = vec![(0.0_f32, 0.0_f32); pending_tunnels.len()];
+
+        for ((node_id, side), mut entries) in edge_slots {
+            entries.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let rect = if node_id == CANVAS_LOCAL_NODE_ID {
+                local_rect
+            } else if let Some(&host_idx) = host_index_by_id.get(&node_id) {
+                host_rect(&hosts[host_idx])
+            } else {
+                continue;
+            };
+            // On Local Hub sides that already hold port-forward pills, keep plain SSH
+            // anchors clear of the port pills by anchoring in the remaining lower span
+            // when possible.
+            let reserved_top = if node_id == CANVAS_LOCAL_NODE_ID {
+                match side {
+                    CanvasSide::Left if !left_handles.is_empty() => {
+                        CANVAS_LOCAL_PORT_TOP_PAD
+                            + (left_handles.len() as f32 * CANVAS_LOCAL_PORT_SLOT_HEIGHT)
+                            + 6.0
+                    }
+                    CanvasSide::Right if !right_handles.is_empty() => {
+                        CANVAS_LOCAL_PORT_TOP_PAD
+                            + (right_handles.len() as f32 * CANVAS_LOCAL_PORT_SLOT_HEIGHT)
+                            + 6.0
+                    }
+                    _ => 0.0,
+                }
+            } else {
+                0.0
+            };
+
+            let coords = distribute_side_anchors(rect, side, entries.len(), reserved_top);
+            for ((_, wire_idx, is_from), pos) in entries.into_iter().zip(coords) {
+                if is_from {
+                    from_anchors[wire_idx] = pos;
+                } else {
+                    to_anchors[wire_idx] = pos;
+                }
+            }
+        }
+
+        let mut wires = Vec::with_capacity(pending_tunnels.len() + total_forward_count);
+        for (idx, tunnel) in pending_tunnels.into_iter().enumerate() {
+            let (from_x, from_y) = from_anchors[idx];
+            let (to_x, to_y) = to_anchors[idx];
+            wires.push(CanvasWire {
+                id: tunnel.id,
+                from_node_id: tunnel.from_node_id,
+                to_node_id: tunnel.to_node_id,
+                from_x,
+                from_y,
+                to_x,
+                to_y,
+                from_side: tunnel.from_side,
+                to_side: tunnel.to_side,
+                kind: CanvasWireKind::SshTunnel {
+                    is_jump: tunnel.is_jump,
+                    status: tunnel.status,
+                },
+            });
+        }
+
+        for host in &hosts {
             for fwd in &host.forwards {
                 let (local_side, local_anchor_y) = local_anchor_by_fwd
                     .get(fwd.id.as_str())
@@ -555,10 +660,12 @@ impl ConnectionCanvasLayout {
                 let from_x = match local_side {
                     CanvasSide::Left => local_x,
                     CanvasSide::Right => local_x + CANVAS_LOCAL_WIDTH,
+                    CanvasSide::Top | CanvasSide::Bottom => local_x + CANVAS_LOCAL_WIDTH * 0.5,
                 };
                 let to_x = match fwd.host_side {
                     CanvasSide::Left => host.x,
                     CanvasSide::Right => host.x + host.width,
+                    CanvasSide::Top | CanvasSide::Bottom => host.x + host.width * 0.5,
                 };
                 wires.push(CanvasWire {
                     id: format!("fwd:{}:{}", host.connection_id, fwd.id),
@@ -638,10 +745,125 @@ pub fn host_card_height(forward_count: usize) -> f32 {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct CanvasRect {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+}
+
+impl CanvasRect {
+    fn center_x(self) -> f32 {
+        self.x + self.width * 0.5
+    }
+
+    fn center_y(self) -> f32 {
+        self.y + self.height * 0.5
+    }
+}
+
+/// Picks the cleanest facing sides between two cards using signed edge-to-edge gaps
+/// rather than center X alone, switching to Top/Bottom when cards stack vertically or
+/// overlap horizontally.
+fn choose_connection_sides(from: CanvasRect, to: CanvasRect) -> (CanvasSide, CanvasSide) {
+    let gap_right = to.x - (from.x + from.width);
+    let gap_left = from.x - (to.x + to.width);
+    let gap_bottom = to.y - (from.y + from.height);
+    let gap_top = from.y - (to.y + to.height);
+
+    let h_gap = gap_right.max(gap_left);
+    let v_gap = gap_bottom.max(gap_top);
+
+    let horizontal = if to.center_x() >= from.center_x() {
+        (CanvasSide::Right, CanvasSide::Left)
+    } else {
+        (CanvasSide::Left, CanvasSide::Right)
+    };
+    let vertical = if to.center_y() >= from.center_y() {
+        (CanvasSide::Bottom, CanvasSide::Top)
+    } else {
+        (CanvasSide::Top, CanvasSide::Bottom)
+    };
+
+    if h_gap > 0.0 && v_gap <= 0.0 {
+        horizontal
+    } else if v_gap > 0.0 && h_gap <= 0.0 {
+        vertical
+    } else if h_gap > 0.0 && v_gap > 0.0 {
+        // Favor horizontal flow slightly so the default left-to-right tree stays crisp,
+        // switching to vertical edges once vertical separation dominates.
+        if v_gap > h_gap * 1.25 {
+            vertical
+        } else {
+            horizontal
+        }
+    } else {
+        // Overlapping cards: route along whichever center axis separates them more.
+        let dx = (to.center_x() - from.center_x()).abs();
+        let dy = (to.center_y() - from.center_y()).abs();
+        if dy > dx { vertical } else { horizontal }
+    }
+}
+
+fn distribute_side_anchors(
+    rect: CanvasRect,
+    side: CanvasSide,
+    count: usize,
+    reserved_top: f32,
+) -> Vec<(f32, f32)> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let (edge_start, edge_end, pad, max_step) = match side {
+        CanvasSide::Left | CanvasSide::Right => {
+            let top = if reserved_top > 0.0 && reserved_top < rect.height - 20.0 {
+                rect.y + reserved_top
+            } else {
+                rect.y
+            };
+            (top, rect.y + rect.height, 20.0_f32, 26.0_f32)
+        }
+        CanvasSide::Top | CanvasSide::Bottom => (rect.x, rect.x + rect.width, 32.0_f32, 34.0_f32),
+    };
+
+    let usable_start = edge_start + pad.min((edge_end - edge_start) * 0.4);
+    let usable_end = (edge_end - pad.min((edge_end - edge_start) * 0.4)).max(usable_start);
+    let usable_span = usable_end - usable_start;
+    let center = (usable_start + usable_end) * 0.5;
+
+    let coords: Vec<f32> = if count == 1 {
+        vec![center]
+    } else {
+        let desired_step = (usable_span / count as f32).clamp(14.0, max_step);
+        let spread = desired_step * (count - 1) as f32;
+        let step = if spread > usable_span {
+            usable_span / (count - 1) as f32
+        } else {
+            desired_step
+        };
+        let actual_spread = step * (count - 1) as f32;
+        let first = center - actual_spread * 0.5;
+        (0..count).map(|i| first + i as f32 * step).collect()
+    };
+
+    coords
+        .into_iter()
+        .map(|pos| match side {
+            CanvasSide::Left => (rect.x, pos),
+            CanvasSide::Right => (rect.x + rect.width, pos),
+            CanvasSide::Top => (pos, rect.y),
+            CanvasSide::Bottom => (pos, rect.y + rect.height),
+        })
+        .collect()
+}
+
 fn opposite_side(side: CanvasSide) -> CanvasSide {
     match side {
         CanvasSide::Left => CanvasSide::Right,
         CanvasSide::Right => CanvasSide::Left,
+        CanvasSide::Top => CanvasSide::Bottom,
+        CanvasSide::Bottom => CanvasSide::Top,
     }
 }
 
@@ -883,5 +1105,85 @@ mod tests {
         assert_eq!(dragged_layout.hosts[0].facing_local_side, CanvasSide::Right);
         assert_eq!(dragged_layout.local.left_handles.len(), 1);
         assert!(dragged_layout.local.right_handles.is_empty());
+    }
+
+    #[test]
+    fn single_host_tunnel_wire_aligns_horizontally_on_card_midpoints() {
+        let snapshot = ConnectionTopologySnapshot::new(
+            vec![sample_node(
+                "conn-a",
+                None,
+                "alpha.example",
+                ConnectionTopologyStatus::Active,
+                0,
+            )],
+            vec![],
+        );
+        let layout = ConnectionCanvasLayout::build(&snapshot, &HashMap::new(), &HashMap::new());
+        assert_eq!(layout.wires.len(), 1);
+        let wire = &layout.wires[0];
+        assert_eq!(wire.from_side, CanvasSide::Right);
+        assert_eq!(wire.to_side, CanvasSide::Left);
+        assert!((wire.from_y - wire.to_y).abs() < 0.01);
+        assert!((wire.from_y - (layout.local.y + layout.local.height * 0.5)).abs() < 0.01);
+        assert!((wire.to_y - (layout.hosts[0].y + layout.hosts[0].height * 0.5)).abs() < 0.01);
+    }
+
+    #[test]
+    fn multiple_hosts_spread_distinct_ordered_anchors_and_switch_to_vertical_edges() {
+        let snapshot = ConnectionTopologySnapshot::new(
+            vec![
+                sample_node(
+                    "conn-a",
+                    None,
+                    "a.example",
+                    ConnectionTopologyStatus::Active,
+                    0,
+                ),
+                sample_node(
+                    "conn-b",
+                    None,
+                    "b.example",
+                    ConnectionTopologyStatus::Active,
+                    0,
+                ),
+                sample_node(
+                    "conn-c",
+                    None,
+                    "c.example",
+                    ConnectionTopologyStatus::Active,
+                    0,
+                ),
+            ],
+            vec![],
+        );
+        let layout = ConnectionCanvasLayout::build(&snapshot, &HashMap::new(), &HashMap::new());
+        let mut from_ys: Vec<f32> = layout.wires.iter().map(|w| w.from_y).collect();
+        from_ys.sort_by(f32::total_cmp);
+        assert_eq!(from_ys.len(), 3);
+        assert!(from_ys[0] < from_ys[1] && from_ys[1] < from_ys[2]);
+
+        // Dragging conn-a directly above Local Hub switches the link to Top -> Bottom.
+        let mut offsets = HashMap::new();
+        let base_host_a = layout
+            .hosts
+            .iter()
+            .find(|h| h.connection_id == "conn-a")
+            .unwrap();
+        offsets.insert(
+            "conn-a".to_string(),
+            (
+                layout.local.x - base_host_a.x,
+                layout.local.y - base_host_a.y - 220.0,
+            ),
+        );
+        let vertical_layout = ConnectionCanvasLayout::build(&snapshot, &HashMap::new(), &offsets);
+        let wire_a = vertical_layout
+            .wires
+            .iter()
+            .find(|w| w.to_node_id == "conn-a")
+            .unwrap();
+        assert_eq!(wire_a.from_side, CanvasSide::Top);
+        assert_eq!(wire_a.to_side, CanvasSide::Bottom);
     }
 }

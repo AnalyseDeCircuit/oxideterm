@@ -46,6 +46,15 @@ pub fn forward_wire_color(
     }
 }
 
+fn side_normal(side: CanvasSide) -> (f32, f32) {
+    match side {
+        CanvasSide::Left => (-1.0, 0.0),
+        CanvasSide::Right => (1.0, 0.0),
+        CanvasSide::Top => (0.0, -1.0),
+        CanvasSide::Bottom => (0.0, 1.0),
+    }
+}
+
 fn wire_control_points(
     wire: &CanvasWire,
     scale: f32,
@@ -64,20 +73,19 @@ fn wire_control_points(
 
     let horiz = (to_x - from_x).abs();
     let vert = (to_y - from_y).abs();
-    let pull = (horiz * 0.42 + vert * 0.05).max(40.0 * scale);
+    let (primary, secondary) = if wire.from_side.is_vertical() {
+        (vert, horiz)
+    } else {
+        (horiz, vert)
+    };
+    let pull = (primary * 0.45 + secondary * 0.08).clamp(18.0 * scale, 140.0 * scale);
 
-    let from_sign = match wire.from_side {
-        CanvasSide::Left => -1.0,
-        CanvasSide::Right => 1.0,
-    };
-    let to_sign = match wire.to_side {
-        CanvasSide::Left => -1.0,
-        CanvasSide::Right => 1.0,
-    };
+    let (from_nx, from_ny) = side_normal(wire.from_side);
+    let (to_nx, to_ny) = side_normal(wire.to_side);
 
     let p0 = point(px(from_x), px(from_y));
-    let c1 = point(px(from_x + from_sign * pull), px(from_y));
-    let c2 = point(px(to_x + to_sign * pull), px(to_y));
+    let c1 = point(px(from_x + from_nx * pull), px(from_y + from_ny * pull));
+    let c2 = point(px(to_x + to_nx * pull), px(to_y + to_ny * pull));
     let p3 = point(px(to_x), px(to_y));
     (p0, c1, c2, p3)
 }
@@ -105,22 +113,33 @@ fn eval_cubic_bezier(
     point(px(x), px(y))
 }
 
-fn paint_anchor_square(
+fn paint_anchor_dot(
     window: &mut Window,
     center: gpui::Point<gpui::Pixels>,
-    half_size: f32,
     radius: f32,
-    color: gpui::Rgba,
+    ring_color: gpui::Rgba,
+    core_color: gpui::Rgba,
 ) {
-    let s = px(half_size);
-    let bounds = gpui::Bounds {
-        origin: point(center.x - s, center.y - s),
-        size: gpui::size(s * 2.0, s * 2.0),
-    };
+    let outer = px(radius);
     window.paint_quad(gpui::quad(
-        bounds,
-        px(radius),
-        color,
+        gpui::Bounds {
+            origin: point(center.x - outer, center.y - outer),
+            size: gpui::size(outer * 2.0, outer * 2.0),
+        },
+        outer,
+        ring_color,
+        gpui::Edges::default(),
+        gpui::transparent_black(),
+        gpui::BorderStyle::default(),
+    ));
+    let inner = px((radius * 0.62).max(1.2));
+    window.paint_quad(gpui::quad(
+        gpui::Bounds {
+            origin: point(center.x - inner, center.y - inner),
+            size: gpui::size(inner * 2.0, inner * 2.0),
+        },
+        inner,
+        core_color,
         gpui::Edges::default(),
         gpui::transparent_black(),
         gpui::BorderStyle::default(),
@@ -260,18 +279,19 @@ pub fn runtime_canvas_backdrop_and_wires(
                                 window.paint_path(path, rgba((base_color << 8) | 0xeb));
                             }
 
-                            paint_anchor_square(
+                            let ring_color = rgba((theme.bg_elevated << 8) | 0xff);
+                            paint_anchor_dot(
                                 window,
                                 p0,
-                                2.8 * k,
-                                1.5 * k,
+                                4.0 * k,
+                                ring_color,
                                 rgba((base_color << 8) | 0xff),
                             );
-                            paint_anchor_square(
+                            paint_anchor_dot(
                                 window,
                                 p3,
-                                2.8 * k,
-                                1.5 * k,
+                                4.0 * k,
+                                ring_color,
                                 rgba((base_color << 8) | 0xff),
                             );
 
@@ -280,11 +300,11 @@ pub fn runtime_canvas_backdrop_and_wires(
                                 && *active_connections > 0
                             {
                                 let bead = eval_cubic_bezier(p0, c1, c2, p3, phase);
-                                paint_anchor_square(
+                                paint_anchor_dot(
                                     window,
                                     bead,
-                                    3.2 * k,
-                                    3.2 * k,
+                                    3.6 * k,
+                                    rgba((base_color << 8) | 0x55),
                                     rgba((base_color << 8) | 0xff),
                                 );
                             }
@@ -301,18 +321,19 @@ pub fn runtime_canvas_backdrop_and_wires(
                             if let Ok(path) = dashed.build() {
                                 window.paint_path(path, rgba((stroke_color << 8) | alpha));
                             }
-                            paint_anchor_square(
+                            let ring_color = rgba((theme.bg_elevated << 8) | 0xff);
+                            paint_anchor_dot(
                                 window,
                                 p0,
-                                2.2 * k,
-                                1.0 * k,
+                                3.4 * k,
+                                ring_color,
                                 rgba((stroke_color << 8) | 0xc8),
                             );
-                            paint_anchor_square(
+                            paint_anchor_dot(
                                 window,
                                 p3,
-                                2.2 * k,
-                                1.0 * k,
+                                3.4 * k,
+                                ring_color,
                                 rgba((stroke_color << 8) | 0xc8),
                             );
                         }
@@ -346,19 +367,20 @@ pub fn runtime_canvas_backdrop_and_wires(
                                 window.paint_path(path, rgba((color << 8) | 0xdc));
                             }
                         }
-                        paint_anchor_square(
+                        let ring_color = rgba((theme.bg_elevated << 8) | 0xff);
+                        paint_anchor_dot(
                             window,
                             p0,
-                            2.5 * k,
-                            1.0 * k,
-                            rgba((color << 8) | 0xe6),
+                            3.8 * k,
+                            ring_color,
+                            rgba((color << 8) | 0xf0),
                         );
-                        paint_anchor_square(
+                        paint_anchor_dot(
                             window,
                             p3,
-                            2.5 * k,
-                            1.0 * k,
-                            rgba((color << 8) | 0xe6),
+                            3.8 * k,
+                            ring_color,
+                            rgba((color << 8) | 0xf0),
                         );
                     }
                 }

@@ -113,11 +113,11 @@ fn card_shell_surface(
     let theme = tokens.ui;
     let is_light = is_light_bg(theme.bg);
     let bg_alpha = if has_background {
-        0xdc
+        0xeb
     } else if is_light {
-        0xfc
+        0xfd
     } else {
-        0xf5
+        0xf8
     };
     let border_color = if selected {
         rgba((theme.accent << 8) | 0xe8)
@@ -201,15 +201,15 @@ pub fn render_local_hub_card(
             }
         });
 
-    // Docked oxide header band matching outer corner radius cleanly
+    // Docked header band with subtle icon badge and contextual status pill.
     let header = div()
         .h(px(CANVAS_LOCAL_HEADER_HEIGHT * k))
         .w_full()
-        .px(px(scaled_px(12.0, k)))
+        .px(px(scaled_px(10.0, k)))
         .rounded_t(px(rounded_shell_child_radius(radius)))
-        .bg(rgba((theme.bg_panel << 8) | 0xdc))
+        .bg(rgba((theme.bg_panel << 8) | 0xe4))
         .border_b_1()
-        .border_color(rgba((theme.border << 8) | 0x80))
+        .border_color(rgba((theme.border << 8) | 0x70))
         .flex()
         .items_center()
         .justify_between()
@@ -218,12 +218,22 @@ pub fn render_local_hub_card(
             div()
                 .flex()
                 .items_center()
-                .gap(px(scaled_px(8.0, k)))
+                .gap(px(scaled_px(7.0, k)))
                 .child(
-                    svg()
-                        .path(LucideIcon::Monitor.path())
-                        .size(px(scaled_px(14.5, k)))
-                        .text_color(rgb(theme.accent)),
+                    div()
+                        .w(px(scaled_px(22.0, k)))
+                        .h(px(scaled_px(22.0, k)))
+                        .rounded(px(scaled_px(tokens.radii.sm, k)))
+                        .bg(rgba((theme.accent << 8) | 0x1a))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            svg()
+                                .path(LucideIcon::Monitor.path())
+                                .size(px(scaled_px(13.0, k)))
+                                .text_color(rgb(theme.accent)),
+                        ),
                 )
                 .child(
                     div()
@@ -240,60 +250,108 @@ pub fn render_local_hub_card(
                         )),
                 ),
         )
-        .child(
-            div()
-                .px(px(scaled_px(6.0, k)))
-                .py(px(scaled_px(1.5, k)))
-                .rounded(px(scaled_px(tokens.radii.sm, k)))
-                .bg(rgba((theme.accent << 8) | 0x1c))
-                .border_1()
-                .border_color(rgba((theme.accent << 8) | 0x55))
-                .font_family(mono_family.clone())
-                .text_size(px(scaled_text(10.0, k)))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme.accent))
-                .child(format!(
-                    "{}/{}",
-                    local.active_forward_count, local.total_forward_count
-                )),
-        );
+        .when(local.total_forward_count > 0, |hdr| {
+            hdr.child(
+                div()
+                    .px(px(scaled_px(6.0, k)))
+                    .py(px(scaled_px(1.5, k)))
+                    .rounded(px(scaled_px(tokens.radii.sm, k)))
+                    .bg(rgba((theme.accent << 8) | 0x1c))
+                    .border_1()
+                    .border_color(rgba((theme.accent << 8) | 0x55))
+                    .font_family(mono_family.clone())
+                    .text_size(px(scaled_text(9.5, k)))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme.accent))
+                    .child(format!(
+                        "{}/{}",
+                        local.active_forward_count, local.total_forward_count
+                    )),
+            )
+        });
 
     card = card.child(header);
 
-    // Telemetry key-value body inside Local Gateway
+    // Compact 2x2 telemetry tiles inside Local Gateway so card space is balanced
+    // without awkward trailing dead space.
     let left_pad = if has_left_ports {
-        scaled_px(56.0, k)
+        scaled_px(54.0, k)
     } else {
-        scaled_px(12.0, k)
+        scaled_px(10.0, k)
     };
     let right_pad = if has_right_ports {
-        scaled_px(56.0, k)
+        scaled_px(54.0, k)
     } else {
-        scaled_px(12.0, k)
+        scaled_px(10.0, k)
     };
 
-    let stat_line = |label: String, value: String| {
+    let metric_tile = |label: String, value: String, value_color: u32| {
         div()
+            .flex_1()
+            .min_w_0()
+            .px(px(scaled_px(8.0, k)))
+            .py(px(scaled_px(5.5, k)))
+            .rounded(px(scaled_px(tokens.radii.sm, k)))
+            .bg(rgba((theme.bg_sunken << 8) | 0x99))
+            .border_1()
+            .border_color(rgba((theme.border << 8) | 0x45))
             .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(scaled_px(6.0, k)))
+            .flex_col()
+            .gap(px(scaled_px(2.0, k)))
             .child(
                 div()
                     .truncate()
-                    .text_size(px(scaled_text(10.5, k)))
+                    .text_size(px(scaled_text(9.0, k)))
                     .text_color(rgb(theme.text_muted))
                     .child(label),
             )
             .child(
                 div()
-                    .flex_none()
+                    .truncate()
                     .font_family(mono_family.clone())
-                    .text_size(px(scaled_text(10.5, k)))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(theme.text))
+                    .text_size(px(scaled_text(12.0, k)))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(value_color))
                     .child(value),
             )
+    };
+
+    let pool_value = if telemetry.idle_connections > 0 {
+        format!(
+            "{} / {}",
+            telemetry.active_connections, telemetry.idle_connections
+        )
+    } else {
+        telemetry.active_connections.to_string()
+    };
+    let terminal_value = if telemetry.local_terminals > 0 {
+        format!("{}+{}", telemetry.terminals, telemetry.local_terminals)
+    } else {
+        telemetry.terminals.to_string()
+    };
+    let fourth_tile = if telemetry.ide_projects > 0 && local.total_forward_count == 0 {
+        metric_tile(
+            labels.ide_label.clone(),
+            telemetry.ide_projects.to_string(),
+            theme.accent,
+        )
+    } else {
+        metric_tile(
+            labels.forwards_heading.clone(),
+            if local.total_forward_count > 0 {
+                format!(
+                    "{}/{}",
+                    local.active_forward_count, local.total_forward_count
+                )
+            } else {
+                "0".to_string()
+            },
+            if local.active_forward_count > 0 {
+                theme.accent
+            } else {
+                theme.text_muted
+            },
+        )
     };
 
     let mut telemetry_body = div()
@@ -301,48 +359,60 @@ pub fn render_local_hub_card(
         .w_full()
         .pl(px(left_pad))
         .pr(px(right_pad))
-        .py(px(scaled_px(10.0, k)))
+        .py(px(scaled_px(8.0, k)))
         .flex()
         .flex_col()
+        .justify_between()
         .gap(px(scaled_px(6.0, k)))
-        .child(stat_line(
-            labels.pool_label.clone(),
-            format!(
-                "{} / {}",
-                telemetry.active_connections, telemetry.idle_connections
-            ),
-        ))
-        .child(stat_line(
-            labels.terminals_label.clone(),
-            telemetry.terminals.to_string(),
-        ))
-        .when(telemetry.local_terminals > 0, |body| {
-            body.child(stat_line(
-                labels.local_shells_label.clone(),
-                telemetry.local_terminals.to_string(),
-            ))
-        })
-        .child(stat_line(
-            labels.sftp_label.clone(),
-            telemetry.sftp_sessions.to_string(),
-        ));
-
-    if telemetry.ide_projects > 0 {
-        telemetry_body = telemetry_body.child(stat_line(
-            labels.ide_label.clone(),
-            telemetry.ide_projects.to_string(),
-        ));
-    }
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(scaled_px(6.0, k)))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(scaled_px(6.0, k)))
+                        .child(metric_tile(
+                            labels.pool_label.clone(),
+                            pool_value,
+                            if telemetry.active_connections > 0 {
+                                MONITOR_EMERALD_DARK
+                            } else {
+                                theme.text_heading
+                            },
+                        ))
+                        .child(metric_tile(
+                            labels.terminals_label.clone(),
+                            terminal_value,
+                            theme.text_heading,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(scaled_px(6.0, k)))
+                        .child(metric_tile(
+                            labels.sftp_label.clone(),
+                            telemetry.sftp_sessions.to_string(),
+                            if telemetry.sftp_sessions > 0 {
+                                theme.text_heading
+                            } else {
+                                theme.text_muted
+                            },
+                        ))
+                        .child(fourth_tile),
+                ),
+        );
 
     if telemetry.total_bytes_sent > 0 || telemetry.total_bytes_received > 0 {
         telemetry_body = telemetry_body.child(
             div()
-                .mt(px(scaled_px(2.0, k)))
-                .pt(px(scaled_px(5.0, k)))
+                .pt(px(scaled_px(4.0, k)))
                 .border_t_1()
                 .border_color(rgba((theme.border << 8) | 0x45))
                 .font_family(mono_family.clone())
-                .text_size(px(scaled_text(9.5, k)))
+                .text_size(px(scaled_text(9.0, k)))
                 .text_color(rgb(theme.text_muted))
                 .child(format!(
                     "↑ {}  ↓ {}",
@@ -383,7 +453,9 @@ pub fn render_local_hub_card(
             .child(port.to_string());
         match side {
             CanvasSide::Left => tab.left(px(scaled_px(4.0, k))),
-            CanvasSide::Right => tab.right(px(scaled_px(4.0, k))),
+            CanvasSide::Right | CanvasSide::Top | CanvasSide::Bottom => {
+                tab.right(px(scaled_px(4.0, k)))
+            }
         }
     };
 
@@ -648,143 +720,208 @@ pub fn render_host_matrix_card(
         },
     ));
 
+    let show_subtitle = !host_addr.is_empty() && host_addr != host.display_name;
+    let status_bar_h = 2.0_f32;
     let header = div()
         .h(px(CANVAS_HOST_HEADER_HEIGHT * k))
         .w_full()
-        .px(px(scaled_px(12.0, k)))
         .rounded_t(px(rounded_shell_child_radius(radius)))
-        .bg(rgba((theme.bg_panel << 8) | 0xc8))
+        .bg(rgba((theme.bg_panel << 8) | 0xdc))
         .border_b_1()
-        .border_color(rgba((theme.border << 8) | 0x70))
+        .border_color(rgba((theme.border << 8) | 0x66))
         .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(scaled_px(8.0, k)))
+        .flex_col()
         .child(
             div()
-                .min_w_0()
+                .h(px((status_bar_h * k).max(1.5)))
+                .w_full()
+                .bg(rgba((status_color << 8) | 0xd8)),
+        )
+        .child(
+            div()
                 .flex_1()
+                .w_full()
+                .px(px(scaled_px(10.0, k)))
                 .flex()
                 .items_center()
+                .justify_between()
                 .gap(px(scaled_px(8.0, k)))
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(scaled_px(5.0, k)))
-                        .child(
-                            div()
-                                .w(px(scaled_px(6.5, k)))
-                                .h(px(scaled_px(6.5, k)))
-                                .rounded_full()
-                                .bg(rgb(status_color)),
-                        )
-                        .child(
-                            svg()
-                                .path(header_icon)
-                                .size(px(scaled_px(14.0, k)))
-                                .text_color(rgb(status_color)),
-                        ),
-                )
                 .child(
                     div()
                         .min_w_0()
                         .flex_1()
                         .flex()
-                        .flex_col()
-                        .gap(px(scaled_px(1.5, k)))
+                        .items_center()
+                        .gap(px(scaled_px(8.0, k)))
                         .child(
                             div()
-                                .min_w_0()
+                                .flex_none()
+                                .w(px(scaled_px(24.0, k)))
+                                .h(px(scaled_px(24.0, k)))
+                                .rounded(px(scaled_px(tokens.radii.sm, k)))
+                                .bg(rgba((status_color << 8) | 0x1a))
                                 .flex()
                                 .items_center()
-                                .gap(px(scaled_px(6.0, k)))
+                                .justify_center()
                                 .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(scaled_text(12.5, k)))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(theme.text_heading))
-                                        .child(selectable_text.render_label(
-                                            HostToolsTextRole::NonSelectable,
-                                            "runtime-canvas-host-title",
-                                            conn_id.clone(),
-                                            host.display_name.clone(),
-                                            theme.text_heading,
-                                            cx,
-                                        )),
-                                )
-                                .when_some(host.protocol_badge.clone(), |title_row, badge| {
-                                    title_row.child(
-                                        div()
-                                            .flex_none()
-                                            .px(px(scaled_px(4.5, k)))
-                                            .py(px(scaled_px(1.0, k)))
-                                            .rounded(px(scaled_px(tokens.radii.sm, k)))
-                                            .bg(rgba((theme.bg_sunken << 8) | 0xd8))
-                                            .border_1()
-                                            .border_color(rgba((theme.border << 8) | 0x90))
-                                            .text_size(px(scaled_text(8.5, k)))
-                                            .font_family(mono_family.clone())
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(theme.text_muted))
-                                            .child(badge),
-                                    )
-                                })
-                                .when(host.depth > 0, |title_row| {
-                                    title_row.child(
-                                        div()
-                                            .flex_none()
-                                            .px(px(scaled_px(4.5, k)))
-                                            .py(px(scaled_px(1.0, k)))
-                                            .rounded(px(scaled_px(tokens.radii.sm, k)))
-                                            .bg(rgba((theme.accent << 8) | 0x1c))
-                                            .text_size(px(scaled_text(9.0, k)))
-                                            .font_family(mono_family.clone())
-                                            .text_color(rgb(theme.accent))
-                                            .child(format!(
-                                                "{}{}",
-                                                labels.jump_hop_prefix, host.depth
-                                            )),
-                                    )
-                                }),
+                                    svg()
+                                        .path(header_icon)
+                                        .size(px(scaled_px(13.5, k)))
+                                        .text_color(rgb(status_color)),
+                                ),
                         )
                         .child(
                             div()
                                 .min_w_0()
-                                .truncate()
-                                .font_family(mono_family.clone())
-                                .text_size(px(scaled_text(10.0, k)))
-                                .text_color(rgb(theme.text_muted))
-                                .child(selectable_text.render_label(
-                                    HostToolsTextRole::NonSelectable,
-                                    "runtime-canvas-host-addr",
-                                    conn_id.clone(),
-                                    host_addr,
-                                    theme.text_muted,
-                                    cx,
-                                )),
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(scaled_px(1.5, k)))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(scaled_px(5.0, k)))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(scaled_text(12.5, k)))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(theme.text_heading))
+                                                .child(selectable_text.render_label(
+                                                    HostToolsTextRole::NonSelectable,
+                                                    "runtime-canvas-host-title",
+                                                    conn_id.clone(),
+                                                    host.display_name.clone(),
+                                                    theme.text_heading,
+                                                    cx,
+                                                )),
+                                        )
+                                        .when_some(
+                                            host.protocol_badge.clone(),
+                                            |title_row, badge| {
+                                                title_row.child(
+                                                    div()
+                                                        .flex_none()
+                                                        .px(px(scaled_px(4.5, k)))
+                                                        .py(px(scaled_px(1.0, k)))
+                                                        .rounded(px(scaled_px(tokens.radii.sm, k)))
+                                                        .bg(rgba((theme.bg_sunken << 8) | 0xe6))
+                                                        .text_size(px(scaled_text(8.5, k)))
+                                                        .font_family(mono_family.clone())
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(theme.text_muted))
+                                                        .child(badge),
+                                                )
+                                            },
+                                        )
+                                        .when(host.depth > 0, |title_row| {
+                                            title_row.child(
+                                                div()
+                                                    .flex_none()
+                                                    .px(px(scaled_px(4.5, k)))
+                                                    .py(px(scaled_px(1.0, k)))
+                                                    .rounded(px(scaled_px(tokens.radii.sm, k)))
+                                                    .bg(rgba((theme.accent << 8) | 0x1c))
+                                                    .text_size(px(scaled_text(8.5, k)))
+                                                    .font_family(mono_family.clone())
+                                                    .text_color(rgb(theme.accent))
+                                                    .child(format!(
+                                                        "{}{}",
+                                                        labels.jump_hop_prefix, host.depth
+                                                    )),
+                                            )
+                                        }),
+                                )
+                                .when(show_subtitle, |col| {
+                                    col.child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .font_family(mono_family.clone())
+                                            .text_size(px(scaled_text(10.0, k)))
+                                            .text_color(rgb(theme.text_muted))
+                                            .child(selectable_text.render_label(
+                                                HostToolsTextRole::NonSelectable,
+                                                "runtime-canvas-host-addr",
+                                                conn_id.clone(),
+                                                host_addr,
+                                                theme.text_muted,
+                                                cx,
+                                            )),
+                                    )
+                                }),
                         ),
-                ),
-        )
-        .child(action_strip);
+                )
+                .child(action_strip),
+        );
 
     card = card.child(header);
 
     if host.forwards.is_empty() {
         let is_ssh_node = host.node_id.is_some();
         let status_label = host_status_text(host.status, labels);
-        let footer_text = if is_ssh_node {
-            format!("{} · {}", status_label, labels.no_forwards_session)
-        } else {
-            status_label.to_string()
+        let consumer_chip = |icon: &'static str, count: usize, color: u32| {
+            div()
+                .flex_none()
+                .px(px(scaled_px(5.0, k)))
+                .py(px(scaled_px(1.5, k)))
+                .rounded(px(scaled_px(tokens.radii.sm, k)))
+                .bg(rgba((theme.bg_sunken << 8) | 0xb8))
+                .flex()
+                .items_center()
+                .gap(px(scaled_px(3.5, k)))
+                .child(
+                    svg()
+                        .path(icon)
+                        .size(px(scaled_px(10.0, k)))
+                        .text_color(rgb(color)),
+                )
+                .child(
+                    div()
+                        .font_family(mono_family.clone())
+                        .text_size(px(scaled_text(9.5, k)))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(theme.text))
+                        .child(count.to_string()),
+                )
         };
+        let mut consumer_chips = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(scaled_px(4.0, k)));
+        if is_ssh_node {
+            if host.consumers.terminals > 0 {
+                consumer_chips = consumer_chips.child(consumer_chip(
+                    LucideIcon::Terminal.path(),
+                    host.consumers.terminals,
+                    MONITOR_EMERALD_DARK,
+                ));
+            }
+            if host.consumers.sftp > 0 {
+                consumer_chips = consumer_chips.child(consumer_chip(
+                    LucideIcon::FolderOpen.path(),
+                    host.consumers.sftp,
+                    0xeab308,
+                ));
+            }
+            if host.ide_count > 0 {
+                consumer_chips = consumer_chips.child(consumer_chip(
+                    LucideIcon::Code2.path(),
+                    host.ide_count,
+                    theme.accent,
+                ));
+            }
+        }
         let footer = div()
             .h(px(CANVAS_HOST_NO_FORWARDS_FOOTER_HEIGHT * k))
             .w_full()
-            .px(px(scaled_px(12.0, k)))
+            .px(px(scaled_px(10.0, k)))
+            .border_t_1()
+            .border_color(rgba((theme.border << 8) | 0x45))
             .rounded_b(px(rounded_shell_child_radius(radius)))
             .flex()
             .items_center()
@@ -792,36 +929,29 @@ pub fn render_host_matrix_card(
             .gap(px(scaled_px(8.0, k)))
             .child(
                 div()
+                    .px(px(scaled_px(6.0, k)))
+                    .py(px(scaled_px(2.0, k)))
+                    .rounded(px(scaled_px(tokens.radii.sm, k)))
+                    .bg(rgba((status_color << 8) | 0x16))
                     .flex()
                     .items_center()
-                    .gap(px(scaled_px(6.0, k)))
+                    .gap(px(scaled_px(5.0, k)))
                     .child(
                         div()
-                            .w(px(scaled_px(6.0, k)))
-                            .h(px(scaled_px(6.0, k)))
+                            .w(px(scaled_px(5.5, k)))
+                            .h(px(scaled_px(5.5, k)))
                             .rounded_full()
                             .bg(rgb(status_color)),
                     )
                     .child(
                         div()
-                            .text_size(px(scaled_text(10.5, k)))
-                            .text_color(rgb(theme.text_muted))
-                            .child(footer_text),
+                            .text_size(px(scaled_text(10.0, k)))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(status_color))
+                            .child(status_label.to_string()),
                     ),
             )
-            .when(is_ssh_node, |footer| {
-                footer.child(
-                    div()
-                        .flex_none()
-                        .font_family(mono_family.clone())
-                        .text_size(px(scaled_text(10.0, k)))
-                        .text_color(rgb(theme.text_muted))
-                        .child(format!(
-                            "T:{} SFTP:{}",
-                            host.consumers.terminals, host.consumers.sftp
-                        )),
-                )
-            });
+            .child(consumer_chips);
         card = card.child(footer);
     } else {
         let active_cnt = host.forwards.iter().filter(|f| f.state.is_live()).count();
@@ -882,8 +1012,10 @@ fn render_card_action_button(
     k: f32,
     on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let theme = tokens.ui;
-    let btn = host_tools_scoped_tooltip_icon_button(
+    // Counts now live in the clean consumer chips in the footer rather than
+    // cluttered bordered boxes beside header action buttons.
+    let _ = (count, mono_font, k);
+    host_tools_scoped_tooltip_icon_button(
         tokens,
         icon_path,
         icon_size,
@@ -899,29 +1031,7 @@ fn render_card_action_button(
             on_press(event, window, cx);
             cx.stop_propagation();
         },
-    );
-    if count == 0 {
-        return btn;
-    }
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .child(btn)
-        .child(
-            div()
-                .px(px(scaled_px(3.5, k)))
-                .rounded(px(scaled_px(3.0, k)))
-                .bg(rgba((theme.bg_sunken << 8) | 0xe6))
-                .border_1()
-                .border_color(rgba((theme.border << 8) | 0x80))
-                .font_family(mono_font)
-                .text_size(px(scaled_text(8.5, k)))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme.text))
-                .child(count.to_string()),
-        )
-        .into_any_element()
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
