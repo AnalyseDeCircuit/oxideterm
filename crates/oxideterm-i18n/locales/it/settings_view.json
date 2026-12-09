@@ -760,6 +760,8 @@
       "autosuggest_enabled_hint": "Mostra suggerimenti dalla cronologia durante la digitazione nel terminale.",
       "autosuggest_local_history": "Barra comandi: cronologia shell locale",
       "autosuggest_local_history_hint": "Usa la cronologia locale zsh/bash/fish come sorgente del pannello cronologia della barra comandi. Non abilita ghost text nel terminale.",
+      "autosuggest_ssh_fallback": "Cronologia SSH sul client senza integrazione della shell",
+      "autosuggest_ssh_fallback_hint": "Se disponibile, viene usata l’integrazione della shell. Altrimenti il client registra i comandi digitati nella schermata normale e cerca di escludere le password e gli input senza eco. Può registrare anche ciò che si digita negli interpreti interattivi. In questa modalità, scegliere un suggerimento lo inserisce senza eseguirlo.",
       "command_bar": "Command Bar",
       "command_bar_hint": "Show a bottom command bar for OxideTerm suggestions, AI Ask mode, broadcast, recording, cast playback, and split actions.",
       "command_bar_ssh_latency": "Mostra latenza SSH",

@@ -858,6 +858,63 @@ fn shell_history_input_mode(mode: TermMode) -> bool {
     !mode.intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE | TermMode::FOCUS_IN_OUT)
 }
 
+fn ssh_history_secret_prompt(prompt: &str) -> bool {
+    let prompt = Zeroizing::new(prompt.trim_end().to_ascii_lowercase());
+    oxideterm_terminal::detect_terminal_privilege_prompt(&prompt).is_some()
+        || prompt
+            .split(|ch: char| !ch.is_alphanumeric())
+            .any(|word| matches!(word, "password" | "passphrase" | "pin" | "otp" | "totp"))
+        || prompt.contains("verification code")
+        || prompt.contains("one-time code")
+}
+
+fn ssh_history_input_echoed(snapshot: &TerminalSnapshot, input: &str) -> bool {
+    if snapshot.display_offset != 0 || input.is_empty() || input.starts_with([' ', '\t']) {
+        return false;
+    }
+    let Some(row) = snapshot.lines.get(snapshot.cursor_row) else {
+        return false;
+    };
+    if !row.active_input {
+        return false;
+    }
+    let mut first = snapshot.cursor_row;
+    while first > 0 && snapshot.lines[first - 1].wrapped {
+        first -= 1;
+    }
+    let mut line = Zeroizing::new(String::new());
+    for (index, row) in snapshot.lines[first..=snapshot.cursor_row]
+        .iter()
+        .enumerate()
+    {
+        let mut end = row.cells.len();
+        if first + index == snapshot.cursor_row {
+            end = snapshot.cursor_col.min(end);
+            // With a pending wrap the cursor stays on the last printed cell.
+            if end + 1 == row.cells.len() && row.cells[end].ch != ' ' {
+                end += 1;
+            }
+        }
+        let mut column = 0;
+        while column < end {
+            let cell = &row.cells[column];
+            line.push(cell.ch);
+            line.push_str(cell.zerowidth());
+            column += if cell.wide { 2 } else { 1 };
+        }
+    }
+    let Some(prompt) = line.strip_suffix(input) else {
+        return false;
+    };
+    if ssh_history_secret_prompt(prompt) {
+        return false;
+    }
+    // Some challenges place the answer on a line of its own.
+    !prompt.trim().is_empty()
+        || first == 0
+        || !ssh_history_secret_prompt(&Zeroizing::new(snapshot.lines[first - 1].text()))
+}
+
 fn take_snapshot_line_id(next_line_id: &mut u64) -> u64 {
     let line_id = (*next_line_id).max(1);
     *next_line_id = line_id.wrapping_add(1).max(1);
@@ -2013,6 +2070,12 @@ impl TerminalPane {
         cx.notify();
     }
 
+    fn ssh_client_side_history_fallback_active(&self) -> bool {
+        self.session_kind == TerminalSessionKind::SshPty
+            && self.preferences.ssh_client_side_history_fallback
+            && !self.shell_integration_status.detected
+    }
+
     fn history_input_available(&self, mode: TermMode) -> bool {
         // Serial and BLE consoles share runtime options; an opaque send or
         // display mode cannot be reconstructed as history text input.
@@ -2040,13 +2103,16 @@ impl TerminalPane {
             {
                 !self.shell_integration_status.detected || self.autosuggest_prompt_active
             }
-            None => self.autosuggest_prompt_active,
+            None => {
+                self.autosuggest_prompt_active || self.ssh_client_side_history_fallback_active()
+            }
         };
         prompt_available
             && shell_history_input_mode(mode)
             && !self.modem_prompt_active
             && self.modem_transfer.is_none()
             && !self.trzsz_prompt_active
+            && self.privilege_prompt_inline_hint.is_none()
             && !self.ai_waiting_for_secret()
     }
 
@@ -2060,6 +2126,7 @@ impl TerminalPane {
             || (self.input_tracker.recovered_from_screen && self.autosuggest_input_start.is_none())
             || (!self.autosuggest_prompt_active
                 && !self.is_serial_transport()
+                && !self.ssh_client_side_history_fallback_active()
                 && !matches!(
                     self.session_kind,
                     TerminalSessionKind::Telnet
@@ -2085,6 +2152,11 @@ impl TerminalPane {
         };
         if !self.history_input_available(mode)
             || !self.terminal_accepts_input_with_interactive_state(terminal_interactive)
+        {
+            return Vec::new();
+        }
+        if self.ssh_client_side_history_fallback_active()
+            && !ssh_history_input_echoed(&self.snapshot, &self.input_tracker.value)
         {
             return Vec::new();
         }
@@ -2143,6 +2215,15 @@ impl TerminalPane {
     ) -> bool {
         if self.input_tracker.untracked {
             return false;
+        }
+        if self.ssh_client_side_history_fallback_active() {
+            let terminal = self.terminal.lock();
+            if command.chars().any(char::is_control)
+                || !self.history_input_available(terminal.mode())
+                || !ssh_history_input_echoed(&terminal.snapshot(), &self.input_tracker.value)
+            {
+                return false;
+            }
         }
         let state = self.input_tracker.state();
         if self.input_tracker.recovered_from_screen {
@@ -2320,7 +2401,16 @@ impl TerminalPane {
         self.clear_terminal_hover(cx);
         let mut preferences = preferences;
         self.preference_overrides.apply_to(&mut preferences);
-        if self.preferences.autosuggest_enabled != preferences.autosuggest_enabled {
+        let fallback_changed = self.session_kind == TerminalSessionKind::SshPty
+            && !self.shell_integration_status.detected
+            && self.preferences.ssh_client_side_history_fallback
+                != preferences.ssh_client_side_history_fallback;
+        if fallback_changed {
+            self.input_tracker.reset();
+        }
+        if fallback_changed
+            || self.preferences.autosuggest_enabled != preferences.autosuggest_enabled
+        {
             self.autosuggest_selected_index = None;
             self.autosuggest_dismissed_query = None;
         }
@@ -4792,7 +4882,9 @@ impl TerminalPane {
                     }
                     _ => None,
                 };
-                if event.kind == oxideterm_terminal::ShellIntegrationEventKind::PromptStart {
+                if self.ssh_client_side_history_fallback_active()
+                    || event.kind == oxideterm_terminal::ShellIntegrationEventKind::PromptStart
+                {
                     self.input_tracker.reset();
                     self.autosuggest_selected_index = None;
                     self.autosuggest_dismissed_query = None;
@@ -4925,6 +5017,11 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::CwdChanged { cwd, host } => {
+                // Shells can repeat OSC 7 at every prompt without changing directories.
+                let changed = self.cwd.as_deref() != Some(cwd.as_str())
+                    || self.cwd_host != host
+                    || self.cwd_source != Some(TerminalWorkingDirectorySource::ShellIntegration)
+                    || self.pending_cwd.is_some();
                 self.cwd = Some(cwd);
                 self.cwd_source = Some(TerminalWorkingDirectorySource::ShellIntegration);
                 // OSC 7 is also emitted by inline TUIs. It must not override a known
@@ -4944,7 +5041,9 @@ impl TerminalPane {
                 self.cwd_shell_integration_status = TerminalCwdShellIntegrationStatus::Active;
                 self.pending_cwd = None;
                 self.cwd_host = host;
-                cx.emit(TerminalPaneEvent::CurrentDirectoryChanged);
+                if changed {
+                    cx.emit(TerminalPaneEvent::CurrentDirectoryChanged);
+                }
                 TerminalEventEffect::notify()
             }
             TerminalEvent::ClipboardStore(text) => {
@@ -5241,7 +5340,7 @@ impl TerminalPane {
         &mut self,
         bytes: &[u8],
         _cx: &mut Context<Self>,
-    ) -> Option<String> {
+    ) -> Option<Zeroizing<String>> {
         if !self.history_input_available(self.terminal.lock().mode()) {
             self.input_tracker.reset();
             self.autosuggest_prompt_active = false;
@@ -5249,25 +5348,32 @@ impl TerminalPane {
             self.autosuggest_dismissed_query = None;
             return None;
         }
-        let previous_state = self.input_tracker.state();
+        let previous_value = Zeroizing::new(self.input_tracker.value.clone());
+        let previous_cursor = self.input_tracker.cursor_index;
         let command = self.input_tracker.apply_bytes(bytes);
         // History navigation and completion invalidate the reconstructed command,
         // but Enter still transfers input ownership away from the shell prompt.
         if bytes.contains(&b'\r') || bytes.contains(&b'\n') {
             self.autosuggest_prompt_active = false;
         }
-        let next_state = self.input_tracker.state();
-        if next_state != previous_state {
+        if self.input_tracker.value != *previous_value
+            || self.input_tracker.cursor_index != previous_cursor
+        {
             self.autosuggest_scroll.scroll_to_top_of_item(0);
             self.autosuggest_selected_index = None;
             self.autosuggest_dismissed_query = None;
         }
-        let command = command?;
+        let command = Zeroizing::new(command?);
         self.autosuggest_prompt_active = false;
+        let fallback = self.ssh_client_side_history_fallback_active();
+        if fallback && !ssh_history_input_echoed(&self.terminal.lock().snapshot(), &command) {
+            return None;
+        }
         self.command_fact_ledger
             .record_runtime_autosuggest_command(&command);
         self.command_history.record(&command);
-        Some(command)
+        // A fallback entry belongs only to history, not directory tracking, marks, audit or AI.
+        (!fallback).then_some(command)
     }
 
     fn observe_current_directory_submitted_command(

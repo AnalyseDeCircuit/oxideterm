@@ -316,6 +316,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.terminal.command_bar_current_directory_awareness",
                 "settings_view.terminal.autosuggest_local_history",
                 "settings_view.terminal.autosuggest_local_history_hint",
+                "settings_view.terminal.autosuggest_ssh_fallback",
+                "settings_view.terminal.autosuggest_ssh_fallback_hint",
                 "terminal.history.save",
                 "terminal.history.save_hint",
                 "terminal.history.retention",
@@ -1147,6 +1149,12 @@ mod settings_search_tests {
                 SettingsTab::Terminal,
                 Some(TerminalSettingsPage::Input),
                 SettingsSectionId::TerminalInputKeyboard,
+            ),
+            (
+                "SSH client-side command history fallback",
+                SettingsTab::Terminal,
+                Some(TerminalSettingsPage::CommandBar),
+                SettingsSectionId::TerminalCommandBarControls,
             ),
             (
                 "OSC 52 Clipboard Read Access",

@@ -760,6 +760,8 @@
       "autosuggest_enabled_hint": "在终端输入时弹出历史命令建议。",
       "autosuggest_local_history": "命令栏：本地 Shell 历史",
       "autosuggest_local_history_hint": "将本地 zsh/bash/fish 历史作为命令栏历史面板的来源。不会启用终端内 ghost text。",
+      "autosuggest_ssh_fallback": "无 Shell 集成时启用 SSH 客户端命令历史",
+      "autosuggest_ssh_fallback_hint": "优先使用 Shell 集成。没有集成时，客户端记录在普通终端屏幕上键入的命令，并尽量跳过密码和无回显输入。交互式解释器中的输入也可能被记录。此时选中建议只会填入命令，不会执行。",
       "command_bar": "底部命令栏",
       "command_bar_hint": "在终端底部显示 OxideTerm 命令栏，用于命令建议、AI 询问、广播、录制、播放和分栏操作。",
       "command_bar_ssh_latency": "显示 SSH 延迟",

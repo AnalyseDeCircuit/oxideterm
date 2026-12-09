@@ -760,6 +760,8 @@
       "autosuggest_enabled_hint": "Afficher des suggestions issues de l’historique pendant la saisie dans le terminal.",
       "autosuggest_local_history": "Barre de commande : historique shell local",
       "autosuggest_local_history_hint": "Utilise l’historique zsh/bash/fish local comme source du panneau d’historique de la barre de commande. N’active pas le ghost text dans le terminal.",
+      "autosuggest_ssh_fallback": "Historique SSH côté client sans intégration du shell",
+      "autosuggest_ssh_fallback_hint": "L’intégration du shell est prioritaire. À défaut, le client enregistre les commandes saisies sur l’écran normal et tente d’exclure les mots de passe et les saisies sans écho. Les saisies dans un interpréteur interactif peuvent être enregistrées. Dans ce mode, choisir une suggestion l’insère sans l’exécuter.",
       "command_bar": "Barre de commande",
       "command_bar_hint": "Affiche une barre en bas du terminal pour les suggestions OxideTerm, le mode question, la diffusion, l’enregistrement, la lecture cast et les divisions.",
       "command_bar_ssh_latency": "Afficher la latence SSH",

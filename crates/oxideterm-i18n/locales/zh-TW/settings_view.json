@@ -760,6 +760,8 @@
       "autosuggest_enabled_hint": "在終端輸入時顯示歷史命令建議。",
       "autosuggest_local_history": "命令列：本機 Shell 歷史",
       "autosuggest_local_history_hint": "將本機 zsh/bash/fish 歷史作為命令列歷史面板來源。不會啟用終端內 ghost text。",
+      "autosuggest_ssh_fallback": "無 Shell 整合時啟用 SSH 用戶端指令歷程",
+      "autosuggest_ssh_fallback_hint": "優先使用 Shell 整合。若無整合，用戶端會記錄在一般終端畫面輸入的指令，並盡量略過密碼及未回顯的輸入。互動式直譯器中的輸入也可能被記錄。此時選取建議只會填入指令，不會執行。",
       "command_bar": "底部命令列",
       "command_bar_hint": "在終端底部顯示 OxideTerm 命令列，用於命令建議、AI 詢問、廣播、錄製、播放和分割操作。",
       "command_bar_ssh_latency": "顯示 SSH 延遲",

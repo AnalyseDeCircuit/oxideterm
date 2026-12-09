@@ -760,6 +760,8 @@
       "autosuggest_enabled_hint": "Beim Tippen im Terminal Befehle aus dem Verlauf vorschlagen.",
       "autosuggest_local_history": "Befehlsleiste: lokale Shell-Historie",
       "autosuggest_local_history_hint": "Verwendet lokale zsh/bash/fish-Historie als Quelle für das Verlaufspanel der Befehlsleiste. Aktiviert keinen Ghost Text im Terminal.",
+      "autosuggest_ssh_fallback": "Clientseitiger SSH-Befehlsverlauf ohne Shell-Integration",
+      "autosuggest_ssh_fallback_hint": "Wenn verfügbar, wird die Shell-Integration verwendet. Andernfalls erfasst der Client Befehle auf dem normalen Terminalbildschirm und versucht, Passwörter und Eingaben ohne Echo auszuschließen. Eingaben in interaktiven Interpretern können erfasst werden. In diesem Modus werden ausgewählte Vorschläge nur eingefügt.",
       "command_bar": "Command Bar",
       "command_bar_hint": "Show a bottom command bar for OxideTerm suggestions, AI Ask mode, broadcast, recording, cast playback, and split actions.",
       "command_bar_ssh_latency": "SSH-Latenz anzeigen",

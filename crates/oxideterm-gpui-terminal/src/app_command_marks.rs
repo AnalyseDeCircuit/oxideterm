@@ -660,6 +660,12 @@ struct TerminalInputTracker {
     recovered_input_edited: bool,
 }
 
+impl Drop for TerminalInputTracker {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.value);
+    }
+}
+
 impl TerminalInputTracker {
     fn tracked_state(&self) -> Option<TerminalAutosuggestInputState> {
         // Screen recovery is for suggestions; other editing and submission consumers
@@ -686,7 +692,7 @@ impl TerminalInputTracker {
         }
 
         let mut completed_command = None;
-        let chars = data.chars().collect::<Vec<_>>();
+        let chars = Zeroizing::new(data.chars().collect::<Vec<_>>());
         let mut index = 0;
         while index < chars.len() {
             let ch = chars[index];

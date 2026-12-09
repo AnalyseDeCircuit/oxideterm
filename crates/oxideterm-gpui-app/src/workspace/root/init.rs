@@ -1672,6 +1672,7 @@ impl WorkspaceApp {
             selection_requires_shift: terminal.selection_requires_shift,
             free_type_mode: terminal.free_type_mode,
             autosuggest_enabled: terminal.autosuggest.enabled,
+            ssh_client_side_history_fallback: terminal.autosuggest.ssh_client_side_history_fallback,
             backspace_sequence: terminal.backspace_sequence,
             delete_sequence: terminal.delete_sequence,
             bidi_enabled: terminal.unicode.bidi_enabled,

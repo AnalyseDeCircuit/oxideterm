@@ -760,6 +760,8 @@
       "autosuggest_enabled_hint": "Hiển thị gợi ý lệnh từ lịch sử khi nhập trong terminal.",
       "autosuggest_local_history": "Thanh lệnh: lịch sử Shell cục bộ",
       "autosuggest_local_history_hint": "Dùng lịch sử zsh/bash/fish cục bộ làm nguồn cho bảng lịch sử của thanh lệnh. Không bật ghost text trong terminal.",
+      "autosuggest_ssh_fallback": "Lịch sử lệnh trên máy khách SSH khi không có tích hợp shell",
+      "autosuggest_ssh_fallback_hint": "Ưu tiên dùng tích hợp shell nếu có. Nếu không, máy khách ghi lại lệnh gõ trên màn hình thường và cố gắng bỏ qua mật khẩu cũng như nội dung nhập không hiển thị. Nội dung nhập trong trình thông dịch tương tác vẫn có thể được ghi lại. Ở chế độ này, chọn gợi ý chỉ chèn lệnh chứ không chạy.",
       "command_bar": "Command Bar",
       "command_bar_hint": "Show a bottom command bar for OxideTerm suggestions, AI Ask mode, broadcast, recording, cast playback, and split actions.",
       "command_bar_ssh_latency": "Hiển thị độ trễ SSH",

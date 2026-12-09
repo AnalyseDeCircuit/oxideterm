@@ -760,6 +760,8 @@
       "autosuggest_enabled_hint": "端末での入力中に履歴に基づくコマンド候補を表示します。",
       "autosuggest_local_history": "Command Bar: ローカル Shell 履歴",
       "autosuggest_local_history_hint": "ローカル zsh/bash/fish 履歴を Command Bar の履歴パネルの候補元として使います。端末内 ghost text は有効にしません。",
+      "autosuggest_ssh_fallback": "シェル統合がない場合に SSH クライアントでコマンド履歴を記録",
+      "autosuggest_ssh_fallback_hint": "シェル統合があれば優先して使用します。ない場合はクライアントが通常画面で入力したコマンドを記録し、パスワードやエコーされない入力は可能な限り除外します。対話型インタープリターでの入力も記録されることがあります。このモードでは候補を選んでも挿入されるだけで、実行はされません。",
       "command_bar": "Command Bar",
       "command_bar_hint": "Show a bottom command bar for OxideTerm suggestions, AI Ask mode, broadcast, recording, cast playback, and split actions.",
       "command_bar_ssh_latency": "SSH 遅延を表示",
