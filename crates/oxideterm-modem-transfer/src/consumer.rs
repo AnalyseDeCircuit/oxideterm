@@ -624,14 +624,29 @@ fn zmodem_control_prefix_len(protocol: DetectedModemProtocol, bytes: &[u8]) -> O
     ) {
         return None;
     }
-    for include_xon in [false, true] {
-        let encoded =
-            crate::zmodem::encode_hex_header(header.frame_type, header.position, include_xon);
-        if bytes.starts_with(&encoded) {
-            return Some(encoded.len());
+    let encoded = crate::zmodem::encode_hex_header(header.frame_type, header.position, false);
+    // Match the 18-byte hex header body (`**^XB` + 14 hex digits), then accept
+    // standard `\r\n`, legacy `\r\x8a`, or PTY-expanded `\r\r\n`, plus optional XON.
+    let body = &encoded[..18];
+    if !bytes.starts_with(body) {
+        return None;
+    }
+    let mut len = body.len();
+    if bytes.get(len) == Some(&b'\r') {
+        len += 1;
+        if bytes.get(len) == Some(&b'\r') {
+            len += 1;
         }
     }
-    None
+    if bytes.get(len).is_some_and(|byte| byte & 0x7f == b'\n') {
+        len += 1;
+    } else {
+        return None;
+    }
+    if bytes.get(len) == Some(&crate::zmodem::XON) {
+        len += 1;
+    }
+    Some(len)
 }
 
 fn xymodem_negotiation_protocol_hint(plain_history: &[u8]) -> Option<DetectedModemProtocol> {
@@ -795,14 +810,18 @@ mod tests {
 
     #[test]
     fn standalone_zfin_is_not_treated_as_a_new_download() {
-        let mut consumer = ModemConsumer::new();
-        let mut bytes = encode_hex_header(ZFrameType::ZFin, position_header(0), false);
-        bytes.extend_from_slice(b"\r\n$ ");
+        for line_end in [&b"\r\n"[..], &b"\r\x8a"[..], &b"\r\r\n"[..]] {
+            let mut consumer = ModemConsumer::new();
+            let mut bytes = encode_hex_header(ZFrameType::ZFin, position_header(0), false);
+            bytes.truncate(18);
+            bytes.extend_from_slice(line_end);
+            bytes.extend_from_slice(b"\r\n$ ");
 
-        let events = consumer.process_server_output(&bytes);
+            let events = consumer.process_server_output(&bytes);
 
-        assert_eq!(terminal_bytes(&events), b"\r\n$ ");
-        assert!(consumer.active_transfer().is_none());
+            assert_eq!(terminal_bytes(&events), b"\r\n$ ");
+            assert!(consumer.active_transfer().is_none());
+        }
     }
 
     #[test]

@@ -144,7 +144,9 @@ pub fn encode_hex_header(frame_type: ZFrameType, position: [u8; 4], include_xon:
     }
     push_hex_byte(&mut out, (crc >> 8) as u8);
     push_hex_byte(&mut out, crc as u8);
-    out.extend_from_slice(&[b'\r', b'\n' | 0x80]);
+    // Use plain ASCII CR/LF so UTF-8 PTY layers (such as Windows ConPTY) do not
+    // mangle a high-bit LF (`0x8a`) into replacement bytes.
+    out.extend_from_slice(b"\r\n");
     if include_xon {
         out.push(XON);
     }
