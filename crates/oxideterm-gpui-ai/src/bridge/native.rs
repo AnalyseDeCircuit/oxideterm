@@ -415,6 +415,19 @@ struct DesktopMcp {
     runtime: Arc<Runtime>,
     registry: oxideterm_ai::McpRegistry,
 }
+
+impl DesktopMcp {
+    fn run(&self, operation: impl Future<Output = ()> + Send + 'static) -> HostFuture<()> {
+        let runtime = self.runtime.clone();
+        Box::pin(async move {
+            // GPUI may drop a duplicate before polling. Once accepted, Tokio owns the I/O.
+            if let Err(error) = runtime.spawn(operation).await {
+                tracing::warn!(error = %error, "MCP runtime task exited abnormally");
+            }
+        })
+    }
+}
+
 impl AiMcpHost for DesktopMcp {
     fn bootstrap(&self, configs: Vec<serde_json::Value>) {
         let registry = self.registry.clone();
@@ -440,30 +453,64 @@ impl AiMcpHost for DesktopMcp {
     }
     fn refresh(&self, id: String) -> HostFuture<()> {
         let registry = self.registry.clone();
-        Box::pin(async move {
+        self.run(async move {
             let _ = registry.refresh_tools(&id).await;
         })
     }
     fn connect(&self, config: oxideterm_ai::McpServerConfig) -> HostFuture<()> {
         let registry = self.registry.clone();
-        Box::pin(async move {
+        self.run(async move {
             registry.connect_config(config).await;
         })
     }
     fn disconnect(&self, id: String) -> HostFuture<()> {
         let registry = self.registry.clone();
-        Box::pin(async move {
+        self.run(async move {
             registry.disconnect_server(&id).await;
         })
     }
     fn remove(&self, id: String) -> HostFuture<()> {
         let registry = self.registry.clone();
-        let runtime = self.runtime.clone();
-        Box::pin(async move {
+        self.run(async move {
             registry.disconnect_server(&id).await;
-            let _ = runtime
-                .spawn_blocking(move || registry.delete_auth_token(&id))
-                .await;
+            if let Err(error) =
+                tokio::task::spawn_blocking(move || registry.delete_auth_token(&id)).await
+            {
+                tracing::warn!(error = %error, "MCP token cleanup task exited abnormally");
+            }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_actions_can_be_polled_outside_tokio() {
+        let host = DesktopMcp {
+            runtime: Arc::new(Runtime::new().unwrap()),
+            registry: oxideterm_ai::McpRegistry::new(AiProviderKeyStore::new()),
+        };
+        // Use a synthetic ID that cannot name a real native credential.
+        let id = format!("mcp-test-{}\0", uuid::Uuid::new_v4());
+        let config = serde_json::from_value(serde_json::json!({
+            "id": id, "name": "Retry fixture", "transport": "streamable-http",
+            "authHeaderMode": "none", "enabled": true, "retryOnDisconnect": true
+        }))
+        .unwrap();
+
+        futures::executor::block_on(async {
+            // A missing URL schedules a retry via tokio::spawn without sending a request.
+            host.connect(config).await;
+            assert_eq!(
+                host.snapshots()[0].error.as_deref(),
+                Some("MCP HTTP server requires url")
+            );
+            host.refresh(id.clone()).await;
+            host.disconnect(id.clone()).await;
+            assert_eq!(host.snapshots()[0].status, "disconnected");
+            host.remove(id).await;
+        });
     }
 }
