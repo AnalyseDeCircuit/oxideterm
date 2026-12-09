@@ -1,7 +1,6 @@
-use std::{
-    collections::HashMap,
-    sync::{Arc, RwLock},
-};
+#[cfg(test)]
+use std::sync::Arc;
+use std::{collections::HashMap, sync::OnceLock};
 
 use serde_json::Value;
 
@@ -263,25 +262,83 @@ pub enum Locale {
     ZhTw,
 }
 
+impl Locale {
+    const COUNT: usize = 11;
+
+    const fn index(self) -> usize {
+        match self {
+            Self::De => 0,
+            Self::En => 1,
+            Self::EsEs => 2,
+            Self::FrFr => 3,
+            Self::It => 4,
+            Self::Ja => 5,
+            Self::Ko => 6,
+            Self::PtBr => 7,
+            Self::Vi => 8,
+            Self::ZhCn => 9,
+            Self::ZhTw => 10,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct CatalogCache {
+    slots: [OnceLock<LocaleCatalog>; Locale::COUNT],
+}
+
+impl CatalogCache {
+    const fn new() -> Self {
+        Self {
+            slots: [const { OnceLock::new() }; Locale::COUNT],
+        }
+    }
+
+    fn get(&self, locale: Locale) -> &LocaleCatalog {
+        self.slots[locale.index()]
+            .get_or_init(|| LocaleCatalog::from_json_parts(locale_parts(locale)))
+    }
+
+    #[cfg(test)]
+    fn loaded_count(&self) -> usize {
+        self.slots
+            .iter()
+            .filter(|slot| slot.get().is_some())
+            .count()
+    }
+}
+
+// Parsed catalogs are immutable for the process lifetime, so sharing them
+// globally prevents hidden views and helper calls from duplicating heap maps.
+static GLOBAL_CATALOGS: CatalogCache = CatalogCache::new();
+
 #[derive(Clone, Debug)]
 pub struct I18n {
     locale: Locale,
     fallback_locale: Locale,
-    catalogs: Arc<RwLock<HashMap<Locale, LocaleCatalog>>>,
+    #[cfg(test)]
+    catalogs: Option<Arc<CatalogCache>>,
 }
 
 impl I18n {
     pub fn new(locale: Locale) -> Self {
-        let i18n = Self {
+        // Defer JSON parsing until first lookup so placeholder instances in
+        // unrendered views allocate zero catalog heap memory.
+        Self {
             locale,
             fallback_locale: Locale::En,
-            catalogs: Arc::new(RwLock::new(HashMap::new())),
-        };
-        // Preload the visible locale and English fallback so the startup UI does
-        // not parse every catalog, while the first render has its two hot paths.
-        i18n.ensure_catalog(Locale::En);
-        i18n.ensure_catalog(locale);
-        i18n
+            #[cfg(test)]
+            catalogs: None,
+        }
+    }
+
+    #[cfg(test)]
+    fn new_isolated(locale: Locale) -> Self {
+        Self {
+            locale,
+            fallback_locale: Locale::En,
+            catalogs: Some(Arc::new(CatalogCache::new())),
+        }
     }
 
     pub fn locale(&self) -> Locale {
@@ -289,16 +346,24 @@ impl I18n {
     }
 
     pub fn set_locale(&mut self, locale: Locale) {
-        // Locale changes are synchronous in the settings flow; preloading here
-        // avoids moving JSON parsing into the next render pass.
-        self.ensure_catalog(locale);
-        self.locale = locale;
+        if self.locale != locale {
+            // Locale changes are synchronous in the settings flow; preloading
+            // here avoids moving JSON parsing into the next render pass.
+            self.ensure_catalog(locale);
+            self.locale = locale;
+        }
     }
 
     pub fn t(&self, key: &str) -> String {
-        self.catalog_message(self.locale, key)
-            .or_else(|| self.catalog_message(self.fallback_locale, key))
-            .unwrap_or_else(|| key.to_string())
+        if let Some(message) = self.catalog_message(self.locale, key) {
+            return message;
+        }
+        if self.fallback_locale != self.locale {
+            if let Some(message) = self.catalog_message(self.fallback_locale, key) {
+                return message;
+            }
+        }
+        key.to_string()
     }
 
     /// Translates a message and substitutes `{name}` placeholders with the
@@ -315,39 +380,25 @@ impl I18n {
         message
     }
 
-    fn ensure_catalog(&self, locale: Locale) {
-        if self
-            .catalogs
-            .read()
-            .expect("native locale catalog lock poisoned")
-            .contains_key(&locale)
-        {
-            return;
+    fn catalogs(&self) -> &CatalogCache {
+        #[cfg(test)]
+        if let Some(catalogs) = &self.catalogs {
+            return catalogs;
         }
-        let mut catalogs = self
-            .catalogs
-            .write()
-            .expect("native locale catalog lock poisoned");
-        catalogs
-            .entry(locale)
-            .or_insert_with(|| LocaleCatalog::from_json_parts(locale_parts(locale)));
+        &GLOBAL_CATALOGS
+    }
+
+    fn ensure_catalog(&self, locale: Locale) {
+        let _ = self.catalogs().get(locale);
     }
 
     fn catalog_message(&self, locale: Locale, key: &str) -> Option<String> {
-        self.ensure_catalog(locale);
-        self.catalogs
-            .read()
-            .expect("native locale catalog lock poisoned")
-            .get(&locale)
-            .and_then(|catalog| catalog.get(key).map(str::to_string))
+        self.catalogs().get(locale).get(key).map(str::to_string)
     }
 
     #[cfg(test)]
     fn loaded_catalog_count(&self) -> usize {
-        self.catalogs
-            .read()
-            .expect("native locale catalog lock poisoned")
-            .len()
+        self.catalogs().loaded_count()
     }
 }
 
@@ -455,13 +506,26 @@ mod tests {
     }
 
     #[test]
-    fn loads_only_active_locale_and_fallback_until_switch() {
-        let mut i18n = I18n::new(Locale::ZhCn);
+    fn loads_only_active_locale_and_fallback_lazily_and_shares_global_cache() {
+        let mut i18n = I18n::new_isolated(Locale::ZhCn);
+        assert_eq!(i18n.loaded_catalog_count(), 0);
+
+        assert_eq!(i18n.t("menu.new_terminal"), "新建终端");
+        assert_eq!(i18n.loaded_catalog_count(), 1);
+
+        assert_eq!(i18n.t("missing.key"), "missing.key");
         assert_eq!(i18n.loaded_catalog_count(), 2);
 
         i18n.set_locale(Locale::Ja);
         assert_eq!(i18n.loaded_catalog_count(), 3);
         assert_eq!(i18n.t("menu.new_terminal"), "新しいターミナル");
+
+        let first = I18n::new(Locale::ZhCn);
+        let second = I18n::new(Locale::ZhCn);
+        assert!(std::ptr::eq(
+            first.catalogs().get(Locale::ZhCn),
+            second.catalogs().get(Locale::ZhCn),
+        ));
     }
 
     #[test]

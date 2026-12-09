@@ -120,6 +120,16 @@ impl<T: GridCell> Storage<T> {
         self.inner.truncate(self.len);
     }
 
+    /// Release excess outer row-slot capacity after an explicit history purge or
+    /// scrollback limit reduction without reallocating during normal scrolling.
+    #[inline]
+    pub fn shrink_capacity(&mut self) {
+        self.truncate();
+        if self.inner.capacity() > self.len.saturating_add(MAX_CACHE_SIZE) {
+            self.inner.shrink_to_fit();
+        }
+    }
+
     /// Dynamically grow the storage buffer at runtime.
     #[inline]
     pub fn initialize(&mut self, additional_rows: usize, columns: usize)
@@ -756,6 +766,19 @@ mod tests {
         storage.rotate(2);
 
         assert!(storage.zero < storage.inner.len());
+    }
+
+    #[test]
+    fn shrink_capacity_releases_excess_outer_slots() {
+        let mut storage: Storage<char> = Storage::with_capacity(24, 4);
+        storage.initialize(4_000, 4);
+        assert!(storage.inner.capacity() >= 4_024);
+
+        storage.shrink_lines(4_000);
+        storage.shrink_capacity();
+
+        assert_eq!(storage.len(), 24);
+        assert!(storage.inner.capacity() <= 24 + MAX_CACHE_SIZE);
     }
 
     fn filled_row(content: char) -> Row<char> {

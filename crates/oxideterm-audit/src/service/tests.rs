@@ -56,6 +56,7 @@ fn closed_recording_finishes_while_another_session_keeps_producing() {
     )
     .unwrap();
     let client = service.client();
+    assert!(!service.client.recording.has_ticker_thread());
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime
         .block_on(client.set_policy(crate::AuditPolicy {
@@ -64,9 +65,11 @@ fn closed_recording_finishes_while_another_session_keeps_producing() {
             ..Default::default()
         }))
         .unwrap();
+    assert!(!service.client.recording.has_ticker_thread());
     let busy = AuditContext::new(client.clone(), AuditSource::User)
         .session("local", "busy")
         .recording_sink();
+    assert!(service.client.recording.has_ticker_thread());
     let payload = vec![b'b'; 32 * 1024];
     busy.record_output(&payload);
     waiting.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -490,5 +493,40 @@ fn concurrent_chunk_publication_cannot_overwrite_committed_output() {
     );
     assert!(
         matches!(&page.chunks[0].frames[0].kind, crate::StoredRecordingFrameKind::Output(bytes) if bytes.as_slice() == b"committed-winner")
+    );
+}
+
+#[test]
+fn idle_recording_ticker_does_not_spin_and_parks_after_sink_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.db");
+    let service = AuditService::with_key_provider(path, Keys).unwrap();
+    let client = service.client();
+    assert!(!service.client.recording.has_ticker_thread());
+
+    let sink = AuditContext::new(client, AuditSource::User)
+        .session("local", "idle-ticker")
+        .recording_sink();
+    assert!(service.client.recording.has_ticker_thread());
+
+    // With recording disabled, policy polling runs on the 500 ms cadence rather
+    // than spinning on self-induced Condvar notifications.
+    let start_ticks = service.client.recording.tick_count();
+    std::thread::sleep(Duration::from_millis(650));
+    let elapsed_ticks = service.client.recording.tick_count() - start_ticks;
+    assert!(
+        (1..=3).contains(&elapsed_ticks),
+        "expected bounded slow ticks while a disabled sink is open, got {elapsed_ticks}"
+    );
+
+    // Closing the only sink must reap it promptly and park the ticker.
+    sink.close();
+    std::thread::sleep(Duration::from_millis(150));
+    let settled_ticks = service.client.recording.tick_count();
+    std::thread::sleep(Duration::from_millis(650));
+    assert_eq!(
+        service.client.recording.tick_count(),
+        settled_ticks,
+        "ticker must stay parked once all sinks are closed"
     );
 }

@@ -1594,6 +1594,19 @@ impl TerminalPane {
             _subscriptions: vec![focus_in, focus_out, window_activation, window_visibility],
         };
         pane.sync_terminal_output_events_enabled();
+        cx.on_release(|pane, cx| {
+            // Drop any remaining atlas textures if the pane entity is released
+            // without first transitioning through hidden-tab suspension.
+            let images = pane.suspend_render_caches();
+            if !images.is_empty() {
+                cx.defer(move |cx| {
+                    for image in images {
+                        cx.drop_image(image, None);
+                    }
+                });
+            }
+        })
+        .detach();
         Ok(pane)
     }
 
@@ -1671,6 +1684,17 @@ impl TerminalPane {
         self.render_cache_visible
     }
 
+    fn suspend_render_caches(&mut self) -> Vec<Arc<gpui::RenderImage>> {
+        // Protocol pixels and animation clocks survive; display resources can be rebuilt.
+        self.layout_cache.borrow_mut().clear();
+        let mut images = self.image_cache.suspend();
+        images.extend(self.background_image_cache.suspend());
+        if !images.is_empty() {
+            self.memory_stats_dirty = true;
+        }
+        images
+    }
+
     pub fn set_render_cache_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.render_cache_visible == visible {
             return;
@@ -1679,18 +1703,15 @@ impl TerminalPane {
         if visible {
             cx.notify();
         } else {
-            // Protocol pixels and animation clocks survive; display resources can be rebuilt.
-            self.layout_cache.borrow_mut().clear();
-            let images = self.image_cache.suspend();
+            let images = self.suspend_render_caches();
             if !images.is_empty() {
-                self.memory_stats_dirty = true;
+                // Defer until the current window is back in App.windows too.
+                cx.defer(move |cx| {
+                    for image in images {
+                        cx.drop_image(image, None);
+                    }
+                });
             }
-            // Defer until the current window is back in App.windows too.
-            cx.defer(move |cx| {
-                for image in images {
-                    cx.drop_image(image, None);
-                }
-            });
         }
     }
 

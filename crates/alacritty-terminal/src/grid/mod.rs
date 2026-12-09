@@ -175,6 +175,7 @@ impl<T: GridCell + Default> Grid<T> {
             self.scrolled_out_lines = self.scrolled_out_lines
                 .wrapping_add(current_history_size - history_size);
             self.raw.shrink_lines(current_history_size - history_size);
+            self.raw.shrink_capacity();
         }
         self.display_offset = min(self.display_offset, history_size);
         self.max_scroll_limit = history_size;
@@ -512,6 +513,7 @@ impl<T: GridCell> Grid<T> {
         self.history_cleared = self.history_cleared.wrapping_add(1);
         // Explicitly purge all lines from history.
         self.raw.shrink_lines(self.history_size());
+        self.raw.shrink_capacity();
 
         // Reset display offset.
         self.display_offset = 0;

@@ -9,15 +9,18 @@ use budget::{RecordingBudget, Reservation};
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex, Weak,
         atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 pub(super) use worker::{RecordingRequest, RecordingWorker};
 use zeroize::Zeroizing;
 
 pub(super) const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
+// Poll cross-instance policy changes slowly while sinks exist with recording off.
+const POLICY_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const PRUNE_INTERVAL: Duration = Duration::from_secs(5);
 const OUTPUT_BATCH_BYTES: usize = 32 * 1024;
 // Include vector growth and derived grid/gap metadata alongside payload bytes.
@@ -43,6 +46,7 @@ struct SinkState {
     instance_id: String,
     details: RecordingDetails,
     sender: Sender<RecordingRequest>,
+    tick_pending: Arc<AtomicBool>,
     enabled: Arc<AtomicBool>,
     accepting: Arc<AtomicBool>,
     gate: Mutex<PendingBatch>,
@@ -88,15 +92,28 @@ impl RecordingMessage {
     }
 }
 
+#[derive(Default)]
+struct TickerState {
+    active: bool,
+    fast: bool,
+    stop: bool,
+}
+
 pub(super) struct RecordingRuntime {
     pub(super) sender: Sender<RecordingRequest>,
+    pub(super) tick_pending: Arc<AtomicBool>,
     enabled: Arc<AtomicBool>,
     accepting: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
     sinks: Arc<Mutex<HashMap<u64, Arc<SinkState>>>>,
+    active_segments: Arc<AtomicUsize>,
     next_id: Arc<AtomicU64>,
     budget: Arc<RecordingBudget>,
     output_queued: Arc<AtomicUsize>,
+    ticker_state: Arc<(Mutex<TickerState>, Condvar)>,
+    ticker_thread: Mutex<Option<JoinHandle<()>>>,
+    #[cfg(test)]
+    pub(super) tick_count: AtomicU64,
 }
 
 impl RecordingRuntime {
@@ -119,16 +136,190 @@ impl RecordingRuntime {
         (
             Self {
                 sender,
+                tick_pending: Arc::new(AtomicBool::new(false)),
                 enabled: Arc::new(AtomicBool::new(false)),
                 accepting: Arc::new(AtomicBool::new(true)),
                 generation: Arc::new(AtomicU64::new(0)),
                 sinks: Arc::new(Mutex::new(HashMap::new())),
+                active_segments: Arc::new(AtomicUsize::new(0)),
                 next_id: Arc::new(AtomicU64::new(1)),
                 budget: Arc::new(RecordingBudget::default()),
                 output_queued: Arc::new(AtomicUsize::new(0)),
+                ticker_state: Arc::new((Mutex::new(TickerState::default()), Condvar::new())),
+                ticker_thread: Mutex::new(None),
+                #[cfg(test)]
+                tick_count: AtomicU64::new(0),
             },
             receiver,
         )
+    }
+
+    fn should_tick(&self) -> bool {
+        self.active_segments.load(Ordering::Acquire) > 0
+            || !self
+                .sinks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+    }
+
+    fn request_tick(&self) {
+        if !self.tick_pending.swap(true, Ordering::AcqRel)
+            && self.sender.try_send(RecordingRequest::Tick).is_err()
+        {
+            self.tick_pending.store(false, Ordering::Release);
+        }
+    }
+
+    /// Starts or parks the periodic flush ticker so idle sessions with no
+    /// active recordings keep zero background timers or extra threads running.
+    fn sync_ticker(self: &Arc<Self>) {
+        // Compute liveness while holding `ticker_state` (always ordered before
+        // `sinks`) so concurrent sink creation and cleanup cannot race `active`.
+        let should_spawn = {
+            let mut state = self
+                .ticker_state
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if state.stop {
+                return;
+            }
+            let should_run = self.should_tick();
+            let fast = should_run && self.enabled.load(Ordering::Acquire);
+            let was_active = state.active;
+            let was_fast = state.fast;
+            state.active = should_run;
+            state.fast = fast;
+            // Notify only on idle->active or slow->fast transitions; notifying
+            // during steady active ticks would wake `wait_timeout` early.
+            if (!was_active && should_run) || (should_run && !was_fast && fast) {
+                self.ticker_state.1.notify_one();
+            }
+            should_run
+        };
+        if !should_spawn {
+            return;
+        }
+        let mut thread = self.ticker_thread.lock().unwrap_or_else(|e| e.into_inner());
+        if thread.is_some() {
+            return;
+        }
+        // Hold only a weak reference so the ticker cannot keep the runtime alive on its own.
+        let runtime = Arc::downgrade(self);
+        let ticker_state = self.ticker_state.clone();
+        if let Ok(handle) = std::thread::Builder::new()
+            .name("audit-recording-tick".into())
+            .spawn(move || run_recording_ticker(runtime, ticker_state))
+        {
+            *thread = Some(handle);
+        }
+    }
+
+    pub(super) fn stop_ticker(&self) {
+        {
+            let mut state = self
+                .ticker_state
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            state.stop = true;
+            self.ticker_state.1.notify_all();
+        }
+        if let Some(handle) = self
+            .ticker_thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = handle.join();
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_ticker_thread(&self) -> bool {
+        self.ticker_thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn tick_count(&self) -> u64 {
+        self.tick_count.load(Ordering::Acquire)
+    }
+}
+
+fn run_recording_ticker(
+    runtime: Weak<RecordingRuntime>,
+    ticker_state: Arc<(Mutex<TickerState>, Condvar)>,
+) {
+    let mut next_tick: Option<Instant> = None;
+    loop {
+        {
+            let mut state = ticker_state.0.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if state.stop {
+                    return;
+                }
+                if !state.active {
+                    next_tick = None;
+                    state = ticker_state
+                        .1
+                        .wait(state)
+                        .unwrap_or_else(|e| e.into_inner());
+                    continue;
+                }
+                let interval = if state.fast {
+                    FLUSH_INTERVAL
+                } else {
+                    POLICY_POLL_INTERVAL
+                };
+                let now = Instant::now();
+                // Clamp an existing slow deadline when recording turns on;
+                // spurious or non-timeout wakeups keep waiting until deadline.
+                let target = match next_tick {
+                    Some(existing) => existing.min(now + interval),
+                    None => now + interval,
+                };
+                next_tick = Some(target);
+                let Some(remaining) = target.checked_duration_since(now) else {
+                    break;
+                };
+                let (next_state, wait_result) = ticker_state
+                    .1
+                    .wait_timeout(state, remaining)
+                    .unwrap_or_else(|e| e.into_inner());
+                state = next_state;
+                if state.stop {
+                    return;
+                }
+                if wait_result.timed_out() && state.active {
+                    break;
+                }
+            }
+        }
+        next_tick = None;
+        let Some(runtime) = runtime.upgrade() else {
+            return;
+        };
+        let still_active = {
+            let mut state = ticker_state.0.lock().unwrap_or_else(|e| e.into_inner());
+            if state.stop {
+                return;
+            }
+            let should_run = runtime.should_tick();
+            state.active = should_run;
+            state.fast = should_run && runtime.enabled.load(Ordering::Acquire);
+            should_run
+        };
+        if !still_active {
+            continue;
+        }
+        if runtime.sender.is_closed() {
+            return;
+        }
+        runtime.request_tick();
     }
 }
 
@@ -146,6 +337,7 @@ impl AuditClient {
                 endpoint: context.target.clone(),
             },
             sender: self.recording.sender.clone(),
+            tick_pending: self.recording.tick_pending.clone(),
             enabled: self.recording.enabled.clone(),
             accepting: self.recording.accepting.clone(),
             gate: Mutex::new(PendingBatch::default()),
@@ -172,6 +364,7 @@ impl AuditClient {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(id, state.clone());
+        self.recording.sync_ticker();
         RecordingSink { state }
     }
 }
@@ -364,10 +557,20 @@ impl RecordingSink {
             self.state.interrupted.store(true, Ordering::Release);
         }
         self.state.budget.cancel_waiter(self.state.id);
+        // Reap closed sinks promptly even when periodic ticking is parked.
+        self.state.request_tick();
     }
 }
 
 impl SinkState {
+    fn request_tick(&self) {
+        if !self.tick_pending.swap(true, Ordering::AcqRel)
+            && self.sender.try_send(RecordingRequest::Tick).is_err()
+        {
+            self.tick_pending.store(false, Ordering::Release);
+        }
+    }
+
     fn now_ms(&self) -> i64 {
         self.started_at_ms
             .saturating_add(self.started_at.elapsed().as_millis().min(i64::MAX as u128) as i64)
@@ -525,13 +728,19 @@ impl Recorder {
         self.runtime.wake_waiters();
     }
 
+    fn sync_segment_count(&self) {
+        self.runtime
+            .active_segments
+            .store(self.segments.len(), Ordering::Release);
+    }
+
     pub fn policy(&mut self, store: &mut Result<AuditStore, AuditError>) {
         let enabled = store
             .as_ref()
             .ok()
             .and_then(|store| store.policy().ok())
             .is_some_and(|policy| policy.enabled && policy.record_output);
-        let previous = self.runtime.enabled.swap(enabled, Ordering::AcqRel);
+        let previous = self.runtime.enabled.swap(enabled, Ordering::SeqCst);
         if previous != enabled {
             self.runtime.generation.fetch_add(1, Ordering::AcqRel);
             self.wake_waiters();
@@ -546,6 +755,7 @@ impl Recorder {
             }
             self.segments.clear();
             self.buffered = 0;
+            self.sync_segment_count();
             let sinks = self
                 .runtime
                 .sinks
@@ -567,6 +777,7 @@ impl Recorder {
                 }
             }
         }
+        self.runtime.sync_ticker();
     }
 
     pub fn handle(
@@ -631,6 +842,7 @@ impl Recorder {
                 self.flush_all(store);
             }
         }
+        self.sync_segment_count();
     }
 
     pub fn tick(&mut self, store: &mut Result<AuditStore, AuditError>) {
@@ -700,6 +912,8 @@ impl Recorder {
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&id);
             }
+            self.sync_segment_count();
+            self.runtime.sync_ticker();
         }
     }
 
@@ -844,6 +1058,7 @@ impl Recorder {
                     }
                 }
                 self.buffered += take_gap(&sink, segment, sink.now_ms());
+                self.sync_segment_count();
                 if self.buffered >= GLOBAL_BUFFER_BYTES {
                     self.flush_all(store);
                 }

@@ -64,7 +64,8 @@ impl AuditStore {
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity: capacity.max(1),
-            records: Mutex::new(VecDeque::with_capacity(capacity.max(1))),
+            // Grow on demand so idle workspaces without MCP calls keep zero ring allocation.
+            records: Mutex::new(VecDeque::new()),
         }
     }
 

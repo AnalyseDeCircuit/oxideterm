@@ -703,7 +703,12 @@ impl WorkspaceApp {
     pub(super) fn close_terminal_pane(&mut self, pane_id: &PaneId, cx: &mut Context<Self>) {
         if let Some(pane) = self.unmount_terminal_pane(pane_id, cx) {
             self.close_plugin_connection_terminal(&pane.read(cx).shared_session(), cx);
-            pane.update(cx, |pane, _| pane.shutdown());
+            pane.update(cx, |pane, cx| {
+                // Unmounted panes leave tab_host.panes before sync_terminal_render_caches
+                // runs, so suspend their GPU atlas images explicitly on close.
+                pane.set_render_cache_visible(false, cx);
+                pane.shutdown();
+            });
         }
     }
 
@@ -965,7 +970,10 @@ impl WorkspaceApp {
             pane.update(cx, |pane, cx| pane.focus(window, cx));
             cx.notify();
         } else {
-            let _ = pane.update(cx, |pane, _cx| pane.shutdown());
+            let _ = pane.update(cx, |pane, cx| {
+                pane.set_render_cache_visible(false, cx);
+                pane.shutdown();
+            });
         }
     }
 

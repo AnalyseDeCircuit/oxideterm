@@ -84,7 +84,7 @@ impl BundledTerminalFace {
         }
     }
 
-    pub(crate) fn load(self) -> Result<Vec<u8>> {
+    pub(crate) fn load(self) -> Result<Cow<'static, [u8]>> {
         let bytes = self.embedded_bytes();
         if matches!(
             self,
@@ -96,8 +96,11 @@ impl BundledTerminalFace {
                 .context("bundled font frame has no content size")?;
             zstd::bulk::decompress(bytes, usize::try_from(size)?)
                 .with_context(|| format!("failed to decompress bundled font {self:?}"))
+                .map(Cow::Owned)
         } else {
-            Ok(bytes.to_vec())
+            // Uncompressed faces stay borrowed from static rodata so macOS/Linux
+            // font loaders avoid retaining duplicate heap copies.
+            Ok(Cow::Borrowed(bytes))
         }
     }
 }
@@ -224,7 +227,7 @@ fn register_faces(text_system: &TextSystem, faces: &[BundledTerminalFace]) -> Re
             if loaded.contains(face) || inserted_faces.contains(face) {
                 continue;
             }
-            fonts.push(Cow::Owned(face.load()?));
+            fonts.push(face.load()?);
             inserted_faces.push(*face);
         }
         // A decode failure must leave every face retryable, including earlier faces in this batch.
@@ -264,7 +267,7 @@ mod tests {
             let original = std::fs::read(path).unwrap();
             let decoded = face.load().unwrap();
             assert!(
-                decoded == original,
+                decoded.as_ref() == original.as_slice(),
                 "{face:?} must preserve every original byte"
             );
             assert!(

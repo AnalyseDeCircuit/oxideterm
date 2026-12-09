@@ -31,8 +31,11 @@ impl HistoryBinding {
 
     pub(super) fn changed(&self) {
         if let Some(store) = self.store.upgrade() {
-            store.dirty.lock().insert(self.scope.clone());
-            let _ = store.wake.try_send(());
+            let needs_worker = store.enabled.load(Ordering::Relaxed) || store.path.is_file();
+            if needs_worker || store.has_worker() {
+                store.dirty.lock().insert(self.scope.clone());
+                store.wake_worker(needs_worker);
+            }
         }
     }
 }
@@ -49,7 +52,14 @@ struct HistoryRegistry {
     removed_scope_prefixes: HashSet<String>,
 }
 
+#[derive(Default)]
+struct WorkerState {
+    wake: Option<mpsc::SyncSender<()>>,
+    handle: Option<JoinHandle<()>>,
+}
+
 struct StoreState {
+    path: PathBuf,
     registry: Mutex<HistoryRegistry>,
     dirty: Mutex<HashSet<String>>,
     #[cfg(test)]
@@ -60,21 +70,62 @@ struct StoreState {
     retention_days: Mutex<u32>,
     stopping: AtomicBool,
     failed: AtomicBool,
-    wake: mpsc::SyncSender<()>,
+    worker: Mutex<WorkerState>,
     updates: async_channel::Sender<()>,
+}
+
+impl StoreState {
+    fn has_worker(&self) -> bool {
+        self.worker.lock().wake.is_some()
+    }
+
+    fn try_wake_existing(&self) {
+        if let Some(wake) = self.worker.lock().wake.as_ref() {
+            let _ = wake.try_send(());
+        }
+    }
+
+    fn wake_worker(self: &Arc<Self>, spawn_if_needed: bool) {
+        let mut worker = self.worker.lock();
+        if let Some(wake) = worker.wake.as_ref() {
+            let _ = wake.try_send(());
+            return;
+        }
+        if !spawn_if_needed || self.stopping.load(Ordering::Relaxed) {
+            return;
+        }
+        let (wake, rx) = mpsc::sync_channel(1);
+        let worker_state = Arc::clone(self);
+        let path = self.path.clone();
+        match std::thread::Builder::new()
+            .name("oxideterm-command-history".into())
+            .spawn(move || run_worker(path, worker_state, rx))
+        {
+            Ok(handle) => {
+                let _ = wake.try_send(());
+                worker.wake = Some(wake);
+                worker.handle = Some(handle);
+            }
+            Err(_) => {
+                self.failed.store(true, Ordering::Relaxed);
+                let _ = self.updates.try_send(());
+            }
+        }
+    }
 }
 
 /// The workspace owns the worker. History handles retain only weak persistence bindings.
 pub struct TerminalHistoryStore {
     state: Arc<StoreState>,
-    worker: Option<JoinHandle<()>>,
 }
 
 impl TerminalHistoryStore {
     pub fn new(path: PathBuf) -> std::io::Result<(Self, async_channel::Receiver<()>)> {
-        let (wake, rx) = mpsc::sync_channel(1);
         let (updates, update_rx) = async_channel::bounded(1);
+        // Defer spawning the SQLite worker thread until persistence is enabled or
+        // an existing history database needs to be restored or mutated.
         let state = Arc::new(StoreState {
+            path,
             registry: Mutex::new(HistoryRegistry::default()),
             dirty: Mutex::new(HashSet::new()),
             #[cfg(test)]
@@ -85,26 +136,17 @@ impl TerminalHistoryStore {
             retention_days: Mutex::new(90),
             stopping: AtomicBool::new(false),
             failed: AtomicBool::new(false),
-            wake,
+            worker: Mutex::new(WorkerState::default()),
             updates,
         });
-        let worker_state = state.clone();
-        let worker = std::thread::Builder::new()
-            .name("oxideterm-command-history".into())
-            .spawn(move || run_worker(path, worker_state, rx))?;
-        Ok((
-            Self {
-                state,
-                worker: Some(worker),
-            },
-            update_rx,
-        ))
+        Ok((Self { state }, update_rx))
     }
 
     pub fn configure(&self, enabled: bool, retention_days: u32) {
         self.state.enabled.store(enabled, Ordering::Relaxed);
         *self.state.retention_days.lock() = retention_days;
-        let _ = self.state.wake.try_send(());
+        let needs_worker = enabled || self.state.path.is_file();
+        self.state.wake_worker(needs_worker);
     }
 
     pub fn history(&self, scope: String, label: String) -> SharedTerminalCommandHistory {
@@ -125,11 +167,14 @@ impl TerminalHistoryStore {
     }
 
     pub fn clear(&self) {
-        self.state.clear_all.store(true, Ordering::Relaxed);
         for (_, _, history) in self.histories() {
             history.clear();
         }
-        let _ = self.state.wake.try_send(());
+        let needs_worker = self.state.path.is_file();
+        if needs_worker || self.state.has_worker() {
+            self.state.clear_all.store(true, Ordering::Relaxed);
+            self.state.wake_worker(needs_worker);
+        }
     }
 
     /// Retires every history scope beginning with `prefix`.
@@ -138,6 +183,12 @@ impl TerminalHistoryStore {
     /// field boundary. An empty prefix is ignored; use `clear` to remove all history.
     pub fn remove_scopes_with_prefix(&self, prefix: &str) {
         retire_scopes_with_prefix(&self.state, prefix);
+        if !prefix.is_empty() {
+            let needs_worker = self.state.path.is_file();
+            if needs_worker || self.state.has_worker() {
+                self.state.wake_worker(needs_worker);
+            }
+        }
     }
 
     pub fn failed(&self) -> bool {
@@ -148,9 +199,15 @@ impl TerminalHistoryStore {
 impl Drop for TerminalHistoryStore {
     fn drop(&mut self) {
         self.state.stopping.store(true, Ordering::Relaxed);
-        let _ = self.state.wake.try_send(());
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+        let handle = {
+            let mut worker = self.state.worker.lock();
+            if let Some(wake) = worker.wake.as_ref() {
+                let _ = wake.try_send(());
+            }
+            worker.handle.take()
+        };
+        if let Some(handle) = handle {
+            let _ = handle.join();
         }
     }
 }
@@ -280,7 +337,9 @@ fn retire_scopes_with_prefix(store: &StoreState, prefix: &str) {
     }
     let histories = {
         let mut registry = store.registry.lock();
-        registry.removed_scope_prefixes.insert(prefix.to_string());
+        if store.enabled.load(Ordering::Relaxed) || store.path.is_file() || store.has_worker() {
+            registry.removed_scope_prefixes.insert(prefix.to_string());
+        }
         let mut histories = Vec::new();
         registry.histories.retain(|scope, entry| {
             if scope.starts_with(prefix) {
@@ -299,7 +358,7 @@ fn retire_scopes_with_prefix(store: &StoreState, prefix: &str) {
         .dirty
         .lock()
         .retain(|scope| !scope.starts_with(prefix));
-    let _ = store.wake.try_send(());
+    store.try_wake_existing();
 }
 
 fn restore(db: &Connection, store: &Arc<StoreState>) -> rusqlite::Result<()> {
@@ -506,7 +565,7 @@ fn run_worker(path: PathBuf, store: Arc<StoreState>, wake: mpsc::Receiver<()>) {
             {
                 break;
             }
-            let _ = store.wake.try_send(());
+            store.try_wake_existing();
         }
     }
 }
@@ -516,10 +575,10 @@ mod tests {
     use super::*;
 
     fn detached_store() -> TerminalHistoryStore {
-        let (wake, _) = mpsc::sync_channel(1);
         let (updates, _) = async_channel::bounded(1);
         TerminalHistoryStore {
             state: Arc::new(StoreState {
+                path: PathBuf::new(),
                 registry: Mutex::new(HistoryRegistry::default()),
                 dirty: Mutex::new(HashSet::new()),
                 restore_row_hook: Mutex::new(None),
@@ -529,10 +588,9 @@ mod tests {
                 retention_days: Mutex::new(90),
                 stopping: AtomicBool::new(false),
                 failed: AtomicBool::new(false),
-                wake,
+                worker: Mutex::new(WorkerState::default()),
                 updates,
             }),
-            worker: None,
         }
     }
 
@@ -606,7 +664,9 @@ mod tests {
         first.record("before enabling");
         store.configure(false, 90);
         assert!(!path.exists());
+        assert!(!store.state.has_worker());
         store.configure(true, 90);
+        assert!(store.state.has_worker());
         updated(&updates).await;
         let command = "curl  -H 'Authorization: Bearer test-secret' 'https://example.com/a b'";
         first.record(command);

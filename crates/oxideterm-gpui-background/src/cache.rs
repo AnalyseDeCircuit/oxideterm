@@ -123,6 +123,23 @@ impl BackgroundImageRenderCache {
         images
     }
 
+    /// Releases decoded background images and invalidates in-flight decodes while
+    /// the owning pane is hidden; the next visible render decodes on demand.
+    pub fn suspend(&mut self) -> Vec<Arc<RenderImage>> {
+        self.cancelled.store(true, Ordering::Release);
+        self.cancelled = Arc::new(AtomicBool::new(false));
+        let (sender, receiver) = mpsc::channel();
+        self.sender = sender;
+        self.receiver = receiver;
+        self.pending.clear();
+        self.order.clear();
+        self.failed = None;
+        self.bytes = 0;
+        let mut images = self.take_retired_images();
+        images.extend(self.entries.drain().map(|(_, entry)| entry.image));
+        images
+    }
+
     pub fn render_background_image(
         &mut self,
         background: &TerminalBackgroundPreferences,
@@ -560,7 +577,25 @@ mod performance_probe {
         }
         assert_eq!(cache.pending.len(), 1);
         assert_eq!(cache.pending.iter().next().unwrap().target, first);
-        // Dropping the cache cancels this worker before it acquires the decode lock.
+        let stale_sender = cache.sender.clone();
+        let retired = cache.suspend();
+        assert_eq!(retired.len(), 1);
+        assert!(Arc::ptr_eq(&retired[0], &image));
+        assert_eq!(cache.bytes, 0);
+        assert!(cache.entries.is_empty());
+        assert!(!cache.has_pending());
+        // A late decode completing after suspend targets the dropped channel and cannot repopulate.
+        assert!(
+            stale_sender
+                .send(BackgroundImageLoadResult::Loaded {
+                    key: BackgroundImageCacheKey::new(&background, first),
+                    image,
+                    bytes: 4,
+                })
+                .is_err()
+        );
+        assert!(!cache.drain_completed());
+        assert!(cache.entries.is_empty());
     }
 
     #[test]

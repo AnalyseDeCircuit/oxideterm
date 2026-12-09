@@ -24,7 +24,7 @@ pub(crate) struct NativeAssets;
 impl AssetSource for NativeAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some((_, face)) = SVG_FONTS.iter().find(|(name, _)| *name == path) {
-            return face.load().map(|bytes| Some(Cow::Owned(bytes)));
+            return face.load().map(Some);
         }
         let distro: Option<&'static [u8]> = match path {
             "distro-icons/ubuntu.svg" => {

@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use futures::{AsyncReadExt, future::BoxFuture};
 use gpui::http_client::{
@@ -7,27 +10,66 @@ use gpui::http_client::{
 };
 use tokio_util::task::AbortOnDropHandle;
 
+struct LazyClient {
+    client: Mutex<Option<reqwest::Client>>,
+}
+
+impl LazyClient {
+    fn new() -> Self {
+        Self {
+            client: Mutex::new(None),
+        }
+    }
+
+    #[cfg(test)]
+    fn initialized(client: reqwest::Client) -> Self {
+        Self {
+            client: Mutex::new(Some(client)),
+        }
+    }
+
+    fn get_or_try_init(
+        &self,
+        build: impl FnOnce() -> reqwest::Result<reqwest::Client>,
+    ) -> reqwest::Result<reqwest::Client> {
+        // Hold the slot mutex across first-time construction so concurrent
+        // startup requests for the same policy build only one reqwest client.
+        let mut guard = self
+            .client
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(client) = guard.as_ref() {
+            return Ok(client.clone());
+        }
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let built = build()?;
+        Ok(guard.insert(built).clone())
+    }
+}
+
 /// Bridges GPUI asset requests to the application's existing Tokio runtime.
 pub struct AssetHttpClient {
     runtime: Arc<tokio::runtime::Runtime>,
-    redirects: reqwest::Client,
-    no_redirects: reqwest::Client,
+    redirects: LazyClient,
+    no_redirects: LazyClient,
 }
 
 impl AssetHttpClient {
     pub fn new(runtime: Arc<tokio::runtime::Runtime>) -> anyhow::Result<Self> {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let client = |redirect| {
-            reqwest::Client::builder()
-                .redirect(redirect)
-                .timeout(Duration::from_secs(30))
-                .build()
-        };
+        // Defer reqwest/TLS/system-proxy setup until the first GPUI asset HTTP
+        // request arrives so idle startup pays zero client initialization cost.
         Ok(Self {
             runtime,
-            redirects: client(reqwest::redirect::Policy::limited(10))?,
-            no_redirects: client(reqwest::redirect::Policy::none())?,
+            redirects: LazyClient::new(),
+            no_redirects: LazyClient::new(),
         })
+    }
+
+    fn build_client(redirect: reqwest::redirect::Policy) -> reqwest::Result<reqwest::Client> {
+        reqwest::Client::builder()
+            .redirect(redirect)
+            .timeout(Duration::from_secs(30))
+            .build()
     }
 }
 
@@ -49,12 +91,16 @@ impl HttpClient for AssetHttpClient {
             .get::<RequestTimeout>()
             .map_or(Duration::from_secs(30), |timeout| timeout.0);
         let client = match request.extensions().get::<RedirectPolicy>() {
-            Some(RedirectPolicy::FollowAll) => Ok(self.redirects.clone()),
-            Some(RedirectPolicy::FollowLimit(limit)) => reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::limited(*limit as usize))
-                .timeout(Duration::from_secs(30))
-                .build(),
-            _ => Ok(self.no_redirects.clone()),
+            Some(RedirectPolicy::FollowAll) => self
+                .redirects
+                .get_or_try_init(|| Self::build_client(reqwest::redirect::Policy::limited(10))),
+            Some(RedirectPolicy::FollowLimit(limit)) => {
+                let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+                Self::build_client(reqwest::redirect::Policy::limited(*limit as usize))
+            }
+            _ => self
+                .no_redirects
+                .get_or_try_init(|| Self::build_client(reqwest::redirect::Policy::none())),
         };
         let runtime = self.runtime.clone();
         Box::pin(async move {
@@ -193,10 +239,16 @@ mod tests {
                 .build()
                 .unwrap()
         };
+        let lazy = AssetHttpClient::new(runtime.clone()).unwrap();
+        assert!(lazy.redirects.client.lock().unwrap().is_none());
+        assert!(lazy.no_redirects.client.lock().unwrap().is_none());
+
         let client = AssetHttpClient {
             runtime,
-            redirects: direct_client(reqwest::redirect::Policy::limited(10)),
-            no_redirects: direct_client(reqwest::redirect::Policy::none()),
+            redirects: LazyClient::initialized(direct_client(reqwest::redirect::Policy::limited(
+                10,
+            ))),
+            no_redirects: LazyClient::initialized(direct_client(reqwest::redirect::Policy::none())),
         };
         for (path, follow, expected_status, expected_body) in [
             ("/image.svg", true, 200, image.as_slice()),
