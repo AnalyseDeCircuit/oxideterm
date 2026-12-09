@@ -15,10 +15,9 @@ pub fn workspace_definitions() -> Vec<ActionDefinition> {
             KeyCombo::cmd_shift("t"),
             KeyCombo::ctrl_shift("t"),
         ),
-        def_with_terminal_behavior(
+        def(
             "app.closeTab",
             ActionScope::Global,
-            TerminalBehavior::Never,
             KeyCombo::cmd("w"),
             KeyCombo::ctrl("w"),
         ),

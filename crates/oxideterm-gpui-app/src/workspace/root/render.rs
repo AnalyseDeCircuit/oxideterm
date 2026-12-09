@@ -943,6 +943,9 @@ impl WorkspaceApp {
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.request_close_active_tab(window, cx);
+                // GPUI dispatches the action before the raw key event. Stop here so
+                // workspace keybinding capture does not close a second tab.
+                cx.stop_propagation();
             }))
             .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
                 this.request_close_other_tabs_or_active_pane(window, cx);
