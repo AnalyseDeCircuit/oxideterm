@@ -8,8 +8,8 @@ use crate::{
     host::{Action, Workspace},
 };
 use gpui::{prelude::*, *};
-use oxideterm_gpui_connections::form_model::StandaloneSftpTransferMode;
 use oxideterm_gpui_connections::form_model::ConnectionSftpOnConnectPolicy;
+use oxideterm_gpui_connections::form_model::StandaloneSftpTransferMode;
 use oxideterm_gpui_connections::form_state::NewConnectionTransport;
 use oxideterm_gpui_connections::views::portable_form::{
     PortableConnectionDraft, PortableProtocolDraft, PortableSshEndpoint,

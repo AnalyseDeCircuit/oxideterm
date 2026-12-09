@@ -810,7 +810,8 @@ impl MetalRenderer {
     ) -> Result<()> {
         self.group_textures.truncate(needed_depth);
         while self.group_textures.len() < needed_depth {
-            let texture = self.make_filter_texture(size.width.0 as usize, size.height.0 as usize)?;
+            let texture =
+                self.make_filter_texture(size.width.0 as usize, size.height.0 as usize)?;
             self.group_textures.push(texture);
         }
         Ok(())

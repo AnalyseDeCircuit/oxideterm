@@ -201,7 +201,11 @@ impl SftpWorkspaceEntity {
     ) -> Option<&'a str> {
         if !enabled
             || self.current_surface_id != Some(SftpSurfaceId::Sidebar)
-            || self.current_remote_id.as_ref().and_then(SftpRemoteId::node_id) != Some(node)
+            || self
+                .current_remote_id
+                .as_ref()
+                .and_then(SftpRemoteId::node_id)
+                != Some(node)
             || self.is_busy_for_auto_follow()
             || reported_path.is_empty()
         {
@@ -211,7 +215,7 @@ impl SftpWorkspaceEntity {
         // An empty browser path is an unresolved login directory, not root.
         (self.remote_path.is_empty()
             || self.remote_path.trim_end_matches('/') != reported_path.trim_end_matches('/'))
-            .then_some(reported_path)
+        .then_some(reported_path)
     }
 
     pub fn refresh_path_completion(

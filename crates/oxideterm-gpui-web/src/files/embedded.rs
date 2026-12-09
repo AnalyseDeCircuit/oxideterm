@@ -287,7 +287,8 @@ impl Workspace {
         let follow = frame.has_target
             && !active_tab
             && frame.follow_terminal_directory
-            && (!f.embedded.follow_enabled || (focus.is_some() && focus != f.embedded.follow_focus));
+            && (!f.embedded.follow_enabled
+                || (focus.is_some() && focus != f.embedded.follow_focus));
         f.embedded.follow_focus = focus;
         f.embedded.follow_enabled = frame.follow_terminal_directory;
         let view = f.embedded.views.entry(node.clone()).or_insert_with(|| {
@@ -319,9 +320,7 @@ impl Workspace {
         });
         let view = view.clone();
         view.update(cx, |v, cx| v.set_sidebar(frame, cx));
-        if follow
-            && let Some((_, path)) = self.reported_file_directory(&node, cx)
-        {
+        if follow && let Some((_, path)) = self.reported_file_directory(&node, cx) {
             view.update(cx, |v, cx| v.follow_terminal_directory(path, cx));
         }
         Some(view)

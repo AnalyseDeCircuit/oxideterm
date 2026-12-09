@@ -188,7 +188,11 @@ impl WorkspaceApp {
             remote_title,
             pair_primary_title,
             terminal_directory: self.sftp_terminal_directory(cx),
-            follow_terminal_directory: self.settings_store.settings().sftp.follow_terminal_directory,
+            follow_terminal_directory: self
+                .settings_store
+                .settings()
+                .sftp
+                .follow_terminal_directory,
             reveal_terminal_key,
             can_sync_terminal: self.sftp_terminal_target_pane(cx).is_some(),
             has_background,

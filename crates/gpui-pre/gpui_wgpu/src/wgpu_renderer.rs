@@ -2351,11 +2351,8 @@ impl WgpuRendererCore {
                         }
 
                         drop(pass);
-                        let rasterized = self.draw_paths_to_intermediate(
-                            &mut encoder,
-                            paths,
-                            &mut cursor,
-                        )?;
+                        let rasterized =
+                            self.draw_paths_to_intermediate(&mut encoder, paths, &mut cursor)?;
 
                         pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: Some("main_pass_continued"),
@@ -2373,11 +2370,7 @@ impl WgpuRendererCore {
                         });
 
                         if rasterized {
-                            self.draw_paths_from_intermediate(
-                                paths,
-                                &mut cursor,
-                                &mut pass,
-                            )?;
+                            self.draw_paths_from_intermediate(paths, &mut cursor, &mut pass)?;
                         }
                     }
                     PrimitiveBatch::Underlines(range) => {
@@ -3095,11 +3088,7 @@ impl WgpuRendererCore {
         );
         let result = (|| {
             Ok(InstanceBindings {
-                quads: self.write_instance_binding(
-                    "quads_bind_group",
-                    cursor,
-                    &scratch.quads,
-                )?,
+                quads: self.write_instance_binding("quads_bind_group", cursor, &scratch.quads)?,
                 shadows: self.write_instance_binding(
                     "shadows_bind_group",
                     cursor,
@@ -3275,8 +3264,7 @@ impl WgpuRendererCore {
             });
         }
         let count = sprites.len() as u32;
-        let instances =
-            self.write_instance_binding("path_sprites_bind_group", cursor, &sprites);
+        let instances = self.write_instance_binding("path_sprites_bind_group", cursor, &sprites);
         self.instance_scratch.path_sprites = sprites;
         let instances = instances?;
         let texture = self.create_texture_bind_group(
@@ -3319,11 +3307,8 @@ impl WgpuRendererCore {
         }
 
         let count = vertices.len() as u32;
-        let vertex_binding = self.write_instance_binding(
-            "path_rasterization_bind_group",
-            cursor,
-            &vertices,
-        );
+        let vertex_binding =
+            self.write_instance_binding("path_rasterization_bind_group", cursor, &vertices);
         self.instance_scratch.path_vertices = vertices;
         let vertex_binding = vertex_binding?;
 

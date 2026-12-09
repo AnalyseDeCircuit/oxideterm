@@ -392,7 +392,11 @@ impl WorkspaceApp {
         triggering_pane: Option<PaneId>,
         cx: &mut Context<Self>,
     ) {
-        let enabled = self.settings_store.settings().sftp.follow_terminal_directory;
+        let enabled = self
+            .settings_store
+            .settings()
+            .sftp
+            .follow_terminal_directory;
         if !enabled
             || !self.terminal_current_directory_awareness_enabled()
             || !self.embedded_sftp_sidebar_is_visible(cx)
@@ -420,10 +424,10 @@ impl WorkspaceApp {
         );
         if let Some(snapshot) = snapshot
             && snapshot.source() == oxideterm_environment::CurrentDirectorySource::ShellIntegration
-            && let Some(path) = self
-                .sftp_view()
-                .read(cx)
-                .auto_follow_path(enabled, node, snapshot.path())
+            && let Some(path) =
+                self.sftp_view()
+                    .read(cx)
+                    .auto_follow_path(enabled, node, snapshot.path())
         {
             self.set_sftp_path(SftpPane::Remote, path.to_owned(), cx);
         }
