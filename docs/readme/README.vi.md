@@ -32,12 +32,12 @@ OxideTerm là ứng dụng SSH cho macOS, Windows và Linux. Mỗi máy chủ c�
 
 ## Vì sao chọn OxideTerm
 
-- **Chuyển từ công cụ cũ cực dễ.** Nhập trực tiếp từ `~/.ssh/config` (`Match`, `ProxyJump`, `RemoteCommand`) cũng như từ SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell và XTerminal, có xem trước trước khi lưu.
-- **Bền bỉ qua thực chiến và được duy trì liên tục.** Gần một năm phát triển đều đặn với hơn 3.000 commit và hơn 170 bản phát hành — tối ưu cho vận hành thực tế với chuỗi jump host, kiểm tra giữ kết nối 30 giây khi mạng chập chờn (`vim`/`htop` không bị ngắt) và hỗ trợ bộ gõ IME mượt mà.
-- **Siêu tiết kiệm bộ nhớ.** Vẽ trực tiếp trên GPU bằng [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) — không Electron, không WebView, không JVM, không GC — kết hợp nén bộ đệm cuộn terminal: chỉ khoảng 81 MB khi rảnh trên macOS và 24 MB trên Windows.
-- **Giao diện đẹp, tùy biến sâu.** Chủ đề riêng cho ứng dụng và terminal kèm trình chỉnh sửa tích hợp, kính mờ, hình nền 4K tĩnh/động/video, hiệu ứng tạo thời gian thực (sương mù, hạt, sao băng, khúc xạ nước), tùy chỉnh mật độ và bo góc, cùng tối đa 16 ngăn chia hỗn hợp trong một thẻ.
-- **Tương thích rộng về nền tảng, giao thức và máy chủ.** Bản dựng gốc cho macOS (Apple Silicon & Intel), Windows (x64 & ARM64) và Linux (x64, ARM64, RISC-V và LoongArch64); hỗ trợ SSH, Mosh, Eternal Terminal, SFTP, Docker/WSL, cổng nối tiếp, Telnet, BLE và RDP/VNC/SPICE, bao gồm KEX hậu lượng tử, SM2/SM3/SM4 và cả máy chủ OpenSSH đời cũ.
-- **Sinh ra cho Agentic Coding.** Tích hợp gốc qua ACP với Claude Code và Codex, trình khởi chạy cho OpenCode, Cursor, Copilot CLI, Qwen Code và Kimi CLI, External MCP Control với quyền có thể thu hồi để các tác nhân lập trình đọc terminal đang mở và kết nối máy chủ, kèm kỹ năng `SKILL.md` và IDE từ xa tích hợp.
+- **Mang theo máy chủ của bạn.** Nhập từ `~/.ssh/config` hoặc từ SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell và XTerminal, có xem trước trước khi lưu.
+- **Bảo trì tích cực, gần một năm dùng hằng ngày.** Gần một năm phát triển liên tục, hơn 3.000 commit và hơn 170 bản phát hành.
+- **Nhẹ bộ nhớ.** Vẽ trên GPU bằng [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), framework đứng sau Zed. Không Electron, không WebView, không GC. Khoảng 81 MB khi rảnh trên macOS và 24 MB trên Windows, kèm nén lịch sử cuộn.
+- **Theo ý bạn.** Chủ đề riêng cho ứng dụng và terminal, trình chỉnh sửa chủ đề tích hợp, kính mờ, hình nền ảnh và video, và tối đa 16 ngăn chia trong một thẻ.
+- **Chạy mọi nơi, kết nối mọi thứ.** macOS, Windows và Linux trên x64, ARM64, RISC-V và LoongArch64. SSH, Mosh, Eternal Terminal, SFTP, Docker, cổng nối tiếp, Telnet, BLE và RDP/VNC/SPICE, từ máy chủ OpenSSH đời cũ đến KEX hậu lượng tử và SM2/SM3/SM4 (GMSSL).
+- **Dành cho tác nhân lập trình.** Claude Code và Codex kết nối qua ACP, các CLI tác nhân khác mở bằng một cú nhấp, và qua MCP các tác nhân có thể đọc terminal đang mở và kết nối máy chủ, với quyền có thể thu hồi. Kèm kỹ năng `SKILL.md` và IDE từ xa tích hợp.
 
 <details>
 <summary><b>So sánh bộ nhớ với OxideTerm 1.x</b></summary>

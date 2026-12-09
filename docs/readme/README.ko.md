@@ -32,12 +32,12 @@ OxideTerm은 macOS, Windows, Linux용 SSH 클라이언트입니다. 서버마다
 
 ## OxideTerm을 선택하는 이유
 
-- **기존 클라이언트에서 손쉬운 마이그레이션.** `~/.ssh/config`(`Match`, `ProxyJump`, `RemoteCommand` 포함)는 물론 SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell, XTerminal에서 저장 전 미리보기와 함께 바로 가져올 수 있습니다.
-- **실전에서 다듬어진 지속적 유지보수.** 약 1년간 3,000건 이상의 커밋과 170개 이상의 릴리스 태그로 다듬어졌으며, 점프 호스트 체인, 불안정한 네트워크에서의 30초 무중단 프로브(`vim`/`htop` 상태 유지), IME 입력까지 실무 환경에 맞춰 완성도를 높였습니다.
-- **극도로 낮은 메모리 사용량.** Rust + [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) 네이티브 GPU 렌더링(Electron, WebView, JVM, GC 없음)과 터미널 스크롤백 압축을 결합해 유휴 시 macOS 약 81 MB, Windows 약 24 MB만 사용합니다.
-- **세련된 외관과 높은 커스터마이징 자유도.** 앱/터미널 분리 테마와 내장 테마 편집기, 프로스트 글래스, 4K 정적/애니메이션/동영상 배경, 실시간 생성 효과(안개, 파티클, 유성, 수면 굴절), 밀도·모서리 조절, 한 탭 최대 16개 혼합 분할 패널을 지원합니다.
-- **폭넓은 플랫폼·프로토콜·서버 호환성.** macOS(Apple Silicon & Intel), Windows(x64 & ARM64), Linux(x64, ARM64, RISC-V, LoongArch64) 네이티브 빌드를 제공하며, SSH, Mosh, Eternal Terminal, SFTP, Docker/WSL, 시리얼, Telnet, BLE, RDP/VNC/SPICE와 양자 내성 KEX, SM2/SM3/SM4, 구형 OpenSSH 서버까지 폭넓게 호환됩니다.
-- **Agentic Coding에 최적화.** ACP를 통한 Claude Code·Codex 네이티브 연동과 OpenCode, Cursor, Copilot CLI, Qwen Code, Kimi CLI 런처를 제공합니다. 회수 가능한 권한 제어가 적용된 External MCP Control로 코딩 에이전트가 열린 터미널을 확인하고 호스트에 연결할 수 있으며, `SKILL.md` 스킬과 내장 원격 IDE까지 함께 활용할 수 있습니다.
+- **호스트를 그대로 옮겨 오세요.** `~/.ssh/config`는 물론 SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell, XTerminal에서 가져올 수 있으며, 저장 전에 미리 볼 수 있습니다.
+- **꾸준한 유지보수, 1년 가까운 실사용.** 1년 가까운 지속 개발, 3,000회 이상의 커밋, 170개 이상의 릴리스.
+- **가벼운 메모리.** Zed의 기반인 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)로 GPU에서 그립니다. Electron, WebView, GC가 없습니다. 스크롤백 압축과 함께 유휴 상태에서 macOS 약 81 MB, Windows 약 24 MB.
+- **취향대로.** 앱과 터미널 테마를 따로 설정하고, 내장 테마 편집기, 반투명 유리 효과, 이미지·동영상 배경, 탭당 최대 16개 분할 창을 지원합니다.
+- **어디서나 실행, 무엇이든 연결.** x64, ARM64, RISC-V, LoongArch64의 macOS, Windows, Linux. SSH, Mosh, Eternal Terminal, SFTP, Docker, 시리얼, Telnet, BLE, RDP/VNC/SPICE를 지원하며, 오래된 OpenSSH 서버부터 양자 내성 KEX와 SM2/SM3/SM4(GMSSL)까지 연결합니다.
+- **코딩 에이전트를 위해.** Claude Code와 Codex는 ACP로 연결되고, 다른 에이전트 CLI는 클릭 한 번으로 실행됩니다. MCP를 통해 에이전트가 열린 터미널을 읽고 호스트에 연결할 수 있으며, 권한은 언제든 철회할 수 있습니다. `SKILL.md` 스킬과 내장 원격 IDE도 제공합니다.
 
 <details>
 <summary><b>OxideTerm 1.x와 메모리 비교</b></summary>

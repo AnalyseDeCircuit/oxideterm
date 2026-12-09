@@ -32,12 +32,12 @@ OxideTerm ist ein SSH-Client für macOS, Windows und Linux. Jeder Server erhält
 
 ## Warum OxideTerm
 
-- **Müheloser Umstieg von älteren Clients.** Direkter Import aus `~/.ssh/config` (`Match`, `ProxyJump`, `RemoteCommand`) sowie aus SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell und XTerminal mit Vorschau vor dem Speichern.
-- **In der Praxis erprobt und aktiv gepflegt.** Fast ein Jahr kontinuierliche Entwicklung mit über 3.000 Commits und mehr als 170 Releases – bewährt bei Jump-Host-Ketten, 30-Sekunden-Verbindungsprüfung bei kurzen Ausfällen (damit `vim`/`htop` weiterlaufen) und sauberer IME-Unterstützung.
-- **Extrem sparsam beim Arbeitsspeicher.** Nativ auf der GPU mit [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) gerendert – ohne Electron, WebView, JVM oder GC – kombiniert mit Scrollback-Kompression: etwa 81 MB im Leerlauf auf macOS und 24 MB auf Windows.
-- **Durchdachte Optik, tief anpassbar.** Getrennte App- und Terminal-Themes mit integriertem Theme-Editor, Milchglas-Optik, eigene 4K-Standbild-, Animations- und Videohintergründe, live generierte Effekte (Nebel, Partikel, Meteore, Kaustiken), anpassbare Dichte und Ecken sowie bis zu 16 gemischte Split-Bereiche pro Tab.
-- **Hohe Kompatibilität über Plattformen, Protokolle und Server hinweg.** Native Builds für macOS (Apple Silicon & Intel), Windows (x64 & ARM64) und Linux (x64, ARM64, RISC-V und LoongArch64); unterstützt SSH, Mosh, Eternal Terminal, SFTP, Docker/WSL, seriell, Telnet, BLE sowie RDP/VNC/SPICE inklusive Post-Quantum-KEX, SM2/SM3/SM4 und älterer OpenSSH-Server.
-- **Gemacht für Agentic Coding.** Native ACP-Integration für Claude Code und Codex, Starter für OpenCode, Cursor, Copilot CLI, Qwen Code und Kimi CLI, External MCP Control für widerrufbaren Agenten-Zugriff auf offene Terminals und Hosts sowie `SKILL.md`-Skills und eine integrierte Remote-IDE.
+- **Hosts einfach mitnehmen.** Import aus `~/.ssh/config` sowie aus SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell und XTerminal, mit Vorschau vor dem Speichern.
+- **Aktiv gepflegt, ein Jahr im täglichen Einsatz.** Fast ein Jahr kontinuierliche Entwicklung, über 3.000 Commits und mehr als 170 Releases.
+- **Sparsam beim Arbeitsspeicher.** Auf der GPU gezeichnet mit [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), dem Framework hinter Zed. Kein Electron, kein WebView, kein GC. Etwa 81 MB im Leerlauf auf macOS und 24 MB auf Windows, mit komprimiertem Scrollback.
+- **Ganz nach Wunsch.** Getrennte App- und Terminal-Themes, integrierter Theme-Editor, Milchglas, Bild- und Videohintergründe und bis zu 16 Split-Bereiche pro Tab.
+- **Läuft überall, verbindet sich mit allem.** macOS, Windows und Linux auf x64, ARM64, RISC-V und LoongArch64. SSH, Mosh, Eternal Terminal, SFTP, Docker, seriell, Telnet, BLE und RDP/VNC/SPICE, von älteren OpenSSH-Servern bis zu Post-Quantum-KEX und SM2/SM3/SM4 (GMSSL).
+- **Gemacht für Coding-Agenten.** Claude Code und Codex verbinden sich über ACP, andere Agent-CLIs starten mit einem Klick, und über MCP können Agenten offene Terminals lesen und sich mit Hosts verbinden, mit widerrufbaren Berechtigungen. Dazu `SKILL.md`-Skills und eine integrierte Remote-IDE.
 
 <details>
 <summary><b>Speichervergleich mit OxideTerm 1.x</b></summary>

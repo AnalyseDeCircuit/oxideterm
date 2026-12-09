@@ -32,12 +32,12 @@ OxideTerm 是一款适用于 macOS、Windows 和 Linux 的 SSH 客户端。你�
 
 ## 为什么选择 OxideTerm
 
-- **老工具无缝迁移。** 直接导入 `~/.ssh/config`（支持 `Match`、`ProxyJump`、`RemoteCommand` 且持续同步），并支持从 SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell 和 XTerminal 一键导入，保存前可预览。
-- **久经打磨，持续维护。** 历经近一年高频迭代、3,000+ 次提交与 170+ 个版本标签，围绕真实服务器工作流打磨跳板机链路、弱网 30 秒静默探测（短断网后 `vim`/`htop` 原地恢复）与完善的中文输入法体验。
-- **极度省内存。** 基于 Rust + [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) 原生 GPU 绘制，无 Electron、无 WebView、无 JVM、无 GC，配合终端回滚内存压缩；空闲时 macOS 约 81 MB、Windows 约 24 MB。
-- **高颜值，极高自由度。** 支持应用与终端独立主题及内置主题编辑器、毛玻璃质感、自定义 4K 静态/动态/视频背景、实时生成特效（雾气、粒子、流星、水波焦散）、可调界面密度与圆角，以及单标签最多 16 个混合分屏窗格。
-- **全平台、全协议、高兼容。** 提供 macOS（Apple Silicon / Intel）、Windows（x64 / ARM64）与 Linux（x64 / ARM64 / RISC-V / LoongArch64）原生安装包；覆盖 SSH、Mosh、Eternal Terminal、SFTP、Docker/WSL、串口、Telnet、BLE 与 RDP/VNC/SPICE，同时兼容后量子密钥交换、SM2/SM3/SM4 国密算法与老旧 OpenSSH 服务器。
-- **为 Agentic Coding 而生。** 原生通过 ACP 接入 Claude Code 与 Codex，内置 OpenCode、Cursor、Copilot CLI、Qwen Code、Kimi CLI 启动器；支持 External MCP Control 让编程 Agent 在可撤回的细粒度授权下读取打开的终端并连接主机，配合 `SKILL.md` 技能系统与内置远程 IDE。
+- **老工具一键迁移。** 支持导入 `~/.ssh/config`，以及 SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell 和 XTerminal 的会话，保存前可预览。
+- **持续维护，近一年日常打磨。** 近一年持续开发，3,000+ 次提交，170+ 个版本。
+- **省内存。** 基于 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)（Zed 编辑器背后的框架）在 GPU 上绘制，无 Electron、无 WebView、无 GC。配合终端回滚压缩，空闲时 macOS 约 81 MB、Windows 约 24 MB。
+- **随心定制。** 应用与终端主题分开设置，内置主题编辑器，支持毛玻璃、图片与视频背景，单个标签页最多 16 个分屏。
+- **全平台，全协议。** macOS、Windows 和 Linux，覆盖 x64、ARM64、RISC-V 和 LoongArch64。支持 SSH、Mosh、Eternal Terminal、SFTP、Docker、串口、Telnet、BLE 和 RDP/VNC/SPICE，从老旧 OpenSSH 服务器到后量子密钥交换和 SM2/SM3/SM4 国密算法都能连。
+- **为编程 Agent 而生。** Claude Code 和 Codex 通过 ACP 接入，其他 Agent CLI 一键启动；通过 MCP，Agent 可以读取已打开的终端并连接主机，权限随时可撤回。另附 `SKILL.md` 技能和内置远程 IDE。
 
 <details>
 <summary><b>与 OxideTerm 1.x 的内存对比</b></summary>

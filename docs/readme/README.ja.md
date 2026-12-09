@@ -32,12 +32,12 @@ OxideTerm は macOS、Windows、Linux 向けの SSH クライアントです。�
 
 ## OxideTerm を選ぶ理由
 
-- **既存ツールからの移行が簡単。** `~/.ssh/config`（`Match`、`ProxyJump`、`RemoteCommand` を含む）に加え、SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell、XTerminal から保存前プレビュー付きで直接インポートできます。
-- **実戦で磨かれた継続開発。** 約 1 年間の継続的な開発、3,000 件超のコミットと 170 以上のリリースタグを経て、踏み台チェーン、不安定な回線での 30 秒プローブ（短時間の通信断後も `vim`／`htop` を維持）、IME 入力まで実務向けに磨き上げています。
-- **圧倒的な省メモリー。** Rust + [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) によるネイティブ GPU 描画（Electron・WebView・JVM・GC なし）とスクロールバック圧縮を組み合わせ、アイドル時は macOS で約 81 MB、Windows で約 24 MB です。
-- **高いデザイン性と自由なカスタマイズ。** アプリ／ターミナル別のテーマと内蔵テーマエディター、すりガラス表現、4K 静止画・アニメーション・動画背景、リアルタイム生成エフェクト（霧・パーティクル・流星・コースティクス）、密度や角丸の調整、1 タブ最大 16 ペインの分割に対応します。
-- **幅広いプラットフォーム・プロトコル・サーバー互換性。** macOS（Apple Silicon / Intel）、Windows（x64 / ARM64）、Linux（x64 / ARM64 / RISC-V / LoongArch64）向けのネイティブビルドを提供。SSH、Mosh、Eternal Terminal、SFTP、Docker/WSL、シリアル、Telnet、BLE、RDP/VNC/SPICE を扱い、耐量子 KEX・SM2/SM3/SM4・旧来の OpenSSH サーバーにも対応します。
-- **Agentic Coding のための設計。** ACP 経由での Claude Code・Codex 統合に加え、OpenCode・Cursor・Copilot CLI・Qwen Code・Kimi CLI のランチャーを搭載。取り消し可能な権限管理付き External MCP Control で開いているターミナルの参照やホスト接続をエージェントに開放でき、`SKILL.md` スキルや内蔵リモート IDE も備えます。
+- **ホストをそのまま移行。** `~/.ssh/config` のほか、SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell、XTerminal からインポートでき、保存前にプレビューできます。
+- **活発なメンテナンス、1 年近い実績。** 1 年近い継続開発、3,000 以上のコミット、170 以上のリリース。
+- **省メモリ。** Zed の基盤でもある [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) で GPU 描画。Electron も WebView も GC もありません。スクロールバックを圧縮し、アイドル時は macOS で約 81 MB、Windows で約 24 MB。
+- **好みに合わせて。** アプリとターミナルで別々のテーマ、内蔵テーマエディター、すりガラス、画像・動画の背景、1 タブあたり最大 16 の分割ペイン。
+- **どこでも動き、何にでもつながる。** macOS、Windows、Linux の x64、ARM64、RISC-V、LoongArch64 に対応。SSH、Mosh、Eternal Terminal、SFTP、Docker、シリアル、Telnet、BLE、RDP/VNC/SPICE をサポートし、古い OpenSSH サーバーから耐量子 KEX、SM2/SM3/SM4（GMSSL）まで接続できます。
+- **コーディングエージェントのために。** Claude Code と Codex は ACP で接続し、その他のエージェント CLI はワンクリックで起動。MCP を通じて、エージェントは開いているターミナルを読み取り、ホストに接続できます。権限はいつでも取り消せます。`SKILL.md` スキルと内蔵リモート IDE も付属。
 
 <details>
 <summary><b>OxideTerm 1.x とのメモリー比較</b></summary>
