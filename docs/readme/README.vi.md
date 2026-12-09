@@ -28,7 +28,7 @@
 
 ## OxideTerm là gì?
 
-OxideTerm là ứng dụng SSH cho macOS, Windows và Linux. Mỗi máy chủ có không gian làm việc riêng trong cùng một cửa sổ: terminal, quản lý tệp, chuyển tiếp cổng, soạn thảo mã, giám sát và trợ lý AI tùy chọn. OxideTerm miễn phí và mã nguồn mở theo GPL-3.0.
+OxideTerm là một trình khách SSH gốc, miễn phí và mã nguồn mở cho macOS, Windows và Linux. Làm việc với một máy chủ thường phải mở cùng lúc nhiều công cụ: PuTTY hoặc Xshell cho terminal, WinSCP để truyền tệp, VS Code để sửa cấu hình và thêm một công cụ khác để theo dõi tải. Chuyển qua lại liên tục, bộ nhớ cũng tăng dần. OxideTerm gom tất cả vào một cửa sổ. Kết nối tới máy chủ là có ngay terminal, tệp, chuyển tiếp cổng, trình soạn thảo mã và giám sát máy chủ, cùng trợ lý AI khi bạn cần. Ứng dụng được vẽ trực tiếp trên GPU, dùng dưới 100 MB bộ nhớ khi rảnh, mở, chuyển và cuộn đều nhanh.
 
 ## Vì sao chọn OxideTerm
 

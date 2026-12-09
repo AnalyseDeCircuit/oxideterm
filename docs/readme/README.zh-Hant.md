@@ -28,7 +28,7 @@
 
 ## OxideTerm 是什麼
 
-OxideTerm 是一款適用於 macOS、Windows 和 Linux 的 SSH 用戶端。你連線的每台伺服器都有自己的工作區：終端機、檔案管理器、連接埠轉發、程式碼編輯器、主機監控和選用的 AI 助理，都在同一個視窗裡。OxideTerm 免費且開放原始碼，採用 GPL-3.0 授權條款。
+OxideTerm 是一款免費開源的原生 SSH 用戶端，支援 macOS、Windows 和 Linux。管一台伺服器，往往要同時開好幾個工具：終端機用 PuTTY 或 Xshell，傳檔案用 WinSCP，改設定開 VS Code，再加一個監控面板。幾個視窗來回切換，記憶體也跟著一路漲。OxideTerm 把這些放進同一個視窗：連上伺服器，終端機、檔案、連接埠轉送、程式碼編輯器和主機監控都已就緒，需要時還有 AI 助理幫忙。整個應用程式在 GPU 上原生繪製，閒置時記憶體不到 100 MB，開啟、切換、捲動都很跟手。
 
 ## 為什麼選擇 OxideTerm
 
