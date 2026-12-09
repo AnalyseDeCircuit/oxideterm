@@ -191,9 +191,9 @@ impl RecordingRuntime {
             let was_fast = state.fast;
             state.active = should_run;
             state.fast = fast;
-            // Notify only on idle->active or slow->fast transitions; notifying
-            // during steady active ticks would wake `wait_timeout` early.
-            if (!was_active && should_run) || (should_run && !was_fast && fast) {
+            // Notify only on state transitions (idle<->active or slow->fast);
+            // notifying during steady active ticks would wake `wait_timeout` early.
+            if was_active != should_run || (should_run && !was_fast && fast) {
                 self.ticker_state.1.notify_one();
             }
             should_run
@@ -544,20 +544,23 @@ impl RecordingSink {
     }
 
     fn finish(&self, interrupted: bool) {
-        let mut pending = self
-            .state
-            .gate
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if !self.state.closed.load(Ordering::Acquire) {
-            self.state.send_pending(&mut pending);
-            self.state.closed.store(true, Ordering::Release);
-        }
-        if interrupted {
-            self.state.interrupted.store(true, Ordering::Release);
+        {
+            let mut pending = self
+                .state
+                .gate
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if !self.state.closed.load(Ordering::Acquire) {
+                self.state.send_pending(&mut pending);
+                self.state.closed.store(true, Ordering::Release);
+            }
+            if interrupted {
+                self.state.interrupted.store(true, Ordering::Release);
+            }
         }
         self.state.budget.cancel_waiter(self.state.id);
-        // Reap closed sinks promptly even when periodic ticking is parked.
+        // Release `gate` before requesting a tick so the worker's `try_lock`
+        // can reap the closed sink immediately instead of waiting for the next poll.
         self.state.request_tick();
     }
 }
