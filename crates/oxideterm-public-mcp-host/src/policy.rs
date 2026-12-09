@@ -31,7 +31,7 @@ impl PublicMcpHost {
         let mut effects = Vec::new();
         match change {
             PublicMcpClientChange::Enabled(enabled) => {
-                self.set_client_enabled(client, enabled)?;
+                self.set_client_enabled(&background.forwarding_runtime, client, enabled)?;
                 if !enabled {
                     self.revoke_client_policy(background, client, &mut effects);
                     self.remove_client_directory_refs(client);

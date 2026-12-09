@@ -7688,6 +7688,7 @@ name = "oxideterm-gpui-ai"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel",
  "async-trait",
  "base64 0.22.1",
  "chrono",
@@ -8174,6 +8175,7 @@ dependencies = [
  "chrono",
  "gpui-pre",
  "oxideterm-ai",
+ "oxideterm-atomic-file",
  "oxideterm-audit",
  "oxideterm-background-media",
  "oxideterm-connections",
@@ -8209,6 +8211,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tracing",
  "uuid",
  "zeroize",
 ]

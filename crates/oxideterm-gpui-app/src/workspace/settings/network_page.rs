@@ -89,11 +89,19 @@ impl WorkspaceApp {
                     self.i18n.t("settings_view.network.external_client_name"),
                     self.public_mcp.clients().len() + 1
                 );
-                match self.public_mcp.create_client(label, mode, include) {
-                    Ok(()) => self.settings_workspace.update(cx, |settings, cx| {
-                        settings.new_mcp_client_include_user_terminals = false;
-                        cx.notify();
-                    }),
+                match self.public_mcp.create_client(
+                    self.forwarding_runtime.handle(),
+                    label,
+                    mode,
+                    include,
+                ) {
+                    Ok(()) => {
+                        self.start_public_mcp_delivery(cx);
+                        self.settings_workspace.update(cx, |settings, cx| {
+                            settings.new_mcp_client_include_user_terminals = false;
+                            cx.notify();
+                        });
+                    }
                     Err(error) => {
                         self.public_mcp.record_action_error(error);
                         self.settings_workspace.update(cx, |_, cx| cx.notify());
@@ -111,6 +119,8 @@ impl WorkspaceApp {
                 let runtime = self.forwarding_runtime.handle().clone();
                 if let Err(error) = self.public_mcp.apply_preferred_port(&runtime, port) {
                     self.public_mcp.record_action_error(error.to_string());
+                } else {
+                    self.start_public_mcp_delivery(cx);
                 }
                 self.settings_workspace.update(cx, |_, cx| cx.notify());
             }

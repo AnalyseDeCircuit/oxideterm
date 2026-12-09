@@ -384,10 +384,6 @@ impl WorkspaceApp {
                 workspace.enqueue_runtime_window_effect(*event, cx);
             },
         );
-        let public_mcp = public_mcp::PublicMcpWorkspaceBridge::start(
-            settings_store.path(),
-            forwarding_runtime.handle(),
-        );
         let (forwarding_worker_tx, forwarding_worker_rx) =
             delivery::ActiveDeliverySender::channel_with_wake(forwarding_delivery_wake);
         let forwarding = cx.new(|cx| {
@@ -516,6 +512,13 @@ impl WorkspaceApp {
             },
         );
         let sftp_transfer_manager = Arc::new(SftpTransferManager::new());
+        let public_mcp = public_mcp::PublicMcpWorkspaceBridge::start(
+            settings_store.path(),
+            forwarding_runtime.handle(),
+            node_router.clone(),
+            sftp_transfer_manager.clone(),
+            Arc::new(forwarding_service.clone()),
+        );
         sftp_transfer_manager.apply_settings(sftp_runtime_settings_from_settings(&settings));
         let background_transfer_observation =
             Self::observe_background_transfers(sftp_transfer_manager.clone(), cx);
@@ -1374,7 +1377,13 @@ impl WorkspaceApp {
     ) -> TerminalUiPreferences {
         // The large CJK fallback is terminal-only, so keep an empty workspace
         // lean and register it immediately before the first terminal is built.
-        let cjk_font_family = &self.settings_store.settings().terminal.cjk_font_family;
+        let settings = self.settings_store.settings();
+        if let Err(error) =
+            bundled_fonts::load_terminal_font_open_critical(settings, &cx.text_system())
+        {
+            tracing::warn!(%error, "failed to load selected bundled terminal font");
+        }
+        let cjk_font_family = &settings.terminal.cjk_font_family;
         if let Err(error) =
             bundled_fonts::load_terminal_cjk_fallback_regular(&cx.text_system(), cjk_font_family)
         {

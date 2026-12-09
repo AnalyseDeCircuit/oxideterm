@@ -160,6 +160,8 @@ pub use providers::{
     fetch_provider_models,
 };
 #[cfg(not(target_family = "wasm"))]
+pub use rag::store::HnswIndexStatus;
+#[cfg(not(target_family = "wasm"))]
 pub use rag::{
     RagError, RagStore, rag_add_document, rag_copy_document, rag_create_blank_document,
     rag_create_collection, rag_delete_collection, rag_document_semantic_index_state,

@@ -521,8 +521,13 @@ fn dispatch_fixture(
     let path = tempfile::tempdir().unwrap();
     let runtime = tokio::runtime::Handle::current();
     let mut host = PublicMcpHost::start(&path.path().join("settings.json"), &runtime);
-    host.create_client("fixture".into(), ClientApprovalMode::Standard, false)
-        .unwrap();
+    host.create_client(
+        &runtime,
+        "fixture".into(),
+        ClientApprovalMode::Standard,
+        false,
+    )
+    .unwrap();
     let client = host.clients().pop().unwrap().client_ref;
     host.set_client_groups(
         &client,
@@ -565,6 +570,37 @@ async fn queued_request(
             return (*request, response);
         }
     }
+}
+
+#[tokio::test]
+async fn listener_starts_on_first_enabled_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let runtime = tokio::runtime::Handle::current();
+    let mut host = PublicMcpHost::start(&path, &runtime);
+    assert_eq!(host.endpoint_url(), None);
+    host.create_client(
+        &runtime,
+        "local".into(),
+        ClientApprovalMode::Standard,
+        false,
+    )
+    .unwrap();
+    let port = host.server.as_ref().unwrap().port();
+    tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+        .await
+        .unwrap();
+    let client = host.clients().pop().unwrap().client_ref;
+    host.set_client_enabled(&runtime, &client, false).unwrap();
+    drop(host);
+    let mut host = PublicMcpHost::start(&path, &runtime);
+    assert_eq!(host.endpoint_url(), None);
+    assert!(host.handle_cleanup.is_none());
+    host.set_client_enabled(&runtime, &client, true).unwrap();
+    let port = host.server.as_ref().unwrap().port();
+    tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

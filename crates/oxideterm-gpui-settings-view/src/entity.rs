@@ -742,8 +742,18 @@ impl SettingsWorkspaceEntity {
     }
 
     pub fn set_active_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) -> bool {
+        let previous_tab = self.route_snapshot().active_tab;
         if !self.route.set_active_tab(tab) {
             return false;
+        }
+        if previous_tab == SettingsTab::Appearance {
+            for preview in [
+                &self.theme_background_preview,
+                &self.background_preview,
+                &self.editor_background_preview,
+            ] {
+                preview.update(cx, |preview, cx| preview.set_preferences(None, cx));
+            }
         }
         self.dismiss_vault_password_dialog(cx);
         self.dismiss_release_history_dialog(cx);

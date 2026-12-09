@@ -41,6 +41,8 @@ impl PublicMcpHost {
             }
         };
         let client_registry_ready = registry_error.is_none();
+        let start_listener =
+            client_registry_ready && clients.list().iter().any(|client| client.enabled);
         let (broker, receiver) = DomainBroker::channel(PUBLIC_MCP_BROKER_CAPACITY);
         let state = Arc::new(PublicMcpState {
             clients,
@@ -54,51 +56,10 @@ impl PublicMcpHost {
             .as_ref()
             .map(|state| state.preferred_port)
             .unwrap_or(0);
-        let initial_port = if preferred_port == 0 {
-            endpoint_state.as_ref().map(|state| state.port).unwrap_or(0)
-        } else {
-            preferred_port
-        };
-        let (server, endpoint_url, server_error) = if client_registry_ready {
-            let started =
-                start_http_server(runtime, state.clone(), initial_port).or_else(|first_error| {
-                    // Only automatic mode may move away from the previous discovery port.
-                    if preferred_port != 0 || initial_port == 0 {
-                        Err(first_error)
-                    } else {
-                        start_http_server(runtime, state.clone(), 0)
-                    }
-                });
-            match started {
-                Ok(server) => {
-                    let endpoint_url = Some(server.endpoint_url());
-                    tracing::info!(
-                        endpoint_url = endpoint_url.as_deref().unwrap_or(""),
-                        port = server.port(),
-                        "Public MCP HTTP server started"
-                    );
-                    // A persistence failure must not hide a healthy live endpoint.
-                    let _ =
-                        persist_endpoint_state(&endpoint_state_path, server.port(), preferred_port);
-                    (Some(server), endpoint_url, None)
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        initial_port,
-                        preferred_port,
-                        error = %error,
-                        "failed to start Public MCP HTTP server"
-                    );
-                    (None, None, Some(error.to_string()))
-                }
-            }
-        } else {
-            (None, None, None)
-        };
         let mut host = Self {
-            endpoint_url,
-            startup_error: registry_error.or(server_error),
-            server,
+            endpoint_url: None,
+            startup_error: registry_error,
+            server: None,
             port_draft: preferred_port.to_string(),
             client_registry_ready,
             state,
@@ -122,8 +83,62 @@ impl PublicMcpHost {
             desktops: Arc::default(),
             runtime_handles: Arc::default(),
         };
-        host.start_handle_cleanup(runtime);
+        if start_listener {
+            host.start_server(runtime, endpoint_state);
+        }
         host
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.server.is_some()
+    }
+
+    pub fn ensure_server_started(&mut self, runtime: &tokio::runtime::Handle) {
+        if self.server.is_none() && self.client_registry_ready {
+            let saved = read_endpoint_state(&public_mcp_endpoint_state_path(&self.settings_path));
+            self.start_server(runtime, saved);
+        }
+    }
+
+    fn start_server(
+        &mut self,
+        runtime: &tokio::runtime::Handle,
+        saved: Option<PublicMcpEndpointState>,
+    ) {
+        let preferred_port = saved.as_ref().map_or(0, |state| state.preferred_port);
+        let initial_port = if preferred_port == 0 {
+            saved.map_or(0, |state| state.port)
+        } else {
+            preferred_port
+        };
+        let started =
+            start_http_server(runtime, self.state.clone(), initial_port).or_else(|error| {
+                // Only automatic mode may move away from the previous discovery port.
+                if preferred_port == 0 && initial_port != 0 {
+                    start_http_server(runtime, self.state.clone(), 0)
+                } else {
+                    Err(error)
+                }
+            });
+        match started {
+            Ok(server) => {
+                let url = server.endpoint_url();
+                tracing::info!(endpoint_url = %url, port = server.port(), "Public MCP HTTP server started");
+                // A persistence failure must not hide a healthy live endpoint.
+                let path = public_mcp_endpoint_state_path(&self.settings_path);
+                if let Err(error) = persist_endpoint_state(&path, server.port(), preferred_port) {
+                    tracing::warn!(%error, "failed to persist Public MCP endpoint");
+                }
+                self.endpoint_url = Some(url);
+                self.server = Some(server);
+                self.startup_error = None;
+                self.start_handle_cleanup(runtime);
+            }
+            Err(error) => {
+                tracing::warn!(initial_port, preferred_port, %error, "failed to start Public MCP HTTP server");
+                self.startup_error = Some(error.to_string());
+            }
+        }
     }
 
     pub fn endpoint_url(&self) -> Option<&str> {
@@ -172,6 +187,7 @@ impl PublicMcpHost {
             persist_endpoint_state(&endpoint_state_path, replacement.port(), preferred_port)?;
             self.server = Some(replacement);
             self.endpoint_url = Some(replacement_url);
+            self.start_handle_cleanup(runtime);
         }
 
         self.port_draft = preferred_port.to_string();
@@ -199,6 +215,7 @@ impl PublicMcpHost {
 
     pub fn create_client(
         &mut self,
+        runtime: &tokio::runtime::Handle,
         label: String,
         approval_mode: ClientApprovalMode,
         include_user_terminals: bool,
@@ -242,6 +259,7 @@ impl PublicMcpHost {
         );
         self.revealed_credential = Some(registered.credential);
         self.startup_error = None;
+        self.ensure_server_started(runtime);
         Ok(())
     }
 
@@ -249,7 +267,12 @@ impl PublicMcpHost {
         self.revealed_credential.take();
     }
 
-    pub fn set_client_enabled(&self, client_ref: &ClientRef, enabled: bool) -> Result<(), String> {
+    pub fn set_client_enabled(
+        &mut self,
+        runtime: &tokio::runtime::Handle,
+        client_ref: &ClientRef,
+        enabled: bool,
+    ) -> Result<(), String> {
         let result = self
             .state
             .clients
@@ -261,6 +284,9 @@ impl PublicMcpHost {
             Some(if enabled { "enabled" } else { "disabled" }),
             result.is_ok(),
         );
+        if result.is_ok() && enabled {
+            self.ensure_server_started(runtime);
+        }
         result
     }
 
