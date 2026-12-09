@@ -253,7 +253,7 @@ impl HostToolsEntity {
             return None;
         }
         let secs = self.runtime_canvas.pulse_epoch.elapsed().as_secs_f32();
-        Some((secs / 1.8).fract())
+        Some((secs / 2.8).fract())
     }
 
     pub fn begin_canvas_node_drag(
