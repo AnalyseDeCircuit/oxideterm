@@ -199,7 +199,7 @@ impl TrzszTransfer {
             .map(|value| value as usize)
             .unwrap_or(self.max_data_chunk_size)
             .min(self.max_data_chunk_size);
-        let escape_codes = self.config_escape_codes();
+        let escape_codes = self.config_escape_codes()?;
 
         tracing::info!(
             file_count = files.len(),
@@ -263,7 +263,7 @@ impl TrzszTransfer {
             .config_u64("timeout")
             .map(|seconds| Duration::from_secs(seconds.max(1)))
             .unwrap_or(Duration::from_secs(100));
-        let escape_codes = self.config_escape_codes();
+        let escape_codes = self.config_escape_codes()?;
 
         let mut progress = progress;
         let num = self.recv_file_num(progress.as_deref_mut())?;
@@ -696,9 +696,9 @@ impl TrzszTransfer {
         self.transfer_config[key].as_u64()
     }
 
-    fn config_escape_codes(&self) -> Vec<EscapeCode> {
+    fn config_escape_codes(&self) -> Result<Vec<EscapeCode>, TrzszError> {
         let Some(values) = self.transfer_config["escape_chars"].as_array() else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let escape_chars: Vec<Vec<String>> = values
             .iter()
