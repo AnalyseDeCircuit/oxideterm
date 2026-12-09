@@ -679,14 +679,12 @@ async fn authenticate_agent(
     audit: &mut AuthenticationAudit,
 ) -> Result<AgentAuthenticationAttempt, SshTransportError> {
     let mut offered_public_keys = HashSet::new();
-    let mut agent = match connect_agent_client(
+    let endpoint = match resolve_ssh_agent_endpoint(
         config
             .auth
             .login_agent_endpoint(config.identity_agent.as_deref()),
-    )
-    .await
-    {
-        Ok(agent) => agent,
+    ) {
+        Ok(endpoint) => endpoint,
         Err(_) => {
             return Ok(AgentAuthenticationAttempt {
                 result: None,
@@ -695,13 +693,13 @@ async fn authenticate_agent(
             });
         }
     };
-    let identities = match agent.request_identities().await {
+    let identities = match request_agent_identities(&endpoint).await {
         Ok(identities) => identities,
-        Err(_) => {
+        Err(reason) => {
             return Ok(AgentAuthenticationAttempt {
                 result: None,
                 offered_public_keys,
-                failure_reason: Some("SSH agent identities could not be read".to_string()),
+                failure_reason: Some(reason.to_string()),
             });
         }
     };
@@ -766,7 +764,9 @@ async fn authenticate_agent(
                         &config.username,
                         identity.clone(),
                         hash_alg,
-                        AgentSigner { agent: &mut agent },
+                        AgentSigner {
+                            endpoint: &endpoint,
+                        },
                     ),
                 )
                 .await;
@@ -794,6 +794,10 @@ async fn authenticate_agent(
                     break;
                 }
                 Err(SignedAuthError::Signer(AgentAuthError::Key(_))) => {
+                    tracing::debug!(
+                        identity_index,
+                        "SSH agent could not sign with identity, continuing with remaining keys"
+                    );
                     failure_reason = Some("SSH agent could not sign with an identity".to_string());
                 }
             }
@@ -812,31 +816,58 @@ async fn authenticate_agent(
     })
 }
 
-async fn connect_agent_client(
-    configured_endpoint: Option<&str>,
-) -> Result<NativeAgentClient, String> {
-    let endpoint = resolve_ssh_agent_endpoint(configured_endpoint)?;
+async fn request_agent_identities(
+    endpoint: &SshAgentEndpoint,
+) -> Result<Vec<AgentIdentity>, &'static str> {
+    let mut agent = connect_agent_endpoint(endpoint)
+        .await
+        .map_err(|_| "SSH agent is unavailable")?;
+    agent
+        .request_identities()
+        .await
+        .map_err(|_| "SSH agent identities could not be read")
+}
+
+async fn connect_agent_endpoint(
+    endpoint: &SshAgentEndpoint,
+) -> Result<NativeAgentClient, russh::keys::Error> {
+    // Bound agent socket/pipe opening so a wedged or busy endpoint cannot stall
+    // indefinitely while InteractiveSigner pauses the SSH peer deadline.
     #[cfg(unix)]
     {
         let SshAgentEndpoint::UnixSocket(socket_path) = endpoint;
-        AgentClient::connect_uds(socket_path)
+        timeout(AUTH_NETWORK_TIMEOUT, AgentClient::connect_uds(socket_path))
             .await
-            .map(|agent| agent.dynamic())
-            .map_err(|_| "Failed to connect to the configured SSH Agent".to_string())
+            .map_err(|_| {
+                russh::keys::Error::IO(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "timed out connecting to SSH agent socket",
+                ))
+            })?
+            .map(AgentClient::dynamic)
     }
 
     #[cfg(windows)]
     {
         let SshAgentEndpoint::WindowsNamedPipe(pipe_name) = endpoint;
-        AgentClient::connect_named_pipe(pipe_name)
-            .await
-            .map(|agent| agent.dynamic())
-            .map_err(|_| "Failed to connect to SSH Agent via named pipe".to_string())
+        timeout(
+            AUTH_NETWORK_TIMEOUT,
+            AgentClient::connect_named_pipe(pipe_name),
+        )
+        .await
+        .map_err(|_| {
+            russh::keys::Error::IO(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "timed out connecting to SSH agent named pipe",
+            ))
+        })?
+        .map(AgentClient::dynamic)
     }
 
     #[cfg(not(any(unix, windows)))]
     {
-        Err("SSH Agent is not supported on this platform".to_string())
+        let _ = endpoint;
+        Err(russh::keys::Error::AgentFailure)
     }
 }
 

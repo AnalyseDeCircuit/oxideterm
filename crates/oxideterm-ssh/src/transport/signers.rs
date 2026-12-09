@@ -84,8 +84,13 @@ async fn authenticate_with_interactive_signer<S: RusshSigner + Send>(
 /// is not general enough once the SSH connect flow is spawned onto a Send
 /// runtime. Native terminal startup has the same Send boundary, so keep the
 /// owned-key clone here instead of passing `AgentClient` directly.
+///
+/// Open a fresh agent connection for each signing request instead of reusing
+/// the identity-listing stream across keys: some SSH agents close the stream
+/// after refusing a sign request, timing out, or completing one exchange, which
+/// would otherwise fail every subsequent identity locally on the closed socket.
 struct AgentSigner<'a> {
-    agent: &'a mut NativeAgentClient,
+    endpoint: &'a SshAgentEndpoint,
 }
 
 impl RusshSigner for AgentSigner<'_> {
@@ -97,9 +102,11 @@ impl RusshSigner for AgentSigner<'_> {
         hash_alg: Option<HashAlg>,
         to_sign: Vec<u8>,
     ) -> impl std::future::Future<Output = Result<Vec<u8>, Self::Error>> + Send {
+        let endpoint = self.endpoint.clone();
         let key_owned = key.clone();
         async move {
-            self.agent
+            let mut agent = connect_agent_endpoint(&endpoint).await?;
+            agent
                 .sign_request(&key_owned, hash_alg, to_sign)
                 .await
                 .map_err(Into::into)
