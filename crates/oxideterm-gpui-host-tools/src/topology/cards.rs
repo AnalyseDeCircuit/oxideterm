@@ -727,16 +727,12 @@ pub fn render_host_matrix_card(
         .w_full()
         .rounded_t(px(rounded_shell_child_radius(radius)))
         .bg(rgba((theme.bg_panel << 8) | 0xdc))
-        .border_b_1()
-        .border_color(rgba((theme.border << 8) | 0x66))
+        // Draw the top status accent via GPUI's rounded quad border rather than
+        // a flat child strip because GPUI's `overflow_hidden` clips rectangularly.
+        .border_t(px((status_bar_h * k).max(1.5)))
+        .border_color(rgba((status_color << 8) | 0xd8))
         .flex()
         .flex_col()
-        .child(
-            div()
-                .h(px((status_bar_h * k).max(1.5)))
-                .w_full()
-                .bg(rgba((status_color << 8) | 0xd8)),
-        )
         .child(
             div()
                 .flex_1()
@@ -856,6 +852,12 @@ pub fn render_host_matrix_card(
                         ),
                 )
                 .child(action_strip),
+        )
+        .child(
+            div()
+                .h(px(1.0))
+                .w_full()
+                .bg(rgba((theme.border << 8) | 0x66)),
         );
 
     card = card.child(header);
