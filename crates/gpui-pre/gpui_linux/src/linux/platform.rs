@@ -1205,10 +1205,16 @@ fn file_picker_portal_unavailable(error: &ashpd::Error) -> bool {
     use ashpd::zbus::{DBusError as _, Error};
 
     let name = match error {
-        ashpd::Error::PortalNotFound(_) | ashpd::Error::IO(_) => return true,
+        ashpd::Error::PortalNotFound(_)
+        | ashpd::Error::NoResponse
+        | ashpd::Error::IO(_)
+        | ashpd::Error::Portal(ashpd::PortalError::NotFound(_)) => return true,
         ashpd::Error::Zbus(error) | ashpd::Error::Portal(ashpd::PortalError::ZBus(error)) => {
             match error {
-                Error::InputOutput(_) => return true,
+                Error::InputOutput(_)
+                | Error::InterfaceNotFound
+                | Error::Address(_)
+                | Error::MissingParameter(_) => return true,
                 Error::MethodError(name, _, _) => name.as_str(),
                 Error::FDO(error) => return file_picker_dbus_unavailable(error.name().as_str()),
                 _ => return false,
@@ -1228,6 +1234,9 @@ fn file_picker_dbus_unavailable(name: &str) -> bool {
                 name,
                 "ServiceUnknown"
                     | "NameHasNoOwner"
+                    | "UnknownMethod"
+                    | "UnknownInterface"
+                    | "UnknownObject"
                     | "IOError"
                     | "TimedOut"
                     | "Timeout"
@@ -1290,16 +1299,11 @@ fn open_picker_args(
             }
         }
         FallbackFilePicker::Zenity | FallbackFilePicker::Yad => {
-            let title = if matches!(picker, FallbackFilePicker::Yad) {
-                prompt.unwrap_or(title)
-            } else {
-                title
-            };
-            args.push(format!("--title={title}").into());
+            // Zenity's --file-selection rejects --ok-label ("--ok-label is not supported
+            // for this dialog"), so surface the caller's prompt via --title instead.
+            let dialog_title = prompt.unwrap_or(title);
+            args.push(format!("--title={dialog_title}").into());
             args.push(picker.gtk_file_arg().into());
-            if let (FallbackFilePicker::Zenity, Some(prompt)) = (picker, prompt) {
-                args.push(format!("--ok-label={prompt}").into());
-            }
             if options.directories {
                 args.push("--directory".into());
             }
@@ -1386,6 +1390,7 @@ async fn run_file_picker_fallback(
 ) -> Result<Option<Vec<PathBuf>>> {
     let environment =
         environment.context("No graphical session is available for the file picker")?;
+    let mut last_error = None;
     for picker in [
         FallbackFilePicker::Zenity,
         FallbackFilePicker::Kdialog,
@@ -1403,14 +1408,20 @@ async fn run_file_picker_fallback(
             .output()
             .await
         {
-            Ok(output) => return parse_file_picker_output(program, output),
+            Ok(output) => match parse_file_picker_output(program, output) {
+                Ok(selection) => return Ok(selection),
+                Err(error) => last_error = Some(error),
+            },
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
             Err(error) => {
-                return Err(error).with_context(|| format!("Failed to run {program} file picker"));
+                last_error = Some(
+                    anyhow::Error::new(error)
+                        .context(format!("Failed to run {program} file picker")),
+                );
             }
         }
     }
-    Err(anyhow!(FILE_PICKER_UNAVAILABLE))
+    Err(last_error.unwrap_or_else(|| anyhow!(FILE_PICKER_UNAVAILABLE)))
 }
 
 #[cfg(all(test, any(feature = "wayland", feature = "x11")))]
@@ -1429,8 +1440,16 @@ mod file_picker_tests {
         ));
         for error in [
             Error::PortalNotFound("org.freedesktop.portal.FileChooser".try_into().unwrap()),
+            Error::NoResponse,
+            Error::Portal(ashpd::PortalError::NotFound("no backend".into())),
+            Error::Zbus(ashpd::zbus::Error::InterfaceNotFound),
+            Error::Zbus(ashpd::zbus::Error::Address("missing bus".into())),
+            Error::Zbus(ashpd::zbus::Error::MissingParameter("bus")),
             fdo::Error::ServiceUnknown("".into()).into(),
             fdo::Error::NameHasNoOwner("".into()).into(),
+            fdo::Error::UnknownMethod("".into()).into(),
+            fdo::Error::UnknownInterface("".into()).into(),
+            fdo::Error::UnknownObject("".into()).into(),
             fdo::Error::SpawnExecFailed("".into()).into(),
             fdo::Error::IOError("".into()).into(),
             fdo::Error::TimedOut("".into()).into(),
@@ -1450,9 +1469,8 @@ mod file_picker_tests {
         assert_eq!(
             open_picker_args(FallbackFilePicker::Zenity, "Open Folder", &options).unwrap(),
             [
-                "--title=Open Folder",
+                "--title=Choose folders",
                 "--file-selection",
-                "--ok-label=Choose folders",
                 "--directory",
                 "--multiple",
                 "--separator=\n"

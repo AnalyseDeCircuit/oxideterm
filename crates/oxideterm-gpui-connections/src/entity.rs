@@ -705,7 +705,7 @@ impl ConnectionFlowEntity {
     pub fn start_path_picker(
         &mut self,
         field: NewConnectionField,
-        selection: impl std::future::Future<Output = Option<String>> + 'static,
+        selection: impl std::future::Future<Output = Result<Option<String>, String>> + 'static,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.path_picker_task.is_some() {
@@ -713,18 +713,30 @@ impl ConnectionFlowEntity {
         }
         // Retain picker completion with the form owner so it cannot update a released root.
         self.path_picker_task = Some(cx.spawn(async move |connection_flow, cx| {
-            let selected_path = selection.await;
+            let outcome = selection.await;
             let _ = connection_flow.update(cx, |connection_flow, cx| {
                 connection_flow.path_picker_task = None;
-                let Some(path) = selected_path else {
-                    return;
-                };
                 let Some(form) = connection_flow.form.form.as_mut() else {
                     return;
+                };
+                let path = match outcome {
+                    Ok(Some(path)) => path,
+                    Ok(None) => return,
+                    Err(message) => {
+                        form.error = Some(message);
+                        cx.notify();
+                        return;
+                    }
                 };
                 match field {
                     NewConnectionField::KeyPath => form.key_path = path,
                     NewConnectionField::CertPath => form.cert_path = path,
+                    NewConnectionField::StandaloneSftpSecondaryKeyPath => {
+                        form.standalone_sftp_secondary.key_path = path;
+                    }
+                    NewConnectionField::StandaloneSftpSecondaryCertPath => {
+                        form.standalone_sftp_secondary.cert_path = path;
+                    }
                     NewConnectionField::JumpKeyPath => {
                         let Some(jump_form) = form.jump_server_form.as_mut() else {
                             return;
