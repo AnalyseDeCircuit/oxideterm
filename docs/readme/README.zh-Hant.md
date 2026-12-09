@@ -2,19 +2,21 @@
 
 <img src="../../docs/media/readme-header/zh-Hant.png" alt="OxideTerm — 免費、原生的 SSH 用戶端，專為遠端伺服器工作打造。" width="920">
 
+---
+
 [![最新版本](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![下載量](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![平台](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![授權條款](https://img.shields.io/badge/license-GPL--3.0-blue)](../../LICENSE)
 [![LINUX DO 社群](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
+[![微信交流群](https://img.shields.io/badge/WeChat-Join-07C160?logo=wechat&logoColor=white)](https://github.com/AnalyseDeCircuit/oxideterm/issues/752)
+[![OxideTerm 行動版](https://img.shields.io/badge/OxideTerm%20Mobile-iOS%20%26%20Android-E26722?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZmZmZiIgZD0iTTguNSAyaDdsMS44IDEuOC00LjEgNC4xSDkuOEw2LjIgNC4zIDguNSAyem0xMC4yIDMuMkwyMC41IDd2OC41bC00LjItMi40VjguNWwyLjQtMy4zek0zLjUgOC41bDQuMiAyLjR2NC42bC0yLjQgMy4zTDMuNSAxN1Y4LjV6bTE0LjMgMTEuMkwxNS41IDIyaC03bC0xLjgtMS44IDQuMS00LjFoMy40bDMuNiAzLjZ6Ii8%2BPC9zdmc%2B)](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 [![Stars](https://img.shields.io/github/stars/AnalyseDeCircuit/oxideterm?style=social)](https://github.com/AnalyseDeCircuit/oxideterm/stargazers)
 
 [**下載**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**文件**](https://oxideterm.app) ·
 [**更新紀錄**](../../.github/release-notes/stable-changelog.md) ·
-[**報告問題**](https://github.com/AnalyseDeCircuit/oxideterm/issues) ·
-[**微信交流群**](https://github.com/AnalyseDeCircuit/oxideterm/issues/752) ·
-[**OxideTerm 行動版**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
+[**報告問題**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
 
@@ -30,11 +32,12 @@ OxideTerm 是一款適用於 macOS、Windows 和 Linux 的 SSH 用戶端。你�
 
 ## 為什麼選擇 OxideTerm
 
-- **連線一次，處處可用。** 同一台伺服器的終端機、SFTP、連接埠轉發和編輯器預設共用一條 SSH 連線，開啟其他工具時不必再登入一次。
-- **撐得過短暫斷線。** 連線失去回應時，OxideTerm 會先持續探測原連線 30 秒，再決定是否替換，vim、htop 等全螢幕程式因此能接續原本的狀態執行。
-- **記憶體占用低。** 介面由 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)（Zed 編輯器背後的介面框架）直接在 GPU 上繪製。閒置時在 macOS 上約占 81 MB 記憶體，在 Windows 上約占 24 MB。
-- **AI 用你自己的。** OxideSens 助理使用你選擇的服務供應商和 API 金鑰，沒有需要另外購買的 OxideTerm 額度。
-- **純 Rust SSH。** SSH 協定堆疊以 russh 和 aws-lc-rs 為基礎，不依賴 OpenSSL 或 libssh2。
+- **舊工具無縫遷移。** 直接匯入 `~/.ssh/config`（支援 `Match`、`ProxyJump`、`RemoteCommand` 且持續同步），並支援從 SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell 和 XTerminal 一鍵匯入，儲存前可預覽。
+- **久經打磨，持續維護。** 歷經近一年高頻迭代、3,000+ 次提交與 170+ 個版本標籤，針對真實伺服器工作流打磨跳板機鏈路、弱網 30 秒靜默探測（短斷線後 `vim`/`htop` 原地恢復）與完善的中文輸入法體驗。
+- **極度省記憶體。** 基於 Rust + [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) 原生 GPU 繪製，無 Electron、無 WebView、無 JVM、無 GC，搭配終端機回捲記憶體壓縮；閒置時 macOS 約 81 MB、Windows 約 24 MB。
+- **高顏值，極高自由度。** 支援應用程式與終端機獨立主題及內建主題編輯器、毛玻璃質感、自訂 4K 靜態／動態／影片背景、即時生成特效（霧氣、粒子、流星、水波焦散）、可調介面密度與圓角，以及單一分頁最多 16 個混合分割窗格。
+- **全平台、全協定、高相容。** 提供 macOS（Apple Silicon / Intel）、Windows（x64 / ARM64）與 Linux（x64 / ARM64 / RISC-V / LoongArch64）原生安裝套件；涵蓋 SSH、Mosh、Eternal Terminal、SFTP、Docker/WSL、序列埠、Telnet、BLE 與 RDP/VNC/SPICE，同時相容後量子金鑰交換、SM2/SM3/SM4 國密演算法與舊版 OpenSSH 伺服器。
+- **為 Agentic Coding 而生。** 原生透過 ACP 整合 Claude Code 與 Codex，內建 OpenCode、Cursor、Copilot CLI、Qwen Code、Kimi CLI 啟動器；支援 External MCP Control 讓程式開發 Agent 在可撤銷的細粒度授權下讀取開啟的終端機並連線主機，搭配 `SKILL.md` 技能系統與內建遠端 IDE。
 
 <details>
 <summary><b>與 OxideTerm 1.x 的記憶體比較</b></summary>

@@ -2,19 +2,21 @@
 
 <img src="../../docs/media/readme-header/vi.png" alt="OxideTerm — Ứng dụng SSH gốc, miễn phí để làm việc với máy chủ từ xa." width="920">
 
+---
+
 [![Bản phát hành mới nhất](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![Lượt tải xuống](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![Nền tảng](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![Giấy phép](https://img.shields.io/badge/license-GPL--3.0-blue)](../../LICENSE)
 [![Cộng đồng LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
+[![WeChat](https://img.shields.io/badge/WeChat-Join-07C160?logo=wechat&logoColor=white)](https://github.com/AnalyseDeCircuit/oxideterm/issues/752)
+[![OxideTerm Mobile](https://img.shields.io/badge/OxideTerm%20Mobile-iOS%20%26%20Android-E26722?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZmZmZiIgZD0iTTguNSAyaDdsMS44IDEuOC00LjEgNC4xSDkuOEw2LjIgNC4zIDguNSAyem0xMC4yIDMuMkwyMC41IDd2OC41bC00LjItMi40VjguNWwyLjQtMy4zek0zLjUgOC41bDQuMiAyLjR2NC42bC0yLjQgMy4zTDMuNSAxN1Y4LjV6bTE0LjMgMTEuMkwxNS41IDIyaC03bC0xLjgtMS44IDQuMS00LjFoMy40bDMuNiAzLjZ6Ii8%2BPC9zdmc%2B)](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 [![Lượt gắn sao](https://img.shields.io/github/stars/AnalyseDeCircuit/oxideterm?style=social)](https://github.com/AnalyseDeCircuit/oxideterm/stargazers)
 
 [**Tải xuống**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**Tài liệu**](https://oxideterm.app) ·
 [**Lịch sử thay đổi**](../../.github/release-notes/stable-changelog.md) ·
-[**Báo cáo sự cố**](https://github.com/AnalyseDeCircuit/oxideterm/issues) ·
-[**Nhóm WeChat**](https://github.com/AnalyseDeCircuit/oxideterm/issues/752) ·
-[**OxideTerm Mobile**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
+[**Báo cáo sự cố**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
 
@@ -30,11 +32,12 @@ OxideTerm là ứng dụng SSH cho macOS, Windows và Linux. Mỗi máy chủ c�
 
 ## Vì sao chọn OxideTerm
 
-- **Kết nối một lần, dùng nhiều công cụ.** Terminal, SFTP, chuyển tiếp cổng và trình soạn thảo của một máy chủ mặc định dùng chung kết nối SSH, không phải đăng nhập lại khi mở công cụ khác.
-- **Chịu được gián đoạn ngắn.** Khi kết nối ngừng phản hồi, OxideTerm tiếp tục kiểm tra trong 30 giây trước khi thay thế, giúp vim, htop và các chương trình toàn màn hình tiếp tục từ trạng thái cũ.
-- **Ít tốn bộ nhớ.** Giao diện được vẽ trên GPU bằng [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), framework của Zed. Khi rảnh dùng khoảng 81 MB trên macOS và 24 MB trên Windows.
-- **AI do bạn chọn.** OxideSens dùng nhà cung cấp và khóa API bạn chọn, không cần mua tín dụng OxideTerm.
-- **SSH thuần Rust.** Dựa trên russh và aws-lc-rs, không cần OpenSSL hay libssh2.
+- **Chuyển từ công cụ cũ cực dễ.** Nhập trực tiếp từ `~/.ssh/config` (`Match`, `ProxyJump`, `RemoteCommand`) cũng như từ SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell và XTerminal, có xem trước trước khi lưu.
+- **Bền bỉ qua thực chiến và được duy trì liên tục.** Gần một năm phát triển đều đặn với hơn 3.000 commit và hơn 170 bản phát hành — tối ưu cho vận hành thực tế với chuỗi jump host, kiểm tra giữ kết nối 30 giây khi mạng chập chờn (`vim`/`htop` không bị ngắt) và hỗ trợ bộ gõ IME mượt mà.
+- **Siêu tiết kiệm bộ nhớ.** Vẽ trực tiếp trên GPU bằng [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) — không Electron, không WebView, không JVM, không GC — kết hợp nén bộ đệm cuộn terminal: chỉ khoảng 81 MB khi rảnh trên macOS và 24 MB trên Windows.
+- **Giao diện đẹp, tùy biến sâu.** Chủ đề riêng cho ứng dụng và terminal kèm trình chỉnh sửa tích hợp, kính mờ, hình nền 4K tĩnh/động/video, hiệu ứng tạo thời gian thực (sương mù, hạt, sao băng, khúc xạ nước), tùy chỉnh mật độ và bo góc, cùng tối đa 16 ngăn chia hỗn hợp trong một thẻ.
+- **Tương thích rộng về nền tảng, giao thức và máy chủ.** Bản dựng gốc cho macOS (Apple Silicon & Intel), Windows (x64 & ARM64) và Linux (x64, ARM64, RISC-V và LoongArch64); hỗ trợ SSH, Mosh, Eternal Terminal, SFTP, Docker/WSL, cổng nối tiếp, Telnet, BLE và RDP/VNC/SPICE, bao gồm KEX hậu lượng tử, SM2/SM3/SM4 và cả máy chủ OpenSSH đời cũ.
+- **Sinh ra cho Agentic Coding.** Tích hợp gốc qua ACP với Claude Code và Codex, trình khởi chạy cho OpenCode, Cursor, Copilot CLI, Qwen Code và Kimi CLI, External MCP Control với quyền có thể thu hồi để các tác nhân lập trình đọc terminal đang mở và kết nối máy chủ, kèm kỹ năng `SKILL.md` và IDE từ xa tích hợp.
 
 <details>
 <summary><b>So sánh bộ nhớ với OxideTerm 1.x</b></summary>

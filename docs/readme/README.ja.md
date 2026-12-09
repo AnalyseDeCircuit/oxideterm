@@ -2,19 +2,21 @@
 
 <img src="../../docs/media/readme-header/ja.png" alt="OxideTerm — リモートサーバーでの作業に使える、無料のネイティブ SSH クライアント。" width="920">
 
+---
+
 [![最新リリース](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![ダウンロード数](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![対応プラットフォーム](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![ライセンス](https://img.shields.io/badge/license-GPL--3.0-blue)](../../LICENSE)
 [![LINUX DO コミュニティ](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
+[![WeChat コミュニティ](https://img.shields.io/badge/WeChat-Join-07C160?logo=wechat&logoColor=white)](https://github.com/AnalyseDeCircuit/oxideterm/issues/752)
+[![OxideTerm Mobile](https://img.shields.io/badge/OxideTerm%20Mobile-iOS%20%26%20Android-E26722?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZmZmZiIgZD0iTTguNSAyaDdsMS44IDEuOC00LjEgNC4xSDkuOEw2LjIgNC4zIDguNSAyem0xMC4yIDMuMkwyMC41IDd2OC41bC00LjItMi40VjguNWwyLjQtMy4zek0zLjUgOC41bDQuMiAyLjR2NC42bC0yLjQgMy4zTDMuNSAxN1Y4LjV6bTE0LjMgMTEuMkwxNS41IDIyaC03bC0xLjgtMS44IDQuMS00LjFoMy40bDMuNiAzLjZ6Ii8%2BPC9zdmc%2B)](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 [![スター](https://img.shields.io/github/stars/AnalyseDeCircuit/oxideterm?style=social)](https://github.com/AnalyseDeCircuit/oxideterm/stargazers)
 
 [**ダウンロード**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**ドキュメント**](https://oxideterm.app) ·
 [**変更履歴**](../../.github/release-notes/stable-changelog.md) ·
-[**問題を報告**](https://github.com/AnalyseDeCircuit/oxideterm/issues) ·
-[**WeChat 交流グループ**](https://github.com/AnalyseDeCircuit/oxideterm/issues/752) ·
-[**OxideTerm モバイル版**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
+[**問題を報告**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
 
@@ -30,11 +32,12 @@ OxideTerm は macOS、Windows、Linux 向けの SSH クライアントです。�
 
 ## OxideTerm を選ぶ理由
 
-- **一度の接続で各ツールを利用。** 同じサーバーのターミナル、SFTP、ポート転送、エディターは標準で SSH 接続を共有するため、ツールを開くたびに再認証する必要はありません。
-- **短い通信断にも対応。** 接続が応答しなくなると、置き換える前に 30 秒間元の接続を確認し続け、vim や htop などの全画面プログラムが元の状態から再開できるようにします。
-- **少ないメモリーで動作。** Zed の UI フレームワーク [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) で GPU に直接描画します。アイドル時は macOS で約 81 MB、Windows で約 24 MB です。
-- **AI は自分で選択。** OxideSens は選んだプロバイダーと API キーを使用します。OxideTerm 専用クレジットの購入は不要です。
-- **Rust 製の SSH。** russh と aws-lc-rs を使用し、OpenSSL や libssh2 に依存しません。
+- **既存ツールからの移行が簡単。** `~/.ssh/config`（`Match`、`ProxyJump`、`RemoteCommand` を含む）に加え、SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell、XTerminal から保存前プレビュー付きで直接インポートできます。
+- **実戦で磨かれた継続開発。** 約 1 年間の継続的な開発、3,000 件超のコミットと 170 以上のリリースタグを経て、踏み台チェーン、不安定な回線での 30 秒プローブ（短時間の通信断後も `vim`／`htop` を維持）、IME 入力まで実務向けに磨き上げています。
+- **圧倒的な省メモリー。** Rust + [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) によるネイティブ GPU 描画（Electron・WebView・JVM・GC なし）とスクロールバック圧縮を組み合わせ、アイドル時は macOS で約 81 MB、Windows で約 24 MB です。
+- **高いデザイン性と自由なカスタマイズ。** アプリ／ターミナル別のテーマと内蔵テーマエディター、すりガラス表現、4K 静止画・アニメーション・動画背景、リアルタイム生成エフェクト（霧・パーティクル・流星・コースティクス）、密度や角丸の調整、1 タブ最大 16 ペインの分割に対応します。
+- **幅広いプラットフォーム・プロトコル・サーバー互換性。** macOS（Apple Silicon / Intel）、Windows（x64 / ARM64）、Linux（x64 / ARM64 / RISC-V / LoongArch64）向けのネイティブビルドを提供。SSH、Mosh、Eternal Terminal、SFTP、Docker/WSL、シリアル、Telnet、BLE、RDP/VNC/SPICE を扱い、耐量子 KEX・SM2/SM3/SM4・旧来の OpenSSH サーバーにも対応します。
+- **Agentic Coding のための設計。** ACP 経由での Claude Code・Codex 統合に加え、OpenCode・Cursor・Copilot CLI・Qwen Code・Kimi CLI のランチャーを搭載。取り消し可能な権限管理付き External MCP Control で開いているターミナルの参照やホスト接続をエージェントに開放でき、`SKILL.md` スキルや内蔵リモート IDE も備えます。
 
 <details>
 <summary><b>OxideTerm 1.x とのメモリー比較</b></summary>

@@ -2,19 +2,21 @@
 
 <img src="../../docs/media/readme-header/de.png" alt="OxideTerm — Ein kostenloser, nativer SSH-Client für die Arbeit auf entfernten Servern." width="920">
 
+---
+
 [![Neueste Version](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![Plattformen](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![Lizenz](https://img.shields.io/badge/license-GPL--3.0-blue)](../../LICENSE)
 [![LINUX DO-Community](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
+[![WeChat](https://img.shields.io/badge/WeChat-Join-07C160?logo=wechat&logoColor=white)](https://github.com/AnalyseDeCircuit/oxideterm/issues/752)
+[![OxideTerm Mobile](https://img.shields.io/badge/OxideTerm%20Mobile-iOS%20%26%20Android-E26722?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZmZmZiIgZD0iTTguNSAyaDdsMS44IDEuOC00LjEgNC4xSDkuOEw2LjIgNC4zIDguNSAyem0xMC4yIDMuMkwyMC41IDd2OC41bC00LjItMi40VjguNWwyLjQtMy4zek0zLjUgOC41bDQuMiAyLjR2NC42bC0yLjQgMy4zTDMuNSAxN1Y4LjV6bTE0LjMgMTEuMkwxNS41IDIyaC03bC0xLjgtMS44IDQuMS00LjFoMy40bDMuNiAzLjZ6Ii8%2BPC9zdmc%2B)](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 [![Sterne](https://img.shields.io/github/stars/AnalyseDeCircuit/oxideterm?style=social)](https://github.com/AnalyseDeCircuit/oxideterm/stargazers)
 
 [**Herunterladen**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**Dokumentation**](https://oxideterm.app) ·
 [**Änderungsprotokoll**](../../.github/release-notes/stable-changelog.md) ·
-[**Problem melden**](https://github.com/AnalyseDeCircuit/oxideterm/issues) ·
-[**WeChat-Gruppe**](https://github.com/AnalyseDeCircuit/oxideterm/issues/752) ·
-[**OxideTerm Mobile**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
+[**Problem melden**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
 
@@ -30,11 +32,12 @@ OxideTerm ist ein SSH-Client für macOS, Windows und Linux. Jeder Server erhält
 
 ## Warum OxideTerm
 
-- **Einmal verbinden, alle Werkzeuge nutzen.** Terminals, SFTP, Weiterleitungen und Editor eines Servers teilen standardmäßig eine SSH-Verbindung, ohne erneute Anmeldung beim Werkzeugwechsel.
-- **Übersteht kurze Netzausfälle.** Reagiert eine Verbindung nicht mehr, prüft OxideTerm sie 30 Sekunden vor dem Ersetzen weiter, damit vim, htop und andere Vollbildprogramme ihren Zustand fortsetzen können.
-- **Geringer Speicherbedarf.** [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), das Framework des Zed-Editors, zeichnet die Oberfläche auf der GPU. Im Leerlauf benötigt sie etwa 81 MB auf macOS und 24 MB auf Windows.
-- **Ihre eigene KI.** OxideSens nutzt Ihren gewählten Anbieter und API-Schlüssel. Kein OxideTerm-Guthaben erforderlich.
-- **SSH vollständig in Rust.** Der SSH-Stack basiert auf russh und aws-lc-rs, ohne OpenSSL oder libssh2.
+- **Müheloser Umstieg von älteren Clients.** Direkter Import aus `~/.ssh/config` (`Match`, `ProxyJump`, `RemoteCommand`) sowie aus SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell und XTerminal mit Vorschau vor dem Speichern.
+- **In der Praxis erprobt und aktiv gepflegt.** Fast ein Jahr kontinuierliche Entwicklung mit über 3.000 Commits und mehr als 170 Releases – bewährt bei Jump-Host-Ketten, 30-Sekunden-Verbindungsprüfung bei kurzen Ausfällen (damit `vim`/`htop` weiterlaufen) und sauberer IME-Unterstützung.
+- **Extrem sparsam beim Arbeitsspeicher.** Nativ auf der GPU mit [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) gerendert – ohne Electron, WebView, JVM oder GC – kombiniert mit Scrollback-Kompression: etwa 81 MB im Leerlauf auf macOS und 24 MB auf Windows.
+- **Durchdachte Optik, tief anpassbar.** Getrennte App- und Terminal-Themes mit integriertem Theme-Editor, Milchglas-Optik, eigene 4K-Standbild-, Animations- und Videohintergründe, live generierte Effekte (Nebel, Partikel, Meteore, Kaustiken), anpassbare Dichte und Ecken sowie bis zu 16 gemischte Split-Bereiche pro Tab.
+- **Hohe Kompatibilität über Plattformen, Protokolle und Server hinweg.** Native Builds für macOS (Apple Silicon & Intel), Windows (x64 & ARM64) und Linux (x64, ARM64, RISC-V und LoongArch64); unterstützt SSH, Mosh, Eternal Terminal, SFTP, Docker/WSL, seriell, Telnet, BLE sowie RDP/VNC/SPICE inklusive Post-Quantum-KEX, SM2/SM3/SM4 und älterer OpenSSH-Server.
+- **Gemacht für Agentic Coding.** Native ACP-Integration für Claude Code und Codex, Starter für OpenCode, Cursor, Copilot CLI, Qwen Code und Kimi CLI, External MCP Control für widerrufbaren Agenten-Zugriff auf offene Terminals und Hosts sowie `SKILL.md`-Skills und eine integrierte Remote-IDE.
 
 <details>
 <summary><b>Speichervergleich mit OxideTerm 1.x</b></summary>

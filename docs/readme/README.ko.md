@@ -2,19 +2,21 @@
 
 <img src="../../docs/media/readme-header/ko.png" alt="OxideTerm — 원격 서버 작업을 위한 무료 네이티브 SSH 클라이언트." width="920">
 
+---
+
 [![최신 릴리스](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![다운로드 수](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![지원 플랫폼](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![라이선스](https://img.shields.io/badge/license-GPL--3.0-blue)](../../LICENSE)
 [![LINUX DO 커뮤니티](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
+[![WeChat 커뮤니티](https://img.shields.io/badge/WeChat-Join-07C160?logo=wechat&logoColor=white)](https://github.com/AnalyseDeCircuit/oxideterm/issues/752)
+[![OxideTerm Mobile](https://img.shields.io/badge/OxideTerm%20Mobile-iOS%20%26%20Android-E26722?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZmZmZiIgZD0iTTguNSAyaDdsMS44IDEuOC00LjEgNC4xSDkuOEw2LjIgNC4zIDguNSAyem0xMC4yIDMuMkwyMC41IDd2OC41bC00LjItMi40VjguNWwyLjQtMy4zek0zLjUgOC41bDQuMiAyLjR2NC42bC0yLjQgMy4zTDMuNSAxN1Y4LjV6bTE0LjMgMTEuMkwxNS41IDIyaC03bC0xLjgtMS44IDQuMS00LjFoMy40bDMuNiAzLjZ6Ii8%2BPC9zdmc%2B)](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 [![스타](https://img.shields.io/github/stars/AnalyseDeCircuit/oxideterm?style=social)](https://github.com/AnalyseDeCircuit/oxideterm/stargazers)
 
 [**다운로드**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**문서**](https://oxideterm.app) ·
 [**변경 이력**](../../.github/release-notes/stable-changelog.md) ·
-[**문제 보고**](https://github.com/AnalyseDeCircuit/oxideterm/issues) ·
-[**위챗 사용자 모임**](https://github.com/AnalyseDeCircuit/oxideterm/issues/752) ·
-[**OxideTerm 모바일**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
+[**문제 보고**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
 
@@ -30,11 +32,12 @@ OxideTerm은 macOS, Windows, Linux용 SSH 클라이언트입니다. 서버마다
 
 ## OxideTerm을 선택하는 이유
 
-- **한 번 연결하면 여러 도구를 함께 사용.** 같은 서버의 터미널, SFTP, 포워딩, 편집기는 기본적으로 SSH 연결 하나를 공유하므로 도구마다 다시 로그인할 필요가 없습니다.
-- **짧은 네트워크 단절에 대응.** 응답이 없는 연결을 교체하기 전에 30초간 계속 확인하여 vim, htop 같은 전체 화면 프로그램이 이전 상태에서 이어갈 수 있게 합니다.
-- **낮은 메모리 사용량.** Zed의 UI 프레임워크인 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)로 GPU에 직접 그립니다. 유휴 시 macOS에서 약 81 MB, Windows에서 약 24 MB를 사용합니다.
-- **원하는 AI 사용.** OxideSens는 직접 선택한 제공업체와 API 키를 사용합니다. 별도로 구매할 OxideTerm 크레딧은 없습니다.
-- **순수 Rust SSH.** russh와 aws-lc-rs 기반으로, OpenSSL이나 libssh2에 의존하지 않습니다.
+- **기존 클라이언트에서 손쉬운 마이그레이션.** `~/.ssh/config`(`Match`, `ProxyJump`, `RemoteCommand` 포함)는 물론 SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell, XTerminal에서 저장 전 미리보기와 함께 바로 가져올 수 있습니다.
+- **실전에서 다듬어진 지속적 유지보수.** 약 1년간 3,000건 이상의 커밋과 170개 이상의 릴리스 태그로 다듬어졌으며, 점프 호스트 체인, 불안정한 네트워크에서의 30초 무중단 프로브(`vim`/`htop` 상태 유지), IME 입력까지 실무 환경에 맞춰 완성도를 높였습니다.
+- **극도로 낮은 메모리 사용량.** Rust + [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) 네이티브 GPU 렌더링(Electron, WebView, JVM, GC 없음)과 터미널 스크롤백 압축을 결합해 유휴 시 macOS 약 81 MB, Windows 약 24 MB만 사용합니다.
+- **세련된 외관과 높은 커스터마이징 자유도.** 앱/터미널 분리 테마와 내장 테마 편집기, 프로스트 글래스, 4K 정적/애니메이션/동영상 배경, 실시간 생성 효과(안개, 파티클, 유성, 수면 굴절), 밀도·모서리 조절, 한 탭 최대 16개 혼합 분할 패널을 지원합니다.
+- **폭넓은 플랫폼·프로토콜·서버 호환성.** macOS(Apple Silicon & Intel), Windows(x64 & ARM64), Linux(x64, ARM64, RISC-V, LoongArch64) 네이티브 빌드를 제공하며, SSH, Mosh, Eternal Terminal, SFTP, Docker/WSL, 시리얼, Telnet, BLE, RDP/VNC/SPICE와 양자 내성 KEX, SM2/SM3/SM4, 구형 OpenSSH 서버까지 폭넓게 호환됩니다.
+- **Agentic Coding에 최적화.** ACP를 통한 Claude Code·Codex 네이티브 연동과 OpenCode, Cursor, Copilot CLI, Qwen Code, Kimi CLI 런처를 제공합니다. 회수 가능한 권한 제어가 적용된 External MCP Control로 코딩 에이전트가 열린 터미널을 확인하고 호스트에 연결할 수 있으며, `SKILL.md` 스킬과 내장 원격 IDE까지 함께 활용할 수 있습니다.
 
 <details>
 <summary><b>OxideTerm 1.x와 메모리 비교</b></summary>
