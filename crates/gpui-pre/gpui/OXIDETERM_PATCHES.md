@@ -687,8 +687,9 @@ managers such as i3 under `xdg-desktop-portal` 1.18+), or a D-Bus
 transport/activation failure falls back to Zenity, KDialog, then YAD, in the
 active graphical session, continuing to the next tool if an installed fallback
 fails to launch or exits with an error. Zenity receives the prompt via `--title`
-rather than `--ok-label` because `--file-selection` rejects `--ok-label`. A
-cancelled or dismissed dialog ends the request. KDialog is skipped for
+rather than `--ok-label` because `--file-selection` rejects `--ok-label`, and
+both portals and fallbacks omit hardcoded English titles when no prompt is
+supplied so dialogs follow the active system locale. A cancelled or dismissed dialog ends the request. KDialog is skipped for
 multiple-folder selection because its directory picker returns only one path.
 
 ### Linux fonts on minimal desktops

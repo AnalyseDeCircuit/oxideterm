@@ -857,17 +857,14 @@ impl Platform for LinuxPlatform {
         #[cfg(any(feature = "wayland", feature = "x11"))]
         self.foreground_executor()
             .spawn(complete_file_picker(done_tx, async move {
-                let title = if options.directories {
-                    "Open Folder"
-                } else {
-                    "Open File"
-                };
-
+                // Leave the portal title empty when no localized prompt is supplied so the
+                // desktop portal falls back to its own locale-appropriate default title.
+                let prompt = options.prompt.as_ref().map(gpui::SharedString::as_str);
                 let response = ashpd::desktop::file_chooser::OpenFileRequest::default()
                     .identifier(identifier.await)
                     .modal(true)
-                    .title(title)
-                    .accept_label(options.prompt.as_ref().map(gpui::SharedString::as_str))
+                    .title(prompt)
+                    .accept_label(prompt)
                     .multiple(options.multiple)
                     .directory(options.directories)
                     .send()
@@ -886,7 +883,7 @@ impl Platform for LinuxPlatform {
                     Err(ashpd::Error::Response(_)) => Ok(None),
                     Err(error) if file_picker_portal_unavailable(&error) => {
                         run_file_picker_fallback(environment.as_ref(), |picker| {
-                            open_picker_args(picker, title, &options)
+                            open_picker_args(picker, &options)
                         })
                         .await
                     }
@@ -919,12 +916,11 @@ impl Platform for LinuxPlatform {
                 let suggested_name = suggested_name.map(str::to_owned);
 
                 complete_file_picker(done_tx, async move {
-                    let title = "Save File";
+                    // Omit a hardcoded English title so the portal uses its system-localized Save title.
                     let mut request_builder =
                         ashpd::desktop::file_chooser::SaveFileRequest::default()
                             .identifier(identifier.await)
                             .modal(true)
-                            .title(title)
                             .current_folder(directory.clone())?;
 
                     if let Some(suggested_name) = suggested_name.as_deref() {
@@ -946,7 +942,7 @@ impl Platform for LinuxPlatform {
                             let initial =
                                 save_picker_initial_path(&directory, suggested_name.as_deref());
                             run_file_picker_fallback(environment.as_ref(), |picker| {
-                                Some(save_picker_args(picker, title, &initial))
+                                Some(save_picker_args(picker, &initial))
                             })
                             .await
                             .map(|paths| paths.and_then(|paths| paths.into_iter().next()))
@@ -1274,7 +1270,6 @@ impl FallbackFilePicker {
 #[cfg(any(feature = "wayland", feature = "x11"))]
 fn open_picker_args(
     picker: FallbackFilePicker,
-    title: &str,
     options: &PathPromptOptions,
 ) -> Option<Vec<OsString>> {
     let prompt = options.prompt.as_ref().map(SharedString::as_str);
@@ -1285,7 +1280,9 @@ fn open_picker_args(
             if options.directories && options.multiple {
                 return None;
             }
-            args.push(format!("--title={}", prompt.unwrap_or(title)).into());
+            if let Some(prompt) = prompt {
+                args.push(format!("--title={prompt}").into());
+            }
             args.push(
                 if options.directories {
                     "--getexistingdirectory"
@@ -1300,9 +1297,11 @@ fn open_picker_args(
         }
         FallbackFilePicker::Zenity | FallbackFilePicker::Yad => {
             // Zenity's --file-selection rejects --ok-label ("--ok-label is not supported
-            // for this dialog"), so surface the caller's prompt via --title instead.
-            let dialog_title = prompt.unwrap_or(title);
-            args.push(format!("--title={dialog_title}").into());
+            // for this dialog"), so surface the caller's prompt via --title instead; when
+            // omitted, let the tool use its own system-localized title.
+            if let Some(prompt) = prompt {
+                args.push(format!("--title={prompt}").into());
+            }
             args.push(picker.gtk_file_arg().into());
             if options.directories {
                 args.push("--directory".into());
@@ -1328,8 +1327,8 @@ fn save_picker_initial_path(directory: &Path, suggested_name: Option<&str>) -> O
 }
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
-fn save_picker_args(picker: FallbackFilePicker, title: &str, initial: &OsStr) -> Vec<OsString> {
-    let mut args = vec![format!("--title={title}").into()];
+fn save_picker_args(picker: FallbackFilePicker, initial: &OsStr) -> Vec<OsString> {
+    let mut args = Vec::new();
     match picker {
         FallbackFilePicker::Kdialog => {
             args.extend(["--getsavefilename", "--"].map(OsString::from));
@@ -1467,7 +1466,7 @@ mod file_picker_tests {
             prompt: Some("Choose folders".into()),
         };
         assert_eq!(
-            open_picker_args(FallbackFilePicker::Zenity, "Open Folder", &options).unwrap(),
+            open_picker_args(FallbackFilePicker::Zenity, &options).unwrap(),
             [
                 "--title=Choose folders",
                 "--file-selection",
@@ -1478,7 +1477,7 @@ mod file_picker_tests {
             .map(OsString::from)
         );
         assert_eq!(
-            open_picker_args(FallbackFilePicker::Yad, "Open Folder", &options).unwrap(),
+            open_picker_args(FallbackFilePicker::Yad, &options).unwrap(),
             [
                 "--title=Choose folders",
                 "--file",
@@ -1489,21 +1488,15 @@ mod file_picker_tests {
             .map(OsString::from)
         );
         assert_eq!(
-            open_picker_args(FallbackFilePicker::Kdialog, "Open Folder", &options),
+            open_picker_args(FallbackFilePicker::Kdialog, &options),
             None
         );
         options.files = true;
         options.directories = false;
         options.prompt = None;
         assert_eq!(
-            open_picker_args(FallbackFilePicker::Kdialog, "Open File", &options).unwrap(),
-            [
-                "--title=Open File",
-                "--getopenfilename",
-                "--multiple",
-                "--separate-output"
-            ]
-            .map(OsString::from)
+            open_picker_args(FallbackFilePicker::Kdialog, &options).unwrap(),
+            ["--getopenfilename", "--multiple", "--separate-output"].map(OsString::from)
         );
     }
 
@@ -1516,9 +1509,8 @@ mod file_picker_tests {
             (FallbackFilePicker::Yad, "--file"),
         ] {
             assert_eq!(
-                save_picker_args(picker, "Save File", &initial),
+                save_picker_args(picker, &initial),
                 [
-                    "--title=Save File",
                     file_arg,
                     "--save",
                     "--confirm-overwrite",
@@ -1530,16 +1522,9 @@ mod file_picker_tests {
         assert_eq!(
             save_picker_args(
                 FallbackFilePicker::Kdialog,
-                "Save File",
                 &save_picker_initial_path(directory, None)
             ),
-            [
-                "--title=Save File",
-                "--getsavefilename",
-                "--",
-                "/my themes/"
-            ]
-            .map(OsString::from)
+            ["--getsavefilename", "--", "/my themes/"].map(OsString::from)
         );
     }
 

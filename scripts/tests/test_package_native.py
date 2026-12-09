@@ -343,6 +343,11 @@ class MacosConnectionUriTests(unittest.TestCase):
             plist["CFBundleURLTypes"][0]["CFBundleURLSchemes"],
             list(package_native.CONNECTION_URI_SCHEMES),
         )
+        self.assertEqual(
+            plist["CFBundleLocalizations"],
+            list(package_native.MACOS_BUNDLE_LOCALIZATIONS),
+        )
+        self.assertTrue(plist["CFBundleAllowMixedLocalizations"])
 
 
 class NativeBuildEnvironmentTests(unittest.TestCase):

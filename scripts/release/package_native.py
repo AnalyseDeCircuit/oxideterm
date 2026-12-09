@@ -659,9 +659,28 @@ def macos_bundle_version_fields(version: str) -> dict[str, str]:
     }
 
 
+MACOS_BUNDLE_LOCALIZATIONS = (
+    "en",
+    "zh-Hans",
+    "zh-Hant",
+    "ja",
+    "ko",
+    "fr",
+    "de",
+    "es",
+    "it",
+    "pt-BR",
+    "vi",
+)
+
+
 def build_macos_info_plist(version: str, identity: ReleaseIdentity) -> dict:
     plist = {
         "CFBundleDevelopmentRegion": "en",
+        # Declare supported localizations so AppKit panels (NSOpenPanel / NSSavePanel)
+        # and native menus follow the user's macOS language instead of falling back to English.
+        "CFBundleLocalizations": list(MACOS_BUNDLE_LOCALIZATIONS),
+        "CFBundleAllowMixedLocalizations": True,
         "CFBundleDisplayName": identity.app_name,
         "CFBundleExecutable": APP_BIN,
         "CFBundleIconFile": "icon.icns",
