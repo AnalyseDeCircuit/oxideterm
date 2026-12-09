@@ -343,6 +343,7 @@ mod tests {
             TerminalEncoding::Utf8,
             TerminalResize::new(80, 24, 0, 0),
             command_rx,
+            tokio_util::sync::CancellationToken::new(),
             worker_tx,
         );
         let server = async {

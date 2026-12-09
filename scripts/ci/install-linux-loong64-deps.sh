@@ -73,7 +73,13 @@ fi
 
 echo "Installing host packages: ${HOST_PACKAGES[*]}"
 echo "Installing loong64 target packages: ${TARGET_PACKAGES[*]}"
-"${SUDO[@]}" apt-get "${APT_GET_OPTIONS[@]}" install -y --no-install-recommends \
+# Deepin crimson's Multi-Arch: same amd64/loong64 packages can carry differing
+# changelog.gz timestamps (e.g. linux-libc-dev), which official Debian Docker
+# images avoid via path-exclude. Skip /usr/share/doc/* on this ephemeral build
+# container without relaxing real header/library overwrite checks.
+"${SUDO[@]}" apt-get "${APT_GET_OPTIONS[@]}" \
+  -o Dpkg::Options::="--path-exclude=/usr/share/doc/*" \
+  install -y --no-install-recommends \
   "${HOST_PACKAGES[@]}" \
   "${TARGET_PACKAGES[@]}"
 
