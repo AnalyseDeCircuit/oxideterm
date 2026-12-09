@@ -80,6 +80,8 @@ impl WorkspaceApp {
         cx: &mut App,
     ) {
         if previous_active_tab_id != active_tab_id {
+            self.terminal
+                .update(cx, |state, _| state.sftp_focus_pane = None);
             self.sync_terminal_render_caches(cx);
             let mut previous_panes = Vec::new();
             if let Some(root) = previous_active_tab_id

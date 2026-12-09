@@ -670,6 +670,7 @@ impl Workspace {
                 }
             }
             GatewayEvent::DemoDirectoryChanged { session } => {
+                self.follow_reported_file_directory(TerminalSessionId(session), cx);
                 if let Some(s) = self.sessions.get(&TerminalSessionId(session))
                     && let Some(f) = &self.files
                 {

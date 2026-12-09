@@ -657,6 +657,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             &[
                 "settings_view.sftp.auto_open_on_connect",
                 "settings_view.sftp.auto_open_on_connect_hint",
+                "settings_view.sftp.follow_terminal_directory",
+                "settings_view.sftp.follow_terminal_directory_hint",
                 "settings_view.sftp.presentation",
                 "settings_view.sftp.presentation_hint",
                 "settings_view.sftp.protocol",
@@ -1138,6 +1140,12 @@ mod settings_search_tests {
     fn search_routes_visible_controls_to_their_cards_and_omits_removed_controls() {
         let i18n = I18n::new(oxideterm_i18n::Locale::En);
         for (query, tab, terminal_page, section) in [
+            (
+                "SFTP follow terminal directory",
+                SettingsTab::Sftp,
+                None,
+                SettingsSectionId::SftpOpening,
+            ),
             (
                 "SSH login credentials",
                 SettingsTab::Privilege,

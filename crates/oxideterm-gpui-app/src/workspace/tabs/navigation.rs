@@ -292,7 +292,7 @@ impl WorkspaceApp {
             }
         }
         self.sync_active_ssh_node_from_terminal_session(cx);
-        self.activate_embedded_sftp_sidebar_if_visible(cx);
+        self.sync_sftp_sidebar_on_pane_selection(cx);
     }
 
     /// Re-derives SSH node ownership for the active surface, putting the

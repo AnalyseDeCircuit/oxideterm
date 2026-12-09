@@ -329,7 +329,7 @@ impl WorkspaceApp {
             .map(|(tab_id, kind, _)| self.render_tab_window_modals(*tab_id, kind, window, cx))
             .unwrap_or_default();
         // Sidebar dialogs are main-window portals even when no tab is open.
-        let sidebar_sftp_modal = self.sftp_sidebar_can_mount_dialog(cx).then(|| {
+        let sidebar_sftp_modal = self.embedded_sftp_sidebar_is_visible(cx).then(|| {
             let _scope = self.enter_sftp_surface(sftp::SftpSurfaceId::Sidebar);
             self.mount_sftp_dialog(false, cx)
         });

@@ -1638,6 +1638,8 @@
     "sftp": {
       "auto_open_on_connect": "Tự động mở SFTP khi kết nối SSH",
       "auto_open_on_connect_hint": "Áp dụng cho các kết nối sử dụng cài đặt chung.",
+      "follow_terminal_directory": "Theo thư mục của terminal",
+      "follow_terminal_directory_hint": "Hiển thị thư mục mới trong thanh bên SFTP khi terminal SSH thông báo đổi thư mục.",
       "unlimited_placeholder": "0 = không giới hạn",
       "performance": "Hiệu suất truyền",
       "opening": "Cách mở và phương thức truyền",

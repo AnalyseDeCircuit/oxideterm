@@ -791,7 +791,7 @@ impl WorkspaceApp {
         Some((scope, pane_id))
     }
 
-    fn terminal_cwd_snapshot_for_pane(
+    pub(in crate::workspace) fn terminal_cwd_snapshot_for_pane(
         &self,
         scope: CurrentDirectoryScope,
         pane_id: PaneId,

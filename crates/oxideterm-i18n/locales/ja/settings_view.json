@@ -1638,6 +1638,8 @@
     "sftp": {
       "auto_open_on_connect": "SSH 接続時に SFTP を自動で開く",
       "auto_open_on_connect_hint": "全体設定に従う接続に適用されます。",
+      "follow_terminal_directory": "ターミナルのディレクトリに追従",
+      "follow_terminal_directory_hint": "SSH ターミナルからディレクトリの変更が通知されると、SFTP サイドバーにそのディレクトリを表示します。",
       "unlimited_placeholder": "0 = 制限なし",
       "performance": "転送パフォーマンス",
       "opening": "開き方と転送方式",

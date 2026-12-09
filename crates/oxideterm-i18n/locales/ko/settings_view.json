@@ -1638,6 +1638,8 @@
     "sftp": {
       "auto_open_on_connect": "SSH 연결 시 SFTP 자동 열기",
       "auto_open_on_connect_hint": "전역 설정을 따르는 연결에 적용됩니다.",
+      "follow_terminal_directory": "터미널 디렉터리 따라가기",
+      "follow_terminal_directory_hint": "SSH 터미널이 디렉터리 변경을 알리면 SFTP 사이드바에 해당 디렉터리를 표시합니다.",
       "unlimited_placeholder": "0 = 무제한",
       "performance": "전송 성능",
       "opening": "열기 및 전송 방식",

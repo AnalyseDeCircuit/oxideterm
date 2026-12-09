@@ -114,6 +114,10 @@ impl WorkspaceApp {
         set_tauri_backdrop_blur_allowed(self.render_policy.allow_background_blur);
         self.sftp_transfer_manager
             .apply_settings(sftp_runtime_settings_from_settings(&settings));
+        if settings.sftp.follow_terminal_directory && !previous_settings.sftp.follow_terminal_directory
+        {
+            self.maybe_auto_follow_sftp_terminal_directory(None, cx);
+        }
         if !settings.terminal.command_bar.enabled || !settings.terminal.command_bar.project_tasks {
             // Close stale project task UI when the owning awareness feature is disabled.
             self.close_terminal_project_panel(cx);

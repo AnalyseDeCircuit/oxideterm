@@ -1638,6 +1638,8 @@
     "sftp": {
       "auto_open_on_connect": "SSH 連線時自動開啟 SFTP",
       "auto_open_on_connect_hint": "適用於選擇「沿用全域設定」的連線。",
+      "follow_terminal_directory": "跟隨終端機目錄",
+      "follow_terminal_directory_hint": "SSH 終端機回報目錄變更時，在 SFTP 側邊欄中開啟新目錄。",
       "unlimited_placeholder": "0 = 不限速",
       "performance": "傳輸效能",
       "opening": "開啟與傳輸方式",

@@ -151,6 +151,39 @@ impl SftpBrowserView {
         )
     }
 
+    pub(super) fn render_sftp_follow_terminal_directory_button(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ui = self.sftp_ui_metrics();
+        let theme = self.tokens.ui;
+        let following = self.follow_terminal_directory;
+        let mut title = self.i18n.t(if following {
+            "sftp.toolbar.follow_terminal_directory_on"
+        } else {
+            "sftp.toolbar.follow_terminal_directory_off"
+        });
+        title.push('\n');
+        title.push_str(&self.i18n.t("sftp.toolbar.follow_terminal_directory_hint"));
+        self.workspace_tooltip_icon_button(
+            LucideIcon::FileTerminal,
+            ui.size(SFTP_ICON_SM),
+            rgb(if following { theme.accent } else { theme.text }),
+            IconButtonOptions {
+                background: following.then(|| rgb(theme.shell_active_bg())),
+                ..IconButtonOptions::opaque_toolbar(ui.size(SFTP_TOOL_BUTTON), ButtonRadius::Md)
+            },
+            title,
+            "sftp-follow-terminal-directory",
+            true,
+            cx.listener(|this, _event, _window, cx| {
+                this.send(SftpBrowserRequest::ToggleFollowTerminalDirectory, None, cx);
+                cx.stop_propagation();
+            }),
+            cx.entity(),
+        )
+    }
+
     pub(super) fn render_sftp_sync_terminal_directory_button(
         &self,
         cx: &mut Context<Self>,

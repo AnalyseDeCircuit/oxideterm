@@ -25,6 +25,7 @@ pub(super) struct SidebarFrame {
     pub(super) pinned: bool,
     pub(super) active_tab: bool,
     pub(super) tree: bool,
+    pub(super) follow_terminal_directory: bool,
 }
 
 pub struct Browser {
@@ -68,6 +69,14 @@ impl Browser {
         if self.sidebar != Some(frame) {
             self.sidebar = Some(frame);
             cx.notify();
+        }
+    }
+
+    pub(super) fn follow_terminal_directory(&mut self, path: &str, cx: &mut Context<Self>) {
+        let node = NodeId::new(&self.target.id);
+        let enabled = self.sidebar.is_some_and(|s| s.follow_terminal_directory);
+        if let Some(path) = self.state.read(cx).auto_follow_path(enabled, &node, path) {
+            self.navigate(SftpPane::Remote, path.to_owned(), cx);
         }
     }
 
@@ -558,6 +567,15 @@ impl Browser {
                     })
                 });
             }
+            ToggleFollowTerminalDirectory => {
+                let _ = self.host.update(cx, |h, cx| {
+                    h.settings.update(cx, |s, cx| {
+                        s.edit_preferences(cx, |p| {
+                            p.sftp.follow_terminal_directory = !p.sftp.follow_terminal_directory;
+                        })
+                    })
+                });
+            }
             OpenTab(node, path) => {
                 let _ = self
                     .host
@@ -1039,6 +1057,7 @@ impl Render for Browser {
                 .map(|f| f.name.clone())
                 .or_else(|| self.primary_title.clone()),
             terminal_directory: terminal.as_ref().and_then(|t| t.1.clone()),
+            follow_terminal_directory: self.sidebar.is_some_and(|s| s.follow_terminal_directory),
             reveal_terminal_key: terminal.as_ref().and_then(|t| t.2.clone()),
             can_sync_terminal: terminal.is_some(),
             tree_enabled: self.sidebar.is_some_and(|s| s.tree),

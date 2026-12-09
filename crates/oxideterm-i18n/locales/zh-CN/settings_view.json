@@ -1638,6 +1638,8 @@
     "sftp": {
       "auto_open_on_connect": "SSH 连接时自动打开 SFTP",
       "auto_open_on_connect_hint": "适用于选择“跟随全局设置”的连接。",
+      "follow_terminal_directory": "跟随终端目录",
+      "follow_terminal_directory_hint": "SSH 终端报告目录变化时，在 SFTP 侧边栏中打开新目录。",
       "unlimited_placeholder": "0 = 不限速",
       "performance": "传输性能",
       "opening": "打开与传输方式",

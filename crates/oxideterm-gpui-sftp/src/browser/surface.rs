@@ -170,6 +170,7 @@ impl SftpBrowserView {
                             .child(self.render_sftp_tree_mode_button(cx))
                             .child(self.render_sftp_refresh_button(SftpPane::Remote, cx))
                             .child(self.render_sftp_terminal_directory_button(cx))
+                            .child(self.render_sftp_follow_terminal_directory_button(cx))
                             .child(self.render_sftp_sync_terminal_directory_button(cx))
                             .child(self.render_sftp_bookmarks_button(cx))
                             .child(self.render_sftp_icon_button(

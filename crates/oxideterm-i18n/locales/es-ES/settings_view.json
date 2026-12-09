@@ -1638,6 +1638,8 @@
     "sftp": {
       "auto_open_on_connect": "Abrir SFTP al conectar por SSH",
       "auto_open_on_connect_hint": "Se aplica a las conexiones que usan el ajuste global.",
+      "follow_terminal_directory": "Seguir el directorio del terminal",
+      "follow_terminal_directory_hint": "Mostrar el nuevo directorio en la barra lateral SFTP cuando el terminal SSH notifique un cambio de directorio.",
       "unlimited_placeholder": "0 = sin límite",
       "performance": "Rendimiento de las transferencias",
       "opening": "Apertura y método de transferencia",

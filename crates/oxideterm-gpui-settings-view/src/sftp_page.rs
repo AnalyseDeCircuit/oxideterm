@@ -26,6 +26,13 @@ impl SettingsControls<'_> {
                         |settings, enabled| settings.sftp.auto_open_on_connect = enabled,
                         cx,
                     ),
+                    self.bool_row(
+                        "settings_view.sftp.follow_terminal_directory",
+                        "settings_view.sftp.follow_terminal_directory_hint",
+                        settings.sftp.follow_terminal_directory,
+                        |settings, enabled| settings.sftp.follow_terminal_directory = enabled,
+                        cx,
+                    ),
                     self.setting_row(
                         "settings_view.sftp.presentation",
                         "settings_view.sftp.presentation_hint",

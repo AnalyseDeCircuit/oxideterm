@@ -12,6 +12,90 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
 
+    #[test]
+    fn sidebar_interactions_suspend_directory_following() {
+        let mut sidebar = SftpWorkspaceEntity::default();
+        assert!(!sidebar.is_busy_for_auto_follow());
+        macro_rules! while_active {
+            ($field:ident, $value:expr) => {{
+                sidebar.$field = $value;
+                assert!(sidebar.is_busy_for_auto_follow(), stringify!($field));
+                sidebar.$field = Default::default();
+            }};
+        }
+        while_active!(editing_remote_path, true);
+        while_active!(focused_input, Some(SftpInput::RemoteFilter));
+        while_active!(
+            dialog,
+            Some(SftpDialog::Rename {
+                pane: SftpPane::Remote,
+                old_name: "draft".into(),
+                old_path: None,
+            })
+        );
+        while_active!(
+            conflict_state,
+            Some(SftpConflictState {
+                conflicts: Vec::new(),
+                current_index: 0,
+                pending_transfers: Vec::new(),
+                resolved_actions: HashMap::new(),
+                apply_to_all: false,
+            })
+        );
+        while_active!(
+            context_menu,
+            Some(SftpContextMenu {
+                pane: SftpPane::Remote,
+                file: None,
+                x: 0.,
+                y: 0.,
+                tree: false,
+            })
+        );
+        while_active!(bookmark_menu, Some(SftpBookmarkMenu { x: 0., y: 0. }));
+        while_active!(
+            drag_state,
+            Some(SftpDragState {
+                source_pane: SftpPane::Remote,
+                names: vec!["draft".into()],
+                start_x: 0.,
+                start_y: 0.,
+                active: true,
+            })
+        );
+        while_active!(folder_picker_task, Some(Task::ready(())));
+        assert!(!sidebar.is_busy_for_auto_follow());
+    }
+
+    #[test]
+    fn directory_follow_only_navigates_an_idle_sidebar_bound_to_the_reporting_node() {
+        let node = NodeId::new("pinned");
+        let mut sidebar = SftpWorkspaceEntity::default();
+        sidebar.activate_view(SftpSurfaceId::Sidebar, SftpRemoteId::Node(node.clone()));
+        assert_eq!(sidebar.auto_follow_path(true, &node, "/"), Some("/"));
+        sidebar.apply_remote_path("/srv/".into());
+        for (enabled, source, path, expected) in [
+            (false, &node, "/new", None),
+            (true, &NodeId::new("other"), "/new", None),
+            (true, &node, "", None),
+            (true, &node, "/srv", None),
+            (true, &node, "/srv/", None),
+            (true, &node, "/srv/logs", Some("/srv/logs")),
+            (true, &node, "C:/", Some("C:/")),
+        ] {
+            assert_eq!(sidebar.auto_follow_path(enabled, source, path), expected);
+        }
+        sidebar.focused_input = Some(SftpInput::RemotePath);
+        assert_eq!(sidebar.auto_follow_path(true, &node, "/new"), None);
+        sidebar.focused_input = None;
+        sidebar.activate_view(
+            SftpSurfaceId::Tab(TabId(1)),
+            SftpRemoteId::Node(node.clone()),
+        );
+        assert_eq!(sidebar.auto_follow_path(true, &node, "/new"), None);
+    }
+
     #[gpui::test]
     fn completing_a_primary_endpoint_file_selects_it_after_its_parent_loads(
         cx: &mut TestAppContext,
@@ -98,6 +182,38 @@ pub enum SftpPathLoad {
 }
 
 impl SftpWorkspaceEntity {
+    pub fn is_busy_for_auto_follow(&self) -> bool {
+        self.editing_remote_path
+            || self.focused_input.is_some()
+            || self.dialog.is_some()
+            || self.conflict_state.is_some()
+            || self.context_menu.is_some()
+            || self.bookmark_menu.is_some()
+            || self.drag_state.is_some()
+            || self.folder_picker_task.is_some()
+    }
+
+    pub fn auto_follow_path<'a>(
+        &self,
+        enabled: bool,
+        node: &NodeId,
+        reported_path: &'a str,
+    ) -> Option<&'a str> {
+        if !enabled
+            || self.current_surface_id != Some(SftpSurfaceId::Sidebar)
+            || self.current_remote_id.as_ref().and_then(SftpRemoteId::node_id) != Some(node)
+            || self.is_busy_for_auto_follow()
+            || reported_path.is_empty()
+        {
+            return None;
+        }
+        // Compare without trailing slashes, but keep roots such as C:/ intact for navigation.
+        // An empty browser path is an unresolved login directory, not root.
+        (self.remote_path.is_empty()
+            || self.remote_path.trim_end_matches('/') != reported_path.trim_end_matches('/'))
+            .then_some(reported_path)
+    }
+
     pub fn refresh_path_completion(
         &mut self,
         input: SftpInput,

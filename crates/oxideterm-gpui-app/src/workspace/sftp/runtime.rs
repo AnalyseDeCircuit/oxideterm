@@ -308,13 +308,8 @@ impl WorkspaceApp {
         let SftpRemoteId::Node(node) = self.sftp_view().read(cx).current_remote_id.clone()? else {
             return None;
         };
-        let host = self.tab_host.read(cx);
-        let pane = host.panes().get(&pane_id)?.read(cx);
-        super::super::terminal_cwd::terminal_cwd_snapshot_from_pane(
-            CurrentDirectoryScope::ssh_node(node.0),
-            pane,
-        )
-        .map(|snapshot| snapshot.path().to_string())
+        self.terminal_cwd_snapshot_for_pane(CurrentDirectoryScope::ssh_node(node.0), pane_id, cx)
+            .map(|snapshot| snapshot.path().to_string())
     }
 
     /// Send the visible SFTP directory to the matching SSH terminal as a visible `cd`.
@@ -390,6 +385,48 @@ impl WorkspaceApp {
             self.focus_active_pane(window, cx);
         }
         cx.notify();
+    }
+
+    pub(in crate::workspace) fn maybe_auto_follow_sftp_terminal_directory(
+        &mut self,
+        triggering_pane: Option<PaneId>,
+        cx: &mut Context<Self>,
+    ) {
+        let enabled = self.settings_store.settings().sftp.follow_terminal_directory;
+        if !enabled
+            || !self.terminal_current_directory_awareness_enabled()
+            || !self.embedded_sftp_sidebar_is_visible(cx)
+        {
+            return;
+        }
+        let _scope = self.enter_sftp_surface(SftpSurfaceId::Sidebar);
+        let Some(node) = self.embedded_sftp_node_id.as_ref() else {
+            return;
+        };
+        if self.embedded_sftp_target(cx).as_ref() != Some(node) {
+            return;
+        }
+        let Some(target) = self.sftp_terminal_target_pane(cx) else {
+            return;
+        };
+        if triggering_pane.is_some_and(|pane| pane != target) {
+            return;
+        }
+        // A login default or a pending cd is not a directory reported by the shell.
+        let snapshot = self.terminal_cwd_snapshot_for_pane(
+            CurrentDirectoryScope::ssh_node(node.0.clone()),
+            target,
+            cx,
+        );
+        if let Some(snapshot) = snapshot
+            && snapshot.source() == oxideterm_environment::CurrentDirectorySource::ShellIntegration
+            && let Some(path) = self
+                .sftp_view()
+                .read(cx)
+                .auto_follow_path(enabled, node, snapshot.path())
+        {
+            self.set_sftp_path(SftpPane::Remote, path.to_owned(), cx);
+        }
     }
 
     pub(in crate::workspace::sftp) fn reveal_sftp_terminal_directory(
@@ -806,10 +843,10 @@ impl WorkspaceApp {
         cx: &'a App,
     ) -> Option<&'a SftpWorkspaceEntity> {
         let sftp = self.sftp_view.read(cx);
-        (self.sftp_sidebar_can_mount_dialog(cx) && sftp.dialog_is_open()).then_some(sftp)
+        (self.embedded_sftp_sidebar_is_visible(cx) && sftp.dialog_is_open()).then_some(sftp)
     }
 
-    pub(in crate::workspace) fn sftp_sidebar_can_mount_dialog(&self, cx: &App) -> bool {
+    pub(in crate::workspace) fn embedded_sftp_sidebar_is_visible(&self, cx: &App) -> bool {
         let sftp = self.sftp_view.read(cx);
         !self.rails.left.collapsed()
             && !self.settings_store.settings().sidebar_ui.zen_mode
@@ -821,10 +858,28 @@ impl WorkspaceApp {
                 .is_none_or(|tab| tab.kind != TabKind::Sftp)
     }
 
+    pub(in crate::workspace) fn sync_sftp_sidebar_on_pane_selection(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.active_pane_id(cx);
+        let changed = self.terminal.read(cx).sftp_focus_pane != pane;
+        self.activate_embedded_sftp_sidebar_if_visible(cx);
+        if changed && let Some(pane) = pane {
+            self.maybe_auto_follow_sftp_terminal_directory(Some(pane), cx);
+        }
+    }
+
     pub(in crate::workspace) fn activate_embedded_sftp_sidebar_if_visible(
         &mut self,
         cx: &mut Context<Self>,
     ) {
+        // Opening or pinning the sidebar establishes a baseline without following a directory.
+        let pane = self.active_pane_id(cx);
+        if self.terminal.read(cx).sftp_focus_pane != pane {
+            self.terminal
+                .update(cx, |state, _| state.sftp_focus_pane = pane);
+        }
         let _scope = self.enter_sftp_surface(SftpSurfaceId::Sidebar);
         if self.rails.left.collapsed()
             || !self.sidebar_hosts_embedded_sftp()

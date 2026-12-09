@@ -426,6 +426,7 @@ impl WorkspaceApp {
                 self.handle_sftp_terminal_clipboard_image_paste(pane_id, session_id, image, cx);
             }
             TerminalPaneEvent::CurrentDirectoryChanged => {
+                self.maybe_auto_follow_sftp_terminal_directory(Some(pane_id), cx);
                 if self.active_pane_id(cx) == Some(pane_id) {
                     self.sync_active_terminal_metadata_context(cx);
                 }
@@ -965,7 +966,7 @@ impl WorkspaceApp {
             self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
             self.bind_terminal_location(target.tab_id, pane_id, session_id, cx);
             self.mark_manual_terminal_split(target.active_pane_id, session_id, cx);
-            self.activate_embedded_sftp_sidebar_if_visible(cx);
+            self.sync_sftp_sidebar_on_pane_selection(cx);
             self.needs_active_pane_focus = true;
             pane.update(cx, |pane, cx| pane.focus(window, cx));
             cx.notify();
@@ -1004,7 +1005,7 @@ impl WorkspaceApp {
         if mounted {
             self.bind_terminal_location(target.tab_id, pane_id, session_id, cx);
             self.mark_manual_terminal_split(target.active_pane_id, session_id, cx);
-            self.activate_embedded_sftp_sidebar_if_visible(cx);
+            self.sync_sftp_sidebar_on_pane_selection(cx);
             self.needs_active_pane_focus = true;
             self.focus_active_pane(window, cx);
             cx.notify();
@@ -1464,8 +1465,8 @@ impl PaneHost for WorkspaceApp {
                     self.sync_active_terminal_metadata_context(cx);
                     self.sync_active_terminal_recording_elapsed_tick(cx);
                     self.sync_active_privilege_prompt_inline_hint(cx);
-                } else {
-                    self.remember_ssh_terminal_pane(pane_id, cx);
+                } else if self.remember_ssh_terminal_pane(pane_id, cx) {
+                    self.maybe_auto_follow_sftp_terminal_directory(Some(pane_id), cx);
                 }
                 if let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() {
                     pane.update(cx, |pane, cx| pane.focus(window, cx));
